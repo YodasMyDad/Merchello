@@ -118,6 +118,10 @@ GET /umbraco/api/v1/reporting/sales-by-dimension?startDate=2026-11-01&endDate=20
 
 Returns `DimensionalSalesReportDto` sliced across 12 dimensions (`Channel` via `Invoice.Source`, `Store`, `Market`, `Country`, `Currency` with native currency totals, `PaymentProvider`, `DiscountCode` including pooled coupon codes, `Vendor`, plus marketing attribution dimensions `UtmSourceMedium`, `UtmCampaign`, `UtmSource`, and `Referrer`), reporting orders, units, gross/discounts/returns/net/shipping/taxes/total sales, AOV, and `%` share of sales. Legacy or direct orders without attribution roll up into `Direct / None`, `Direct / No Campaign`, or `Direct / Unattributed`.
 
+#### Automatic Marketing & Order Attribution (`OrderAttributionMiddleware` / `IOrderAttributionService`)
+
+[`OrderAttributionMiddleware`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Middleware/OrderAttributionMiddleware.cs) and [`IOrderAttributionService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/Interfaces/IOrderAttributionService.cs) capture UTM parameters (`utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`), ad click IDs (`gclid`, `fbclid`, `ttclid`, `epik`, `msclkid`, `gbraid`, `wbraid`, `dclid`, `yclid`), external referrer URLs (stripped of query strings and fragments), and safe landing-page paths on `GET` storefront page requests into a Data Protection-signed, store-partitioned `HttpOnly` cookie (`Merchello.Attribution`, 30-day lifetime; last non-direct campaign touch wins, skipping `/checkout`, `/account/`, `/reviews/`, `/waitlist/`, `/marketing/`, and sensitive token routes). Attribution stamps automatically onto the `Basket` (`ApplyToBasket`), copies onto the `Invoice` at order creation, displays on **Merchello → Sales → Orders → [Order]**, and powers the `UtmSourceMedium`, `UtmCampaign`, `UtmSource`, and `Referrer` dimensions in **Merchello → Sales → Analytics**.
+
 ### 5. Payment, Refund, Dispute & Settlement FX Reconciliation
 
 ```http
@@ -157,33 +161,33 @@ Supported `reportType` values: `SalesBreakdown`, `BestSellers`, `TaxLiability`, 
 
 ## Order Stats, Dashboard Stats & Invoice CSV Export
 
-Exposed on [`OrdersApiController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/OrdersApiController.cs):
+Exposed on [`OrdersApiController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/OrdersApiController.cs) (in addition to `MerchelloAuthorizationPolicies.SectionAccessMerchello`):
 
-- **`GET /umbraco/api/v1/orders/stats`** → `OrderStatsDto`: `OrdersToday`, `ItemsOrderedToday`, `OrdersFulfilledToday`, `TotalOutstandingValue`, `OutstandingInvoiceCount`, `OverdueInvoiceCount`, `CurrencyCode`.
-- **`GET /umbraco/api/v1/orders/dashboard-stats`** → `DashboardStatsDto`: `StoreCurrencyCode`, `StoreCurrencySymbol`, `OrdersThisMonth`, `OrdersChangePercent`, `RevenueThisMonth`, `RevenueChangePercent`, `ProductCount`, `ProductCountChange`, `CustomerCount`, `CustomerCountChange`.
-- **`POST /umbraco/api/v1/orders/export`** → accepts `{ "fromDate": "...", "toDate": "..." }` (`ExportOrderDto`) and returns `List<OrderExportItemDto>` with invoice-level CSV fields.
+- **`GET /umbraco/api/v1/orders/stats`** *(requires `MerchelloAuthorizationPolicies.OrdersReadOrReportsRead`: `Merchello.Orders.Read` or `Merchello.Reports.Read`)* → `OrderStatsDto`: `OrdersToday`, `ItemsOrderedToday`, `OrdersFulfilledToday`, `TotalOutstandingValue`, `OutstandingInvoiceCount`, `OverdueInvoiceCount`, `CurrencyCode`.
+- **`GET /umbraco/api/v1/orders/dashboard-stats`** *(requires `MerchelloAuthorizationPolicies.OrdersReadOrReportsRead`)* → `DashboardStatsDto`: `StoreCurrencyCode`, `StoreCurrencySymbol`, `OrdersThisMonth`, `OrdersChangePercent`, `RevenueThisMonth`, `RevenueChangePercent`, `ProductCount`, `ProductCountChange`, `CustomerCount`, `CustomerCountChange`.
+- **`POST /umbraco/api/v1/orders/export`** *(requires composite `MerchelloAuthorizationPolicies.OrdersExport`: **both** `Merchello.Orders.Read` **AND** `Merchello.Customers.Export`)* → accepts `{ "fromDate": "...", "toDate": "..." }` (`ExportOrderDto`) and returns `List<OrderExportItemDto>` with invoice-level CSV fields.
 
 ## API Summary
 
-| Method | Endpoint | Description |
-| --- | --- | --- |
-| `GET` | `/umbraco/api/v1/reporting/summary` | KPI summary, deltas, and daily/hourly sparklines |
-| `GET` | `/umbraco/api/v1/reporting/breakdown` | Sales, COGS, gross profit & margin breakdown (`?format=csv\|xlsx`) |
-| `GET` | `/umbraco/api/v1/reporting/sales-timeseries` | Legacy daily sales points (`400` if range > 730 days) |
-| `GET` | `/umbraco/api/v1/reporting/sales-timeseries-with-totals` | Multi-granularity sales series with server totals & comparison |
-| `GET` | `/umbraco/api/v1/reporting/aov-timeseries` | Legacy daily AOV points (`400` if range > 730 days) |
-| `GET` | `/umbraco/api/v1/reporting/aov-timeseries-with-totals` | Multi-granularity AOV series with server totals & comparison |
-| `GET` | `/umbraco/api/v1/reporting/best-sellers` | Best-selling products with COGS, profit & margin (`?format=csv\|xlsx`) |
-| `GET` | `/umbraco/api/v1/reporting/tax-liability` | Tax liability by country, region, tax group, rate & VAT reverse charge (`?format=csv\|xlsx`) |
-| `GET` | `/umbraco/api/v1/reporting/product-performance` | Product performance & RMA return rate by SKU/Product/Collection/Vendor (`?format=csv\|xlsx`) |
-| `GET` | `/umbraco/api/v1/reporting/sales-by-dimension` | 8-dimension sales breakdown (`?format=csv\|xlsx`) |
-| `GET` | `/umbraco/api/v1/reporting/payment-reconciliation` | Payments, refunds, chargebacks, disputes & settlement FX variance (`?format=csv\|xlsx`) |
-| `GET` | `/umbraco/api/v1/reporting/inventory-valuation` | Warehouse inventory valuation, sell-through, low/out/dead stock (`?format=csv\|xlsx`) |
-| `GET` | `/umbraco/api/v1/reporting/customer-cohorts` | First-time vs returning, LTV percentiles & monthly cohort retention matrix (`?format=csv\|xlsx`) |
-| `GET` | `/umbraco/api/v1/reporting/export/{reportType}` | Unified streaming CSV/XLSX download for any report |
-| `GET` | `/umbraco/api/v1/orders/stats` | Today's order counts and unpaid/overdue totals |
-| `GET` | `/umbraco/api/v1/orders/dashboard-stats` | Monthly dashboard stats with percent change |
-| `POST` | `/umbraco/api/v1/orders/export` | Invoice-level rows for CSV export |
+| Method | Endpoint | Policy | Description |
+| --- | --- | --- | --- |
+| `GET` | `/umbraco/api/v1/reporting/summary` | `ReportsRead` | KPI summary, deltas, and daily/hourly sparklines |
+| `GET` | `/umbraco/api/v1/reporting/breakdown` | `ReportsRead` | Sales, COGS, gross profit & margin breakdown (`?format=csv\|xlsx`) |
+| `GET` | `/umbraco/api/v1/reporting/sales-timeseries` | `ReportsRead` | Legacy daily sales points (`400` if range > 730 days) |
+| `GET` | `/umbraco/api/v1/reporting/sales-timeseries-with-totals` | `ReportsRead` | Multi-granularity sales series with server totals & comparison |
+| `GET` | `/umbraco/api/v1/reporting/aov-timeseries` | `ReportsRead` | Legacy daily AOV points (`400` if range > 730 days) |
+| `GET` | `/umbraco/api/v1/reporting/aov-timeseries-with-totals` | `ReportsRead` | Multi-granularity AOV series with server totals & comparison |
+| `GET` | `/umbraco/api/v1/reporting/best-sellers` | `ReportsRead` | Best-selling products with COGS, profit & margin (`?format=csv\|xlsx`) |
+| `GET` | `/umbraco/api/v1/reporting/tax-liability` | `ReportsRead` | Tax liability by country, region, tax group, rate & VAT reverse charge (`?format=csv\|xlsx`) |
+| `GET` | `/umbraco/api/v1/reporting/product-performance` | `ReportsRead` | Product performance & RMA return rate by SKU/Product/Collection/Vendor (`?format=csv\|xlsx`) |
+| `GET` | `/umbraco/api/v1/reporting/sales-by-dimension` | `ReportsRead` | 12-dimension sales breakdown (`?format=csv\|xlsx`) |
+| `GET` | `/umbraco/api/v1/reporting/payment-reconciliation` | `ReportsRead` | Payments, refunds, chargebacks, disputes & settlement FX variance (`?format=csv\|xlsx`) |
+| `GET` | `/umbraco/api/v1/reporting/inventory-valuation` | `ReportsRead` | Warehouse inventory valuation, sell-through, low/out/dead stock (`?format=csv\|xlsx`) |
+| `GET` | `/umbraco/api/v1/reporting/customer-cohorts` | `ReportsRead` | First-time vs returning, LTV percentiles & monthly cohort retention matrix (`?format=csv\|xlsx`) |
+| `GET` | `/umbraco/api/v1/reporting/export/{reportType}` | `ReportsRead` | Unified streaming CSV/XLSX download for any report |
+| `GET` | `/umbraco/api/v1/orders/stats` | `OrdersReadOrReportsRead` | Today's order counts and unpaid/overdue totals |
+| `GET` | `/umbraco/api/v1/orders/dashboard-stats` | `OrdersReadOrReportsRead` | Monthly dashboard stats with percent change |
+| `POST` | `/umbraco/api/v1/orders/export` | `OrdersExport` | Invoice-level rows for CSV export (`Orders.Read` **AND** `Customers.Export`) |
 
 ## Related Topics
 

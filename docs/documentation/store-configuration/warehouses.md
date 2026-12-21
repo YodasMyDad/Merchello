@@ -7,7 +7,7 @@ description: Configure Merchello warehouses and suppliers for physical inventory
 **Warehouses** represent physical storage and dispatch locations (shipping origins, eligible delivery regions, per-variant inventory, carrier markups, and fulfilment overrides). **Suppliers** (vendors) represent companies that own one or more warehouses and are optional for single-vendor stores—primarily used for drop-ship / Supplier Direct fulfilment and multi-vendor setups.
 
 !!! note "Simple Mode vs Advanced Mode"
-    **Warehouses** and **Suppliers** appear under **Logistics** in **Advanced Mode**. In **Simple Mode** (default for fresh installs), Merchello manages a single default warehouse behind the streamlined **Shipping** workspace and hides Suppliers and 3PL Fulfilment Providers. Switch modes anytime under **Merchello > Store Settings** (see [Store Settings & Modes](./store-settings.md#simple-mode-vs-advanced-mode-setup-wizard)).
+    **Merchello → Logistics → Warehouses** and **Merchello → Logistics → Suppliers** appear in **Advanced Mode**. In **Simple Mode** (default for fresh installs), Merchello manages a single default warehouse behind **Merchello → Logistics → Shipping**—including single-location **Click & Collect (local pickup)**—while hiding Suppliers, 3PL Fulfilment Providers, and multi-warehouse settings. **Advanced Mode** unlocks multi-location **Click & Collect**, per-warehouse dynamic carrier overrides (`WarehouseProviderConfig`), multiple warehouses, Suppliers, and 3PL fulfilment. Switch modes anytime under **Merchello → Configuration & Developer → Store Settings** (see [Store Settings & Modes](./store-settings.md#simple-mode-vs-advanced-mode-setup-wizard)).
 
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
@@ -58,7 +58,7 @@ Resolution rules in `Warehouse.CanServeRegion(countryCode, regionCode)`:
 
 ### Warehouse Selection Priority (Invariant)
 
-`WarehouseService.SelectWarehouseForProduct()` ([WarehouseService.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Warehouses/Services/WarehouseService.cs#L35), [SelectWarehouseForProductParameters.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Warehouses/Services/Parameters/SelectWarehouseForProductParameters.cs)) evaluates candidate warehouses in strict order:
+`WarehouseService.SelectWarehouseForProduct()` ([WarehouseService.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Warehouses/Services/WarehouseService.cs), [SelectWarehouseForProductParameters.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Warehouses/Services/Parameters/SelectWarehouseForProductParameters.cs)) evaluates candidate warehouses in strict order:
 
 1. **`ProductRootWarehouse.PriorityOrder`:** ascending priority of warehouses linked to the product root.
 2. **Service region eligibility:** `warehouse.CanServeRegion(countryCode, regionCode)` must be `true`.

@@ -7,7 +7,7 @@ description: Understand Merchello's fulfilment architecture, Advanced Mode requi
 Merchello keeps **shipping** (customer-facing checkout rates) strictly separate from **fulfilment** (post-payment 3PL submission, tracking updates, and inventory sync), letting you quote rates from any carrier while fulfilling via self-fulfilment, dropship suppliers, or 3PLs per supplier or warehouse.
 
 !!! note "Requires Advanced Mode"
-    **Merchello > Providers > Fulfilment**, **Warehouses**, and **Suppliers** appear only in **Advanced Mode** (hidden in Simple Mode). Switch under **Merchello > Store Settings** ([Store Settings & Modes](../store-configuration/store-settings.md)).
+    **Merchello → Configuration & Developer → Providers → Fulfilment**, **Merchello → Logistics → Warehouses**, and **Merchello → Logistics → Suppliers** appear only in **Advanced Mode** (hidden in Simple Mode). Switch under **Merchello → Configuration & Developer → Store Settings** ([Store Settings & Modes](../store-configuration/store-settings.md)).
 
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
@@ -25,12 +25,12 @@ Merchello keeps **shipping** (customer-facing checkout rates) strictly separate 
 
 | Approach / Key | API Style | Shipments Created | Capabilities & Use Case |
 | --- | --- | --- | --- |
-| **Self-Fulfilment** *(none)* | — | Manual in **Merchello > Orders** | Own stockroom ([Shipments](../shipping/shipments.md)) |
+| **Self-Fulfilment** *(none)* | — | Manual in **Merchello → Sales → Orders** | Own stockroom ([Shipments](../shipping/shipments.md)) |
 | **[ShipBob](shipbob.md)** (`shipbob`) | `Rest` | Via inbound webhook (+15m polling fallback) | Outsourced 3PL: submission, cancellation, webhooks, polling, product & inventory sync |
 | **[Supplier Direct](supplier-direct.md)** (`supplier-direct`) | `Sftp` | Auto on submission (`Preparing`) | Dropship / non-API suppliers via **Email**, **FTP**, or **SFTP** CSV upload |
 | **[Custom Provider](../extending/creating-fulfilment-providers.md)** | `Rest` / `GraphQL` / `Sftp` | Configurable (`CreatesShipmentOnSubmission`) | In-house WMS/ERP or other 3PL; extend `FulfilmentProviderBase` (`ExtensionManager` auto-discovers) |
 
-**Setup sequence:** 1. Enable **Advanced Mode** (**Merchello > Store Settings**). 2. Configure & **Test** provider under **Merchello > Providers > Fulfilment** (credentials + shipping speed mappings). 3. Assign as supplier default (**Merchello > Suppliers > [Supplier]**) or warehouse override (**Merchello > Warehouses > [Warehouse]**; priority: **warehouse override > supplier default**). 4. For 3PLs, register `https://your-site.com/umbraco/merchello/webhooks/fulfilment/{providerKey}`.
+**Setup sequence:** 1. Enable **Advanced Mode** (**Merchello → Configuration & Developer → Store Settings**). 2. Configure & **Test** provider under **Merchello → Configuration & Developer → Providers → Fulfilment** (credentials + shipping speed mappings). 3. Assign as supplier default (**Merchello → Logistics → Suppliers → [Supplier]**) or warehouse override (**Merchello → Logistics → Warehouses → [Warehouse]**; priority: **warehouse override > supplier default**). 4. For 3PLs, register `https://your-site.com/umbraco/merchello/webhooks/fulfilment/{providerKey}` (or `/{providerKey}/{storeKey}` for store-scoped overrides).
 
 ## Provider Architecture & Contract
 
@@ -53,9 +53,11 @@ Providers implement [`IFulfilmentProvider`](https://github.com/YodasMyDad/Merche
 
 **Trigger policies:** **`OnPaid`** (default — `FulfilmentOrderSubmissionHandler` at priority `1800` submits on `PaymentCreatedNotification` once fully paid) or **`ExplicitRelease`** (Supplier Direct only — staff release paid orders via `POST /umbraco/api/v1/orders/{orderId}/fulfillment/release`).
 
+**Click & Collect 3PL exclusion guard:** Orders with `Order.FulfillmentType == ShipmentType.LocalPickup` are fulfilled in-store and are automatically skipped by `FulfilmentOrderSubmissionHandler` and rejected by `IFulfilmentService` submission guards—ensuring Click & Collect orders are never dispatched to an external 3PL even if the warehouse has a 3PL configured.
+
 ## Inbound Webhooks, Background Jobs & Sync
 
-- **Inbound webhooks (`POST /umbraco/merchello/webhooks/fulfilment/{providerKey}`):** [`FulfilmentWebhookController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/FulfilmentWebhookController.cs) requires an enabled provider, validates signatures (`ValidateWebhookAsync()`, which fails closed by default on `FulfilmentProviderBase` — providers with `SupportsWebhooks = true` must override it), enforces atomic idempotency via `IFulfilmentService.TryLogWebhookAsync()` (`webhook-id`, `X-Webhook-Id`, `X-Shiphero-Message-ID`, `X-Request-Id`, or SHA-256 payload fallback), and applies status/shipment updates via `ProcessWebhookAsync()`. (Webhook inventory events are logged; inventory sync runs via `IFulfilmentSyncService`.)
+- **Inbound webhooks (`POST /umbraco/merchello/webhooks/fulfilment/{providerKey}` or store-scoped `POST /umbraco/merchello/webhooks/fulfilment/{providerKey}/{storeKey}`):** [`FulfilmentWebhookController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/FulfilmentWebhookController.cs) enforces a **120 req/min per provider+IP** rate limit (`429`) and a **2 MB payload size cap**, requires an enabled provider (returning `404` for unknown/disabled providers or unknown/inactive `storeKey`), validates signatures (`ValidateWebhookAsync()`, which fails closed by default on `FulfilmentProviderBase` and returns `400` on invalid/missing signatures — providers with `SupportsWebhooks = true` must override it), enforces atomic idempotency via `IFulfilmentService.TryLogWebhookAsync()` (`webhook-id`, `X-Webhook-Id`, `X-Shiphero-Message-ID`, `X-Request-Id`, or SHA-256 payload fallback), and applies status/shipment updates via `ProcessWebhookAsync()`. (Webhook inventory events are logged; inventory sync runs via `IFulfilmentSyncService`.)
 - **Hosted jobs:**
   - `FulfilmentPollingJob`: polls `SupportsPolling = true` providers for `Processing`, `PartiallyShipped`, and `Shipped` orders.
   - `FulfilmentRetryJob`: checks every minute and retries retryable submission failures (as well as crashed/stale `Processing` claims past the 15-minute submission lease) with backoff; non-retryable errors fail fast to `OrderStatus.FulfilmentFailed`. Publishes `FulfilmentSubmissionAttemptFailedNotification` per retryable failure and `FulfilmentSubmissionFailedNotification` on terminal failure.

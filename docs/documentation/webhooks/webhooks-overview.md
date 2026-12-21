@@ -50,7 +50,7 @@ Registered in [`WebhookTopicRegistry`](https://github.com/YodasMyDad/Merchello/b
 
 ## Creating a Subscription
 
-Create subscriptions in **Merchello > Webhooks** or via Admin API:
+Create subscriptions in **Merchello → Configuration & Developer → Webhooks** or via Admin API:
 
 ```http
 POST /umbraco/api/v1/webhooks

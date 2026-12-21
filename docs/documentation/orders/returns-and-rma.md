@@ -6,9 +6,17 @@ description: End-to-end Returns, Exchanges, and Item-Level Refunds (RMA) in Merc
 
 Merchello provides a complete Return Merchandise Authorization (RMA) engine supporting both **staff-initiated returns** in the Umbraco Backoffice and **customer self-service returns** in `<merchello-account-portal>`.
 
+<figure class="merch-shot" markdown>
+  <div class="merch-shot__chrome"><span class="merch-shot__dots"><span></span><span></span><span></span></span><span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-returns</span><span class="merch-shot__zoom-hint">Click to zoom</span></div>
+
+  ![Backoffice Returns and RMA Workspace](../assets/screenshots/backoffice-returns.png)
+
+  <figcaption><strong>Backoffice Returns &amp; RMA</strong> — Track pending reviews, in-transit parcels, awaiting-settlement totals, status filters, and staff-initiated returns under <strong>Sales &rarr; Returns</strong>.</figcaption>
+</figure>
+
 ## Lifecycle Overview
 
-Every return tracks line-item quantities (`Requested`, `Received`, `Restocked`), inspection condition, restocking eligibility, multi-currency refund math, optimistic concurrency (`ConcurrencyStamp`), and full audit timestamps (`DateRequested`, `DateApproved`, `DateRejected`, `DateInTransit`, `DateReceived`, `DateCompleted`, `DateCancelled`):
+Every return tracks line-item quantities (`Requested`, `Received`, `Restocked`), inspection condition, restocking eligibility, multi-currency refund math, optimistic concurrency (`ConcurrencyStamp`), and full audit timestamps (`DateRequested`, `DateApproved`, `DateRejected`, `DateInTransit`, `DateReceived`, `DateCompleted`, `DateCancelled`). `ReturnStatus` defines nine enum values: `Requested` (`10`), `Pending` (`20`), `Approved` (`30`), `Rejected` (`40`), `InTransit` (`50`), `Received` (`60`), `Processing` (`70`), `Completed` (`80`), and `Cancelled` (`90`) — with `Pending` and `Processing` available for intermediate review/settlement workflows alongside the standard lifecycle below:
 
 ```mermaid
 flowchart LR
@@ -25,7 +33,7 @@ flowchart LR
 
 ## Store-Level Returns & RMA Policy
 
-Configure return policy defaults per store under **Merchello > Store Settings > Policies > Returns & RMA Policy** (persisted in `MerchelloStore.Returns` and included in Config Sync snapshots):
+Configure return policy defaults (and manage Return Reasons) per store under **Merchello → Configuration & Developer → Store Settings → Returns & Reviews → Returns & RMA** (policy settings persist in `MerchelloStore.Returns` when you click **Save**, while Return Reasons auto-save immediately; both are included in Config Sync snapshots):
 
 - **Customer Self-Service Returns (`EnableCustomerSelfServiceReturns`):** Enable or disable customer-initiated returns from `<merchello-account-portal>`.
 - **Return Window (`ReturnWindowDays`):** Maximum number of days after order shipment/delivery during which customers can request a return (`0` = no time limit).
@@ -39,8 +47,8 @@ Configure return policy defaults per store under **Merchello > Store Settings > 
 
 - **Paid Order Gate:** Only invoices with captured payments (`TotalPaid > 0`) are eligible for RMA creation.
 - **Exact Penny-Parity Tax & Discount Math:** Computes post-discount line-item refund amounts honoring tax-exclusive (Net), tax-inclusive (`PricesIncludeTax` / Gross), B2B `Customer.TaxExempt`, non-tax-reducing order discounts, and exact final-unit remainder allocation (for example, returning 3 units of a $20.00 order refunds `$6.67 + $6.67 + $6.66 = $20.00` with zero penny drift).
-- **Invoice Settlement Ceiling:** Tracks cumulative monetary settlements across both cash refunds (`Payment`) and `StoreCredit` returns so concurrent or split settlements can never exceed `Invoice.Total`.
-- **Per-Invoice & Per-Return Locking:** Serializes concurrent RMA creation, receipt, restocking, and settlement operations cleanly under per-entity locks.
+- **Invoice Settlement Ceiling & Dispute Gate:** Bounds remaining refundable/settleable value to **`NetPayment` (`TotalPaid - TotalRefunded - TotalChargedBack`) minus prior completed `StoreCredit` returns**, and hard-blocks RMA creation and settlement whenever an invoice has an active dispute (`HasActiveDispute`) or lost chargeback (`ChargedBack` / `TotalChargedBack > 0`).
+- **Lock Ordering & Settlement Lease:** Serializes concurrent RMA creation, receipt, restocking, and settlement using canonical lock ordering (**`ReturnLock → InvoicePaymentLocks`**) and claims settlement atomically via a 5-minute `settle:` `ConcurrencyStamp` lease with crash recovery so concurrent or retried settlements can never double-refund or double-credit.
 
 ## Resolution Types
 
@@ -65,7 +73,7 @@ During **Receive & Inspect**, warehouse staff grade each returned line item (`Ne
 
 ## Return Reasons Configuration
 
-Seven standard return reasons are seeded automatically per store on startup (`EnsureDefaultReturnReasonsHandler`), including `"Other"` with **Comment Required** enabled. Manage reasons per store under **Merchello > Store Settings > Return Reasons**:
+Seven standard return reasons are seeded automatically per store on startup (`EnsureDefaultReturnReasonsHandler`), including `"Other"` with **Comment Required** enabled. Manage reasons alongside the return policy under **Merchello → Configuration & Developer → Store Settings → Returns & Reviews → Returns & RMA** (changes to Return Reasons auto-save immediately, whereas the policy fields above use the workspace **Save** button):
 
 - **Per-Store Isolation & Cloning:** Return reasons are scoped per store (`ReturnReason.StoreId`), cloned when creating stores from an existing template, and included in Config Sync snapshots.
 - **Drag-and-Drop Ordering:** Reorder reasons via drag-and-drop handles or keyboard **Move up / Move down** buttons (`PUT /return-reasons/reorder`), toggle Active inline, and add/edit reasons in a dedicated sidebar modal.
@@ -73,7 +81,7 @@ Seven standard return reasons are seeded automatically per store on startup (`En
 
 ## Backoffice Workflows
 
-- **Returns Workspace (`Merchello > Returns`):**
+- **Returns Workspace (`Merchello → Sales → Returns`):**
   - Clickable KPI summary bar (`Pending Review`, `In Transit`, `Awaiting Settlement`, `Total Settled`) powered by `GET /returns/stats`.
   - Filter by status tabs (`All`, `Requested`, `Approved`, `In Transit`, `Received`, `Completed`, `Rejected`, `Cancelled`) with live counts, resolution type filter, sortable columns (`RMA`, `Status`, `Requested`), search across RMA/invoice/tracking/customer, URL query-parameter sync, and a direct **Create Return** button with built-in searchable order picker.
 - **Order Detail Integration:** Every order detail page includes a **Returns (RMA)** panel listing linked RMAs and a **Create Return / Item Refund** action opening the item-level eligibility modal.
@@ -96,5 +104,5 @@ Signed-in members can manage returns directly from the **Returns** tab and indiv
 - **12 Domain Notifications (`Merchello.Core.Notifications.Return`):** Cancelable pre-event (`ReturnRequesting`, `ReturnApproving`, `ReturnRejecting`, `ReturnReceiving`, `ReturnRefunding`, `ReturnStatusChanging` — including on auto-approval) and post-commit (`ReturnRequested`, `ReturnApproved`, `ReturnRejected`, `ReturnReceived`, `ReturnRefunded`, `ReturnStatusChanged`).
 - **5 Built-In MJML Email Templates & 6 Topics:** `ReturnRequested.cshtml`, `ReturnApproved.cshtml` (with `ReturnAddressOverride` fallback and item breakdown), `ReturnRejected.cshtml`, `ReturnReceived.cshtml`, `ReturnRefunded.cshtml` (`return.requested`, `return.approved`, `return.rejected`, `return.received`, `return.refunded`, `return.status_changed`). Auto-approved returns suppress duplicate `return.requested` emails, and RMA cash refunds suppress duplicate generic payment-refunded emails when `return.refunded` is active.
 - **6 Outbound Webhook Topics:** `return.requested`, `return.approved`, `return.rejected`, `return.received`, `return.refunded`, `return.status_changed`.
-- **Umbraco Automate (`Merchello.Automate`):** 4 store-aware triggers (`merchello-return-requested`, `merchello-return-approved`, `merchello-return-received`, `merchello-return-refunded`).
+- **Umbraco Automate (`Merchello.Automate`):** 4 store-aware triggers (`merchello.returnRequested`, `merchello.returnApproved`, `merchello.returnReceived`, `merchello.returnRefunded`).
 - **Umbraco.AI (`Merchello.AI`):** `merchello_get_return` & `merchello_search_returns` read-only RBAC tools (masking customer PII when the caller lacks `Merchello.Customers.Read`) plus `MerchelloReturnEntityAdapter` for live RMA workspace context.

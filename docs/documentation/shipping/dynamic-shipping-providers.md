@@ -18,8 +18,8 @@ Dynamic shipping providers (`ConfigCapabilities.UsesLiveRates = true`) fetch liv
 
 ## Two-Step Setup & Sandbox Testing
 
-1. **Global credentials (**Merchello > Providers > Shipping**):** Click **Setup Instructions** (`?`), click **Configure**, enter sandbox credentials (`environment = sandbox`, or `EZTK*` for EasyPost), save, and toggle **Enabled**.
-2. **Per-warehouse enablement (`WarehouseProviderConfig`):** Under **Merchello > Shipping** (Simple Mode) or **Merchello > Warehouses > [Warehouse]** (Advanced Mode), verify the warehouse has a full **origin address** (country + postal/ZIP code), enable the carrier, and optionally configure **service exclusions**, **percentage markup**, or **transit-day overrides**.
+1. **Global credentials (Merchello → Configuration & Developer → Providers → Shipping):** Click **Setup Instructions** (`?`), click **Configure**, enter sandbox credentials (`environment = sandbox`, or `EZTK*` for EasyPost), save, and toggle **Enabled**.
+2. **Origin address & per-warehouse overrides:** Set a full dispatch/origin address (country + postal/ZIP code) under **Merchello → Logistics → Shipping** (Simple Mode) or **Merchello → Logistics → Warehouses → [Warehouse]** (Advanced Mode). Globally enabled dynamic carriers work automatically in **Simple Mode** once a Dispatch Address is configured; per-warehouse `WarehouseProviderConfig` settings (enable/disable toggles, **service exclusions**, **percentage markup**, and **transit-day overrides**) are managed in **Advanced Mode** under **Merchello → Logistics → Warehouses → [Warehouse]**.
 3. **Product packages:** Set package weights and dimensions on shippable products ([Package Configuration](shipping-overview.md#package-configuration-and-customs-hs-codes)).
 4. **Test & promote:** Click **Test** on the carrier card with a sample origin/destination quote. For production, switch `environment` to `production` (or EasyPost `EZAK*`), replace sandbox account numbers (e.g., FedEx `740561073`), and re-run **Test**.
 
@@ -111,7 +111,7 @@ Dynamic shipping providers (`ConfigCapabilities.UsesLiveRates = true`) fetch liv
 ### Troubleshooting Missing Carrier Rates
 
 1. **Check `AllowExternalCarrierShipping`:** Any item with `false` suppresses all dynamic rates for its entire group.
-2. **Check both toggles:** Enabled globally (**Merchello > Providers > Shipping**) **and** on the fulfilling warehouse (`WarehouseProviderConfig`) without excluding all returned services.
+2. **Check provider status & warehouse overrides:** Confirm the provider is enabled globally (**Merchello → Configuration & Developer → Providers → Shipping**). In **Simple Mode**, globally enabled carriers quote automatically once a Dispatch Address is set; in **Advanced Mode**, also confirm the fulfilling warehouse's `WarehouseProviderConfig` is enabled and does not exclude all returned services.
 3. **Check addresses & packages:** Valid origin + destination country and postal/ZIP codes, plus product package weights.
 4. **Check quote cache & FX rates:** Remember 10-minute `shipping-quotes` caching; if a carrier returns another currency (e.g., Shipmondo `DKK` on a `EUR` store), verify an active [Exchange Rate Provider](../multi-currency/exchange-rate-providers.md) supports the pair and inspect application logs.
 

@@ -10,8 +10,8 @@ Tax rules for shipping vary widely by jurisdiction: exempt in some states, taxed
 
 | Region / Scenario | Recommended Mode | How to Configure |
 |-------------------|------------------|------------------|
-| **UK / EU mixed-rate VAT** (e.g., selling 20% standard items alongside 0% books or 5% reduced-rate goods) | `Proportional` | Open **Merchello > Providers > Tax > Manual Tax Rates > Configure > Shipping**, check **Shipping is taxable** (`isShippingTaxable`), and leave **Shipping Tax Group** blank. |
-| **UK / EU single flat VAT rate** (all shipping taxed at Standard VAT regardless of items) | `FixedRate` | In **Manual Tax Rates > Configure > Shipping**, check **Shipping is taxable** and choose your Standard Rate tax group (or add a country override for `GB`, `DE`, etc.). |
+| **UK / EU mixed-rate VAT** (e.g., selling 20% standard items alongside 0% books or 5% reduced-rate goods) | `Proportional` | Open **Merchello → Configuration & Developer → Providers → Tax → Manual Tax Rates → Configure → Shipping**, check **Shipping is taxable** (`isShippingTaxable`), and leave **Shipping Tax Group** blank. |
+| **UK / EU single flat VAT rate** (all shipping taxed at Standard VAT regardless of items) | `FixedRate` | In **Manual Tax Rates → Configure → Shipping**, check **Shipping is taxable** and choose your Standard Rate tax group (or add a country override for `GB`, `DE`, etc.). |
 | **US exempt or mixed states** (shipping exempt in certain states like Montana/California standalone delivery, taxable in others) | External engine (`ProviderCalculated`) or Manual + state overrides | For multi-state US nexus, activate **Avalara**, **Stripe Tax**, or **TaxJar**. If using Manual rates, add state-level **Shipping Tax Overrides** with **No Tax (`null`)** for exempt states. |
 | **Avalara, Stripe Tax, or TaxJar active** | `ProviderCalculated` | Handled automatically; ensure your provider's `shippingTaxCode` is set (Avalara `FR020100`, Stripe Tax `txcd_92010001`; TaxJar uses `freight_taxable` automatically). |
 
@@ -19,7 +19,7 @@ Tax rules for shipping vary widely by jurisdiction: exempt in some states, taxed
 
 When **Manual Tax Rates** is active:
 
-1. Navigate to **Merchello > Providers > Tax**.
+1. Navigate to **Merchello → Configuration & Developer → Providers → Tax**.
 2. Click **Configure** on **Manual Tax Rates** and switch to the **Shipping** tab.
 3. Set the global defaults:
    - **Shipping is taxable (`isShippingTaxable`):** unchecked (`NotTaxed`) by default.
@@ -81,20 +81,32 @@ Content-Type: application/json
 
 ## Proportional Shipping Tax
 
-`ITaxCalculationService.CalculateProportionalShippingTax(shippingAmount, lineItemTax, taxableSubtotal, currencyCode)` computes:
+`ITaxCalculationService.CalculateProportionalShippingTax` provides two overloads supporting both net (tax-exclusive) and gross (tax-inclusive) shipping prices:
 
-```text
-effectiveRate = lineItemTax / taxableSubtotal
-shippingTax   = Round(shippingAmount * effectiveRate, currencyCode)
-```
+- **Net shipping:** `CalculateProportionalShippingTax(shippingAmount, lineItemTax, taxableSubtotal, currencyCode)`
+  ```text
+  effectiveRate = lineItemTax / taxableSubtotal
+  shippingTax   = Round(shippingAmount * effectiveRate, currencyCode)
+  ```
+- **Gross (tax-inclusive) shipping:** `CalculateProportionalShippingTax(shippingAmount, lineItemTax, taxableSubtotal, currencyCode, bool shippingPricesIncludeTax)` — when `shippingPricesIncludeTax` is `true`, backs out embedded VAT from the gross shipping charge instead of adding tax on top:
+  ```text
+  effectiveRate = lineItemTax / taxableSubtotal
+  shippingTax   = Round(shippingAmount * (effectiveRate / (1 + effectiveRate)), currencyCode)
+  ```
 
-Returns `0m` if `shippingAmount`, `lineItemTax`, or `taxableSubtotal` is `<= 0`.
+Both overloads return `0m` if `shippingAmount`, `lineItemTax`, or `taxableSubtotal` is `<= 0`.
 
-**Example** (Product A: `50.00` @ 20% = `10.00` tax; Product B: `30.00` @ 5% = `1.50` tax; Shipping: `8.00`):
+**Example (Net shipping)** (Product A: `50.00` @ 20% = `10.00` tax; Product B: `30.00` @ 5% = `1.50` tax; Shipping: `8.00`):
 
 ```text
 effectiveRate = (10.00 + 1.50) / (50.00 + 30.00) = 0.14375 (14.375%)
 shippingTax   = Round(8.00 * 0.14375)            = 1.15
+```
+
+**Example (Gross shipping, `shippingPricesIncludeTax = true`)** (same `14.375%` weighted rate on `8.00` gross shipping):
+
+```text
+shippingTax   = Round(8.00 * (0.14375 / 1.14375)) = 1.01   (Net shipping: 6.99 + Tax: 1.01 = 8.00)
 ```
 
 !!! warning "Single source of truth"

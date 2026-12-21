@@ -1,10 +1,10 @@
 ---
-description: Enable Apple Pay, Google Pay, PayPal, Link, and Venmo express checkout in Merchello in 3 steps with zero frontend code, or integrate express endpoints into a headless storefront.
+description: Enable Apple Pay, Google Pay, PayPal, Link, Amazon Pay, Klarna, and Venmo express checkout in Merchello in 3 steps with zero frontend code, or integrate express endpoints into a headless storefront.
 ---
 
 # Express Checkout
 
-Express checkout lets shoppers complete an order in one tap via Apple Pay, Google Pay, PayPal, Link, or Venmo, skipping address and shipping forms. The wallet supplies contact details, shipping address, and an authorized payment token while Merchello quotes live shipping and tax inside the wallet sheet and creates + captures the order in one call.
+Express checkout lets shoppers complete an order in one tap via Apple Pay, Google Pay, PayPal, Link, Amazon Pay, Klarna, or Venmo, skipping address and shipping forms. The wallet supplies contact details, shipping address, and an authorized payment token while Merchello quotes live shipping and tax inside the wallet sheet and creates + captures the order in one call.
 
 ## Enabling Express Checkout (Built-In `/checkout`)
 
@@ -18,18 +18,24 @@ Zero JavaScript or Razor changes are required:
     When multiple enabled providers offer express methods, **only the provider with the lowest `SortOrder`** renders express wallet buttons so duplicate buttons never collide. Drag providers in **Merchello → Providers → Payments** to control priority.
 
 !!! info "Eligibility & Order Terms gating"
-    Express checkout is automatically hidden for **subscription carts** (recurring billing requires member authentication and a subscription payment provider) and **zero-balance / gift-card-covered orders**. When **Order Terms** (`CheckboxRequired`) is enabled in Checkout settings, shoppers must accept terms inline before express wallet buttons unlock.
+    Express checkout is automatically hidden and rejected server-side for:
+    - **Subscription carts** (`SUBSCRIPTION_NOT_SUPPORTED` — recurring billing requires member authentication and a subscription payment provider),
+    - **Click & Collect / Local Pickup sessions** (`FulfillmentMode == "pickup"`, rejected with `LOCAL_PICKUP_NOT_SUPPORTED`),
+    - **Zero-balance / gift-card-covered orders**, and
+    - **Unauthenticated shoppers when an account is required** (baskets containing **digital products**, or stores with `GuestCheckoutPolicy.RequireAccount` — shoppers must sign in before completing express payment).
+
+    When **Order Terms** (`CheckboxRequired`) is enabled in **Store Settings → Checkout & Appearance**, shoppers must accept terms inline before express wallet buttons unlock (`acceptedTerms: true` is enforced server-side).
 
 ### Supported Built-In Providers (`IsExpressCheckout = true`)
 
 | Provider | Express Methods | Integration & Setup |
 |----------|-----------------|---------------------|
-| **Stripe** | `applepay`, `googlepay`, `link` | Stripe Express Checkout Element (`stripe-express-adapter.js`, `js.stripe.com/endive/stripe.js`). Configure API keys; verify Apple Pay domain in Stripe Dashboard. |
+| **Stripe** | `applepay`, `googlepay`, `link`, `amazonpay`, `paypal`, `klarna` | Stripe Express Checkout Element (`stripe-express-adapter.js`, `js.stripe.com/endive/stripe.js`). Configure API keys; verify Apple Pay domain in Stripe Dashboard and enable the desired wallet/BNPL methods in Stripe + Merchello. |
 | **PayPal** | `paypal` | PayPal Buttons SDK (`paypal-unified-adapter.js`). Configure Client ID & Secret (`paylater` is non-express; shipping/tax updates patch PayPal orders via `POST /paypal/patch-order`). |
 | **Braintree** | `paypal`, `applepay`, `googlepay`, `venmo` | Braintree Web SDK `3.148.0` (`braintree-express-adapter.js`). Enable wallets in Braintree Control Panel (Apple Pay needs Apple developer setup; production Google Pay needs `googleMerchantId`; Venmo is US mobile). |
 | **WorldPay** | `applepay`, `googlepay` | WorldPay express adapter (`worldpay-express-adapter.js`). Configure credentials + `appleMerchantId` + Apple Pay mTLS PEM cert/key / `googleMerchantId` + `googlePayBusinessMerchantId`. |
 
-*Standalone `amazonpay` uses `PaymentIntegrationType.Redirect` (`IsExpressCheckout = false`).*
+*Note: Standalone `amazonpay` and `klarna` providers use `PaymentIntegrationType.Redirect` (`IsExpressCheckout = false`); Stripe's Express Checkout Element exposes `amazonpay`, `paypal`, and `klarna` as express methods alongside `applepay`, `googlepay`, and `link`.*
 
 ## Headless & Custom Storefront Integration
 
@@ -77,6 +83,8 @@ Drive express endpoints on `CheckoutPaymentsApiController` under `/api/merchello
     "billingAddress": null
   },
   "providerData": null,
+  "acceptedTerms": true,
+  "acceptedRecurringBilling": null,
   "acceptsMarketing": null
 }
 
@@ -88,7 +96,7 @@ Drive express endpoints on `CheckoutPaymentsApiController` under `/api/merchello
 }
 ```
 
-`ExpressCheckoutAddressDto` maps JSON `line1` / `line2` / `city` / `region` to C# `AddressOne` / `AddressTwo` / `TownCity` / `CountyState` for wallet SDK compatibility. When `billingAddress` is `null`, billing mirrors shipping. Optional `acceptsMarketing` (`bool?`) preserves existing session/customer marketing consent when omitted (`null`) and applies explicit opt-in or opt-out when supplied.
+`ExpressCheckoutAddressDto` maps JSON `line1` / `line2` / `city` / `region` to C# `AddressOne` / `AddressTwo` / `TownCity` / `CountyState` for wallet SDK compatibility. When `billingAddress` is `null`, billing mirrors shipping. Pass `"acceptedTerms": true` when **Order Terms** (`CheckboxRequired`) is enabled, and `"acceptedRecurringBilling": true` when recurring billing authorization is required. Optional `acceptsMarketing` (`bool?`) preserves existing session/customer marketing consent when omitted (`null`) and applies explicit opt-in or opt-out when supplied.
 
 ### Express Adapter Scripts
 

@@ -7,7 +7,7 @@ description: Connect Merchello to ShipBob for automated 3PL order submission, we
 The built-in **ShipBob** provider (`key: "shipbob"`, [`ShipBobFulfilmentProvider.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/ShipBob/ShipBobFulfilmentProvider.cs)) connects Merchello to [ShipBob's](https://www.shipbob.com) REST API for order submission, cancellation, real-time webhook tracking, status polling, product sync, and inventory sync.
 
 !!! note "Requires Advanced Mode"
-    Fulfilment providers are configured under **Merchello > Providers > Fulfilment**, which is only visible in **Advanced Mode**. Switch modes in **Merchello > Store Settings** if you do not see the **Fulfilment** tab (see [Store Settings & Modes](../store-configuration/store-settings.md)).
+    Fulfilment providers are configured under **Merchello → Configuration & Developer → Providers → Fulfilment**, which is only visible in **Advanced Mode**. Switch modes in **Merchello → Configuration & Developer → Store Settings** if you do not see the **Fulfilment** tab (see [Store Settings & Modes](../store-configuration/store-settings.md)).
 
 ## Capabilities
 
@@ -15,11 +15,11 @@ Supports order submission, cancellation, webhooks, status polling, product sync,
 
 ## Step-by-Step Setup & Testing
 
-1. **Generate a ShipBob PAT:** In your ShipBob Dashboard (**Settings > Integrations > Developer API**), create a Personal Access Token with scopes: `orders_read`, `orders_write`, `products_read`, `products_write`, `inventory_read`, `webhooks_read`, `webhooks_write`. Also note your numeric **Channel ID** (**Settings > Channels**).
-2. **Configure in Merchello:** Open **Merchello > Providers > Fulfilment**, click **Configure** on **ShipBob**, enter your credentials and shipping-speed category mappings, and save.
-3. **Register webhooks & copy `WebhookSecret`:** Configure ShipBob webhooks to POST to `https://your-site.com/umbraco/merchello/webhooks/fulfilment/shipbob` and paste the **Webhook Secret** back into Merchello.
+1. **Generate a ShipBob PAT:** In your ShipBob Dashboard (**Settings → Integrations → Developer API**), create a Personal Access Token with scopes: `orders_read`, `orders_write`, `products_read`, `products_write`, `inventory_read`, `webhooks_read`, `webhooks_write`. Also note your numeric **Channel ID** (**Settings → Channels**).
+2. **Configure in Merchello:** Open **Merchello → Configuration & Developer → Providers → Fulfilment**, click **Configure** on **ShipBob**, enter your credentials and shipping-speed category mappings, and save.
+3. **Register webhooks & copy `WebhookSecret`:** Configure ShipBob webhooks to POST to `https://your-site.com/umbraco/merchello/webhooks/fulfilment/shipbob` (or `.../fulfilment/shipbob/{storeKey}` for multi-store overrides) and paste the **Webhook Secret** back into Merchello.
 4. **Verify connection & webhooks:** Click **Test** on the ShipBob card to verify API connectivity (`TestConnectionAsync` returns your active fulfillment center count) and run simulated webhook deliveries before assigning ShipBob to a supplier or warehouse.
-5. **Link to a Supplier or Warehouse:** Assign ShipBob under **Merchello > Suppliers > [Supplier]** (default) or **Merchello > Warehouses > [Warehouse]** (override).
+5. **Link to a Supplier or Warehouse:** Assign ShipBob under **Merchello → Logistics → Suppliers → [Supplier]** (default) or **Merchello → Logistics → Warehouses → [Warehouse]** (override).
 
 ## Configuration Fields
 
@@ -49,10 +49,11 @@ Shipping method resolution follows priority: **category mapping → `DefaultShip
 
 ## Webhooks & Polling
 
-Configure ShipBob webhooks to target:
+Configure ShipBob webhooks to target (rate-limited to **120 req/min per provider+IP** with a **2 MB** payload cap):
 
 ```text
 POST /umbraco/merchello/webhooks/fulfilment/shipbob
+POST /umbraco/merchello/webhooks/fulfilment/shipbob/{storeKey}  # multi-store override
 ```
 
 [`ShipBobStatusMapper`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/ShipBob/ShipBobStatusMapper.cs) handles these ShipBob webhook topics (date-versioned and legacy):
@@ -81,7 +82,7 @@ POST /umbraco/merchello/webhooks/fulfilment/shipbob
 ## Troubleshooting
 
 - **Connection test fails:** Confirm `ChannelId` and PAT scopes; enable `EnableDebugLogging` to inspect raw API responses.
-- **Webhooks rejected (`401`/`400`) or not arriving:** Confirm `WebhookSecret` is configured (empty secrets fail closed), verify your public HTTPS URL and server clock sync (300-second timestamp window), and inspect delivery logs in ShipBob.
+- **Webhooks rejected (`400` / `404`) or not arriving:** `400 Bad Request` indicates an invalid or missing signature (confirm `WebhookSecret` is configured—empty secrets fail closed—and check server clock sync against the 300-second replay window); `404 Not Found` indicates the ShipBob provider is disabled/unknown or the `{storeKey}` is unknown/inactive. Also verify your public HTTPS URL and inspect delivery logs in ShipBob.
 - **Orders stuck in `Processing`:** Verify ShipBob webhook subscriptions are active; `FulfilmentPollingJob` will pick up status updates every 15 minutes as a fallback.
 
 ## Next Steps

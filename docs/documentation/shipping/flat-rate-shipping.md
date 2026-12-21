@@ -12,13 +12,13 @@ Flat-rate shipping calculates checkout costs from database-configured destinatio
 
 ## Creating a Shipping Option
 
-Manage options under **Merchello > Shipping** (Simple Mode) or **Merchello > Warehouses > [Warehouse]** (Advanced Mode; see [Store Settings & Modes](../store-configuration/store-settings.md)), or via `POST /umbraco/api/v1/shipping-options` (`CreateShippingOptionDto`):
+Manage options under **Merchello → Logistics → Shipping** (Simple Mode) or **Merchello → Logistics → Warehouses → [Warehouse]** (Advanced Mode; see [Store Settings & Modes](../store-configuration/store-settings.md)), or via `POST /umbraco/api/v1/shipping-options` (`CreateShippingOptionDto`):
 
 | Field | Default | Description |
 | --- | --- | --- |
 | `name` / `warehouseId` | *(required)* | Customer-facing method name and owning warehouse |
 | `providerKey` | `"flat-rate"` | Provider key |
-| `fixedCost` | `null` | Fallback cost when no destination rate matches (`null` normalizes to `0` for `flat-rate`; `0` = free shipping) |
+| `fixedCost` | `null` | Fallback cost when no destination rate matches (`0` = free shipping). Only defaults to `0` when the option has zero `ShippingCosts`, zero `PriceTiers`, and zero `QuantityTiers`; otherwise unlisted destinations return `null` (ineligible), not free shipping |
 | `daysFrom` / `daysTo` | `3` / `5` | Estimated delivery window shown at checkout |
 | `isNextDay` / `nextDayCutOffTime` | `false` / `null` | Next-day delivery flag and optional UTC cutoff `TimeSpan` |
 | `allowsDeliveryDateSelection` | `false` | Enables delivery-date picker (`minDeliveryDays`, `maxDeliveryDays`, `allowedDaysOfWeek`, `isDeliveryDateGuaranteed`) |
@@ -31,14 +31,14 @@ Manage options under **Merchello > Shipping** (Simple Mode) or **Merchello > War
 | **Free Standard Shipping** | `flat-rate` option with `fixedCost: 0` (optionally add `excludedRegions`). |
 | **Free Shipping Over $X** | Add a **Price Tier** (`minOrderTotal: 75`, `rateMode: "FixedPerOrder"`, `rate: 0`) directly on the shipping option—or pair a normal option with an automatic **Free Shipping** discount ([Discounts Overview](../discounts/discounts-overview.md)). |
 | **Per-Item / Bulk Freight** | Add **Quantity Tiers** (`minQuantity: 1, maxQuantity: 5, rateMode: "FixedPerItem", rate: 3.50`; `minQuantity: 6, rateMode: "FixedPerOrder", rate: 15.00`). |
-| **Click & Collect / Pickup** | `flat-rate` option with `fixedCost: 0`, optional postcode rules and `allowsDeliveryDateSelection`. |
+| **Click & Collect / Local Pickup** | Use native **Click & Collect** (`pickup:{warehouseId}`), configured under **Merchello → Logistics → Shipping** (Simple Mode) or per warehouse under **Merchello → Logistics → Warehouses → [Warehouse]** (Advanced Mode). **Do not** use a `$0` flat-rate option—it sets `FulfillmentType = Parcel`, bypasses pickup statuses (`ReadyForPickup` / `PickedUp`) and pickup emails, and bypasses the 3PL exclusion guard. |
 | **Block Remote Postcodes / PO Boxes** | Postcode rule with `action: "Block"` (`OutcodeRange`, `NumericRange`, or `Prefix`), or `action: "Surcharge"` for remote fees. |
 
-## Destination Costs, Weight, Price &amp; Quantity Tiers, and Postcode Rules
+## Destination Costs, Weight, Price & Quantity Tiers, and Postcode Rules
 
 ### Destination Costs (`POST /shipping-options/{optionId}/costs`)
 
-`ShippingCostResolver.ResolveBaseCost()` resolves in strict priority: **State/Region** (`US` + `CA` → `$3.99`) → **Country** (`US` → `$5.99`, `GB` → `$12.99`) → **Universal** (`*` → `$19.99`) → **`FixedCost` fallback** (`0` when `null`). Payload: `{ "countryCode": "US", "regionCode": "CA", "cost": 3.99 }`.
+`ShippingCostResolver.ResolveBaseCost()` resolves in strict priority: **State/Region** (`US` + `CA` → `$3.99`) → **Country** (`US` → `$5.99`, `GB` → `$12.99`) → **Universal** (`*` → `$19.99`) → **`FixedCost` fallback** (only defaults to `0` when the option has zero `ShippingCosts`, zero `PriceTiers`, and zero `QuantityTiers`; when any costs or tiers are configured and `FixedCost` is `null`, unlisted destinations return `null` and are ineligible rather than free). Payload: `{ "countryCode": "US", "regionCode": "CA", "cost": 3.99 }`.
 
 ### Weight Tiers (`POST /shipping-options/{optionId}/weight-tiers`)
 
@@ -46,7 +46,7 @@ Adds a surcharge based on the shipping group's combined package weight (`kg`): `
 
 ### Price Tiers (`POST /shipping-options/{optionId}/price-tiers`)
 
-Sets shipping cost based on order subtotal brackets (`ShippingPriceTier`, persisted in `ShippingPriceTiersJson`). Supports **State &gt; Country &gt; `*`** location matching and two `ShippingPriceTierRateMode` modes:
+Sets shipping cost based on order subtotal brackets (`ShippingPriceTier`, persisted in `ShippingPriceTiersJson`). Supports **State > Country > `*`** location matching and two `ShippingPriceTierRateMode` modes:
 
 - `FixedPerOrder` (`0`): flat charge for orders within `[minOrderTotal, maxOrderTotal)` (set `rate: 0` for free shipping over a threshold).
 - `PercentageOfSubtotal` (`10`): charges a percentage of the group subtotal (e.g., `rate: 8` = 8% freight fee).
@@ -66,7 +66,7 @@ Sets shipping cost based on order subtotal brackets (`ShippingPriceTier`, persis
 
 ### Quantity Tiers (`POST /shipping-options/{optionId}/quantity-tiers`)
 
-Sets shipping cost based on total shippable item count (`ShippingQuantityTier`, persisted in `ShippingQuantityTiersJson`). Supports **State &gt; Country &gt; `*`** location matching and two `ShippingQuantityTierRateMode` modes:
+Sets shipping cost based on total shippable item count (`ShippingQuantityTier`, persisted in `ShippingQuantityTiersJson`). Supports **State > Country > `*`** location matching and two `ShippingQuantityTierRateMode` modes:
 
 - `FixedPerOrder` (`0`): single flat cost for the matching item-count bracket.
 - `FixedPerItem` (`10`): multiplies `rate * itemCount` (ideal for per-box or per-bottle shipping).

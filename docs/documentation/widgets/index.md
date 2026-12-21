@@ -7,8 +7,8 @@ description: Drop-in Web Components and customizable Razor ViewComponents to add
 
 Merchello ships **two complementary widget layers** so you can add enterprise ecommerce to an existing Umbraco site — or a headless SPA — in minutes without rebuilding storefront plumbing:
 
-1. **Drop-In Web Components (`<merchello-*>`)** — zero-CDN, self-hosted Lit elements served at stable unhashed URLs under `/App_Plugins/Merchello/js/storefront/`. Copy and paste plain HTML into Umbraco Razor views, Next.js, Vue, Astro, or static pages.
-2. **Customizable Razor Widgets (`Merchello*` ViewComponents &amp; TagHelpers)** — server-side rendered (SSR) Razor components shipped inside `Umbraco.Community.Merchello`. Drop any `.cshtml` override into `~/Views/Shared/Merchello/Widgets/` to own 100% of the HTML and CSS while Merchello handles multi-store routing, gross/net tax, multi-currency conversion, and Umbraco Media resolution.
+1. **Drop-In Web Components (`<merchello-*>`)** — zero-CDN, self-hosted Lit elements served at stable unhashed URLs under `/App_Plugins/Merchello/js/storefront/` (**13 Web Components** shipped across **14 JS bundles**, including the all-in-one `widgets.js`). Copy and paste plain HTML into Umbraco Razor views, Next.js, Vue, Astro, or static pages.
+2. **Customizable Razor Widgets (`Merchello*` ViewComponents & TagHelpers)** — **17 server-side Razor ViewComponents** and **8 ergonomic TagHelpers** (**30 widgets** total across both layers) shipped inside `Umbraco.Community.Merchello`. Drop any `.cshtml` override into `~/Views/Shared/Merchello/Widgets/` to own 100% of the HTML and CSS while Merchello handles multi-store routing, gross/net tax, multi-currency conversion, and Umbraco Media resolution.
 
 <div class="merch-gallery" markdown="1">
 <figure class="merch-shot" markdown="1">
@@ -38,11 +38,11 @@ Merchello ships **two complementary widget layers** so you can add enterprise ec
 
 ```mermaid
 flowchart LR
-    Head["&lt;merchello-storefront-head /&gt;<br/>Storefront Context + widgets.js + widgets.css"] --> WC["9 Web Components (&lt;merchello-*&gt;)<br/>Mini-Cart · Search · Country · Add-to-Cart<br/>Grid · Upsells · Availability · Gift Cards · Account"]
-    Head --> RCL["12 Razor Widgets (RCL ViewComponents)<br/>SSR Price · Product Card · Product Grid<br/>+ Pre-Wired Storefront Wrappers"]
-    RCL -->|Override .cshtml| Site["~/Views/Shared/Merchello/Widgets/<br/>Your Custom Tailwind / Bootstrap Markup"]
+    Head["merchello-storefront-head\nStorefront Context + widgets.js + widgets.css"] --> WC["13 Web Components (14 JS bundles)\nMini-Cart · Search · Country · Add-to-Cart · Grid · Upsells\nAvailability · Back-in-Stock · Gift Cards · Account\nReviews · Star Rating · Reviews Carousel"]
+    Head --> RCL["17 Razor ViewComponents + 8 TagHelpers\nSSR Price · Card · Grid · Review Schema\n+ 12 Pre-Wired Storefront Wrappers"]
+    RCL -->|Override .cshtml| Site["~/Views/Shared/Merchello/Widgets/\nYour Custom Tailwind / Bootstrap Markup"]
     WC --> API["/api/merchello/storefront/* · /catalog/* · /account/*"]
-    RCL --> Core["IStorefrontContextService · IProductService · ITaxService"]
+    RCL --> Core["IStorefrontContextService · IProductService · ITaxService · IReviewService"]
 ```
 
 ## 60-Second Quickstart (Umbraco Razor)
@@ -90,6 +90,8 @@ flowchart LR
 
 ## Complete Widget Catalog
 
+Merchello ships **30 widgets** across its two layers: **13 Web Components** (`14` JS bundles including `widgets.js`) and **17 Razor ViewComponents** (with **8 ergonomic TagHelpers**).
+
 | Capability | Web Component | Razor ViewComponent / TagHelper |
 |------------|---------------|----------------------------------|
 | Storefront head bootstrap | — *(manual `<script>`)* | `<merchello-storefront-head />` / `MerchelloStorefrontHead` |
@@ -102,8 +104,13 @@ flowchart LR
 | Live product search & autocomplete | `<merchello-product-search>` | `MerchelloProductSearch` |
 | Product & basket upsells | `<merchello-upsells>` | `MerchelloUpsells` |
 | Stock & shipping availability badge | `<merchello-product-availability>` | `MerchelloProductAvailability` |
+| Back-in-stock waitlist ("Notify Me") | `<merchello-back-in-stock>` | `MerchelloBackInStock` |
 | Gift card balance lookup | `<merchello-gift-card-balance>` | `MerchelloGiftCardBalance` |
 | Customer account portal | `<merchello-account-portal>` | `MerchelloAccountPortal` |
+| Product reviews section | `<merchello-product-reviews>` | `<merchello-product-reviews />` / `MerchelloProductReviews` |
+| Compact star rating badge | `<merchello-star-rating>` | `<merchello-star-rating />` / `MerchelloStarRating` |
+| Storewide verified reviews carousel | `<merchello-reviews-carousel>` | `<merchello-reviews-carousel />` / `MerchelloReviewsCarousel` |
+| Schema.org review JSON-LD | — *(SSR only)* | `<merchello-review-schema />` / `MerchelloReviewSchema` |
 
 ## Cross-Widget Event Bus
 
@@ -111,10 +118,11 @@ All Merchello widgets coordinate automatically through standard browser `CustomE
 
 | Event Name | Fired By | Reacted To By |
 |------------|----------|---------------|
-| `merchello:cart-updated` | `<merchello-add-to-cart>`, `<merchello-mini-cart>`, `<merchello-product-grid>`, `<merchello-upsells>`, `<merchello-account-portal>` (reorder), Starter Site Alpine store | `<merchello-mini-cart>`, `<merchello-upsells>`, custom scripts |
+| `merchello:cart-updated` | `<merchello-add-to-cart>`, `<merchello-mini-cart>`, `<merchello-product-grid>`, `<merchello-upsells>`, `<merchello-account-portal>` (reorder & sign-out), `<merchello-country-switcher>` (`{ action: "locale" }`), Starter Site Alpine store | `<merchello-mini-cart>`, `<merchello-upsells>`, custom scripts |
 | `merchello:open-cart` | `<merchello-add-to-cart>`, `<merchello-product-grid>`, `<merchello-upsells>` (when `open-cart` is enabled) | `<merchello-mini-cart>` (opens slide-over drawer) |
-| `merchello:country-changed` | `<merchello-country-switcher>` | `<merchello-mini-cart>`, `<merchello-product-search>`, `<merchello-product-grid>`, `<merchello-upsells>`, `<merchello-product-availability>` |
+| `merchello:country-changed` | `<merchello-country-switcher>` | `<merchello-mini-cart>`, `<merchello-product-search>`, `<merchello-product-grid>`, `<merchello-upsells>`, `<merchello-product-availability>`, `<merchello-back-in-stock>` |
 | `merchello:currency-changed` | `<merchello-country-switcher>` | `<merchello-mini-cart>`, `<merchello-product-search>`, `<merchello-product-grid>`, `<merchello-upsells>` |
+| `merchello:back-in-stock-subscribed` | `<merchello-back-in-stock>` (`detail: { productId, alreadySubscribed }`) | Custom analytics / storefront scripts |
 
 Triggering widget updates from your own custom JavaScript takes one line:
 
@@ -125,6 +133,7 @@ window.dispatchEvent(new CustomEvent("merchello:open-cart"));
 
 ## Next Steps
 
-- [Web Components Reference](web-components.md) — attributes, script URLs, and copy-paste HTML for all 9 `<merchello-*>` elements
-- [Customizable Razor Widgets](razor-widgets.md) — TagHelpers, ViewComponents, and overriding `.cshtml` templates
+- [Web Components Reference](web-components.md) — attributes, script URLs, and copy-paste HTML for all 13 `<merchello-*>` elements
+- [Customizable Razor Widgets](razor-widgets.md) — all 17 ViewComponents, 8 TagHelpers, and overriding `.cshtml` templates
 - [Styling & Copy-Paste Recipes](recipes-and-styling.md) — CSS variables, `::part()` theming, Tailwind/Bootstrap examples, and full page recipes
+- [Product Reviews](../products/product-reviews.md) — native reviews moderation, photo uploads, verified buyers, and rich snippets

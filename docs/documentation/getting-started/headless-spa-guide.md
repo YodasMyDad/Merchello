@@ -6,7 +6,7 @@ description: End-to-end guide to running Merchello headless with Next.js, Nuxt, 
 
 Merchello runs fully headless behind Next.js, Nuxt, React, Vue, Astro, or mobile webviews while Umbraco manages CMS content and Merchello powers catalog, pricing, tax, shipping, discounts, payments, fulfilment, and orders.
 
-When integrated Razor views are disabled (`EnableCheckout: false`, `EnableProductRendering: false`), **all public JSON APIs under `/api/merchello/*` stay active** and publish under the [`merchello-storefront` OpenAPI specification](../api/openapi-swagger.md) (**13** public storefront controllers).
+When integrated Razor views are disabled (`EnableCheckout: false`, `EnableProductRendering: false`), **all public JSON APIs under `/api/merchello/*` stay active** and publish under the [`merchello-storefront` OpenAPI specification](../api/openapi-swagger.md) (**15** public storefront controllers).
 
 ## 1. Choose Your Deployment Architecture
 
@@ -49,7 +49,7 @@ Merchello tracks guest baskets (`MerchBasketId`), checkout sessions (`.AspNetCor
 
     Hosting the SPA on `https://shop.example.com` and calling Umbraco on `https://api.example.com` requires all four pieces:
 
-    1. **Explicit CORS with credentials** in `Program.cs` (`.WithOrigins(...)` + `.AllowCredentials()`).
+    1. **Explicit CORS with credentials** in `Program.cs` (`.WithOrigins(...)` + `.AllowCredentials()`, and ensuring `Access-Control-Allow-Headers` permits `X-Requested-With` or `X-Merchello-Csrf` for storefront/checkout/account/review mutations).
     2. **Cross-site Merchello & Session cookies** via `"Merchello:Cookies": { "SameSite": "None" }` in `appsettings.json`.
     3. **Cross-site Umbraco member auth cookie** via `ConfigureApplicationCookie` in `Program.cs` (required for sign-in, account portal, saved cards, post-purchase upsells, and digital downloads).
     4. **HTTPS on both origins:** browsers drop `SameSite=None; Secure` cookies on `http://` pages (use Option A's dev proxy locally if your SPA runs on `http://localhost:3000`).
@@ -94,11 +94,11 @@ You can build your entire UI from JSON APIs, **or** drop Merchello's self-hosted
 </figure>
 </div>
 
-See [Web Components Reference](../widgets/web-components.md) for all 9 elements and attributes.
+See [Web Components Reference](../widgets/web-components.md) for all 13 elements and attributes.
 
 ## 3. Configure `appsettings.json`, Store Settings & `Program.cs`
 
-Disable Razor route hijacking in `appsettings.json` and set **Website URL** (e.g. `https://shop.example.com`) under **Merchello → Store Settings → Store**:
+Disable Razor route hijacking in `appsettings.json` and set **Website URL** (e.g. `https://shop.example.com`) under **Merchello → Store Settings → Store & Currency**:
 
 ```json
 {
@@ -117,7 +117,7 @@ Disable Razor route hijacking in `appsettings.json` and set **Website URL** (e.g
 | --- | --- |
 | `EnableCheckout: false` | Disables `/checkout/*` and `/checkout/reset-password` (`404`); all `/api/merchello/checkout/*` endpoints stay active. |
 | `EnableProductRendering: false` | Disables `ProductContentFinder` virtual product URLs. |
-| **Store Settings → Store → Website URL** | Canonical origin for email links, `POST /forgot-password` `resetBaseUrl` validation, and trusted WorldPay 3DS `postMessage` origin. |
+| **Store Settings → Store & Currency → Website URL** | Canonical origin for email links, `POST /forgot-password` `resetBaseUrl` validation, and trusted WorldPay 3DS `postMessage` origin. |
 | `Cookies:SameSite` / `Domain` / `Path` | Omit `SameSite` behind a same-origin proxy (keeps `Lax` + `Strict` for `ConfirmationToken`). Setting `"None"` enforces `Secure = true` across all storefront/checkout cookies and aligns `SessionOptions.Cookie`. Set `Domain` (e.g. `".example.com"`) to share cookies across subdomains. |
 | `AbandonedCheckout:RecoveryUrlBase` | Appended to `WebsiteUrl` in recovery emails (e.g. `/recover-cart/{token}`); your SPA calls `GET /api/merchello/checkout/recover/{token}`. |
 
@@ -145,9 +145,10 @@ builder.CreateUmbracoBuilder()
 `StorefrontCatalogApiController` exposes cached, multi-store (`X-Merchello-Store`), localized (`Accept-Language` / `?culture=`), Market/Price-List-aware endpoints serving only active published products with zero merchant internals (`CostOfGoods`, `ProtectedExtendedData`) exposed:
 
 - `GET /api/merchello/storefront/catalog/products` & `/products/{*slugOrId}`
-- `GET /api/merchello/storefront/catalog/collections` & `/collections/{slug}/products`
+- `GET /api/merchello/storefront/catalog/collections`, `/collections/{slug}` & `/collections/{slug}/products`
 - `GET /api/merchello/storefront/catalog/product-types` & `/filters`
 - `GET /api/merchello/storefront/catalog/search?q=...` & `/search/suggest?q=...`
+- `GET/POST /api/merchello/storefront/reviews/*` (product/store reviews, summaries, photos, helpful votes) & `/api/merchello/storefront/back-in-stock/*` (waitlist status, subscribe, unsubscribe)
 
 Enable `MerchelloStore.HeadlessCatalogRequireApiKey` to require a `catalog:read` API key in `X-Merchello-Api-Key`. See [Headless Catalog API & Product Search](../products/product-search.md). *(For bespoke ERP/PIM projections, inject `IProductService`, `IStorefrontContextService`, `ICurrencyConversionService`, and `IMediaUrlResolver` in a custom controller.)*
 
@@ -158,12 +159,13 @@ All five catalog property editors implement `IDeliveryApiPropertyValueConverter`
 | Property Editor | Delivery API DTO | Key Fields |
 | --- | --- | --- |
 | Product Picker | `DeliveryApiProductDto[]` | `id`, `productRootId`, `name`, `rootName`, `sku`, `price`, `onSale`, `previousPrice`, `availableForPurchase`, `canPurchase`, `default`, `isDigitalProduct`, `url`, `rootUrl`, `images` |
-| Collection / Product Type Pickers | `DeliveryApiCollectionDto[]` / `DeliveryApiProductTypeDto[]` | `id`, `name` (+ `alias` on product types) |
+| Collection Picker | `DeliveryApiCollectionDto[]` | `id`, `name`, `slug`, `description`, `imageMediaKey`, `imageUrl`, `pageTitle`, `metaDescription`, `noIndex`, `defaultSortOrder`, `collectionType` |
+| Product Type Picker | `DeliveryApiProductTypeDto[]` | `id`, `name`, `alias` |
 | Filter Group / Filter Value Pickers | `DeliveryApiFilterGroupDto[]` / `DeliveryApiFilterDto[]` | `id`, `name`, `sortOrder`, `filters` / `hexColour`, `image`, `imageUrl`, `productFilterGroupId` |
 
 ### Generate a Typed TypeScript Client
 
-`merchello-storefront` documents **all 13 public SPA controllers** (Storefront, Catalog, Account, Saved Payment Methods, Upsells, Checkout, Checkout Payments, Gift Cards, Checkout Log, Post-Purchase Upsells, Draft Order Checkout, Downloads, Public Feeds):
+`merchello-storefront` documents **all 15 public SPA controllers** (Storefront, Catalog, Reviews, Back-in-Stock Waitlist, Account, Saved Payment Methods, Upsells, Checkout, Checkout Payments, Gift Cards, Checkout Log, Post-Purchase Upsells, Draft Order Checkout, Downloads, Public Feeds):
 
 ```bash
 # Umbraco 17: /umbraco/swagger/merchello-storefront/swagger.json
@@ -175,7 +177,7 @@ npx @openapitools/openapi-generator-cli generate \
 
 ## 5. End-to-End SPA Flow
 
-Wrap `fetch` once so `credentials: 'include'` (and `X-Merchello-Store` on multi-store sites) is always sent:
+Wrap `fetch` once so `credentials: 'include'`, `X-Requested-With: XMLHttpRequest` (required by `StorefrontCsrfValidator`), and optional `X-Merchello-Store` on multi-store sites are always sent:
 
 ```ts
 const API_BASE = import.meta.env.VITE_MERCHELLO_API_BASE ?? ''; // '' for same-origin proxy
@@ -185,6 +187,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     credentials: 'include', ...init,
     headers: {
       'Content-Type': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
       ...(STORE_KEY ? { 'X-Merchello-Store': STORE_KEY } : {}),
       ...init.headers,
     },
@@ -196,24 +199,29 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
 }
 ```
 
+!!! warning "CSRF header required on all 8 storefront/checkout/account/review mutation controllers"
+    `StorefrontCsrfValidator` enforces `X-Requested-With: XMLHttpRequest` (or `X-Merchello-Csrf: 1`) plus trusted `Origin`/`Referer` checks across **all 8** mutating storefront controllers (`StorefrontApiController`, `CheckoutApiController`, `CheckoutGiftCardsApiController`, `CheckoutPaymentsApiController`, `CustomerAccountApiController`, `PostPurchaseUpsellController`, `StorefrontReviewsApiController`, and `StorefrontSavedPaymentMethodsController`) — not just `/api/merchello/account/*`. On split-origin SPAs, your CORS policy must allow credentials (`AllowCredentials()`) and allow `X-Requested-With` / `X-Merchello-Csrf` in `Access-Control-Allow-Headers` (covered by `.AllowAnyHeader()`, or list them explicitly).
+
 ### Storefront, Basket & Checkout Lifecycle
 
 1. **Bootstrap:** `GET /api/merchello/storefront/context` hydrates country, display currency, `displayPricesIncTax`, member login state, and basket badge totals. For multi-language SPAs, call `GET /api/merchello/storefront/localization?culture=de-DE` to retrieve Merchello's 28-language UI strings and `direction` (`ltr`/`rtl`).
-2. **Cart &amp; Custom Uploads:** `POST /api/merchello/storefront/basket/add` (pass variant `Product.Id`, not `ProductRoot.Id`; attach `customProperties` for text/date/file personalization after uploading via `POST /api/merchello/storefront/custom-uploads`) and `GET /api/merchello/storefront/basket?includeAvailability=true`.
-3. **Checkout state:** `GET /api/merchello/checkout/state` → `POST /initialize` (recalculates on country/region/postal change) → `POST /addresses` (pass `password` to register inline; required for digital products) → `POST /shipping` (`selections: { [groupId]: selectionKey }`, skipped when `requiresShipping === false`) → optional `POST /discount/apply` or `/gift-cards/apply`.
+2. **Cart, Custom Uploads, Reviews & Waitlist:** `POST /api/merchello/storefront/basket/add` (pass variant `Product.Id`, not `ProductRoot.Id`; attach `customProperties` for text/date/file personalization after uploading via `POST /api/merchello/storefront/custom-uploads`) and `GET /api/merchello/storefront/basket?includeAvailability=true`. On product pages, integrate `/api/merchello/storefront/reviews/*` (product summaries, paginated reviews, photo uploads, submissions, helpful votes) and `/api/merchello/storefront/back-in-stock/*` (waitlist status/subscribe/unsubscribe).
+3. **Checkout state:** `GET /api/merchello/checkout/state` → `POST /initialize` (recalculates on country/region/postal change) → optional `POST /fulfillment-mode` (shipping vs Click & Collect local pickup) → `POST /addresses` (pass `password` to register inline; required for digital products) → `POST /shipping` (`selections: { [groupId]: selectionKey }`, skipped when `requiresShipping === false`) → optional `POST /notes` (order notes, delivery instructions, gift options) → optional `POST /promo-code/apply` (unified discount/gift-card entry), `POST /discount/apply`, `POST /gift-cards/apply`, or `POST /gift-cards/apply-store-credit` (1-click customer store credit).
 4. **Payment (branch on `integrationType`):**
    - **Redirect (`0`):** `POST /api/merchello/checkout/pay` with your SPA's `returnUrl`/`cancelUrl` → redirect to `session.redirectUrl` → on `/checkout/return`, forward query string to `GET /api/merchello/checkout/return{search}` (poll ~3s if awaiting webhook).
    - **HostedFields (`10`):** `POST /pay` → mount provider SDK (or Merchello's `session.adapterUrl`; for split-origin set `window.MerchelloPayment = { apiBaseUrl: API_BASE, ... }`) → submit token + `idempotencyKey` to `POST /process-payment`.
    - **Widget (`20`; PayPal / Shop Pay):** `POST /api/merchello/checkout/{providerAlias}/create-order` → `POST .../capture-order`.
    - **DirectForm (`30`; Purchase Order):** `POST /pay` (fetches `session.formFields`, no invoice created yet) → `POST /process-direct-payment`.
    - **Saved Payment Method:** Single call `POST /process-saved-payment` with `{ savedPaymentMethodId, idempotencyKey }` (no prior `/pay` needed).
+   - **Free / `$0` Trial Orders:** Single call `POST /complete-free-order` when the payable balance due today is zero (e.g. 100% discount, gift card/store credit coverage, or `$0` upfront trial).
    - **Express Wallets:** `GET /express-config` → `POST /express/quote` → optional `POST /express-payment-intent` → `POST /express`.
-5. **Post-purchase & confirmation:** Every payment completion DTO includes `hasPostPurchaseOffers`:
+5. **Post-purchase, confirmation & guest order tracking:** Every payment completion DTO includes `hasPostPurchaseOffers`:
    - If `true`, route to `/checkout/post-purchase/{invoiceId}` and call `/api/merchello/checkout/post-purchase/{invoiceId}[/preview|/add|/skip]`.
    - On confirmation, call `GET /api/merchello/checkout/confirmation/{invoiceId}` (`Cache-Control: no-store`; requires signed `Merchello.ConfirmationToken` cookie or authenticated owning member, else `403`).
+   - For persistent guest order tracking outside the session cookie, call `GET /api/merchello/checkout/order-status/{token}` (signed order-status link from emails) or `POST /api/merchello/checkout/order-lookup` (order number + email lookup).
 6. **Account portal, downloads, password reset & recovery:**
    - **Customer Account & Downloads:** `/api/merchello/account/*` and `/api/merchello/downloads/*` return **`401` JSON** (never HTML redirects) when unauthenticated.
-   - **Account CSRF header:** custom clients must send `X-Requested-With: XMLHttpRequest` or `X-Merchello-Csrf: 1` on every mutating (`POST`/`PUT`/`DELETE`) `/api/merchello/account/*` call, or they get `403`. For split-origin, the SPA origin must equal **Store Settings → Store → Website URL** or be allowed **with credentials** by your CORS policy (which must also allow that header).
+   - **CSRF origin rules:** On every mutating (`POST`/`PUT`/`DELETE`) call to the 8 CSRF-protected storefront/checkout/account/review controllers, send `X-Requested-With: XMLHttpRequest` (or `X-Merchello-Csrf: 1`), otherwise requests receive `403`. For split-origin SPAs, the origin must equal **Store Settings → Store & Currency → Website URL** or be allowed **with credentials** by your CORS policy (with `Access-Control-Allow-Headers` permitting `X-Requested-With` / `X-Merchello-Csrf`).
    - **Password Reset:** `POST /api/merchello/checkout/forgot-password` with `{ email, resetBaseUrl }` (origin must match `Store:WebsiteUrl`) → `POST /validate-reset-token` → `POST /reset-password`.
    - **Abandoned Carts:** `GET /api/merchello/checkout/recover/{token}` restores `MerchBasketId`.
 
@@ -222,15 +230,15 @@ For full request/response DTOs and status codes, see [Storefront API Reference](
 ## 6. Headless Go-Live Checklist
 
 - [ ] `"Merchello:EnableCheckout": false` and `"Merchello:EnableProductRendering": false` set in `appsettings.json`
-- [ ] **Store Settings → Store → Website URL** matches your SPA's production HTTPS origin
-- [ ] Same-origin proxy **or** explicit CORS (`AllowCredentials()`) + `Merchello:Cookies:SameSite = "None"` + `ConfigureApplicationCookie` over HTTPS
-- [ ] Every browser `fetch()` sends `credentials: 'include'`
+- [ ] **Store Settings → Store & Currency → Website URL** matches your SPA's production HTTPS origin
+- [ ] Same-origin proxy **or** explicit CORS (`AllowCredentials()` + `Access-Control-Allow-Headers` permitting `X-Requested-With` / `X-Merchello-Csrf`) + `Merchello:Cookies:SameSite = "None"` + `ConfigureApplicationCookie` over HTTPS
+- [ ] Every browser `fetch()` sends `credentials: 'include'` and mutating requests include `X-Requested-With: XMLHttpRequest` (or `X-Merchello-Csrf: 1`)
 - [ ] Payment gateway webhooks point to your Umbraco backend (`/umbraco/merchello/webhooks/payments/{providerAlias}`)
 - [ ] `returnUrl` / `cancelUrl` point to your SPA routes, branching on `hasPostPurchaseOffers` before `GET /api/merchello/checkout/confirmation/{invoiceId}`
 - [ ] `Merchello__DownloadTokenSecret` (≥ 32 chars) configured via environment variable/Key Vault if selling digital products
 
 ## Related Guides
 
-- [Headless Catalog API &amp; Product Search](../products/product-search.md) | [Storefront Widgets Overview](../widgets/index.md) | [Customer Account Portal](../storefront/drop-in-widgets.md) | [Multi-Store Storefront &amp; Routing](../global-commerce/multi-store-storefront.md)
+- [Headless Catalog API & Product Search](../products/product-search.md) | [Storefront Widgets Overview](../widgets/index.md) | [Customer Account Portal](../storefront/drop-in-widgets.md) | [Multi-Store Storefront & Routing](../global-commerce/multi-store-storefront.md)
 - [Storefront API Reference](../api/storefront-api.md) | [Checkout API Reference](../api/checkout-api.md)
 - [OpenAPI / Swagger Documentation](../api/openapi-swagger.md) | [Configuration Reference](./configuration-reference.md)

@@ -44,18 +44,25 @@ flowchart LR
 !!! warning "Key invariant"
     `TaxGroupId`, `ProductTypeId`, option definitions, default packages, and `AllowExternalCarrierShipping` live on **`ProductRoot`** and flow down to every variant and order line item. SKU, net `Price`, stock (`ProductWarehouses`), and shipping restrictions live on **`Product`**.
 
-### Product Shapes
+## Product Shapes
 
 | Shape | Model | Example |
 | --- | --- | --- |
 | **Simple** | 1 `ProductRoot` + 1 default `Product` (no variant options) | Ceramic mug, book |
 | **Variant** | 1 `ProductRoot` + N `Product` variants from `IsVariant = true` options | Apparel (colour × size) |
-| **With add-ons &amp; custom inputs** | Simple/variant + `IsVariant = false` options (`PriceAdjustment`, `CostAdjustment`, `SkuSuffix`, text/date/file uploads) | Gift wrap (+£4.99), engraving, artwork upload |
+| **With add-ons & custom inputs** | Simple/variant + `IsVariant = false` options (`PriceAdjustment`, `CostAdjustment`, `SkuSuffix`, text/date/file uploads) | Gift wrap (+£4.99), engraving, artwork upload |
 | **Digital** | `IsDigitalProduct = true`, 1 default `Product`, no warehouses/shipping, add-ons only, member account required | Ebooks, software licenses, audio |
 | **Bundle / Kit** | `IsBundle = true` with `ProductBundleComponent` rows (`PrePacked` or `ExplodeComponents` floor stock) | Gift sets, starter packs ([Bundles](bundles.md)) |
-| **Subscription** | Recurring billing cadence (`Daily`/`Weekly`/`Monthly`/`Yearly`, optional trial) across Stripe, PayPal, Braintree | Coffee club, SaaS seat ([Subscriptions](subscriptions.md)) |
+| **Subscription** | Recurring billing cadence (`Daily`/`Weekly`/`Monthly`/`Yearly`, optional trial) or Subscribe & Save selling plans across Stripe, PayPal, Braintree | Coffee club, SaaS seat ([Subscriptions](subscriptions.md)) |
 
-## Publishing Lifecycle &amp; Scheduling (`ProductStatus`)
+## Merchant Setup (Backoffice First)
+
+1. Open **Merchello → Catalog & Marketing → Products** and click **Add Product** (or import in bulk via [DataSync Import & Export](./product-import-export.md)).
+2. On the **Details** tab, set the **Name**, **Tax Group**, **Product Type**, **Collections**, **Status** (`Draft`, `Active`, or `Archived` with optional publish/unpublish dates), **Vendor**, **Tags**, and **Description**.
+3. Configure **Options** (variant options generate SKUs; non-variant options add extras or personalization inputs), **Variants / Pricing & Stock** (SKU, price, optional scheduled sale dates, and per-warehouse inventory), **Media**, and **SEO**.
+4. Save to publish the virtual storefront route (`/{RootUrl}`) and automatically sync search indexes and Smart Collections.
+
+## Publishing Lifecycle & Scheduling (`ProductStatus`)
 
 Every `ProductRoot` tracks its publishing state (`ProductRoot.Status`) and optional schedule window (`PublishAtUtc`, `UnpublishAtUtc`):
 
@@ -65,7 +72,7 @@ Every `ProductRoot` tracks its publishing state (`ProductRoot.Status`) and optio
 | **`Active`** *(default)* | `10` | Live on storefront while `IsCurrentlyPublished()` is `true` (`PublishAtUtc <= now` and `UnpublishAtUtc > now`) |
 | **`Archived`** | `20` | Removed from storefront and search index (also auto-set when `UnpublishAtUtc <= nowUtc`) |
 
-`ProductPublishingScheduleJob` polls every minute (`HostedServiceRuntimeGate`), transitioning scheduled products between `Draft` &rarr; `Active` and `Active` &rarr; `Archived`, detecting scheduled sale window transitions (`SaleStartUtc` / `SaleEndUtc`), invoking `IProductSearchService.IndexProductAsync` / `RemoveProductAsync`, refreshing affected Smart Collections, and invalidating `Constants.CacheTags.Catalog` and `Constants.CacheTags.Search`.
+`ProductPublishingScheduleJob` polls every minute (`HostedServiceRuntimeGate`), transitioning scheduled products between `Draft` → `Active` and `Active` → `Archived`, detecting scheduled sale window transitions (`SaleStartUtc` / `SaleEndUtc`), invoking `IProductSearchService.IndexProductAsync` / `RemoveProductAsync`, refreshing affected Smart Collections, and invalidating `Constants.CacheTags.Catalog` and `Constants.CacheTags.Search`.
 
 ### Scheduled Price Sales (`SaleStartUtc` / `SaleEndUtc`)
 
@@ -105,7 +112,7 @@ Merchello provides built-in merchant catalog operations across both Backoffice a
 
 ## Creating Products, Classification & Media
 
-Manage products in **Merchello > Products**, via [CSV Import / Export](./product-import-export.md), or in code through [`IProductService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Services/Interfaces/IProductService.cs) (never `new ProductRoot { ... }`, so slugs, variant keys, notifications, and invariants stay valid):
+Manage products in **Merchello → Catalog & Marketing → Products**, via [DataSync Import / Export](./product-import-export.md), or in code through [`IProductService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Services/Interfaces/IProductService.cs) (never `new ProductRoot { ... }`, so slugs, variant keys, notifications, and invariants stay valid):
 
 ```csharp
 var createResult = await productService.CreateProductRoot(new CreateProductRootDto
@@ -137,9 +144,10 @@ var createResult = await productService.CreateProductRoot(new CreateProductRootD
 
 | Concern | `ProductRoot` ([source](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Models/ProductRoot.cs)) | `Product` ([source](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Models/Product.cs)) |
 | --- | --- | --- |
-| **Identity &amp; Lifecycle** | `Id`, `RootName`, `RootUrl`, `Status`, `PublishAtUtc`, `UnpublishAtUtc`, `Vendor` | `Id`, `ProductRootId`, `Default`, `Name`, `Url`, `Sku`, `Gtin`, `SupplierSku`, `IsPreOrder`, `ExpectedReleaseDateUtc` |
-| **Pricing** | - | `Price` (net store currency), `CostOfGoods`, `PreviousPrice`, `OnSale` |
-| **Availability & Stock** | `ProductRootWarehouses` (priority) | `AvailableForPurchase`, `CanPurchase`, `ProductWarehouses` (incl. `AllowBackorder`, `BackorderLimit`), `TotalStock` |
+| **Identity & Lifecycle** | `Id`, `RootName`, `RootUrl`, `Status`, `PublishAtUtc`, `UnpublishAtUtc`, `Vendor` | `Id`, `ProductRootId`, `Default`, `Name`, `Url`, `Sku`, `Gtin`, `SupplierSku`, `IsPreOrder`, `ExpectedReleaseDateUtc` |
+| **Pricing & Sales** | - | `Price` (net store currency), `CostOfGoods`, `PreviousPrice`, `OnSale`, `SaleStartUtc`, `SaleEndUtc` |
+| **Availability & Stock** | `ProductRootWarehouses` (priority) | `AvailableForPurchase`, `CanPurchase`, `ProductWarehouses` *(incl. `AllowBackorder`, `BackorderLimit`; total stock is computed from `ProductWarehouses` rather than stored as a column)* |
+| **Bundles & Subscriptions** | `IsSubscriptionProduct`, `SubscriptionBillingInterval`, `SubscriptionBillingIntervalCount`, `SubscriptionTrialDays`, `ProductRootSellingPlanGroups` | `IsBundle`, `BundleFulfilmentMode`, `BundleComponents` |
 | **Tax & Classification** | `TaxGroupId`, `ProductTypeId`, `Collections`, `ProductRootTags` | Inherited from root; `Filters` per variant |
 | **Options** | `ProductOptions` (variant + add-on) | `VariantOptionsKey` (comma-separated option value IDs) |
 | **Media & Content** | `RootImages`, `Description`, `ViewAlias`, `ElementTypeAlias`, `ElementPropertyData` | `Images`, `ExcludeRootProductImages` |
@@ -149,7 +157,7 @@ var createResult = await productService.CreateProductRoot(new CreateProductRootD
 
 ## Related Guides
 
-- [Variants, Options, and Add-ons](./variants-and-options.md)
+- [Variants, Options, and Add-ons](./variants-and-options.md) · [Product Reviews & Ratings](./product-reviews.md)
 - [Product Page Routing](./product-routing.md) · [Building Product Views](./product-views.md)
 - [Digital Products](./digital-products.md) · [Product Types & Collections](./collections-and-categories.md)
-- [Inventory and Stock](./inventory-and-stock.md) · [Product Import / Export (CSV)](./product-import-export.md)
+- [Inventory and Stock](./inventory-and-stock.md) · [Product Import / Export (DataSync)](./product-import-export.md)

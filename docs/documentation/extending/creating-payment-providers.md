@@ -72,6 +72,7 @@ public class AcmePaymentProvider : PaymentProviderBase
 | `SupportsAuthAndCapture` | `false` | Enables `CapturePaymentAsync()` |
 | `RequiresWebhook` | `false` | Indicates webhook setup is required |
 | `SupportsPaymentLinks` | `false` | Enables `CreatePaymentLinkAsync()` / `DeactivatePaymentLinkAsync()` |
+| `SupportsPartialPayments` | `false` | Enables partial / split-tender payments against an invoice (e.g. gift card balance applied alongside a card or PayPal payment) |
 | `SupportsVaultedPayments` / `RequiresProviderCustomerId` | `false` / `false` | Enables saving/charging vaulted methods (and whether gateway requires a customer ID, e.g. Stripe/Braintree) |
 
 ### Payment Methods & Integration Types
@@ -146,14 +147,21 @@ Override these virtual methods on `PaymentProviderBase` (and enable matching `Me
 
 | Capability | Methods & Key Result Types |
 | --- | --- |
-| **Auth & Capture** | `CapturePaymentAsync(string transactionId, decimal? amount, ct)` |
+| **Auth & Capture / Void** | `CapturePaymentAsync(string transactionId, decimal? amount, ct)` (plus optional `currencyCode` overload); `VoidPaymentAsync(string transactionId, ct)` → `PaymentVoidResult` |
 | **Refunds** | `RefundPaymentAsync(RefundRequest, ct)` → `RefundResult.Successful(refundId, amount)` / `.Failure(msg)` |
 | **Express Checkout** | `GetExpressCheckoutClientConfigAsync(methodAlias, amount, currency, ct)` → `ExpressCheckoutClientConfig?`; `ProcessExpressCheckoutAsync(ExpressCheckoutRequest, ct)` |
 | **Vaulted Payments** | `CreateVaultSetupSessionAsync(VaultSetupRequest, ct)` → `VaultSetupResult`; `ConfirmVaultSetupAsync(VaultConfirmRequest, ct)`; `ChargeVaultedMethodAsync(ChargeVaultedMethodRequest, ct)` → `PaymentResult`; `DeleteVaultedMethodAsync(providerMethodId, providerCustomerId, ct)` |
 | **Payment Links** | `CreatePaymentLinkAsync(PaymentLinkRequest, ct)` → `PaymentLinkResult.Created(url, linkId, expiresUtc)`; `DeactivatePaymentLinkAsync(providerLinkId, ct)` |
 | **Webhook Simulation** | `GetWebhookEventTemplatesAsync(ct)` → `IReadOnlyList<WebhookEventTemplate>`; `GenerateTestWebhookPayloadAsync(TestWebhookParameters, ct)` → `(string Payload, IDictionary<string, string> Headers)` |
 
-**Backoffice Test Tools (**Merchello > Providers > Payments**):** **Test** runs `CreatePaymentSessionAsync()` + `ProcessPaymentAsync()` against a test amount; **Simulate Webhook** invokes your templates/generator locally without a public tunnel.
+### Companion Capability Interfaces (Non-Breaking)
+
+To keep `IPaymentProvider` 100% non-breaking for third-party providers, advanced gateway capabilities are opt-in companion interfaces implemented alongside `PaymentProviderBase`:
+
+- **[`ISubscriptionPaymentProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Subscriptions/Providers/Interfaces/ISubscriptionPaymentProvider.cs)** (`Merchello.Core.Subscriptions.Providers.Interfaces`): Adds provider-managed recurring billing (`SubscriptionCapabilities`, `CreateSubscriptionAsync`, `CancelSubscriptionAsync`, plus default-interface methods for `PauseSubscriptionAsync`, `ResumeSubscriptionAsync`, `UpdateSubscriptionQuantityAsync`, `GetProviderSubscriptionAsync`, `CreateCustomerPortalSessionAsync`, `SkipNextBillingAsync`, and `UpdateSubscriptionPaymentMethodAsync`). Implemented by Stripe, PayPal, and Braintree.
+- **[`IPaymentSessionVaultUpdateProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Providers/Interfaces/IPaymentSessionVaultUpdateProvider.cs)** (`Merchello.Core.Payments.Providers.Interfaces`): Adds `UpdatePaymentSessionVaultAsync(PaymentSessionVaultUpdateRequest, ct)` so checkout can toggle *"Save this payment method"* on an existing, unconfirmed payment session without reloading the provider's hosted form (and wiping typed card details). Implementations **must** verify the session belongs to `request.InvoiceId`. Implemented by Stripe.
+
+**Backoffice Test Tools (Merchello → Configuration & Developer → Providers → Payments):** **Test** runs `CreatePaymentSessionAsync()` + `ProcessPaymentAsync()` against a test amount; **Simulate Webhook** invokes your templates/generator locally without a public tunnel.
 
 ## Common Mistakes to Avoid
 

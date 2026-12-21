@@ -64,7 +64,36 @@ var byAlias = await productService.QueryProducts(new ProductQueryParameters { Pr
 
 ## Product Collections (Manual & Automated Smart Collections)
 
-Collections group `ProductRoot` entities into browsable categories and merchandising shelves. Every collection supports rich metadata (`Slug`, `Description`, `ImageMediaKey`), SEO fields (`PageTitle`, `MetaDescription`, `NoIndex`), a configurable `DefaultSortOrder` (including manual `"Featured"` merchandising order), multi-language translations, and either **Manual** curation or **Automated (Smart)** rule-based membership.
+Collections group `ProductRoot` entities into browsable categories and merchandising shelves. Every collection supports rich metadata (`Slug`, `Description`, `ImageMediaKey`), SEO fields (`PageTitle`, `MetaDescription`, `NoIndex`), a configurable `DefaultSortOrder` (including manual `"Featured"` merchandising order), multi-language collection name localization (`ProductCollectionTranslation` localizes `Name` per Umbraco culture), and either **Manual** curation or **Automated (Smart)** rule-based membership.
+
+### Merchant Setup (Backoffice First)
+
+1. Open **Merchello → Catalog & Marketing → Collections** and click **Create Collection**.
+2. Enter the collection **Name**, optional custom **Slug**, **Description**, **Cover Image**, **SEO** metadata (`PageTitle`, `MetaDescription`, `NoIndex`), and **Default Sort Order**.
+3. Choose **Manual** or **Automated (Smart)** collection type:
+   - **Manual:** Click **Add Products** to curate products via the Product Picker (or assign the collection directly inside the Product Editor).
+   - **Automated (Smart):** Choose **All conditions (`AND`)** or **Any condition (`OR`)**, build one or more rules in the rule builder, and click **Preview Matching Products** to verify the live match count and sample items before saving. Click **Refresh** anytime to re-evaluate membership on demand.
+4. Set **Featured** merchandising order by dragging rows or using the reorder controls—supported on both Manual and Automated collections.
+5. In the **Product Editor's Collection Picker**, rule-managed collections display a read-only **`Automated`** badge so editors immediately see which memberships are managed by rules (and Cross-Product Bulk Edit skips automated collections automatically).
+
+### Backoffice Collections REST API (`ProductsApiController`)
+
+Base path: `/umbraco/api/v1/products/collections` (protected by `Catalog.Read`, `Catalog.Write`, or `Catalog.Delete` plus global catalog authorization on global create/update/delete/refresh):
+
+| Method | Route | Permission | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/products/collections` | `Catalog.Read` | List collections with store-scoped product counts |
+| `GET` | `/products/collections/{id:guid}` | `Catalog.Read` | Fetch full `ProductCollectionDetailDto` including rules & metadata |
+| `POST` | `/products/collections` | `Catalog.Write` | Create a Manual or Automated collection |
+| `PUT` | `/products/collections/{id:guid}` | `Catalog.Write` | Update metadata, SEO, default sort, type, or rules |
+| `DELETE` | `/products/collections/{id:guid}` | `Catalog.Delete` | Delete a collection and its membership rows |
+| `GET` | `/products/collections/{id:guid}/products` | `Catalog.Read` | Paginated, searchable products inside a collection (`?page=&pageSize=&search=&sortOrder=`) |
+| `POST` | `/products/collections/{id:guid}/products` | `Catalog.Write` | Add products to a Manual collection |
+| `DELETE` | `/products/collections/{id:guid}/products` | `Catalog.Write` | Bulk-remove products from a Manual collection |
+| `DELETE` | `/products/collections/{id:guid}/products/{productRootId:guid}` | `Catalog.Write` | Remove a single product from a Manual collection |
+| `PUT` | `/products/collections/{id:guid}/products/reorder` | `Catalog.Write` | Persist `"Featured"` merchandising `SortOrder` |
+| `POST` | `/products/collections/preview-rules` | `Catalog.Read` | Live dry-run preview of Automated rule conditions before saving |
+| `POST` | `/products/collections/{id:guid}/refresh` | `Catalog.Write` | Trigger an immediate membership re-evaluation on an Automated collection |
 
 ### Model & Service API (`IProductCollectionService` & `ISmartCollectionService`)
 

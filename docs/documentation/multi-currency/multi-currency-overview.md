@@ -4,7 +4,7 @@ description: Multi-currency storefront display, checkout exchange-rate locking, 
 
 # Multi-Currency Support
 
-Merchello sells in multiple presentment currencies while keeping a single **store currency** (`StoreCurrencyCode`, default `"USD"`, configured in Backoffice **Merchello > Store Settings** via `IMerchelloStoreSettingsService` and locked once your first invoice is created) as the financial source of truth.
+Merchello sells in multiple presentment currencies while keeping a single **store currency** (`StoreCurrencyCode`, default `"USD"`, configured in Backoffice **Merchello → Configuration & Developer → Store Settings → Store & Currency** via `IMerchelloStoreSettingsService` and locked once your first invoice is created) as the financial source of truth.
 
 > **Critical invariants:**
 >
@@ -34,7 +34,7 @@ See [architecture.md (Section 4)](https://github.com/YodasMyDad/Merchello/blob/m
 
 ## Rate Locking at Invoice Creation
 
-When an invoice is created in a currency different from `StoreCurrencyCode`, `InvoiceService` queries `IExchangeRateCache.GetRateQuoteAsync(presentmentCurrency, storeCurrency, ct)` (returning an [`ExchangeRateQuote`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ExchangeRates/Models/ExchangeRateQuote.cs)) and locks six currency/audit fields on [`Invoice.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Models/Invoice.cs#L75-L100):
+When an invoice is created in a currency different from `StoreCurrencyCode`, `InvoiceService` queries `IExchangeRateCache.GetRateQuoteAsync(presentmentCurrency, storeCurrency, ct)` (returning an [`ExchangeRateQuote`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ExchangeRates/Models/ExchangeRateQuote.cs)) and locks six currency/audit fields on [`Invoice.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Models/Invoice.cs):
 
 | Field | Description | Example |
 |-------|-------------|---------|
@@ -79,7 +79,7 @@ Reporting queries sum the `*InStoreCurrency` fields across `Invoice`, `Order`, a
 
 | Entity | Presentment Field | Store Currency Reporting Field |
 |--------|-------------------|--------------------------------|
-| `Invoice` | `SubTotal`, `Discount`, `Tax`, `Total` | `SubTotalInStoreCurrency`, `DiscountInStoreCurrency`, `TaxInStoreCurrency`, `TotalInStoreCurrency` |
+| `Invoice` | `SubTotal`, `Discount`, `Tax`, `Total`, `PaymentFee` | `SubTotalInStoreCurrency`, `DiscountInStoreCurrency`, `TaxInStoreCurrency`, `TotalInStoreCurrency`, `PaymentFeeInStoreCurrency` |
 | `Order` | `ShippingCost`, `DeliveryDateSurcharge` | `ShippingCostInStoreCurrency`, `DeliveryDateSurchargeInStoreCurrency` |
 | `LineItem` | `Amount`, `Cost`, `OriginalAmount` | `AmountInStoreCurrency`, `CostInStoreCurrency`, `OriginalAmountInStoreCurrency` |
 
@@ -102,7 +102,7 @@ var total = currencyService.ConvertToPresentmentCurrency(basket.Total, quote!.Ra
 
 Changing a shipping country maps the customer's display currency via `ICountryCurrencyMappingService.GetCurrencyForCountry(countryCode)` (63 built-in country-to-currency mappings, fallback `"USD"`) and persists it in the `Merchello.Currency` cookie (30-day expiry).
 
-Customers can inspect or override their display currency via [`StorefrontApiController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/StorefrontApiController.cs#L273-L305):
+Customers can inspect or override their display currency via [`StorefrontApiController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/StorefrontApiController.cs):
 
 ```http
 GET  /api/merchello/storefront/currency

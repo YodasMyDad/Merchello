@@ -18,6 +18,9 @@ IShippingService.GetShippingOptionsForBasket()
 
 Routing uses `Metadata.ConfigCapabilities.UsesLiveRates` (`SupportsRealTimeRates` is UI metadata only). Keep checkout rate quoting out of [Fulfilment Providers](creating-fulfilment-providers.md).
 
+!!! note "Click & Collect (Local Pickup)"
+    Click & Collect pickup locations, pickup hours, and pickup lead times are configured directly on **Warehouses** (Advanced Mode) or **Merchello → Logistics → Shipping** (Simple Mode) and exposed on `OrderGroupingResult.AvailablePickupLocations` — you do not need to build a custom `IShippingProvider` for local store pickup.
+
 | Flavor | `UsesLiveRates` | Selection Key | Rules |
 | --- | --- | --- | --- |
 | **Flat-rate** | `false` | `so:{guid}` | Uses configured `ShippingOption` / `ShippingCost` / weight-tier / postcode tables |
@@ -100,7 +103,7 @@ public class AcmeShippingProvider(ICurrencyService currencyService) : ShippingPr
 | `RatesIncludeTax` | Default `false` (tax-exclusive); `true` only for gross carrier rates |
 | `ConfigCapabilities` | `UsesLiveRates`, `RequiresGlobalConfig`, `HasLocationBasedCosts`, `HasWeightTiers` |
 
-**`ShippingQuoteRequest` properties:** `CountryCode`, `RegionCode`, `PostalCode`, `City`, `DestinationAddress`, `OriginAddress`, `OriginWarehouseId`, `IsEstimateMode`, `Packages` (`WeightKg`, `LengthCm`/`WidthCm`/`HeightCm`), `Items`, `ItemsSubtotal`, `CurrencyCode`, `ExtendedProperties`.
+**`ShippingQuoteRequest` properties:** `BasketId`, `CountryCode`, `RegionCode`, `PostalCode`, `City`, `DestinationAddress`, `OriginAddress`, `OriginWarehouseId`, `IsEstimateMode`, `Packages` (`WeightKg`, `LengthCm`/`WidthCm`/`HeightCm`), `Items`, `ItemsSubtotal`, `CurrencyCode`, `ExtendedProperties`.
 
 **Optional overrides:**
 

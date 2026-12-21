@@ -8,8 +8,8 @@ Merchello uses a **single-owner configuration model** so every setting lives in 
 
 | Layer | Where Configured | What Belongs Here |
 | --- | --- | --- |
-| **Store & Merchant Settings** | **Backoffice (`Merchello > Store Settings` & Setup Wizard)** (`MerchelloStore`) | Store identity, base currency, default shipping country, `DisplayPricesIncTax`, `PricesIncludeTax`, `ShowStockLevels`, `LowStockThreshold`, invoice prefix, Store Mode (`Simple`/`Advanced`), policies, checkout branding/terms, email sender/theme, abandoned checkout & invoice reminder schedules, UCP store toggles, and MCP store toggles/quotas. |
-| **Infrastructure & Deployment** | **`appsettings.json` / Environment Variables / Key Vault** (`"Merchello"`) | Headless routing toggles (`EnableCheckout`, `EnableProductRendering`), `InstallSeedData`, secrets (`DownloadTokenSecret`), rounding/strategy overrides, view locations, session/expiration timeouts, RBAC rollout mode, cache/worker/DataSync tuning, protocol TLS/version, MCP host kill-switch/caps, and optional companion package options (`Automate`, `uSync`). |
+| **Store & Merchant Settings** | **Backoffice (`Merchello → Store Settings` & Setup Wizard)** (`MerchelloStore`) | Store identity, base currency, default shipping country, `DisplayPricesIncTax`, `PricesIncludeTax`, `ShippingPricesIncludeTax`, `EnableCrossBorderDynamicVat`, `ShowStockLevels`, `LowStockThreshold`, `InvoiceNumberPrefix`, `InvoiceNumberTemplate`, `OrderRoundingMode`, `DiscountSelectionMode`, `TaxCalculationSource`, `MeasurementSystem`, `FreezeBasketPrices` / `PriceFreezeDurationMinutes`, Store Mode (`Simple`/`Advanced`), policies & legal (`Policies & Legal`), checkout branding/terms & field toggles (`GuestCheckoutPolicy`, `RequireMarketingDoubleOptIn`, `CompanyFieldMode`, address-two/order-notes/delivery-instructions/gift-options/gift-card visibility under `Checkout & Appearance`), Returns & RMA + Return Reasons (`Returns & RMA`), Product Reviews (`Product Reviews`), Back-in-Stock Waitlist (`Store & Currency`), Custom Order Statuses (`Order Statuses`), Document Templates (`Document Templates`), email sender & theme (`Email Branding & Theme`), abandoned checkout & invoice reminder schedules, UCP store toggles (`Universal Commerce (UCP)`), MCP store toggles/quotas (`AI & MCP`), and Config Sync (`Config Sync`). |
+| **Infrastructure & Deployment** | **`appsettings.json` / Environment Variables / Key Vault** (`"Merchello"`) | Headless routing toggles (`EnableCheckout`, `EnableProductRendering`), `InstallSeedData`, secrets (`DownloadTokenSecret`, `OrderStatusTokenSecret`), rounding/strategy overrides, view locations, session/expiration timeouts, RBAC rollout mode, compliance audit trail, reverse-proxy forwarded headers (`ReverseProxy`), storefront cookies, cache/worker/DataSync tuning, protocol TLS/base URL/agent allowlists, MCP host kill-switch/caps, and optional companion package options (`Automate`, `uSync`, plus `Merchello.Search` in code). |
 
 !!! tip "Zero `appsettings.json` required to start"
     Fresh installs work with no `"Merchello"` section at all. Before Backoffice settings are saved for the first time, Merchello bootstraps initial values from matching legacy `appsettings.json` keys; afterward, Backoffice is authoritative and startup diagnostics + **Store Configuration & Go-Live Readiness** health check warn on lingering merchant keys.
@@ -54,7 +54,7 @@ Merchello uses a **single-owner configuration model** so every setting lives in 
     }
     ```
 
-    Omit `"Cookies": { "SameSite": "None" }` behind a same-origin reverse proxy. Set **Website URL** in **Store Settings > Store** and see [Headless & SPA Guide](./headless-spa-guide.md).
+    Omit `"Cookies": { "SameSite": "None" }` behind a same-origin reverse proxy. Set **Website URL** in **Store Settings → Store & Currency** and see [Headless & SPA Guide](./headless-spa-guide.md).
 
 ## Top-Level Infrastructure (`Merchello`)
 
@@ -72,30 +72,42 @@ Bound to [MerchelloSettings.cs](https://github.com/YodasMyDad/Merchello/blob/mai
 | `ProductDescriptionDataTypeKey` | `Guid?` | `null` | TipTap DataType GUID for product descriptions (auto-created when `null`). |
 | `DefaultMemberGroup` / `DefaultMemberTypeAlias` | `string` | `"MerchelloCustomer"` / `"Member"` | Member group (auto-created if missing) and type alias for checkout account creation. |
 | `DownloadTokenSecret` | `string` | `""` | **Required for digital products:** HMAC-SHA256 secret (min 32 chars; fails closed if unset/short). |
+| `OrderStatusTokenSecret` | `string` | `""` | Optional HMAC secret (min 32 chars if set) for signing persistent guest order status URLs (`/checkout/order-status/{token}`). When omitted, Merchello auto-generates and persists a store-scoped signing key in the database so links survive restarts and clusters. |
 | `DefaultDownloadLinkExpiryDays` / `DefaultMaxDownloadsPerLink` | `int` | `30` / `0` | Default download link expiry (`0` = never) and download cap (`0` = unlimited). |
 | `OptionTypeAliases` | `string[]` | `["colour","size","material","pattern"]` | Attribute categories for product options. |
 | `OptionUiAliases` | `string[]` | `["dropdown","colour","image","checkbox","radiobutton"]` | Storefront UI rendering modes for product options. |
 | `ProductViewLocations` | `string[]` | `["~/Views/Products/"]` | Search paths for product Razor views (`ViewAlias = "Gallery"` → `~/Views/Products/Gallery.cshtml`). |
 
-## Authorization & Storefront Cookies
+## Authorization, Audit Trail, Reverse Proxy & Storefront Cookies
 
 ### `Merchello:Authorization` (`MerchelloAuthorizationOptions`)
 
 | Setting | Default | Description |
 | --- | --- | --- |
 | `EnforcementMode` | `"Enforce"` | `"Enforce"` (`403`), `"AuditOnly"` (logs warnings, allows), or `"LegacySectionOnly"` (`Merchello.Section` only; note M2M API keys always enforce their granted scopes). See [Permissions & Roles](../store-configuration/permissions-and-rbac.md). |
-| `AdministratorsBypassGranularPermissions` | `true` | Grants Umbraco **Administrators** with `Merchello.Section` all 18 verbs and unlimited refund cap. |
+| `AdministratorsBypassGranularPermissions` | `true` | Grants Umbraco **Administrators** with `Merchello.Section` all 20 verbs and unlimited refund cap. |
 
 ### `Merchello:AuditTrail` (`AuditTrailOptions`)
 
 | Setting | Default | Description |
 | --- | --- | --- |
 | `Enabled` | `true` | Enables automatic domain-wide [Compliance Audit Trail](../store-configuration/audit-trail.md) recording. |
-| `RetentionDays` | `365` | Days before `AuditTrailCleanupJob` purges old rows (`<= 0` disables automatic purging). |
-| `CaptureIpAddress` / `CaptureUserAgent` | `true` / `true` | Controls recording request IP address and User-Agent metadata on audit entries. |
-| `MaxFieldValueLength` | `2000` | Maximum stored character length per field-change value before truncation. |
-| `RedactedFieldNames` | `["Password", "PasswordHash", "Secret", "Token", ...]` | Case-insensitive field name fragments replaced with `[REDACTED]` before saving. |
-| `ExcludedEntityTypes` / `ExcludedActions` | `[]` / `[]` | Optional entity types or `AuditAction` values to exclude from automatic logging. |
+| `RetentionDays` | `2555` | Days (~7 years for SOX/tax retention) before `AuditTrailCleanupJob` purges old rows (`<= 0` disables automatic purging). |
+| `IncludeIpAddress` / `IncludeUserAgent` | `true` / `true` | Controls recording request IP address and User-Agent metadata on newly created audit entries. |
+| `SensitiveFields` | 17 defaults (`["Password", "CardNumber", "CVV", "SecurityCode", "Secret", "ApiKey", "KeyHash", "KeySalt", "PinHash", "PrivateKey", "AccessToken", "RefreshToken", "Token", "Nonce", "AuthHeader", "ConnectionString", "Credential"]`) | Case-insensitive field names whose old/new values are replaced with `"[REDACTED]"` before saving (replaces defaults cleanly when configured). |
+| `ExcludedActions` / `ExcludedEntityTypes` | `[]` / `[]` | Optional `AuditAction` values or case-insensitive entity types to exclude from automatic logging. |
+
+### `Merchello:ReverseProxy` (`ReverseProxySettings`)
+
+Opt-in ASP.NET Core forwarded-header middleware so rate limiting, audit logging, and store resolution observe real client IPs behind Nginx, Cloudflare, Azure Front Door, or container ingress without trusting spoofed headers from untrusted callers:
+
+| Setting | Default | Description |
+| --- | --- | --- |
+| `Enabled` | `false` | When `true`, registers `UseForwardedHeaders()` in `PreRouting` ahead of Merchello rate limiting and store resolution. |
+| `ForwardLimit` | `1` | Maximum number of proxy hops to process from `X-Forwarded-For` (`int?`). |
+| `KnownProxies` / `KnownNetworks` | `[]` / `[]` | Explicit trusted reverse-proxy IP addresses (e.g. `"127.0.0.1"`, `"10.0.0.5"`) and CIDR networks (e.g. `"10.0.0.0/8"`, `"172.16.0.0/12"`). |
+| `ClearDefaultKnownProxies` | `false` | Clears ASP.NET Core's default loopback-only `KnownProxies` and `KnownIPNetworks` before adding configured entries. Only set `true` when trusted proxy IPs/networks are explicitly enumerated or ingress prevents bypass. |
+| `ForwardHost` | `false` | Forwards `X-Forwarded-Host` alongside `X-Forwarded-For` and `X-Forwarded-Proto`. |
 
 ### `Merchello:Cookies` (`StorefrontCookieSettings`)
 
@@ -112,7 +124,7 @@ Bound to [MerchelloSettings.cs](https://github.com/YodasMyDad/Merchello/blob/mai
 | `Checkout:LogSessionExpirations` | `true` | Logs warnings on session expiration. |
 | `Checkout:UnpaidInvoiceExpirationHours` / `UnpaidInvoiceExpirationIntervalMinutes` | `24` / `15` | Auto-cancels unconfirmed unpaid checkout ghost invoices and releases stock (`0` disables) / sweep interval. |
 | `Checkout:AnonymousBasketRetentionDays` / `BasketCleanupIntervalHours` | `30` / `6` | Purges stale guest baskets without active checkouts/unpaid invoices (`0` disables) / sweep interval. |
-| `AbandonedCheckout:RecoveryUrlBase` | `"/checkout/recover"` | Base URL path for cart recovery links (timings live in Backoffice **Store Settings > Checkout**). |
+| `AbandonedCheckout:RecoveryUrlBase` | `"/checkout/recover"` | Base URL path for cart recovery links (timings live in Backoffice **Store Settings → Checkout & Appearance**). |
 | `Cache:DefaultTtlSeconds` | `300` | Default `ICacheService` TTL (`CacheOptions`). |
 | `ExchangeRates:CacheTtlMinutes` / `RefreshIntervalMinutes` | `60` / `60` | FX cache TTL and `ExchangeRateRefreshJob` polling interval (`ExchangeRateOptions`). |
 
@@ -161,8 +173,11 @@ Bound to [MerchelloSettings.cs](https://github.com/YodasMyDad/Merchello/blob/mai
 | Section & Setting | Default | Description |
 | --- | --- | --- |
 | `Protocols:ManifestCacheDurationMinutes` | `60` | UCP discovery manifest cache TTL (`ProtocolSettings`). |
+| `Protocols:PublicBaseUrl` | `null` | Public base URL for absolute protocol endpoint and link generation (falls back to `Store.WebsiteUrl` when unset). |
 | `Protocols:RequireHttps` / `MinimumTlsVersion` | `true` / `"1.3"` | Transport security enforcement. |
 | `Protocols:Ucp:Version` / `SigningKeyRotationDays` | `"2026-08-25"` / `90` | UCP protocol version and ES256 key rotation cadence (`0` disables). |
+| `Protocols:Ucp:AllowedAgents` | `["*"]` | Allowed UCP agent profile URIs (`"*"` allows all). Configuring an explicit empty array (`[]`) acts as **deny-all** rather than falling back to `["*"]`. |
+| `Protocols:Ucp:WebhookTimeoutSeconds` | `30` | Outbound UCP webhook delivery timeout in seconds. |
 | `Mcp:AllowEnable` | `true` | Host kill-switch (`McpOptions`): `false` disables `/merchello/mcp`, `/merchello/oauth/*`, and proposal execution regardless of Backoffice toggles. |
 | `Mcp:AllowCopilotWriteProposals` | `false` | Opt-in host gate required for `Merchello.AI` Copilot tools to stage write proposals (`StageStoreSetup`, `StageProviderHandoff`, `StageProductImport`) even when MCP is disabled. |
 | `Mcp:ProposalTtlMinutes` / `AuthorizeRequestTtlMinutes` / `AuthCodeTtlSeconds` | `15` / `5` / `60` | Lifetimes for pending proposals, OAuth consent requests, and PKCE codes. |
@@ -179,9 +194,10 @@ Bound to [MerchelloSettings.cs](https://github.com/YodasMyDad/Merchello/blob/mai
 | `Merchello:Automate:MaxSearchResults` | `50` | Max items returned by search/list actions (clamped `1`–`100`). |
 | `Merchello:uSync:Enabled` | `true` | Hooks uSync Export/Import lifecycle notifications automatically (`MerchelloUSyncOptions`). |
 | `Merchello:uSync:FolderPath` | `"uSync/v17/Merchello"` (`2.x`) / `"uSync/v18/Merchello"` (`3.x`) / `"uSync/v19/Merchello"` (`4.x`) | Relative folder under content root for exported Merchello config files. |
+| `Umbraco.Community.Merchello.Search` (`MerchelloSearchOptions` via `builder.AddMerchelloSearch(...)`) | `IndexAlias = "Merchello_Products"`, `AutoRegisterContentIndex = true` | Auto-registered via `MerchelloSearchComposer`; customize in `Program.cs` with `builder.AddMerchelloSearch(o => { ... })`. `IndexAlias` can also be overridden per deployment under **Merchello → Configuration & Developer → Providers → Search**. |
 
 ## Next Steps
 
 - [Headless & SPA Guide](./headless-spa-guide.md) | [Store Settings & Modes](../store-configuration/store-settings.md)
 - [Built-In MCP Server](../ai/mcp-server.md) | [Go-Live Checklist](./go-live-checklist.md) | [Seed Data](./seed-data.md)
-- [Background Jobs](../background-jobs/background-jobs.md): schedules, clustered guards, and tuning for all 24 hosted workers
+- [Background Jobs](../background-jobs/background-jobs.md): schedules, clustered guards, and tuning for all 29 hosted workers

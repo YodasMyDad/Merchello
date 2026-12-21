@@ -1,5 +1,5 @@
 ---
-description: Track physical order fulfilment through Preparing, Shipped, Delivered, and Cancelled shipment lifecycles.
+description: Track physical order fulfilment through Preparing, Shipped, Delivered, ReadyForPickup, PickedUp, and Cancelled shipment lifecycles.
 ---
 
 # Shipments
@@ -19,7 +19,7 @@ Shipments track physical fulfilment of an order: picking, packing, carrier hando
 | `PickedUp` | `25` | Pickup | *(terminal)* | Collected in store; sets `PickedUpDate`, `ActualDeliveryDate`, optional `PickedUpBy` (scrubbed on GDPR erasure), and `PickupConfirmedByUser`; fires `shipment.picked_up` email and completes the order |
 | `Cancelled` | `30` | Parcel & Pickup | *(terminal)* | Shipment cancelled |
 
-You cannot jump directly from `Preparing` to `Delivered` or `PickedUp`, parcel shipments cannot transition to pickup states (and vice versa), and terminal states (`Delivered`, `PickedUp`, `Cancelled`) cannot transition further. For pickup orders, passing `MarkAsReadyForPickup = true` on `CreateShipmentParameters` creates the shipment directly in `ReadyForPickup` and strips carrier/tracking fields.
+You cannot jump directly from `Preparing` to `Delivered` or `PickedUp`, parcel shipments cannot transition to pickup states (and vice versa), and terminal states (`Delivered`, `PickedUp`, `Cancelled`) cannot transition further. On `CreateShipmentParameters`, setting `MarkAsShipped = true` creates parcel shipments directly in `Shipped` (or pickup shipments directly in `ReadyForPickup`), while `MarkAsReadyForPickup = true` creates pickup shipments directly in `ReadyForPickup`; both strip carrier/tracking fields for local pickup orders and publish `ShipmentStatusChangedNotification` immediately.
 
 ## Creating Shipments
 
@@ -42,7 +42,7 @@ var result = await shipmentService.CreateShipmentAsync(new CreateShipmentParamet
 }, ct);
 ```
 
-Validates that the order exists, each line item belongs to the order, each item is shippable (`LineItemType.Product` or `LineItemType.Custom`), and requested quantities do not exceed remaining unshipped quantities.
+Validates that the order exists, is not `Cancelled`, `OnHold`, `AwaitingStock`, `Shipped`, or `Completed`, each line item belongs to the order, each item is shippable (`LineItemType.Product` or `LineItemType.Custom`, excluding digital items), requested quantities do not exceed remaining unshipped quantities, and tracked warehouse stock (including exploded bundle components) is sufficient. After committing the shipment, it allocates inventory outside the write scope via `IInventoryService.AllocateStockAsync()` (`Stock -= qty`, `Reserved -= qty`, using `CancellationToken.None` and per-line isolation; any line whose allocation fails is recorded as a warning in `Shipment.ExtendedData["Merchello:UnallocatedLineItemIds"]` so later cancellation or deletion never over-restores stock). Pass `MarkAsShipped = true` (parcel or pickup) or `MarkAsReadyForPickup = true` (pickup) on `CreateShipmentParameters` to skip `Preparing` on creation.
 
 ### Batch Shipments by Warehouse
 
@@ -57,19 +57,20 @@ var shipments = await shipmentService.CreateShipmentsFromOrderAsync(new CreateSh
 }, ct);
 ```
 
-Throws `InvalidOperationException` if the order does not exist, is `Cancelled`, or is already `Shipped`/`Completed`. For each shipped product item, it calls `IInventoryService.AllocateStockAsync()` (`Stock -= qty`, `Reserved -= qty`); insufficient stock logs a warning without aborting shipment creation. (`CreateShipmentAsync()` does not allocate stock directly.)
+Throws `InvalidOperationException` if the order does not exist, is `Cancelled`, `OnHold`, `AwaitingStock`, or is already `Shipped`/`Completed`. For each shipped product item, it allocates stock post-commit via `IInventoryService.AllocateStockAsync()` (`Stock -= qty`, `Reserved -= qty`); failed allocations log a warning and are marked unallocated on the shipment without aborting shipment creation.
 
 ## Automatic Order Status Updates
 
-Shipments start in `Preparing` status, and `IShipmentService` keeps `Order.Status` synchronized automatically:
+Shipments start in `Preparing` status (unless created with `MarkAsShipped = true` or `MarkAsReadyForPickup = true`), and `IShipmentService` keeps `Order.Status` synchronized automatically:
 
 | Shipment Event | Resulting Order Status |
 | -------------- | ---------------------- |
 | First shipment created (`Preparing`) on `Pending` / `ReadyToFulfill` order | `Processing` |
+| Pickup shipment marked `ReadyForPickup` (or created with `MarkAsReadyForPickup = true` / `MarkAsShipped = true`) | Remains `Processing` (sets `ReadyForPickupDate`, fires `shipment.ready_for_pickup` email) |
 | Partial shipment marked `Shipped` (some shippable items still unshipped) | `PartiallyShipped` |
 | All shippable quantities in `Shipped` or `Delivered` shipments | `Shipped` (sets `Order.ShippedDate`) |
-| All shipments `Delivered` (or all have `ActualDeliveryDate` while order is `Shipped`) | `Completed` (sets `Order.CompletedDate`) |
-| Shipment deleted | Recalculates to `Shipped`, `PartiallyShipped`, `Processing` (if `Preparing` shipments remain), or `ReadyToFulfill` (clears `ShippedDate`/`CompletedDate`) |
+| All shippable quantities `Delivered` or `PickedUp` (or all parcel shipments have `ActualDeliveryDate` while order is `Shipped`) | `Completed` (sets `Order.CompletedDate`; for pickup orders, sets `PickedUpDate` & `ActualDeliveryDate` and fires `shipment.picked_up` email) |
+| Shipment cancelled or deleted | Recalculates to `Shipped`, `PartiallyShipped`, `Processing` (if `Preparing` or `ReadyForPickup` shipments remain), or `ReadyToFulfill` (clears `ShippedDate`/`CompletedDate`) |
 
 For partial fulfilment (e.g., shipping 3 of 5 units now), create a shipment for 3 units (order enters `Processing`), then mark it `Shipped` (order enters `PartiallyShipped`). Once the remaining 2 units are shipped, the order moves to `Shipped`.
 

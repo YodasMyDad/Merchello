@@ -6,22 +6,25 @@ description: Implement SearchProviderBase / ISearchProvider to integrate Algolia
 # Creating Custom Search Providers
 
 <p class="merch-lead">
-  Merchello ships with <strong>Database Search</strong> and a fast built-in <strong>Lucene BM25 Inverted Index</strong> out of the box—and lets you plug in Algolia, Meilisearch, Elasticsearch, Typesense, or Azure AI Search by inheriting <code>SearchProviderBase</code>.
+  Merchello ships with <strong>Database Search</strong>, a built-in <strong>Lucene BM25 Inverted Index</strong>, and the official <strong><code>Umbraco.Community.Merchello.Search</code></strong> companion package (<code>UmbracoSearchProvider</code>, powered by <code>Umbraco.Cms.Search.Core</code> for Examine, Elasticsearch, Typesense, Algolia, and <code>Umbraco.AI.Search</code>) — and lets you plug in custom search backends by inheriting <code>SearchProviderBase</code>.
 </p>
+
+!!! tip "Use `Umbraco.Community.Merchello.Search` before writing a custom provider"
+    If you want to connect Examine, Elasticsearch, Typesense, Algolia, or `Umbraco.AI.Search` via Umbraco's standard search abstractions, install the official **`Umbraco.Community.Merchello.Search`** NuGet package (`UmbracoSearchProvider`) instead of building a provider from scratch. It auto-registers via `MerchelloSearchComposer` and appears alongside **Database** and **Lucene** under **Merchello → Configuration & Developer → Providers → Search**.
 
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
   <span class="merch-shot__dots"><span></span><span></span><span></span></span>
-  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root?tab=search</span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-providers/edit/providers/view/search</span>
   <span class="merch-shot__zoom-hint">Click to zoom</span>
 </div>
 
-![Pluggable Search Providers in Store Settings](../assets/screenshots/backoffice-search-providers.png){ loading=lazy }
+![Pluggable Search Providers in Providers Workspace](../assets/screenshots/backoffice-search-providers.png){ loading=lazy }
 
-<figcaption><strong>System-Wide Pluggable Search:</strong> Any public <code>SearchProviderBase</code> / <code>ISearchProvider</code> implementation is auto-discovered and selectable under <strong>Configuration &amp; Developer &rarr; Store Settings &rarr; Search Providers</strong>.</figcaption>
+<figcaption><strong>System-Wide Pluggable Search:</strong> Any public <code>SearchProviderBase</code> / <code>ISearchProvider</code> implementation is auto-discovered and selectable under <strong>Merchello &rarr; Configuration &amp; Developer &rarr; Providers &rarr; Search</strong>.</figcaption>
 </figure>
 
-## `SearchProviderBase` &amp; `ISearchProvider` Contract
+## `SearchProviderBase` & `ISearchProvider` Contract
 
 Inherit [`SearchProviderBase`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Search/Providers/SearchProviderBase.cs) (`ISearchProvider`). `ExtensionManager` discovers your provider automatically (pass `[typeof(MySearchProvider).Assembly]` to `AddMerchello(...)` if in a class library).
 
@@ -34,17 +37,15 @@ Inherit [`SearchProviderBase`](https://github.com/YodasMyDad/Merchello/blob/main
 | `Task<IReadOnlyList<string>> SuggestAsync(prefix, maxResults, storeId, culture, ct)` | Returns prefix autocomplete suggestions for `<merchello-product-search>` and `/search/suggest`. |
 | `Task IndexProductAsync(Guid productRootId, ct)` | Incrementally indexes or updates one `ProductRoot` when saved or scheduled to publish (`ProductPublishingScheduleJob`). |
 | `Task RemoveProductAsync(Guid productRootId, ct)` | Removes a deleted, archived, or unpublished `ProductRoot` from the index. |
-| `Task RebuildIndexAsync(ct)` | Full reindex triggered from **Store Settings &rarr; Search Providers &rarr; Rebuild Search Index**. |
+| `Task RebuildIndexAsync(ct)` | Full reindex triggered from **Merchello → Configuration & Developer → Providers → Search → Rebuild Search Index**. |
 | `Task<SearchIndexStats> GetStatsAsync(ct)` | Reports indexed document count, last rebuilt timestamp, and health status. |
 
 ## Example: Custom External Search Provider
 
 ```csharp
-using Merchello.Core.Products.Models;
+using Merchello.Core.Search.Dtos;
 using Merchello.Core.Search.Models;
 using Merchello.Core.Search.Providers;
-using Merchello.Core.Search.Providers.Dtos;
-using Merchello.Core.Search.Providers.Models;
 
 namespace MyStore.Search;
 
@@ -76,7 +77,7 @@ public sealed class MeilisearchProvider(IHttpClientFactory httpClientFactory) : 
         // query.CollectionIds, query.FilterIds, query.MinPrice/MaxPrice, query.SortBy, query.Page/PageSize.
         // Return matching ProductRootIds / hits in store currency; StorefrontCatalogService resolves
         // live Market/Price-List/FX/Gross-VAT display prices on read.
-        return new SearchResult { TotalCount = 0, Items = [] };
+        return new SearchResult { ProviderKey = Metadata.Key, TotalCount = 0, Hits = [] };
     }
 
     public override async Task<IReadOnlyList<string>> SuggestAsync(
@@ -107,11 +108,11 @@ public sealed class MeilisearchProvider(IHttpClientFactory httpClientFactory) : 
 ## Critical Invariants for Search Providers
 
 1. **Index Store-Currency Base Prices Only:** Never bake live FX rates or customer-specific B2B Price Lists into your search index—index base `StoreCurrencyCode` values and let `StorefrontCatalogService` apply live Market/Price-List/Tax display math on read.
-2. **Respect Publishing &amp; Store Isolation:** Exclude products where `productRoot.IsCurrentlyPublished()` is `false` or `NoIndex == true`, and respect `query.StoreId` allow-lists on multi-store sites so restricted stores never expose unassigned products.
+2. **Respect Publishing & Store Isolation:** Exclude products where `productRoot.IsCurrentlyPublished()` is `false` or `NoIndex == true`, and respect `query.StoreId` allow-lists on multi-store sites so restricted stores never expose unassigned products.
 3. **Cache Tag Separation:** `MerchelloProviderCacheInvalidationHandler` reloads `SearchProviderManager` **only** on `"providers"` or `"search-providers"` (never on `Constants.CacheTags.Search`)—invalidate `"merchello:search"` after index updates without restarting the provider.
 4. **System-Wide Scope:** Unlike payment or shipping providers, the active search provider is **system-wide** across all stores (each indexed document carries store assignment metadata for filtering).
 
 ## Related Guides
 
-- [Headless Catalog &amp; Pluggable Search](../products/product-search.md)
-- [Extension Manager](extension-manager.md) &middot; [Caching](../caching/caching.md)
+- [Headless Catalog & Pluggable Search](../products/product-search.md)
+- [Extension Manager](extension-manager.md) · [Caching](../caching/caching.md)

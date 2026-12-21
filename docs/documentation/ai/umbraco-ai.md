@@ -5,7 +5,7 @@ description: Install and configure Umbraco.Community.Merchello.AI for 8 contextu
 
 # Umbraco.AI Integration
 
-Merchello integrates natively with [Umbraco.AI](https://github.com/umbraco/Umbraco.AI) on Umbraco 17 LTS, Umbraco 18, and Umbraco 19 so editors and merchants can use **Prompts**, **TipTap AI toolbar**, **Contextual Copilot**, and **Knowledge Sets** directly on Merchello products, orders, customer segments, discounts, emails, and upsells—with the same UX as native Umbraco CMS content.
+Merchello integrates natively with [Umbraco.AI](https://github.com/umbraco/Umbraco.AI) on Umbraco 17 LTS, Umbraco 18, and Umbraco 19 so editors and merchants can use **Prompts**, **TipTap AI toolbar**, **Contextual Copilot**, and **Knowledge Sets** directly on Merchello products, orders, returns, subscriptions, customer segments, discounts, emails, and upsells—with the same UX as native Umbraco CMS content.
 
 ## Two-Layer Zero-Coupling Architecture
 
@@ -25,7 +25,7 @@ Core Merchello has **zero runtime dependency** on Umbraco.AI:
 
 | `Umbraco.Community.Merchello.AI` | Target | Umbraco CMS | `Umbraco.AI.Core` |
 | --- | --- | --- | --- |
-| **`2.x`** | `net10.0` | `[17.4.0, 18.0.0)` *(17.8.2+ recommended)* | `[17.9.0, 18.0.0)` |
+| **`2.x`** | `net10.0` | `[17.5.0, 18.0.0)` *(17.8.2+ recommended)* | `[17.9.0, 18.0.0)` |
 | **`3.x`** | `net10.0` | `[18.0.0, 19.0.0)` | `[18.9.0, 19.0.0)` |
 | **`4.x`** | `net11.0` | `[19.0.0, 20.0.0)` | `[19.0.0, 20.0.0)` |
 
@@ -110,7 +110,7 @@ All **28 tools** (25 read-only + 3 guarded staging) across **7 scopes** work fro
 
 1. Verifies `Merchello.Section` access and per-store User Group access.
 2. Verifies the exact required `Merchello.*` capability verb.
-3. Prunes cross-entity fields when secondary permissions are absent (e.g., `merchello_get_customer` checks `Merchello.Orders.Read` before returning `recentOrders`).
+3. Prunes cross-entity and PII fields when secondary permissions are absent: `merchello_get_customer` checks `Merchello.Orders.Read` before returning `recentOrders`, and order, return, draft-order, subscription, and gift-card tools check `Merchello.Customers.Read` before returning unmasked customer emails/names or allowing email-based searches (masking emails and omitting names when absent).
 
 ### Read-Only Commerce Scopes (6 Scopes / 25 Tools)
 
@@ -126,6 +126,19 @@ All **28 tools** (25 read-only + 3 guarded staging) across **7 scopes** work fro
 ### Opt-In Guarded Staging Scope (`merchello-setup-stage`, 3 Tools)
 
 Separated from read scopes so admins explicitly control which agents can propose changes. Delegates to `IMcpProposalService` / `IDataSyncService` with `CredentialKind = "copilot"`, inheriting all **[10 MCP write guardrails](mcp-server.md#security-architecture-10-write-guardrails)**:
+
+!!! important "Host Opt-In Required When External MCP HTTP Is Disabled (`AllowCopilotWriteProposals`)"
+    By default, `Merchello:Mcp:AllowCopilotWriteProposals` is **`false`**, so Copilot staging tools follow the store's **Store Settings → Integrations & Sync → AI & MCP** `Enabled` and `AllowWriteProposals` policy. If you want Backoffice Copilot to stage setup proposals or provider handoffs **while keeping external `/merchello/mcp` HTTP endpoints turned off**, explicitly opt in via `appsettings.json` (provided the master kill switch `Merchello:Mcp:AllowEnable` remains `true`):
+
+    ```json
+    {
+      "Merchello": {
+        "Mcp": {
+          "AllowCopilotWriteProposals": true
+        }
+      }
+    }
+    ```
 
 | Tool ID | Required Permission | Guarded Workflow |
 | --- | --- | --- |

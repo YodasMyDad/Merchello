@@ -7,7 +7,7 @@ description: Transmit dropship orders directly to non-API suppliers via Email, F
 The built-in **Supplier Direct** provider (`key: "supplier-direct"`, [`SupplierDirectFulfilmentProvider.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/SupplierDirect/SupplierDirectFulfilmentProvider.cs)) transmits orders directly to dropship or non-API suppliers via **Email**, **FTP**, or **SFTP** (uploading a UTF-8 CSV file for FTP/SFTP). Enable or disable provider registration via `Merchello:Fulfilment:SupplierDirect:Enabled` (default: `true`).
 
 !!! note "Requires Advanced Mode"
-    **Suppliers** and **Merchello > Providers > Fulfilment** are only available when your store is in **Advanced Mode** (they are hidden in Simple Mode). Switch to **Advanced Mode** under **Merchello > Store Settings** before setting up Supplier Direct (see [Store Settings & Modes](../store-configuration/store-settings.md)).
+    **Merchello → Logistics → Suppliers** and **Merchello → Configuration & Developer → Providers → Fulfilment** are only available when your store is in **Advanced Mode** (they are hidden in Simple Mode). Switch to **Advanced Mode** under **Merchello → Configuration & Developer → Store Settings** before setting up Supplier Direct (see [Store Settings & Modes](../store-configuration/store-settings.md)).
 
 ## Capabilities
 
@@ -17,9 +17,9 @@ There are **no provider-level delivery defaults**. Each supplier must have a con
 
 ## Step-by-Step Setup
 
-1. **Enable Advanced Mode** under **Merchello > Store Settings**.
-2. **Verify provider status** under **Merchello > Providers > Fulfilment > Supplier Direct** (if using **Email** delivery, confirm you have an enabled email configuration for topic `fulfilment.supplier_order` under **Merchello > Emails**).
-3. **Configure each supplier** under **Merchello > Suppliers > [Supplier]** (or via the Suppliers Admin API below):
+1. **Enable Advanced Mode** under **Merchello → Configuration & Developer → Store Settings**.
+2. **Verify provider status** under **Merchello → Configuration & Developer → Providers → Fulfilment → Supplier Direct** (if using **Email** delivery, confirm you have an enabled email configuration for topic `fulfilment.supplier_order` under **Merchello → Configuration & Developer → Emails**).
+3. **Configure each supplier** under **Merchello → Logistics → Suppliers → [Supplier]** (or via the Suppliers Admin API below):
    - Assign **Supplier Direct** as the supplier's default fulfilment provider (or assign it on a warehouse linked to that supplier).
    - Choose `Email`, `Ftp`, or `Sftp`, set the trigger policy (`OnPaid` or `ExplicitRelease`), and enter recipient or server details.
    - For **SFTP**, enter the server's verified **`HostFingerprint`** (required; see SFTP Security below).
@@ -32,6 +32,11 @@ There are **no provider-level delivery defaults**. Each supplier must have a con
 | `Email` | Queues delivery for all enabled email configs on topic `fulfilment.supplier_order` (default subject `"New Order: {OrderNumber}"`; supports `{OrderNumber}` and `{SupplierName}` placeholders). Recipient priority: explicit `SupplierDirect:OrderEmail` > profile `recipientEmail` > `Supplier.ContactEmail`. Supports `ccAddresses` and sends a store copy. | `email:{deliveryId}` |
 | `Ftp` | Uploads UTF-8 (with BOM) CSV file. Default port `21`, passive mode and TLS (FTPS) enabled, 30 s timeout, default path `/orders`. | `ftp:{remoteFilePath}` |
 | `Sftp` | Uploads UTF-8 (with BOM) CSV over SSH (default port `22`, 30 s timeout). **Requires `HostFingerprint` (fail-closed)**; strongly recommended over FTP. | `sftp:{remoteFilePath}` |
+
+### FTP Security (`PASVEX` & Host Pinning)
+
+- **Passive data-channel pinning (`FtpDataConnectionType.PASVEX`):** In passive mode (enabled by default), Merchello uses `FtpDataConnectionType.PASVEX`, which ignores server-supplied `PASV` IP addresses and opens data channels strictly against the control host—preventing malicious FTP servers from pivoting data sockets to cloud metadata endpoints or internal IPs.
+- **DNS-rebinding & SSRF protection (`PinnedAsyncFtpClient`):** Before connecting, `FtpClientFactory` resolves and validates the configured host against public-IP rules via `UrlSecurityValidator.TryResolveAndValidatePublicHostAsync()` and passes the resolved IP into `PinnedAsyncFtpClient` (and `SftpClientWrapper`). Both control and data sockets connect directly to that pinned IP address rather than re-resolving DNS mid-session.
 
 ### SFTP Host Key Verification & Password Security
 
@@ -61,7 +66,7 @@ POST /umbraco/api/v1/orders/{orderId}/fulfillment/release
 
 ## Supplier Profile Configuration
 
-Configure per-supplier delivery settings in the backoffice (**Merchello > Suppliers > [Supplier]**) or via the Suppliers Admin API (`POST /umbraco/api/v1/suppliers` or `PUT /umbraco/api/v1/suppliers/{id}` using `supplierDirectProfile`). The controller maps `SupplierDirectProfileDto` to `SupplierDirectProfile` and stores it in `Supplier.ExtendedData["Fulfilment:SupplierDirect:Profile"]`:
+Configure per-supplier delivery settings in the backoffice (**Merchello → Logistics → Suppliers → [Supplier]**) or via the Suppliers Admin API (`POST /umbraco/api/v1/suppliers` or `PUT /umbraco/api/v1/suppliers/{id}` using `supplierDirectProfile`). The controller maps `SupplierDirectProfileDto` to `SupplierDirectProfile` and stores it in `Supplier.ExtendedData["Fulfilment:SupplierDirect:Profile"]`:
 
 ```json
 {

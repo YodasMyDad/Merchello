@@ -44,10 +44,15 @@ When `shippingSameAsBilling` is `true`, `shippingAddress` is ignored and copied 
 
 ### Validation & Canonical Field Names
 
-`ICheckoutValidator` runs server-side (client validation is UX-only): requires valid `email`, `billingAddress`, and per-address `name`, `addressOne`, `townCity`, `countryCode`, `postalCode` (`billing.phone` is required when `CheckoutSettings.BillingPhoneRequired` is `true`, the default; any provided phone is format-validated).
+`ICheckoutValidator` runs server-side (client validation is UX-only):
+
+- Requires valid `email`, `billingAddress`, and per-address `name`, `addressOne`, `townCity`, and `countryCode`.
+- **Postal code rules (`CheckoutValidator.PostalCodeOptionalCountries`):** `postalCode` is required by default, except for 66 ISO 3166-1 alpha-2 countries where postal codes are optional or unused (such as `AE`, `HK`, `IE`, `PA`, `QA`).
+- **Locality region validation (`ValidateAddressRequestAsync`):** Queries `ILocalityCatalog.GetRegionsAsync(countryCode)` and requires either `regionCode` or `countyState` whenever the destination country defines states/provinces (returning `billing.regionCode` / `shipping.regionCode` errors).
+- **Configurable fields (`CheckoutSettings`):** `BillingPhoneRequired` (default `true`) controls `billing.phone` requirement (any provided phone is format-validated); `CompanyFieldMode` (`CheckoutFieldRequirement.Hidden`, `Optional` *(default)*, or `Required`) enforces `billing.company` / `shipping.company` when set to `Required`.
 
 ```csharp
-var errors = checkoutValidator.ValidateAddressRequest(request);
+var errors = await checkoutValidator.ValidateAddressRequestAsync(request, ct); // includes locality region checks
 var single = checkoutValidator.ValidateAddress(addressDto, "shipping");
 var valid  = checkoutValidator.IsValidEmail("customer@example.com");
 ```
@@ -104,9 +109,10 @@ An empty `ShippingAddress.CountryCode` fails with `"Shipping address must have a
 
 ### Click & Collect (Local Pickup)
 
-When at least one warehouse assigned to the active store enables **Allow local pickup** ([Warehouses & Suppliers](../store-configuration/warehouses.md)), checkout automatically displays a **Ship** vs **Pick up in store** delivery toggle:
+Enable **Allow local pickup** in **Merchello → Logistics → Shipping** (Simple Mode) or per warehouse under **Merchello → Logistics → Warehouses** ([Warehouses & Suppliers](../store-configuration/warehouses.md)). When at least one warehouse assigned to the active store enables local pickup, checkout automatically displays a **Ship** vs **Pick up in store** delivery toggle:
 
 - **Switch fulfillment mode (`POST /api/merchello/checkout/fulfillment-mode`):** Pass `{ "fulfillmentMode": "pickup", "pickupWarehouseId": "<guid>" }` (or `"ship"`) to switch modes. Pickup mode selects `pickup:{warehouseId}` at `$0` shipping, calculates tax using the pickup warehouse's jurisdiction, hides the shipping address form, courier methods, delivery instructions, and express wallets, and requires the customer's billing address directly.
+- **Lossless Ship ↔ Pickup address preservation:** Entering pickup mode stashes the shopper's typed shipping address and `ShippingSameAsBilling` flag in `CheckoutSession.StashedShippingAddress` / `StashedShippingSameAsBilling`, so toggling `Ship → Pickup → Ship` restores their entered delivery address cleanly without re-typing.
 - **Order creation & 3PL guard:** Orders created with `pickup:{warehouseId}` record `Order.FulfillmentType = ShipmentType.LocalPickup`, `ShippingProviderKey = "local-pickup"`, and the store's pickup address on the invoice, and are automatically excluded from 3PL fulfilment submission (ShipBob / Supplier Direct).
 
 ### Saving Selections, Delivery Dates & Quote Protection
@@ -146,19 +152,27 @@ Physical orders also store `ShippingServiceName`, `ShippingServiceCategory`, `Qu
 
 | Type | Trigger | Behaviour |
 |------|---------|-----------|
-| **Discount codes** | Shopper enters code | Validated against rules, rate-limited (**5 attempts/min per basket**), revalidated on basket changes |
+| **Discount codes** | Shopper enters code | Validated against rules, dual rate-limited (**15 attempts/min per IP** & **5 attempts/min per basket**), revalidated on basket changes |
 | **Automatic discounts** | Basket meets rules | Re-evaluated automatically whenever basket, address, or shipping changes |
 | **Google auto-discounts** | Google Shopping promotion cookie | Linked to a specific SKU on add-to-basket (replaces any prior Google auto-discount on that SKU) |
 
 ### Shareable Discount Links & Unified Promo Input
 
 - **Shareable links:** Share `/discount/{code}` (optionally with `?redirect=/shop`) or append `?discount={code}` to any storefront URL. Merchello stores the code in a Data Protection-signed, store-scoped `HttpOnly` cookie, validates local-only redirects (blocking open redirects), strips `?discount=` via a clean redirect, and automatically applies the code as soon as the shopper's basket qualifies.
-- **Unified checkout promo endpoint (`POST /api/merchello/checkout/promo-code/apply`):** Accepts `{ "code": "...", "pin": null }`, tries discount codes first, and falls back to gift cards when enabled (`appliedType: "discount" | "gift_card"`), honoring the **Hide gift card input when unused** setting in Store Settings.
+- **Unified checkout promo endpoint (`POST /api/merchello/checkout/promo-code/apply`):** Accepts `{ "code": "...", "pin": null }`, tries discount codes first, and falls back to gift cards when enabled (`appliedType: "discount" | "gift_card"`), honoring the **Hide gift card input when unused** setting in **Store Settings → Checkout & Appearance**.
 - **`POST /api/merchello/checkout/discount/apply`** (`{ "code": "SAVE10" }`):
   - `200 OK` (`ApplyDiscountResponseDto`): `{ "success": true, "message": "Discount applied successfully.", "basket": { ... }, "discountDelta": 5.00, "warnings": [] }` (`discountDelta` is the absolute change in `displayDiscount`, `>= 0`).
   - `400 Bad Request`: invalid/expired code, minimum purchase not met, usage limit reached, or customer ineligible.
-  - `429 Too Many Requests`: **5 attempts/min per basket** rate limit exceeded.
+  - `429 Too Many Requests`: **15 attempts/min per IP** or **5 attempts/min per basket** rate limit exceeded.
 - **`DELETE /api/merchello/checkout/discount/{discountId:guid}`**: Removes a promotional discount by `discountId`, refreshes automatic discounts, and returns `ApplyDiscountResponseDto` (`basket`, `discountDelta`, `warnings`).
+
+### 1-Click Store Credit
+
+Authenticated members holding active, PIN-free `GiftCardType.StoreCredit` cards matching the active checkout currency can apply or remove their store credit in one click without copying gift card codes:
+
+- **`POST /api/merchello/checkout/gift-cards/apply-store-credit`** *(CSRF-protected; rate-limited **10/min/IP**)*: Optional body `{ "amount": 25.00 }` (omit to apply up to the order balance). Allocates the member's available store credit cards in **FIFO expiration order** without ever accepting or exposing raw gift card codes, and returns `GiftCardCheckoutResultDto` (including `availableStoreCredit`). Rejected when the basket contains gift card line items or when `GuestCheckoutPolicy.GuestOnly` is active.
+- **`DELETE /api/merchello/checkout/gift-cards/store-credit`** *(CSRF-protected)*: Removes all account-applied store credit items from the active checkout session in one click while leaving manually entered gift cards intact.
+- Both endpoints enforce **`StorefrontCsrfValidator`** (`X-Requested-With: fetch` or `X-Merchello-Csrf` plus trusted `Origin`). If a shopper signs out or switches currency, Merchello automatically prunes foreign-account or mismatched-currency store credit from the session.
 
 ### `ICheckoutDiscountService` Usage
 

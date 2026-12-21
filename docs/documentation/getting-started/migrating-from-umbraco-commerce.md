@@ -11,29 +11,33 @@ If your agency already knows **Umbraco Commerce** (formerly Vendr), moving an ex
 
 ```mermaid
 flowchart LR
-    A["1. Map Store &amp; Markets\nStore Key, Currency, Gross VAT, Price Lists"] --> B["2. Configure Providers\n17 Gateways, 6 Carriers, 4 Tax Engines"]
-    B --> C["3. Import Catalog &amp; Customers\nDataSync CSV / API / IProductAdapter"]
+    A["1. Map Store & Markets\nStore Key, Currency, Gross VAT, Price Lists"] --> B["2. Configure Providers\n17 Gateways, 6 Carriers, 4 Tax Engines, 4 Review Providers"]
+    B --> C["3. Import Catalog & Customers\nDataSync CSV / API / IProductAdapter"]
     C --> D["4. Wire Storefront\nRazor / Headless API + Drop-In Widgets"]
     D --> E["5. Automate DevOps\nuSync / Deploy / Testing Builders"]
 ```
 
 ## Concept-by-Concept Mapping
 
-| Umbraco Commerce Concept | Merchello Equivalent | Notes &amp; Improvements |
+| Umbraco Commerce Concept | Merchello Equivalent | Notes & Improvements |
 | --- | --- | --- |
 | **Store + Store Picker** | `MerchelloStore` + `Merchello.PropertyEditorUi.StorePicker` | Pinned sidebar **Active Store** switcher (auto-hidden on single-store installs; includes **All Stores** triage view), hostname/path/Umbraco root domain bindings, built-in catalog/warehouse pickers, Global vs. Store Override providers, per-store checkout branding & `~/Views/Checkout/{storeKey}/` Razor overrides, and per-store User Group RBAC. |
-| **Tax-Inclusive Prices (`PricesIncludeTax`)** | `MerchelloStore.PricesIncludeTax` &amp; `Market.PricesIncludeTax` | Penny-accurate VAT back-out, automatic B2B `TaxExempt` VAT stripping, optional EU OSS/IOSS cross-border dynamic VAT. |
-| **Per-Currency Product Prices** | **Markets &amp; Fixed Price Lists** (`IPriceResolutionService`) | Exact fixed prices (`£19.99` / `$24.99` / `€22.99`) preserved to checkout with zero reverse-FX rounding drift, plus Member Group &amp; Segment tiers. |
-| **Content-Node Products / `IProductAdapter`** | Dedicated `ProductRoot`/`Product` tables OR external `IProductAdapter` | Zero CMS tree bloat by default, plus pluggable `IProductAdapter` &amp; `IProductPricingResolver` if you keep products in Umbraco nodes or an ERP. |
+| **Tax-Inclusive Prices (`PricesIncludeTax`)** | `MerchelloStore.PricesIncludeTax` & `Market.PricesIncludeTax` | Penny-accurate VAT back-out, automatic B2B `TaxExempt` VAT stripping, optional EU OSS/IOSS cross-border dynamic VAT. |
+| **Per-Currency Product Prices** | **Markets & Fixed Price Lists** (`IPriceResolutionService`) | Exact fixed prices (`£19.99` / `$24.99` / `€22.99`) preserved to checkout with zero reverse-FX rounding drift, plus Member Group & Segment tiers. |
+| **Content-Node Products / `IProductAdapter`** | Dedicated `ProductRoot`/`Product` tables OR external `IProductAdapter` | Zero CMS tree bloat by default, plus pluggable `IProductAdapter` & `IProductPricingResolver` if you keep products in Umbraco nodes or an ERP. |
 | **Order Statuses** | Core `OrderStatus` + **Custom Order Sub-Statuses** | Map merchant-defined sub-statuses (e.g. *Awaiting Engraving*) to core states and fire emails, webhooks, or Automate workflows. |
-| **Composable Discount Rules (`ALL`/`ANY`)** | **Composable Discount Rule Engine** (`ALL`/`ANY`/`FUNNEL`) | 5 built-in rules + custom `IDiscountRuleProvider`, bulk coupon code pools, tiered volume brackets, and `IPriceAdjusterPipeline`. |
-| **Gift Cards** | Built-in `IGiftCardService` &amp; `GiftCardPaymentProvider` | Digital/physical/store-credit cards, split-tender checkout, GDPR/Merge, AI &amp; Automate integration. |
-| **Subscriptions (Stripe)** | Multi-Gateway `ISubscriptionPaymentProvider` | Works across **Stripe, PayPal, and Braintree** including mixed recurring + one-off carts. |
-| **Product Bundles** | `Product.IsBundle` (`PrePacked` or `ExplodeComponents`) | Real warehouse component floor-stock (`min(floor(available / qty))`) + atomic component reservation &amp; Packing Slip explosion. |
-| **Order Properties &amp; Secure Properties** | `ExtendedData` + server-only `ProtectedExtendedData` | `ProtectedExtendedData` is stripped from all public storefront DTOs and rendered read-only in Backoffice. |
-| **Print &amp; Export Templates** | **Document Templates** (`IOrderDocumentRenderer`, `IOrderExportRenderer`) | Built-in PDF Invoices, Packing Slips, Pick Lists, and CSV/XML order exports. |
-| **Umbraco Commerce Checkout** | Built-in Zero-CDN `/checkout` + **21 Storefront Widgets** (9 Web Components + 12 overridable Razor Widgets) | Self-hosted Lit components + SSR Razor widgets with Razor slot injection and 28-language/RTL localization—no extra checkout add-on needed. |
-| **`Umbraco.Commerce.uSync` / `Deploy`** | `Umbraco.Community.Merchello.uSync` &amp; `Umbraco.Community.Merchello.Deploy` | Deterministic zero-PII/zero-secret config sync plus built-in Backoffice **Store Settings &gt; Config Sync** dry-run diff UI. |
+| **Composable Discount Rules (`ALL`/`ANY`)** | **Composable Discount Rule Engine** (`ALL`/`ANY`/`FUNNEL`) | 5 built-in rules + custom `IDiscountRuleProvider`, bulk coupon code pools, shareable discount links, tiered volume brackets, and `IPriceAdjusterPipeline`. |
+| **Gift Cards** | Built-in `IGiftCardService` & `GiftCardPaymentProvider` | Digital/physical/store-credit cards, 1-click store credit & split-tender checkout, GDPR/Merge, AI & Automate integration. |
+| **Subscriptions (Stripe)** | Multi-Gateway `ISubscriptionPaymentProvider` & Selling Plans | Works across **Stripe, PayPal, and Braintree** including `$0` free trials and mixed recurring + one-off carts. |
+| **Product Bundles** | `Product.IsBundle` (`PrePacked` or `ExplodeComponents`) | Real warehouse component floor-stock (`min(floor(available / qty))`) + atomic component reservation & Packing Slip explosion. |
+| **Product Reviews** *(add-on / third-party)* | Built-in `IReviewProvider` ([Product Reviews](../products/product-reviews.md)) | 4 built-in providers (Merchello Native, Reviews.io, Trustpilot, Feefo), verified-buyer badges, photo uploads, JSON-LD schema, and Reviews CSV DataSync import. |
+| **Returns & Exchanges (RMA)** *(custom / third-party)* | Built-in [Returns & RMA](../orders/returns-and-rma.md) | Self-service portal & Backoffice RMA workflows, configurable return reasons, exchanges, restocking, and store-credit or payment refunds. |
+| **Click & Collect / Local Pickup** *(custom)* | Built-in **Click & Collect** (Simple & Advanced Modes) | Configure store/warehouse pickup locations, hours, and instructions with checkout fulfillment-mode switching. |
+| **Order Properties & Secure Properties** | `ExtendedData` + server-only `ProtectedExtendedData` | `ProtectedExtendedData` is stripped from all public storefront DTOs and rendered read-only in Backoffice. |
+| **Print & Export Templates** | **Document Templates** (`IOrderDocumentRenderer`, `IOrderExportRenderer`) | Built-in PDF Invoices, Packing Slips, Pick Lists, and CSV/XML order exports. |
+| **Audit Trail & M2M API Access** *(custom)* | Built-in [Compliance Audit Trail](../store-configuration/audit-trail.md) & **M2M Admin API Keys** | Domain-wide automatic audit logging (~7-year default retention, sensitive-field redaction) plus scoped, store-bound M2M API keys. |
+| **Umbraco Commerce Checkout** | Built-in Zero-CDN `/checkout` + **30 Storefront Widgets** (13 Web Components + 17 overridable Razor Widgets) | Self-hosted Lit components + SSR Razor widgets with Razor slot injection and 28-language/RTL localization—no extra checkout add-on needed. |
+| **`Umbraco.Commerce.uSync` / `Deploy`** | `Umbraco.Community.Merchello.uSync` & `Umbraco.Community.Merchello.Deploy` | Deterministic zero-PII/zero-secret config sync plus built-in Backoffice **Store Settings → Config Sync** dry-run diff UI. |
 | **`Umbraco.Commerce.Testing`** | `Umbraco.Community.Merchello.Testing` | Fluent builders (`StoreBuilder`, `ProductBuilder`, `BasketBuilder`, `InvoiceBuilder`, `CustomerBuilder`) + SQLite `InMemoryMerchelloTestHost`. |
 | **EU Gateways (Buckaroo, Nets, Opayo, Kustom, Klarna, Mollie, Quickpay)** | All **17** shipped built-in | Zero separate paid gateway NuGet packages to track or license. |
 | **Backoffice UI Extensions** | `merchelloAnalyticsWidget`, `merchelloOrderLineAction`, `merchelloOrderProperty`, `merchelloBulkAction` | Formal Umbraco Backoffice extension manifest types registered via `umbraco-package.json` or `umbExtensionsRegistry`. |
@@ -66,11 +70,11 @@ flowchart LR
 </figure>
 </div>
 
-1. **Install Merchello** (`dotnet add package Umbraco.Community.Merchello`) and complete the first-run **Setup Wizard** in **Merchello &gt; Overview** (or **Store Settings**).
-2. **Create Additional Stores (if multi-store):** Open **Merchello &gt; Stores** to add regional stores, bind domains/path prefixes/Umbraco roots, and click **Settings** or **Customize Checkout** to configure per-store currencies, gross/net tax flags, and checkout themes.
-3. **Configure Markets &amp; Price Lists:** Under **Catalog &amp; Marketing &gt; Markets &amp; Price Lists**, define country groups, exact fixed per-currency prices using the built-in Product Picker, and B2B member-group or segment price lists.
-4. **Enable Payment, Shipping &amp; Tax Providers:** Enable your regional gateways (e.g., Mollie, Buckaroo, Nets Easy, Opayo, Kustom, Klarna, Stripe) under **Merchello &gt; Providers** (globally or as per-store overrides).
-5. **Import Catalog &amp; Customers:** Use **Catalog &amp; Marketing &gt; Import / Export (DataSync)** to bulk-import products, variants, and customers cleanly via CSV or custom `IImportSourceAdapter`.
+1. **Install Merchello** (`dotnet add package Umbraco.Community.Merchello --version 2.*` for Umbraco 17 LTS, or `3.*` / `4.*` for Umbraco 18 / 19) and complete the first-run **Setup Wizard** in **Merchello → Overview** (or **Store Settings**).
+2. **Create Additional Stores (if multi-store):** Open **Merchello → Stores** to add regional stores, bind domains/path prefixes/Umbraco roots, and click **Settings** or **Customize Checkout** to configure per-store currencies, gross/net tax flags, and checkout themes.
+3. **Configure Markets & Price Lists:** Under **Catalog & Marketing → Markets & Price Lists**, define country groups, exact fixed per-currency prices using the built-in Product Picker, and B2B member-group or segment price lists.
+4. **Enable Payment, Shipping, Tax, Search & Review Providers:** Enable your regional gateways (e.g., Mollie, Buckaroo, Nets Easy, Opayo, Kustom, Klarna, Stripe) and providers under **Merchello → Configuration & Developer → Providers** (globally or as per-store overrides).
+5. **Import Catalog, Customers & Reviews:** Use **Catalog & Marketing → Import & Export** (DataSync) to bulk-import products, variants, customers, and reviews cleanly via CSV or custom `IImportSourceAdapter`.
 
 !!! tip "Keep CMS-Node Products If You Want"
     If your existing site stores products on Umbraco Document Types and you want to migrate gradually, implement `IProductAdapter` and `IProductPricingResolver` to resolve live catalog snapshots directly from Umbraco content without moving your catalog on day one.
@@ -103,8 +107,8 @@ public sealed class VipDomainRuleProvider : IDiscountRuleProvider
 
 ## Related Guides
 
-- [Multi-Store Overview &amp; Backoffice Setup](../global-commerce/multi-store.md)
-- [Multi-Store Storefront, Routing &amp; Checkout](../global-commerce/multi-store-storefront.md)
-- [Markets &amp; Fixed Price Lists](../global-commerce/markets-and-price-lists.md)
-- [Config Sync, uSync &amp; Deploy](../extending/config-sync-and-devops.md)
+- [Multi-Store Overview & Backoffice Setup](../global-commerce/multi-store.md)
+- [Multi-Store Storefront, Routing & Checkout](../global-commerce/multi-store-storefront.md)
+- [Markets & Fixed Price Lists](../global-commerce/markets-and-price-lists.md)
+- [Config Sync, uSync & Deploy](../extending/config-sync-and-devops.md)
 - [Automated Testing with Merchello.Testing](../extending/automated-testing.md)

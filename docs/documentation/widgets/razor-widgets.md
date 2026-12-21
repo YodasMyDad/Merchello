@@ -5,7 +5,7 @@ description: Built-in RCL Razor ViewComponents and TagHelpers in Umbraco.Communi
 
 # Customizable Razor Widgets
 
-`Umbraco.Community.Merchello` ships **14 Razor ViewComponents** and **4 ergonomic TagHelpers** directly inside the package's Razor Class Library (RCL). Use them out of the box for instant server-side rendering, or copy any single `.cshtml` file into your web project to completely customize the HTML and CSS.
+`Umbraco.Community.Merchello` ships **17 Razor ViewComponents** and **8 ergonomic TagHelpers** directly inside the package's Razor Class Library (RCL). Use them out of the box for instant server-side rendering, or copy any single `.cshtml` file into your web project to completely customize the HTML and CSS.
 
 ## Setup
 
@@ -113,9 +113,47 @@ Renders a responsive SSR grid of published, store-allowed products from a collec
 
 ---
 
-### 5. Pre-Wired Interactive Razor Wrappers
+### 5. Product Reviews, Star Rating, Reviews Carousel & JSON-LD Schema
 
-Invoke any of the 8 interactive storefront ViewComponents via `@await Component.InvokeAsync(...)` to automatically inject `store-key`, store-prefixed `checkout-url`/`store-prefix`, and product purchasability checks:
+Merchello includes **4 review-specific ViewComponents and TagHelpers** (see [Product Reviews](../products/product-reviews.md) for backoffice configuration):
+
+```razor
+<!-- Compact star rating badge (jumps smoothly to #reviews on click) -->
+<merchello-star-rating product-root-id="Model.ProductRoot.Id" scroll-to="#reviews" />
+
+<!-- Full product reviews section (uses Store Settings → Returns & Reviews → Product Reviews default sort) -->
+<merchello-product-reviews product-root-id="Model.ProductRoot.Id" product-id="Model.SelectedVariant.Id" />
+
+<!-- Override initial sort for a specific placement (MostRecent, HighestRated, LowestRated, MostHelpful) -->
+<merchello-product-reviews product-root-id="Model.ProductRoot.Id" sort="MostHelpful" />
+
+<!-- Storewide verified reviews showcase (homepages / landing pages) -->
+<merchello-reviews-carousel count="6" min-rating="4" heading="What Our Customers Say" />
+
+<!-- Server-side Schema.org AggregateRating + top Review JSON-LD (zero JS dependency) -->
+<merchello-review-schema
+    product-root-id="Model.ProductRoot.Id"
+    product-name="@Model.ProductRoot.RootName"
+    product-url="@canonicalUrl"
+    sku="@Model.SelectedVariant.Sku"
+    max-reviews="5" />
+```
+
+| Widget | TagHelper | Key Parameters & Nuances |
+|--------|-----------|--------------------------|
+| `MerchelloProductReviews` | `<merchello-product-reviews />` | `product-root-id` *(required)*, `product-id`, `api-base` (`"/api/merchello/storefront/reviews"`), `page-size` (`10`, 1–50), `sort`, `store-key`, `culture`, `include-script`, `class`, `view-name`. |
+| `MerchelloStarRating` | `<merchello-star-rating />` | `product-root-id` *(required)*, `api-base`, `hide-if-empty` (`false`), `compact` (`false`), `scroll-to`, `store-key`, `culture`, `include-script`, `class`, `view-name`. |
+| `MerchelloReviewsCarousel` | `<merchello-reviews-carousel />` | `api-base`, `count` (`6`, 1–24), `min-rating` (`4`, 1–5), `heading`, `store-key`, `culture`, `include-script`, `class`, `view-name`. *(Note: explicit `storePrefix` is supported on `@await Component.InvokeAsync("MerchelloReviewsCarousel", new { storePrefix = "/uk" })`; the TagHelper auto-resolves the prefix from `IStoreContext`.)* |
+| `MerchelloReviewSchema` | `<merchello-review-schema />` | SSR JSON-LD `<script type="application/ld+json">` emitting Schema.org `Product` with `AggregateRating` + top `Review[]` (`product-root-id` *(required)*, `product-name`, `product-url`, `sku`, `max-reviews` default `5`, clamped `0..10`, `view-name`). *(Note: `includeAggregateRating = false` is available on `@await Component.InvokeAsync("MerchelloReviewSchema", new { ..., includeAggregateRating = false })` when your page already emits its own `AggregateRating`.)* |
+
+!!! tip "Razor TagHelper binding vs. raw Web Component tags"
+    When `@addTagHelper *, Merchello` is registered in `_ViewImports.cshtml`, `<merchello-product-reviews>`, `<merchello-star-rating>`, and `<merchello-reviews-carousel>` bind to Merchello's server-side TagHelpers (which use `TagStructure.WithoutEndTag` / self-closing syntax and automatically resolve `store-key`, `culture`, and multi-store prefixes). If you intentionally want to emit the raw client-side Web Component tag inside a Razor view without server TagHelper processing—for example to pass `credentials="include"` directly—prefix the tag with Razor's opt-out `!` syntax: `<!merchello-star-rating product-root-id="..." credentials="include"></!merchello-star-rating>`.
+
+---
+
+### 6. Pre-Wired Interactive Razor Wrappers
+
+Invoke any of Merchello's **12 interactive storefront ViewComponents** via `@await Component.InvokeAsync(...)` to automatically inject `store-key`, store-prefixed `checkout-url`/`store-prefix`, `culture`, and product purchasability checks (the 3 review widgets above can be invoked either as TagHelpers or via `Component.InvokeAsync`):
 
 ```razor
 @await Component.InvokeAsync("MerchelloMiniCart", new { triggerLabel = "Basket", freeShippingThreshold = 75m })
@@ -128,16 +166,8 @@ Invoke any of the 8 interactive storefront ViewComponents via `@await Component.
 @await Component.InvokeAsync("MerchelloGiftCardBalance", new { heading = "Check Gift Card Balance" })
 @await Component.InvokeAsync("MerchelloAccountPortal", new { loginUrl = "/login" })
 @await Component.InvokeAsync("MerchelloProductReviews", new { productRootId = Model.ProductRoot.Id, sort = "MostHelpful" })
-```
-
-`<merchello-product-reviews />` is also available as a TagHelper:
-
-```razor
-<!-- Uses Store Settings > Reviews > Default Review Sort Order -->
-<merchello-product-reviews product-root-id="Model.ProductRoot.Id" product-id="Model.SelectedVariant.Id" />
-
-<!-- Override initial sort for this placement (case-insensitive: MostRecent, HighestRated, LowestRated, MostHelpful) -->
-<merchello-product-reviews product-root-id="Model.ProductRoot.Id" sort="MostHelpful" />
+@await Component.InvokeAsync("MerchelloStarRating", new { productRootId = Model.ProductRoot.Id, scrollTo = "#reviews" })
+@await Component.InvokeAsync("MerchelloReviewsCarousel", new { count = 6, minRating = 4, storePrefix = "/uk" })
 ```
 
 Pass `includeScript = true` on any wrapper if you are **not** using `<merchello-storefront-head />` and want that component to emit its own `<script type="module">` tag inline. Existing site overrides at `~/Views/Shared/Merchello/Widgets/ProductReviews.cshtml` that do not forward `sort="@Model.Sort"` continue to work and automatically honour the store's **Default Review Sort Order**.
@@ -169,6 +199,9 @@ Every Merchello Razor widget resolves its `.cshtml` view in this exact priority 
 | `ProductAvailability` | `MerchelloProductAvailabilityViewModel` |
 | `BackInStock` | `MerchelloBackInStockViewModel` |
 | `ProductReviews` | `MerchelloProductReviewsViewModel` |
+| `StarRating` | `MerchelloStarRatingViewModel` |
+| `ReviewsCarousel` | `MerchelloReviewsCarouselViewModel` |
+| `ReviewSchema` | `MerchelloReviewSchemaViewModel` |
 
 ### Starter Site Example
 
@@ -192,8 +225,12 @@ The Merchello Starter Site demonstrates this exact pattern out of the box:
     <div class="@classes">
         @if (Model.ShowCompareAt && Model.IsOnSale && !string.IsNullOrEmpty(Model.FormattedCompareAtPrice))
         {
-            <span class="merchello-price__current merchello-price__current--sale">@Model.FormattedPrice</span>
-            <span class="merchello-price__compare">@Model.FormattedCompareAtPrice</span>
+            <span class="merchello-price__current merchello-price__current--sale">
+                <span class="merchello-sr-only">Sale price: </span>@Model.FormattedPrice
+            </span>
+            <span class="merchello-price__compare">
+                <span class="merchello-sr-only">Was: </span>@Model.FormattedCompareAtPrice
+            </span>
         }
         else
         {
@@ -217,9 +254,12 @@ The Merchello Starter Site demonstrates this exact pattern out of the box:
             ? "/App_Plugins/Merchello/Views/Widgets/ProductCard.cshtml"
             : Model.CardViewName;
     }
-    @if (Model.Products.Count == 0 && !string.IsNullOrWhiteSpace(Model.EmptyMessage))
+    @if (Model.Products.Count == 0)
     {
-        <div class="merchello-product-grid__empty">@Model.EmptyMessage</div>
+        if (!string.IsNullOrWhiteSpace(Model.EmptyMessage))
+        {
+            <div class="merchello-product-grid__empty">@Model.EmptyMessage</div>
+        }
     }
     else
     {
@@ -260,7 +300,7 @@ The Merchello Starter Site demonstrates this exact pattern out of the box:
                     <span class="text-sm text-slate-400 line-through">@Model.FormattedCompareAtPrice</span>
                 }
             </div>
-            @if (Model.ShowAddToCart && !Model.HasMultipleVariants && Model.CanPurchase)
+            @if (Model.ShowAddToCart && !Model.HasMultipleVariants && !Model.RequiresSellingPlan && Model.CanPurchase)
             {
                 <merchello-add-to-cart product-id="@Model.ProductId" store-key="@Model.StoreKey"></merchello-add-to-cart>
             }

@@ -13,7 +13,7 @@ Merchello dynamically serves a standards-compliant XML sitemap for all published
 - **Default store:** `/sitemap-products.xml`
 - **Path-prefixed multi-store storefronts:** `/{storePrefix}/sitemap-products.xml` (for example, `/uk/sitemap-products.xml` or `/eu/de/sitemap-products.xml`)
 
-You can inspect live coverage metrics, copy the canonical URL, or open the XML directly from **Merchello > Products > URL Redirects & Sitemap**.
+You can inspect live coverage metrics, copy the canonical URL, or open the XML directly from **Merchello → Catalog & Marketing → Products → URL Redirects & Sitemap**.
 
 ### What Is Included & Excluded
 
@@ -51,7 +51,7 @@ Instead, whenever a product's **Product URL** (`RootUrl`), a **Translated URL Sl
 2. A visible flag appears in three places:
    - An amber warning badge on the product's **SEO** tab and a **Product URL change flagged** banner above the history table.
    - A warning popover icon on the product's row in the **Products** list (for both physical and digital products).
-   - The store-wide **Products > URL Redirects & Sitemap > URL Change History** queue.
+   - The store-wide **Merchello → Catalog & Marketing → Products → URL Redirects & Sitemap → URL Change History** queue.
 
 For every flagged change, you explicitly choose how to handle it:
 
@@ -65,7 +65,7 @@ For every flagged change, you explicitly choose how to handle it:
 
 ## Managing Active 301 / 302 Redirects
 
-Manage all active redirects for a product on its **SEO** tab, or manage all redirects across the active store under **Merchello > Products > URL Redirects & Sitemap > Active Redirects**.
+Manage all active redirects for a product on its **SEO** tab, or manage all redirects across the active store under **Merchello → Catalog & Marketing → Products → URL Redirects & Sitemap → Active Redirects**.
 
 ### Routing Precedence & Safety Guarantees
 
@@ -78,7 +78,7 @@ Manage all active redirects for a product on its **SEO** tab, or manage all redi
 
 Under **Active Redirects**, click **Export CSV** to download active rules or **Import CSV** to bulk-load redirects (max `2 MB`, up to `5,000` rows per file).
 
-Expected CSV columns:
+Expected CSV columns (case-insensitive; underscores, hyphens, and spaces are ignored):
 
 ```csv
 sourcePath,targetPath,statusCode,culture
@@ -87,5 +87,33 @@ sourcePath,targetPath,statusCode,culture
 /summer-promo,/seasonal-offers,302,
 ```
 
+- **Accepted header aliases:**
+  - **Source:** `sourcePath`, `source`, `from`, `oldurl`, `oldpath`, `previouspath`
+  - **Target:** `targetPath`, `target`, `to`, `newurl`, `newpath`
+  - **Status code:** `statusCode`, `status`, `code`, `httpstatus` *(defaults to `301` when omitted)*
+  - **Culture:** `culture`, `language`, `locale`
 - Toggle **Overwrite existing redirects** to update matching `(sourcePath, culture)` rules instead of skipping duplicates.
 - In multi-store setups, redirects and effective URL-change resolution badges (`Pending` vs `Redirect Active`) are strictly isolated per store. Select a specific store in the Backoffice top bar before creating, activating, importing, editing, dismissing, or deleting redirects.
+
+---
+
+## Backoffice REST API (`ProductSeoApiController`)
+
+Base path: `/umbraco/api/v1` (protected by `SectionAccessMerchello` plus `Catalog.Read` / `Catalog.Write`, scoped to the active store):
+
+| Method | Route | Permission | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/products/seo/sitemap-summary` | `Catalog.Read` | Virtual product XML sitemap URL and coverage metrics |
+| `GET` | `/products/{productRootId:guid}/url-history` | `Catalog.Read` | URL/slug change history for a single product root |
+| `GET` | `/products/url-history` | `Catalog.Read` | Store-wide paginated URL change queue (`?resolution=&productRootId=&search=&page=&pageSize=`) |
+| `GET` | `/products/url-history/export` | `Catalog.Read` | Export formula-safe UTF-8 CSV of recorded URL changes |
+| `POST` | `/products/url-history/{historyId:guid}/dismiss` | `Catalog.Write` | Dismiss a single pending URL change flag without creating a redirect |
+| `POST` | `/products/{productRootId:guid}/url-history/dismiss-all` | `Catalog.Write` | Dismiss all pending URL change flags for a product root |
+| `POST` | `/products/url-history/{historyId:guid}/activate-redirect` | `Catalog.Write` | Activate a `301` or `302` redirect from a recorded history entry |
+| `GET` | `/products/redirects` | `Catalog.Read` | Paginated active redirects (`?search=&productRootId=&culture=&statusCode=&isFromHistory=`) |
+| `GET` | `/products/redirects/{id:guid}` | `Catalog.Read` | Get a single store-scoped redirect rule |
+| `POST` | `/products/redirects` | `Catalog.Write` | Create a manual `301` or `302` redirect rule |
+| `PUT` | `/products/redirects/{id:guid}` | `Catalog.Write` | Update an existing redirect rule |
+| `DELETE` | `/products/redirects/{id:guid}` | `Catalog.Write` | Delete a redirect rule |
+| `GET` | `/products/redirects/export` | `Catalog.Read` | Export active redirects as a formula-safe UTF-8 CSV |
+| `POST` | `/products/redirects/import` | `Catalog.Write` | Bulk-import redirects from CSV (`?overwriteExisting=false`, max `2 MB`, up to `5,000` rows) |

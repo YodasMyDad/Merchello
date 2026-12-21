@@ -7,7 +7,7 @@ description: Reference for Merchello inbound payment and 3PL fulfilment webhooks
 Webhooks connect Merchello to payment gateways, 3PL fulfilment warehouses, and downstream business systems in real time:
 
 1. **Inbound webhooks:** Asynchronous HTTP callbacks sent *into* Merchello by payment gateways (payment confirmations, refunds, disputes) and 3PL fulfilment providers (order statuses, tracking numbers, stock updates).
-2. **Outbound webhooks:** Signed HTTP events pushed *out* of Merchello across **56** subscription topics (including `customer.merged` and zero-PII `customer.erased`) with automatic retries, HMAC/auth signing, and delivery logs. See [Outbound Webhooks Overview](../webhooks/webhooks-overview.md) for topic catalog, headers, signature verification, `authType` modes, and `Merchello:Webhooks` retry configuration.
+2. **Outbound webhooks:** Signed HTTP events pushed *out* of Merchello across **73** subscription topics (including `customer.merged` and zero-PII `customer.erased`) with automatic retries, circuit-breaker auto-disable (`CircuitBreakerFailureThreshold = 10`), HMAC/auth signing, and delivery logs. See [Outbound Webhooks Overview](../webhooks/webhooks-overview.md) for topic catalog, headers, signature verification, `authType` modes, and `Merchello:Webhooks` retry configuration.
 
 ---
 
@@ -21,9 +21,10 @@ Webhooks connect Merchello to payment gateways, 3PL fulfilment warehouses, and d
 Configure the appropriate URL in your [payment provider's](../payments/payment-providers.md) dashboard. [`PaymentWebhookController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/PaymentWebhookController.cs) handles:
 
 - **Rate & size limits:** 60 req/min per provider per IP (`429 Too Many Requests`), 2 MB request body limit (`RequestSizeLimit`).
-- **Header hardening:** Strips `X-Merchello-Skip-Validation` from all public HTTP requests so callers cannot smuggle test-bypass headers.
+- **Header hardening:** Strips `X-Merchello-Skip-Validation`, `X-Merchello-Internal-Request-Uri`, and `X-Buckaroo-Request-Uri` from all public HTTP requests so callers cannot smuggle test-bypass or forged URL headers, then injects the authentic server-observed URI into `X-Merchello-Internal-Request-Uri` for providers whose HMAC covers the request URL (e.g., Buckaroo).
 - **Payload formats:** Special `application/x-www-form-urlencoded` parsing (`bt_signature` + `bt_payload`) is scoped strictly to `providerAlias == "braintree"`; all other providers (including form-encoded Mollie classic webhooks) receive the raw body untouched for signature verification.
 - **Signature validation:** Verified via the provider's `ValidateWebhookAsync()` using the configured webhook secret (`400 Bad Request` on invalid signature).
+- **Store isolation & `$0` setup guard:** Cross-store webhook events whose invoice/transaction belongs to a different store clear their in-flight marker (without marking as permanently processed, so the owning store's endpoint can still handle fan-out webhooks) and return `200 OK` (`Webhook ignored (different store)`). `$0` setup/vault webhooks (such as Stripe `setup_intent.succeeded`) fail closed and are ignored unless the target invoice already has `BalanceDue <= 0`.
 - **Idempotency:** Deduplicated in-flight and permanently via `Payment.WebhookEventId` (`EventId` or `{EventType}:{TransactionId}`) and `GetPaymentByTransactionIdAsync()`; duplicates return `200 OK`.
 - **Retry-safe error responses:** Unexpected transient exceptions or failed payment recording clear any in-flight marker and return **`500 Internal Server Error`** so the gateway retries automatically.
 - **Event handling (`WebhookEventType`, 15 values):**
@@ -41,8 +42,9 @@ Configure the appropriate URL in your [payment provider's](../payments/payment-p
 
 [`FulfilmentWebhookController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/FulfilmentWebhookController.cs) receives 3PL order status, shipment tracking, and inventory callbacks (see [Fulfilment Overview](../fulfilment/fulfilment-overview.md)):
 
-- Enforces **120 req/min** per provider per IP (`429`) and a **2 MB** payload limit, enables request buffering, and verifies provider signatures.
+- Enforces **120 req/min** per provider per IP (`429`) and a **2 MB** payload limit, requires the provider to be enabled (`requireEnabled: true`; unknown or disabled providers return **`404 Not Found`**), enables request buffering, and verifies provider signatures (`FulfilmentProviderBase.ValidateWebhookAsync` fails closed by returning `false` unless overridden).
 - Enforces atomic idempotency via `IFulfilmentService.TryLogWebhookAsync()` keyed by `webhook-id`, `X-Webhook-Id`, `X-Shiphero-Message-ID`, `X-Request-Id`, or SHA-256 payload hash fallback.
+- Applies **shipment updates before status updates** so shipment-level stock allocations and `PartiallyShipped` vs `Shipped` transitions commit first (preventing double allocation on partial shipments).
 - Transient failures or failed status/shipment updates release the webhook log and return **`500 Internal Server Error`** so the 3PL retries.
 
 !!! tip "Pre-production webhook simulation"
@@ -52,14 +54,14 @@ Configure the appropriate URL in your [payment provider's](../payments/payment-p
 
 ## Outbound Webhook Management API (`/umbraco/api/v1`)
 
-Requires Umbraco backoffice authentication (same as [Admin API](admin-api.md)). Target URLs are validated against SSRF rules (public HTTP/HTTPS hosts only; `3xx` redirects are not followed). Signing secrets (`32`-byte Base64, returned once on `201 Created`), `authHeaderValue`, and custom headers are encrypted at rest via `IProviderSettingsProtector`.
+Requires Umbraco backoffice authentication or a scoped M2M Admin API key (same as [Admin API](admin-api.md)) with **`MerchelloAuthorizationPolicies.SettingsRead`** (`Merchello.Settings.Read`) for read routes (`GET`) and **`MerchelloAuthorizationPolicies.SettingsWrite`** (`Merchello.Settings.Write`) for mutations, test sends, pings, retries, and secret rotation. Target URLs are validated against SSRF rules (public HTTP/HTTPS hosts only; `3xx` redirects are not followed). Signing secrets (`32`-byte Base64, returned once on `201 Created`), `authHeaderValue`, and custom headers are encrypted at rest via `IProviderSettingsProtector`. Repeated consecutive delivery failures trip the outbound circuit breaker (`Merchello:Webhooks:CircuitBreakerFailureThreshold`, default **`10`**) and automatically disable the subscription (`isAutoDisabled`, `autoDisabledAtUtc`, `autoDisabledReason`).
 
 | Area | Endpoints (under `/umbraco/api/v1`) | Notes |
 | --- | --- | --- |
-| **Topics (56)** | `GET /webhooks/topics`, `GET /webhooks/topics/by-category` | Topic catalog (`WebhookTopicDto` with `samplePayload`); `test.ping` is internal-only |
-| **Subscriptions** | `GET /webhooks`, `GET /webhooks/{id}`, `POST /webhooks`, `PUT /webhooks/{id}`, `DELETE /webhooks/{id}` | Paginated query, detail (+ 10 recent deliveries), create (`CreateWebhookSubscriptionDto`, `201` with one-time `secret`), update, delete (abandons queued deliveries) |
-| **Testing & Rotation** | `POST /webhooks/ping`, `POST /webhooks/{id}/test`, `POST /webhooks/{id}/regenerate-secret` | Test arbitrary URL (`{ url }`), send `test.ping` with subscription auth/headers, or rotate signing secret (`{ secret }`) |
-| **Deliveries & Stats** | `GET /webhooks/{id}/deliveries`, `GET /webhooks/deliveries/{id}`, `POST /webhooks/deliveries/{id}/retry`, `GET /webhooks/stats` | Filter by `status`/`statuses` (`0` Pending, `1` Sending, `2` Succeeded, `3` Failed, `4` Retrying, `5` Abandoned), inspect redacted attempt detail, retry (`409` if `Sending`), metrics (`?from=&to=`) |
+| **Topics (73)** | `GET /webhooks/topics`, `GET /webhooks/topics/by-category` | Topic catalog (`WebhookTopicDto` with `samplePayload`); `test.ping` is internal-only (`SettingsRead`) |
+| **Subscriptions** | `GET /webhooks`, `GET /webhooks/{id}`, `POST /webhooks`, `PUT /webhooks/{id}`, `DELETE /webhooks/{id}` | Paginated query, detail (+ 10 recent deliveries and circuit-breaker status), create (`CreateWebhookSubscriptionDto`, `201` with one-time `secret`), update, delete (abandons queued deliveries) |
+| **Testing & Rotation** | `POST /webhooks/ping`, `POST /webhooks/{id}/test`, `POST /webhooks/{id}/regenerate-secret` | Test arbitrary URL (`{ url }`), send `test.ping` with subscription auth/headers, or rotate signing secret (`{ secret }`) (`SettingsWrite`) |
+| **Deliveries & Stats** | `GET /webhooks/{id}/deliveries`, `GET /webhooks/deliveries/{id}`, `POST /webhooks/deliveries/{id}/retry`, `GET /webhooks/stats` | Filter by `status`/`statuses` (`0` Pending, `1` Sending, `2` Succeeded, `3` Failed, `4` Retrying, `5` Abandoned), inspect redacted attempt detail, retry (`409` if `Sending`; `SettingsWrite`), metrics (`?from=&to=`) |
 
 For complete outbound headers (`X-Merchello-Topic`, `X-Merchello-Delivery-Id`, `X-Merchello-Timestamp`, `X-Merchello-Hmac-SHA256`/`512`), `WebhookAuthType` modes (`0`–`5`), HMAC verification code, and `Merchello:Webhooks` retry configuration, see [Outbound Webhooks Overview](../webhooks/webhooks-overview.md).
 

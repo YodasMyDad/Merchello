@@ -10,7 +10,7 @@ Service interface: [`ISavedPaymentMethodService.cs`](https://github.com/YodasMyD
 
 ## Supported Providers (All 17 Providers)
 
-Vaulting is opt-in per provider (**Merchello → Providers → Payments → Configure → Enable Card Vaulting / `IsVaultingEnabled = true`**; test via the **Vault** tab). These same three providers also implement `ISubscriptionPaymentProvider`:
+Vaulting is opt-in per provider (**Merchello → Configuration & Developer → Providers → Payments → Configure → Enable Card Vaulting / `IsVaultingEnabled = true`**; test via the **Vault** tab). These same three providers also implement `ISubscriptionPaymentProvider`:
 
 | Provider | Vaulting | `RequiresProviderCustomerId` |
 |----------|----------|------------------------------|
@@ -24,7 +24,7 @@ Vaulting is opt-in per provider (**Merchello → Providers → Payments → Conf
 
 ## Saving During Checkout vs. "My Account → Add Card"
 
-- **During checkout:** Pass `"savePaymentMethod": true` on `InitiatePaymentDto` (`POST /api/merchello/checkout/pay`). On success, `ISavedPaymentMethodService.SaveFromCheckoutAsync()` persists the token and `ConsentDateUtc`/`ConsentIpAddress`. Saving a card the customer has already saved updates the existing entry (new token, expiry, default flag) instead of adding a second one; this relies on the provider's card identifier (`fingerprint` for Stripe, `uniqueNumberIdentifier` for Braintree) in `VaultConfirmResult.ExtendedData`, so a custom provider that wants the same behaviour should return one of those keys.
+- **During checkout & card deduplication:** Pass `"savePaymentMethod": true` on `InitiatePaymentDto` (`POST /api/merchello/checkout/pay`). On success, `ISavedPaymentMethodService.SaveFromCheckoutAsync()` persists the token and `ConsentDateUtc`/`ConsentIpAddress`. Re-saving a card the customer has already vaulted (matched within the same customer, store scope, provider, and method type via `fingerprint` for Stripe or `uniqueNumberIdentifier` for Braintree in `VaultConfirmResult.ExtendedData`) updates the existing record to point at the newest `ProviderMethodId` instead of creating a duplicate. Earlier provider tokens are **not** immediately revoked so provider-side subscriptions can continue billing; instead, they are retained in `ExtendedData["merchello:supersededProviderMethodIds"]` (up to 25 tokens) and revoked alongside the active token whenever the record is deleted (`DeleteAsync()`) or during GDPR customer erasure. Custom providers wanting deduplication should return `fingerprint` or `uniqueNumberIdentifier` in `VaultConfirmResult.ExtendedData`.
 - **Standalone "My Account → Add Card" flow** ([`StorefrontSavedPaymentMethodsController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/StorefrontSavedPaymentMethodsController.cs)) — wired out of the box in the `<merchello-account-portal>` **Saved Cards** tab (add via Stripe SetupIntent, Braintree Drop-in, PayPal Vault redirect, or custom providers; set default; inline-confirmed delete):
 
 ```text
@@ -46,15 +46,18 @@ Browser (My Account)                 Merchello API                         Payme
 1. `GET /api/merchello/checkout/payment-options` (`CheckoutPaymentOptionsDto`) returns `providers`, `savedPaymentMethods` (filtered to enabled vaulting providers), `hasSavedPaymentMethods`, and `canSavePaymentMethods`.
 2. `POST /api/merchello/checkout/process-saved-payment` (`ProcessSavedPaymentMethodDto`: `{ "invoiceId": null, "savedPaymentMethodId": "...", "idempotencyKey": "order-123-retry-1" }`):
    - `invoiceId` is **optional** (omitting it validates basket/session/stock and creates/reuses an unpaid invoice in one call).
-   - Verifies member auth (`401`), method &amp; invoice ownership (`403`), and expiry (`400`), charges off-session, records `Payment` with `IdempotencyKey`, and returns `ProcessPaymentResultDto` (including `hasPostPurchaseOffers`).
+   - Verifies member auth (`401`), method & invoice ownership (`403`), and expiry (`400`), charges off-session, records `Payment` with `IdempotencyKey`, and returns `ProcessPaymentResultDto` (including `hasPostPurchaseOffers`).
 
-## API Endpoints &amp; `ISavedPaymentMethodService`
+## API Endpoints & `ISavedPaymentMethodService`
 
-- **Storefront (`/api/merchello/storefront/payment-methods`, member-auth `credentials: "include"`, full schemas in [Storefront API](../api/storefront-api.md#saved-payment-methods-apimerchellostorefrontpayment-methods)):** `GET /` (`StorefrontSavedMethodDto[]`: `id`, `providerAlias`, `methodType` [`0`=Card, `1`=PayPal, `2`=BankAccount, `3`=Other], `cardBrand`, `last4`, `expiryFormatted`, `isExpired`, `displayLabel`, `isDefault`, `iconHtml`), `POST /setup`, `POST /confirm`, `POST /{id}/set-default`, `DELETE /{id}` (deletes at provider + DB), `GET /providers`.
-- **Backoffice (`/umbraco/api/v1`, [`SavedPaymentMethodsApiController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/SavedPaymentMethodsApiController.cs)):** `GET /customers/{customerId}/saved-payment-methods`, `GET /saved-payment-methods/{id}`, `POST /saved-payment-methods/{id}/set-default`, `DELETE /saved-payment-methods/{id}`.
+- **Storefront (`/api/merchello/storefront/payment-methods`, member-auth `credentials: "include"`, full schemas in [Storefront API](../api/storefront-api.md#saved-payment-methods-apimerchellostorefrontpayment-methods)):** `GET /` (`StorefrontSavedMethodDto[]`: `id`, `providerAlias`, `methodType` [`0`=Card, `1`=PayPal, `2`=BankAccount, `3`=Other], `cardBrand`, `last4`, `expiryFormatted`, `isExpired`, `displayLabel`, `isDefault`, `iconHtml`), `POST /setup`, `POST /confirm`, `POST /{id}/set-default`, `DELETE /{id}` (revokes active + superseded provider tokens and deletes from DB), `GET /providers`.
+- **Backoffice (`/umbraco/api/v1`, [`SavedPaymentMethodsApiController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/SavedPaymentMethodsApiController.cs) & [`CustomersApiController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/CustomersApiController.cs)):**
+  - `GET /customers/{customerId}/saved-payment-methods` & `GET /saved-payment-methods/{id}` *(requires `Merchello.Customers.Read` / `CustomersRead`)*
+  - `POST /saved-payment-methods/{id}/set-default` *(requires `Merchello.Customers.Write` / `CustomersWrite`)*
+  - `DELETE /saved-payment-methods/{id}` **and** `DELETE /customers/{id}/payment-methods/{paymentMethodId}` *(both require `Merchello.Customers.Erase` / `CustomersErase`)*
 - **`ISavedPaymentMethodService`:** `GetCustomerPaymentMethodsAsync`, `GetPaymentMethodAsync`, `GetDefaultPaymentMethodAsync`, `CreateSetupSessionAsync`, `ConfirmSetupAsync`, `SaveFromCheckoutAsync`, `SetDefaultAsync`, `DeleteAsync`, `ChargeAsync`, `GetOrCreateProviderCustomerIdAsync`.
 
-## Off-Session Charging &amp; Security
+## Off-Session Charging & Security
 
 ```csharp
 var result = await savedPaymentMethodService.ChargeAsync(new ChargeSavedMethodParameters
@@ -72,4 +75,4 @@ var result = await savedPaymentMethodService.ChargeAsync(new ChargeSavedMethodPa
 
 ## Next Steps
 
-- [Payment System Overview](payment-system-overview.md) · [Built-in Payment Providers](payment-providers.md) · [Storefront &amp; Basket API](../api/storefront-api.md#saved-payment-methods-apimerchellostorefrontpayment-methods) · [Subscriptions](../products/subscriptions.md)
+- [Payment System Overview](payment-system-overview.md) · [Built-in Payment Providers](payment-providers.md) · [Storefront & Basket API](../api/storefront-api.md#saved-payment-methods-apimerchellostorefrontpayment-methods) · [Subscriptions](../products/subscriptions.md)

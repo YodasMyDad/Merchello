@@ -17,7 +17,7 @@ Sources: [`ProductRootDigitalExtensions.cs`](https://github.com/YodasMyDad/Merch
 
 `StoreConfigurationHealthCheck` and startup diagnostics warn whenever digital products exist with a missing/short `DownloadTokenSecret`:
 
-1. **Store Website URL (`Merchello > Store Settings > Store`):** Base URL for `DownloadLink.DownloadUrl` (safe behind reverse proxies; read via `IMerchelloStoreSettingsService`).
+1. **Store Website URL (`Merchello → Configuration & Developer → Store Settings → Store & Currency`):** Base URL for `DownloadLink.DownloadUrl` (safe behind reverse proxies; read via `IMerchelloStoreSettingsService`).
 2. **Signing secret & defaults (`appsettings.json` / env vars / Key Vault):**
    - `Merchello:DownloadTokenSecret`: required HMAC-SHA256 key (minimum **32 characters**).
    - `Merchello:DefaultDownloadLinkExpiryDays` (`30`) and `Merchello:DefaultMaxDownloadsPerLink` (`0` = unlimited): fallbacks applied by `DownloadLinkFactory`.
@@ -63,7 +63,7 @@ Links persist in `merchelloDownloadLinks` (`DownloadUrl` computed dynamically fr
 1. **Auth & ownership:** Resolves logged-in member via `IMemberManager.GetCurrentMemberAsync()` (JSON `401 Unauthorized` instead of `[Authorize]` HTML redirect) and enforces `link.CustomerId == customer.Id`.
 2. **HMAC-SHA256 tokens:** `{linkId:N}-{urlSafeBase64Signature}` signed over `{link.Id}:{link.CustomerId}:{link.MediaId}` and verified with `CryptographicOperations.FixedTimeEquals`.
 3. **Rate limiting:** `"downloads"` fixed-window policy (**30 requests/minute**, queue limit `5`, oldest-first).
-4. **Containment & limits:** Resolved paths must stay inside `wwwroot`; expired links return `404` and exhausted limits return `403`.
+4. **Containment, limits & subscription revocation:** Resolved paths must stay inside `wwwroot`; expired links return `404`, while exhausted download limits and revoked subscription download links (when a digital subscription enters `Cancelled`, `Ended`, `Paused`, or `Unpaid`) return `403 Forbidden`.
 
 `DownloadLinkDto` fields: `id`, `fileName`, `downloadUrl`, `expiresUtc`, `productName`, `maxDownloads`, `downloadCount`, `remainingDownloads`, `lastDownloadUtc`, `isExpired`, `isDownloadLimitReached`.
 

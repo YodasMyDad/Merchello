@@ -43,8 +43,8 @@ description: Populate a local development Merchello store with realistic Simple 
 ## Running Seed Data
 
 1. Set `"Merchello": { "InstallSeedData": true }` in `appsettings.json` (seeding **never** runs automatically on startup).
-2. Choose **Simple** or **Advanced** Store Mode first (**Merchello > Store Settings**).
-3. Enable **Install sample store data** on Step 5 of the Setup Wizard, or open **Merchello > Store Settings** and click **Install Sample Data** (`POST /umbraco/api/v1/seed-data/install`; status via `GET /umbraco/api/v1/seed-data/status`). Takes a few seconds in Simple Mode or ~1 minute in Advanced Mode; the panel hides once complete.
+2. Choose **Simple** or **Advanced** Store Mode first (**Merchello → Store Settings → Store & Currency**).
+3. Enable **Install sample store data** on Step 5 of the Setup Wizard, or open **Merchello → Store Settings → Store & Currency** and click **Install Sample Data** (`POST /umbraco/api/v1/seed-data/install`; status via `GET /umbraco/api/v1/seed-data/status`). Takes a few seconds in Simple Mode or ~1 minute in Advanced Mode; the panel hides once complete.
 
 ## Simple Mode vs Advanced Mode Seeding
 
@@ -63,6 +63,7 @@ description: Populate a local development Merchello store with realistic Simple 
     | 5. Products (6) | **Classic Cotton T-Shirt** (Color × Size), **Heavyweight Pullover Hoodie**, **Ceramic Coffee Mug**, **Canvas Tote Bag**, **Limited Edition Enamel Pin Set** (low stock), **Digital Lookbook & Care Guide** (digital). |
     | 6. Discount | Active code **`WELCOME10`** (10% off order). |
     | 7. Customers & Orders | Sample customers, **1 split-shipment invoice** (two tracked shipments), + **8 single-location orders**. |
+    | 8. Starter Email Presets | Creates starter transactional email configurations via `IEmailStarterPresetsService` (**disabled by default** so seeding does not attempt to send mail without SMTP configured). |
 
 === "Advanced Mode (Multi-Warehouse & B2B)"
 
@@ -81,6 +82,7 @@ description: Populate a local development Merchello store with realistic Simple 
     | 9. Segments & Discounts | Manual **VIP** segment (first 5 customers), automated **High Spenders** segment (created post-orders), + 3 automatic discounts (**15% VIP Exclusive**, **10% Off All T-Shirts**, **Free Shipping Over £100**). |
     | 10. Upsell Rules (5) | Inline cross-sell, checkout interstitial, checkout order bump, free-shipping threshold, post-purchase offer. |
     | 11. Invoices | Explicit multi-warehouse test invoices, 100 randomized checkout invoices, and B2B account invoices with varied due dates. |
+    | 12. Starter Email Presets *(Step 16b)* | Creates starter transactional email configurations via `IEmailStarterPresetsService` (**disabled by default** so seeding never attempts to send mail before SMTP is configured; enable individual topics under **Merchello → Emails**). |
 
 <div class="merch-gallery" markdown="1">
 <figure class="merch-shot" markdown="1">

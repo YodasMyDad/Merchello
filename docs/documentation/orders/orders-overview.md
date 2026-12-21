@@ -42,27 +42,28 @@ flowchart LR
 </figure>
 </div>
 
-## Invoices &amp; Multi-Currency Fields
+## Invoices & Multi-Currency Fields
 
 | Property | Description |
 |----------|-------------|
-| `Id`, `InvoiceNumber` | Unique ID and human-readable number (e.g. `"INV-0001"`) |
+| `Id`, `InvoiceNumber`, `StoreId` | Unique ID, human-readable number (e.g. `"INV-0001"`), and optional Multi-Store scope (`null` for legacy/default store rows) |
 | `CustomerId`, `BasketId` | Buyer ID and originating basket ID (`null` for manual orders) |
 | `BillingAddress`, `ShippingAddress` | Snapshot addresses on the invoice |
 | `Channel`, `PurchaseOrder`, `DueDate` | Sales channel (default `"Online Store"`), optional PO reference, and account due date (`null` = due immediately) |
+| `PricesIncludeTax`, `MarketId`, `Culture` | Gross-pricing snapshot flag, active Market ID at checkout (when using Markets/Price Lists), and locale culture code (e.g. `"en-GB"`, `"de-DE"`) for emails and localized PDFs |
 | `Tags`, `IsArchived`, `ArchivedAtUtc` | Free-form order tags (`TagsJson`, exact tag filtering + autocomplete) and archive state (`Active` / `Archived` / `All` on Orders List) |
 | `CustomerNote`, `DeliveryInstructions`, `IsGift`, `GiftMessage` | Optional checkout order note, delivery instructions, and gift-mode flags (flows to emails, packing slips with automatic price hiding when `IsGift == true`, and 3PL payloads; scrubbed on GDPR erasure) |
 | `UtmSource`, `UtmMedium`, `UtmCampaign`, `UtmTerm`, `UtmContent`, `ClickId`, `ReferringSite`, `LandingPage` | Marketing attribution captured on storefront arrival via signed store-scoped cookie (`Merchello.Attribution`, last-non-direct-touch semantics) onto `Basket` and copied to `Invoice` at checkout. Displayed in Backoffice Order Detail (**Marketing Attribution** card), aggregated in Analytics (**Sales breakdown** by Source / Medium, Campaign, UTM Source, and Referrer), included in GDPR DSAR exports, and scrubbed/PII-redacted on GDPR erasure |
-| `SubTotal`, `Discount`, `AdjustedSubTotal`, `Tax`, `Total` | Monetary totals in presentment (`CurrencyCode`, `CurrencySymbol`) currency |
+| `SubTotal`, `Discount`, `AdjustedSubTotal`, `Tax`, `PaymentFee`, `Total` | Monetary totals in presentment (`CurrencyCode`, `CurrencySymbol`) currency (`PaymentFee` / `PaymentFeeInStoreCurrency` capture optional payment-method surcharges) |
 | `StoreCurrencyCode`, `PricingExchangeRate`, `PricingExchangeRateSource`, `PricingExchangeRateTimestampUtc` | Store currency snapshot and locked **presentment-to-store** FX rate (e.g. `1.25` ⇒ `1 GBP = 1.25 USD`): invoicing divides (`storeAmount / PricingExchangeRate`); reporting multiplies (`presentmentAmount * PricingExchangeRate`) into `*InStoreCurrency` fields. Never refreshed on edit or payment |
 | `Source` | Origin metadata (`InvoiceSource`) |
 
 !!! warning
     Never charge customers from storefront display amounts—charging always uses invoice presentment totals derived from the locked `PricingExchangeRate` (or fixed `PriceListEntry` override). See [Multi-Currency Overview](../multi-currency/multi-currency-overview.md).
 
-## Orders, Statuses &amp; Line Items
+## Orders, Statuses & Line Items
 
-Each `Order` stores `Id`, `InvoiceId`, `WarehouseId`, `ShippingOptionId` (`Guid.Empty` for dynamic carriers), `ShippingProviderKey`, `ShippingServiceCode`, `ShippingServiceName`, `ShippingServiceCategory`, `ShippingCost` (`ShippingCostInStoreCurrency`), `QuotedShippingCost`, `QuotedAt`, `DeliveryDateSurcharge`, and `Status`:
+Each `Order` stores `Id`, `InvoiceId`, `StoreId`, `WarehouseId`, `FulfillmentType` (`ShipmentType.Parcel` default, or `ShipmentType.LocalPickup` for Click & Collect), `ShippingOptionId` (`Guid.Empty` for dynamic carriers and local pickup), `ShippingProviderKey` (e.g. `"flat-rate"`, `"fedex"`, `"ups"`, or `"local-pickup"`), `ShippingServiceCode`, `ShippingServiceName`, `ShippingServiceCategory`, `ShippingCost` (`ShippingCostInStoreCurrency`), `QuotedShippingCost`, `QuotedAt`, `DeliveryDateSurcharge`, and `Status`:
 
 | `OrderStatus` | Value | Meaning |
 |---------------|------:|---------|
@@ -77,7 +78,7 @@ Each `Order` stores `Id`, `InvoiceId`, `WarehouseId`, `ShippingOptionId` (`Guid.
 | `OnHold` | 80 | Paused (payment issue, fraud/manual review) |
 | `FulfilmentFailed` | 90 | 3PL submission failed after max retries |
 
-Statuses transition automatically from shipment activity ([Shipments](../shipping/shipments.md)) or via `IInvoiceService.UpdateOrderStatusAsync()`. Custom sub-statuses layer alongside `OrderStatus` ([Custom Statuses &amp; Documents](custom-statuses-and-documents.md)).
+Statuses transition automatically from shipment activity ([Shipments](../shipping/shipments.md)) or via `IInvoiceService.UpdateOrderStatusAsync()`. Custom sub-statuses layer alongside `OrderStatus` ([Custom Statuses & Documents](custom-statuses-and-documents.md)).
 
 **Line Items:** `Sku`, `Name`, `ProductId` (`null` for custom/manual items), `LineItemType` (`Product`, `Custom`, `Shipping`, `Discount`, `Addon`, `GiftCard`, `PaymentFee`), `Quantity`, `Amount`, `Cost`, `OriginalAmount` (each with `*InStoreCurrency`), `IsTaxable`, `TaxRate`, `TaxGroupId` (preserved from `ProductRoot.TaxGroupId`), `DependantLineItemSku`, and `ExtendedData`.
 
@@ -92,7 +93,7 @@ Preserve [`Invoice.Source`](https://github.com/YodasMyDad/Merchello/blob/main/sr
 | `ProtocolVersion`, `ProfileUri`, `SessionId` | External protocol metadata (e.g. UCP) and originating basket/session/POS ID |
 | `Metadata`, `RecordedAtUtc` | Extra `Dictionary<string, object>` and UTC timestamp |
 
-## Querying, Cancelling &amp; Soft Deleting
+## Querying, Cancelling & Soft Deleting
 
 ```csharp
 var result = await invoiceService.QueryInvoices(new InvoiceQueryParameters
@@ -103,20 +104,21 @@ var result = await invoiceService.QueryInvoices(new InvoiceQueryParameters
 }, ct);
 ```
 
-`InvoiceQueryParameters` also supports: `Channel`, `DateFrom`/`DateTo`, `Search` (invoice number, billing/shipping name, postcode, email), `FulfillmentStatusFilter`, `CancellationStatusFilter` (default `All`), `ArchiveStatusFilter` (default `Active`: `Active`, `Archived`, `All`), `Tag`, `CustomOrderStatusId`, `WarehouseId`, `PaymentProviderAlias`, `CurrencyCode`, `IncludeDeleted` (default `false`), `OrderBy` (default `DateDesc`), and `NoTracking` (default `true`).
+`InvoiceQueryParameters` also supports: `Channel`, `DateFrom`/`DateTo`, `Search` (invoice number, `PurchaseOrder`, and—when `CanSearchCustomerEmail` is `true`—billing/shipping name, postcode, and email; set `CanSearchCustomerEmail = false` to restrict search to non-PII `InvoiceNumber` and `PurchaseOrder` for callers lacking `Merchello.Customers.Read`), `FulfillmentStatusFilter`, `CancellationStatusFilter` (default `All`), `ArchiveStatusFilter` (default `Active`: `Active`, `Archived`, `All`), `Tag`, `CustomOrderStatusId`, `WarehouseId`, `PaymentProviderAlias`, `CurrencyCode`, `IncludeDeleted` (default `false`), `OrderBy` (default `DateDesc`), and `NoTracking` (default `true`).
 
 ### Order Ops Cockpit (`IOrderOpsService`)
 
-From the Backoffice **Orders** list and **Order Detail** workspace (or programmatically via `IOrderOpsService` / `OrdersApiController`), staff can:
+From **Merchello → Sales → Orders** and **Order Detail** (or programmatically via `IOrderOpsService` / `OrdersApiController` under `/umbraco/api/v1`), staff can:
 
 - **Filter & Tag:** Filter across date range, custom order status, channel, source, warehouse, payment provider, currency, exact tag match (via clickable tag chips or autocomplete), and archive status (`Active` / `Archived` / `All`).
-- **Bulk Actions (up to 200 orders/batch):** Bulk add/remove tags, archive/unarchive, fulfill remaining unshipped items, capture authorized payments, assign/clear custom order statuses, and cancel with reason — honoring granular RBAC policies and active store scope.
-- **Order Detail Ops:** View aggregated outbound email delivery logs (`Invoice`, `Order`, `Shipment`, `Payment`, `Return`) inline in the order timeline, manually **Resend Email** (Order Confirmation, Invoice/Receipt, or Shipping Confirmation with optional recipient override), and **Duplicate Order** into a pre-populated editable [Draft Order](draft-orders-and-quotes.md).
+- **Single-Order Ops REST Routes:** `GET /orders/tags`, `PUT /orders/{invoiceId}/tags`, `PUT /orders/{invoiceId}/archive`, `GET /orders/{invoiceId}/email-deliveries`, `POST /orders/{invoiceId}/resend-email`, `POST /orders/{invoiceId}/duplicate` (duplicates into a pre-populated editable [Draft Order](draft-orders-and-quotes.md)).
+- **Bulk Actions (up to 200 orders/batch):** `POST /orders/bulk/tags`, `POST /orders/bulk/archive`, `POST /orders/bulk/fulfill`, `POST /orders/bulk/capture`, `POST /orders/bulk/custom-status`, and `POST /orders/bulk/cancel` — honoring granular RBAC policies and active store scope.
+- **Order Detail Ops:** View aggregated outbound email delivery logs (`Invoice`, `Order`, `Shipment`, `Payment`, `Return`) inline in the order timeline, manually **Resend Email** (Order Confirmation, Invoice/Receipt, or Shipping Confirmation with optional recipient override), and **Duplicate Order**.
 
 - **Cancellation:** Call `IInvoiceService.CancelInvoiceAsync()` or `CancelOrderAsync()`—never mutate `IsCancelled` directly. Services release reserved stock, transition unfulfilled orders, log audit notes, and populate `IsCancelled`, `DateCancelled`, `CancellationReason`, and `CancelledBy`.
 - **Soft deletion:** Call `IInvoiceService.SoftDeleteInvoicesAsync()` (`IsDeleted = true`, `DateDeleted`). Excluded by default unless `IncludeDeleted = true`.
 
 ## Next Steps
 
-- [Invoice Editing](invoice-editing.md) · [Draft Orders &amp; Quotes](draft-orders-and-quotes.md) · [Manual Orders](manual-orders.md) · [Customer Statements](statements.md)
-- [Custom Statuses &amp; Documents](custom-statuses-and-documents.md) · [Payment System Overview](../payments/payment-system-overview.md) · [Refunds](../payments/refunds.md) · [Shipments](../shipping/shipments.md)
+- [Invoice Editing](invoice-editing.md) · [Draft Orders & Quotes](draft-orders-and-quotes.md) · [Manual Orders](manual-orders.md) · [Customer Statements](statements.md)
+- [Custom Statuses & Documents](custom-statuses-and-documents.md) · [Payment System Overview](../payments/payment-system-overview.md) · [Refunds](../payments/refunds.md) · [Shipments](../shipping/shipments.md)

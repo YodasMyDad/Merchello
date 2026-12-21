@@ -4,7 +4,15 @@ description: Track per-warehouse product stock, reservations, allocations, and c
 
 # Inventory and Stock Management
 
-Merchello tracks inventory per product variant per warehouse via `ProductWarehouse`.
+Merchello tracks inventory per product variant per warehouse via `ProductWarehouse`, managed in **Merchello → Catalog & Marketing → Inventory** (`Stock Levels`, `Movement History`, and `Back-in-Stock Waitlist`).
+
+<figure class="merch-shot" markdown>
+  <div class="merch-shot__chrome"><span class="merch-shot__dots"><span></span><span></span><span></span></span><span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-inventory</span><span class="merch-shot__zoom-hint">Click to zoom</span></div>
+
+  ![Backoffice Cross-Location Inventory Workspace](../assets/screenshots/backoffice-inventory.png)
+
+  <figcaption><strong>Cross-Location Inventory</strong> — Filter stock levels across warehouses, adjust or transfer quantities, audit movement history, and manage back-in-stock waitlists.</figcaption>
+</figure>
 
 > **Invariant:** All stock mutations must go through `IInventoryService`. Never modify `Stock`, `ReservedStock`, or `TrackStock` directly; the service enforces lifecycle math, optimistic concurrency retries, default-variant failover, and domain notifications.
 
@@ -19,7 +27,7 @@ Each `ProductWarehouse` row stores:
 | `Stock` | Total physical units on hand |
 | `ReservedStock` | Units held by unshipped orders |
 | `TrackStock` | Defaults to `false`. When `false`, available stock is `int.MaxValue` and all stock mutations succeed as no-ops |
-| `ReorderPoint` / `ReorderQuantity` | Optional per-warehouse low-stock threshold and reorder quantity. When `ReorderPoint` is `null` on tracked items, `LowStockNotification`, `IWarehouseService.GetLowStockProducts`, `IWarehouseService.GetWarehouseInventory`, `IProductService.QueryProducts(StockStatusFilter = LowStock)`, and the AI `merchello_get_stock_alerts` tool automatically fall back to the Store's `LowStockThreshold` (**Merchello > Store Settings > Store**, default `5`) |
+| `ReorderPoint` / `ReorderQuantity` | Optional per-warehouse low-stock threshold and reorder quantity. When `ReorderPoint` is `null` on tracked items, `LowStockNotification`, `IWarehouseService.GetLowStockProducts`, `IWarehouseService.GetWarehouseInventory`, `IProductService.QueryProducts(StockStatusFilter = LowStock)`, and the AI `merchello_get_stock_alerts` tool automatically fall back to the Store's `LowStockThreshold` (**Merchello → Configuration & Developer → Store Settings → Store & Currency**, default `5`) |
 | `AllowBackorder` / `BackorderLimit` | Opt-in backorder policy (`AllowBackorder` defaults to `false`). When `true`, tracked items may reserve beyond physical `Stock` up to `BackorderLimit` (`null` = unlimited), routing orders to `OrderStatus.AwaitingStock` |
 | `RowVersion` | Concurrency token for optimistic locking |
 
@@ -101,7 +109,7 @@ When a product is assigned to multiple warehouses, warehouse selection follows a
 2. **Service region eligibility:** warehouse must serve the destination country/region.
 3. **Stock availability:** `Stock - ReservedStock >= requested quantity` (with multi-warehouse splitting if no single warehouse can cover the full quantity).
 
-Use [`IWarehouseService.SelectWarehouseForProduct()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Warehouses/Services/WarehouseService.cs#L35), as called by [`DefaultOrderGroupingStrategy`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Strategies/DefaultOrderGroupingStrategy.cs#L84).
+Use [`IWarehouseService.SelectWarehouseForProduct()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Warehouses/Services/WarehouseService.cs), as called by [`DefaultOrderGroupingStrategy`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Strategies/DefaultOrderGroupingStrategy.cs).
 
 ## Backorders, Pre-Orders & Automatic FIFO Promotion
 
@@ -113,20 +121,24 @@ Enable backorders per variant & location on `ProductWarehouse` (`AllowBackorder 
 
 ## Dedicated Inventory Screen (Simple & Enterprise Modes)
 
-**Merchello > Catalog & Marketing > Inventory** is available in **both Simple Mode and Enterprise Mode**:
+**Merchello → Catalog & Marketing → Inventory** is available in **both Simple Mode and Enterprise Mode** across three dedicated workspace tabs:
 
-- Search across all tracked & untracked physical SKUs by product name, SKU, vendor, or location, and filter by stock status (`In Stock`, `Low Stock`, `Out of Stock`, `Backordered / Backorder Open`, `Untracked`).
-- Apply inline **Adjust (+/-)** or **Set Exact** stock changes with preset or custom reasons (plus **Transfer** between locations in multi-warehouse Enterprise Mode).
-- Inspect the cross-location **Movement History** tab filtered by location, movement type, or search query.
-- Manage shopper restock alerts in the **Back-in-Stock Waitlist** tab (KPI cards, top waitlisted products, status/search filtering, delete, and manual **Process Restock Alerts** trigger).
+- **Stock Levels:** Search across all tracked & untracked physical SKUs by product name, SKU, vendor, or location, filter by stock status (`In Stock`, `Low Stock`, `Out of Stock`, `Backordered / Backorder Open`, `Untracked`), and apply inline **Adjust (+/-)** or **Set Exact** stock changes with preset or custom reasons (plus **Transfer** between locations in multi-warehouse Enterprise Mode).
+- **Movement History:** Inspect the cross-location immutable inventory movement ledger filtered by location, movement type, or search query.
+- **Back-in-Stock Waitlist:** Monitor waitlist KPI cards and top waitlisted products, filter by status or search term, delete subscriptions, or trigger an immediate **Process Restock Alerts** pass.
 
 ## Back-in-Stock Waitlist ("Notify Me")
 
 Capture shopper demand when tracked products or exploded bundles sell out and automatically notify waitlisted shoppers FIFO when stock returns above your threshold:
 
-- **Store Configuration (**Merchello &rarr; Store Settings &rarr; Back-in-Stock Waitlist**):** Toggle `Enabled`, set `MinStockToNotify` (default `1`), `BatchSize`, `MaxNotificationsPerRun`, and `ExpireAfterDays` (auto-expiring stale active requests). Settings are store-scoped and round-trip through `StoreConfigSyncService`.
-- **Storefront Capture &amp; Drop-In Widget:** Out-of-stock variants render the "Notify me when back in stock" form on the Starter Site PDP, or embed `<merchello-back-in-stock product-id="..." />` / `@await Component.InvokeAsync("MerchelloBackInStock", new { product = Model.SelectedVariant })` anywhere in your storefront. Public endpoints (`GET /api/merchello/storefront/back-in-stock/product/{productId}/status`, `POST /subscribe`, `POST /unsubscribe`) enforce per-IP rate limiting, silent bot honeypot trapping, store-scoped deduplication (`StoreId` + `ProductId` + normalized email), and RFC 8058 one-click unsubscribe at `/waitlist/unsubscribe`.
-- **Batched Restock Alerts &amp; GDPR Parity:** Whenever stock increases (`StockAdjustedNotification` or `StockReleasedNotification`), `BackInStockTriggerHandler` signals `BackInStockNotificationJob` to dispatch FIFO batched `BackInStockNotification` alerts using the built-in `inventory.back_in_stock` MJML template (`BackInStock.cshtml`), including for `ExplodeComponents` bundles when component inventory becomes sufficient. Subscriptions are fully integrated with GDPR DSAR export, Right-to-Erasure (including `OutboundDelivery` scrubbing), customer hard-delete, and customer merge.
+- **Store Configuration (`Merchello → Configuration & Developer → Store Settings → Store & Currency`, Back-in-Stock Waitlist card):** Persisted via `MerchelloStoreBackInStockSettings` (store-scoped and round-tripped through `StoreConfigSyncService`):
+  - `Enabled` (default `true`): master toggle for waitlist capture and restock alerts.
+  - `MinimumAvailableStock` (default `1`): minimum available stock units required before notifying waitlisted shoppers.
+  - `NotificationBatchSize` (default `100`): maximum subscribers notified per product per restock batch.
+  - `MaxNotificationsPerRun` (default `500`): maximum total back-in-stock emails dispatched per store per background run.
+  - `ExpireAfterDays` (default `90`, `0` = never expire): automatically expires stale active waitlist requests.
+- **Storefront Capture & Drop-In Widget:** Out-of-stock variants render the "Notify me when back in stock" form on the Starter Site PDP, or embed `<merchello-back-in-stock product-id="..." />` / `@await Component.InvokeAsync("MerchelloBackInStock", new { product = Model.SelectedVariant })` anywhere in your storefront. Public endpoints (`GET /api/merchello/storefront/back-in-stock/product/{productId}/status`, `POST /subscribe`, `POST /unsubscribe`) enforce per-IP rate limiting, silent bot honeypot trapping, store-scoped deduplication (`StoreId` + `ProductId` + normalized email), and RFC 8058 one-click unsubscribe at `/waitlist/unsubscribe`.
+- **Batched Restock Alerts (`BackInStockNotificationJob`) & GDPR Parity:** Whenever stock increases (`StockAdjustedNotification` or `StockReleasedNotification`), `BackInStockTriggerHandler` signals `BackInStockNotificationJob` (**45-second** startup delay, **5-second** debounce after stock bursts, and **2-minute** fallback safety poll) to dispatch FIFO batched `BackInStockNotification` alerts using the built-in `inventory.back_in_stock` MJML template (`BackInStock.cshtml`), including for `ExplodeComponents` bundles when component inventory becomes sufficient. Subscriptions are fully integrated with GDPR DSAR export, Right-to-Erasure (including `OutboundDelivery` scrubbing), customer hard-delete, and customer merge.
 
 | Method | Route | Surface | Purpose |
 | --- | --- | --- | --- |
@@ -134,7 +146,7 @@ Capture shopper demand when tracked products or exploded bundles sell out and au
 | `POST` | `/api/merchello/storefront/back-in-stock/subscribe` | Storefront (`10/min` + `40/hr` per IP) | Register email for restock alert (deduplicated per store + variant) |
 | `POST` | `/api/merchello/storefront/back-in-stock/unsubscribe` | Storefront (`20/min/IP`) | Token-based opt-out (plus `/waitlist/unsubscribe` browser + RFC 8058 one-click) |
 | `GET` | `/umbraco/api/v1/back-in-stock` | Backoffice (`Catalog.Read`) | Paginated waitlist subscriptions (`?status=&productId=&search=`) |
-| `GET` | `/umbraco/api/v1/back-in-stock/summary` | Backoffice (`Catalog.Read`) | Waitlist KPIs &amp; top waitlisted products |
+| `GET` | `/umbraco/api/v1/back-in-stock/summary` | Backoffice (`Catalog.Read`) | Waitlist KPIs & top waitlisted products |
 | `DELETE` | `/umbraco/api/v1/back-in-stock/{id}` | Backoffice (`Catalog.Write`) | Remove a subscription |
 | `POST` | `/umbraco/api/v1/back-in-stock/process` | Backoffice (`Catalog.Write`) | Trigger immediate restock alert dispatch pass |
 

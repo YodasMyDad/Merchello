@@ -7,7 +7,7 @@ public class MerchelloSearchOptions
 {
     /// <summary>
     /// Target Umbraco Search index alias (default: <c>Merchello_Products</c>).
-    /// Can also be overridden per deployment from Merchello Backoffice &gt; Store Settings &gt; Search Providers.
+    /// Can also be overridden per deployment from Merchello Backoffice &gt; Configuration &amp; Developer &gt; Providers &gt; Search.
     /// </summary>
     public string IndexAlias { get; set; } = MerchelloSearchConstants.DefaultIndexAlias;
 

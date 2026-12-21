@@ -10,7 +10,7 @@ Merchello is designed to make both **code-first Umbraco development** and **live
 
 | Layer | What It Provides | When You Use It |
 | --- | --- | --- |
-| **`llms.txt` & `llms-full.txt`** | Machine-readable index and full-text Merchello v2/v3 documentation at `/llms.txt` and `/llms-full.txt` on the docs site | Pre-install & coding: give any LLM authoritative Merchello APIs and invariants in one fetch |
+| **`llms.txt` & `llms-full.txt`** | Machine-readable index and full-text Merchello v2/v3/v4 documentation at `/llms.txt` and `/llms-full.txt` on the docs site | Pre-install & coding: give any LLM authoritative Merchello APIs and invariants in one fetch |
 | **Merchello Agent Skill (`skills/merchello-umbraco-setup/`)** | Step-by-step installation, Razor storefront, headless SPA, and custom provider playbook + code templates | Coding inside Claude Code, Cursor, Antigravity, Codex, or Copilot |
 | **Umbraco Developer MCP (`@umbraco-cms/mcp-dev`)** | Official Umbraco CMS MCP server for creating Document Types, Data Types, Media, and Content pages | Scaffolding Umbraco CMS content models, home/category/basket pages, and media |
 | **Merchello Built-In MCP (`/merchello/mcp`)** | Built-in OAuth 2.1 commerce MCP server (`2025-11-25`) with 91 tools, 9 resources, 5 resource templates, 11 prompts, and Umbraco-style mode/collection/slice filtering | Configuring stores, tax, shipping, markets & price lists, multi-language translations, bundles, DataSync imports, draft orders, gift cards, subscriptions, Config Sync, and zero-secret provider handoffs |
@@ -112,7 +112,7 @@ Swap `?modes=...` to match your current task (`onboarding`, `catalog`, `operatio
 
 ### 4. Configure the Store and Import Products via Guarded AI Proposals
 
-1. Enable MCP in Umbraco Backoffice (**Merchello → Store Settings → AI & MCP**), optionally enable **Allow AI Write Proposals**, and mint a scoped API key (or sign in via OAuth 2.1).
+1. Enable MCP in Umbraco Backoffice (**Merchello → Store Settings → Integrations & Sync → AI & MCP**), optionally enable **Allow AI Write Proposals**, and mint a scoped API key (or sign in via OAuth 2.1).
 2. Ask your AI assistant to run the `setup_new_store` prompt — it interviews you for currency, country, tax, and shipping, then returns a Backoffice review link where you inspect the diff and type `APPLY SETUP`.
 3. Paste or attach a supplier CSV, Shopify export, or plain-English product list and run `import_catalog` — Merchello stages a validated `DataSyncSession`, iterates any validation issues down to zero, and gives you a direct link to review the DataSync grid and click **Commit** (with 1-click **Revert**).
 4. Ask to configure Stripe/PayPal/Braintree via `setup_payment_provider` — Merchello stages non-sensitive settings and opens a Backoffice **Secure Provider Handoff** modal where you paste secret keys directly into Umbraco without ever sharing them with the LLM.

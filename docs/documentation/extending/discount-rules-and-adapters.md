@@ -3,18 +3,18 @@ title: Discount Rules, Price Adjusters & External Product Adapters
 description: Extend Merchello's pricing and promotion pipeline with custom IDiscountRuleProvider rules, IPriceAdjuster / IAmountAdjuster hooks, and external IProductAdapter / IProductPricingResolver implementations.
 ---
 
-# Discount Rules, Price Adjusters &amp; External Product Adapters
+# Discount Rules, Price Adjusters & External Product Adapters
 
 Real-world commerce rarely fits inside hardcoded percentage boxes. Whether you need a custom promotional rule (*"15% off if the buyer belongs to a Trade Guild and orders 3+ items from Summer Collection"*), a dynamic formula price for made-to-measure blinds (`width × height × fabricRate`), or a catalog sourced from an external ERP/PIM or Umbraco Document Nodes—Merchello exposes clean, non-breaking C# interfaces for all of them.
 
-## Pricing &amp; Promotion Extensibility Pipeline
+## Pricing & Promotion Extensibility Pipeline
 
 ```mermaid
 flowchart LR
     Src["IProductAdapter\n(Default DB or External ERP / CMS Nodes)"] --> Price["IProductPricingResolver\n(Dynamic Formula / Custom Dimensions)"]
     Price --> Market["IPriceResolutionService\n(Member Tier -> Market Fixed Price -> FX)"]
     Market --> Rules["Composable Discount Engine\nALL / ANY / FUNNEL Trees\n+ Custom IDiscountRuleProvider"]
-    Rules --> Adj["IPriceAdjusterPipeline\nCustom IPriceAdjuster &amp; IAmountAdjuster"]
+    Rules --> Adj["IPriceAdjusterPipeline\nCustom IPriceAdjuster & IAmountAdjuster"]
     Adj --> Tax["ITaxOrchestrationService\nGross / Net Single Source of Truth"]
 ```
 
@@ -45,7 +45,7 @@ public sealed class TradeAccountDiscountRuleProvider : IDiscountRuleProvider
 }
 ```
 
-## 2. Custom Price &amp; Amount Adjusters (`IPriceAdjuster` / `IAmountAdjuster`)
+## 2. Custom Price & Amount Adjusters (`IPriceAdjuster` / `IAmountAdjuster`)
 
 Auto-discovered by `ExtensionManager` and executed in ascending `SortOrder` (default `1000`) through `IPriceAdjusterPipeline` inside `ICheckoutService.CalculateBasketAsync()`:
 
@@ -71,8 +71,8 @@ public sealed class WholesalePalletFeeAdjuster : IPriceAdjuster
         {
             context.Adjustments.Add(new PriceAdjustment
             {
-                Alias = Alias,
-                Label = "Pallet Handling Fee",
+                AdjusterAlias = Alias,
+                Name = "Pallet Handling Fee",
                 Amount = 25.00m
             });
         }
@@ -97,8 +97,8 @@ public sealed class CharitableRoundUpAdjuster : IAmountAdjuster
         {
             context.Adjustments.Add(new PriceAdjustment
             {
-                Alias = Alias,
-                Label = "Charity Round-Up",
+                AdjusterAlias = Alias,
+                Name = "Charity Round-Up",
                 Amount = delta
             });
         }
@@ -108,7 +108,7 @@ public sealed class CharitableRoundUpAdjuster : IAmountAdjuster
 }
 ```
 
-## 3. External Product Adapters (`IProductAdapter` &amp; `IProductPricingResolver`)
+## 3. External Product Adapters (`IProductAdapter` & `IProductPricingResolver`)
 
 Replace or decorate the default DB-backed `IProductAdapter` and `IProductPricingResolver` in DI to hydrate product snapshots from Umbraco content nodes or an external ERP/PIM API, or compute dynamic formula prices from customer personalization inputs (`CustomProperties`):
 
@@ -181,4 +181,4 @@ public sealed class BlindsFormulaPricingResolver(IProductPricingResolver inner) 
 - [Discount Engine](../discounts/discounts-overview.md)
 - [Extension Manager](extension-manager.md)
 - [Automated Testing with Merchello.Testing](automated-testing.md)
-- [Markets &amp; Fixed Price Lists](../global-commerce/markets-and-price-lists.md)
+- [Markets & Fixed Price Lists](../global-commerce/markets-and-price-lists.md)
