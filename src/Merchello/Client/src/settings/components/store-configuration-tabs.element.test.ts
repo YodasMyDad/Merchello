@@ -9,6 +9,7 @@ const navigationMocks = vi.hoisted(() => ({
   getProvidersViewHref: vi.fn((view: string) => `#/providers/${view}`),
   getStoresListHref: vi.fn(() => "#/stores"),
   navigateToProviders: vi.fn(),
+  navigateToStoreSettings: vi.fn(),
 }));
 
 const apiMocks = vi.hoisted(() => ({
@@ -78,6 +79,7 @@ vi.mock("@umbraco-cms/backoffice/external/lit", () => {
       }
       return target;
     },
+    property: () => (_proto: unknown, _key: string) => {},
     state: () => (_proto: unknown, _key: string) => {},
     query: () => (_proto: unknown, _key: string) => {},
   };
@@ -125,6 +127,10 @@ vi.mock("@settings/components/custom-order-statuses-tab.element.js", () => ({}))
 vi.mock("@settings/components/document-templates-tab.element.js", () => ({}));
 vi.mock("@settings/components/search-providers-tab.element.js", () => ({}));
 vi.mock("@settings/components/config-sync-tab.element.js", () => ({}));
+vi.mock("@settings/contexts/store-settings-area-workspace.context-token.js", () => ({
+  MERCHELLO_SETTINGS_AREA_WORKSPACE_CONTEXT: Symbol("MERCHELLO_SETTINGS_AREA_WORKSPACE_CONTEXT"),
+}));
+
 vi.mock("@mcp/components/mcp-settings-tab.element.js", () => ({}));
 vi.mock("@mcp/modals/mcp-proposal-review-modal.token.js", () => ({
   MERCHELLO_MCP_PROPOSAL_REVIEW_MODAL: Symbol("MERCHELLO_MCP_PROPOSAL_REVIEW_MODAL"),

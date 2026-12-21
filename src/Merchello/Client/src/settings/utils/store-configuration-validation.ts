@@ -152,6 +152,8 @@ export function resolveSettingsTabParam(tabParam: string | null | undefined): Pa
     case "order-statuses":
     case "document-templates":
     case "checkout":
+    case "checkout-appearance":
+    case "checkout-flow":
     case "returns":
     case "reviews":
     case "email":
@@ -159,6 +161,12 @@ export function resolveSettingsTabParam(tabParam: string | null | undefined): Pa
     case "mcp":
     case "config-sync":
       return { tab: normalized, redirectToSearchProviders: false };
+    case "general":
+      return { tab: "store", redirectToSearchProviders: false };
+    case "appearance":
+      return { tab: "checkout-appearance", redirectToSearchProviders: false };
+    case "flow":
+      return { tab: "checkout-flow", redirectToSearchProviders: false };
     case "return-reasons":
       return { tab: "returns", redirectToSearchProviders: false };
     case "search":

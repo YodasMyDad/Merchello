@@ -1,42 +1,43 @@
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import {
-  MERCHELLO_ABANDONED_CHECKOUTS_ENTITY_TYPE,
   MERCHELLO_ANALYTICS_ENTITY_TYPE,
-  MERCHELLO_API_KEYS_ENTITY_TYPE,
-  MERCHELLO_AUDIT_TRAIL_ENTITY_TYPE,
-  MERCHELLO_COLLECTIONS_ENTITY_TYPE,
   MERCHELLO_CUSTOMERS_ENTITY_TYPE,
+  MERCHELLO_DEVELOPER_ENTITY_TYPE,
   MERCHELLO_DISCOUNTS_ENTITY_TYPE,
-  MERCHELLO_DRAFT_ORDERS_ENTITY_TYPE,
   MERCHELLO_EMAILS_ENTITY_TYPE,
-  MERCHELLO_FILTERS_ENTITY_TYPE,
   MERCHELLO_GIFT_CARDS_ENTITY_TYPE,
-  MERCHELLO_INVENTORY_ENTITY_TYPE,
   MERCHELLO_MARKETS_ENTITY_TYPE,
-  MERCHELLO_NOTIFICATIONS_ENTITY_TYPE,
   MERCHELLO_ORDERS_ENTITY_TYPE,
-  MERCHELLO_OUTSTANDING_ENTITY_TYPE,
-  MERCHELLO_PRODUCT_FEED_ENTITY_TYPE,
   MERCHELLO_PRODUCT_IMPORT_EXPORT_ENTITY_TYPE,
-  MERCHELLO_PRODUCT_TYPES_ENTITY_TYPE,
   MERCHELLO_PRODUCTS_ENTITY_TYPE,
   MERCHELLO_PROVIDERS_ENTITY_TYPE,
-  MERCHELLO_RETURNS_ENTITY_TYPE,
   MERCHELLO_REVIEWS_ENTITY_TYPE,
   MERCHELLO_ROOT_ENTITY_TYPE,
   MERCHELLO_SHIPPING_ENTITY_TYPE,
   MERCHELLO_STORES_ENTITY_TYPE,
-  MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE,
   MERCHELLO_SUPPLIERS_ENTITY_TYPE,
   MERCHELLO_UPSELLS_ENTITY_TYPE,
   MERCHELLO_WAREHOUSES_ENTITY_TYPE,
-  MERCHELLO_WEBHOOKS_ENTITY_TYPE,
 } from "@tree/types/tree.types.js";
 
 export const MERCHELLO_MENU_SALES_ALIAS = "Merchello.Menu.Sales";
 export const MERCHELLO_MENU_CATALOG_ALIAS = "Merchello.Menu.Catalog";
 export const MERCHELLO_MENU_LOGISTICS_ALIAS = "Merchello.Menu.Logistics";
 export const MERCHELLO_MENU_CONFIGURATION_ALIAS = "Merchello.Menu.Configuration";
+
+export const MERCHELLO_ORDERS_MENU_ITEM_ALIAS = "Merchello.MenuItem.Orders";
+export const MERCHELLO_ANALYTICS_MENU_ITEM_ALIAS = "Merchello.MenuItem.Analytics";
+export const MERCHELLO_PRODUCTS_MENU_ITEM_ALIAS = "Merchello.MenuItem.Products";
+export const MERCHELLO_STORE_SETTINGS_MENU_ITEM_ALIAS = "Merchello.MenuItem.StoreSettings";
+export const MERCHELLO_PROVIDERS_MENU_ITEM_ALIAS = "Merchello.MenuItem.Providers";
+export const MERCHELLO_DEVELOPER_MENU_ITEM_ALIAS = "Merchello.MenuItem.Developer";
+
+export const MERCHELLO_ORDERS_TREE_ALIAS = "Merchello.Orders.Tree";
+export const MERCHELLO_ANALYTICS_TREE_ALIAS = "Merchello.Analytics.Tree";
+export const MERCHELLO_PRODUCTS_TREE_ALIAS = "Merchello.Products.Tree";
+export const MERCHELLO_STORE_SETTINGS_TREE_ALIAS = "Merchello.StoreSettings.Tree";
+export const MERCHELLO_PROVIDERS_TREE_ALIAS = "Merchello.Providers.Tree";
+export const MERCHELLO_DEVELOPER_TREE_ALIAS = "Merchello.Developer.Tree";
 
 const IMPORT_EXPORT_PERMISSIONS = [
   MERCHELLO_PERMISSIONS.catalogRead,
@@ -108,7 +109,6 @@ export const manifests: Array<UmbExtensionManifest> = [
         alias: "Merchello.Condition.Permission",
         matchAny: [
           MERCHELLO_PERMISSIONS.ordersRead,
-          MERCHELLO_PERMISSIONS.catalogRead,
           MERCHELLO_PERMISSIONS.customersRead,
           MERCHELLO_PERMISSIONS.reportsRead,
         ],
@@ -117,94 +117,15 @@ export const manifests: Array<UmbExtensionManifest> = [
   },
   {
     type: "menuItem",
-    alias: "Merchello.MenuItem.Orders",
+    kind: "tree",
+    alias: MERCHELLO_ORDERS_MENU_ITEM_ALIAS,
     name: "Orders Menu Item",
-    weight: 500,
+    weight: 300,
     meta: {
       label: "#merchello_orders",
       icon: "icon-receipt-dollar",
       entityType: MERCHELLO_ORDERS_ENTITY_TYPE,
-      menus: [MERCHELLO_MENU_SALES_ALIAS],
-    },
-    conditions: [
-      { alias: "Merchello.Condition.Permission", match: MERCHELLO_PERMISSIONS.ordersRead },
-    ],
-  },
-  {
-    type: "menuItem",
-    alias: "Merchello.MenuItem.Returns",
-    name: "Returns Menu Item",
-    weight: 475,
-    meta: {
-      label: "#merchello_returns",
-      icon: "icon-undo",
-      entityType: MERCHELLO_RETURNS_ENTITY_TYPE,
-      menus: [MERCHELLO_MENU_SALES_ALIAS],
-    },
-    conditions: [
-      { alias: "Merchello.Condition.Permission", match: MERCHELLO_PERMISSIONS.ordersRead },
-    ],
-  },
-  {
-    type: "menuItem",
-    alias: "Merchello.MenuItem.DraftOrders",
-    name: "Draft Orders Menu Item",
-    weight: 450,
-    meta: {
-      label: "#merchello_draftOrders",
-      icon: "icon-notepad",
-      entityType: MERCHELLO_DRAFT_ORDERS_ENTITY_TYPE,
-      menus: [MERCHELLO_MENU_SALES_ALIAS],
-    },
-    conditions: [
-      { alias: "Merchello.Condition.Permission", match: MERCHELLO_PERMISSIONS.ordersRead },
-    ],
-  },
-  {
-    type: "menuItem",
-    alias: "Merchello.MenuItem.Subscriptions",
-    name: "Subscriptions Menu Item",
-    weight: 425,
-    meta: {
-      label: "#merchello_subscriptions",
-      icon: "icon-refresh",
-      entityType: MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE,
-      menus: [MERCHELLO_MENU_SALES_ALIAS],
-    },
-    conditions: [
-      {
-        alias: "Merchello.Condition.Permission",
-        matchAny: [
-          MERCHELLO_PERMISSIONS.ordersRead,
-          MERCHELLO_PERMISSIONS.catalogRead,
-        ],
-      },
-    ],
-  },
-  {
-    type: "menuItem",
-    alias: "Merchello.MenuItem.Outstanding",
-    name: "Outstanding Menu Item",
-    weight: 400,
-    meta: {
-      label: "#merchello_outstanding",
-      icon: "icon-timer",
-      entityType: MERCHELLO_OUTSTANDING_ENTITY_TYPE,
-      menus: [MERCHELLO_MENU_SALES_ALIAS],
-    },
-    conditions: [
-      { alias: "Merchello.Condition.Permission", match: MERCHELLO_PERMISSIONS.ordersRead },
-    ],
-  },
-  {
-    type: "menuItem",
-    alias: "Merchello.MenuItem.AbandonedCheckouts",
-    name: "Abandoned Checkouts Menu Item",
-    weight: 300,
-    meta: {
-      label: "#merchello_abandonedCheckouts",
-      icon: "icon-shopping-basket-alt-2",
-      entityType: MERCHELLO_ABANDONED_CHECKOUTS_ENTITY_TYPE,
+      treeAlias: MERCHELLO_ORDERS_TREE_ALIAS,
       menus: [MERCHELLO_MENU_SALES_ALIAS],
     },
     conditions: [
@@ -228,13 +149,15 @@ export const manifests: Array<UmbExtensionManifest> = [
   },
   {
     type: "menuItem",
-    alias: "Merchello.MenuItem.Analytics",
+    kind: "tree",
+    alias: MERCHELLO_ANALYTICS_MENU_ITEM_ALIAS,
     name: "Analytics Menu Item",
     weight: 100,
     meta: {
       label: "#merchello_analytics",
       icon: "icon-chart-curve",
       entityType: MERCHELLO_ANALYTICS_ENTITY_TYPE,
+      treeAlias: MERCHELLO_ANALYTICS_TREE_ALIAS,
       menus: [MERCHELLO_MENU_SALES_ALIAS],
     },
     conditions: [
@@ -272,86 +195,21 @@ export const manifests: Array<UmbExtensionManifest> = [
           MERCHELLO_PERMISSIONS.ordersWrite,
           MERCHELLO_PERMISSIONS.reviewsRead,
           MERCHELLO_PERMISSIONS.reviewsWrite,
-          MERCHELLO_PERMISSIONS.settingsRead,
         ],
       },
     ],
   },
   {
     type: "menuItem",
-    alias: "Merchello.MenuItem.Products",
+    kind: "tree",
+    alias: MERCHELLO_PRODUCTS_MENU_ITEM_ALIAS,
     name: "Products Menu Item",
-    weight: 800,
+    weight: 700,
     meta: {
       label: "#merchello_products",
       icon: "icon-box",
       entityType: MERCHELLO_PRODUCTS_ENTITY_TYPE,
-      menus: [MERCHELLO_MENU_CATALOG_ALIAS],
-    },
-    conditions: [
-      { alias: "Merchello.Condition.Permission", match: MERCHELLO_PERMISSIONS.catalogRead },
-    ],
-  },
-  {
-    type: "menuItem",
-    alias: "Merchello.MenuItem.Inventory",
-    name: "Inventory Menu Item",
-    weight: 750,
-    meta: {
-      label: "#merchello_inventory",
-      icon: "icon-layers",
-      entityType: MERCHELLO_INVENTORY_ENTITY_TYPE,
-      menus: [MERCHELLO_MENU_CATALOG_ALIAS],
-    },
-    conditions: [
-      {
-        alias: "Merchello.Condition.Permission",
-        matchAny: [
-          MERCHELLO_PERMISSIONS.catalogRead,
-          MERCHELLO_PERMISSIONS.settingsRead,
-        ],
-      },
-    ],
-  },
-  {
-    type: "menuItem",
-    alias: "Merchello.MenuItem.Collections",
-    name: "Collections Menu Item",
-    weight: 700,
-    meta: {
-      label: "#merchello_collections",
-      icon: "icon-folders",
-      entityType: MERCHELLO_COLLECTIONS_ENTITY_TYPE,
-      menus: [MERCHELLO_MENU_CATALOG_ALIAS],
-    },
-    conditions: [
-      { alias: "Merchello.Condition.Permission", match: MERCHELLO_PERMISSIONS.catalogRead },
-    ],
-  },
-  {
-    type: "menuItem",
-    alias: "Merchello.MenuItem.ProductTypes",
-    name: "Product Types Menu Item",
-    weight: 600,
-    meta: {
-      label: "#merchello_productTypes",
-      icon: "icon-tags",
-      entityType: MERCHELLO_PRODUCT_TYPES_ENTITY_TYPE,
-      menus: [MERCHELLO_MENU_CATALOG_ALIAS],
-    },
-    conditions: [
-      { alias: "Merchello.Condition.Permission", match: MERCHELLO_PERMISSIONS.catalogRead },
-    ],
-  },
-  {
-    type: "menuItem",
-    alias: "Merchello.MenuItem.Filters",
-    name: "Filters Menu Item",
-    weight: 500,
-    meta: {
-      label: "#merchello_filters",
-      icon: "icon-filter",
-      entityType: MERCHELLO_FILTERS_ENTITY_TYPE,
+      treeAlias: MERCHELLO_PRODUCTS_TREE_ALIAS,
       menus: [MERCHELLO_MENU_CATALOG_ALIAS],
     },
     conditions: [
@@ -362,7 +220,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     type: "menuItem",
     alias: "Merchello.MenuItem.Markets",
     name: "Markets & Price Lists Menu Item",
-    weight: 450,
+    weight: 600,
     meta: {
       label: "#merchello_markets",
       icon: "icon-coins",
@@ -377,7 +235,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     type: "menuItem",
     alias: "Merchello.MenuItem.Discounts",
     name: "Discounts Menu Item",
-    weight: 400,
+    weight: 500,
     meta: {
       label: "#merchello_discounts",
       icon: "icon-ticket",
@@ -392,7 +250,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     type: "menuItem",
     alias: "Merchello.MenuItem.GiftCards",
     name: "Gift Cards Menu Item",
-    weight: 350,
+    weight: 400,
     meta: {
       label: "#merchello_giftCards",
       icon: "icon-gift",
@@ -422,7 +280,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     type: "menuItem",
     alias: "Merchello.MenuItem.Reviews",
     name: "Reviews Menu Item",
-    weight: 250,
+    weight: 200,
     meta: {
       label: "#merchello_reviews",
       icon: "icon-rate",
@@ -431,21 +289,6 @@ export const manifests: Array<UmbExtensionManifest> = [
     },
     conditions: [
       { alias: "Merchello.Condition.Permission", match: MERCHELLO_PERMISSIONS.reviewsRead },
-    ],
-  },
-  {
-    type: "menuItem",
-    alias: "Merchello.MenuItem.ProductFeeds",
-    name: "Product Feeds Menu Item",
-    weight: 200,
-    meta: {
-      label: "#merchello_productFeeds",
-      icon: "icon-rss",
-      entityType: MERCHELLO_PRODUCT_FEED_ENTITY_TYPE,
-      menus: [MERCHELLO_MENU_CATALOG_ALIAS],
-    },
-    conditions: [
-      { alias: "Merchello.Condition.Permission", match: MERCHELLO_PERMISSIONS.catalogRead },
     ],
   },
   {
@@ -534,7 +377,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     ],
   },
 
-  // 4. Configuration & Developer
+  // 4. Configuration
   {
     type: "menu",
     alias: MERCHELLO_MENU_CONFIGURATION_ALIAS,
@@ -578,13 +421,15 @@ export const manifests: Array<UmbExtensionManifest> = [
   },
   {
     type: "menuItem",
-    alias: "Merchello.MenuItem.StoreSettings",
+    kind: "tree",
+    alias: MERCHELLO_STORE_SETTINGS_MENU_ITEM_ALIAS,
     name: "Store Settings Menu Item",
-    weight: 450,
+    weight: 400,
     meta: {
       label: "#merchello_storeSettings",
       icon: "icon-settings",
       entityType: MERCHELLO_ROOT_ENTITY_TYPE,
+      treeAlias: MERCHELLO_STORE_SETTINGS_TREE_ALIAS,
       menus: [MERCHELLO_MENU_CONFIGURATION_ALIAS],
     },
     conditions: [
@@ -593,13 +438,15 @@ export const manifests: Array<UmbExtensionManifest> = [
   },
   {
     type: "menuItem",
-    alias: "Merchello.MenuItem.Providers",
+    kind: "tree",
+    alias: MERCHELLO_PROVIDERS_MENU_ITEM_ALIAS,
     name: "Providers Menu Item",
-    weight: 400,
+    weight: 300,
     meta: {
       label: "#merchello_providers",
       icon: "icon-nodes",
       entityType: MERCHELLO_PROVIDERS_ENTITY_TYPE,
+      treeAlias: MERCHELLO_PROVIDERS_TREE_ALIAS,
       menus: [MERCHELLO_MENU_CONFIGURATION_ALIAS],
     },
     conditions: [
@@ -616,7 +463,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     type: "menuItem",
     alias: "Merchello.MenuItem.Emails",
     name: "Emails Menu Item",
-    weight: 300,
+    weight: 200,
     meta: {
       label: "#merchello_emails",
       icon: "icon-mailbox",
@@ -629,58 +476,15 @@ export const manifests: Array<UmbExtensionManifest> = [
   },
   {
     type: "menuItem",
-    alias: "Merchello.MenuItem.Webhooks",
-    name: "Webhooks Menu Item",
-    weight: 200,
-    meta: {
-      label: "#merchello_webhooks",
-      icon: "icon-link",
-      entityType: MERCHELLO_WEBHOOKS_ENTITY_TYPE,
-      menus: [MERCHELLO_MENU_CONFIGURATION_ALIAS],
-    },
-    conditions: [
-      { alias: "Merchello.Condition.Permission", match: MERCHELLO_PERMISSIONS.settingsRead },
-    ],
-  },
-  {
-    type: "menuItem",
-    alias: "Merchello.MenuItem.ApiKeys",
-    name: "API Keys Menu Item",
-    weight: 175,
-    meta: {
-      label: "#merchello_apiKeys",
-      icon: "icon-key",
-      entityType: MERCHELLO_API_KEYS_ENTITY_TYPE,
-      menus: [MERCHELLO_MENU_CONFIGURATION_ALIAS],
-    },
-    conditions: [
-      { alias: "Merchello.Condition.Permission", match: MERCHELLO_PERMISSIONS.settingsRead },
-    ],
-  },
-  {
-    type: "menuItem",
-    alias: "Merchello.MenuItem.AuditTrail",
-    name: "Audit Trail Menu Item",
-    weight: 150,
-    meta: {
-      label: "#merchello_auditTrail",
-      icon: "icon-history",
-      entityType: MERCHELLO_AUDIT_TRAIL_ENTITY_TYPE,
-      menus: [MERCHELLO_MENU_CONFIGURATION_ALIAS],
-    },
-    conditions: [
-      { alias: "Merchello.Condition.Permission", match: MERCHELLO_PERMISSIONS.settingsRead },
-    ],
-  },
-  {
-    type: "menuItem",
-    alias: "Merchello.MenuItem.Notifications",
-    name: "Notification Handlers Menu Item",
+    kind: "tree",
+    alias: MERCHELLO_DEVELOPER_MENU_ITEM_ALIAS,
+    name: "Developer Menu Item",
     weight: 100,
     meta: {
-      label: "#merchello_notificationHandlers",
-      icon: "icon-bell",
-      entityType: MERCHELLO_NOTIFICATIONS_ENTITY_TYPE,
+      label: "#merchello_developer",
+      icon: "icon-code",
+      entityType: MERCHELLO_DEVELOPER_ENTITY_TYPE,
+      treeAlias: MERCHELLO_DEVELOPER_TREE_ALIAS,
       menus: [MERCHELLO_MENU_CONFIGURATION_ALIAS],
     },
     conditions: [

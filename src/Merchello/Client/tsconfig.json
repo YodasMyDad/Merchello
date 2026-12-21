@@ -35,6 +35,7 @@
       "@checkout/*": [ "src/checkout/*" ],
       "@collections/*": [ "src/collections/*" ],
       "@customers/*": [ "src/customers/*" ],
+      "@developer/*": [ "src/developer/*" ],
       "@discounts/*": [ "src/discounts/*" ],
       "@draft-orders/*": [ "src/draft-orders/*" ],
       "@email/*": [ "src/email/*" ],

@@ -253,7 +253,7 @@ public async Task<IActionResult> Basket(Basket model, CancellationToken ct = def
 - **Add a Customer Account Page:** Create an Umbraco `/account` page and drop in `@await Component.InvokeAsync("MerchelloAccountPortal", new { loginUrl = "/login" })` (see [Customer Account Portal](../storefront/drop-in-widgets.md)).
 - **Add Gift Card Balance Lookup:** Drop `@await Component.InvokeAsync("MerchelloGiftCardBalance")` onto a `/gift-cards` page (see [Gift Cards](../products/gift-cards.md)).
 - **Custom Pages & Product Templates:** Inherit `BaseController` for new document types; drop custom `.cshtml` files into `~/Views/Products/` and assign `ViewAlias`.
-- **Checkout & Multi-Store:** Customize branding/terms in **Configuration & Developer → Store Settings → Checkout & Appearance**, inject snippets via `data-checkout-slot` ([Customizing Checkout Views](../checkout/checkout-razor.md)), or bind regional stores via `StorefrontSiteHelper` ([Multi-Store Storefront](../global-commerce/multi-store-storefront.md)).
+- **Checkout & Multi-Store:** Customize branding/terms in **Configuration → Store Settings → Checkout**, inject snippets via `data-checkout-slot` ([Customizing Checkout Views](../checkout/checkout-razor.md)), or bind regional stores via `StorefrontSiteHelper` ([Multi-Store Storefront](../global-commerce/multi-store-storefront.md)).
 
 !!! tip "Keep storefront controllers thin"
     Never query `MerchelloDbContext` directly or re-implement basket totals, tax, shipping, or payment status math in controllers or JS—always delegate to `ICheckoutService`, `ITaxService`, `IStorefrontContextService`, `IShippingQuoteService`, and `IPaymentService`.

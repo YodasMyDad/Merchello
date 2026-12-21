@@ -1,4 +1,8 @@
-import { MERCHELLO_REVIEWS_ENTITY_TYPE } from "@tree/types/tree.types.js";
+import { MERCHELLO_PROVIDER_REVIEWS_WORKSPACE_ALIAS } from "@providers/types/provider-category.types.js";
+import {
+  MERCHELLO_PROVIDER_REVIEWS_ENTITY_TYPE,
+  MERCHELLO_REVIEWS_ENTITY_TYPE,
+} from "@tree/types/tree.types.js";
 
 export const manifests: Array<UmbExtensionManifest> = [
   // Reviews Moderation Workspace
@@ -31,13 +35,26 @@ export const manifests: Array<UmbExtensionManifest> = [
     ],
   },
 
-  // Review Providers tab inside Merchello.Providers.Workspace
+  // Child workspace for Review Providers (under Providers subtree)
+  {
+    type: "workspace",
+    kind: "routable",
+    alias: MERCHELLO_PROVIDER_REVIEWS_WORKSPACE_ALIAS,
+    name: "Merchello Review Providers Workspace",
+    api: () =>
+      import("@providers/contexts/provider-category-workspaces.js").then((m) => ({
+        api: m.MerchelloReviewProvidersWorkspaceContext,
+      })),
+    meta: {
+      entityType: MERCHELLO_PROVIDER_REVIEWS_ENTITY_TYPE,
+    },
+  },
   {
     type: "workspaceView",
     alias: "Merchello.Providers.ReviewProviders.View",
     name: "Review Providers View",
     js: () => import("@reviews/components/review-providers-list.element.js"),
-    weight: 70,
+    weight: 100,
     meta: {
       label: "#merchello_reviews",
       pathname: "reviews",
@@ -46,7 +63,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     conditions: [
       {
         alias: "Umb.Condition.WorkspaceAlias",
-        match: "Merchello.Providers.Workspace",
+        match: MERCHELLO_PROVIDER_REVIEWS_WORKSPACE_ALIAS,
       },
     ],
   },

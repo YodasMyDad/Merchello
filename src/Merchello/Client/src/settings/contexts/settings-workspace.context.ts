@@ -8,6 +8,12 @@ import { MERCHELLO_ROOT_ENTITY_TYPE } from "@tree/types/tree.types.js";
 
 export const MERCHELLO_ROOT_WORKSPACE_ALIAS = "Merchello.Root.Workspace";
 
+function hasLegacySettingsQueryRedirect(): boolean {
+  if (typeof window === "undefined") return false;
+  const params = new URLSearchParams(window.location.search);
+  return Boolean(params.get("tab")?.trim() || params.get("mcpProposal")?.trim());
+}
+
 export class MerchelloSettingsWorkspaceContext
   extends UmbContextBase
   implements UmbRoutableWorkspaceContext
@@ -22,20 +28,28 @@ export class MerchelloSettingsWorkspaceContext
     super(host, UMB_WORKSPACE_CONTEXT.toString());
 
     this.#entityContext.setEntityType(MERCHELLO_ROOT_ENTITY_TYPE);
-    this.#entityContext.setUnique("root");
+    this.#entityContext.setUnique(null);
+
+    const resolveRootComponent = () =>
+      hasLegacySettingsQueryRedirect()
+        ? import("@settings/components/settings-legacy-redirect.element.js")
+        : import("@settings/components/settings-workspace-editor.element.js");
 
     this.routes = new UmbWorkspaceRouteManager(host);
     this.routes.setRoutes([
       {
         path: "edit/:unique",
-        component: () => import("@settings/components/settings-workspace-editor.element.js"),
+        component: resolveRootComponent,
         setup: () => {
           this.#unique.setValue("root");
         },
       },
       {
         path: "",
-        redirectTo: "edit/root",
+        component: resolveRootComponent,
+        setup: () => {
+          this.#unique.setValue("root");
+        },
       },
     ]);
   }

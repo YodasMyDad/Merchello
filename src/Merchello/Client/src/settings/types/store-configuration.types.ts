@@ -38,6 +38,8 @@ export type SettingsTabKey =
   | "order-statuses"
   | "document-templates"
   | "checkout"
+  | "checkout-appearance"
+  | "checkout-flow"
   | "returns"
   | "reviews"
   | "email"

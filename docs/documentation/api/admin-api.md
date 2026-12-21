@@ -20,7 +20,7 @@ All Admin API controllers inherit from `MerchelloApiControllerBase` (`[BackOffic
 
 ### Option 1: Scoped M2M Admin API Keys (`mk_live_*`)
 
-For ERP, PIM, middleware, Zapier/Make, and headless backend integrations, create a dedicated **Scoped M2M Admin API Key** directly in **Merchello → Configuration & Developer → API Keys** (`Merchello.Settings.Read` to view keys and permissions; `Merchello.Settings.Write` to create, update, rotate, revoke, or delete keys):
+For ERP, PIM, middleware, Zapier/Make, and headless backend integrations, create a dedicated **Scoped M2M Admin API Key** directly in **Merchello → Configuration → Developer → API Keys** (`Merchello.Settings.Read` to view keys and permissions; `Merchello.Settings.Write` to create, update, rotate, revoke, or delete keys):
 
 <figure class="merch-shot" markdown>
   <div class="merch-shot__chrome"><span class="merch-shot__dots"><span></span><span></span><span></span></span><span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-api-keys</span><span class="merch-shot__zoom-hint">Click to zoom</span></div>
@@ -30,7 +30,7 @@ For ERP, PIM, middleware, Zapier/Make, and headless backend integrations, create
   <figcaption><strong>Scoped M2M Admin API Keys</strong> — Issue least-privilege <code>mk_live_*</code> keys with store scope, per-minute rate limits, expiration, and CIDR allowlists.</figcaption>
 </figure>
 
-1. Open **Merchello → Configuration & Developer → API Keys** and click **Create API Key**.
+1. Open **Merchello → Configuration → Developer → API Keys** and click **Create API Key**.
 2. Choose a **Store Scope** (pin to a single store or allow **All Stores** if permitted), select only the minimum **Merchello RBAC permissions** required, and optionally configure a **Rate Limit** (`1–10,000` req/min, default `120`), **Expiration**, and **IPv4/IPv6 CIDR Allowlist**.
 3. Copy the plaintext `mk_live_*` key from the one-time secret banner — Merchello stores only a per-key salted HMAC-SHA256 hash and cannot retrieve the secret again (rotate anytime to issue a replacement key).
 4. Pass the key on any `/umbraco/api/v1/*` request via **`X-Merchello-Api-Key`** or **`Authorization: Bearer mk_live_...`**:

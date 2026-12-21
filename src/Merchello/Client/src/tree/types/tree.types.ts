@@ -17,10 +17,41 @@ export interface MerchelloTreeRootModel extends UmbTreeRootModel {
   name: string;
   hasChildren: boolean;
   isFolder: boolean;
+  icon?: string;
 }
 
-// Root entity type
+// Root entity type (Store Settings root)
 export const MERCHELLO_ROOT_ENTITY_TYPE = "merchello-root";
+
+// Store Settings child area entity types
+export const MERCHELLO_SETTINGS_GENERAL_ENTITY_TYPE = "merchello-settings-general";
+export const MERCHELLO_SETTINGS_ORDERS_ENTITY_TYPE = "merchello-settings-orders";
+export const MERCHELLO_SETTINGS_CHECKOUT_ENTITY_TYPE = "merchello-settings-checkout";
+export const MERCHELLO_SETTINGS_RETURNS_REVIEWS_ENTITY_TYPE = "merchello-settings-returns-reviews";
+export const MERCHELLO_SETTINGS_EMAIL_ENTITY_TYPE = "merchello-settings-email";
+export const MERCHELLO_SETTINGS_INTEGRATIONS_ENTITY_TYPE = "merchello-settings-integrations";
+
+// Standalone Configuration & Developer entity types
+export const MERCHELLO_DEVELOPER_ENTITY_TYPE = "merchello-developer";
+export const MERCHELLO_CONFIG_SYNC_ENTITY_TYPE = "merchello-config-sync";
+
+// Analytics specialist report child entity types (under MERCHELLO_ANALYTICS_ENTITY_TYPE)
+export const MERCHELLO_ANALYTICS_TAX_ENTITY_TYPE = "merchello-analytics-tax";
+export const MERCHELLO_ANALYTICS_PRODUCTS_ENTITY_TYPE = "merchello-analytics-products";
+export const MERCHELLO_ANALYTICS_DIMENSIONS_ENTITY_TYPE = "merchello-analytics-dimensions";
+export const MERCHELLO_ANALYTICS_PAYMENTS_ENTITY_TYPE = "merchello-analytics-payments";
+export const MERCHELLO_ANALYTICS_INVENTORY_ENTITY_TYPE = "merchello-analytics-inventory";
+export const MERCHELLO_ANALYTICS_COHORTS_ENTITY_TYPE = "merchello-analytics-cohorts";
+
+// Provider category child entity types (under MERCHELLO_PROVIDERS_ENTITY_TYPE)
+export const MERCHELLO_PROVIDER_PAYMENTS_ENTITY_TYPE = "merchello-provider-payments";
+export const MERCHELLO_PROVIDER_SHIPPING_ENTITY_TYPE = "merchello-provider-shipping";
+export const MERCHELLO_PROVIDER_TAX_ENTITY_TYPE = "merchello-provider-tax";
+export const MERCHELLO_PROVIDER_EXCHANGE_RATES_ENTITY_TYPE = "merchello-provider-exchange-rates";
+export const MERCHELLO_PROVIDER_ADDRESS_LOOKUP_ENTITY_TYPE = "merchello-provider-address-lookup";
+export const MERCHELLO_PROVIDER_FULFILMENT_ENTITY_TYPE = "merchello-provider-fulfilment";
+export const MERCHELLO_PROVIDER_REVIEWS_ENTITY_TYPE = "merchello-provider-reviews";
+export const MERCHELLO_PROVIDER_SEARCH_ENTITY_TYPE = "merchello-provider-search";
 
 // Main tree item entity types
 export const MERCHELLO_ORDERS_ENTITY_TYPE = "merchello-orders";

@@ -831,10 +831,88 @@ export function navigateToUpsellsList(): void {
 // ============================================
 
 export const ROOT_ENTITY_TYPE = "merchello-root";
+export const SETTINGS_GENERAL_ENTITY_TYPE = "merchello-settings-general";
+export const SETTINGS_ORDERS_ENTITY_TYPE = "merchello-settings-orders";
+export const SETTINGS_CHECKOUT_ENTITY_TYPE = "merchello-settings-checkout";
+export const SETTINGS_RETURNS_REVIEWS_ENTITY_TYPE = "merchello-settings-returns-reviews";
+export const SETTINGS_EMAIL_ENTITY_TYPE = "merchello-settings-email";
+export const SETTINGS_INTEGRATIONS_ENTITY_TYPE = "merchello-settings-integrations";
+export const DEVELOPER_ENTITY_TYPE = "merchello-developer";
+export const CONFIG_SYNC_ENTITY_TYPE = "merchello-config-sync";
+export const ANALYTICS_ENTITY_TYPE = "merchello-analytics";
+export const ANALYTICS_TAX_ENTITY_TYPE = "merchello-analytics-tax";
+export const ANALYTICS_PRODUCTS_ENTITY_TYPE = "merchello-analytics-products";
+export const ANALYTICS_DIMENSIONS_ENTITY_TYPE = "merchello-analytics-dimensions";
+export const ANALYTICS_PAYMENTS_ENTITY_TYPE = "merchello-analytics-payments";
+export const ANALYTICS_INVENTORY_ENTITY_TYPE = "merchello-analytics-inventory";
+export const ANALYTICS_COHORTS_ENTITY_TYPE = "merchello-analytics-cohorts";
 export const STORES_ENTITY_TYPE = "merchello-stores";
 export const SUBSCRIPTIONS_ENTITY_TYPE = "merchello-subscriptions";
 export const SHIPPING_ENTITY_TYPE = "merchello-shipping";
 export const PROVIDERS_ENTITY_TYPE = "merchello-providers";
+export const PROVIDER_PAYMENTS_ENTITY_TYPE = "merchello-provider-payments";
+export const PROVIDER_SHIPPING_ENTITY_TYPE = "merchello-provider-shipping";
+export const PROVIDER_TAX_ENTITY_TYPE = "merchello-provider-tax";
+export const PROVIDER_EXCHANGE_RATES_ENTITY_TYPE = "merchello-provider-exchange-rates";
+export const PROVIDER_ADDRESS_LOOKUP_ENTITY_TYPE = "merchello-provider-address-lookup";
+export const PROVIDER_FULFILMENT_ENTITY_TYPE = "merchello-provider-fulfilment";
+export const PROVIDER_REVIEWS_ENTITY_TYPE = "merchello-provider-reviews";
+export const PROVIDER_SEARCH_ENTITY_TYPE = "merchello-provider-search";
+
+export type AnalyticsReportSlug =
+  | "overview"
+  | "tax"
+  | "products"
+  | "dimensions"
+  | "payments"
+  | "inventory"
+  | "cohorts";
+
+const ANALYTICS_REPORT_ENTITY_TYPE_BY_SLUG: Record<Exclude<AnalyticsReportSlug, "overview">, string> = {
+  tax: ANALYTICS_TAX_ENTITY_TYPE,
+  products: ANALYTICS_PRODUCTS_ENTITY_TYPE,
+  dimensions: ANALYTICS_DIMENSIONS_ENTITY_TYPE,
+  payments: ANALYTICS_PAYMENTS_ENTITY_TYPE,
+  inventory: ANALYTICS_INVENTORY_ENTITY_TYPE,
+  cohorts: ANALYTICS_COHORTS_ENTITY_TYPE,
+};
+
+export function getAnalyticsHref(): string {
+  return getMerchelloWorkspaceHref(ANALYTICS_ENTITY_TYPE, "edit/analytics");
+}
+
+export function getAnalyticsReportHref(report: AnalyticsReportSlug): string {
+  if (report === "overview") {
+    return getAnalyticsHref();
+  }
+  const entityType = ANALYTICS_REPORT_ENTITY_TYPE_BY_SLUG[report];
+  return getMerchelloWorkspaceHref(entityType, `edit/${report}`);
+}
+
+export function navigateToAnalyticsReport(
+  report: AnalyticsReportSlug,
+  options?: { replace?: boolean },
+): void {
+  const href = getAnalyticsReportHref(report);
+  if (options?.replace) {
+    history.replaceState(history.state, "", href);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    return;
+  }
+  history.pushState({}, "", href);
+}
+
+export function getDeveloperHref(): string {
+  return `${MERCHELLO_SECTION_PATH}/workspace/${DEVELOPER_ENTITY_TYPE}`;
+}
+
+export function navigateToDeveloper(): void {
+  history.pushState({}, "", getDeveloperHref());
+}
+
+export function getNotificationsHref(): string {
+  return getMerchelloWorkspaceHref("merchello-notifications", "edit/notifications");
+}
 
 export function getSubscriptionsListHref(
   tab?: "subscriptions" | "selling-plans",
@@ -857,11 +935,57 @@ export function navigateToStoresList(): void {
 }
 
 export function getStoreSettingsHref(): string {
-  return getMerchelloWorkspaceHref(ROOT_ENTITY_TYPE, "edit/root");
+  return `${MERCHELLO_SECTION_PATH}/workspace/${ROOT_ENTITY_TYPE}`;
+}
+
+export function getConfigSyncHref(): string {
+  return getMerchelloWorkspaceHref(CONFIG_SYNC_ENTITY_TYPE, "edit/config-sync");
+}
+
+export function navigateToConfigSync(): void {
+  navigateToMerchelloWorkspace(CONFIG_SYNC_ENTITY_TYPE, "edit/config-sync");
 }
 
 export function getStoreSettingsTabHref(tab: string): string {
-  return `${getStoreSettingsHref()}?tab=${encodeURIComponent(tab)}`;
+  const normalized = tab.trim().toLowerCase();
+  switch (normalized) {
+    case "general":
+    case "store":
+      return getMerchelloWorkspaceHref(SETTINGS_GENERAL_ENTITY_TYPE, "edit/general/view/store");
+    case "policies":
+      return getMerchelloWorkspaceHref(SETTINGS_GENERAL_ENTITY_TYPE, "edit/general/view/policies");
+    case "orders":
+    case "order-statuses":
+      return getMerchelloWorkspaceHref(SETTINGS_ORDERS_ENTITY_TYPE, "edit/orders/view/order-statuses");
+    case "document-templates":
+      return getMerchelloWorkspaceHref(SETTINGS_ORDERS_ENTITY_TYPE, "edit/orders/view/document-templates");
+    case "checkout":
+    case "checkout-appearance":
+    case "appearance":
+      return getMerchelloWorkspaceHref(SETTINGS_CHECKOUT_ENTITY_TYPE, "edit/checkout/view/appearance");
+    case "checkout-flow":
+    case "flow":
+      return getMerchelloWorkspaceHref(SETTINGS_CHECKOUT_ENTITY_TYPE, "edit/checkout/view/flow");
+    case "returns":
+    case "return-reasons":
+    case "returns-reviews":
+      return getMerchelloWorkspaceHref(SETTINGS_RETURNS_REVIEWS_ENTITY_TYPE, "edit/returns-reviews/view/returns");
+    case "reviews":
+      return getMerchelloWorkspaceHref(SETTINGS_RETURNS_REVIEWS_ENTITY_TYPE, "edit/returns-reviews/view/reviews");
+    case "email":
+      return getMerchelloWorkspaceHref(SETTINGS_EMAIL_ENTITY_TYPE, "edit/email");
+    case "integrations":
+    case "ucp":
+      return getMerchelloWorkspaceHref(SETTINGS_INTEGRATIONS_ENTITY_TYPE, "edit/integrations/view/ucp");
+    case "mcp":
+      return getMerchelloWorkspaceHref(SETTINGS_INTEGRATIONS_ENTITY_TYPE, "edit/integrations/view/mcp");
+    case "config-sync":
+      return getConfigSyncHref();
+    case "search":
+      return getProvidersViewHref("search");
+    default:
+      return getStoreSettingsHref();
+  }
 }
 
 export function navigateToStoreSettings(tab?: string): void {
@@ -870,15 +994,15 @@ export function navigateToStoreSettings(tab?: string): void {
 }
 
 export function getStoreSettingsMcpHref(): string {
-  return `${getStoreSettingsHref()}?tab=mcp`;
+  return getStoreSettingsTabHref("mcp");
 }
 
 export function getStoreSettingsProposalHref(proposalId: string): string {
-  return `${getStoreSettingsHref()}?tab=mcp&mcpProposal=${encodeURIComponent(proposalId)}`;
+  return `${getStoreSettingsTabHref("mcp")}?mcpProposal=${encodeURIComponent(proposalId)}`;
 }
 
 export function getProviderHandoffHref(proposalId: string): string {
-  return `${getMerchelloWorkspaceHref(PROVIDERS_ENTITY_TYPE, "edit/providers")}?mcpHandoff=${encodeURIComponent(proposalId)}`;
+  return `${getProvidersListHref()}?mcpHandoff=${encodeURIComponent(proposalId)}`;
 }
 
 export function getSimpleShippingHref(): string {
@@ -886,7 +1010,7 @@ export function getSimpleShippingHref(): string {
 }
 
 export function getProvidersListHref(): string {
-  return getMerchelloWorkspaceHref(PROVIDERS_ENTITY_TYPE, "edit/providers");
+  return `${MERCHELLO_SECTION_PATH}/workspace/${PROVIDERS_ENTITY_TYPE}`;
 }
 
 export type ProvidersViewPathname =
@@ -896,10 +1020,28 @@ export type ProvidersViewPathname =
   | "fulfilment"
   | "exchange-rates"
   | "address-lookup"
+  | "reviews"
   | "search";
 
+const PROVIDER_ENTITY_TYPE_BY_PATHNAME: Record<ProvidersViewPathname, string> = {
+  payments: PROVIDER_PAYMENTS_ENTITY_TYPE,
+  shipping: PROVIDER_SHIPPING_ENTITY_TYPE,
+  tax: PROVIDER_TAX_ENTITY_TYPE,
+  "exchange-rates": PROVIDER_EXCHANGE_RATES_ENTITY_TYPE,
+  "address-lookup": PROVIDER_ADDRESS_LOOKUP_ENTITY_TYPE,
+  fulfilment: PROVIDER_FULFILMENT_ENTITY_TYPE,
+  reviews: PROVIDER_REVIEWS_ENTITY_TYPE,
+  search: PROVIDER_SEARCH_ENTITY_TYPE,
+};
+
+export function isProvidersViewPathname(value: string | null | undefined): value is ProvidersViewPathname {
+  if (!value) return false;
+  return Object.prototype.hasOwnProperty.call(PROVIDER_ENTITY_TYPE_BY_PATHNAME, value.trim().toLowerCase());
+}
+
 export function getProvidersViewHref(pathname: ProvidersViewPathname): string {
-  return getMerchelloWorkspaceHref(PROVIDERS_ENTITY_TYPE, `edit/providers/view/${pathname}`);
+  const entityType = PROVIDER_ENTITY_TYPE_BY_PATHNAME[pathname];
+  return getMerchelloWorkspaceHref(entityType, `edit/${pathname}`);
 }
 
 export function navigateToProviders(pathname?: ProvidersViewPathname): void {

@@ -55,11 +55,11 @@ Merchello supports **flat-rate** destination-based shipping and **dynamic real-t
 
 ### Simple Mode vs Advanced Mode
 
-Configured under **Merchello → Configuration & Developer → Store Settings** ([Store Settings & Modes](../store-configuration/store-settings.md)):
+Configured under **Merchello → Configuration → Store Settings** ([Store Settings & Modes](../store-configuration/store-settings.md)):
 
 - **Simple Mode** (single-warehouse default): manage **Shipping Rates**, **Destinations**, **Dispatch Address**, and **Click & Collect / Local Pickup** under **Merchello → Logistics → Shipping**. Globally enabled dynamic carriers work automatically in Simple Mode once a Dispatch Address is set. Checkout displays a single `"Shipping"` group label.
 - **Advanced Mode** (multi-warehouse, supplier, or 3PL): manage regions, flat-rate options, multi-location Click & Collect, and per-warehouse `WarehouseProviderConfig` overrides (enable/disable toggles, percentage markups, transit-day overrides, and service exclusions) under **Merchello → Logistics → Warehouses → [Warehouse]**.
-- **Global carrier credentials** always live under **Merchello → Configuration & Developer → Providers → Shipping** in both modes.
+- **Global carrier credentials** always live under **Merchello → Configuration → Providers → Shipping** in both modes.
 
 ### Checkout Prerequisites
 
@@ -68,7 +68,7 @@ If checkout shows *"No shipping options available"*, verify:
 1. **Warehouse origin address:** At least one warehouse has an origin country and postal code (created automatically by the Simple Mode Setup Wizard).
 2. **Service regions enabled:** The warehouse covers the customer's shipping country/state (`Warehouse.CanServeRegion()`).
 3. **Products assigned & packaged:** Each shippable product is linked to that warehouse (in stock or untracked) with package weights/dimensions for weight tiers or live carriers.
-4. **Rates configured:** At least one Flat Rate option, **Click & Collect / Local Pickup**, **or** a Dynamic Provider enabled globally (**Merchello → Configuration & Developer → Providers → Shipping**) with a Dispatch/Origin Address set (and not disabled or excluding all services via per-warehouse `WarehouseProviderConfig` in Advanced Mode).
+4. **Rates configured:** At least one Flat Rate option, **Click & Collect / Local Pickup**, **or** a Dynamic Provider enabled globally (**Merchello → Configuration → Providers → Shipping**) with a Dispatch/Origin Address set (and not disabled or excluding all services via per-warehouse `WarehouseProviderConfig` in Advanced Mode).
 
 ## Architecture & Single Sources of Truth
 

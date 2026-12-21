@@ -136,7 +136,7 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 
 ## Operations & Growth - Store Setup & Governance
 
-- [Store Settings & Modes](https://YodasMyDad.github.io/Merchello/store-configuration/store-settings/): Configure Merchello store identity, currency lock, gross/net tax display, policies, branding, 6-category / 11-tab backoffice Store Settings, Simple Mode vs Advanced Mode, and the first-run Setup Wizard.
+- [Store Settings & Modes](https://YodasMyDad.github.io/Merchello/store-configuration/store-settings/): Configure Merchello store identity, currency lock, gross/net tax display, policies, branding, native Umbraco Store Settings subtree (6 child workspaces), Simple Mode vs Advanced Mode, and the first-run Setup Wizard.
 - [Permissions & Roles (RBAC)](https://YodasMyDad.github.io/Merchello/store-configuration/permissions-and-rbac/): Configure granular role-based access control (RBAC) for Merchello in Umbraco User Groups, including 20 capability permissions, store-currency refund caps, global resource authorization, M2M Admin API keys, rollout modes, and zero-breaking-change upgrades.
 - [Compliance Audit Trail](https://YodasMyDad.github.io/Merchello/store-configuration/audit-trail/): Track domain-wide commerce mutations across orders, payments, catalog, customers, webhooks, settings, and M2M API keys with Merchello's immutable multi-store Compliance Audit Trail and CSV/JSON/PDF exports.
 - [Countries & Regions](https://YodasMyDad.github.io/Merchello/store-configuration/countries-and-regions/): Query Merchello's built-in ISO country and subdivision catalog for checkout addresses, warehouse regions, shipping rates, and tax lookups.
@@ -168,7 +168,7 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 - [Discount Rules, Adjusters & Adapters](https://YodasMyDad.github.io/Merchello/extending/discount-rules-and-adapters/): Extend Merchello's pricing and promotion pipeline with custom IDiscountRuleProvider rules, IPriceAdjuster / IAmountAdjuster hooks, and external IProductAdapter / IProductPricingResolver implementations.
 - [Notification System & Handlers](https://YodasMyDad.github.io/Merchello/notifications/notification-system/): Merchello's priority-ordered notification pipeline, custom async and sync handler registration, cancelable before-events, shared state, lifecycle sequences, and full 219-notification catalog.
 - [Actions System](https://YodasMyDad.github.io/Merchello/advanced/actions-system/): Add custom server-side, file-download, or Lit sidebar actions to Merchello backoffice entity dropdowns via IMerchelloAction and ExtensionManager.
-- [Backoffice UI Development](https://YodasMyDad.github.io/Merchello/backoffice/backoffice-overview/): Architecture and navigation overview of the Merchello backoffice for Umbraco 17 LTS, Umbraco 18, and Umbraco 19, covering Simple vs Advanced modes, Setup Wizard, cookie auth, all 8 provider families, 6 Store Settings categories (11 tabs), Global Search, Umbraco.AI, and RBAC.
+- [Backoffice UI Development](https://YodasMyDad.github.io/Merchello/backoffice/backoffice-overview/): Architecture and navigation overview of the Merchello backoffice for Umbraco 17 LTS, Umbraco 18, and Umbraco 19, covering Simple vs Advanced modes, Setup Wizard, cookie auth, 6 expandable sidebar subtrees (Orders, Analytics, Products, Store Settings, Providers, Developer), Global Search, Umbraco.AI, and RBAC.
 
 ## Extending & DevOps - Custom Providers & Adapters
 

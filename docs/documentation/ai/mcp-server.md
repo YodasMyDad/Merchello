@@ -34,15 +34,15 @@ Merchello ships a built-in **Model Context Protocol (MCP)** server (`Streamable 
 
 ## Quick Start & Connecting Clients
 
-1. Open **Merchello → Store Settings → Integrations & Sync → AI & MCP**, toggle **Enable MCP Server** (and optionally **Allow AI Write Proposals**), click **Save settings**, and run **Test MCP Connection**.
+1. Open **Merchello → Store Settings → Integrations → AI & MCP**, toggle **Enable MCP Server** (and optionally **Allow AI Write Proposals**), click **Save settings**, and run **Test MCP Connection**.
 2. **Claude.ai / ChatGPT (OAuth 2.1 — Recommended):** Paste `https://your-store.com/merchello/mcp` into **Settings → Connectors → Add Custom Connector** (Claude.ai) or **Apps / Connectors → Add MCP Server** (ChatGPT). The client discovers `/.well-known/oauth-protected-resource/merchello/mcp` and `/.well-known/oauth-authorization-server/merchello/oauth`, registers dynamically, and opens the Backoffice consent modal.
-3. **Desktop / IDE clients** (use OAuth via `mcp-remote` or a Scoped API Key `mch_live_...` from **Store Settings → Integrations & Sync → AI & MCP → Scoped API Keys**):
+3. **Desktop / IDE clients** (use OAuth via `mcp-remote` or a Scoped API Key `mch_live_...` from **Store Settings → Integrations → AI & MCP → Scoped API Keys**):
    - **Claude Desktop (`claude_desktop_config.json`):** `{"mcpServers":{"merchello":{"command":"npx","args":["-y","mcp-remote","https://your-store.com/merchello/mcp"]}}}`
    - **Cursor (`.cursor/mcp.json`):** `{"mcpServers":{"merchello":{"url":"https://your-store.com/merchello/mcp","headers":{"Authorization":"Bearer mch_live_YOUR_SCOPED_KEY"}}}}`
    - **VS Code / GitHub Copilot (`.vscode/mcp.json`):** `{"servers":{"merchello":{"type":"http","url":"https://your-store.com/merchello/mcp","headers":{"Authorization":"Bearer mch_live_YOUR_SCOPED_KEY"}}}}`
    - **Claude Code CLI:** `claude mcp add --transport http merchello https://your-store.com/merchello/mcp --header "Authorization: Bearer mch_live_YOUR_SCOPED_KEY"`
-4. **Localhost tunnels (for cloud clients):** Run `devtunnel host -p 44300 --allow-anonymous` or `cloudflared tunnel --url https://localhost:44300` and set the public origin in **Store Settings → Integrations & Sync → AI & MCP → Public Base URL**.
-5. **Multi-Store targeting:** Each API key and OAuth grant is pinned to the store active when it was issued. To target a non-default store, select that store in **Merchello → Store Settings → Integrations & Sync → AI & MCP**, mint a credential for it, and send header `X-Merchello-Store: <storeKey>` (or `?storeId=<storeKey>`) — Quick Connect snippets include this header automatically for non-default stores. Call `list_stores` (or read `merchello://store/stores`) to discover accessible store keys.
+4. **Localhost tunnels (for cloud clients):** Run `devtunnel host -p 44300 --allow-anonymous` or `cloudflared tunnel --url https://localhost:44300` and set the public origin in **Store Settings → Integrations → AI & MCP → Public Base URL**.
+5. **Multi-Store targeting:** Each API key and OAuth grant is pinned to the store active when it was issued. To target a non-default store, select that store in **Merchello → Store Settings → Integrations → AI & MCP**, mint a credential for it, and send header `X-Merchello-Store: <storeKey>` (or `?storeId=<storeKey>`) — Quick Connect snippets include this header automatically for non-default stores. Call `list_stores` (or read `merchello://store/stores`) to discover accessible store keys.
 
 !!! info "Off by default with a host kill-switch & Copilot opt-in"
     Starts disabled (`MerchelloStore.Mcp.Enabled = false`). Deployment safety limits (`AllowEnable: true`, `AllowCopilotWriteProposals: false`, `ProposalTtlMinutes: 15`, `AccessTokenTtlMinutes: 60`, `RefreshTokenTtlDays: 30`, `MaxExecutionsPerHour: 20`, `MaxAffectedRecordsPerDay: 500`) live in `appsettings.json` under `Merchello:Mcp` — setting `AllowEnable: false` acts as a host kill-switch regardless of DB settings, while setting `AllowCopilotWriteProposals: true` explicitly allows in-process Backoffice Copilot (`Merchello.AI`) staging tools even when external MCP HTTP is disabled. See [Configuration Reference](../getting-started/configuration-reference.md#protocols-ucp-built-in-mcp-server).
@@ -161,7 +161,7 @@ Every MCP call is authorized through the **live intersection** of the credential
 
 ## Troubleshooting
 
-- **OAuth redirect fails behind proxy/tunnel:** Set **Public Base URL** in **Store Settings → Integrations & Sync → AI & MCP** to your exact public HTTPS origin so `.well-known` metadata and deep links match.
+- **OAuth redirect fails behind proxy/tunnel:** Set **Public Base URL** in **Store Settings → Integrations → AI & MCP** to your exact public HTTPS origin so `.well-known` metadata and deep links match.
 - **Toggles locked in Backoffice:** Check `Merchello:Mcp:AllowEnable` in `appsettings.json` (merchant-facing toggles like `Enabled`, `AllowWriteProposals`, `PublicBaseUrl`, `DailyToolCallQuota`, `DefaultRateLimitPerMinute`, `AllowedScopes` live in Backoffice).
 - **`409 proposal_stale` or `409 store_archived` on Apply:** Underlying entity changed since staging (`proposal_stale` — stage a fresh proposal), or the target store was archived (`store_archived`).
 - **Too many tools in your IDE context window:** Append `?modes=catalog` (or `?collections=orders,customers`, `?slices=read,list,search`, `?readonly=true`) to your `/merchello/mcp` URL.

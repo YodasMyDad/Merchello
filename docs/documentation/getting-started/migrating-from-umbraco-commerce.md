@@ -73,7 +73,7 @@ flowchart LR
 1. **Install Merchello** (`dotnet add package Umbraco.Community.Merchello --version 2.*` for Umbraco 17 LTS, or `3.*` / `4.*` for Umbraco 18 / 19) and complete the first-run **Setup Wizard** in **Merchello → Overview** (or **Store Settings**).
 2. **Create Additional Stores (if multi-store):** Open **Merchello → Stores** to add regional stores, bind domains/path prefixes/Umbraco roots, and click **Settings** or **Customize Checkout** to configure per-store currencies, gross/net tax flags, and checkout themes.
 3. **Configure Markets & Price Lists:** Under **Catalog & Marketing → Markets & Price Lists**, define country groups, exact fixed per-currency prices using the built-in Product Picker, and B2B member-group or segment price lists.
-4. **Enable Payment, Shipping, Tax, Search & Review Providers:** Enable your regional gateways (e.g., Mollie, Buckaroo, Nets Easy, Opayo, Kustom, Klarna, Stripe) and providers under **Merchello → Configuration & Developer → Providers** (globally or as per-store overrides).
+4. **Enable Payment, Shipping, Tax, Search & Review Providers:** Enable your regional gateways (e.g., Mollie, Buckaroo, Nets Easy, Opayo, Kustom, Klarna, Stripe) and providers under **Merchello → Configuration → Providers** (globally or as per-store overrides).
 5. **Import Catalog, Customers & Reviews:** Use **Catalog & Marketing → Import & Export** (DataSync) to bulk-import products, variants, customers, and reviews cleanly via CSV or custom `IImportSourceAdapter`.
 
 !!! tip "Keep CMS-Node Products If You Want"

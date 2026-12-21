@@ -7,7 +7,7 @@ description: Understand Merchello's three-layer payment architecture, checkout i
 Merchello separates payments into three layers so gateways, wallets, and offline B2B flows swap cleanly without rewriting checkout:
 
 1. **Payment Provider (`IPaymentProvider`):** Gateway plugin talking to external APIs, rendering/redirecting UI, and verifying webhooks across **17 built-in providers** ([Built-in Payment Providers](payment-providers.md)).
-2. **Payment Methods:** Individual checkout options (Cards, Apple Pay, PayPal, iDEAL, Purchase Order, etc.) toggled, labeled, and ordered in **Merchello → Configuration & Developer → Providers → Payments** (with optional per-method `PaymentFeeType` fees).
+2. **Payment Methods:** Individual checkout options (Cards, Apple Pay, PayPal, iDEAL, Purchase Order, etc.) toggled, labeled, and ordered in **Merchello → Configuration → Providers → Payments** (with optional per-method `PaymentFeeType` fees).
 3. **Payment Lifecycle (`IPaymentService`):** Central orchestration for invoice creation, exchange-rate locking, idempotent recording, capture/void, refunds, disputes, and status calculation ([`IPaymentService.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/Interfaces/IPaymentService.cs)).
 
 !!! warning "Single source of truth for payment status"
@@ -55,7 +55,7 @@ flowchart TB
 
 ## Payment Method Fees & Fee Waivers
 
-Attach optional fixed or percentage surcharges per payment method (for example, corporate card handling fees or COD fees) under **Merchello → Configuration & Developer → Providers → Payments → Methods**, or via `PUT /umbraco/api/v1/payment-providers/{id}/methods/{alias}` (`UpdatePaymentMethodSettingDto`):
+Attach optional fixed or percentage surcharges per payment method (for example, corporate card handling fees or COD fees) under **Merchello → Configuration → Providers → Payments → Methods**, or via `PUT /umbraco/api/v1/payment-providers/{id}/methods/{alias}` (`UpdatePaymentMethodSettingDto`):
 
 | Field (`PaymentMethodSetting`) | Purpose |
 | --- | --- |

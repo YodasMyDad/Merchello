@@ -31,6 +31,9 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
   @property({ type: Object })
   dateRange: DateRange = getPresetDateRange("last30days");
 
+  @property({ type: String })
+  preset: DateRangePreset = "last30days";
+
   @property({ type: Object })
   compareState: CompareState = { isEnabled: true, preset: "previous" };
 
@@ -89,6 +92,14 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
 
   protected override willUpdate(changedProps: Map<string | number | symbol, unknown>): void {
     super.willUpdate(changedProps);
+    if (changedProps.has("preset") && this.preset) {
+      this._activePreset = this.preset;
+      this._showCustomPicker = this.preset === "custom";
+      if (this.preset === "custom" && this.dateRange) {
+        this._customStartDate = formatDateForApi(this.dateRange.startDate);
+        this._customEndDate = formatDateForApi(this.dateRange.endDate);
+      }
+    }
     if (changedProps.has("compareState") && this.compareState) {
       this._compareEnabled = this.compareState.isEnabled;
       this._comparePreset = this.compareState.preset;

@@ -10,7 +10,7 @@ Service interface: [`ISavedPaymentMethodService.cs`](https://github.com/YodasMyD
 
 ## Supported Providers (All 17 Providers)
 
-Vaulting is opt-in per provider (**Merchello → Configuration & Developer → Providers → Payments → Configure → Enable Card Vaulting / `IsVaultingEnabled = true`**; test via the **Vault** tab). These same three providers also implement `ISubscriptionPaymentProvider`:
+Vaulting is opt-in per provider (**Merchello → Configuration → Providers → Payments → Configure → Enable Card Vaulting / `IsVaultingEnabled = true`**; test via the **Vault** tab). These same three providers also implement `ISubscriptionPaymentProvider`:
 
 | Provider | Vaulting | `RequiresProviderCustomerId` |
 |----------|----------|------------------------------|

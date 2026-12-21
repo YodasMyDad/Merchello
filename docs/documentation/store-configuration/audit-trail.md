@@ -6,7 +6,7 @@ description: Track domain-wide commerce mutations across orders, payments, catal
 
 Merchello includes an append-only, multi-store **Compliance Audit Trail** (`merchelloAuditTrailEntries`) that records commerce operations automatically across Backoffice staff sessions, **Scoped M2M Admin API Keys**, webhooks, storefront events, and scheduled jobs.
 
-Open **Merchello → Configuration & Developer → Audit Trail** (requires `Merchello.Settings.Read`; exports additionally require `Merchello.Customers.Export`) to filter events by entity type, action, source, UTC date range, search query, or correlation ID, inspect field-level diffs and related entity history, and export audit reports as **CSV**, **JSON**, or **PDF**.
+Open **Merchello → Configuration → Developer → Audit Trail** (requires `Merchello.Settings.Read`; exports additionally require `Merchello.Customers.Export`) to filter events by entity type, action, source, UTC date range, search query, or correlation ID, inspect field-level diffs and related entity history, and export audit reports as **CSV**, **JSON**, or **PDF**.
 
 <figure class="merch-shot" markdown>
   <div class="merch-shot__chrome"><span class="merch-shot__dots"><span></span><span></span><span></span></span><span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-audit-trail</span><span class="merch-shot__zoom-hint">Click to zoom</span></div>

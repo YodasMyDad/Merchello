@@ -33,7 +33,7 @@ flowchart LR
 
 ## Store-Level Returns & RMA Policy
 
-Configure return policy defaults (and manage Return Reasons) per store under **Merchello → Configuration & Developer → Store Settings → Returns & Reviews → Returns & RMA** (policy settings persist in `MerchelloStore.Returns` when you click **Save**, while Return Reasons auto-save immediately; both are included in Config Sync snapshots):
+Configure return policy defaults (and manage Return Reasons) per store under **Merchello → Configuration → Store Settings → Returns & Reviews → Returns & RMA** (policy settings persist in `MerchelloStore.Returns` when you click **Save**, while Return Reasons auto-save immediately; both are included in Config Sync snapshots):
 
 - **Customer Self-Service Returns (`EnableCustomerSelfServiceReturns`):** Enable or disable customer-initiated returns from `<merchello-account-portal>`.
 - **Return Window (`ReturnWindowDays`):** Maximum number of days after order shipment/delivery during which customers can request a return (`0` = no time limit).
@@ -73,7 +73,7 @@ During **Receive & Inspect**, warehouse staff grade each returned line item (`Ne
 
 ## Return Reasons Configuration
 
-Seven standard return reasons are seeded automatically per store on startup (`EnsureDefaultReturnReasonsHandler`), including `"Other"` with **Comment Required** enabled. Manage reasons alongside the return policy under **Merchello → Configuration & Developer → Store Settings → Returns & Reviews → Returns & RMA** (changes to Return Reasons auto-save immediately, whereas the policy fields above use the workspace **Save** button):
+Seven standard return reasons are seeded automatically per store on startup (`EnsureDefaultReturnReasonsHandler`), including `"Other"` with **Comment Required** enabled. Manage reasons alongside the return policy under **Merchello → Configuration → Store Settings → Returns & Reviews → Returns & RMA** (changes to Return Reasons auto-save immediately, whereas the policy fields above use the workspace **Save** button):
 
 - **Per-Store Isolation & Cloning:** Return reasons are scoped per store (`ReturnReason.StoreId`), cloned when creating stores from an existing template, and included in Config Sync snapshots.
 - **Drag-and-Drop Ordering:** Reorder reasons via drag-and-drop handles or keyboard **Move up / Move down** buttons (`PUT /return-reasons/reorder`), toggle Active inline, and add/edit reasons in a dedicated sidebar modal.

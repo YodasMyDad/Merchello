@@ -27,7 +27,7 @@ Each `ProductWarehouse` row stores:
 | `Stock` | Total physical units on hand |
 | `ReservedStock` | Units held by unshipped orders |
 | `TrackStock` | Defaults to `false`. When `false`, available stock is `int.MaxValue` and all stock mutations succeed as no-ops |
-| `ReorderPoint` / `ReorderQuantity` | Optional per-warehouse low-stock threshold and reorder quantity. When `ReorderPoint` is `null` on tracked items, `LowStockNotification`, `IWarehouseService.GetLowStockProducts`, `IWarehouseService.GetWarehouseInventory`, `IProductService.QueryProducts(StockStatusFilter = LowStock)`, and the AI `merchello_get_stock_alerts` tool automatically fall back to the Store's `LowStockThreshold` (**Merchello → Configuration & Developer → Store Settings → Store & Currency**, default `5`) |
+| `ReorderPoint` / `ReorderQuantity` | Optional per-warehouse low-stock threshold and reorder quantity. When `ReorderPoint` is `null` on tracked items, `LowStockNotification`, `IWarehouseService.GetLowStockProducts`, `IWarehouseService.GetWarehouseInventory`, `IProductService.QueryProducts(StockStatusFilter = LowStock)`, and the AI `merchello_get_stock_alerts` tool automatically fall back to the Store's `LowStockThreshold` (**Merchello → Configuration → Store Settings → General & Policies → Store & Currency**, default `5`) |
 | `AllowBackorder` / `BackorderLimit` | Opt-in backorder policy (`AllowBackorder` defaults to `false`). When `true`, tracked items may reserve beyond physical `Stock` up to `BackorderLimit` (`null` = unlimited), routing orders to `OrderStatus.AwaitingStock` |
 | `RowVersion` | Concurrency token for optimistic locking |
 
@@ -131,7 +131,7 @@ Enable backorders per variant & location on `ProductWarehouse` (`AllowBackorder 
 
 Capture shopper demand when tracked products or exploded bundles sell out and automatically notify waitlisted shoppers FIFO when stock returns above your threshold:
 
-- **Store Configuration (`Merchello → Configuration & Developer → Store Settings → Store & Currency`, Back-in-Stock Waitlist card):** Persisted via `MerchelloStoreBackInStockSettings` (store-scoped and round-tripped through `StoreConfigSyncService`):
+- **Store Configuration (`Merchello → Configuration → Store Settings → General & Policies → Store & Currency`, Back-in-Stock Waitlist card):** Persisted via `MerchelloStoreBackInStockSettings` (store-scoped and round-tripped through `StoreConfigSyncService`):
   - `Enabled` (default `true`): master toggle for waitlist capture and restock alerts.
   - `MinimumAvailableStock` (default `1`): minimum available stock units required before notifying waitlisted shoppers.
   - `NotificationBatchSize` (default `100`): maximum subscribers notified per product per restock batch.

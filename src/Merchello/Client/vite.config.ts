@@ -17,6 +17,7 @@ export default defineConfig({
       "@automate": resolve(__dirname, "src/automate"),
       "@collections": resolve(__dirname, "src/collections"),
       "@customers": resolve(__dirname, "src/customers"),
+      "@developer": resolve(__dirname, "src/developer"),
       "@discounts": resolve(__dirname, "src/discounts"),
       "@draft-orders": resolve(__dirname, "src/draft-orders"),
       "@email": resolve(__dirname, "src/email"),

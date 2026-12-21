@@ -4,7 +4,7 @@ import {
   getSubscriptionStatusColor,
 } from "@subscriptions/components/subscriptions-list.element.js";
 import { manifests as subscriptionManifests } from "@subscriptions/manifest.js";
-import { manifests as sectionManifests } from "@section/manifest.js";
+import { ORDERS_TREE_CHILDREN } from "@orders/tree/orders-tree.data-source.js";
 import { MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE } from "@tree/types/tree.types.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { CheckoutApiClient } from "@checkout/api/checkout-api.js";
@@ -169,28 +169,20 @@ describe("Milestone P5 Subscriptions, Account Portal & Checkout UI", () => {
     expect(getSubscriptionStatusColor("Ended")).toBe("default");
   });
 
-  it("registers the Subscriptions workspace and RBAC-gated Sales menu item", () => {
+  it("registers the Subscriptions workspace and RBAC-gated Orders subtree item", () => {
     const workspace = subscriptionManifests.find((m) => m.alias === "Merchello.Subscriptions.Workspace");
     expect(workspace).toBeDefined();
     expect((workspace as { meta?: { entityType?: string } }).meta?.entityType).toBe(
       MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE,
     );
 
-    const menuItem = sectionManifests.find((m) => m.alias === "Merchello.MenuItem.Subscriptions") as
-      | { meta?: { icon?: string; entityType?: string }; conditions?: Array<{ match?: string; matchAny?: string[] }> }
-      | undefined;
-    expect(menuItem).toBeDefined();
-    expect(menuItem?.meta?.icon).toBe("icon-refresh");
-    expect(menuItem?.meta?.entityType).toBe(MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE);
-    expect(
-      menuItem?.conditions?.some(
-        (c) =>
-          c.match === MERCHELLO_PERMISSIONS.ordersRead ||
-          (Array.isArray(c.matchAny) &&
-            c.matchAny.includes(MERCHELLO_PERMISSIONS.ordersRead) &&
-            c.matchAny.includes(MERCHELLO_PERMISSIONS.catalogRead)),
-      ),
-    ).toBe(true);
+    const treeChild = ORDERS_TREE_CHILDREN.find(
+      (child) => child.entityType === MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE,
+    );
+    expect(treeChild).toBeDefined();
+    expect(treeChild?.icon).toBe("icon-refresh");
+    expect(treeChild?.requiredPermissions).toContain(MERCHELLO_PERMISSIONS.ordersRead);
+    expect(treeChild?.requiredPermissions).toContain(MERCHELLO_PERMISSIONS.catalogRead);
   });
 
   it("requires recurring billing consent in CheckoutEngine only when cart contains subscription items", () => {

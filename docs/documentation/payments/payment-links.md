@@ -16,7 +16,7 @@ Generate shareable hosted pay URLs from **Merchello → Sales → Orders → [Or
 4. When paid on the provider's hosted page, the webhook reconciles the payment, marks the invoice **Paid**, and `PaymentLinkLifecycleHandler` automatically deactivates the link at the provider.
 
 !!! warning "Webhooks are required for reconciliation"
-    Customers pay on the provider's hosted page without returning to your storefront. Ensure `https://your-site.com/umbraco/merchello/webhooks/payments/{providerAlias}` is live over HTTPS with a valid signing secret, or paid links stay **Unpaid** until reconciled manually. Test safely in **Merchello → Configuration & Developer → Providers → Payments → [Provider] → Test → Payment Links / Webhooks**.
+    Customers pay on the provider's hosted page without returning to your storefront. Ensure `https://your-site.com/umbraco/merchello/webhooks/payments/{providerAlias}` is live over HTTPS with a valid signing secret, or paid links stay **Unpaid** until reconciled manually. Test safely in **Merchello → Configuration → Providers → Payments → [Provider] → Test → Payment Links / Webhooks**.
 
 ### Supported Providers (All 17 Providers)
 
@@ -51,7 +51,7 @@ Admin-only via [`PaymentLinksApiController`](https://github.com/YodasMyDad/Merch
 
 ### Settings & Deduplication
 
-Configured in **Merchello → Configuration & Developer → Store Settings → Store & Operations → Store & Currency** via `IMerchelloStoreSettingsService` ([`InvoiceReminderSettings.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/InvoiceReminderSettings.cs); `Merchello:Invoices:Reminders` in `appsettings.json` is pre-DB bootstrap only):
+Configured in **Merchello → Configuration → Store Settings → Store & Operations → Store & Currency** via `IMerchelloStoreSettingsService` ([`InvoiceReminderSettings.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/InvoiceReminderSettings.cs); `Merchello:Invoices:Reminders` in `appsettings.json` is pre-DB bootstrap only):
 
 - `ReminderDaysBeforeDue`: **`7`** · `OverdueReminderIntervalDays`: **`7`** (min `1`) · `MaxOverdueReminders`: **`3`** · `CheckIntervalHours`: **`24`** (min `1`)
 - Deduplicated via `Invoice.ExtendedData`: `InvoiceReminder:LastSent` (ISO-8601 UTC), `InvoiceReminder:OverdueCount`, `InvoiceReminder:LastOverdueSent`.

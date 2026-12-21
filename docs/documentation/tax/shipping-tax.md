@@ -10,7 +10,7 @@ Tax rules for shipping vary widely by jurisdiction: exempt in some states, taxed
 
 | Region / Scenario | Recommended Mode | How to Configure |
 |-------------------|------------------|------------------|
-| **UK / EU mixed-rate VAT** (e.g., selling 20% standard items alongside 0% books or 5% reduced-rate goods) | `Proportional` | Open **Merchello → Configuration & Developer → Providers → Tax → Manual Tax Rates → Configure → Shipping**, check **Shipping is taxable** (`isShippingTaxable`), and leave **Shipping Tax Group** blank. |
+| **UK / EU mixed-rate VAT** (e.g., selling 20% standard items alongside 0% books or 5% reduced-rate goods) | `Proportional` | Open **Merchello → Configuration → Providers → Tax → Manual Tax Rates → Configure → Shipping**, check **Shipping is taxable** (`isShippingTaxable`), and leave **Shipping Tax Group** blank. |
 | **UK / EU single flat VAT rate** (all shipping taxed at Standard VAT regardless of items) | `FixedRate` | In **Manual Tax Rates → Configure → Shipping**, check **Shipping is taxable** and choose your Standard Rate tax group (or add a country override for `GB`, `DE`, etc.). |
 | **US exempt or mixed states** (shipping exempt in certain states like Montana/California standalone delivery, taxable in others) | External engine (`ProviderCalculated`) or Manual + state overrides | For multi-state US nexus, activate **Avalara**, **Stripe Tax**, or **TaxJar**. If using Manual rates, add state-level **Shipping Tax Overrides** with **No Tax (`null`)** for exempt states. |
 | **Avalara, Stripe Tax, or TaxJar active** | `ProviderCalculated` | Handled automatically; ensure your provider's `shippingTaxCode` is set (Avalara `FR020100`, Stripe Tax `txcd_92010001`; TaxJar uses `freight_taxable` automatically). |
@@ -19,7 +19,7 @@ Tax rules for shipping vary widely by jurisdiction: exempt in some states, taxed
 
 When **Manual Tax Rates** is active:
 
-1. Navigate to **Merchello → Configuration & Developer → Providers → Tax**.
+1. Navigate to **Merchello → Configuration → Providers → Tax**.
 2. Click **Configure** on **Manual Tax Rates** and switch to the **Shipping** tab.
 3. Set the global defaults:
    - **Shipping is taxable (`isShippingTaxable`):** unchecked (`NotTaxed`) by default.

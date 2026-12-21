@@ -118,7 +118,7 @@ builder.CreateUmbracoBuilder()
 `MerchelloSearchComposer` automatically registers:
 
 - **`UmbracoSearchProvider` (`umbraco-search`):** Preserves store-currency price indexing, indexed `storeIds` multi-store catalog & warehouse isolation, digital & exploded-bundle stock filtering, multi-language `ProductRootTranslation` variations without duplicate hit inflation, `NoIndex`/publish exclusion, per-store merchandising sorts, and incremental updates via `SearchIndexNotificationHandler` (including product, stock, review approval/status/deletion, order completion/cancellation, and collection changes).
-- **`Merchello_Products` in Umbraco `Settings → Search`:** Automatically registers `FieldOptions` for all facetable/sortable/range product fields, auto-configures the backing Examine index when `Umbraco.Cms.Search.Provider.Examine` is installed, and binds `MerchelloProductContentChangeStrategy` so you can monitor health/document count and trigger one-click rebuilds from either **Settings → Search** or **Merchello → Configuration & Developer → Providers → Search**.
+- **`Merchello_Products` in Umbraco `Settings → Search`:** Automatically registers `FieldOptions` for all facetable/sortable/range product fields, auto-configures the backing Examine index when `Umbraco.Cms.Search.Provider.Examine` is installed, and binds `MerchelloProductContentChangeStrategy` so you can monitor health/document count and trigger one-click rebuilds from either **Settings → Search** or **Merchello → Configuration → Providers → Search**.
 
 Optionally customize the index alias:
 
@@ -132,10 +132,10 @@ builder.AddMerchelloSearch(options =>
 
 ## Merchant Setup (Backoffice First)
 
-1. Navigate to **Merchello → Configuration & Developer → Providers → Search** (`/umbraco/section/merchello/workspace/merchello-providers/edit/providers/view/search`; legacy `?tab=search` deep-links auto-redirect here).
+1. Navigate to **Merchello → Configuration → Providers → Search** (`/umbraco/section/merchello/workspace/merchello-providers/edit/providers/view/search`; legacy `?tab=search` deep-links auto-redirect here).
 2. Activate **`lucene`** (fast in-process BM25 relevance scoring), **`database`** (zero-index SQL search), **`umbraco-search`** (when `Umbraco.Community.Merchello.Search` is installed), or your custom external search provider.
 3. Click **Rebuild Search Index** anytime to perform a full catalog reindex (incremental updates happen automatically whenever products, stock, collections, reviews, or orders change).
-4. Optional: To restrict public headless catalog endpoints to trusted frontend servers, enable **Require API Key for Headless Catalog** (`MerchelloStore.HeadlessCatalogRequireApiKey`) on your store, create an **MCP Scoped API Key** with `catalog:read` under **Merchello → Configuration & Developer → Store Settings → Integrations & Sync → AI & MCP** *(distinct from M2M Admin API Keys under **Configuration & Developer → API Keys**)*, and send it in the `X-Merchello-Api-Key` header.
+4. Optional: To restrict public headless catalog endpoints to trusted frontend servers, enable **Require API Key for Headless Catalog** (`MerchelloStore.HeadlessCatalogRequireApiKey`) on your store, create an **MCP Scoped API Key** with `catalog:read` under **Merchello → Configuration → Store Settings → Integrations → AI & MCP** *(distinct from M2M Admin API Keys under **Configuration → Developer → API Keys**)*, and send it in the `X-Merchello-Api-Key` header.
 
 ## Developer Customization (Custom `ISearchProvider`)
 

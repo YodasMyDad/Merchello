@@ -17,7 +17,7 @@ Merchello ships **four built-in `ITaxProvider` implementations** (`manual`, `ava
 
 ## Setup, Activation & Architecture
 
-Manage providers under **Merchello → Configuration & Developer → Providers → Tax** or via `/umbraco/api/v1/tax-providers` (`GET`, `GET /active`, `GET /{alias}/fields`, `PUT /{alias}/activate`, `PUT /{alias}/settings`, `POST /{alias}/test`):
+Manage providers under **Merchello → Configuration → Providers → Tax** or via `/umbraco/api/v1/tax-providers` (`GET`, `GET /active`, `GET /{alias}/fields`, `PUT /{alias}/activate`, `PUT /{alias}/settings`, `POST /{alias}/test`):
 
 1. **Configure Manual fallback rates first:** Create Tax Groups and baseline percentages under **Manual Tax Rates → Configure** so checkout degrades gracefully (`IsTaxEstimated = true`, `ProviderUnavailable`) instead of `0%` during external outages.
 2. **Enter sandbox/test credentials:** Click **Configure** on the target provider. Settings persist encrypted at rest via `IProviderSettingsProtector`; fields marked `IsSensitive = true` mask as `********` and preserve stored secrets when submitted empty/masked.

@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@umbraco-cms/backoffice/element-api", () => ({
-  UmbElementMixin: (base: new (...args: never[]) => HTMLElement) => base,
+  UmbElementMixin: (base: new (...args: never[]) => HTMLElement) =>
+    class extends base {
+      consumeContext(): void {}
+    },
 }));
 
 const apiMocks = vi.hoisted(() => ({
@@ -29,6 +32,11 @@ vi.mock("@extensions/components/merchello-extension-slots.element.js", () => ({}
 import { applyCurrentUserPermissions, resetPermissionsCache } from "@permissions/services/permissions.store.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
+import {
+  getAnalyticsFilterState,
+  resetAnalyticsFilterState,
+  setAnalyticsFilterState,
+} from "@analytics/services/analytics-filter.store.js";
 import "@analytics/components/analytics-workspace.element.js";
 import type { MerchelloAnalyticsWorkspaceElement } from "@analytics/components/analytics-workspace.element.js";
 
@@ -75,12 +83,14 @@ describe("merchello-analytics-workspace", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     resetPermissionsCache();
+    resetAnalyticsFilterState();
     mockSuccessOverview();
   });
 
   afterEach(() => {
     resetPermissionsCache();
-    window.history.replaceState(window.history.state, "", window.location.pathname);
+    resetAnalyticsFilterState();
+    window.history.replaceState(window.history.state, "", "/");
   });
 
   it("blocks all API calls and renders access-denied message when user lacks ReportsRead permission", async () => {
@@ -103,40 +113,41 @@ describe("merchello-analytics-workspace", () => {
     el.remove();
   });
 
-  it("skips overview API calls when store switches on a non-overview tab and reloads lazily on return", async () => {
+  it("skips overview API calls when mounted on a specialist report and preserves shared date filter state", async () => {
     applyCurrentUserPermissions({
       hasSectionAccess: true,
       isAdmin: false,
       permissions: [MERCHELLO_PERMISSIONS.reportsRead],
     });
 
+    const customStart = new Date(2026, 0, 1);
+    const customEnd = new Date(2026, 2, 31);
+    setAnalyticsFilterState({
+      dateRange: { startDate: customStart, endDate: customEnd },
+      preset: "last7days",
+      granularity: "Weekly",
+    });
+
     const el = document.createElement("merchello-analytics-workspace") as MerchelloAnalyticsWorkspaceElement;
+    el.report = "tax";
     document.body.appendChild(el);
     await el.updateComplete;
     await Promise.resolve();
     await el.updateComplete;
 
-    expect(apiMocks.getAnalyticsSummary).toHaveBeenCalledTimes(1);
+    expect(apiMocks.getAnalyticsSummary).not.toHaveBeenCalled();
+    expect(el.shadowRoot?.querySelector("merchello-analytics-tax-report")).not.toBeNull();
+    expect(el.shadowRoot?.querySelector("uui-tab-group.report-tabs")).toBeNull();
+    expect(getAnalyticsFilterState().preset).toBe("last7days");
+    expect(getAnalyticsFilterState().granularity).toBe("Weekly");
+    const headerEl = el.shadowRoot?.querySelector("merchello-analytics-header") as (HTMLElement & { preset?: string }) | null;
+    expect(headerEl?.getAttribute("preset")).toBe("last7days");
 
-    // Switch to Tax Liability tab
-    const tabs = Array.from(el.shadowRoot?.querySelectorAll("uui-tab") ?? []) as HTMLElement[];
-    const taxTab = tabs.find((t) => t.textContent?.includes("Tax liability"));
-    expect(taxTab).toBeDefined();
-    taxTab!.click();
-    await el.updateComplete;
-
-    // Trigger store switch while on Tax tab -> must NOT fire overview calls
+    // Store switch while on Tax report must NOT trigger overview API calls
     window.dispatchEvent(new CustomEvent(MERCHELLO_STORE_CHANGED_EVENT));
     await el.updateComplete;
     await Promise.resolve();
-    expect(apiMocks.getAnalyticsSummary).toHaveBeenCalledTimes(1);
-
-    // Switching back to Overview lazily loads fresh store overview data
-    const overviewTab = tabs.find((t) => t.textContent?.includes("Overview"));
-    overviewTab!.click();
-    await el.updateComplete;
-    await Promise.resolve();
-    expect(apiMocks.getAnalyticsSummary).toHaveBeenCalledTimes(2);
+    expect(apiMocks.getAnalyticsSummary).not.toHaveBeenCalled();
 
     el.remove();
   });
@@ -165,31 +176,21 @@ describe("merchello-analytics-workspace", () => {
     el.remove();
   });
 
-  it("syncs active tab to ?tab= query param and preserves history state", async () => {
+  it("redirects legacy ?tab=tax deep links to the Tax Liability child workspace", async () => {
     applyCurrentUserPermissions({
       hasSectionAccess: true,
       isAdmin: true,
       permissions: [MERCHELLO_PERMISSIONS.reportsRead],
     });
 
+    window.history.replaceState({}, "", "/?tab=tax");
+
     const el = document.createElement("merchello-analytics-workspace") as MerchelloAnalyticsWorkspaceElement;
     document.body.appendChild(el);
     await el.updateComplete;
-    await Promise.resolve();
-    await el.updateComplete;
 
-    const tabs = Array.from(el.shadowRoot?.querySelectorAll("uui-tab") ?? []) as HTMLElement[];
-    const taxTab = tabs.find((t) => t.textContent?.includes("Tax liability"));
-    taxTab!.click();
-    await el.updateComplete;
-
-    expect(new URLSearchParams(window.location.search).get("tab")).toBe("tax");
-
-    const overviewTab = tabs.find((t) => t.textContent?.includes("Overview"));
-    overviewTab!.click();
-    await el.updateComplete;
-
-    expect(new URLSearchParams(window.location.search).get("tab")).toBeNull();
+    expect(window.location.pathname).toContain("workspace/merchello-analytics-tax/edit/tax");
+    expect(apiMocks.getAnalyticsSummary).not.toHaveBeenCalled();
     el.remove();
   });
 });

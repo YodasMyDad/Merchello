@@ -22,13 +22,13 @@ Merchello models product tax using **Tax Groups**, geographic **Tax Group Rates*
 
 | Store Scenario | Recommended Provider | How to Configure |
 | --- | --- | --- |
-| **Single-rate domestic store** | **Manual Tax Rates** (default) | **Merchello → Configuration & Developer → Providers → Tax → Manual Tax Rates → Configure**: create one Tax Group (e.g., `"Standard"`) and assign it to every product. |
-| **UK / EU VAT store** | **Manual Tax Rates** (or **Stripe Tax** / **Avalara** for multi-country OSS VAT) | Create **Standard**, **Reduced**, and **Zero-Rated** groups; add country rate overrides (`GB` 20%, `DE` 19%, `FR` 20%); enable **Display Prices Including Tax** (or **Prices Include Tax**) in **Merchello → Configuration & Developer → Store Settings → Store & Currency**; set shipping tax to **Proportional** ([Shipping Tax](shipping-tax.md)). |
+| **Single-rate domestic store** | **Manual Tax Rates** (default) | **Merchello → Configuration → Providers → Tax → Manual Tax Rates → Configure**: create one Tax Group (e.g., `"Standard"`) and assign it to every product. |
+| **UK / EU VAT store** | **Manual Tax Rates** (or **Stripe Tax** / **Avalara** for multi-country OSS VAT) | Create **Standard**, **Reduced**, and **Zero-Rated** groups; add country rate overrides (`GB` 20%, `DE` 19%, `FR` 20%); enable **Display Prices Including Tax** (or **Prices Include Tax**) in **Merchello → Configuration → Store Settings → General & Policies → Store & Currency**; set shipping tax to **Proportional** ([Shipping Tax](shipping-tax.md)). |
 | **US sales tax (multi-state / local)** | **Avalara AvaTax**, **Stripe Tax**, or **TaxJar** | Keep **Display Prices Including Tax** off, enter fallback Manual rates, and map every Tax Group to provider tax codes in [Tax Providers](tax-providers.md). |
 
 ## Tax Groups and Geographic Rates
 
-A **Tax Group** defines a product tax category (`Id`, `Name`, fallback `TaxPercentage` `0`–`100`) managed under **Merchello → Configuration & Developer → Providers → Tax → Manual Tax Rates → Configure** (Product tab) and assigned on `ProductRoot.TaxGroupId`.
+A **Tax Group** defines a product tax category (`Id`, `Name`, fallback `TaxPercentage` `0`–`100`) managed under **Merchello → Configuration → Providers → Tax → Manual Tax Rates → Configure** (Product tab) and assigned on `ProductRoot.TaxGroupId`.
 
 !!! warning "Preserve `TaxGroupId` end-to-end"
     `TaxGroupId` must flow unchanged from `ProductRoot` → basket `LineItem` → order `LineItem` → `TaxableLineItem` sent to tax providers. Avalara, Stripe Tax, and TaxJar rely on it to resolve mapped product tax codes.
@@ -54,7 +54,7 @@ Resolved rates cache for 5 minutes via `ICacheService` (`merchello:tax-rate:` / 
 
 ## Tax-Inclusive (Gross) vs. Tax-Exclusive (Net) Pricing
 
-Configure under **Merchello → Configuration & Developer → Store Settings → Store & Operations → Store & Currency** (with live Gross/Net calculator preview) or per `Market`:
+Configure under **Merchello → Configuration → Store Settings → Store & Operations → Store & Currency** (with live Gross/Net calculator preview) or per `Market`:
 
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">

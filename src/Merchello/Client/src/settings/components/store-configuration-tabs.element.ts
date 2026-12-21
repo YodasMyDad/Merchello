@@ -4,6 +4,7 @@ import {
   html,
   nothing,
   customElement,
+  property,
   query,
   state,
 } from "@umbraco-cms/backoffice/external/lit";
@@ -34,6 +35,7 @@ import {
   getProvidersViewHref,
   getStoresListHref,
   navigateToProviders,
+  navigateToStoreSettings,
 } from "@shared/utils/navigation.js";
 import { refreshStoreSettings, requestMerchelloTreeReload } from "@api/store-settings.js";
 import type { CurrencyDto, StoreModeValue } from "@setup/types/setup.types.js";
@@ -48,12 +50,13 @@ import type {
 } from "@settings/types/store-configuration.types.js";
 import {
   SELF_SAVING_TABS,
-  SETTINGS_NAV_CATEGORIES,
   isValidHttpsUrl,
   parseDecimalInRange,
   parseIntegerInRange,
   resolveSettingsTabParam,
 } from "@settings/utils/store-configuration-validation.js";
+import { MERCHELLO_SETTINGS_AREA_WORKSPACE_CONTEXT } from "@settings/contexts/store-settings-area-workspace.context-token.js";
+import type { MerchelloSettingsAreaWorkspaceContextBase } from "@settings/contexts/store-settings-area-workspaces.js";
 import "@umbraco-cms/backoffice/tiptap";
 import "@umbraco-cms/backoffice/imaging";
 import "@settings/components/ucp-flow-tester.element.js";
@@ -157,6 +160,18 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
   #permissions = new MerchelloPermissionsController(this);
   #storeController = new MerchelloActiveStoreController(this);
+  #areaWorkspaceContext?: MerchelloSettingsAreaWorkspaceContextBase;
+  #hasExplicitSection = false;
+
+  @property({ type: String })
+  public set section(value: SettingsTabKey | undefined) {
+    if (!value) return;
+    this.#hasExplicitSection = true;
+    this._activeTab = value;
+  }
+  public get section(): SettingsTabKey {
+    return this._activeTab;
+  }
 
   @state()
   private _errorMessage: string | null = null;
@@ -230,6 +245,13 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       onSave: () => this._handleSave(),
       canSave: () => this.#canSaveConfiguration(),
       isDirty: () => this._isDirty,
+      sameWorkspacePrefix: () => this.#areaWorkspaceContext?.getSameWorkspacePrefix(),
+    });
+    this.consumeContext(MERCHELLO_SETTINGS_AREA_WORKSPACE_CONTEXT, (context) => {
+      this.#areaWorkspaceContext = context;
+      if (this.isConnected) {
+        this.#hydrateFromWorkspaceSession();
+      }
     });
     this.consumeContext(UMB_NOTIFICATION_CONTEXT, (context) => {
       this.#notificationContext = context;
@@ -260,7 +282,61 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
   private _markDirty(): void {
     this._isDirty = true;
+    this.#syncDraftSession();
     this.#dispatchSaveState();
+  }
+
+  #hydrateFromWorkspaceSession(): boolean {
+    const session = this.#areaWorkspaceContext?.getDraftSession();
+    if (!session || !session.configuration) return false;
+    if (session.storeId !== getActiveStoreId()) {
+      this.#areaWorkspaceContext?.clearDraftSession();
+      return false;
+    }
+
+    this._configuration = session.configuration;
+    this._countries = session.countries;
+    this._currencies = session.currencies;
+    this._smtpStatus = session.smtpStatus;
+    this._descriptionEditorConfig = session.descriptionEditorConfig;
+    this.#loadedDataTypeKey = session.loadedDataTypeKey;
+    this._isDirty = session.isDirty;
+    this._emailLogoMaxWidthInput = session.emailLogoMaxWidthInput;
+    this._emailLogoMaxWidthError = session.emailLogoMaxWidthError;
+    this._numericDrafts = { ...(session.numericDrafts as Partial<Record<NumericFieldKey, string>>) };
+    this._numericErrors = { ...(session.numericErrors as Partial<Record<NumericFieldKey, string>>) };
+    this._hasMcpValidationError = session.hasMcpValidationError;
+    this._errorMessage = null;
+    this._isLoading = false;
+    this.#dispatchSaveState();
+    return true;
+  }
+
+  #syncDraftSession(): void {
+    if (!this.#areaWorkspaceContext || !this._configuration) return;
+    this.#areaWorkspaceContext.setDraftSession({
+      storeId: getActiveStoreId(),
+      configuration: this._configuration,
+      countries: this._countries,
+      currencies: this._currencies,
+      smtpStatus: this._smtpStatus,
+      descriptionEditorConfig: this._descriptionEditorConfig,
+      loadedDataTypeKey: this.#loadedDataTypeKey,
+      isDirty: this._isDirty,
+      emailLogoMaxWidthInput: this._emailLogoMaxWidthInput,
+      emailLogoMaxWidthError: this._emailLogoMaxWidthError,
+      numericDrafts: { ...(this._numericDrafts as Record<string, string>) },
+      numericErrors: { ...(this._numericErrors as Record<string, string>) },
+      hasMcpValidationError: this._hasMcpValidationError,
+    });
+  }
+
+  private _navigateToIssueTab(tab: SettingsTabKey): void {
+    if (this.#areaWorkspaceContext && tab !== this._activeTab) {
+      navigateToStoreSettings(tab);
+      return;
+    }
+    this._setActiveTab(tab);
   }
 
   private _resetDraftValidationState(): void {
@@ -458,6 +534,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   }
 
   #onStoreChanged = (): void => {
+    this.#areaWorkspaceContext?.clearDraftSession();
     this._isDirty = false;
     this._resetDraftValidationState();
     this._clearInvoiceNumberPreview();
@@ -471,7 +548,9 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     window.addEventListener("merchello:trigger-settings-save", this.#onExternalSave);
     window.addEventListener("merchello:store-changed", this.#onStoreChanged);
     this._applyQueryParams();
-    void this._loadConfiguration();
+    if (!this.#hydrateFromWorkspaceSession()) {
+      void this._loadConfiguration();
+    }
   }
 
   private _applyQueryParams(): void {
@@ -480,16 +559,18 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const proposalId = params.get("mcpProposal")?.trim();
     const storeId = params.get("storeId")?.trim() || null;
 
-    if (proposalId) {
-      this._activeTab = "mcp";
-    } else {
-      const resolved = resolveSettingsTabParam(tabParam);
-      if (resolved.redirectToSearchProviders) {
-        this._redirectedFromSearchTab = true;
-        this._activeTab = "store";
-        navigateToProviders("search");
-      } else if (resolved.tab) {
-        this._activeTab = resolved.tab;
+    if (!this.#hasExplicitSection) {
+      if (proposalId) {
+        this._activeTab = "mcp";
+      } else {
+        const resolved = resolveSettingsTabParam(tabParam);
+        if (resolved.redirectToSearchProviders) {
+          this._redirectedFromSearchTab = true;
+          this._activeTab = "store";
+          navigateToProviders("search");
+        } else if (resolved.tab) {
+          this._activeTab = resolved.tab;
+        }
       }
     }
 
@@ -564,6 +645,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   }
 
   override disconnectedCallback(): void {
+    this.#syncDraftSession();
     super.disconnectedCallback();
     window.removeEventListener("merchello:trigger-settings-save", this.#onExternalSave);
     window.removeEventListener("merchello:store-changed", this.#onStoreChanged);
@@ -704,6 +786,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     }
 
     this._isLoading = false;
+    this.#syncDraftSession();
     this.#dispatchSaveState();
   }
 
@@ -776,7 +859,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     }
     const validationIssue = this._getFirstValidationIssue();
     if (validationIssue) {
-      this._setActiveTab(validationIssue.tab);
+      this._navigateToIssueTab(validationIssue.tab);
       this.#notificationContext?.peek("warning", {
         data: {
           headline: localizeTerm(this, "merchelloSettings_validationHeadline", "Validation"),
@@ -833,6 +916,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     this._isDirty = false;
     this._resetDraftValidationState();
     this._errorMessage = null;
+    this.#syncDraftSession();
     void refreshStoreSettings();
     window.dispatchEvent(new CustomEvent("merchello:ucp-settings-saved"));
     void this._mcpSettingsTab?.refreshData();
@@ -901,10 +985,12 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       }
     }
 
+    this.#areaWorkspaceContext?.clearDraftSession();
     await this._loadConfiguration();
   }
 
   private async _handleConfigImported(): Promise<void> {
+    this.#areaWorkspaceContext?.clearDraftSession();
     this._isDirty = false;
     this._resetDraftValidationState();
     await refreshStoreSettings();
@@ -3361,11 +3447,10 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     return fallbackTextColor;
   }
 
-  private _renderCheckoutTab(): unknown {
+  private _renderCheckoutAppearanceSection(): unknown {
     const configuration = this._configuration!;
     const checkout = configuration.checkout;
     const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
-    const hasWebsiteUrl = Boolean(configuration.store.websiteUrl?.trim());
     const isMultiStore = this.#storeController.isMultiStore && this.#storeController.stores.length > 1;
     const activeStore = this.#storeController.activeStore;
     const previewStoreKey = activeStore?.storeKey || configuration.storeKey || "default";
@@ -3704,7 +3789,18 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
           </uui-box>
         </aside>
       </div>
+    `;
+  }
 
+  private _renderCheckoutFlowSection(): unknown {
+    const configuration = this._configuration!;
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
+    const hasWebsiteUrl = Boolean(configuration.store.websiteUrl?.trim());
+    const checkoutDataset = this._getCheckoutBrandingDatasetValue();
+    const subset = (aliases: readonly string[]): UmbPropertyValueData[] =>
+      checkoutDataset.filter((item) => aliases.includes(item.alias));
+
+    return html`
       <uui-box headline=${localizeTerm(this, "merchelloSettings_checkoutCustomerFieldsHeadline", "Guest & Customer Fields")}>
         <umb-property-dataset
           .value=${subset([
@@ -4219,6 +4315,13 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             : nothing}
         </umb-property-dataset>
       </uui-box>
+    `;
+  }
+
+  private _renderCheckoutTab(): unknown {
+    return html`
+      ${this._renderCheckoutAppearanceSection()}
+      ${this._renderCheckoutFlowSection()}
     `;
   }
 
@@ -5493,6 +5596,10 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         return this._renderStoreTab();
       case "policies":
         return this._renderPoliciesTab();
+      case "checkout-appearance":
+        return this._renderCheckoutAppearanceSection();
+      case "checkout-flow":
+        return this._renderCheckoutFlowSection();
       case "checkout":
         return this._renderCheckoutTab();
       case "returns":
@@ -6254,12 +6361,6 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
       : localizeTerm(this, "merchelloSettings_saveChangesButton", "Save Changes");
     const discardLabel = localizeTerm(this, "merchelloCommon_discard", "Discard");
-    const instantBadgeLabel = localizeTerm(this, "merchelloSettings_instantSaveBadge", "Instant");
-    const instantBadgeTitle = localizeTerm(
-      this,
-      "merchelloSettings_instantSaveBadgeTitle",
-      "Changes in this section save immediately",
-    );
 
     return html`
       ${isMultiStore && activeStore
@@ -6371,7 +6472,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                         look="secondary"
                         compact
                         label=${localizeTerm(this, "merchelloSettings_viewIssueButton", "Go to Issue")}
-                        @click=${() => this._setActiveTab(firstIssue.tab)}>
+                        @click=${() => this._navigateToIssueTab(firstIssue.tab)}>
                         ${localizeTerm(this, "merchelloSettings_viewIssueButton", "Go to Issue")}
                       </uui-button>
                     `
@@ -6403,267 +6504,15 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
           `
         : nothing}
 
-      <div class="settings-mobile-nav">
-        <label class="settings-mobile-nav-label" for="settings-section-select">
-          ${localizeTerm(this, "merchelloSettings_mobileSectionLabel", "Settings Section")}
-        </label>
-        <select
-          id="settings-section-select"
-          class="settings-mobile-select"
-          .value=${this._activeTab}
-          @change=${(e: Event) => {
-            const next = (e.target as HTMLSelectElement).value as SettingsTabKey;
-            this._setActiveTab(next);
-          }}>
-          ${SETTINGS_NAV_CATEGORIES.map(
-            (category) => html`
-              <optgroup label=${localizeTerm(this, category.labelKey, category.fallbackLabel)}>
-                ${category.items.map(
-                  (item) => html`
-                    <option value=${item.tab} ?selected=${this._activeTab === item.tab}>
-                      ${localizeTerm(this, item.labelKey, item.fallbackLabel)}${item.instantSave
-                        ? ` (${instantBadgeLabel})`
-                        : ""}
-                    </option>
-                  `,
-                )}
-              </optgroup>
-            `,
-          )}
-        </select>
-      </div>
-
-      <div class="settings-shell">
-        <nav
-          class="settings-rail"
-          aria-label=${localizeTerm(this, "merchelloSettings_navigationAria", "Store Settings Navigation")}
-          @keydown=${this._handleRailKeydown}>
-          ${SETTINGS_NAV_CATEGORIES.map(
-            (category) => html`
-              <div class="settings-rail-group">
-                <div class="settings-rail-category">
-                  ${localizeTerm(this, category.labelKey, category.fallbackLabel)}
-                </div>
-                <ul class="settings-rail-list">
-                  ${category.items.map((item) => {
-                    const isActive = this._activeTab === item.tab;
-                    const itemLabel = localizeTerm(this, item.labelKey, item.fallbackLabel);
-                    return html`
-                      <li>
-                        <button
-                          type="button"
-                          class="settings-rail-item ${isActive ? "settings-rail-item--active" : ""}"
-                          data-tab=${item.tab}
-                          aria-current=${isActive ? "page" : nothing}
-                          @click=${() => this._setActiveTab(item.tab)}>
-                          <uui-icon name=${item.icon}></uui-icon>
-                          <span class="settings-rail-item-label">${itemLabel}</span>
-                          ${item.instantSave
-                            ? html`
-                                <span
-                                  class="settings-instant-badge"
-                                  title=${instantBadgeTitle}>
-                                  ${instantBadgeLabel}
-                                </span>
-                              `
-                            : nothing}
-                        </button>
-                      </li>
-                    `;
-                  })}
-                </ul>
-              </div>
-            `,
-          )}
-        </nav>
-
-        <div class="tab-content">
-          ${this._renderCurrentTab()}
-        </div>
+      <div class="tab-content">
+        ${this._renderCurrentTab()}
       </div>
     `;
-  }
-
-  private _handleRailKeydown(e: KeyboardEvent): void {
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") {
-      return;
-    }
-    const nav = e.currentTarget as HTMLElement | null;
-    const buttons = Array.from(nav?.querySelectorAll<HTMLButtonElement>("button.settings-rail-item") ?? []);
-    if (buttons.length === 0) return;
-    const currentIndex = buttons.indexOf(e.target as HTMLButtonElement);
-    if (currentIndex === -1) return;
-
-    e.preventDefault();
-    let nextIndex = currentIndex;
-    if (e.key === "ArrowDown") {
-      nextIndex = (currentIndex + 1) % buttons.length;
-    } else if (e.key === "ArrowUp") {
-      nextIndex = (currentIndex - 1 + buttons.length) % buttons.length;
-    } else if (e.key === "Home") {
-      nextIndex = 0;
-    } else if (e.key === "End") {
-      nextIndex = buttons.length - 1;
-    }
-    buttons[nextIndex]?.focus();
   }
 
   static override readonly styles = css`
     :host {
       display: block;
-    }
-
-    .settings-shell {
-      display: grid;
-      grid-template-columns: 248px minmax(0, 1fr);
-      gap: var(--uui-size-space-5);
-      align-items: start;
-    }
-
-    .settings-rail {
-      position: sticky;
-      top: var(--uui-size-space-4);
-      background: var(--uui-color-surface);
-      border: 1px solid var(--uui-color-border);
-      border-radius: var(--uui-border-radius);
-      padding: var(--uui-size-space-3);
-      display: flex;
-      flex-direction: column;
-      gap: var(--uui-size-space-3);
-    }
-
-    .settings-rail-group {
-      display: flex;
-      flex-direction: column;
-      gap: var(--uui-size-space-1);
-    }
-
-    .settings-rail-category {
-      font-size: 0.72rem;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      color: var(--uui-color-text-alt);
-      padding-block: var(--uui-size-space-1);
-      padding-inline: var(--uui-size-space-2);
-    }
-
-    .settings-rail-list {
-      list-style: none;
-      margin: 0;
-      padding: 0;
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-    }
-
-    .settings-rail-item {
-      width: 100%;
-      display: flex;
-      align-items: center;
-      gap: var(--uui-size-space-2);
-      padding-block: var(--uui-size-space-2);
-      padding-inline: var(--uui-size-space-3);
-      border: none;
-      border-inline-start: 3px solid transparent;
-      border-radius: var(--uui-border-radius);
-      background: transparent;
-      color: var(--uui-color-text);
-      font-family: inherit;
-      font-size: var(--uui-type-small-size);
-      font-weight: 500;
-      text-align: start;
-      cursor: pointer;
-      transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
-    }
-
-    .settings-rail-item:hover {
-      background: var(--uui-color-surface-emphasis);
-    }
-
-    .settings-rail-item:focus-visible {
-      outline: 2px solid var(--uui-color-focus);
-      outline-offset: -2px;
-    }
-
-    .settings-rail-item--active {
-      background: var(--uui-color-selected);
-      color: var(--uui-color-selected-contrast);
-      border-inline-start-color: var(--uui-color-interactive);
-      font-weight: 600;
-    }
-
-    .settings-rail-item--active:hover {
-      background: var(--uui-color-selected);
-    }
-
-    .settings-rail-item uui-icon {
-      flex-shrink: 0;
-      font-size: 1rem;
-    }
-
-    .settings-rail-item-label {
-      flex: 1;
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    .settings-instant-badge {
-      flex-shrink: 0;
-      font-size: 0.68rem;
-      font-weight: 600;
-      line-height: 1;
-      padding: 3px 6px;
-      border-radius: 999px;
-      background: var(--uui-color-surface-alt);
-      color: var(--uui-color-text-alt);
-      border: 1px solid var(--uui-color-border);
-    }
-
-    .settings-rail-item--active .settings-instant-badge {
-      background: color-mix(in srgb, var(--uui-color-selected-contrast) 16%, transparent);
-      color: var(--uui-color-selected-contrast);
-      border-color: color-mix(in srgb, var(--uui-color-selected-contrast) 32%, transparent);
-    }
-
-    .settings-mobile-nav {
-      display: none;
-      margin-bottom: var(--uui-size-space-4);
-    }
-
-    .settings-mobile-nav-label {
-      display: block;
-      margin-bottom: var(--uui-size-space-1);
-      font-size: var(--uui-type-small-size);
-      font-weight: 600;
-      color: var(--uui-color-text);
-    }
-
-    .settings-mobile-select {
-      width: 100%;
-      padding: var(--uui-size-space-2) var(--uui-size-space-3);
-      border: 1px solid var(--uui-color-border);
-      border-radius: var(--uui-border-radius);
-      background: var(--uui-color-surface);
-      color: var(--uui-color-text);
-      font-family: inherit;
-      font-size: var(--uui-type-default-size);
-    }
-
-    @media (max-width: 959px) {
-      .settings-shell {
-        grid-template-columns: minmax(0, 1fr);
-      }
-
-      .settings-rail {
-        display: none;
-      }
-
-      .settings-mobile-nav {
-        display: block;
-      }
     }
 
     .tab-content {
@@ -6973,9 +6822,9 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       align-items: start;
     }
 
-    @media (min-width: 1200px) {
+    @media (min-width: 1080px) {
       .checkout-branding-split {
-        grid-template-columns: minmax(0, 1.15fr) minmax(300px, 0.95fr);
+        grid-template-columns: minmax(0, 1.15fr) minmax(280px, 0.95fr);
       }
 
       .checkout-preview-column {

@@ -18,7 +18,7 @@ flowchart LR
 
 ## Custom Order Sub-Statuses (`CustomOrderStatus`)
 
-1. Open **Merchello → Configuration & Developer → Store Settings → Orders & Documents → Order Statuses** and click **+ Add Custom Status**.
+1. Open **Merchello → Configuration → Store Settings → Orders & Documents → Order Statuses** and click **+ Add Custom Status**.
 2. Configure **Name**, **Alias**, badge **Color**, and **Mapped Core Status** (all 10 `OrderStatus` values: `Pending`, `AwaitingStock`, `ReadyToFulfill`, `Processing`, `PartiallyShipped`, `Shipped`, `Completed`, `Cancelled`, `OnHold`, `FulfilmentFailed`).
 3. Optionally bind a **Trigger Email Topic** or **Trigger Webhook Topic** (`order.custom_status_changed` / `OrderCustomStatusChangedNotification`).
 4. Assign sub-statuses inline on Order Detail or automate them via the `Set Order Custom Status` action in **Umbraco Automate** ([Automation Triggers](../automation/triggers.md)).
@@ -51,7 +51,7 @@ flowchart LR
 
 ## Print & Export Templates (`DocumentTemplate`)
 
-1. Open **Merchello → Configuration & Developer → Store Settings → Orders & Documents → Document Templates** to customize built-in PDF templates (with one-click **Reset to Default**) or create custom **Print** (`PDF` / `HTML`) and **Export** (`CSV` / `XML` / `JSON`) templates bound to `Invoice`, `Order`, or `Shipment`. Optional custom `.cshtml` Razor views must reside under `~/Views/Merchello/Print/` (for print templates) or `~/Views/Merchello/Export/` (for export templates).
+1. Open **Merchello → Configuration → Store Settings → Orders & Documents → Document Templates** to customize built-in PDF templates (with one-click **Reset to Default**) or create custom **Print** (`PDF` / `HTML`) and **Export** (`CSV` / `XML` / `JSON`) templates bound to `Invoice`, `Order`, or `Shipment`. Optional custom `.cshtml` Razor views must reside under `~/Views/Merchello/Print/` (for print templates) or `~/Views/Merchello/Export/` (for export templates).
 2. **Structured PDF Customizer (`DocumentTemplate.PdfSettings`):** Every Print PDF template (including built-in **Invoice**, **Packing Slip**, and **Warehouse Pick List**) supports per-template **Paper Size** (`A4`, `US Letter`, `US Legal`), **Custom Document Title**, **Logo Override** (via Umbraco Media Picker, falling back to Store Logo), **Accent Colour**, **Tax / VAT Registration ID Override**, **Payment Status Stamp** toggle, **Custom Header Text**, **Bank / Wire Transfer Details**, **Custom Footer Text**, and individual **Column & Section Toggles** (`SKU`, `Quantity`, `Unit Price`, `Tax %`, `Line Total`, `Addresses`, `Order Metadata`, `Totals`).
 3. **Editable HTML-to-PDF Templates (`DocumentTemplate.TemplateContent`):** Leave `TemplateContent` blank to use the native structured PDF layout, or enter clean HTML with `{{token}}` placeholders (e.g., `{{invoice.invoiceNumber}}`, `{{store.name}}`) and native structured blocks (`{{block:addresses}}`, `{{block:lineItems}}`, `{{block:totals}}`, `{{block:bankDetails}}`, `{{block:orderMeta}}`, protected against second-order injection via per-render cryptographic nonces)—or load one-click **Invoice**, **Packing Slip**, or **Gift Receipt** starter presets. Custom HTML templates with `DocumentOutputFormat.Pdf` are sanitized and converted directly into multi-page PDFsharp PDFs (`IDocumentHtmlToPdfRenderer`, scoping Packing Slips per order with exploded bundle components and zero headless browser dependencies), while `DocumentOutputFormat.Html` continues returning `text/html; charset=utf-8` verbatim. For CSV exports, select from the canonical 18-column catalog (`GET /umbraco/api/v1/document-templates/csv-columns`, including `TrackingNumbers`) in `TemplateContent`.
 4. **Live Sample Preview:** Click **Preview** in the Document Templates table or inside the customizer modal (`POST /umbraco/api/v1/document-templates/preview`) to inspect rendered Print (`PDF` / `HTML`) or **CSV-only** Export output against sample order data (with an optional **Hide Prices** toggle for Print templates) before saving. (`XML` and `JSON` export templates are not supported by the live sample preview endpoint.)
@@ -64,7 +64,7 @@ var pdf = await orderDocumentRenderer.RenderInvoicePdfAsync(
 // pdf.Content (byte[]), pdf.ContentType ("application/pdf"), pdf.FileName
 ```
 
-Use `IOrderExportRenderer` for batch CSV/XML/JSON exports. Configure invoice number templates (`INV-{YYYY}-{MM}-{SEQ:0000}`) in **Merchello → Configuration & Developer → Store Settings → Store & Operations → Store & Currency**, or replace `IInvoiceNumberGenerator` in DI for ERP-synchronized numbering.
+Use `IOrderExportRenderer` for batch CSV/XML/JSON exports. Configure invoice number templates (`INV-{YYYY}-{MM}-{SEQ:0000}`) in **Merchello → Configuration → Store Settings → Store & Operations → Store & Currency**, or replace `IInvoiceNumberGenerator` in DI for ERP-synchronized numbering.
 
 ## PDF Generation (`IPdfService`)
 

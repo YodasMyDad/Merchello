@@ -4,7 +4,7 @@ description: Compare Merchello's 17 built-in payment providers, configure creden
 
 # Built-in Payment Providers
 
-Merchello ships **17 built-in payment providers** discovered automatically by `ExtensionManager` and managed under **Merchello → Configuration & Developer → Providers → Payments**. Run multiple providers side-by-side (e.g. Stripe + PayPal + regional EU gateways + Gift Card split-tender + Zero-Value `$0` checkout + Manual Purchase Orders) and optionally attach fixed or percentage **Payment Method Fees** (`PaymentFeeType`) per method.
+Merchello ships **17 built-in payment providers** discovered automatically by `ExtensionManager` and managed under **Merchello → Configuration → Providers → Payments**. Run multiple providers side-by-side (e.g. Stripe + PayPal + regional EU gateways + Gift Card split-tender + Zero-Value `$0` checkout + Manual Purchase Orders) and optionally attach fixed or percentage **Payment Method Fees** (`PaymentFeeType`) per method.
 
 <div class="merch-gallery" markdown="1">
 <figure class="merch-shot" markdown="1">
@@ -63,7 +63,7 @@ Capabilities declared by each provider's `PaymentProviderMetadata`, `GetAvailabl
 
 ## Setup, Sandbox Testing & Going Live
 
-1. **Read Setup Instructions (`?`):** In **Merchello → Configuration & Developer → Providers → Payments**, click `?` on any provider for portal steps and test cards.
+1. **Read Setup Instructions (`?`):** In **Merchello → Configuration → Providers → Payments**, click `?` on any provider for portal steps and test cards.
 2. **Configure in Test Mode:** Keep **Test Mode** (`IsTestMode`) enabled and enter sandbox keys (sensitive fields encrypt at rest and mask in UI). **Stripe**, **Mollie**, **Nets Easy**, **Revolut**, and **Amazon Pay** enforce key-prefix parity (`*_test_*` / `test_*` / `test-*` / `sk_sandbox_*` / `SANDBOX-*` vs live prefixes) against **Test Mode** on save.
 3. **Enable & order methods:** Toggle **In Checkout**, configure per-method labels/visibility under **Methods**, and inspect the live **Checkout Preview**.
 4. **Test & wire webhooks:** Open the provider's **Test** modal (**Session / Payment / Express**, **Webhooks** simulator, **Payment Links / Vault**). For live sandbox webhooks on `localhost`, use the provider CLI (e.g. `stripe listen --forward-to https://localhost:<port>/umbraco/merchello/webhooks/payments/stripe`) or an HTTPS tunnel. Redirect providers return to `/checkout/return` and `/checkout/cancel` (allowlist `/checkout/return` if required by the gateway).

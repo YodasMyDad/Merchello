@@ -1,11 +1,29 @@
+import { MERCHELLO_PROVIDER_FULFILMENT_WORKSPACE_ALIAS } from "@providers/types/provider-category.types.js";
+import { MERCHELLO_PROVIDER_FULFILMENT_ENTITY_TYPE } from "@tree/types/tree.types.js";
+
 export const manifests: Array<UmbExtensionManifest> = [
-  // Workspace view for fulfilment providers (under Providers workspace)
+  // Child workspace for fulfilment providers (under Providers subtree)
+  {
+    type: "workspace",
+    kind: "routable",
+    alias: MERCHELLO_PROVIDER_FULFILMENT_WORKSPACE_ALIAS,
+    name: "Merchello Fulfilment Providers Workspace",
+    api: () =>
+      import("@providers/contexts/provider-category-workspaces.js").then((m) => ({
+        api: m.MerchelloFulfilmentProvidersWorkspaceContext,
+      })),
+    meta: {
+      entityType: MERCHELLO_PROVIDER_FULFILMENT_ENTITY_TYPE,
+    },
+  },
+
+  // Workspace view for fulfilment providers
   {
     type: "workspaceView",
     alias: "Merchello.Providers.FulfilmentProviders.View",
     name: "Fulfilment Providers View",
     js: () => import("@fulfilment-providers/components/fulfilment-providers-list.element.js"),
-    weight: 75,
+    weight: 100,
     meta: {
       label: "#merchello_fulfilment",
       pathname: "fulfilment",
@@ -14,11 +32,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     conditions: [
       {
         alias: "Umb.Condition.WorkspaceAlias",
-        match: "Merchello.Providers.Workspace",
-      },
-      {
-        alias: "Merchello.Condition.StoreMode",
-        match: "advanced",
+        match: MERCHELLO_PROVIDER_FULFILMENT_WORKSPACE_ALIAS,
       },
     ],
   },

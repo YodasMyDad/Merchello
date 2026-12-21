@@ -3,7 +3,10 @@ import { UMB_ACTION_EVENT_CONTEXT } from "@umbraco-cms/backoffice/action";
 import { UmbRequestReloadChildrenOfEntityEvent } from "@umbraco-cms/backoffice/entity-action";
 import { MerchelloApi, type StoreSettingsDto } from "@api/merchello-api.js";
 import type { StoreModeValue } from "@setup/types/setup.types.js";
-import { MERCHELLO_ROOT_ENTITY_TYPE } from "@tree/types/tree.types.js";
+import {
+  MERCHELLO_PROVIDERS_ENTITY_TYPE,
+  MERCHELLO_ROOT_ENTITY_TYPE,
+} from "@tree/types/tree.types.js";
 
 type StoreSettingsListener = (settings: StoreSettingsDto) => void;
 
@@ -145,6 +148,12 @@ export function requestMerchelloTreeReload(host: Element): void {
     actionEventContext.dispatchEvent(
       new UmbRequestReloadChildrenOfEntityEvent({
         entityType: MERCHELLO_ROOT_ENTITY_TYPE,
+        unique: null,
+      }),
+    );
+    actionEventContext.dispatchEvent(
+      new UmbRequestReloadChildrenOfEntityEvent({
+        entityType: MERCHELLO_PROVIDERS_ENTITY_TYPE,
         unique: null,
       }),
     );

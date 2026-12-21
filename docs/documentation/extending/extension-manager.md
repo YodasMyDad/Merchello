@@ -70,7 +70,7 @@ builder.CreateUmbracoBuilder()
 
 - **Constructor injection only:** `ExtensionManager.GetInstances<T>()` instantiates via `ActivatorUtilities.CreateInstance(serviceProvider, implementation, args)`. Setter injection and service locators are unsupported. If a `Merchello.Core` plugin needs web dependencies, define the interface in `Merchello.Core`, implement/register it in the web host, and constructor-inject it.
 - **Managers & activation:** Domain managers (`PaymentProviderManager`, `ShippingProviderManager`, `TaxProviderManager`, `FulfilmentProviderManager`, `ExchangeRateProviderManager`, `AddressLookupProviderManager`, `SearchProviderManager`, `ReviewProviderManager`, `CommerceProtocolManager`, `ActionResolver`, `EmailAttachmentResolver`) partition caches per `storeId` (isolating Store Overrides with `useCaching: false` instances; `SearchProviderManager` is system-wide) and control activation:
-  - *Payment, Shipping, Fulfilment:* Multiple enabled via `IsEnabled` on `ProviderConfiguration` subclasses in `merchelloProviderConfigurations` (**Merchello → Configuration & Developer → Providers**).
+  - *Payment, Shipping, Fulfilment:* Multiple enabled via `IsEnabled` on `ProviderConfiguration` subclasses in `merchelloProviderConfigurations` (**Merchello → Configuration → Providers**).
   - *Tax, Exchange Rate, Address Lookup, Reviews, Search:* Single active provider via `SetActiveProviderAsync()` (`Tax`, `Exchange Rate`, `Address Lookup`, and `Reviews` support per-store overrides; `Search` is system-wide).
   - *`IOrderGroupingStrategy`:* Selected by key or assembly-qualified type name via `Merchello:OrderGroupingStrategy` in `appsettings.json`.
   - *`ICommerceProtocolAdapter`:* Adapter's `IsEnabled` property (e.g., UCP settings in Backoffice).

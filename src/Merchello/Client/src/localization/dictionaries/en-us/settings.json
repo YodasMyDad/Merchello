@@ -60,7 +60,9 @@
     "ucpStepCreateSessionDesc": "Initialize a checkout session with the selected products and buyer info",
     "upgradeToEnterpriseContent": "This enables Warehouses, Suppliers, per-warehouse inventory, and 3PL Fulfillment Providers. Your existing store location, products, and shipping rates stay completely intact.",
     "grossVsDisplayTaxBody": "Catalog Prices Include Tax (Gross Pricing) controls how product prices are stored and calculated (VAT/GST backed out from stored gross prices vs added on top of net prices). Display Prices Inc Tax above controls only whether storefront shoppers see tax-inclusive prices by default.",
-    "ucpIntroBody": "UCP is an open agentic-commerce standard that lets AI shopping assistants and partner platforms discover your catalog, calculate shipping and discounts, and complete checkouts via standardized endpoints. Most merchants can keep the defaults unless integrating with external UCP shopping agents."
+    "ucpIntroBody": "UCP is an open agentic-commerce standard that lets AI shopping assistants and partner platforms discover your catalog, calculate shipping and discounts, and complete checkouts via standardized endpoints. Most merchants can keep the defaults unless integrating with external UCP shopping agents.",
+    "areaCheckoutDesc": "Checkout colors, fonts, live theme preview, guest rules, order notes, consent terms, redirects, and abandoned recovery.",
+    "areaEmailBrandingDesc": "Default sender identity, SMTP status, email logo, color palette, and footer social links."
   },
   "merchelloWebhooks": {
     "guidePractice4": "4. **Handle retries idempotently** — Failed deliveries are retried automatically with backoff (default: 1m, 5m, 15m, 1h) and honor `Retry-After` on `429`/`503`. Deduplicate using `X-Merchello-Delivery-Id`."

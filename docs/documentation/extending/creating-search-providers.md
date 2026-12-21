@@ -10,7 +10,7 @@ description: Implement SearchProviderBase / ISearchProvider to integrate Algolia
 </p>
 
 !!! tip "Use `Umbraco.Community.Merchello.Search` before writing a custom provider"
-    If you want to connect Examine, Elasticsearch, Typesense, Algolia, or `Umbraco.AI.Search` via Umbraco's standard search abstractions, install the official **`Umbraco.Community.Merchello.Search`** NuGet package (`UmbracoSearchProvider`) instead of building a provider from scratch. It auto-registers via `MerchelloSearchComposer` and appears alongside **Database** and **Lucene** under **Merchello → Configuration & Developer → Providers → Search**.
+    If you want to connect Examine, Elasticsearch, Typesense, Algolia, or `Umbraco.AI.Search` via Umbraco's standard search abstractions, install the official **`Umbraco.Community.Merchello.Search`** NuGet package (`UmbracoSearchProvider`) instead of building a provider from scratch. It auto-registers via `MerchelloSearchComposer` and appears alongside **Database** and **Lucene** under **Merchello → Configuration → Providers → Search**.
 
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
@@ -37,7 +37,7 @@ Inherit [`SearchProviderBase`](https://github.com/YodasMyDad/Merchello/blob/main
 | `Task<IReadOnlyList<string>> SuggestAsync(prefix, maxResults, storeId, culture, ct)` | Returns prefix autocomplete suggestions for `<merchello-product-search>` and `/search/suggest`. |
 | `Task IndexProductAsync(Guid productRootId, ct)` | Incrementally indexes or updates one `ProductRoot` when saved or scheduled to publish (`ProductPublishingScheduleJob`). |
 | `Task RemoveProductAsync(Guid productRootId, ct)` | Removes a deleted, archived, or unpublished `ProductRoot` from the index. |
-| `Task RebuildIndexAsync(ct)` | Full reindex triggered from **Merchello → Configuration & Developer → Providers → Search → Rebuild Search Index**. |
+| `Task RebuildIndexAsync(ct)` | Full reindex triggered from **Merchello → Configuration → Providers → Search → Rebuild Search Index**. |
 | `Task<SearchIndexStats> GetStatsAsync(ct)` | Reports indexed document count, last rebuilt timestamp, and health status. |
 
 ## Example: Custom External Search Provider

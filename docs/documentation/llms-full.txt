@@ -822,7 +822,7 @@ Opt-in ASP.NET Core forwarded-header middleware so rate limiting, audit logging,
 | `Merchello:Automate:MaxSearchResults` | `50` | Max items returned by search/list actions (clamped `1`–`100`). |
 | `Merchello:uSync:Enabled` | `true` | Hooks uSync Export/Import lifecycle notifications automatically (`MerchelloUSyncOptions`). |
 | `Merchello:uSync:FolderPath` | `"uSync/v17/Merchello"` (`2.x`) / `"uSync/v18/Merchello"` (`3.x`) / `"uSync/v19/Merchello"` (`4.x`) | Relative folder under content root for exported Merchello config files. |
-| `Umbraco.Community.Merchello.Search` (`MerchelloSearchOptions` via `builder.AddMerchelloSearch(...)`) | `IndexAlias = "Merchello_Products"`, `AutoRegisterContentIndex = true` | Auto-registered via `MerchelloSearchComposer`; customize in `Program.cs` with `builder.AddMerchelloSearch(o => { ... })`. `IndexAlias` can also be overridden per deployment under **Merchello → Configuration & Developer → Providers → Search**. |
+| `Umbraco.Community.Merchello.Search` (`MerchelloSearchOptions` via `builder.AddMerchelloSearch(...)`) | `IndexAlias = "Merchello_Products"`, `AutoRegisterContentIndex = true` | Auto-registered via `MerchelloSearchComposer`; customize in `Program.cs` with `builder.AddMerchelloSearch(o => { ... })`. `IndexAlias` can also be overridden per deployment under **Merchello → Configuration → Providers → Search**. |
 
 ================================================================================
 TITLE: Headless & SPA Guide
@@ -1091,7 +1091,7 @@ flowchart LR
 1. **Install Merchello** (`dotnet add package Umbraco.Community.Merchello --version 2.*` for Umbraco 17 LTS, or `3.*` / `4.*` for Umbraco 18 / 19) and complete the first-run **Setup Wizard** in **Merchello → Overview** (or **Store Settings**).
 2. **Create Additional Stores (if multi-store):** Open **Merchello → Stores** to add regional stores, bind domains/path prefixes/Umbraco roots, and click **Settings** or **Customize Checkout** to configure per-store currencies, gross/net tax flags, and checkout themes.
 3. **Configure Markets & Price Lists:** Under **Catalog & Marketing → Markets & Price Lists**, define country groups, exact fixed per-currency prices using the built-in Product Picker, and B2B member-group or segment price lists.
-4. **Enable Payment, Shipping, Tax, Search & Review Providers:** Enable your regional gateways (e.g., Mollie, Buckaroo, Nets Easy, Opayo, Kustom, Klarna, Stripe) and providers under **Merchello → Configuration & Developer → Providers** (globally or as per-store overrides).
+4. **Enable Payment, Shipping, Tax, Search & Review Providers:** Enable your regional gateways (e.g., Mollie, Buckaroo, Nets Easy, Opayo, Kustom, Klarna, Stripe) and providers under **Merchello → Configuration → Providers** (globally or as per-store overrides).
 5. **Import Catalog, Customers & Reviews:** Use **Catalog & Marketing → Import & Export** (DataSync) to bulk-import products, variants, customers, and reviews cleanly via CSV or custom `IImportSourceAdapter`.
 
 !!! tip "Keep CMS-Node Products If You Want"
@@ -1167,7 +1167,7 @@ SOURCE: docs/documentation/getting-started/go-live-checklist.md
 
 ## 3. Payments
 
-- [ ] **Disable Test / Sandbox Mode:** Enter live credentials under **Merchello → Configuration & Developer → Providers → Payments**. Key prefixes are validated automatically against Test Mode on save for **5 providers**: Stripe (`*_live_` vs `*_test_`), Mollie (`live_` vs `test_`), Nets Easy (`live-*-key-` vs `test-*-key-`), Revolut (`sk_sandbox_` vs live `sk_`), and Amazon Pay (`LIVE-` vs `SANDBOX-`).
+- [ ] **Disable Test / Sandbox Mode:** Enter live credentials under **Merchello → Configuration → Providers → Payments**. Key prefixes are validated automatically against Test Mode on save for **5 providers**: Stripe (`*_live_` vs `*_test_`), Mollie (`live_` vs `test_`), Nets Easy (`live-*-key-` vs `test-*-key-`), Revolut (`sk_sandbox_` vs live `sk_`), and Amazon Pay (`LIVE-` vs `SANDBOX-`).
 - [ ] **Register production webhooks & signing secrets:** Point active gateways to `https://your-site.com/umbraco/merchello/webhooks/payments/{alias}` (or `/{alias}/{storeKey}` for store overrides) and save live signing secrets ([Built-in Payment Providers](../payments/payment-providers.md)).
 - [ ] **Review Purchase Order availability:** Disable **Purchase Order** in checkout under **Providers → Payments → Manual Payment** unless B2B customers should place PO orders online.
 - [ ] **Check multi-currency & express wallets:** Map Braintree Merchant Account IDs per currency and verify Apple Pay domains where enabled.
@@ -2258,26 +2258,26 @@ SOURCE: docs/documentation/store-configuration/store-settings.md
 
 # Store Settings & Modes
 
-All merchant-facing store settings live in **Merchello → Configuration & Developer → Store Settings** (persisted in `MerchelloStore` and read via `IMerchelloStoreSettingsService`). Infrastructure and deployment settings (headless flags, `InstallSeedData`, `DownloadTokenSecret`, cache/worker tuning) stay in [`appsettings.json`](../getting-started/configuration-reference.md).
+All merchant-facing store settings live in **Merchello → Configuration → Store Settings** (persisted in `MerchelloStore` and read via `IMerchelloStoreSettingsService`). Infrastructure and deployment settings (headless flags, `InstallSeedData`, `DownloadTokenSecret`, cache/worker tuning) stay in [`appsettings.json`](../getting-started/configuration-reference.md).
 
 !!! info "Multi-Store Scope: Store Settings Always Edits the Active Store"
-    Under **Configuration & Developer**, **Stores** manages your storefront directory (creating stores, domains/roots, catalog & warehouse restrictions, staff access, and provider overrides), while **Store Settings** always configures the **single store currently selected** in the sidebar **Active Store** switcher (shown in the workspace headline and Save button, with an inline quick-switcher). If **All Stores** is selected in the sidebar, Store Settings prompts you to choose a specific store first so you never overwrite the wrong store. System-wide **Search Providers** live separately under **Merchello → Configuration & Developer → Providers → Search**. See [Multi-Store Overview & Backoffice Setup](../global-commerce/multi-store.md).
+    Under **Configuration**, **Stores** manages your storefront directory (creating stores, domains/roots, catalog & warehouse restrictions, staff access, and provider overrides), while **Store Settings** always configures the **single store currently selected** in the sidebar **Active Store** switcher (shown in the workspace headline and Save button, with an inline quick-switcher). If **All Stores** is selected in the sidebar, Store Settings prompts you to choose a specific store first so you never overwrite the wrong store. System-wide **Search** providers live separately under **Merchello → Configuration → Providers → Search**, and **Config Sync** lives under **Merchello → Configuration → Developer → Config Sync**. See [Multi-Store Overview & Backoffice Setup](../global-commerce/multi-store.md).
 
-## Backoffice Settings Tabs (11 Across 6 Categories) & Defaults
+## Backoffice Settings Subtree (6 Workspaces) & Defaults
 
-Every merchant setting shares a **single canonical default** across DB, backoffice UI, and runtime services. Store Settings is organized into **6 categories** containing **11 tabs** (`src/Merchello/Client/src/settings/utils/store-configuration-validation.ts`):
+Every merchant setting shares a **single canonical default** across DB, backoffice UI, and runtime services. Clicking **Store Settings** opens an **Overview Hub** with live status summaries, while expanding **Store Settings ▸** in the sidebar reveals **6 dedicated child workspaces** (at most 2 native Umbraco tabs each; `src/Merchello/Client/src/settings/types/settings-area.types.ts`):
 
-1. **Store & Operations:** `Store & Currency`, `Policies & Legal`
-2. **Orders & Documents:** `Order Statuses` *(instant-save)*, `Document Templates` *(instant-save)*
-3. **Checkout & Branding:** `Checkout & Appearance`
-4. **Returns & Reviews:** `Returns & RMA`, `Product Reviews`
-5. **Communications:** `Email Branding & Theme`
-6. **Integrations & Sync:** `Universal Commerce (UCP)`, `AI & MCP`, `Config Sync` *(instant-save)*
+1. **General & Policies:** `Store & Currency` | `Policies & Legal`
+2. **Orders & Documents:** `Order Statuses` *(instant-save)* | `Document Templates` *(instant-save)*
+3. **Checkout:** `Appearance` *(Branding & Live Preview)* | `Flow & Recovery` *(Checkout Fields, Terms & Abandoned Cart)*
+4. **Returns & Reviews:** `Returns & RMA` | `Product Reviews`
+5. **Email Branding:** *(single view — Sender Defaults, Logo, Footer, Social Links & MJML Theme)*
+6. **Integrations:** `Universal Commerce (UCP)` | `AI & MCP`
 
-!!! note "Search Providers moved to Providers → Search"
-    **Search Providers** (`DatabaseSearchProvider` / `LuceneSearchProvider`, index rebuilds, and search provider configuration) is system-wide and now lives under **Merchello → Configuration & Developer → Providers → Search** (legacy `?tab=search` bookmarks redirect there automatically). See [Headless Catalog & Search](../products/product-search.md).
+!!! note "Search Providers and Config Sync have dedicated homes"
+    **Search** (`DatabaseSearchProvider` / `LuceneSearchProvider` / `UmbracoSearchProvider`) is system-wide and lives under **Merchello → Configuration → Providers → Search**, while **Config Sync** lives under **Merchello → Configuration → Developer → Config Sync** (legacy `?tab=search` and `?tab=config-sync` bookmarks redirect automatically). See [Headless Catalog & Search](../products/product-search.md) and [Config Sync, uSync & Deploy](../extending/config-sync-and-devops.md).
 
-### 1. Store & Operations — Store & Currency
+### 1. General & Policies — Store & Currency
 
 | Setting | Default | Controls |
 | --- | --- | --- |
@@ -2303,20 +2303,20 @@ Every merchant setting shares a **single canonical default** across DB, backoffi
 !!! note "Headless Catalog API Key Enforcement (`HeadlessCatalogRequireApiKey`)"
     `MerchelloStore.HeadlessCatalogRequireApiKey` (`false` by default) is persisted per store on `MerchelloStore` and managed via Config Sync (`uSync` / `Deploy` / JSON Config Sync) or the Settings API (there is no Store Settings UI toggle). When `true`, requests to `/api/merchello/storefront/catalog/*` require a `catalog:read` key in `X-Merchello-Api-Key`.
 
-### 2–11. Additional Store Settings Tabs
+### 2–6. Additional Store Settings Workspaces
 
-| Category | Tab | Key Controls |
+| Workspace | Tab | Key Controls |
 | --- | --- | --- |
-| **Store & Operations** | **Policies & Legal** | Public **Terms & Conditions**, **Privacy Policy**, **Refund Policy**, and **Shipping Policy** URLs (checkout footer & UCP sessions) plus rich-text **Terms**, **Privacy**, **Refund Policy**, and **Shipping Policy** content rendered in checkout modals (`{terms:...}`, `{privacy:...}`, `{refund:...}`, `{shipping-policy:...}`) and built-in `/checkout/refund-policy` & `/checkout/shipping-policy` pages when rich-text content is configured with no custom external URL. |
-| **Orders & Documents** | **Order Statuses** *(instant-save)* | Manage custom merchant order sub-statuses (`CustomOrderStatus`) mapped onto core lifecycle states with colors, badges, and sort order. Changes save immediately without clicking the global Save button. See [Custom Order Statuses & Document Templates](../orders/custom-statuses-and-documents.md). |
+| **General & Policies** | **Policies & Legal** | Public **Terms & Conditions**, **Privacy Policy**, **Refund Policy**, and **Shipping Policy** URLs (checkout footer & UCP sessions) plus rich-text **Terms**, **Privacy**, **Refund Policy**, and **Shipping Policy** content rendered in checkout modals (`{terms:...}`, `{privacy:...}`, `{refund:...}`, `{shipping-policy:...}`) and built-in `/checkout/refund-policy` & `/checkout/shipping-policy` pages when rich-text content is configured with no custom external URL. |
+| **Orders & Documents** | **Order Statuses** *(instant-save)* | Manage custom merchant order sub-statuses (`CustomOrderStatus`) mapped onto core lifecycle states with colors, badges, and sort order. Changes save immediately without a Save footer. See [Custom Order Statuses & Document Templates](../orders/custom-statuses-and-documents.md). |
 | **Orders & Documents** | **Document Templates** *(instant-save)* | Manage print/PDF/CSV/XML document templates (`DocumentTemplate`) for invoices, packing slips, and custom exports. Changes save immediately. See [Custom Order Statuses & Document Templates](../orders/custom-statuses-and-documents.md). |
-| **Checkout & Branding** | **Checkout & Appearance** | Header banner/color, logo alignment/width, brand colors, fonts, `BillingPhoneRequired` (`true`), **Guest Checkout Policy** (`AllowGuest` default / `RequireAccount` / `GuestOnly` — `GuestOnly` hides account prompts, blocks checkout sign-in/creation/vaulting, and decouples standard orders from existing Umbraco Member sessions; digital & subscription orders still require an account), **Company Field** (`Optional` default / `Hidden` / `Required`), **Address Line 2** (`ShowAddressTwoField: true`), **Marketing Opt-In** visibility (`ShowMarketingOptIn: true`), pre-check default (`DefaultMarketingOptIn: false`), optional `RequireMarketingDoubleOptIn` (`false` — GDPR double opt-in confirmation email), **Hide Gift Card Input When Unused** (`HideGiftCardInputWhenUnused: false`), **Order Notes** (`ShowOrderNotes: false`), **Delivery Instructions** (`ShowDeliveryInstructions: false`), **Gift Options & Gift Message** (`ShowGiftOptions: false`; auto-hides prices on packing slips), confirmation redirect URL, custom script URL *(Umbraco Administrator only)*, **Order Terms** (`ShowCheckbox: false`, `CheckboxRequired: false`), and **Abandoned Checkout** timings (`1h` threshold, `30d` expiry, `15m` check, `1h`/`24h`/`48h` delays, `3` max emails). |
+| **Checkout** | **Appearance** | Header banner/color, logo alignment/width, brand colors, and fonts paired with a sticky side-by-side **Live Checkout Preview**. |
+| **Checkout** | **Flow & Recovery** | `BillingPhoneRequired` (`true`), **Guest Checkout Policy** (`AllowGuest` default / `RequireAccount` / `GuestOnly` — `GuestOnly` hides account prompts, blocks checkout sign-in/creation/vaulting, and decouples standard orders from existing Umbraco Member sessions; digital & subscription orders still require an account), **Company Field** (`Optional` default / `Hidden` / `Required`), **Address Line 2** (`ShowAddressTwoField: true`), **Marketing Opt-In** visibility (`ShowMarketingOptIn: true`), pre-check default (`DefaultMarketingOptIn: false`), optional `RequireMarketingDoubleOptIn` (`false` — GDPR double opt-in confirmation email), **Hide Gift Card Input When Unused** (`HideGiftCardInputWhenUnused: false`), **Order Notes** (`ShowOrderNotes: false`), **Delivery Instructions** (`ShowDeliveryInstructions: false`), **Gift Options & Gift Message** (`ShowGiftOptions: false`; auto-hides prices on packing slips), confirmation redirect URL, custom script URL *(Umbraco Administrator only)*, **Order Terms** (`ShowCheckbox: false`, `CheckboxRequired: false`), and **Abandoned Checkout** timings (`1h` threshold, `30d` expiry, `15m` check, `1h`/`24h`/`48h` delays, `3` max emails). |
 | **Returns & Reviews** | **Returns & RMA** | Configures `MerchelloStoreReturnsSettings` (`EnableCustomerSelfServiceReturns: true`, `ReturnWindowDays: 30`, `RequireShippedForSelfService: true`, `DefaultRestockingFeePercentage: 0`, `AllowRefundResolution: true`, `AllowStoreCreditResolution: true`, `AllowExchangeResolution: true`, `AutoRestockResellableByDefault: true`, `ReturnAddressOverride: null`) **and** instant-save **Return Reasons** management (legacy `?tab=return-reasons` deep-links resolve directly to this tab). See [Returns & Exchanges (RMA)](../orders/returns-and-rma.md). |
 | **Returns & Reviews** | **Product Reviews** | Enable/disable product reviews (`Enabled: true`), auto-approval (`AutoApproveVerified: true`, `AutoApproveUnverified: false`), guest/verified submission rules (`AllowGuestReviews: true`, `RequireVerifiedToReview: false`), **Default Review Sort Order** (`DefaultSort`: `MostRecent` default, `HighestRated`, `LowestRated`, `MostHelpful` — applied by `<merchello-product-reviews>` whenever no `sort` attribute is set), customer photo uploads (`AllowPhotoUploads: true`, `MaxPhotosPerReview: 4`, `MaxPhotoSizeMb: 5`), and post-purchase review invitations (`EnableReviewInvitations: false`, `InvitationTrigger: ShipmentCreated`, `InvitationDelayDays: 7`, `SendReminderEmail: true`, `ReminderDelayDays: 7`, `RequireMarketingConsent: false`). See [Product Reviews & Ratings](../products/product-reviews.md). |
-| **Communications** | **Email Branding & Theme** | Sender defaults (`DefaultFromAddress`, `DefaultFromName` as `"Display Name" <address>` falling back to Store Email then Umbraco SMTP `From`, and `DefaultReplyToAddress`), branding (`HeaderLogoMediaKey` falling back to Store Logo, `HeaderBackgroundColor`, `LogoMaxWidth: 150` px in `40–400` px range, `DefaultFooterText`, up to 10 `SocialLinks`), MJML theme colors/font (`PrimaryColor`, `TextColor`, `SecondaryTextColor`, `BackgroundColor`, `ContentBackgroundColor`, `FontFamily`), and live Umbraco SMTP readiness status. See [Email System](../email/email-overview.md). |
-| **Integrations & Sync** | **Universal Commerce (UCP)** | `PublicBaseUrl`, `AllowedAgents` (`["*"]`), `WebhookTimeoutSeconds` (`30`), capability toggles (`Checkout`/`Order` on; `Cart`/`IdentityLinking`/`CatalogSearch`/`CatalogLookup` off), extension toggles (`Discount`/`Fulfillment` on; `BuyerConsent`/`Ap2Mandates` off), and interactive UCP Flow Tester. |
-| **Integrations & Sync** | **AI & MCP** | Built-in OAuth 2.1 MCP server (`/merchello/mcp`): `Enabled` (`false`), `AllowWriteProposals` (`false`), optional `PublicBaseUrl`, `DailyToolCallQuota` (`2000`), `DefaultRateLimitPerMinute` (`60`), **Test MCP Connection**, **Connected AI Apps**, **Scoped API Keys**, and **AI Action Proposals** review queue. See [Built-In MCP Server](../ai/mcp-server.md). |
-| **Integrations & Sync** | **Config Sync** *(instant-save)* | Export, diff-preview, and import zero-PII/zero-secret store configuration snapshots (`IStoreConfigSyncService`) across environments (`Dev → Staging → Prod`). Operations execute immediately. See [Config Sync, uSync & Deploy](../extending/config-sync-and-devops.md). |
+| **Email Branding** | *(Single View)* | Sender defaults (`DefaultFromAddress`, `DefaultFromName` as `"Display Name" <address>` falling back to Store Email then Umbraco SMTP `From`, and `DefaultReplyToAddress`), branding (`HeaderLogoMediaKey` falling back to Store Logo, `HeaderBackgroundColor`, `LogoMaxWidth: 150` px in `40–400` px range, `DefaultFooterText`, up to 10 `SocialLinks`), MJML theme colors/font (`PrimaryColor`, `TextColor`, `SecondaryTextColor`, `BackgroundColor`, `ContentBackgroundColor`, `FontFamily`), and live Umbraco SMTP readiness status. See [Email System](../email/email-overview.md). |
+| **Integrations** | **Universal Commerce (UCP)** | `PublicBaseUrl`, `AllowedAgents` (`["*"]`), `WebhookTimeoutSeconds` (`30`), capability toggles (`Checkout`/`Order` on; `Cart`/`IdentityLinking`/`CatalogSearch`/`CatalogLookup` off), extension toggles (`Discount`/`Fulfillment` on; `BuyerConsent`/`Ap2Mandates` off), and interactive UCP Flow Tester. |
+| **Integrations** | **AI & MCP** | Built-in OAuth 2.1 MCP server (`/merchello/mcp`): `Enabled` (`false`), `AllowWriteProposals` (`false`), optional `PublicBaseUrl`, `DailyToolCallQuota` (`2000`), `DefaultRateLimitPerMinute` (`60`), **Test MCP Connection**, **Connected AI Apps**, **Scoped API Keys**, and **AI Action Proposals** review queue. See [Built-In MCP Server](../ai/mcp-server.md). |
 
 !!! note "Configuration hygiene diagnostics"
     After saving Backoffice Store Settings, startup diagnostics (`LogStoreConfigurationDiagnosticsHandler`) and the **Store Configuration & Go-Live Readiness** health check (`store-configuration-readiness` under **Merchello → Health Checks**) warn if redundant merchant keys still linger in `appsettings.json`.
@@ -2331,19 +2331,19 @@ Merchello adapts its backoffice UI via `MerchelloStore.StoreMode`:
 | Aspect | Simple Mode (Fresh-Install Default) | Advanced Mode |
 | --- | --- | --- |
 | **Best for** | Single-location shops or studios | Multi-warehouse retailers, drop-ship/B2B catalogs, or 3PL fulfilment |
-| **Backoffice sidebar** | **Logistics** shows streamlined **Shipping** (`Merchello.SimpleShipping.Workspace`); hides **Warehouses**, **Suppliers**, and **Fulfilment Providers** | **Logistics** shows **Warehouses** and **Suppliers**, plus **Fulfilment Providers** (ShipBob, Supplier Direct) under **Configuration & Developer → Providers** |
+| **Backoffice sidebar** | **Logistics** shows streamlined **Shipping** (`Merchello.SimpleShipping.Workspace`); hides **Warehouses**, **Suppliers**, and **Fulfilment** providers | **Logistics** shows **Warehouses** and **Suppliers**, plus **Fulfilment** providers (ShipBob, Supplier Direct) under **Configuration → Providers** |
 | **Warehouse handling** | One managed default warehouse (`DefaultWarehouseId`) behind the scenes | Unlimited warehouses with priority order, per-warehouse stock, service regions, and carrier markups |
 | **Click & Collect / Local Pickup** | Enable local pickup, set pickup instructions, and manage operating hours directly under **Merchello → Logistics → Shipping** for the single default location | Configure local pickup per warehouse under **Merchello → Logistics → Warehouses** for multi-location Click & Collect |
 | **Checkout shipping labels** | Clean `"Shipping"` group label | Per-warehouse order groups and multi-origin split shipping |
 
 ### First-Run Setup Wizard
 
-- **Fresh installs** start in **Simple Mode** (`SetupCompleted = false`) and open a guided 5-step Setup Wizard (identity, country, currency, tax defaults, initial shipping) — or click **Set up with AI** to jump to **Store Settings → Integrations & Sync → AI & MCP**. When `Merchello:InstallSeedData` is `true`, Step 5 adds an optional **Install sample store data** toggle.
+- **Fresh installs** start in **Simple Mode** (`SetupCompleted = false`) and open a guided 5-step Setup Wizard (identity, country, currency, tax defaults, initial shipping) — or click **Set up with AI** to jump to **Store Settings → Integrations → AI & MCP**. When `Merchello:InstallSeedData` is `true`, Step 5 adds an optional **Install sample store data** toggle.
 - **Upgraded v1.x stores** with existing products, warehouses, or suppliers stay in **Advanced Mode** (`SetupCompleted = true`) automatically.
 
 ### Switching Modes
 
-Switch anytime in **Merchello → Configuration & Developer → Store Settings → Store & Currency** or via `IMerchelloStoreSettingsService.SwitchStoreModeAsync(targetMode, ct)`:
+Switch anytime in **Merchello → Configuration → Store Settings → General & Policies → Store & Currency** or via `IMerchelloStoreSettingsService.SwitchStoreModeAsync(targetMode, ct)`:
 
 - **Simple → Advanced:** Immediately unhides **Warehouses**, **Suppliers**, and **Fulfilment Providers**; your single location becomes your first warehouse with all products and shipping options intact.
 - **Advanced → Simple (≤ 1 warehouse rule):** Requires **at most one warehouse** in the database (otherwise returns a validation error). Sets that warehouse as `DefaultWarehouseId` and links any unlinked physical products to it.
@@ -2496,7 +2496,7 @@ SOURCE: docs/documentation/store-configuration/audit-trail.md
 
 Merchello includes an append-only, multi-store **Compliance Audit Trail** (`merchelloAuditTrailEntries`) that records commerce operations automatically across Backoffice staff sessions, **Scoped M2M Admin API Keys**, webhooks, storefront events, and scheduled jobs.
 
-Open **Merchello → Configuration & Developer → Audit Trail** (requires `Merchello.Settings.Read`; exports additionally require `Merchello.Customers.Export`) to filter events by entity type, action, source, UTC date range, search query, or correlation ID, inspect field-level diffs and related entity history, and export audit reports as **CSV**, **JSON**, or **PDF**.
+Open **Merchello → Configuration → Developer → Audit Trail** (requires `Merchello.Settings.Read`; exports additionally require `Merchello.Customers.Export`) to filter events by entity type, action, source, UTC date range, search query, or correlation ID, inspect field-level diffs and related entity history, and export audit reports as **CSV**, **JSON**, or **PDF**.
 
 ---
 
@@ -3250,7 +3250,7 @@ flowchart LR
 
 ## Merchant Setup (Backoffice First)
 
-1. Configure **Stripe**, **PayPal**, or **Braintree** under **Merchello → Configuration & Developer → Providers → Payments** with **Payment Vaulting enabled** and webhook signing configured so renewal, dunning, and trial-ending webhooks sync automatically.
+1. Configure **Stripe**, **PayPal**, or **Braintree** under **Merchello → Configuration → Providers → Payments** with **Payment Vaulting enabled** and webhook signing configured so renewal, dunning, and trial-ending webhooks sync automatically.
 2. Open any product under **Merchello → Catalog & Marketing → Products**, enable **Sell as a recurring subscription product** on the **Details** tab, and configure:
    - **Billing Interval (`BillingInterval`):** `Daily`, `Weekly`, `Monthly`, or `Yearly`
    - **Interval Count:** e.g., `3` + `Monthly` for quarterly billing
@@ -3259,7 +3259,7 @@ flowchart LR
      - **Stripe** dynamically creates inline `price_data` for the product and resolves the customer's default vaulted payment method automatically (including Stripe Checkout redirect sessions).
      - **PayPal** automatically creates a PayPal Catalog Product and Billing Plan on demand using deterministic `PayPal-Request-Id` idempotency keys, returning a safe `https://` `ApprovalRedirectUrl` surfaced on Order Confirmation, the Customer Account Portal, and Backoffice until the subscriber activates recurring billing.
      - **Braintree** requires a pre-created Plan ID in the Braintree Control Panel; checkout automatically guards and hides Braintree whenever a subscription product lacks `Braintree:PlanId`.
-3. Optionally create ready-to-enable **Subscription Emails** (`SubscriptionCreated`, `SubscriptionRenewed`, `SubscriptionPaymentFailed`, `SubscriptionTrialEnding`, `SubscriptionPaused`, `SubscriptionResumed`, `SubscriptionCancelled`, `SubscriptionEnded`) via **Merchello → Configuration & Developer → Emails** (**Create Starter Emails**).
+3. Optionally create ready-to-enable **Subscription Emails** (`SubscriptionCreated`, `SubscriptionRenewed`, `SubscriptionPaymentFailed`, `SubscriptionTrialEnding`, `SubscriptionPaused`, `SubscriptionResumed`, `SubscriptionCancelled`, `SubscriptionEnded`) via **Merchello → Configuration → Emails** (**Create Starter Emails**).
 4. Optionally create reusable **Subscribe & Save Selling Plan Groups** under **Merchello → Sales → Subscriptions → Selling Plans** to let shoppers choose **One-Time Purchase** OR **Subscribe & Save** (percentage off, fixed amount off, fixed recurring price, or **$0 upfront free trial**) across multiple intervals (weekly, monthly, quarterly, yearly), then attach groups to any product via the **Subscribe & Save Selling Plans** panel on the Product **Details** tab (existing single-cadence `Sell as a recurring subscription product` products continue working seamlessly via fallback).
 5. Manage live subscribers under **Merchello → Sales → Subscriptions** (`Trialing`, `Active`, `PastDue`, `Paused`, `Cancelled`, `Ended`, `Unpaid`), including one-click **Sync** from the payment provider, **Skip Next Delivery**, editable **Renewal Shipping Address** with recalculated shipping estimates, dunning failure counters/reasons, and clickable renewal invoice links.
 
@@ -3471,7 +3471,7 @@ flowchart LR
 
 ### 1. Configure Store Settings (`MerchelloStoreReviewsSettings`)
 
-Open **Merchello → Configuration & Developer → Store Settings → Returns & Reviews → Product Reviews** to configure all 15 store-scoped settings (persisted in `MerchelloStore` and synced via Store Config Sync):
+Open **Merchello → Configuration → Store Settings → Returns & Reviews → Product Reviews** to configure all 15 store-scoped settings (persisted in `MerchelloStore` and synced via Store Config Sync):
 
 | Setting | C# Property | Default | Behavior |
 | --- | --- | :---: | --- |
@@ -3493,7 +3493,7 @@ Open **Merchello → Configuration & Developer → Store Settings → Returns & 
 
 ### 2. Choose a Review Provider (`Providers → Reviews`)
 
-Navigate to **Merchello → Configuration & Developer → Providers → Reviews** to view, configure, test, and activate one of the **4 built-in `IReviewProvider` implementations** (or any custom provider discovered by `ExtensionManager`):
+Navigate to **Merchello → Configuration → Providers → Reviews** to view, configure, test, and activate one of the **4 built-in `IReviewProvider` implementations** (or any custom provider discovered by `ExtensionManager`):
 
 | Provider | Alias | Native Storage | Photos | Invitations | Configuration Fields |
 | --- | --- | :---: | :---: | :---: | --- |
@@ -3688,7 +3688,7 @@ builder.CreateUmbracoBuilder()
 `MerchelloSearchComposer` automatically registers:
 
 - **`UmbracoSearchProvider` (`umbraco-search`):** Preserves store-currency price indexing, indexed `storeIds` multi-store catalog & warehouse isolation, digital & exploded-bundle stock filtering, multi-language `ProductRootTranslation` variations without duplicate hit inflation, `NoIndex`/publish exclusion, per-store merchandising sorts, and incremental updates via `SearchIndexNotificationHandler` (including product, stock, review approval/status/deletion, order completion/cancellation, and collection changes).
-- **`Merchello_Products` in Umbraco `Settings → Search`:** Automatically registers `FieldOptions` for all facetable/sortable/range product fields, auto-configures the backing Examine index when `Umbraco.Cms.Search.Provider.Examine` is installed, and binds `MerchelloProductContentChangeStrategy` so you can monitor health/document count and trigger one-click rebuilds from either **Settings → Search** or **Merchello → Configuration & Developer → Providers → Search**.
+- **`Merchello_Products` in Umbraco `Settings → Search`:** Automatically registers `FieldOptions` for all facetable/sortable/range product fields, auto-configures the backing Examine index when `Umbraco.Cms.Search.Provider.Examine` is installed, and binds `MerchelloProductContentChangeStrategy` so you can monitor health/document count and trigger one-click rebuilds from either **Settings → Search** or **Merchello → Configuration → Providers → Search**.
 
 Optionally customize the index alias:
 
@@ -3702,10 +3702,10 @@ builder.AddMerchelloSearch(options =>
 
 ## Merchant Setup (Backoffice First)
 
-1. Navigate to **Merchello → Configuration & Developer → Providers → Search** (`/umbraco/section/merchello/workspace/merchello-providers/edit/providers/view/search`; legacy `?tab=search` deep-links auto-redirect here).
+1. Navigate to **Merchello → Configuration → Providers → Search** (`/umbraco/section/merchello/workspace/merchello-providers/edit/providers/view/search`; legacy `?tab=search` deep-links auto-redirect here).
 2. Activate **`lucene`** (fast in-process BM25 relevance scoring), **`database`** (zero-index SQL search), **`umbraco-search`** (when `Umbraco.Community.Merchello.Search` is installed), or your custom external search provider.
 3. Click **Rebuild Search Index** anytime to perform a full catalog reindex (incremental updates happen automatically whenever products, stock, collections, reviews, or orders change).
-4. Optional: To restrict public headless catalog endpoints to trusted frontend servers, enable **Require API Key for Headless Catalog** (`MerchelloStore.HeadlessCatalogRequireApiKey`) on your store, create an **MCP Scoped API Key** with `catalog:read` under **Merchello → Configuration & Developer → Store Settings → Integrations & Sync → AI & MCP** *(distinct from M2M Admin API Keys under **Configuration & Developer → API Keys**)*, and send it in the `X-Merchello-Api-Key` header.
+4. Optional: To restrict public headless catalog endpoints to trusted frontend servers, enable **Require API Key for Headless Catalog** (`MerchelloStore.HeadlessCatalogRequireApiKey`) on your store, create an **MCP Scoped API Key** with `catalog:read` under **Merchello → Configuration → Store Settings → Integrations → AI & MCP** *(distinct from M2M Admin API Keys under **Configuration → Developer → API Keys**)*, and send it in the `X-Merchello-Api-Key` header.
 
 ## Developer Customization (Custom `ISearchProvider`)
 
@@ -4473,15 +4473,15 @@ flowchart LR
     Context --> Ops["Sales, Catalog & Analytics\nScoped to active store\n(or Store badge column in All Stores)"]
 ```
 
-### `Stores` vs. `Store Settings` (Under Configuration & Developer)
+### `Stores` vs. `Store Settings` (Under Configuration)
 
-Under **Merchello → Configuration & Developer**, **Stores** sits at the top, followed directly by **Store Settings**:
+Under **Merchello → Configuration**, **Stores** sits at the top, followed directly by **Store Settings**:
 
 - **Stores** is your **multi-store directory and routing hub**: create or archive stores, bind domains/path prefixes/Umbraco site roots, restrict catalog products or warehouses using built-in pickers, manage per-store Umbraco User Group access, and inspect or revert provider overrides. Each store row also gives direct **Settings** and **Customize Checkout** shortcuts.
 - **Store Settings** always edits the **single store currently selected** in the sidebar **Active Store** switcher:
   - The workspace header and primary save button explicitly name the store you are editing (for example, `Store Settings — UK Flagship` and `Save UK Flagship Settings`), alongside an inline quick-switcher.
   - Saving validates that the payload's `StoreKey` still matches your active store (`409 Conflict` if changed in another tab), preventing accidental cross-store overwrites.
-  - *(System-wide Search Providers live under **Merchello → Configuration & Developer → Providers → Search** rather than Store Settings, keeping every Store Settings view strictly store-scoped.)*
+  - *(System-wide Search Providers live under **Merchello → Configuration → Providers → Search** rather than Store Settings, keeping every Store Settings view strictly store-scoped.)*
 
 ### Using `All Stores` Mode
 
@@ -4503,7 +4503,7 @@ Follow these steps to add a second (or third) storefront—for example, keeping 
 
 ### 1. Create the Store
 
-1. Open **Merchello → Configuration & Developer → Stores** and click **Create Store**.
+1. Open **Merchello → Configuration → Stores** and click **Create Store**.
 2. Fill in the core identity fields:
    - **Display Name:** e.g. `UK Flagship` (the **Store Key** auto-slugifies, e.g. `uk-flagship`, or customize to a short URL-safe key like `uk`).
    - **Store Currency:** Base accounting currency for baskets, invoices, and reporting (e.g. `GBP`). *(Remember: currency locks permanently once the store's first invoice is created.)*
@@ -4558,7 +4558,7 @@ Click **Settings** or **Customize Checkout** on the store row (or switch into th
 
 ### 6. Configure Global vs. Store-Override Providers & Webhooks
 
-Open **Merchello → Configuration & Developer → Providers** (**Payments**, **Shipping**, **Tax**, **Fulfilment**, **Exchange Rates**, **Address Lookup**, **Reviews**, and **Search**):
+Open **Merchello → Configuration → Providers** (**Payments**, **Shipping**, **Tax**, **Fulfilment**, **Exchange Rates**, **Address Lookup**, **Reviews**, and **Search**):
 
 - **Global Defaults:** Configure a provider once globally (for example, your shared Frankfurter FX or ShipBob account) and every store inherits it automatically. (**Providers → Search** is always system-wide/Global and shared across all stores.)
 - **Store Overrides:** For Payments, Shipping, Tax, Fulfilment, Exchange Rates, Address Lookup, and Reviews, switch to a specific store (e.g. `UK Flagship`) and save store-specific provider credentials (for example, a UK Stripe merchant account with its own publishable key, secret key, and webhook signing secret). Merchello partitions provider caches by `storeId` and instantiates isolated provider instances so credentials never leak between stores.
@@ -4590,7 +4590,7 @@ Open **Merchello → Configuration & Developer → Providers** (**Payments**, **
 
 ### Config Sync (`uSync` & `Deploy`)
 
-- **Core Config Sync (`Store Settings → Integrations & Sync → Config Sync`):** Exports and imports deterministic, zero-PII, zero-secret JSON configuration per store with dry-run diffs.
+- **Core Config Sync (`Developer → Config Sync`):** Exports and imports deterministic, zero-PII, zero-secret JSON configuration per store with dry-run diffs.
 - **`Umbraco.Community.Merchello.uSync`:** Persists one file per store under `uSync/v17/Merchello/{storeKey}.config` (`2.x`), `uSync/v18/Merchello/{storeKey}.config` (`3.x`), or `uSync/v19/Merchello/{storeKey}.config` (`4.x`) alongside `{storeKey}.json`, making multi-store promotions from `Dev → Staging → Prod` clean and Git-diffable.
 
 ---
@@ -4643,16 +4643,16 @@ Merchello supports three storefront topologies—and you can mix them in the sam
 
 | Topology | Example URLs | Best For | Umbraco Setup Required |
 | --- | --- | --- | --- |
-| **Option A: Dedicated Hostnames + Umbraco Site Roots** | `https://us.brand.com/`<br>`https://uk.brand.com/`<br>`https://eu.brand.com/` | Separate brands or regional sites with distinct domains and editorial content trees | One Umbraco root node per store + **Culture and Hostnames** + bind Hostname & Site Root in **Merchello → Configuration & Developer → Stores** |
-| **Option B: Shared Hostname + Path Prefixes + Umbraco Site Roots** | `https://brand.com/`<br>`https://brand.com/uk/`<br>`https://brand.com/eu/` | Regional storefronts on one domain—with identical local/staging/prod URLs | One Umbraco root node per store + **Culture and Hostnames** (`/uk`, `/eu`) + blank/`*` Hostname & `/uk` Path Prefix in **Merchello → Configuration & Developer → Stores** |
-| **Option C: Path Prefix Without Extra Umbraco Roots (or Headless SPA)** | `/eu/{product-slug}`<br>`/eu/checkout`<br>or SPA sending `X-Merchello-Store: eu` | Headless frontends (Next.js/Nuxt/Vue), B2B checkout portals, or fast multi-currency checkouts sharing one CMS tree | **Zero extra Umbraco roots**—set blank/`*` Hostname + `/eu` Path Prefix in **Merchello → Configuration & Developer → Stores** (or pass `X-Merchello-Store` from your SPA) |
+| **Option A: Dedicated Hostnames + Umbraco Site Roots** | `https://us.brand.com/`<br>`https://uk.brand.com/`<br>`https://eu.brand.com/` | Separate brands or regional sites with distinct domains and editorial content trees | One Umbraco root node per store + **Culture and Hostnames** + bind Hostname & Site Root in **Merchello → Configuration → Stores** |
+| **Option B: Shared Hostname + Path Prefixes + Umbraco Site Roots** | `https://brand.com/`<br>`https://brand.com/uk/`<br>`https://brand.com/eu/` | Regional storefronts on one domain—with identical local/staging/prod URLs | One Umbraco root node per store + **Culture and Hostnames** (`/uk`, `/eu`) + blank/`*` Hostname & `/uk` Path Prefix in **Merchello → Configuration → Stores** |
+| **Option C: Path Prefix Without Extra Umbraco Roots (or Headless SPA)** | `/eu/{product-slug}`<br>`/eu/checkout`<br>or SPA sending `X-Merchello-Store: eu` | Headless frontends (Next.js/Nuxt/Vue), B2B checkout portals, or fast multi-currency checkouts sharing one CMS tree | **Zero extra Umbraco roots**—set blank/`*` Hostname + `/eu` Path Prefix in **Merchello → Configuration → Stores** (or pass `X-Merchello-Store` from your SPA) |
 
 === "Option A: Dedicated Hostnames + Roots"
 
     1. In Umbraco **Content**, create a root node per storefront (for example **US Store**, **UK Flagship**, **EU Store**).
     2. Right-click each root node → **Culture and Hostnames** and assign its domain (`us.brand.com`, `uk.brand.com`, `eu.brand.com`).
     3. Link each root to its Merchello store in **either** place:
-       - **In Merchello (recommended):** Open **Merchello → Configuration & Developer → Stores → Manage → Domains & Routing**, enter the **Hostname** (`uk.brand.com`), leave **Path Prefix** empty, and select **UK Flagship** in the **Umbraco Site Root** dropdown.
+       - **In Merchello (recommended):** Open **Merchello → Configuration → Stores → Manage → Domains & Routing**, enter the **Hostname** (`uk.brand.com`), leave **Path Prefix** empty, and select **UK Flagship** in the **Umbraco Site Root** dropdown.
        - **On the Document Type (optional):** Add a property with alias `merchelloStorePicker` using the built-in **Merchello Store Picker** (`Merchello.PropertyEditorUi.StorePicker`) property editor to your site root Document Type and pick the store on each root node.
     4. Product pages (`https://uk.brand.com/canvas-tote-bag`) and checkout (`https://uk.brand.com/checkout`) automatically resolve to `uk`.
 
@@ -4660,7 +4660,7 @@ Merchello supports three storefront topologies—and you can mix them in the sam
 
     1. In Umbraco **Content**, create your primary root node (`Home`) plus regional root nodes (e.g. `UK Store`, `EU Store`).
     2. Right-click `UK Store` → **Culture and Hostnames** and assign `/uk` (and `/eu` on `EU Store`).
-    3. In **Merchello → Configuration & Developer → Stores → UK Flagship → Manage → Domains & Routing**:
+    3. In **Merchello → Configuration → Stores → UK Flagship → Manage → Domains & Routing**:
        - Leave **Hostname** blank *(or `*`)* so the binding works on `localhost`, staging, and production.
        - Set **Path Prefix** to `/uk`.
        - Select **UK Store** under **Umbraco Site Root**.
@@ -4671,7 +4671,7 @@ Merchello supports three storefront topologies—and you can mix them in the sam
 
 === "Option C: Path Prefix Only / Headless SPA"
 
-    1. In **Merchello → Configuration & Developer → Stores → EU B2B → Manage → Domains & Routing**, leave **Hostname** blank, set **Path Prefix** to `/eu`, and leave **Umbraco Site Root** as *None*.
+    1. In **Merchello → Configuration → Stores → EU B2B → Manage → Domains & Routing**, leave **Hostname** blank, set **Path Prefix** to `/eu`, and leave **Umbraco Site Root** as *None*.
     2. Virtual routes (`/eu/{product-slug}` and `/eu/checkout`) resolve the `eu` store immediately without creating a duplicate Umbraco tree. If a shopper visits `/eu/checkout` with an empty basket and no Umbraco root exists at `/eu/`, Merchello redirects safely to `/`.
     3. For a fully headless SPA (`EnableCheckout: false`, `EnableProductRendering: false`), map each frontend locale/domain to its `storeKey` and include `X-Merchello-Store: {storeKey}` on every `/api/merchello/*` request.
 
@@ -4822,7 +4822,7 @@ Every store gets its own independent checkout experience across all three custom
 
 ### Layer 1: No-Code Per-Store Branding & Policies (Recommended First)
 
-Open **Merchello → Configuration & Developer → Stores** and click **Customize Checkout** on any store (or switch stores and open **Store Settings → Checkout & Branding → Checkout & Appearance** and **Store & Operations → Policies & Legal**):
+Open **Merchello → Configuration → Stores** and click **Customize Checkout** on any store (or switch stores and open **Store Settings → Checkout & Branding → Checkout & Appearance** and **Store & Operations → Policies & Legal**):
 
 - Brand colors (`Primary`, `Accent`, `Background`, `Text`, `Error`), header background color/image (header text automatically picks high-contrast dark or light ink), logo image/width/alignment, heading & body fonts.
 - `BillingPhoneRequired`, custom analytics script URL (e.g. separate GA4 container per brand), confirmation redirect URL (e.g. `/uk/thank-you`), Order Terms checkbox, and Terms/Privacy modal content.
@@ -4916,7 +4916,7 @@ When caching custom store-specific data through `ICacheService`, namespace keys 
     Your page URL has `/uk`, but `POST /api/merchello/storefront/basket/add` does not. Emit `<meta name="merchello-store" content="@StoreContext.CurrentStoreKey" />` in your layout and include `X-Merchello-Store: {storeKey}` (or `?storeId={storeKey}`) on every `/api/merchello/*` `fetch()` call.
 
 ??? question "A product returns `404` on `/uk/canvas-tote-bag` even though `/canvas-tote-bag` loads"
-    Open **Merchello → Configuration & Developer → Stores → UK Flagship → Manage → Catalog & Warehouses**. If **Restrict catalog to assigned products** is enabled, only products picked in that allow-list are routable and searchable on `uk`.
+    Open **Merchello → Configuration → Stores → UK Flagship → Manage → Catalog & Warehouses**. If **Restrict catalog to assigned products** is enabled, only products picked in that allow-list are routable and searchable on `uk`.
 
 ??? question "My UK Stripe (or ShipBob) webhook returns `400 Bad Request` on signature verification"
     Store-override providers use isolated encrypted secrets. Update the webhook endpoint in that gateway's dashboard to include the store key suffix:
@@ -4969,7 +4969,7 @@ When a shopper matches a **Fixed Price List** (for example, Store base currency 
 1. Merchello stores `PresentmentUnitPriceOverride = 22.99`, `PriceListId`, and `MarketId` on the basket line item.
 2. The customer is charged **exactly `€22.99`**—never drifting to `€22.98` or `€23.00` from reverse FX division.
 3. At invoice creation, Merchello locks `PricingExchangeRate` and populates `Invoice.*InStoreCurrency` (`Round(22.99 / fxRate)`) for accurate single-currency accounting and analytics.
-4. **Optional Basket Price Freeze (`IPriceFreezerService`):** Enable `FreezeBasketPrices` (`PriceFreezeDurationMinutes`, default `1440` min = 24h) under **Merchello → Configuration & Developer → Store Settings → Store & Operations → Store & Currency** to lock `FrozenUnitPrice` / `PriceFrozenAtUtc` on basket items so mid-session catalog edits or flash-sale changes never surprise shoppers during checkout.
+4. **Optional Basket Price Freeze (`IPriceFreezerService`):** Enable `FreezeBasketPrices` (`PriceFreezeDurationMinutes`, default `1440` min = 24h) under **Merchello → Configuration → Store Settings → Store & Operations → Store & Currency** to lock `FrozenUnitPrice` / `PriceFrozenAtUtc` on basket items so mid-session catalog edits or flash-sale changes never surprise shoppers during checkout.
 
 ## Merchant Setup (Backoffice First)
 
@@ -5711,7 +5711,7 @@ flowchart LR
 
 ## Store-Level Returns & RMA Policy
 
-Configure return policy defaults (and manage Return Reasons) per store under **Merchello → Configuration & Developer → Store Settings → Returns & Reviews → Returns & RMA** (policy settings persist in `MerchelloStore.Returns` when you click **Save**, while Return Reasons auto-save immediately; both are included in Config Sync snapshots):
+Configure return policy defaults (and manage Return Reasons) per store under **Merchello → Configuration → Store Settings → Returns & Reviews → Returns & RMA** (policy settings persist in `MerchelloStore.Returns` when you click **Save**, while Return Reasons auto-save immediately; both are included in Config Sync snapshots):
 
 - **Customer Self-Service Returns (`EnableCustomerSelfServiceReturns`):** Enable or disable customer-initiated returns from `<merchello-account-portal>`.
 - **Return Window (`ReturnWindowDays`):** Maximum number of days after order shipment/delivery during which customers can request a return (`0` = no time limit).
@@ -5751,7 +5751,7 @@ During **Receive & Inspect**, warehouse staff grade each returned line item (`Ne
 
 ## Return Reasons Configuration
 
-Seven standard return reasons are seeded automatically per store on startup (`EnsureDefaultReturnReasonsHandler`), including `"Other"` with **Comment Required** enabled. Manage reasons alongside the return policy under **Merchello → Configuration & Developer → Store Settings → Returns & Reviews → Returns & RMA** (changes to Return Reasons auto-save immediately, whereas the policy fields above use the workspace **Save** button):
+Seven standard return reasons are seeded automatically per store on startup (`EnsureDefaultReturnReasonsHandler`), including `"Other"` with **Comment Required** enabled. Manage reasons alongside the return policy under **Merchello → Configuration → Store Settings → Returns & Reviews → Returns & RMA** (changes to Return Reasons auto-save immediately, whereas the policy fields above use the workspace **Save** button):
 
 - **Per-Store Isolation & Cloning:** Return reasons are scoped per store (`ReturnReason.StoreId`), cloned when creating stores from an existing template, and included in Config Sync snapshots.
 - **Drag-and-Drop Ordering:** Reorder reasons via drag-and-drop handles or keyboard **Move up / Move down** buttons (`PUT /return-reasons/reorder`), toggle Active inline, and add/edit reasons in a dedicated sidebar modal.
@@ -5900,14 +5900,14 @@ flowchart LR
 
 ## Custom Order Sub-Statuses (`CustomOrderStatus`)
 
-1. Open **Merchello → Configuration & Developer → Store Settings → Orders & Documents → Order Statuses** and click **+ Add Custom Status**.
+1. Open **Merchello → Configuration → Store Settings → Orders & Documents → Order Statuses** and click **+ Add Custom Status**.
 2. Configure **Name**, **Alias**, badge **Color**, and **Mapped Core Status** (all 10 `OrderStatus` values: `Pending`, `AwaitingStock`, `ReadyToFulfill`, `Processing`, `PartiallyShipped`, `Shipped`, `Completed`, `Cancelled`, `OnHold`, `FulfilmentFailed`).
 3. Optionally bind a **Trigger Email Topic** or **Trigger Webhook Topic** (`order.custom_status_changed` / `OrderCustomStatusChangedNotification`).
 4. Assign sub-statuses inline on Order Detail or automate them via the `Set Order Custom Status` action in **Umbraco Automate** ([Automation Triggers](../automation/triggers.md)).
 
 ## Print & Export Templates (`DocumentTemplate`)
 
-1. Open **Merchello → Configuration & Developer → Store Settings → Orders & Documents → Document Templates** to customize built-in PDF templates (with one-click **Reset to Default**) or create custom **Print** (`PDF` / `HTML`) and **Export** (`CSV` / `XML` / `JSON`) templates bound to `Invoice`, `Order`, or `Shipment`. Optional custom `.cshtml` Razor views must reside under `~/Views/Merchello/Print/` (for print templates) or `~/Views/Merchello/Export/` (for export templates).
+1. Open **Merchello → Configuration → Store Settings → Orders & Documents → Document Templates** to customize built-in PDF templates (with one-click **Reset to Default**) or create custom **Print** (`PDF` / `HTML`) and **Export** (`CSV` / `XML` / `JSON`) templates bound to `Invoice`, `Order`, or `Shipment`. Optional custom `.cshtml` Razor views must reside under `~/Views/Merchello/Print/` (for print templates) or `~/Views/Merchello/Export/` (for export templates).
 2. **Structured PDF Customizer (`DocumentTemplate.PdfSettings`):** Every Print PDF template (including built-in **Invoice**, **Packing Slip**, and **Warehouse Pick List**) supports per-template **Paper Size** (`A4`, `US Letter`, `US Legal`), **Custom Document Title**, **Logo Override** (via Umbraco Media Picker, falling back to Store Logo), **Accent Colour**, **Tax / VAT Registration ID Override**, **Payment Status Stamp** toggle, **Custom Header Text**, **Bank / Wire Transfer Details**, **Custom Footer Text**, and individual **Column & Section Toggles** (`SKU`, `Quantity`, `Unit Price`, `Tax %`, `Line Total`, `Addresses`, `Order Metadata`, `Totals`).
 3. **Editable HTML-to-PDF Templates (`DocumentTemplate.TemplateContent`):** Leave `TemplateContent` blank to use the native structured PDF layout, or enter clean HTML with `{{token}}` placeholders (e.g., `{{invoice.invoiceNumber}}`, `{{store.name}}`) and native structured blocks (`{{block:addresses}}`, `{{block:lineItems}}`, `{{block:totals}}`, `{{block:bankDetails}}`, `{{block:orderMeta}}`, protected against second-order injection via per-render cryptographic nonces)—or load one-click **Invoice**, **Packing Slip**, or **Gift Receipt** starter presets. Custom HTML templates with `DocumentOutputFormat.Pdf` are sanitized and converted directly into multi-page PDFsharp PDFs (`IDocumentHtmlToPdfRenderer`, scoping Packing Slips per order with exploded bundle components and zero headless browser dependencies), while `DocumentOutputFormat.Html` continues returning `text/html; charset=utf-8` verbatim. For CSV exports, select from the canonical 18-column catalog (`GET /umbraco/api/v1/document-templates/csv-columns`, including `TrackingNumbers`) in `TemplateContent`.
 4. **Live Sample Preview:** Click **Preview** in the Document Templates table or inside the customizer modal (`POST /umbraco/api/v1/document-templates/preview`) to inspect rendered Print (`PDF` / `HTML`) or **CSV-only** Export output against sample order data (with an optional **Hide Prices** toggle for Print templates) before saving. (`XML` and `JSON` export templates are not supported by the live sample preview endpoint.)
@@ -5920,7 +5920,7 @@ var pdf = await orderDocumentRenderer.RenderInvoicePdfAsync(
 // pdf.Content (byte[]), pdf.ContentType ("application/pdf"), pdf.FileName
 ```
 
-Use `IOrderExportRenderer` for batch CSV/XML/JSON exports. Configure invoice number templates (`INV-{YYYY}-{MM}-{SEQ:0000}`) in **Merchello → Configuration & Developer → Store Settings → Store & Operations → Store & Currency**, or replace `IInvoiceNumberGenerator` in DI for ERP-synchronized numbering.
+Use `IOrderExportRenderer` for batch CSV/XML/JSON exports. Configure invoice number templates (`INV-{YYYY}-{MM}-{SEQ:0000}`) in **Merchello → Configuration → Store Settings → Store & Operations → Store & Currency**, or replace `IInvoiceNumberGenerator` in DI for ERP-synchronized numbering.
 
 ## PDF Generation (`IPdfService`)
 
@@ -6026,7 +6026,7 @@ Merchello supports code-based and automatic discounts across four categories —
 - **`BuyXGetY`:** Evaluated by [`IBuyXGetYCalculator`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Services/Interfaces/IBuyXGetYCalculator.cs) via `DiscountBuyXGetYConfig`: `BuyXTriggerType` (`MinimumQuantity`/`MinimumPurchaseAmount`), buy/get `DiscountTargetType` rules, `DiscountValueType`, `BuyXGetYSelectionMethod` (`Cheapest`/`MostExpensive`), and `PerOrderUsageLimit`.
 - **`FreeShipping` (Full, Percentage, Fixed & Multi-Warehouse):** Uses `DiscountFreeShippingConfig` (`FreeShippingCountryScope`: `AllCountries`/`SelectedCountries`/`ExcludedCountries`; optional `ExcludeRatesOverAmount`/`ExcludeRatesOverValue`; optional `AllowedShippingOptionIds`) with `DiscountValueType.Free` (`100%` off), `Percentage` (e.g. `50%` off shipping), or `FixedAmount` (e.g. `$10` off shipping). On multi-warehouse baskets, Merchello evaluates `AllowedShippingOptionIds` and `ExcludeRatesOverAmount` **per shipping group** so eligible warehouse shipments are discounted without all-or-nothing rejection.
 - **Caps, First-Order-Only & Channel/Market Scoping:** Set `MaxDiscountAmount` to cap maximum savings on any category (proportionally scaled across product/BXGY lines), toggle `FirstOrderOnly = true` to restrict promotions to first-time buyers (enforced by both `CustomerId` and normalized guest email while ignoring cancelled/deleted orders and the active basket's unpaid invoice), and optionally scope discounts to `AllowedChannels` (`web`, `ucp`, `draft`, `api`, `pos`) and/or `AllowedMarketIds`.
-- **Priority vs. Best Discount Wins (`MerchelloStore.DiscountSelectionMode`):** Configure conflict resolution in **Merchello → Configuration & Developer → Store Settings → Store & Currency**: **`Priority`** *(default)* evaluates compatible discounts by ascending `Priority` (lower runs first, default `1000`); **`BestDiscountWins`** evaluates valid combinable subsets and automatically applies the combination that saves the shopper the most money. Two discounts stack only when **both** permit combining with each other's category (`CanCombineWithProductDiscounts`, `CanCombineWithOrderDiscounts`, `CanCombineWithShippingDiscounts`).
+- **Priority vs. Best Discount Wins (`MerchelloStore.DiscountSelectionMode`):** Configure conflict resolution in **Merchello → Configuration → Store Settings → General & Policies → Store & Currency**: **`Priority`** *(default)* evaluates compatible discounts by ascending `Priority` (lower runs first, default `1000`); **`BestDiscountWins`** evaluates valid combinable subsets and automatically applies the combination that saves the shopper the most money. Two discounts stack only when **both** permit combining with each other's category (`CanCombineWithProductDiscounts`, `CanCombineWithOrderDiscounts`, `CanCombineWithShippingDiscounts`).
 - **Store-scoped promo codes:** In multi-store setups, discounts are scoped per store so two stores can run identical promo codes (e.g. `WELCOME10`) with completely independent rules and values.
 
 ## Composable Rules, Coupon Pools, Tiers & Fee Waivers
@@ -6284,7 +6284,7 @@ SOURCE: docs/documentation/payments/payment-system-overview.md
 Merchello separates payments into three layers so gateways, wallets, and offline B2B flows swap cleanly without rewriting checkout:
 
 1. **Payment Provider (`IPaymentProvider`):** Gateway plugin talking to external APIs, rendering/redirecting UI, and verifying webhooks across **17 built-in providers** ([Built-in Payment Providers](payment-providers.md)).
-2. **Payment Methods:** Individual checkout options (Cards, Apple Pay, PayPal, iDEAL, Purchase Order, etc.) toggled, labeled, and ordered in **Merchello → Configuration & Developer → Providers → Payments** (with optional per-method `PaymentFeeType` fees).
+2. **Payment Methods:** Individual checkout options (Cards, Apple Pay, PayPal, iDEAL, Purchase Order, etc.) toggled, labeled, and ordered in **Merchello → Configuration → Providers → Payments** (with optional per-method `PaymentFeeType` fees).
 3. **Payment Lifecycle (`IPaymentService`):** Central orchestration for invoice creation, exchange-rate locking, idempotent recording, capture/void, refunds, disputes, and status calculation ([`IPaymentService.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/Interfaces/IPaymentService.cs)).
 
 !!! warning "Single source of truth for payment status"
@@ -6320,7 +6320,7 @@ flowchart TB
 
 ## Payment Method Fees & Fee Waivers
 
-Attach optional fixed or percentage surcharges per payment method (for example, corporate card handling fees or COD fees) under **Merchello → Configuration & Developer → Providers → Payments → Methods**, or via `PUT /umbraco/api/v1/payment-providers/{id}/methods/{alias}` (`UpdatePaymentMethodSettingDto`):
+Attach optional fixed or percentage surcharges per payment method (for example, corporate card handling fees or COD fees) under **Merchello → Configuration → Providers → Payments → Methods**, or via `PUT /umbraco/api/v1/payment-providers/{id}/methods/{alias}` (`UpdatePaymentMethodSettingDto`):
 
 | Field (`PaymentMethodSetting`) | Purpose |
 | --- | --- |
@@ -6402,7 +6402,7 @@ SOURCE: docs/documentation/payments/payment-providers.md
 
 # Built-in Payment Providers
 
-Merchello ships **17 built-in payment providers** discovered automatically by `ExtensionManager` and managed under **Merchello → Configuration & Developer → Providers → Payments**. Run multiple providers side-by-side (e.g. Stripe + PayPal + regional EU gateways + Gift Card split-tender + Zero-Value `$0` checkout + Manual Purchase Orders) and optionally attach fixed or percentage **Payment Method Fees** (`PaymentFeeType`) per method.
+Merchello ships **17 built-in payment providers** discovered automatically by `ExtensionManager` and managed under **Merchello → Configuration → Providers → Payments**. Run multiple providers side-by-side (e.g. Stripe + PayPal + regional EU gateways + Gift Card split-tender + Zero-Value `$0` checkout + Manual Purchase Orders) and optionally attach fixed or percentage **Payment Method Fees** (`PaymentFeeType`) per method.
 
 !!! warning "Alias stability & store-scoped webhooks"
     A provider's `Alias` is immutable—it drives webhook URLs (`/umbraco/merchello/webhooks/payments/{alias}`, or `/umbraco/merchello/webhooks/payments/{alias}/{storeKey}` for multi-store overrides), stored settings, and `Payment.PaymentProviderAlias`.
@@ -6435,7 +6435,7 @@ Capabilities declared by each provider's `PaymentProviderMetadata`, `GetAvailabl
 
 ## Setup, Sandbox Testing & Going Live
 
-1. **Read Setup Instructions (`?`):** In **Merchello → Configuration & Developer → Providers → Payments**, click `?` on any provider for portal steps and test cards.
+1. **Read Setup Instructions (`?`):** In **Merchello → Configuration → Providers → Payments**, click `?` on any provider for portal steps and test cards.
 2. **Configure in Test Mode:** Keep **Test Mode** (`IsTestMode`) enabled and enter sandbox keys (sensitive fields encrypt at rest and mask in UI). **Stripe**, **Mollie**, **Nets Easy**, **Revolut**, and **Amazon Pay** enforce key-prefix parity (`*_test_*` / `test_*` / `test-*` / `sk_sandbox_*` / `SANDBOX-*` vs live prefixes) against **Test Mode** on save.
 3. **Enable & order methods:** Toggle **In Checkout**, configure per-method labels/visibility under **Methods**, and inspect the live **Checkout Preview**.
 4. **Test & wire webhooks:** Open the provider's **Test** modal (**Session / Payment / Express**, **Webhooks** simulator, **Payment Links / Vault**). For live sandbox webhooks on `localhost`, use the provider CLI (e.g. `stripe listen --forward-to https://localhost:<port>/umbraco/merchello/webhooks/payments/stripe`) or an HTTPS tunnel. Redirect providers return to `/checkout/return` and `/checkout/cancel` (allowlist `/checkout/return` if required by the gateway).
@@ -6600,11 +6600,11 @@ Merchello supports **flat-rate** destination-based shipping and **dynamic real-t
 
 ### Simple Mode vs Advanced Mode
 
-Configured under **Merchello → Configuration & Developer → Store Settings** ([Store Settings & Modes](../store-configuration/store-settings.md)):
+Configured under **Merchello → Configuration → Store Settings** ([Store Settings & Modes](../store-configuration/store-settings.md)):
 
 - **Simple Mode** (single-warehouse default): manage **Shipping Rates**, **Destinations**, **Dispatch Address**, and **Click & Collect / Local Pickup** under **Merchello → Logistics → Shipping**. Globally enabled dynamic carriers work automatically in Simple Mode once a Dispatch Address is set. Checkout displays a single `"Shipping"` group label.
 - **Advanced Mode** (multi-warehouse, supplier, or 3PL): manage regions, flat-rate options, multi-location Click & Collect, and per-warehouse `WarehouseProviderConfig` overrides (enable/disable toggles, percentage markups, transit-day overrides, and service exclusions) under **Merchello → Logistics → Warehouses → [Warehouse]**.
-- **Global carrier credentials** always live under **Merchello → Configuration & Developer → Providers → Shipping** in both modes.
+- **Global carrier credentials** always live under **Merchello → Configuration → Providers → Shipping** in both modes.
 
 ### Checkout Prerequisites
 
@@ -6613,7 +6613,7 @@ If checkout shows *"No shipping options available"*, verify:
 1. **Warehouse origin address:** At least one warehouse has an origin country and postal code (created automatically by the Simple Mode Setup Wizard).
 2. **Service regions enabled:** The warehouse covers the customer's shipping country/state (`Warehouse.CanServeRegion()`).
 3. **Products assigned & packaged:** Each shippable product is linked to that warehouse (in stock or untracked) with package weights/dimensions for weight tiers or live carriers.
-4. **Rates configured:** At least one Flat Rate option, **Click & Collect / Local Pickup**, **or** a Dynamic Provider enabled globally (**Merchello → Configuration & Developer → Providers → Shipping**) with a Dispatch/Origin Address set (and not disabled or excluding all services via per-warehouse `WarehouseProviderConfig` in Advanced Mode).
+4. **Rates configured:** At least one Flat Rate option, **Click & Collect / Local Pickup**, **or** a Dynamic Provider enabled globally (**Merchello → Configuration → Providers → Shipping**) with a Dispatch/Origin Address set (and not disabled or excluding all services via per-warehouse `WarehouseProviderConfig` in Advanced Mode).
 
 ## Architecture & Single Sources of Truth
 
@@ -6873,13 +6873,13 @@ Merchello models product tax using **Tax Groups**, geographic **Tax Group Rates*
 
 | Store Scenario | Recommended Provider | How to Configure |
 | --- | --- | --- |
-| **Single-rate domestic store** | **Manual Tax Rates** (default) | **Merchello → Configuration & Developer → Providers → Tax → Manual Tax Rates → Configure**: create one Tax Group (e.g., `"Standard"`) and assign it to every product. |
-| **UK / EU VAT store** | **Manual Tax Rates** (or **Stripe Tax** / **Avalara** for multi-country OSS VAT) | Create **Standard**, **Reduced**, and **Zero-Rated** groups; add country rate overrides (`GB` 20%, `DE` 19%, `FR` 20%); enable **Display Prices Including Tax** (or **Prices Include Tax**) in **Merchello → Configuration & Developer → Store Settings → Store & Currency**; set shipping tax to **Proportional** ([Shipping Tax](shipping-tax.md)). |
+| **Single-rate domestic store** | **Manual Tax Rates** (default) | **Merchello → Configuration → Providers → Tax → Manual Tax Rates → Configure**: create one Tax Group (e.g., `"Standard"`) and assign it to every product. |
+| **UK / EU VAT store** | **Manual Tax Rates** (or **Stripe Tax** / **Avalara** for multi-country OSS VAT) | Create **Standard**, **Reduced**, and **Zero-Rated** groups; add country rate overrides (`GB` 20%, `DE` 19%, `FR` 20%); enable **Display Prices Including Tax** (or **Prices Include Tax**) in **Merchello → Configuration → Store Settings → General & Policies → Store & Currency**; set shipping tax to **Proportional** ([Shipping Tax](shipping-tax.md)). |
 | **US sales tax (multi-state / local)** | **Avalara AvaTax**, **Stripe Tax**, or **TaxJar** | Keep **Display Prices Including Tax** off, enter fallback Manual rates, and map every Tax Group to provider tax codes in [Tax Providers](tax-providers.md). |
 
 ## Tax Groups and Geographic Rates
 
-A **Tax Group** defines a product tax category (`Id`, `Name`, fallback `TaxPercentage` `0`–`100`) managed under **Merchello → Configuration & Developer → Providers → Tax → Manual Tax Rates → Configure** (Product tab) and assigned on `ProductRoot.TaxGroupId`.
+A **Tax Group** defines a product tax category (`Id`, `Name`, fallback `TaxPercentage` `0`–`100`) managed under **Merchello → Configuration → Providers → Tax → Manual Tax Rates → Configure** (Product tab) and assigned on `ProductRoot.TaxGroupId`.
 
 !!! warning "Preserve `TaxGroupId` end-to-end"
     `TaxGroupId` must flow unchanged from `ProductRoot` → basket `LineItem` → order `LineItem` → `TaxableLineItem` sent to tax providers. Avalara, Stripe Tax, and TaxJar rely on it to resolve mapped product tax codes.
@@ -6905,7 +6905,7 @@ Resolved rates cache for 5 minutes via `ICacheService` (`merchello:tax-rate:` / 
 
 ## Tax-Inclusive (Gross) vs. Tax-Exclusive (Net) Pricing
 
-Configure under **Merchello → Configuration & Developer → Store Settings → Store & Operations → Store & Currency** (with live Gross/Net calculator preview) or per `Market`:
+Configure under **Merchello → Configuration → Store Settings → Store & Operations → Store & Currency** (with live Gross/Net calculator preview) or per `Market`:
 
 - **Net Base Pricing (`PricesIncludeTax = false`, default):** Prices store net of tax; enable `DisplayPricesIncTax = true` to multiply net prices by the visitor's rate for display.
 - **Gross Base Pricing (`PricesIncludeTax = true`):** Enter retail VAT-inclusive prices directly (e.g., `£19.99` @ 20% VAT). `ITaxCalculationService` backs out tax penny-accurately (`net = Round(gross / (1 + rate))`, `tax = gross - net` → Net `£16.66` + VAT `£3.33` = `£19.99`), applies discounts to gross before VAT back-out, and backs out proportional shipping VAT when `ShippingPricesIncludeTax = true`.
@@ -6973,15 +6973,15 @@ Merchello ships a built-in **Model Context Protocol (MCP)** server (`Streamable 
 
 ## Quick Start & Connecting Clients
 
-1. Open **Merchello → Store Settings → Integrations & Sync → AI & MCP**, toggle **Enable MCP Server** (and optionally **Allow AI Write Proposals**), click **Save settings**, and run **Test MCP Connection**.
+1. Open **Merchello → Store Settings → Integrations → AI & MCP**, toggle **Enable MCP Server** (and optionally **Allow AI Write Proposals**), click **Save settings**, and run **Test MCP Connection**.
 2. **Claude.ai / ChatGPT (OAuth 2.1 — Recommended):** Paste `https://your-store.com/merchello/mcp` into **Settings → Connectors → Add Custom Connector** (Claude.ai) or **Apps / Connectors → Add MCP Server** (ChatGPT). The client discovers `/.well-known/oauth-protected-resource/merchello/mcp` and `/.well-known/oauth-authorization-server/merchello/oauth`, registers dynamically, and opens the Backoffice consent modal.
-3. **Desktop / IDE clients** (use OAuth via `mcp-remote` or a Scoped API Key `mch_live_...` from **Store Settings → Integrations & Sync → AI & MCP → Scoped API Keys**):
+3. **Desktop / IDE clients** (use OAuth via `mcp-remote` or a Scoped API Key `mch_live_...` from **Store Settings → Integrations → AI & MCP → Scoped API Keys**):
    - **Claude Desktop (`claude_desktop_config.json`):** `{"mcpServers":{"merchello":{"command":"npx","args":["-y","mcp-remote","https://your-store.com/merchello/mcp"]}}}`
    - **Cursor (`.cursor/mcp.json`):** `{"mcpServers":{"merchello":{"url":"https://your-store.com/merchello/mcp","headers":{"Authorization":"Bearer mch_live_YOUR_SCOPED_KEY"}}}}`
    - **VS Code / GitHub Copilot (`.vscode/mcp.json`):** `{"servers":{"merchello":{"type":"http","url":"https://your-store.com/merchello/mcp","headers":{"Authorization":"Bearer mch_live_YOUR_SCOPED_KEY"}}}}`
    - **Claude Code CLI:** `claude mcp add --transport http merchello https://your-store.com/merchello/mcp --header "Authorization: Bearer mch_live_YOUR_SCOPED_KEY"`
-4. **Localhost tunnels (for cloud clients):** Run `devtunnel host -p 44300 --allow-anonymous` or `cloudflared tunnel --url https://localhost:44300` and set the public origin in **Store Settings → Integrations & Sync → AI & MCP → Public Base URL**.
-5. **Multi-Store targeting:** Each API key and OAuth grant is pinned to the store active when it was issued. To target a non-default store, select that store in **Merchello → Store Settings → Integrations & Sync → AI & MCP**, mint a credential for it, and send header `X-Merchello-Store: <storeKey>` (or `?storeId=<storeKey>`) — Quick Connect snippets include this header automatically for non-default stores. Call `list_stores` (or read `merchello://store/stores`) to discover accessible store keys.
+4. **Localhost tunnels (for cloud clients):** Run `devtunnel host -p 44300 --allow-anonymous` or `cloudflared tunnel --url https://localhost:44300` and set the public origin in **Store Settings → Integrations → AI & MCP → Public Base URL**.
+5. **Multi-Store targeting:** Each API key and OAuth grant is pinned to the store active when it was issued. To target a non-default store, select that store in **Merchello → Store Settings → Integrations → AI & MCP**, mint a credential for it, and send header `X-Merchello-Store: <storeKey>` (or `?storeId=<storeKey>`) — Quick Connect snippets include this header automatically for non-default stores. Call `list_stores` (or read `merchello://store/stores`) to discover accessible store keys.
 
 !!! info "Off by default with a host kill-switch & Copilot opt-in"
     Starts disabled (`MerchelloStore.Mcp.Enabled = false`). Deployment safety limits (`AllowEnable: true`, `AllowCopilotWriteProposals: false`, `ProposalTtlMinutes: 15`, `AccessTokenTtlMinutes: 60`, `RefreshTokenTtlDays: 30`, `MaxExecutionsPerHour: 20`, `MaxAffectedRecordsPerDay: 500`) live in `appsettings.json` under `Merchello:Mcp` — setting `AllowEnable: false` acts as a host kill-switch regardless of DB settings, while setting `AllowCopilotWriteProposals: true` explicitly allows in-process Backoffice Copilot (`Merchello.AI`) staging tools even when external MCP HTTP is disabled. See [Configuration Reference](../getting-started/configuration-reference.md#protocols-ucp-built-in-mcp-server).
@@ -7074,7 +7074,7 @@ Every MCP call is authorized through the **live intersection** of the credential
 
 ## Troubleshooting
 
-- **OAuth redirect fails behind proxy/tunnel:** Set **Public Base URL** in **Store Settings → Integrations & Sync → AI & MCP** to your exact public HTTPS origin so `.well-known` metadata and deep links match.
+- **OAuth redirect fails behind proxy/tunnel:** Set **Public Base URL** in **Store Settings → Integrations → AI & MCP** to your exact public HTTPS origin so `.well-known` metadata and deep links match.
 - **Toggles locked in Backoffice:** Check `Merchello:Mcp:AllowEnable` in `appsettings.json` (merchant-facing toggles like `Enabled`, `AllowWriteProposals`, `PublicBaseUrl`, `DailyToolCallQuota`, `DefaultRateLimitPerMinute`, `AllowedScopes` live in Backoffice).
 - **`409 proposal_stale` or `409 store_archived` on Apply:** Underlying entity changed since staging (`proposal_stale` — stage a fresh proposal), or the target store was archived (`store_archived`).
 - **Too many tools in your IDE context window:** Append `?modes=catalog` (or `?collections=orders,customers`, `?slices=read,list,search`, `?readonly=true`) to your `/merchello/mcp` URL.
@@ -7197,7 +7197,7 @@ Swap `?modes=...` to match your current task (`onboarding`, `catalog`, `operatio
 
 ### 4. Configure the Store and Import Products via Guarded AI Proposals
 
-1. Enable MCP in Umbraco Backoffice (**Merchello → Store Settings → Integrations & Sync → AI & MCP**), optionally enable **Allow AI Write Proposals**, and mint a scoped API key (or sign in via OAuth 2.1).
+1. Enable MCP in Umbraco Backoffice (**Merchello → Store Settings → Integrations → AI & MCP**), optionally enable **Allow AI Write Proposals**, and mint a scoped API key (or sign in via OAuth 2.1).
 2. Ask your AI assistant to run the `setup_new_store` prompt — it interviews you for currency, country, tax, and shipping, then returns a Backoffice review link where you inspect the diff and type `APPLY SETUP`.
 3. Paste or attach a supplier CSV, Shopify export, or plain-English product list and run `import_catalog` — Merchello stages a validated `DataSyncSession`, iterates any validation issues down to zero, and gives you a direct link to review the DataSync grid and click **Commit** (with 1-click **Revert**).
 4. Ask to configure Stripe/PayPal/Braintree via `setup_payment_provider` — Merchello stages non-sensitive settings and opens a Backoffice **Secure Provider Handoff** modal where you paste secret keys directly into Umbraco without ever sharing them with the LLM.
@@ -7338,7 +7338,7 @@ All **28 tools** (25 read-only + 3 guarded staging) across **7 scopes** work fro
 Separated from read scopes so admins explicitly control which agents can propose changes. Delegates to `IMcpProposalService` / `IDataSyncService` with `CredentialKind = "copilot"`, inheriting all **[10 MCP write guardrails](mcp-server.md#security-architecture-10-write-guardrails)**:
 
 !!! important "Host Opt-In Required When External MCP HTTP Is Disabled (`AllowCopilotWriteProposals`)"
-    By default, `Merchello:Mcp:AllowCopilotWriteProposals` is **`false`**, so Copilot staging tools follow the store's **Store Settings → Integrations & Sync → AI & MCP** `Enabled` and `AllowWriteProposals` policy. If you want Backoffice Copilot to stage setup proposals or provider handoffs **while keeping external `/merchello/mcp` HTTP endpoints turned off**, explicitly opt in via `appsettings.json` (provided the master kill switch `Merchello:Mcp:AllowEnable` remains `true`):
+    By default, `Merchello:Mcp:AllowCopilotWriteProposals` is **`false`**, so Copilot staging tools follow the store's **Store Settings → Integrations → AI & MCP** `Enabled` and `AllowWriteProposals` policy. If you want Backoffice Copilot to stage setup proposals or provider handoffs **while keeping external `/merchello/mcp` HTTP endpoints turned off**, explicitly opt in via `appsettings.json` (provided the master kill switch `Merchello:Mcp:AllowEnable` remains `true`):
 
     ```json
     {
@@ -7598,7 +7598,7 @@ builder.CreateUmbracoBuilder()
 
 - **Constructor injection only:** `ExtensionManager.GetInstances<T>()` instantiates via `ActivatorUtilities.CreateInstance(serviceProvider, implementation, args)`. Setter injection and service locators are unsupported. If a `Merchello.Core` plugin needs web dependencies, define the interface in `Merchello.Core`, implement/register it in the web host, and constructor-inject it.
 - **Managers & activation:** Domain managers (`PaymentProviderManager`, `ShippingProviderManager`, `TaxProviderManager`, `FulfilmentProviderManager`, `ExchangeRateProviderManager`, `AddressLookupProviderManager`, `SearchProviderManager`, `ReviewProviderManager`, `CommerceProtocolManager`, `ActionResolver`, `EmailAttachmentResolver`) partition caches per `storeId` (isolating Store Overrides with `useCaching: false` instances; `SearchProviderManager` is system-wide) and control activation:
-  - *Payment, Shipping, Fulfilment:* Multiple enabled via `IsEnabled` on `ProviderConfiguration` subclasses in `merchelloProviderConfigurations` (**Merchello → Configuration & Developer → Providers**).
+  - *Payment, Shipping, Fulfilment:* Multiple enabled via `IsEnabled` on `ProviderConfiguration` subclasses in `merchelloProviderConfigurations` (**Merchello → Configuration → Providers**).
   - *Tax, Exchange Rate, Address Lookup, Reviews, Search:* Single active provider via `SetActiveProviderAsync()` (`Tax`, `Exchange Rate`, `Address Lookup`, and `Reviews` support per-store overrides; `Search` is system-wide).
   - *`IOrderGroupingStrategy`:* Selected by key or assembly-qualified type name via `Merchello:OrderGroupingStrategy` in `appsettings.json`.
   - *`ICommerceProtocolAdapter`:* Adapter's `IsEnabled` property (e.g., UCP settings in Backoffice).
@@ -7808,7 +7808,7 @@ SOURCE: docs/documentation/extending/creating-search-providers.md
 </p>
 
 !!! tip "Use `Umbraco.Community.Merchello.Search` before writing a custom provider"
-    If you want to connect Examine, Elasticsearch, Typesense, Algolia, or `Umbraco.AI.Search` via Umbraco's standard search abstractions, install the official **`Umbraco.Community.Merchello.Search`** NuGet package (`UmbracoSearchProvider`) instead of building a provider from scratch. It auto-registers via `MerchelloSearchComposer` and appears alongside **Database** and **Lucene** under **Merchello → Configuration & Developer → Providers → Search**.
+    If you want to connect Examine, Elasticsearch, Typesense, Algolia, or `Umbraco.AI.Search` via Umbraco's standard search abstractions, install the official **`Umbraco.Community.Merchello.Search`** NuGet package (`UmbracoSearchProvider`) instead of building a provider from scratch. It auto-registers via `MerchelloSearchComposer` and appears alongside **Database** and **Lucene** under **Merchello → Configuration → Providers → Search**.
 
 ## `SearchProviderBase` & `ISearchProvider` Contract
 
@@ -7823,7 +7823,7 @@ Inherit [`SearchProviderBase`](https://github.com/YodasMyDad/Merchello/blob/main
 | `Task<IReadOnlyList<string>> SuggestAsync(prefix, maxResults, storeId, culture, ct)` | Returns prefix autocomplete suggestions for `<merchello-product-search>` and `/search/suggest`. |
 | `Task IndexProductAsync(Guid productRootId, ct)` | Incrementally indexes or updates one `ProductRoot` when saved or scheduled to publish (`ProductPublishingScheduleJob`). |
 | `Task RemoveProductAsync(Guid productRootId, ct)` | Removes a deleted, archived, or unpublished `ProductRoot` from the index. |
-| `Task RebuildIndexAsync(ct)` | Full reindex triggered from **Merchello → Configuration & Developer → Providers → Search → Rebuild Search Index**. |
+| `Task RebuildIndexAsync(ct)` | Full reindex triggered from **Merchello → Configuration → Providers → Search → Rebuild Search Index**. |
 | `Task<SearchIndexStats> GetStatsAsync(ct)` | Reports indexed document count, last rebuilt timestamp, and health status. |
 
 ## Example: Custom External Search Provider
@@ -7907,7 +7907,7 @@ SOURCE: docs/documentation/extending/creating-review-providers.md
 
 # Creating Custom Review Providers
 
-Merchello's review subsystem uses a pluggable provider architecture discovered via [Extension Manager](extension-manager.md). Only one review provider is active per store at a time (`IReviewProviderManager` under **Merchello → Configuration & Developer → Providers → Reviews**), automatically falling back to the built-in native provider if no external provider is activated.
+Merchello's review subsystem uses a pluggable provider architecture discovered via [Extension Manager](extension-manager.md). Only one review provider is active per store at a time (`IReviewProviderManager` under **Merchello → Configuration → Providers → Reviews**), automatically falling back to the built-in native provider if no external provider is activated.
 
 ## Built-In Review Providers (4)
 
@@ -8257,10 +8257,10 @@ public sealed class AcmeReviewProvider(
 - **Multi-Store Credential Isolation:** [`ReviewProviderManager`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Reviews/Providers/ReviewProviderManager.cs) partitions its provider cache by `storeId` (`Guid.Empty` for Global Defaults) and calls `extensionManager.GetInstances<IReviewProvider>(predicate: null, useCaching: cacheKey == Guid.Empty, serviceProvider: ...)` so every Store Override receives an isolated provider instance (`useCaching: false`). Credentials never leak across stores, and saving settings invalidates `Constants.CacheTags.Reviews`.
 - **Assembly Discovery:** Providers in your main web project are discovered automatically. If your provider lives in a class library or NuGet package, pass its assembly to `AddMerchello([typeof(AcmeReviewProvider).Assembly])` in `Program.cs`, or call `AssemblyManager.AddAssembly(typeof(AcmeReviewProvider).Assembly)` inside a companion `IComposer` (safe regardless of composer execution order).
 - **Backoffice Configuration:**
-  1. Navigate to **Merchello → Configuration & Developer → Providers → Reviews** (`/umbraco/section/merchello/workspace/merchello-providers/edit/providers/view/reviews`).
+  1. Navigate to **Merchello → Configuration → Providers → Reviews** (`/umbraco/section/merchello/workspace/merchello-providers/edit/providers/view/reviews`).
   2. Click **Configure** on your provider, enter settings, and run **Test Connection** (`TestConnectionAsync`).
   3. Click **Activate** to make it the active review provider for the current store (or configure a Store Override in multi-store setups).
-  4. Configure invitation timing, trigger (`OrderPaid`, `ShipmentCreated`, `OrderDelivered`), and moderation rules under **Merchello → Configuration & Developer → Store Settings → Returns & Reviews → Product Reviews**.
+  4. Configure invitation timing, trigger (`OrderPaid`, `ShipmentCreated`, `OrderDelivered`), and moderation rules under **Merchello → Configuration → Store Settings → Returns & Reviews → Product Reviews**.
 
 ## Reference & Related Guides
 
@@ -8551,7 +8551,7 @@ Promoting store settings, tax groups, regional markets, custom order statuses, r
 
 Merchello provides **three tightly integrated DevOps layers** built on a single deterministic, zero-PII, zero-secret engine (`IStoreConfigSyncService`):
 
-1. **Built-In Backoffice JSON Config Sync** (`Merchello → Configuration & Developer → Store Settings → Integrations & Sync → Config Sync` + REST API)
+1. **Built-In Backoffice JSON Config Sync** (`Merchello → Configuration → Developer → Config Sync` + REST API)
 2. **`Umbraco.Community.Merchello.uSync`** (Git folder sync under `uSync/v17/Merchello/*`, `uSync/v18/Merchello/*`, or `uSync/v19/Merchello/*` per Umbraco major line)
 3. **`Umbraco.Community.Merchello.Deploy`** (Umbraco Cloud / Deploy `umb://merchello-store-config/{guid}` UDI artifacts)
 
@@ -8560,7 +8560,7 @@ Merchello provides **three tightly integrated DevOps layers** built on a single 
 ```mermaid
 flowchart LR
     Dev["Dev Environment\nStore Settings, Markets, Tax Groups,\nStatuses, Returns, Reviews, Docs & Emails"] --> Engine["IStoreConfigSyncService\nZero-PII & Zero-Secret Snapshot\n(Provider SettingsJson NEVER exported)"]
-    Engine --> JSON["Store Settings -> Config Sync\nExport / Dry-Run Diff Table / Apply"]
+    Engine --> JSON["Developer -> Config Sync\nExport / Dry-Run Diff Table / Apply"]
     Engine --> USync["Umbraco.Community.Merchello.uSync\nuSync/v{17,18,19}/Merchello/{storeKey}.json + .config"]
     Engine --> Deploy["Umbraco.Community.Merchello.Deploy\numb://merchello-store-config/{guid}\nSHA-256 Artifact Hash"]
     JSON --> Prod["Staging / Production\nIdempotent GUID/Alias Upsert\n+ Cache Invalidation"]
@@ -8587,7 +8587,7 @@ flowchart LR
 
 ## Merchant Setup (Backoffice First)
 
-1. Open **Merchello → Configuration & Developer → Store Settings → Integrations & Sync → Config Sync** (select a specific store in multi-store setups).
+1. Open **Merchello → Configuration → Developer → Config Sync** (select a specific store in multi-store setups).
 2. Click **Export Snapshot to Editor** or **Download `.json`** to capture the active store's deterministic snapshot.
 3. On the target environment, paste the JSON or click **Load `.json` File**, then click **Preview Dry-Run Diff**.
 4. Review every `Create`, `Update`, and `Unchanged` row in the diff table before clicking **Apply Import** (gated on `Merchello.Settings.Write`, plus the PCI and multi-store guards above).
@@ -8983,7 +8983,7 @@ To keep `IPaymentProvider` 100% non-breaking for third-party providers, advanced
 - **[`ISubscriptionPaymentProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Subscriptions/Providers/Interfaces/ISubscriptionPaymentProvider.cs)** (`Merchello.Core.Subscriptions.Providers.Interfaces`): Adds provider-managed recurring billing (`SubscriptionCapabilities`, `CreateSubscriptionAsync`, `CancelSubscriptionAsync`, plus default-interface methods for `PauseSubscriptionAsync`, `ResumeSubscriptionAsync`, `UpdateSubscriptionQuantityAsync`, `GetProviderSubscriptionAsync`, `CreateCustomerPortalSessionAsync`, `SkipNextBillingAsync`, and `UpdateSubscriptionPaymentMethodAsync`). Implemented by Stripe, PayPal, and Braintree.
 - **[`IPaymentSessionVaultUpdateProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Providers/Interfaces/IPaymentSessionVaultUpdateProvider.cs)** (`Merchello.Core.Payments.Providers.Interfaces`): Adds `UpdatePaymentSessionVaultAsync(PaymentSessionVaultUpdateRequest, ct)` so checkout can toggle *"Save this payment method"* on an existing, unconfirmed payment session without reloading the provider's hosted form (and wiping typed card details). Implementations **must** verify the session belongs to `request.InvoiceId`. Implemented by Stripe.
 
-**Backoffice Test Tools (Merchello → Configuration & Developer → Providers → Payments):** **Test** runs `CreatePaymentSessionAsync()` + `ProcessPaymentAsync()` against a test amount; **Simulate Webhook** invokes your templates/generator locally without a public tunnel.
+**Backoffice Test Tools (Merchello → Configuration → Providers → Payments):** **Test** runs `CreatePaymentSessionAsync()` + `ProcessPaymentAsync()` against a test amount; **Simulate Webhook** invokes your templates/generator locally without a public tunnel.
 
 ## Common Mistakes to Avoid
 
@@ -9450,9 +9450,9 @@ All Admin API controllers inherit from `MerchelloApiControllerBase` (`[BackOffic
 
 ### Option 1: Scoped M2M Admin API Keys (`mk_live_*`)
 
-For ERP, PIM, middleware, Zapier/Make, and headless backend integrations, create a dedicated **Scoped M2M Admin API Key** directly in **Merchello → Configuration & Developer → API Keys** (`Merchello.Settings.Read` to view keys and permissions; `Merchello.Settings.Write` to create, update, rotate, revoke, or delete keys):
+For ERP, PIM, middleware, Zapier/Make, and headless backend integrations, create a dedicated **Scoped M2M Admin API Key** directly in **Merchello → Configuration → Developer → API Keys** (`Merchello.Settings.Read` to view keys and permissions; `Merchello.Settings.Write` to create, update, rotate, revoke, or delete keys):
 
-1. Open **Merchello → Configuration & Developer → API Keys** and click **Create API Key**.
+1. Open **Merchello → Configuration → Developer → API Keys** and click **Create API Key**.
 2. Choose a **Store Scope** (pin to a single store or allow **All Stores** if permitted), select only the minimum **Merchello RBAC permissions** required, and optionally configure a **Rate Limit** (`1–10,000` req/min, default `120`), **Expiration**, and **IPv4/IPv6 CIDR Allowlist**.
 3. Copy the plaintext `mk_live_*` key from the one-time secret banner — Merchello stores only a per-key salted HMAC-SHA256 hash and cannot retrieve the secret again (rotate anytime to issue a replacement key).
 4. Pass the key on any `/umbraco/api/v1/*` request via **`X-Merchello-Api-Key`** or **`Authorization: Bearer mk_live_...`**:

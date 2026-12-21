@@ -1,51 +1,118 @@
 import { UmbControllerBase } from "@umbraco-cms/backoffice/class-api";
 import type { UmbControllerHost } from "@umbraco-cms/backoffice/controller-api";
 import { UMB_SECTION_SIDEBAR_MENU_SECTION_CONTEXT } from "@umbraco-cms/backoffice/menu";
-import { linkEntityExpansionEntries } from "@umbraco-cms/backoffice/utils";
 import {
-  MERCHELLO_ROOT_ENTITY_TYPE,
+  MERCHELLO_ABANDONED_CHECKOUTS_ENTITY_TYPE,
+  MERCHELLO_ANALYTICS_COHORTS_ENTITY_TYPE,
+  MERCHELLO_ANALYTICS_DIMENSIONS_ENTITY_TYPE,
+  MERCHELLO_ANALYTICS_ENTITY_TYPE,
+  MERCHELLO_ANALYTICS_INVENTORY_ENTITY_TYPE,
+  MERCHELLO_ANALYTICS_PAYMENTS_ENTITY_TYPE,
+  MERCHELLO_ANALYTICS_PRODUCTS_ENTITY_TYPE,
+  MERCHELLO_ANALYTICS_TAX_ENTITY_TYPE,
+  MERCHELLO_API_KEYS_ENTITY_TYPE,
+  MERCHELLO_AUDIT_TRAIL_ENTITY_TYPE,
+  MERCHELLO_COLLECTIONS_ENTITY_TYPE,
+  MERCHELLO_CONFIG_SYNC_ENTITY_TYPE,
+  MERCHELLO_DEVELOPER_ENTITY_TYPE,
+  MERCHELLO_DRAFT_ORDERS_ENTITY_TYPE,
+  MERCHELLO_FILTERS_ENTITY_TYPE,
+  MERCHELLO_INVENTORY_ENTITY_TYPE,
+  MERCHELLO_NOTIFICATIONS_ENTITY_TYPE,
   MERCHELLO_ORDERS_ENTITY_TYPE,
+  MERCHELLO_OUTSTANDING_ENTITY_TYPE,
+  MERCHELLO_PRODUCT_FEED_ENTITY_TYPE,
+  MERCHELLO_PRODUCT_TYPES_ENTITY_TYPE,
   MERCHELLO_PRODUCTS_ENTITY_TYPE,
+  MERCHELLO_RETURNS_ENTITY_TYPE,
+  MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE,
+  MERCHELLO_WEBHOOKS_ENTITY_TYPE,
 } from "@tree/types/tree.types.js";
+import {
+  MERCHELLO_ANALYTICS_MENU_ITEM_ALIAS,
+  MERCHELLO_DEVELOPER_MENU_ITEM_ALIAS,
+  MERCHELLO_ORDERS_MENU_ITEM_ALIAS,
+  MERCHELLO_PRODUCTS_MENU_ITEM_ALIAS,
+} from "@section/manifest.js";
 
-const MENU_ITEM_ALIAS = "Merchello.MenuItem";
+interface SidebarTreeParentTarget {
+  entityType: string;
+  menuItemAlias: string;
+}
 
-/**
- * Map of child entity unique → parent entity for tree expansion.
- * Only child items (nested under a parent tree node) need entries here.
- */
-const PARENT_MAP: Record<string, { entityType: string; unique: string }> = {
-  outstanding: { entityType: MERCHELLO_ORDERS_ENTITY_TYPE, unique: "orders" },
-  "abandoned-checkouts": { entityType: MERCHELLO_ORDERS_ENTITY_TYPE, unique: "orders" },
-  upsells: { entityType: MERCHELLO_PRODUCTS_ENTITY_TYPE, unique: "products" },
+const ORDERS_PARENT: SidebarTreeParentTarget = {
+  entityType: MERCHELLO_ORDERS_ENTITY_TYPE,
+  menuItemAlias: MERCHELLO_ORDERS_MENU_ITEM_ALIAS,
+};
+
+const ANALYTICS_PARENT: SidebarTreeParentTarget = {
+  entityType: MERCHELLO_ANALYTICS_ENTITY_TYPE,
+  menuItemAlias: MERCHELLO_ANALYTICS_MENU_ITEM_ALIAS,
+};
+
+const PRODUCTS_PARENT: SidebarTreeParentTarget = {
+  entityType: MERCHELLO_PRODUCTS_ENTITY_TYPE,
+  menuItemAlias: MERCHELLO_PRODUCTS_MENU_ITEM_ALIAS,
+};
+
+const DEVELOPER_PARENT: SidebarTreeParentTarget = {
+  entityType: MERCHELLO_DEVELOPER_ENTITY_TYPE,
+  menuItemAlias: MERCHELLO_DEVELOPER_MENU_ITEM_ALIAS,
+};
+
+const TREE_PARENT_BY_CHILD_ENTITY_TYPE: Record<string, SidebarTreeParentTarget> = {
+  // Orders subtree
+  [MERCHELLO_DRAFT_ORDERS_ENTITY_TYPE]: ORDERS_PARENT,
+  [MERCHELLO_RETURNS_ENTITY_TYPE]: ORDERS_PARENT,
+  [MERCHELLO_OUTSTANDING_ENTITY_TYPE]: ORDERS_PARENT,
+  [MERCHELLO_ABANDONED_CHECKOUTS_ENTITY_TYPE]: ORDERS_PARENT,
+  [MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE]: ORDERS_PARENT,
+
+  // Analytics subtree
+  [MERCHELLO_ANALYTICS_TAX_ENTITY_TYPE]: ANALYTICS_PARENT,
+  [MERCHELLO_ANALYTICS_PRODUCTS_ENTITY_TYPE]: ANALYTICS_PARENT,
+  [MERCHELLO_ANALYTICS_DIMENSIONS_ENTITY_TYPE]: ANALYTICS_PARENT,
+  [MERCHELLO_ANALYTICS_PAYMENTS_ENTITY_TYPE]: ANALYTICS_PARENT,
+  [MERCHELLO_ANALYTICS_INVENTORY_ENTITY_TYPE]: ANALYTICS_PARENT,
+  [MERCHELLO_ANALYTICS_COHORTS_ENTITY_TYPE]: ANALYTICS_PARENT,
+
+  // Products subtree
+  [MERCHELLO_INVENTORY_ENTITY_TYPE]: PRODUCTS_PARENT,
+  [MERCHELLO_COLLECTIONS_ENTITY_TYPE]: PRODUCTS_PARENT,
+  [MERCHELLO_PRODUCT_TYPES_ENTITY_TYPE]: PRODUCTS_PARENT,
+  [MERCHELLO_FILTERS_ENTITY_TYPE]: PRODUCTS_PARENT,
+  [MERCHELLO_PRODUCT_FEED_ENTITY_TYPE]: PRODUCTS_PARENT,
+
+  // Developer subtree
+  [MERCHELLO_WEBHOOKS_ENTITY_TYPE]: DEVELOPER_PARENT,
+  [MERCHELLO_API_KEYS_ENTITY_TYPE]: DEVELOPER_PARENT,
+  [MERCHELLO_CONFIG_SYNC_ENTITY_TYPE]: DEVELOPER_PARENT,
+  [MERCHELLO_AUDIT_TRAIL_ENTITY_TYPE]: DEVELOPER_PARENT,
+  [MERCHELLO_NOTIFICATIONS_ENTITY_TYPE]: DEVELOPER_PARENT,
 };
 
 /**
- * Controller that expands the Merchello sidebar tree to show the current workspace item.
- * Attach in workspace context constructors via `new MerchelloTreeExpansionController(this, entityType, unique)`.
+ * Controller that expands the owning Merchello sidebar tree node when navigating
+ * directly to a child workspace (e.g. Draft Orders under Orders, Collections under
+ * Products, Tax Liability under Analytics, Webhooks under Developer).
  */
 export class MerchelloTreeExpansionController extends UmbControllerBase {
-  constructor(host: UmbControllerHost, _entityType: string, unique: string) {
+  constructor(host: UmbControllerHost, entityType: string, _unique: string) {
     super(host, "merchello-tree-expansion");
 
+    const parent = TREE_PARENT_BY_CHILD_ENTITY_TYPE[entityType];
+    if (!parent) {
+      return;
+    }
+
     this.consumeContext(UMB_SECTION_SIDEBAR_MENU_SECTION_CONTEXT, (menuContext) => {
-      // Build the structure path from root → parent (exclude current item)
-      const structureItems: Array<{ entityType: string; unique: string | null }> = [
-        { entityType: MERCHELLO_ROOT_ENTITY_TYPE, unique: null },
-      ];
-
-      const parent = PARENT_MAP[unique];
-      if (parent) {
-        structureItems.push(parent);
-      }
-
-      const linkedEntries = linkEntityExpansionEntries(structureItems);
-      const entriesWithAlias = linkedEntries.map((entry) => ({
-        ...entry,
-        menuItemAlias: MENU_ITEM_ALIAS,
-      }));
-
-      menuContext?.expansion.expandItems(entriesWithAlias);
+      menuContext?.expansion.expandItems([
+        {
+          entityType: parent.entityType,
+          unique: null,
+          menuItemAlias: parent.menuItemAlias,
+        },
+      ]);
     });
   }
 }

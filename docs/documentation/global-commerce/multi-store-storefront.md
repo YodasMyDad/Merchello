@@ -44,16 +44,16 @@ Merchello supports three storefront topologies—and you can mix them in the sam
 
 | Topology | Example URLs | Best For | Umbraco Setup Required |
 | --- | --- | --- | --- |
-| **Option A: Dedicated Hostnames + Umbraco Site Roots** | `https://us.brand.com/`<br>`https://uk.brand.com/`<br>`https://eu.brand.com/` | Separate brands or regional sites with distinct domains and editorial content trees | One Umbraco root node per store + **Culture and Hostnames** + bind Hostname & Site Root in **Merchello → Configuration & Developer → Stores** |
-| **Option B: Shared Hostname + Path Prefixes + Umbraco Site Roots** | `https://brand.com/`<br>`https://brand.com/uk/`<br>`https://brand.com/eu/` | Regional storefronts on one domain—with identical local/staging/prod URLs | One Umbraco root node per store + **Culture and Hostnames** (`/uk`, `/eu`) + blank/`*` Hostname & `/uk` Path Prefix in **Merchello → Configuration & Developer → Stores** |
-| **Option C: Path Prefix Without Extra Umbraco Roots (or Headless SPA)** | `/eu/{product-slug}`<br>`/eu/checkout`<br>or SPA sending `X-Merchello-Store: eu` | Headless frontends (Next.js/Nuxt/Vue), B2B checkout portals, or fast multi-currency checkouts sharing one CMS tree | **Zero extra Umbraco roots**—set blank/`*` Hostname + `/eu` Path Prefix in **Merchello → Configuration & Developer → Stores** (or pass `X-Merchello-Store` from your SPA) |
+| **Option A: Dedicated Hostnames + Umbraco Site Roots** | `https://us.brand.com/`<br>`https://uk.brand.com/`<br>`https://eu.brand.com/` | Separate brands or regional sites with distinct domains and editorial content trees | One Umbraco root node per store + **Culture and Hostnames** + bind Hostname & Site Root in **Merchello → Configuration → Stores** |
+| **Option B: Shared Hostname + Path Prefixes + Umbraco Site Roots** | `https://brand.com/`<br>`https://brand.com/uk/`<br>`https://brand.com/eu/` | Regional storefronts on one domain—with identical local/staging/prod URLs | One Umbraco root node per store + **Culture and Hostnames** (`/uk`, `/eu`) + blank/`*` Hostname & `/uk` Path Prefix in **Merchello → Configuration → Stores** |
+| **Option C: Path Prefix Without Extra Umbraco Roots (or Headless SPA)** | `/eu/{product-slug}`<br>`/eu/checkout`<br>or SPA sending `X-Merchello-Store: eu` | Headless frontends (Next.js/Nuxt/Vue), B2B checkout portals, or fast multi-currency checkouts sharing one CMS tree | **Zero extra Umbraco roots**—set blank/`*` Hostname + `/eu` Path Prefix in **Merchello → Configuration → Stores** (or pass `X-Merchello-Store` from your SPA) |
 
 === "Option A: Dedicated Hostnames + Roots"
 
     1. In Umbraco **Content**, create a root node per storefront (for example **US Store**, **UK Flagship**, **EU Store**).
     2. Right-click each root node → **Culture and Hostnames** and assign its domain (`us.brand.com`, `uk.brand.com`, `eu.brand.com`).
     3. Link each root to its Merchello store in **either** place:
-       - **In Merchello (recommended):** Open **Merchello → Configuration & Developer → Stores → Manage → Domains & Routing**, enter the **Hostname** (`uk.brand.com`), leave **Path Prefix** empty, and select **UK Flagship** in the **Umbraco Site Root** dropdown.
+       - **In Merchello (recommended):** Open **Merchello → Configuration → Stores → Manage → Domains & Routing**, enter the **Hostname** (`uk.brand.com`), leave **Path Prefix** empty, and select **UK Flagship** in the **Umbraco Site Root** dropdown.
        - **On the Document Type (optional):** Add a property with alias `merchelloStorePicker` using the built-in **Merchello Store Picker** (`Merchello.PropertyEditorUi.StorePicker`) property editor to your site root Document Type and pick the store on each root node.
     4. Product pages (`https://uk.brand.com/canvas-tote-bag`) and checkout (`https://uk.brand.com/checkout`) automatically resolve to `uk`.
 
@@ -61,7 +61,7 @@ Merchello supports three storefront topologies—and you can mix them in the sam
 
     1. In Umbraco **Content**, create your primary root node (`Home`) plus regional root nodes (e.g. `UK Store`, `EU Store`).
     2. Right-click `UK Store` → **Culture and Hostnames** and assign `/uk` (and `/eu` on `EU Store`).
-    3. In **Merchello → Configuration & Developer → Stores → UK Flagship → Manage → Domains & Routing**:
+    3. In **Merchello → Configuration → Stores → UK Flagship → Manage → Domains & Routing**:
        - Leave **Hostname** blank *(or `*`)* so the binding works on `localhost`, staging, and production.
        - Set **Path Prefix** to `/uk`.
        - Select **UK Store** under **Umbraco Site Root**.
@@ -72,7 +72,7 @@ Merchello supports three storefront topologies—and you can mix them in the sam
 
 === "Option C: Path Prefix Only / Headless SPA"
 
-    1. In **Merchello → Configuration & Developer → Stores → EU B2B → Manage → Domains & Routing**, leave **Hostname** blank, set **Path Prefix** to `/eu`, and leave **Umbraco Site Root** as *None*.
+    1. In **Merchello → Configuration → Stores → EU B2B → Manage → Domains & Routing**, leave **Hostname** blank, set **Path Prefix** to `/eu`, and leave **Umbraco Site Root** as *None*.
     2. Virtual routes (`/eu/{product-slug}` and `/eu/checkout`) resolve the `eu` store immediately without creating a duplicate Umbraco tree. If a shopper visits `/eu/checkout` with an empty basket and no Umbraco root exists at `/eu/`, Merchello redirects safely to `/`.
     3. For a fully headless SPA (`EnableCheckout: false`, `EnableProductRendering: false`), map each frontend locale/domain to its `storeKey` and include `X-Merchello-Store: {storeKey}` on every `/api/merchello/*` request.
 
@@ -223,7 +223,7 @@ Every store gets its own independent checkout experience across all three custom
 
 ### Layer 1: No-Code Per-Store Branding & Policies (Recommended First)
 
-Open **Merchello → Configuration & Developer → Stores** and click **Customize Checkout** on any store (or switch stores and open **Store Settings → Checkout & Branding → Checkout & Appearance** and **Store & Operations → Policies & Legal**):
+Open **Merchello → Configuration → Stores** and click **Customize Checkout** on any store (or switch stores and open **Store Settings → Checkout & Branding → Checkout & Appearance** and **Store & Operations → Policies & Legal**):
 
 - Brand colors (`Primary`, `Accent`, `Background`, `Text`, `Error`), header background color/image (header text automatically picks high-contrast dark or light ink), logo image/width/alignment, heading & body fonts.
 - `BillingPhoneRequired`, custom analytics script URL (e.g. separate GA4 container per brand), confirmation redirect URL (e.g. `/uk/thank-you`), Order Terms checkbox, and Terms/Privacy modal content.
@@ -317,7 +317,7 @@ When caching custom store-specific data through `ICacheService`, namespace keys 
     Your page URL has `/uk`, but `POST /api/merchello/storefront/basket/add` does not. Emit `<meta name="merchello-store" content="@StoreContext.CurrentStoreKey" />` in your layout and include `X-Merchello-Store: {storeKey}` (or `?storeId={storeKey}`) on every `/api/merchello/*` `fetch()` call.
 
 ??? question "A product returns `404` on `/uk/canvas-tote-bag` even though `/canvas-tote-bag` loads"
-    Open **Merchello → Configuration & Developer → Stores → UK Flagship → Manage → Catalog & Warehouses**. If **Restrict catalog to assigned products** is enabled, only products picked in that allow-list are routable and searchable on `uk`.
+    Open **Merchello → Configuration → Stores → UK Flagship → Manage → Catalog & Warehouses**. If **Restrict catalog to assigned products** is enabled, only products picked in that allow-list are routable and searchable on `uk`.
 
 ??? question "My UK Stripe (or ShipBob) webhook returns `400 Bad Request` on signature verification"
     Store-override providers use isolated encrypted secrets. Update the webhook endpoint in that gateway's dashboard to include the store key suffix:

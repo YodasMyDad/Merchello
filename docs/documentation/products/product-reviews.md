@@ -43,7 +43,7 @@ flowchart LR
 
 ### 1. Configure Store Settings (`MerchelloStoreReviewsSettings`)
 
-Open **Merchello → Configuration & Developer → Store Settings → Returns & Reviews → Product Reviews** to configure all 15 store-scoped settings (persisted in `MerchelloStore` and synced via Store Config Sync):
+Open **Merchello → Configuration → Store Settings → Returns & Reviews → Product Reviews** to configure all 15 store-scoped settings (persisted in `MerchelloStore` and synced via Store Config Sync):
 
 | Setting | C# Property | Default | Behavior |
 | --- | --- | :---: | --- |
@@ -65,7 +65,7 @@ Open **Merchello → Configuration & Developer → Store Settings → Returns & 
 
 ### 2. Choose a Review Provider (`Providers → Reviews`)
 
-Navigate to **Merchello → Configuration & Developer → Providers → Reviews** to view, configure, test, and activate one of the **4 built-in `IReviewProvider` implementations** (or any custom provider discovered by `ExtensionManager`):
+Navigate to **Merchello → Configuration → Providers → Reviews** to view, configure, test, and activate one of the **4 built-in `IReviewProvider` implementations** (or any custom provider discovered by `ExtensionManager`):
 
 | Provider | Alias | Native Storage | Photos | Invitations | Configuration Fields |
 | --- | --- | :---: | :---: | :---: | --- |

@@ -1,6 +1,46 @@
-import { MERCHELLO_PRODUCTS_ENTITY_TYPE } from "@tree/types/tree.types.js";
+import { MERCHELLO_PRODUCTS_TREE_ALIAS } from "@section/manifest.js";
+import {
+  MERCHELLO_COLLECTIONS_ENTITY_TYPE,
+  MERCHELLO_FILTERS_ENTITY_TYPE,
+  MERCHELLO_INVENTORY_ENTITY_TYPE,
+  MERCHELLO_PRODUCT_FEED_ENTITY_TYPE,
+  MERCHELLO_PRODUCT_TYPES_ENTITY_TYPE,
+  MERCHELLO_PRODUCTS_ENTITY_TYPE,
+} from "@tree/types/tree.types.js";
+
+const MERCHELLO_PRODUCTS_TREE_REPOSITORY_ALIAS = "Merchello.Products.Tree.Repository";
 
 export const manifests: Array<UmbExtensionManifest> = [
+  // Products sidebar tree repository, tree, and tree items
+  {
+    type: "repository",
+    alias: MERCHELLO_PRODUCTS_TREE_REPOSITORY_ALIAS,
+    name: "Merchello Products Tree Repository",
+    api: () => import("@products/tree/products-tree.repository.js"),
+  },
+  {
+    type: "tree",
+    kind: "default",
+    alias: MERCHELLO_PRODUCTS_TREE_ALIAS,
+    name: "Merchello Products Tree",
+    meta: {
+      repositoryAlias: MERCHELLO_PRODUCTS_TREE_REPOSITORY_ALIAS,
+    },
+  },
+  {
+    type: "treeItem",
+    kind: "default",
+    alias: "Merchello.Products.TreeItem",
+    name: "Merchello Products Tree Item",
+    forEntityTypes: [
+      MERCHELLO_PRODUCTS_ENTITY_TYPE,
+      MERCHELLO_INVENTORY_ENTITY_TYPE,
+      MERCHELLO_COLLECTIONS_ENTITY_TYPE,
+      MERCHELLO_PRODUCT_TYPES_ENTITY_TYPE,
+      MERCHELLO_FILTERS_ENTITY_TYPE,
+      MERCHELLO_PRODUCT_FEED_ENTITY_TYPE,
+    ],
+  },
   // Create product modal
   {
     type: "modal",

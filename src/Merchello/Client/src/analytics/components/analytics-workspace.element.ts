@@ -3,6 +3,7 @@ import {
   html,
   css,
   customElement,
+  property,
   state,
   query,
 } from "@umbraco-cms/backoffice/external/lit";
@@ -15,6 +16,13 @@ import { getActiveStoreId, MERCHELLO_STORE_CHANGED_EVENT } from "@stores/service
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { arePermissionsLoaded, getCurrentUserPermissions } from "@permissions/services/permissions.store.js";
+import { MERCHELLO_ANALYTICS_REPORT_WORKSPACE_CONTEXT } from "@analytics/contexts/analytics-report-workspace.context-token.js";
+import { isAnalyticsChildReportKey } from "@analytics/types/analytics-report.types.js";
+import {
+  getAnalyticsFilterState,
+  setAnalyticsFilterState,
+} from "@analytics/services/analytics-filter.store.js";
+import { navigateToAnalyticsReport } from "@shared/utils/navigation.js";
 import type {
   AnalyticsSummaryDto,
   TimeSeriesResultDto,
@@ -22,6 +30,7 @@ import type {
   SalesBreakdownDto,
   BestSellersReportDto,
   DateRange,
+  DateRangePreset,
   CompareState,
   DateRangeChangeDetail,
   AnalyticsReportTab,
@@ -31,7 +40,6 @@ import type {
 } from "@analytics/types/analytics.types.js";
 import {
   formatDateForApi,
-  getPresetDateRange,
   normalizeTimeSeriesGranularity,
   triggerBlobDownload,
 } from "@analytics/utils/date-range.utils.js";
@@ -57,19 +65,13 @@ import type { MerchelloAnalyticsPaymentReportElement } from "@analytics/componen
 import type { MerchelloAnalyticsInventoryReportElement } from "@analytics/components/analytics-inventory-report.element.js";
 import type { MerchelloAnalyticsCohortReportElement } from "@analytics/components/analytics-cohort-report.element.js";
 
-const VALID_ANALYTICS_TABS = new Set<AnalyticsReportTab>([
-  "overview",
-  "tax",
-  "products",
-  "dimensions",
-  "payments",
-  "inventory",
-  "cohorts",
-]);
-
 @customElement("merchello-analytics-workspace")
 export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitElement) {
   #permissions = new MerchelloPermissionsController(this);
+  #hasBoundReportContext = false;
+
+  @property({ type: String })
+  report?: AnalyticsReportTab;
 
   @state()
   private _permissionsReady = arePermissionsLoaded();
@@ -78,13 +80,27 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
   private _activeTab: AnalyticsReportTab = "overview";
 
   @state()
-  private _dateRange: DateRange = getPresetDateRange("last30days");
+  private _dateRange: DateRange = getAnalyticsFilterState().dateRange;
 
   @state()
-  private _compareState: CompareState = { isEnabled: true, preset: "previous" };
+  private _preset: DateRangePreset = getAnalyticsFilterState().preset;
 
   @state()
-  private _granularity: TimeSeriesGranularity = "Auto";
+  private _compareState: CompareState = getAnalyticsFilterState().compareState;
+
+  @state()
+  private _granularity: TimeSeriesGranularity = getAnalyticsFilterState().granularity;
+
+  constructor() {
+    super();
+    this.consumeContext(MERCHELLO_ANALYTICS_REPORT_WORKSPACE_CONTEXT, (context) => {
+      if (context?.report) {
+        this.#hasBoundReportContext = true;
+        this._activeTab = context.report.key;
+        this._isLoading = false;
+      }
+    });
+  }
 
   @state()
   private _summary: AnalyticsSummaryDto | null = null;
@@ -152,7 +168,6 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
   #isConnected = false;
   #loadRequestId = 0;
   #bestSellersRequestId = 0;
-  #overviewDirty = true;
   @state() private _activeStoreId: string | null = getActiveStoreId() ?? null;
 
   #handleStoreChanged = (): void => {
@@ -160,7 +175,6 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
     this._storeReloadCounter++;
     this._exportErrorMessage = "";
     this._clearOverviewState();
-    this.#overviewDirty = true;
 
     if (!this._hasReportsPermission()) {
       return;
@@ -176,32 +190,34 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
     super.connectedCallback();
     this.#isConnected = true;
     this._activeStoreId = getActiveStoreId() ?? null;
-    this._readTabFromUrl();
+    const sharedFilters = getAnalyticsFilterState();
+    this._dateRange = sharedFilters.dateRange;
+    this._preset = sharedFilters.preset;
+    this._compareState = sharedFilters.compareState;
+    this._granularity = sharedFilters.granularity;
+
+    if (this.report) {
+      this._activeTab = this.report;
+    } else if (!this.#hasBoundReportContext) {
+      const redirected = this._redirectLegacyTabParam();
+      if (redirected) {
+        return;
+      }
+    }
+
     window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     void this._initializeWorkspace();
   }
 
-  private _readTabFromUrl(): void {
-    const tabParam = new URLSearchParams(window.location.search).get("tab") as AnalyticsReportTab | null;
-    if (tabParam && VALID_ANALYTICS_TABS.has(tabParam)) {
-      this._activeTab = tabParam;
-    }
-  }
-
-  private _syncTabToUrl(): void {
+  private _redirectLegacyTabParam(): boolean {
     const params = new URLSearchParams(window.location.search);
-    if (this._activeTab === "overview") {
-      params.delete("tab");
-    } else {
-      params.set("tab", this._activeTab);
+    const tabParam = params.get("tab")?.trim().toLowerCase();
+    if (!isAnalyticsChildReportKey(tabParam)) {
+      return false;
     }
 
-    const queryString = params.toString();
-    const nextUrl = `${window.location.pathname}${queryString ? `?${queryString}` : ""}${window.location.hash}`;
-    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-    if (nextUrl !== currentUrl) {
-      window.history.replaceState(window.history.state, "", nextUrl);
-    }
+    navigateToAnalyticsReport(tabParam, { replace: true });
+    return true;
   }
 
   override disconnectedCallback(): void {
@@ -285,7 +301,6 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
     }
 
     const requestId = ++this.#loadRequestId;
-    this.#overviewDirty = false;
     this._isLoading = true;
     this._errorMessage = "";
     this._bestSellersError = "";
@@ -367,23 +382,20 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
       startDate: e.detail.startDate,
       endDate: e.detail.endDate,
     };
+    this._preset = e.detail.preset;
     this._compareState = e.detail.compare;
     this._granularity = e.detail.granularity;
+    setAnalyticsFilterState({
+      dateRange: this._dateRange,
+      preset: this._preset,
+      compareState: this._compareState,
+      granularity: this._granularity,
+    });
 
     if (this._activeTab === "overview") {
       void this._loadOverviewData();
     } else {
       this._clearOverviewState();
-      this.#overviewDirty = true;
-    }
-  }
-
-  private _handleTabSelect(tab: AnalyticsReportTab): void {
-    this._activeTab = tab;
-    this._exportErrorMessage = "";
-    this._syncTabToUrl();
-    if (tab === "overview" && this.#overviewDirty && this._hasReportsPermission()) {
-      void this._loadOverviewData();
     }
   }
 
@@ -581,7 +593,7 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
         ?isExporting=${this._isExporting}
         .exportingFormat=${this._exportingBestSellers ? this._exportingFormat : null}
         @best-sellers-export=${this._handleReportExport}
-        @view-all-products=${() => this._handleTabSelect("products")}
+        @view-all-products=${() => navigateToAnalyticsReport("products")}
         @retry-best-sellers=${() => this._retryBestSellers()}>
       </merchello-analytics-best-sellers>
 
@@ -741,6 +753,7 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
         <div class="analytics-content layout-container">
           <merchello-analytics-header
             .dateRange=${this._dateRange}
+            preset=${this._preset}
             .compareState=${this._compareState}
             granularity=${this._granularity}
             activeTabLabel=${activeExportDatasetLabel}
@@ -769,20 +782,6 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
               `
             : ""}
 
-          <uui-tab-group class="report-tabs">
-            ${tabs.map(([id, key, fallback]) => {
-              const label = localizeTerm(this, key, fallback);
-              return html`
-                <uui-tab
-                  label=${label}
-                  ?active=${this._activeTab === id}
-                  @click=${() => this._handleTabSelect(id)}>
-                  ${label}
-                </uui-tab>
-              `;
-            })}
-          </uui-tab-group>
-
           ${this._renderActiveTabContent()}
         </div>
       </umb-body-layout>
@@ -795,11 +794,6 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
       :host {
         display: block;
         height: 100%;
-      }
-
-      .report-tabs {
-        --uui-tab-divider: var(--uui-color-border);
-        border-bottom: 1px solid var(--uui-color-border);
       }
 
       .export-error {

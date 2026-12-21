@@ -1,15 +1,31 @@
+import { MERCHELLO_PROVIDER_TAX_WORKSPACE_ALIAS } from "@providers/types/provider-category.types.js";
+import { MERCHELLO_PROVIDER_TAX_ENTITY_TYPE } from "@tree/types/tree.types.js";
+
 export const manifests: Array<UmbExtensionManifest> = [
   // ============================================
-  // Tax Providers (under Providers workspace)
+  // Tax Providers (under Providers subtree)
   // ============================================
+  {
+    type: "workspace",
+    kind: "routable",
+    alias: MERCHELLO_PROVIDER_TAX_WORKSPACE_ALIAS,
+    name: "Merchello Tax Providers Workspace",
+    api: () =>
+      import("@providers/contexts/provider-category-workspaces.js").then((m) => ({
+        api: m.MerchelloTaxProvidersWorkspaceContext,
+      })),
+    meta: {
+      entityType: MERCHELLO_PROVIDER_TAX_ENTITY_TYPE,
+    },
+  },
 
-  // Workspace view for tax providers list (appears as "Tax" tab in Providers workspace)
+  // Workspace view for tax providers list
   {
     type: "workspaceView",
     alias: "Merchello.Providers.TaxProviders.View",
     name: "Tax Providers View",
     js: () => import("@tax/components/tax-providers-list.element.js"),
-    weight: 85,
+    weight: 100,
     meta: {
       label: "#merchello_tax",
       pathname: "tax",
@@ -18,7 +34,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     conditions: [
       {
         alias: "Umb.Condition.WorkspaceAlias",
-        match: "Merchello.Providers.Workspace",
+        match: MERCHELLO_PROVIDER_TAX_WORKSPACE_ALIAS,
       },
     ],
   },

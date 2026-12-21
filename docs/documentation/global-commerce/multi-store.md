@@ -84,15 +84,15 @@ flowchart LR
     Context --> Ops["Sales, Catalog & Analytics\nScoped to active store\n(or Store badge column in All Stores)"]
 ```
 
-### `Stores` vs. `Store Settings` (Under Configuration & Developer)
+### `Stores` vs. `Store Settings` (Under Configuration)
 
-Under **Merchello → Configuration & Developer**, **Stores** sits at the top, followed directly by **Store Settings**:
+Under **Merchello → Configuration**, **Stores** sits at the top, followed directly by **Store Settings**:
 
 - **Stores** is your **multi-store directory and routing hub**: create or archive stores, bind domains/path prefixes/Umbraco site roots, restrict catalog products or warehouses using built-in pickers, manage per-store Umbraco User Group access, and inspect or revert provider overrides. Each store row also gives direct **Settings** and **Customize Checkout** shortcuts.
 - **Store Settings** always edits the **single store currently selected** in the sidebar **Active Store** switcher:
   - The workspace header and primary save button explicitly name the store you are editing (for example, `Store Settings — UK Flagship` and `Save UK Flagship Settings`), alongside an inline quick-switcher.
   - Saving validates that the payload's `StoreKey` still matches your active store (`409 Conflict` if changed in another tab), preventing accidental cross-store overwrites.
-  - *(System-wide Search Providers live under **Merchello → Configuration & Developer → Providers → Search** rather than Store Settings, keeping every Store Settings view strictly store-scoped.)*
+  - *(System-wide Search Providers live under **Merchello → Configuration → Providers → Search** rather than Store Settings, keeping every Store Settings view strictly store-scoped.)*
 
 ### Using `All Stores` Mode
 
@@ -114,7 +114,7 @@ Follow these steps to add a second (or third) storefront—for example, keeping 
 
 ### 1. Create the Store
 
-1. Open **Merchello → Configuration & Developer → Stores** and click **Create Store**.
+1. Open **Merchello → Configuration → Stores** and click **Create Store**.
 2. Fill in the core identity fields:
    - **Display Name:** e.g. `UK Flagship` (the **Store Key** auto-slugifies, e.g. `uk-flagship`, or customize to a short URL-safe key like `uk`).
    - **Store Currency:** Base accounting currency for baskets, invoices, and reporting (e.g. `GBP`). *(Remember: currency locks permanently once the store's first invoice is created.)*
@@ -169,7 +169,7 @@ Click **Settings** or **Customize Checkout** on the store row (or switch into th
 
 ### 6. Configure Global vs. Store-Override Providers & Webhooks
 
-Open **Merchello → Configuration & Developer → Providers** (**Payments**, **Shipping**, **Tax**, **Fulfilment**, **Exchange Rates**, **Address Lookup**, **Reviews**, and **Search**):
+Open **Merchello → Configuration → Providers** (**Payments**, **Shipping**, **Tax**, **Fulfilment**, **Exchange Rates**, **Address Lookup**, **Reviews**, and **Search**):
 
 - **Global Defaults:** Configure a provider once globally (for example, your shared Frankfurter FX or ShipBob account) and every store inherits it automatically. (**Providers → Search** is always system-wide/Global and shared across all stores.)
 - **Store Overrides:** For Payments, Shipping, Tax, Fulfilment, Exchange Rates, Address Lookup, and Reviews, switch to a specific store (e.g. `UK Flagship`) and save store-specific provider credentials (for example, a UK Stripe merchant account with its own publishable key, secret key, and webhook signing secret). Merchello partitions provider caches by `storeId` and instantiates isolated provider instances so credentials never leak between stores.
@@ -201,7 +201,7 @@ Open **Merchello → Configuration & Developer → Providers** (**Payments**, **
 
 ### Config Sync (`uSync` & `Deploy`)
 
-- **Core Config Sync (`Store Settings → Integrations & Sync → Config Sync`):** Exports and imports deterministic, zero-PII, zero-secret JSON configuration per store with dry-run diffs.
+- **Core Config Sync (`Developer → Config Sync`):** Exports and imports deterministic, zero-PII, zero-secret JSON configuration per store with dry-run diffs.
 - **`Umbraco.Community.Merchello.uSync`:** Persists one file per store under `uSync/v17/Merchello/{storeKey}.config` (`2.x`), `uSync/v18/Merchello/{storeKey}.config` (`3.x`), or `uSync/v19/Merchello/{storeKey}.config` (`4.x`) alongside `{storeKey}.json`, making multi-store promotions from `Dev → Staging → Prod` clean and Git-diffable.
 
 ---

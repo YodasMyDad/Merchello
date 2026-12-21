@@ -7,7 +7,7 @@ description: Transmit dropship orders directly to non-API suppliers via Email, F
 The built-in **Supplier Direct** provider (`key: "supplier-direct"`, [`SupplierDirectFulfilmentProvider.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/SupplierDirect/SupplierDirectFulfilmentProvider.cs)) transmits orders directly to dropship or non-API suppliers via **Email**, **FTP**, or **SFTP** (uploading a UTF-8 CSV file for FTP/SFTP). Enable or disable provider registration via `Merchello:Fulfilment:SupplierDirect:Enabled` (default: `true`).
 
 !!! note "Requires Advanced Mode"
-    **Merchello → Logistics → Suppliers** and **Merchello → Configuration & Developer → Providers → Fulfilment** are only available when your store is in **Advanced Mode** (they are hidden in Simple Mode). Switch to **Advanced Mode** under **Merchello → Configuration & Developer → Store Settings** before setting up Supplier Direct (see [Store Settings & Modes](../store-configuration/store-settings.md)).
+    **Merchello → Logistics → Suppliers** and **Merchello → Configuration → Providers → Fulfilment** are only available when your store is in **Advanced Mode** (they are hidden in Simple Mode). Switch to **Advanced Mode** under **Merchello → Configuration → Store Settings** before setting up Supplier Direct (see [Store Settings & Modes](../store-configuration/store-settings.md)).
 
 ## Capabilities
 
@@ -17,8 +17,8 @@ There are **no provider-level delivery defaults**. Each supplier must have a con
 
 ## Step-by-Step Setup
 
-1. **Enable Advanced Mode** under **Merchello → Configuration & Developer → Store Settings**.
-2. **Verify provider status** under **Merchello → Configuration & Developer → Providers → Fulfilment → Supplier Direct** (if using **Email** delivery, confirm you have an enabled email configuration for topic `fulfilment.supplier_order` under **Merchello → Configuration & Developer → Emails**).
+1. **Enable Advanced Mode** under **Merchello → Configuration → Store Settings**.
+2. **Verify provider status** under **Merchello → Configuration → Providers → Fulfilment → Supplier Direct** (if using **Email** delivery, confirm you have an enabled email configuration for topic `fulfilment.supplier_order` under **Merchello → Configuration → Emails**).
 3. **Configure each supplier** under **Merchello → Logistics → Suppliers → [Supplier]** (or via the Suppliers Admin API below):
    - Assign **Supplier Direct** as the supplier's default fulfilment provider (or assign it on a warehouse linked to that supplier).
    - Choose `Email`, `Ftp`, or `Sftp`, set the trigger policy (`OnPaid` or `ExplicitRelease`), and enter recipient or server details.
