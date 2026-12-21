@@ -127,52 +127,80 @@ public class EmailService(
         QueueDeliveryAsync(
             config,
             notification,
-            entityId,
-            entityType,
-            toOverride: null,
-            suppressReviewAfs: false,
+            new QueueEmailDeliveryOptions
+            {
+                EntityId = entityId,
+                EntityType = entityType
+            },
             ct);
 
-    public async Task<OutboundDelivery> QueueDeliveryAsync<TNotification>(
+    public Task<OutboundDelivery> QueueDeliveryAsync<TNotification>(
         EmailConfiguration config,
         TNotification notification,
         Guid? entityId,
         string? entityType,
         string? toOverride,
         bool suppressReviewAfs,
+        CancellationToken ct = default) where TNotification : MerchelloNotification =>
+        QueueDeliveryAsync(
+            config,
+            notification,
+            new QueueEmailDeliveryOptions
+            {
+                EntityId = entityId,
+                EntityType = entityType,
+                ToOverride = toOverride,
+                SuppressReviewAfs = suppressReviewAfs
+            },
+            ct);
+
+    public async Task<OutboundDelivery> QueueDeliveryAsync<TNotification>(
+        EmailConfiguration config,
+        TNotification notification,
+        QueueEmailDeliveryOptions options,
         CancellationToken ct = default) where TNotification : MerchelloNotification
     {
+        ArgumentNullException.ThrowIfNull(options);
+
         var context = await CreateRuntimeEmailContextAsync(config, notification, ct);
-        var hasToOverride = !string.IsNullOrWhiteSpace(toOverride);
+        var hasToOverride = !string.IsNullOrWhiteSpace(options.ToOverride);
         var resolved = await ResolveEmailFieldsAsync(
             config,
             context,
-            toOverride: hasToOverride ? toOverride!.Trim() : null,
+            toOverride: hasToOverride ? options.ToOverride!.Trim() : null,
             includeCcBcc: !hasToOverride,
             ct: ct);
 
         // Validate recipient email(s), subject, and optional Cc/Bcc/ReplyTo upfront so broken expressions fail immediately
         var validationError = ValidateEmailFields(resolved);
 
-        // Render the template only when recipients are valid
+        // Render the template only when recipients are valid (skip when empty plain-text body mode is requested)
         string? body = null;
         string? failureError = validationError;
+        var useEmptyPlainTextBody = options.UseEmptyPlainTextBody;
         if (failureError == null)
         {
-            try
+            if (useEmptyPlainTextBody)
             {
-                body = await RenderTemplateRuntimeAsync(config, context, ct, resolved.Subject);
+                body = string.Empty;
             }
-            catch (Exception ex)
+            else
             {
-                logger.LogError(ex, "Failed to render email template {TemplatePath}", config.TemplatePath);
-                failureError = $"Template render failed: {ex.Message}";
+                try
+                {
+                    body = await RenderTemplateRuntimeAsync(config, context, ct, resolved.Subject);
+                }
+                catch (Exception ex)
+                {
+                    logger.LogError(ex, "Failed to render email template {TemplatePath}", config.TemplatePath);
+                    failureError = $"Template render failed: {ex.Message}";
+                }
             }
         }
 
         // Enrich order/shipment emails with Automatic Feedback Service (e.g., Trustpilot AFS BCC + JSON-LD) when active
         var effectiveBcc = resolved.Bcc;
-        if (failureError == null && !suppressReviewAfs && reviewProviderManager != null)
+        if (failureError == null && !useEmptyPlainTextBody && !options.SuppressReviewAfs && reviewProviderManager != null)
         {
             (effectiveBcc, body) = await TryApplyReviewProviderAfsAsync(notification, effectiveBcc, body, ct);
         }
@@ -180,28 +208,123 @@ public class EmailService(
         // Generate delivery ID upfront so we can use it for attachment storage
         var deliveryId = GuidExtensions.NewSequentialGuid;
 
-        // Generate attachments if configured - save to temp files
+        // Generate and/or attach files - save to temp files
+        var requestedAdditionalAttachments = options.AdditionalAttachments is { Count: > 0 }
+            ? options.AdditionalAttachments
+            : null;
+        var hasAttachmentsToProcess = config.AttachmentAliases.Count > 0 || requestedAdditionalAttachments != null;
+
         List<StoredAttachmentReference>? storedAttachments = null;
-        if (config.AttachmentAliases.Count > 0 && failureError == null)
+        if (hasAttachmentsToProcess && failureError == null)
         {
             try
             {
-                var attachmentResults = await GenerateAttachmentResultsRuntimeAsync(config, context, ct);
+                var combinedAttachments = new List<EmailAttachmentResult>();
+                long totalSizeBytes = 0;
 
-                if (attachmentResults.Count > 0)
+                if (config.AttachmentAliases.Count > 0)
                 {
-                    storedAttachments = await SaveAttachmentResultsAsync(deliveryId, attachmentResults, ct);
+                    var generatedAttachments = await GenerateAttachmentResultsRuntimeAsync(config, context, ct);
+                    foreach (var generated in generatedAttachments)
+                    {
+                        combinedAttachments.Add(generated);
+                        totalSizeBytes += generated.Content.Length;
+                    }
+                }
+
+                if (requestedAdditionalAttachments != null)
+                {
+                    var effectiveSettings = await GetEffectiveEmailSettingsAsync(ct);
+                    var maxSingleBytes = effectiveSettings.MaxAttachmentSizeBytes > 0
+                        ? effectiveSettings.MaxAttachmentSizeBytes
+                        : _settings.MaxAttachmentSizeBytes;
+                    var maxTotalBytes = effectiveSettings.MaxTotalAttachmentSizeBytes > 0
+                        ? effectiveSettings.MaxTotalAttachmentSizeBytes
+                        : _settings.MaxTotalAttachmentSizeBytes;
+
+                    foreach (var additional in requestedAdditionalAttachments)
+                    {
+                        if (additional == null)
+                        {
+                            if (options.FailOnAttachmentError)
+                            {
+                                throw new InvalidOperationException("Email attachment entry cannot be null.");
+                            }
+
+                            continue;
+                        }
+
+                        if (string.IsNullOrWhiteSpace(additional.FileName))
+                        {
+                            if (options.FailOnAttachmentError)
+                            {
+                                throw new InvalidOperationException("Email attachment filename cannot be empty.");
+                            }
+
+                            continue;
+                        }
+
+                        var size = additional.Content?.LongLength ?? 0;
+                        if (size > maxSingleBytes)
+                        {
+                            if (options.FailOnAttachmentError)
+                            {
+                                throw new InvalidOperationException(
+                                    $"Attachment '{additional.FileName}' exceeds maximum size limit ({size} bytes > {maxSingleBytes} bytes).");
+                            }
+
+                            logger.LogWarning(
+                                "Attachment {FileName} exceeds size limit ({Size} bytes > {Limit} bytes), skipping",
+                                additional.FileName, size, maxSingleBytes);
+                            continue;
+                        }
+
+                        if (totalSizeBytes + size > maxTotalBytes)
+                        {
+                            if (options.FailOnAttachmentError)
+                            {
+                                throw new InvalidOperationException(
+                                    $"Attachment '{additional.FileName}' exceeds maximum total attachment size limit ({totalSizeBytes} + {size} > {maxTotalBytes} bytes).");
+                            }
+
+                            logger.LogWarning(
+                                "Attachment {FileName} would exceed total size limit ({CurrentTotal} + {Size} > {Limit} bytes), skipping",
+                                additional.FileName, totalSizeBytes, size, maxTotalBytes);
+                            continue;
+                        }
+
+                        totalSizeBytes += size;
+                        combinedAttachments.Add(additional);
+                    }
+                }
+
+                if (combinedAttachments.Count > 0)
+                {
+                    storedAttachments = await SaveAttachmentResultsAsync(deliveryId, combinedAttachments, ct);
 
                     logger.LogDebug(
                         "Saved {Count} attachments to temp storage for email configuration {ConfigurationId}",
                         storedAttachments.Count, config.Id);
                 }
+
+                if (options.FailOnAttachmentError &&
+                    requestedAdditionalAttachments != null &&
+                    (storedAttachments == null || storedAttachments.Count == 0))
+                {
+                    throw new InvalidOperationException("Required email attachments were not stored.");
+                }
             }
             catch (Exception ex)
             {
-                logger.LogError(ex, "Failed to generate attachments for email configuration {ConfigurationId}", config.Id);
+                logger.LogError(ex, "Failed to generate or store attachments for email configuration {ConfigurationId}", config.Id);
                 attachmentStorageService.DeleteDeliveryAttachments(deliveryId);
-                // Continue without attachments - don't fail the email
+                storedAttachments = null;
+
+                if (options.FailOnAttachmentError)
+                {
+                    failureError = $"Attachment error: {ex.Message}";
+                }
+                // Otherwise continue without attachments - don't fail the email
             }
         }
 
@@ -222,10 +345,21 @@ public class EmailService(
             extendedData[ListUnsubscribeUrlExtendedDataKey] = safeUnsubscribeUrl;
         }
 
+        if (useEmptyPlainTextBody)
+        {
+            extendedData["allowEmptyBody"] = true;
+            extendedData["isPlainText"] = true;
+        }
+
         if (storedAttachments is { Count: > 0 })
         {
             extendedData["attachments"] = JsonSerializer.Serialize(storedAttachments);
             extendedData["attachmentNames"] = storedAttachments.Select(a => a.FileName).ToList();
+
+            if (options.FailOnAttachmentError)
+            {
+                extendedData["requireAttachments"] = true;
+            }
         }
 
         var now = DateTime.UtcNow;
@@ -243,8 +377,8 @@ public class EmailService(
             DeliveryType = OutboundDeliveryType.Email,
             ConfigurationId = config.Id,
             Topic = config.Topic,
-            EntityId = entityId,
-            EntityType = entityType,
+            EntityId = options.EntityId,
+            EntityType = options.EntityType,
             Status = isFailed ? OutboundDeliveryStatus.Failed : OutboundDeliveryStatus.Pending,
             ErrorMessage = Truncate(failureError, MaxErrorMessageLength),
             EmailRecipients = Truncate(resolved.To, MaxRecipientsLength),
@@ -541,17 +675,39 @@ public class EmailService(
                 throw new InvalidOperationException("Email subject contains invalid line break characters.");
             }
 
-            if (string.IsNullOrWhiteSpace(delivery.EmailBody) ||
-                string.Equals(delivery.EmailBody, RedactedBodyPlaceholder, StringComparison.Ordinal))
-            {
-                throw new InvalidOperationException("Email body not rendered or has been redacted");
-            }
+            var allowEmptyBody = GetExtendedDataBool(delivery.ExtendedData, "allowEmptyBody");
+            var isPlainText = GetExtendedDataBool(delivery.ExtendedData, "isPlainText");
+            var requireAttachments = GetExtendedDataBool(delivery.ExtendedData, "requireAttachments");
 
-            var plainBody = UnprotectSensitiveBody(delivery.EmailBody);
-            if (string.IsNullOrWhiteSpace(plainBody) ||
-                string.Equals(plainBody, RedactedBodyPlaceholder, StringComparison.Ordinal))
+            string plainBody;
+            if (allowEmptyBody)
             {
-                throw new InvalidOperationException("Email body not rendered or has been redacted");
+                if (string.Equals(delivery.EmailBody, RedactedBodyPlaceholder, StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException("Email body has been redacted");
+                }
+
+                var rawBody = string.IsNullOrEmpty(delivery.EmailBody)
+                    ? string.Empty
+                    : UnprotectSensitiveBody(delivery.EmailBody);
+                // Umbraco's EmailMessage constructor enforces body.Length > 0 (ArgumentIsNotNullOrEmpty).
+                // Pass a single space with isBodyHtml: false so EmailSender sends a clean plain-text message.
+                plainBody = string.IsNullOrEmpty(rawBody) ? " " : rawBody;
+            }
+            else
+            {
+                if (string.IsNullOrWhiteSpace(delivery.EmailBody) ||
+                    string.Equals(delivery.EmailBody, RedactedBodyPlaceholder, StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException("Email body not rendered or has been redacted");
+                }
+
+                plainBody = UnprotectSensitiveBody(delivery.EmailBody);
+                if (string.IsNullOrWhiteSpace(plainBody) ||
+                    string.Equals(plainBody, RedactedBodyPlaceholder, StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException("Email body not rendered or has been redacted");
+                }
             }
 
             var ccAddress = GetExtendedDataString(delivery.ExtendedData, "cc");
@@ -598,6 +754,12 @@ public class EmailService(
                             }
                             else
                             {
+                                if (requireAttachments)
+                                {
+                                    throw new InvalidOperationException(
+                                        $"Required attachment file not found: {attachment.StoragePath}");
+                                }
+
                                 logger.LogWarning(
                                     "Attachment file not found: {StoragePath} for delivery {DeliveryId}",
                                     attachment.StoragePath, deliveryId);
@@ -612,8 +774,22 @@ public class EmailService(
                 }
                 catch (Exception ex)
                 {
+                    if (requireAttachments)
+                    {
+                        throw;
+                    }
+
                     logger.LogWarning(ex, "Failed to load attachments for delivery {DeliveryId}", deliveryId);
                 }
+            }
+            else if (requireAttachments)
+            {
+                throw new InvalidOperationException("Required email attachments metadata is missing.");
+            }
+
+            if (requireAttachments && emailAttachments == null)
+            {
+                throw new InvalidOperationException("Required email attachments could not be loaded.");
             }
 
             var message = new EmailMessage(
@@ -624,7 +800,7 @@ public class EmailService(
                 SplitAddressesOrNull(replyToAddress),
                 delivery.EmailSubject,
                 plainBody,
-                true,
+                !isPlainText,
                 emailAttachments);
 
             var startTime = DateTime.UtcNow;
@@ -1100,7 +1276,8 @@ public class EmailService(
                     return null;
                 }
 
-                if (string.IsNullOrWhiteSpace(existing.EmailBody) ||
+                var allowEmptyBody = GetExtendedDataBool(existing.ExtendedData, "allowEmptyBody");
+                if ((!allowEmptyBody && string.IsNullOrWhiteSpace(existing.EmailBody)) ||
                     string.Equals(existing.EmailBody, RedactedBodyPlaceholder, StringComparison.Ordinal))
                 {
                     result.AddErrorMessage("Cannot retry this delivery because its email body was not rendered or has been redacted for security.");
@@ -1991,7 +2168,9 @@ public class EmailService(
         foreach (var attachmentResult in attachmentResults)
         {
             var reference = await attachmentStorageService.SaveAttachmentAsync(
-                deliveryId, attachmentResult, ct);
+                deliveryId, attachmentResult, ct)
+                ?? throw new InvalidOperationException(
+                    $"Attachment storage returned null reference for '{attachmentResult.FileName}'.");
             attachmentRefs.Add(reference);
         }
 
@@ -2069,6 +2248,22 @@ public class EmailService(
 
         var str = val.UnwrapJsonElement()?.ToString();
         return string.IsNullOrWhiteSpace(str) ? null : str;
+    }
+
+    private static bool GetExtendedDataBool(Dictionary<string, object> extendedData, string key)
+    {
+        if (!extendedData.TryGetValue(key, out var val) || val == null)
+        {
+            return false;
+        }
+
+        var unwrapped = val.UnwrapJsonElement();
+        return unwrapped switch
+        {
+            bool b => b,
+            string s => bool.TryParse(s, out var parsed) && parsed,
+            _ => false
+        };
     }
 
     private static List<string> ExtractAttachmentNames(Dictionary<string, object> extendedData)

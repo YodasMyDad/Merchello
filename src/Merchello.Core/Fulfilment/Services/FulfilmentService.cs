@@ -1832,6 +1832,7 @@ public class FulfilmentService(
         {
             OrderId = order.Id,
             OrderNumber = invoice?.InvoiceNumber ?? order.Id.ToString("N")[..8].ToUpperInvariant(),
+            OrderDateUtc = order.DateCreated,
             LineItems = fulfilmentLineItems,
             ShippingAddress = shippingAddress,
             BillingAddress = invoice?.BillingAddress != null ? MapToFulfilmentAddress(invoice.BillingAddress) : null,
@@ -1896,6 +1897,16 @@ public class FulfilmentService(
             };
         }
 
+        var countyStateCode = !string.IsNullOrWhiteSpace(address.CountyState?.RegionCode)
+            ? address.CountyState.RegionCode
+            : (!string.IsNullOrWhiteSpace(address.CountyState?.Name) ? address.CountyState.Name : null);
+        var countyStateName = !string.IsNullOrWhiteSpace(address.CountyState?.Name)
+            ? address.CountyState.Name
+            : (!string.IsNullOrWhiteSpace(address.CountyState?.RegionCode) ? address.CountyState.RegionCode : null);
+
+        var countryCode = address.CountryCode ?? "";
+        var countryName = ResolveCountryName(address.Country, countryCode);
+
         return new FulfilmentAddress
         {
             Name = address.Name,
@@ -1903,11 +1914,46 @@ public class FulfilmentService(
             AddressOne = address.AddressOne ?? "",
             AddressTwo = address.AddressTwo,
             TownCity = address.TownCity ?? "",
-            CountyState = address.CountyState?.RegionCode,
+            CountyState = countyStateCode,
+            CountyStateName = countyStateName,
             PostalCode = address.PostalCode ?? "",
-            CountryCode = address.CountryCode ?? "",
+            CountryCode = countryCode,
+            CountryName = countryName,
             Phone = address.Phone
         };
+    }
+
+    private static string? ResolveCountryName(string? explicitCountryName, string? countryCode)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitCountryName))
+        {
+            return explicitCountryName.Trim();
+        }
+
+        if (string.IsNullOrWhiteSpace(countryCode))
+        {
+            return null;
+        }
+
+        var normalized = countryCode.Trim().ToUpperInvariant();
+        if (Locality.Data.LocalityData.AdditionalCountries.TryGetValue(normalized, out var additionalName))
+        {
+            return additionalName;
+        }
+
+        if (normalized.Length == 2 && char.IsAsciiLetter(normalized[0]) && char.IsAsciiLetter(normalized[1]))
+        {
+            try
+            {
+                return new RegionInfo(normalized).EnglishName;
+            }
+            catch (ArgumentException)
+            {
+                // Ignore unrecognized ISO region codes
+            }
+        }
+
+        return null;
     }
 
     private static async Task<Dictionary<Guid, List<(Guid ComponentId, string Sku, string Name, int QtyPerBundle, decimal ComponentRetailPrice)>>> LoadExplodedBundlesAsync(
