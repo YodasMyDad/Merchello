@@ -24,12 +24,22 @@ import { MERCHELLO_SHIPPING_COST_MODAL } from "@shipping/modals/shipping-cost-mo
 import { MERCHELLO_SHIPPING_WEIGHT_TIER_MODAL } from "@shipping/modals/shipping-weight-tier-modal.token.js";
 import { MERCHELLO_SHIPPING_DESTINATION_EXCLUSION_MODAL } from "@shipping/modals/shipping-destination-exclusion-modal.token.js";
 import { MERCHELLO_SHIPPING_POSTCODE_RULE_MODAL } from "@shipping/modals/shipping-postcode-rule-modal.token.js";
-import { formatCurrency } from "@shared/utils/formatting.js";
+import { formatCurrency, getCurrencyStep } from "@shared/utils/formatting.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 import "@localization/components/simple-translation-panel.element.js";
 
 type ShippingOptionModalTab = "overview" | "delivery" | "destinations" | "pricing";
+
+const LEGACY_DAY_NAME_TO_NUMBER: Record<string, string> = {
+  sun: "0",
+  mon: "1",
+  tue: "2",
+  wed: "3",
+  thu: "4",
+  fri: "5",
+  sat: "6",
+};
 
 @customElement("merchello-shipping-option-detail-modal")
 export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseElement<
@@ -46,9 +56,12 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
   // Form fields
   @state() private _name = "";
   @state() private _warehouseId = "";
-  @state() private _fixedCost: number | null = 0;
+  @state() private _fixedCost: number | null = null;
+  @state() private _fixedCostInput = "";
   @state() private _daysFrom = 3;
+  @state() private _daysFromInput = "3";
   @state() private _daysTo = 5;
+  @state() private _daysToInput = "5";
   @state() private _isNextDay = false;
   @state() private _nextDayCutOffTime = "";
   @state() private _allowsDeliveryDateSelection = false;
@@ -58,6 +71,7 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
   @state() private _isDeliveryDateGuaranteed = false;
   @state() private _isEnabled = true;
   @state() private _activeTab: ShippingOptionModalTab = "overview";
+  @state() private _hasSavedOrMutated = false;
 
   // Inline Price Tier form state
   @state() private _showPriceTierForm = false;
@@ -88,11 +102,6 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
   /** Whether warehouse is pre-selected and should not show dropdown */
   private get _hasFixedWarehouse(): boolean {
     return !!this.data?.warehouseId;
-  }
-
-  private get _isFlatRateOption(): boolean {
-    const providerKey = this._detail?.providerKey ?? this.data?.option?.providerKey ?? "flat-rate";
-    return providerKey.toLowerCase() === "flat-rate";
   }
 
   constructor() {
@@ -156,9 +165,48 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
     }
   }
 
+  private _getCurrentOptionId(): string | undefined {
+    return this._detail?.id ?? this.data?.optionId ?? this.data?.option?.id;
+  }
+
   private async _loadDetail(): Promise<void> {
-    if (!this.data?.option) return;
-    await this._loadDetailById(this.data.option.id);
+    const optionId = this._getCurrentOptionId();
+    if (!optionId) return;
+    await this._loadDetailById(optionId);
+  }
+
+  /**
+   * Refreshes child pricing collections (costs, tiers, postcode rules) from the server
+   * without overwriting unsaved edits on Overview, Delivery, or Destination Exclusions tabs.
+   */
+  private async _reloadChildCollections(): Promise<void> {
+    const optionId = this._getCurrentOptionId();
+    if (!optionId) return;
+
+    const { data, error } = await MerchelloApi.getShippingOption(optionId);
+    if (error || !data) {
+      return;
+    }
+
+    this._detail = data;
+    this._hasSavedOrMutated = true;
+  }
+
+  private static _normalizeAllowedDaysOfWeek(raw?: string | null): string {
+    if (!raw) return "";
+    const normalized = raw
+      .split(",")
+      .map((token) => token.trim())
+      .filter((token) => token.length > 0)
+      .map((token) => {
+        const lower = token.toLowerCase();
+        if (lower in LEGACY_DAY_NAME_TO_NUMBER) {
+          return LEGACY_DAY_NAME_TO_NUMBER[lower];
+        }
+        return /^[0-6]$/.test(token) ? token : "";
+      })
+      .filter((token) => token.length > 0);
+    return Array.from(new Set(normalized)).join(",");
   }
 
   private async _loadDetailById(optionId: string): Promise<void> {
@@ -181,15 +229,20 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
         if (!this._hasFixedWarehouse) {
           this._warehouseId = data.warehouseId;
         }
-        this._fixedCost = this._isFlatRateOption ? (data.fixedCost ?? 0) : (data.fixedCost ?? null);
+        this._fixedCost = data.fixedCost ?? null;
+        this._fixedCostInput = data.fixedCost != null ? data.fixedCost.toString() : "";
         this._daysFrom = data.daysFrom;
+        this._daysFromInput = String(data.daysFrom);
         this._daysTo = data.daysTo;
+        this._daysToInput = String(data.daysTo);
         this._isNextDay = data.isNextDay;
         this._nextDayCutOffTime = data.nextDayCutOffTime ?? "";
         this._allowsDeliveryDateSelection = data.allowsDeliveryDateSelection;
         this._minDeliveryDays = data.minDeliveryDays ?? null;
         this._maxDeliveryDays = data.maxDeliveryDays ?? null;
-        this._allowedDaysOfWeek = data.allowedDaysOfWeek ?? "";
+        this._allowedDaysOfWeek = MerchelloShippingOptionDetailModalElement._normalizeAllowedDaysOfWeek(
+          data.allowedDaysOfWeek,
+        );
         this._isDeliveryDateGuaranteed = data.isDeliveryDateGuaranteed;
         this._isEnabled = data.isEnabled ?? true;
         this._excludedRegions = data.excludedRegions ?? [];
@@ -215,9 +268,29 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
       return;
     }
 
+    // Validate Fixed Cost (blank = null for destination-only rates; 0+ = fallback cost)
+    const trimmedFixedCost = this._fixedCostInput.trim();
+    if (trimmedFixedCost === "") {
+      this._fixedCost = null;
+    } else {
+      const parsedFixedCost = Number.parseFloat(trimmedFixedCost);
+      if (!Number.isFinite(parsedFixedCost) || parsedFixedCost < 0) {
+        this.#notificationContext?.peek("warning", {
+          data: {
+            headline: localizeTerm(this, "merchelloShipping_validation", "Validation"),
+            message: localizeTerm(this, "merchelloShipping_fixedCostNonNegative", "Fixed cost must be 0 or greater"),
+          },
+        });
+        return;
+      }
+      this._fixedCost = parsedFixedCost;
+    }
+
     // Validate delivery days
     if (!this._isNextDay) {
-      if (this._daysFrom < 1 || this._daysTo < 1) {
+      const parsedDaysFrom = Number.parseInt(this._daysFromInput.trim(), 10);
+      const parsedDaysTo = Number.parseInt(this._daysToInput.trim(), 10);
+      if (!Number.isFinite(parsedDaysFrom) || !Number.isFinite(parsedDaysTo) || parsedDaysFrom < 1 || parsedDaysTo < 1) {
         this.#notificationContext?.peek("warning", {
           data: {
             headline: localizeTerm(this, "merchelloShipping_validation", "Validation"),
@@ -230,7 +303,7 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
         });
         return;
       }
-      if (this._daysTo < this._daysFrom) {
+      if (parsedDaysTo < parsedDaysFrom) {
         this.#notificationContext?.peek("warning", {
           data: {
             headline: localizeTerm(this, "merchelloShipping_validation", "Validation"),
@@ -243,15 +316,20 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
         });
         return;
       }
+      this._daysFrom = parsedDaysFrom;
+      this._daysTo = parsedDaysTo;
     }
 
     this._isSaving = true;
-    const isFlatRateOption = this._isFlatRateOption;
+
+    const providerKey = this._detail?.providerKey ?? this.data?.option?.providerKey ?? "flat-rate";
+    const serviceType = this._detail?.serviceType ?? this.data?.option?.serviceType ?? undefined;
+    const providerSettings = this._detail?.providerSettings ?? undefined;
 
     const dto: CreateShippingOptionDto = {
       name: this._name,
       warehouseId: this._warehouseId,
-      fixedCost: isFlatRateOption ? (this._fixedCost ?? 0) : (this._fixedCost ?? undefined),
+      fixedCost: this._fixedCost,
       daysFrom: this._daysFrom,
       daysTo: this._daysTo,
       isNextDay: this._isNextDay,
@@ -261,6 +339,9 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
       maxDeliveryDays: this._maxDeliveryDays ?? undefined,
       allowedDaysOfWeek: this._allowedDaysOfWeek || undefined,
       isDeliveryDateGuaranteed: this._isDeliveryDateGuaranteed,
+      providerKey,
+      serviceType,
+      providerSettings,
       isEnabled: this._isEnabled,
       excludedRegions: this._excludedRegions.map((x) => ({
         countryCode: x.countryCode,
@@ -289,8 +370,10 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
       if (isCreating && result.data) {
         this._detail = result.data;
         this._warehouseId = result.data.warehouseId;
-        this._fixedCost = this._isFlatRateOption ? (result.data.fixedCost ?? 0) : (result.data.fixedCost ?? null);
+        this._fixedCost = result.data.fixedCost ?? null;
+        this._fixedCostInput = result.data.fixedCost != null ? result.data.fixedCost.toString() : "";
         this._excludedRegions = result.data.excludedRegions ?? this._excludedRegions;
+        this._hasSavedOrMutated = true;
         this._activeTab = "pricing";
 
         this.#notificationContext?.peek("positive", {
@@ -316,6 +399,7 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
         },
       });
 
+      this._hasSavedOrMutated = true;
       this.modalContext?.setValue({ isSaved: true });
 
       // Close the modal after successful save
@@ -335,16 +419,22 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
     this._isSaving = false;
   }
 
-  private async _openCostModal(cost?: ShippingCostDto): Promise<void> {
+  private async _openCostModal(cost?: ShippingCostDto, bulkMode = false): Promise<void> {
     if (!this.#modalManager || !this._detail) return;
 
     const modal = this.#modalManager.open(this, MERCHELLO_SHIPPING_COST_MODAL, {
-      data: { cost, optionId: this._detail.id, warehouseId: this._detail.warehouseId },
+      data: {
+        cost,
+        optionId: this._detail.id,
+        warehouseId: this._detail.warehouseId,
+        existingCosts: this._detail.costs ?? [],
+        bulkMode,
+      },
     });
 
     const result = await modal.onSubmit().catch(() => undefined);
     if (result?.isSaved) {
-      await this._loadDetail();
+      await this._reloadChildCollections();
     }
   }
 
@@ -390,7 +480,7 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
       },
     });
 
-    await this._loadDetail();
+    await this._reloadChildCollections();
   }
 
   private async _openWeightTierModal(tier?: ShippingWeightTierDto): Promise<void> {
@@ -402,7 +492,7 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
 
     const result = await modal.onSubmit().catch(() => undefined);
     if (result?.isSaved) {
-      await this._loadDetail();
+      await this._reloadChildCollections();
     }
   }
 
@@ -450,7 +540,7 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
       },
     });
 
-    await this._loadDetail();
+    await this._reloadChildCollections();
   }
 
   private _buildExclusionRegionDisplay(countryCode: string, regionCode?: string): string {
@@ -538,12 +628,12 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
     if (!this.#modalManager || !this._detail) return;
 
     const modal = this.#modalManager.open(this, MERCHELLO_SHIPPING_POSTCODE_RULE_MODAL, {
-      data: { rule, optionId: this._detail.id },
+      data: { rule, optionId: this._detail.id, warehouseId: this._detail.warehouseId },
     });
 
     const result = await modal.onSubmit().catch(() => undefined);
     if (result?.isSaved) {
-      await this._loadDetail();
+      await this._reloadChildCollections();
     }
   }
 
@@ -589,49 +679,49 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
       },
     });
 
-    await this._loadDetail();
+    await this._reloadChildCollections();
   }
 
   private _close(): void {
-    this.modalContext?.setValue({ isSaved: this._detail !== null });
+    this.modalContext?.setValue({ isSaved: this._hasSavedOrMutated });
     this.modalContext?.submit();
   }
 
-  /** Days of week for the day picker */
+  /** Days of week for the day picker — numeric DayOfWeek values (0=Sun..6=Sat) matching backend ShippingOptionInfo */
   private _getDaysOfWeek(): Array<{ value: string; label: string; fullLabel: string }> {
     return [
       {
-        value: "Mon",
+        value: "1",
         label: localizeTerm(this, "merchelloShipping_dayMonShort", "M"),
         fullLabel: localizeTerm(this, "merchelloShipping_dayMonFull", "Monday"),
       },
       {
-        value: "Tue",
+        value: "2",
         label: localizeTerm(this, "merchelloShipping_dayTueShort", "T"),
         fullLabel: localizeTerm(this, "merchelloShipping_dayTueFull", "Tuesday"),
       },
       {
-        value: "Wed",
+        value: "3",
         label: localizeTerm(this, "merchelloShipping_dayWedShort", "W"),
         fullLabel: localizeTerm(this, "merchelloShipping_dayWedFull", "Wednesday"),
       },
       {
-        value: "Thu",
+        value: "4",
         label: localizeTerm(this, "merchelloShipping_dayThuShort", "T"),
         fullLabel: localizeTerm(this, "merchelloShipping_dayThuFull", "Thursday"),
       },
       {
-        value: "Fri",
+        value: "5",
         label: localizeTerm(this, "merchelloShipping_dayFriShort", "F"),
         fullLabel: localizeTerm(this, "merchelloShipping_dayFriFull", "Friday"),
       },
       {
-        value: "Sat",
+        value: "6",
         label: localizeTerm(this, "merchelloShipping_daySatShort", "S"),
         fullLabel: localizeTerm(this, "merchelloShipping_daySatFull", "Saturday"),
       },
       {
-        value: "Sun",
+        value: "0",
         label: localizeTerm(this, "merchelloShipping_daySunShort", "S"),
         fullLabel: localizeTerm(this, "merchelloShipping_daySunFull", "Sunday"),
       },
@@ -754,24 +844,28 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
               id="fixedCost"
               label=${localizeTerm(this, "merchelloShipping_fixedCost", "Fixed Cost")}
               type="number"
-              step="0.01"
+              step=${getCurrencyStep()}
               min="0"
-              .value=${this._isFlatRateOption ? (this._fixedCost ?? 0).toString() : (this._fixedCost?.toString() ?? "")}
+              .value=${this._fixedCostInput}
               @input=${(e: InputEvent) => {
-                const val = (e.target as HTMLInputElement).value;
-                const parsed = Number.parseFloat(val);
-                const parsedValue = Number.isFinite(parsed) ? parsed : null;
-
-                if (this._isFlatRateOption) {
-                  this._fixedCost = parsedValue ?? 0;
+                const raw = (e.target as HTMLInputElement).value;
+                this._fixedCostInput = raw;
+                if (raw.trim() === "") {
+                  this._fixedCost = null;
                   return;
                 }
-
-                this._fixedCost = parsedValue;
+                const parsed = Number.parseFloat(raw);
+                this._fixedCost = Number.isFinite(parsed) ? parsed : null;
               }}
-              placeholder="0.00"
+              placeholder=${localizeTerm(this, "merchelloShipping_fixedCostPlaceholder", "Leave blank for destination rates only")}
             ></uui-input>
-            <span slot="description">${localizeTerm(this, "merchelloShipping_fixedCostDescription", "Destination rates are applied first. If no destination rate matches, this fixed cost is used.")}</span>
+            <span slot="description">
+              ${localizeTerm(
+                this,
+                "merchelloShipping_fixedCostOptionalDescription",
+                "Destination rates and tiers apply first. Leave blank for no fallback (only listed destinations or tiers are eligible), or enter 0 for free shipping fallback.",
+              )}
+            </span>
           </uui-form-layout-item>
 
           <div class="toggle-with-description">
@@ -810,8 +904,15 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
               type="number"
               min="1"
               required
-              .value=${this._daysFrom.toString()}
-              @input=${(e: InputEvent) => (this._daysFrom = parseInt((e.target as HTMLInputElement).value) || 1)}
+              .value=${this._daysFromInput}
+              @input=${(e: InputEvent) => {
+                const raw = (e.target as HTMLInputElement).value;
+                this._daysFromInput = raw;
+                const parsed = Number.parseInt(raw, 10);
+                if (Number.isFinite(parsed)) {
+                  this._daysFrom = parsed;
+                }
+              }}
             ></uui-input>
           </uui-form-layout-item>
 
@@ -823,8 +924,15 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
               type="number"
               min="1"
               required
-              .value=${this._daysTo.toString()}
-              @input=${(e: InputEvent) => (this._daysTo = parseInt((e.target as HTMLInputElement).value) || 1)}
+              .value=${this._daysToInput}
+              @input=${(e: InputEvent) => {
+                const raw = (e.target as HTMLInputElement).value;
+                this._daysToInput = raw;
+                const parsed = Number.parseInt(raw, 10);
+                if (Number.isFinite(parsed)) {
+                  this._daysTo = parsed;
+                }
+              }}
             ></uui-input>
           </uui-form-layout-item>
 
@@ -1021,6 +1129,16 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
           <uui-button look="outline" label=${localizeTerm(this, "merchelloShipping_addRate", "Add Rate")} @click=${() => this._openCostModal()}>
             + ${localizeTerm(this, "merchelloShipping_addRate", "Add Rate")}
           </uui-button>
+          ${this._detail.costs.length > 0
+            ? html`
+                <uui-button
+                  look="secondary"
+                  label=${localizeTerm(this, "merchelloShipping_bulkUpdateRates", "Bulk Update Rates")}
+                  @click=${() => this._openCostModal(undefined, true)}>
+                  ${localizeTerm(this, "merchelloShipping_bulkUpdateRates", "Bulk Update Rates")}
+                </uui-button>
+              `
+            : nothing}
         </div>
         ${this._detail.costs.length === 0
           ? html`<p class="no-items">${localizeTerm(this, "merchelloShipping_noDestinationRates", "No destination rates configured. Fixed Cost will be used as fallback for all destinations.")}</p>`
@@ -1140,7 +1258,8 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
   private async _savePriceTier(): Promise<void> {
     if (!this._detail || this._isSavingPriceTier) return;
     const minVal = Number(this._priceTierMinTotal);
-    const maxVal = this._priceTierMaxTotal.trim() !== "" ? Number(this._priceTierMaxTotal) : null;
+    const hasMaxText = this._priceTierMaxTotal.trim() !== "";
+    const maxVal = hasMaxText ? Number(this._priceTierMaxTotal) : null;
     const rate = Number(this._priceTierRate);
     if (!this._priceTierCountry.trim() || !Number.isFinite(minVal) || minVal < 0 || !Number.isFinite(rate) || rate < 0) {
       this.#notificationContext?.peek("warning", {
@@ -1156,12 +1275,22 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
       return;
     }
 
+    if (hasMaxText && (maxVal == null || !Number.isFinite(maxVal) || maxVal <= minVal)) {
+      this.#notificationContext?.peek("warning", {
+        data: {
+          headline: localizeTerm(this, "merchelloShipping_validation", "Validation"),
+          message: localizeTerm(this, "merchelloShipping_maxGreaterThanMin", "Maximum must be greater than minimum"),
+        },
+      });
+      return;
+    }
+
     this._isSavingPriceTier = true;
     const payload = {
       countryCode: this._priceTierCountry.trim().toUpperCase(),
       regionCode: this._priceTierRegion.trim().toUpperCase() || undefined,
       minOrderTotal: minVal,
-      maxOrderTotal: maxVal != null && Number.isFinite(maxVal) ? maxVal : null,
+      maxOrderTotal: maxVal,
       rate,
       rateMode: this._priceTierRateMode,
       includeTaxInThreshold: this._priceTierIncludeTax,
@@ -1182,9 +1311,15 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
       return;
     }
 
+    this.#notificationContext?.peek("positive", {
+      data: {
+        headline: localizeTerm(this, "merchelloStatus_success", "Success"),
+        message: localizeTerm(this, "merchelloShipping_priceTierSaved", "Price tier saved"),
+      },
+    });
     this._showPriceTierForm = false;
     this._editingPriceTierId = null;
-    await this._loadDetail();
+    await this._reloadChildCollections();
   }
 
   private async _deletePriceTier(tier: ShippingPriceTierDto): Promise<void> {
@@ -1221,7 +1356,13 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
       return;
     }
 
-    await this._loadDetail();
+    this.#notificationContext?.peek("positive", {
+      data: {
+        headline: localizeTerm(this, "merchelloStatus_success", "Success"),
+        message: localizeTerm(this, "merchelloShipping_priceTierDeleted", "Price tier deleted"),
+      },
+    });
+    await this._reloadChildCollections();
   }
 
   private _renderPriceTiersTable(): unknown {
@@ -1379,6 +1520,9 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
                         ${tier.maxOrderTotal != null
                           ? `${formatCurrency(tier.minOrderTotal)} – ${formatCurrency(tier.maxOrderTotal)}`
                           : `${formatCurrency(tier.minOrderTotal)}+`}
+                        ${tier.includeTaxInThreshold
+                          ? html` <uui-tag look="secondary">${localizeTerm(this, "merchelloShipping_taxIncludedBadge", "Inc. tax")}</uui-tag>`
+                          : nothing}
                       </uui-table-cell>
                       <uui-table-cell>
                         ${tier.rateMode === ShippingPriceTierRateMode.PercentageOfSubtotal
@@ -1421,7 +1565,8 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
   private async _saveQuantityTier(): Promise<void> {
     if (!this._detail || this._isSavingQuantityTier) return;
     const minQty = Number.parseInt(this._quantityTierMinQty, 10);
-    const maxQty = this._quantityTierMaxQty.trim() !== "" ? Number.parseInt(this._quantityTierMaxQty, 10) : null;
+    const hasMaxQtyText = this._quantityTierMaxQty.trim() !== "";
+    const maxQty = hasMaxQtyText ? Number.parseInt(this._quantityTierMaxQty, 10) : null;
     const rate = Number(this._quantityTierRate);
     if (!this._quantityTierCountry.trim() || !Number.isFinite(minQty) || minQty < 1 || !Number.isFinite(rate) || rate < 0) {
       this.#notificationContext?.peek("warning", {
@@ -1437,12 +1582,22 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
       return;
     }
 
+    if (hasMaxQtyText && (maxQty == null || !Number.isFinite(maxQty) || maxQty <= minQty)) {
+      this.#notificationContext?.peek("warning", {
+        data: {
+          headline: localizeTerm(this, "merchelloShipping_validation", "Validation"),
+          message: localizeTerm(this, "merchelloShipping_maxGreaterThanMin", "Maximum must be greater than minimum"),
+        },
+      });
+      return;
+    }
+
     this._isSavingQuantityTier = true;
     const payload = {
       countryCode: this._quantityTierCountry.trim().toUpperCase(),
       regionCode: this._quantityTierRegion.trim().toUpperCase() || undefined,
       minQuantity: minQty,
-      maxQuantity: maxQty != null && Number.isFinite(maxQty) ? maxQty : null,
+      maxQuantity: maxQty,
       rate,
       rateMode: this._quantityTierRateMode,
     };
@@ -1462,9 +1617,15 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
       return;
     }
 
+    this.#notificationContext?.peek("positive", {
+      data: {
+        headline: localizeTerm(this, "merchelloStatus_success", "Success"),
+        message: localizeTerm(this, "merchelloShipping_quantityTierSaved", "Quantity tier saved"),
+      },
+    });
     this._showQuantityTierForm = false;
     this._editingQuantityTierId = null;
-    await this._loadDetail();
+    await this._reloadChildCollections();
   }
 
   private async _deleteQuantityTier(tier: ShippingQuantityTierDto): Promise<void> {
@@ -1502,7 +1663,13 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
       return;
     }
 
-    await this._loadDetail();
+    this.#notificationContext?.peek("positive", {
+      data: {
+        headline: localizeTerm(this, "merchelloStatus_success", "Success"),
+        message: localizeTerm(this, "merchelloShipping_quantityTierDeleted", "Quantity tier deleted"),
+      },
+    });
+    await this._reloadChildCollections();
   }
 
   private _renderQuantityTiersTable(): unknown {

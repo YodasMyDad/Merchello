@@ -197,7 +197,18 @@ export class MerchelloCheckoutElement extends LightDomElement {
     }
 
     const s = this.engine.state;
-    const savedShippingAddressId = findMatchingSavedAddressId(s.savedAddresses, s.shippingAddress);
+    const shippableSavedAddresses = s.savedAddresses.filter((addr) => {
+      const isBillingOnly = ["1", "billing"].includes(String(addr.addressType).toLowerCase());
+      if (isBillingOnly) {
+        return false;
+      }
+      if (s.shippingCountries.length === 0) {
+        return true;
+      }
+      const code = (addr.countryCode ?? "").trim().toUpperCase();
+      return Boolean(code) && s.shippingCountries.some((c) => c.code.toUpperCase() === code);
+    });
+    const savedShippingAddressId = findMatchingSavedAddressId(shippableSavedAddresses, s.shippingAddress);
     if (s.basket.isEmpty || s.basket.lineItems.length === 0) {
       return html`
         <div role="status" class="w-full max-w-md mx-auto my-16 px-4 text-center">
@@ -398,7 +409,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
                           ${this.engine.isLocalPickup
                             ? this._renderPickupLocations(s.pickupLocations)
                             : html`
-                                ${s.isLoggedIn && !this.engine.isGuestOnlyMode && s.savedAddresses.length > 0
+                                ${s.isLoggedIn && !this.engine.isGuestOnlyMode && shippableSavedAddresses.length > 0
                                   ? html`
                                       <div class="mb-3.5">
                                         ${renderSelectField({
@@ -416,7 +427,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
                                           },
                                           options: [
                                             html`<option value="">${this.engine.t("checkout.selectSavedAddress", "Select a saved address...")}</option>`,
-                                            ...s.savedAddresses.map(
+                                            ...shippableSavedAddresses.map(
                                               (addr) => html`
                                                 <option value=${addr.id} ?selected=${addr.id === savedShippingAddressId}>
                                                   ${addr.label || addr.name || addr.addressOne || this.engine!.t("checkout.savedAddress", "Saved address")} — ${[addr.addressOne, addr.townCity, addr.postalCode].filter(Boolean).join(", ")}

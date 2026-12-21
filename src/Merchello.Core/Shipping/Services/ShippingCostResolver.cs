@@ -32,13 +32,13 @@ public class ShippingCostResolver(
         string? regionCode,
         decimal? fixedCostFallback = null)
     {
-        if (costs.Count == 0)
+        if (costs.Count == 0 || string.IsNullOrWhiteSpace(countryCode))
         {
             return fixedCostFallback;
         }
 
-        var normalizedCountry = countryCode.ToUpperInvariant();
-        var normalizedState = regionCode?.ToUpperInvariant();
+        var normalizedCountry = countryCode.Trim().ToUpperInvariant();
+        var normalizedState = string.IsNullOrWhiteSpace(regionCode) ? null : regionCode.Trim().ToUpperInvariant();
 
         // Priority 1: Exact state match (country + state)
         if (!string.IsNullOrWhiteSpace(normalizedState))
@@ -84,13 +84,13 @@ public class ShippingCostResolver(
         string countryCode,
         string? regionCode)
     {
-        if (tiers.Count == 0 || weightKg <= 0)
+        if (tiers.Count == 0 || weightKg <= 0 || string.IsNullOrWhiteSpace(countryCode))
         {
             return 0;
         }
 
-        var normalizedCountry = countryCode.ToUpperInvariant();
-        var normalizedState = regionCode?.ToUpperInvariant();
+        var normalizedCountry = countryCode.Trim().ToUpperInvariant();
+        var normalizedState = string.IsNullOrWhiteSpace(regionCode) ? null : regionCode.Trim().ToUpperInvariant();
 
         ShippingWeightTier? matchingTier = null;
         var matchPriority = 0;
@@ -180,8 +180,8 @@ public class ShippingCostResolver(
             return null;
         }
 
-        var normalizedCountry = countryCode.ToUpperInvariant();
-        var normalizedState = regionCode?.ToUpperInvariant();
+        var normalizedCountry = countryCode.Trim().ToUpperInvariant();
+        var normalizedState = string.IsNullOrWhiteSpace(regionCode) ? null : regionCode.Trim().ToUpperInvariant();
         var clampedSubTotal = Math.Max(0m, orderSubTotal);
         var clampedTax = Math.Max(0m, orderTax);
 
@@ -254,8 +254,8 @@ public class ShippingCostResolver(
             return null;
         }
 
-        var normalizedCountry = countryCode.ToUpperInvariant();
-        var normalizedState = regionCode?.ToUpperInvariant();
+        var normalizedCountry = countryCode.Trim().ToUpperInvariant();
+        var normalizedState = string.IsNullOrWhiteSpace(regionCode) ? null : regionCode.Trim().ToUpperInvariant();
 
         ShippingQuantityTier? matchingTier = null;
         var matchPriority = 0;

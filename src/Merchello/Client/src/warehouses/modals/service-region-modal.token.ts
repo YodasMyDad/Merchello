@@ -10,6 +10,7 @@ export interface ServiceRegionModalData {
 export interface ServiceRegionModalValue {
   isSaved: boolean;
   region?: ServiceRegionDto;
+  regions?: ServiceRegionDto[];
 }
 
 export const MERCHELLO_SERVICE_REGION_MODAL = new UmbModalToken<

@@ -306,8 +306,9 @@ public class ShippingDataSyncTests : IClassFixture<ServiceTestFixture>
         var dataSyncService = _fixture.GetService<IDataSyncService>();
         var run = await ImportShippingAsync(dataSyncService, "shopify-shipping.csv", csvText);
 
-        // 5 flat/tiered options created, 1 carrier-calculated skipped with warning
-        run.ItemsCreated.ShouldBe(5);
+        // 6 flat/tiered options created (US Ground splits cleanly into 4-6d Contiguous and 5-8d Remote),
+        // 1 carrier-calculated skipped with warning
+        run.ItemsCreated.ShouldBe(6);
         run.ItemsSkipped.ShouldBe(1);
         run.WarningCount.ShouldBeGreaterThanOrEqualTo(1);
 
@@ -324,7 +325,17 @@ public class ShippingDataSyncTests : IClassFixture<ServiceTestFixture>
 
         var stdUk = reloadedWh.ShippingOptions.Single(o => o.Name == "Standard UK");
         var freeUk = reloadedWh.ShippingOptions.Single(o => o.Name == "Free UK Delivery");
-        var usGround = reloadedWh.ShippingOptions.Single(o => o.Name == "US Ground");
+        var usGroundOptions = reloadedWh.ShippingOptions
+            .Where(o => o.Name == "US Ground")
+            .OrderBy(o => o.DaysFrom)
+            .ToList();
+        usGroundOptions.Count.ShouldBe(2);
+        var usGroundContiguous = usGroundOptions[0];
+        var usGroundRemote = usGroundOptions[1];
+        usGroundContiguous.DaysFrom.ShouldBe(4);
+        usGroundContiguous.DaysTo.ShouldBe(6);
+        usGroundRemote.DaysFrom.ShouldBe(5);
+        usGroundRemote.DaysTo.ShouldBe(8);
         var euParcel = reloadedWh.ShippingOptions.Single(o => o.Name == "EU Parcel");
         var intlStd = reloadedWh.ShippingOptions.Single(o => o.Name == "International Standard");
 
@@ -360,9 +371,11 @@ public class ShippingDataSyncTests : IClassFixture<ServiceTestFixture>
             OrderSubTotal = 50.00m
         }).ShouldBe(0.00m);
 
-        // Split-state US Ground resolves 12.00 for CA and 24.00 for AK
-        costResolver.GetTotalShippingCost(usGround, "US", "CA").ShouldBe(12.00m);
-        costResolver.GetTotalShippingCost(usGround, "US", "AK").ShouldBe(24.00m);
+        // Split-state US Ground preserves both transit windows and resolves 12.00 for CA and 24.00 for AK
+        costResolver.GetTotalShippingCost(usGroundContiguous, "US", "CA").ShouldBe(12.00m);
+        costResolver.GetTotalShippingCost(usGroundContiguous, "US", "AK").ShouldBeNull();
+        costResolver.GetTotalShippingCost(usGroundRemote, "US", "AK").ShouldBe(24.00m);
+        costResolver.GetTotalShippingCost(usGroundRemote, "US", "CA").ShouldBeNull();
 
         // Weight-tiered EU Parcel resolves 0 base + 9.99 weight tier = 9.99 for 1.5kg parcel, and passes eligibility!
         eligibility.GetEligibleOptions([euParcel], "DE").Count.ShouldBe(1);

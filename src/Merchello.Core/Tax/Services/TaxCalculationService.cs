@@ -697,7 +697,8 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
         var effectiveRate = lineItemTax / taxableSubtotal;
         if (shippingPricesIncludeTax)
         {
-            return currencyService.Round(shippingAmount * (effectiveRate / (1m + effectiveRate)), currencyCode);
+            var netShipping = currencyService.Round(shippingAmount / (1m + effectiveRate), currencyCode);
+            return Math.Max(0m, shippingAmount - netShipping);
         }
 
         return currencyService.Round(shippingAmount * effectiveRate, currencyCode);

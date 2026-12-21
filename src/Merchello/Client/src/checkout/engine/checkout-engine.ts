@@ -2567,7 +2567,22 @@ export class CheckoutEngine extends EventTarget {
     if (!saved) return;
 
     const current = addressType === "shipping" ? this._state.shippingAddress : this._state.billingAddress;
-    const nextCountry = (saved.countryCode || current.countryCode || "US").toUpperCase();
+    const nextCountry = (saved.countryCode || current.countryCode || "US").trim().toUpperCase();
+    if (
+      addressType === "shipping" &&
+      this._state.requiresShipping &&
+      !this.isLocalPickup &&
+      this._state.shippingCountries.length > 0 &&
+      !this._state.shippingCountries.some((c) => c.code.toUpperCase() === nextCountry)
+    ) {
+      this._patch({
+        generalError: this.t(
+          "checkout.shippingCountryUnavailable",
+          "We are unable to ship to the country on that saved address.",
+        ),
+      });
+      return;
+    }
     const countryChanged = nextCountry !== current.countryCode.toUpperCase();
     const updated: AddressDto = {
       ...current,

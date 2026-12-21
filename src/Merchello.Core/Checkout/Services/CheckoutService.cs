@@ -3013,7 +3013,8 @@ public class CheckoutService(
                                 await CalculateBasketAsync(new CalculateBasketParameters
                                 {
                                     Basket = updatedBasket,
-                                    CountryCode = updatedBasket.ShippingAddress.CountryCode
+                                    CountryCode = updatedBasket.ShippingAddress.CountryCode,
+                                    RegionCode = updatedBasket.ShippingAddress.CountyState?.RegionCode
                                 }, cancellationToken);
 
                                 if (checkoutDiscountService != null)
@@ -3223,6 +3224,50 @@ public class CheckoutService(
                 shippingAddress = changingNotification.ShippingAddress;
                 appliedBillingAddress = billingAddress;
                 appliedShippingAddress = shippingAddress;
+
+                // Enforce warehouse service regions server-side for physical non-pickup shipments
+                if (!isPickupFullSession &&
+                    !string.IsNullOrWhiteSpace(shippingAddress.CountryCode) &&
+                    await BasketRequiresPhysicalShippingAsync(candidateFullBasket, cancellationToken))
+                {
+                    var availableCountries = await _locationsService.GetAvailableCountriesAsync(
+                        new GetAvailableCountriesParameters(),
+                        cancellationToken);
+                    if (availableCountries.Count > 0)
+                    {
+                        var destCountry = shippingAddress.CountryCode.Trim();
+                        if (!availableCountries.Any(c => c.Code.Equals(destCountry, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            result.Messages.Add(new ResultMessage
+                            {
+                                Message = "We do not ship to the selected country. Please choose a different shipping address.",
+                                ResultMessageType = ResultMessageType.Error
+                            });
+                            return result;
+                        }
+
+                        var destRegion = shippingAddress.CountyState?.RegionCode?.Trim();
+                        if (!string.IsNullOrWhiteSpace(destRegion))
+                        {
+                            var catalogRegions = await localityCatalog.GetRegionsAsync(destCountry, cancellationToken);
+                            if (catalogRegions.Count > 0)
+                            {
+                                var availableRegions = await _locationsService.GetAvailableRegionsAsync(
+                                    new GetAvailableRegionsParameters { CountryCode = destCountry },
+                                    cancellationToken);
+                                if (!availableRegions.Any(r => r.RegionCode.Equals(destRegion, StringComparison.OrdinalIgnoreCase)))
+                                {
+                                    result.Messages.Add(new ResultMessage
+                                    {
+                                        Message = "We do not ship to the selected state or region. Please choose a different shipping address.",
+                                        ResultMessageType = ResultMessageType.Error
+                                    });
+                                    return result;
+                                }
+                            }
+                        }
+                    }
+                }
 
                 // ── Phase 1b (write scope): Apply addresses and save ──
                 {

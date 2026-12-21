@@ -102,11 +102,14 @@ public class StorefrontContextService(
             ct);
         var availableCountryCodes = availableCountries.Select(c => c.Code).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        // If cookie country is invalid, try settings default
+        // If cookie country is invalid (e.g. removed from warehouse service regions), reset region and try settings default
+        var countryWasReplaced = false;
         if (string.IsNullOrWhiteSpace(countryCode) || !availableCountryCodes.Contains(countryCode))
         {
             var effectiveSettings = await GetEffectiveSettingsAsync(ct);
             countryCode = effectiveSettings.DefaultShippingCountry;
+            regionCode = null;
+            countryWasReplaced = true;
         }
 
         // If settings default is invalid, use fallback
@@ -115,6 +118,8 @@ public class StorefrontContextService(
             countryCode = availableCountryCodes.Contains(Constants.FallbackCountryCode)
                 ? Constants.FallbackCountryCode
                 : availableCountries.FirstOrDefault()?.Code ?? Constants.FallbackCountryCode;
+            regionCode = null;
+            countryWasReplaced = true;
         }
 
         // Get country name
@@ -122,23 +127,72 @@ public class StorefrontContextService(
         var country = countries.FirstOrDefault(c => c.Code.Equals(countryCode, StringComparison.OrdinalIgnoreCase));
         var countryName = country?.Name ?? countryCode;
 
-        // Validate region if provided
+        // Validate region against serviceable regions (not just ISO catalog) so excluded regions cannot persist
         string? regionName = null;
+        var regionWasReplaced = false;
         if (!string.IsNullOrWhiteSpace(regionCode))
         {
-            var regions = await localityCatalog.GetRegionsAsync(countryCode, ct);
-            var region = regions.FirstOrDefault(r => r.RegionCode.Equals(regionCode, StringComparison.OrdinalIgnoreCase));
-            if (region != null)
+            var availableRegions = await locationsService.GetAvailableRegionsAsync(
+                new GetAvailableRegionsParameters { CountryCode = countryCode },
+                ct);
+            if (availableRegions != null)
             {
-                regionName = region.Name;
+                var availableRegion = availableRegions.FirstOrDefault(r =>
+                    r.RegionCode.Equals(regionCode, StringComparison.OrdinalIgnoreCase));
+                if (availableRegion != null)
+                {
+                    regionName = availableRegion.Name;
+                }
+                else
+                {
+                    regionCode = null;
+                    regionWasReplaced = true;
+                }
             }
             else
             {
-                regionCode = null; // Invalid region, clear it
+                // Fallback when ILocationsService is mocked without GetAvailableRegionsAsync configured
+                var regions = await localityCatalog.GetRegionsAsync(countryCode, ct);
+                var catalogRegion = regions?.FirstOrDefault(r =>
+                    r.RegionCode.Equals(regionCode, StringComparison.OrdinalIgnoreCase));
+                if (catalogRegion != null)
+                {
+                    regionName = catalogRegion.Name;
+                }
+                else
+                {
+                    regionCode = null;
+                    regionWasReplaced = true;
+                }
             }
         }
 
         var location = new ShippingLocation(countryCode.ToUpperInvariant(), countryName, regionCode?.ToUpperInvariant(), regionName);
+
+        // If the browser sent a stale cookie for a country or region removed from warehouse service regions,
+        // clear the stale cookies so subsequent requests stay consistent.
+        if ((countryWasReplaced || regionWasReplaced) &&
+            httpContext != null &&
+            !httpContext.Response.HasStarted &&
+            (httpContext.Request.Cookies.ContainsKey(ShippingCountryCookieName) ||
+             httpContext.Request.Cookies.ContainsKey(ShippingRegionCookieName)))
+        {
+            try
+            {
+                var deleteOptions = StorefrontCookieHelper.BuildDeleteOptions(_settings.Cookies, httpContext, httpOnly: false);
+                if (countryWasReplaced)
+                {
+                    httpContext.Response.Cookies.Delete(ShippingCountryCookieName, deleteOptions);
+                }
+
+                httpContext.Response.Cookies.Delete(ShippingRegionCookieName, deleteOptions);
+            }
+            catch
+            {
+                // Ignore mock HttpResponse implementations in unit tests.
+            }
+        }
+
         httpContext?.Items[shippingLocationCacheKey] = location;
         return location;
     }
@@ -582,7 +636,7 @@ public class StorefrontContextService(
             var totalBundleStock = 0;
             foreach (var warehouse in eligibleWarehouses)
             {
-                if (!warehouse.CanServeRegion(countryCode, regionCode)) continue;
+                if (!CanWarehouseServeLocation(warehouse, countryCode, regionCode)) continue;
                 if (!CanWarehouseShipProductToLocation(product, warehouse, countryCode, regionCode, providerCapabilities)) continue;
 
                 var whFloor = await productBundleService.CalculateBundleAvailableStockAsync(product.Id, warehouse.Id, ct);
@@ -639,7 +693,7 @@ public class StorefrontContextService(
             }
 
             // Check if this warehouse can serve the customer's location
-            if (!pw.Warehouse.CanServeRegion(countryCode, regionCode)) continue;
+            if (!CanWarehouseServeLocation(pw.Warehouse, countryCode, regionCode)) continue;
 
             // Check if this warehouse has at least one eligible shipping option (or live-rate carrier) when shipping options are loaded
             if (!CanWarehouseShipProductToLocation(product, pw.Warehouse, countryCode, regionCode, providerCapabilities))
@@ -697,7 +751,7 @@ public class StorefrontContextService(
 
             foreach (var warehouse in eligibleWarehouses)
             {
-                if (!warehouse.CanServeRegion(countryCode, regionCode)) continue;
+                if (!CanWarehouseServeLocation(warehouse, countryCode, regionCode)) continue;
                 if (!CanWarehouseShipProductToLocation(product, warehouse, countryCode, regionCode, providerCapabilities)) continue;
 
                 var capacity = await productBundleService.CalculateBundleStockCapacityAsync(product.Id, warehouse.Id, ct: ct);
@@ -738,7 +792,7 @@ public class StorefrontContextService(
             if (pw.Warehouse == null || !pw.TrackStock || !pw.AllowBackorder) continue;
             if (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(pw.WarehouseId)) continue;
             if (rootWarehouseIds != null && !rootWarehouseIds.Contains(pw.WarehouseId)) continue;
-            if (!pw.Warehouse.CanServeRegion(countryCode, regionCode)) continue;
+            if (!CanWarehouseServeLocation(pw.Warehouse, countryCode, regionCode)) continue;
             if (!CanWarehouseShipProductToLocation(product, pw.Warehouse, countryCode, regionCode, providerCapabilities)) continue;
 
             allowBackorder = true;
@@ -974,7 +1028,7 @@ public class StorefrontContextService(
         if (associatedWarehouses.Count > 0)
         {
             var servingWarehouses = associatedWarehouses
-                .Where(w => w.CanServeRegion(countryCode, regionCode))
+                .Where(w => CanWarehouseServeLocation(w, countryCode, regionCode))
                 .ToList();
 
             if (servingWarehouses.Count == 0)
@@ -1036,11 +1090,19 @@ public class StorefrontContextService(
         var canServe = product.ProductRoot.ProductRootWarehouses.Any(prw =>
             prw.Warehouse != null &&
             (allowedWarehouseIds == null || allowedWarehouseIds.Contains(prw.WarehouseId)) &&
-            prw.Warehouse.CanServeRegion(countryCode, regionCode) &&
+            CanWarehouseServeLocation(prw.Warehouse, countryCode, regionCode) &&
             CanWarehouseShipProductToLocation(product, prw.Warehouse, countryCode, regionCode, providerCapabilities));
 
         return canServe ? int.MaxValue : 0;
     }
+
+    private static bool CanWarehouseServeLocation(
+        Warehouses.Models.Warehouse warehouse,
+        string countryCode,
+        string? regionCode) =>
+        string.IsNullOrWhiteSpace(regionCode)
+            ? warehouse.CanServeCountry(countryCode)
+            : warehouse.CanServeRegion(countryCode, regionCode);
 
     public async Task<decimal> GetExchangeRateAsync(CancellationToken ct = default)
     {

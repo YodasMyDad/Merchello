@@ -83,6 +83,7 @@ internal sealed class ProductFeedCatalogPipeline(
         public required bool IncludeTaxInShipping { get; init; }
         public required bool PricesIncludeTax { get; init; }
         public required bool ShippingPricesIncludeTax { get; init; }
+        public required bool EnableCrossBorderDynamicVat { get; init; }
         public required string HomeTaxCountryCode { get; init; }
         public required ShippingTaxConfigurationResult ShippingTaxConfig { get; init; }
         public required ShippingTaxConfigurationResult HomeShippingTaxConfig { get; init; }
@@ -182,14 +183,17 @@ internal sealed class ProductFeedCatalogPipeline(
         var includeTaxInShipping = options.IncludeTaxInShipping ?? taxInclusive;
         var pricesIncludeTax = effectiveMerchello.PricesIncludeTax;
         var shippingPricesIncludeTax = effectiveMerchello.ShippingPricesIncludeTax;
+        var enableCrossBorderDynamicVat = effectiveMerchello.EnableCrossBorderDynamicVat;
         var homeTaxCountryCode = !string.IsNullOrWhiteSpace(effectiveMerchello.HomeTaxCountryCode)
             ? effectiveMerchello.HomeTaxCountryCode.Trim().ToUpperInvariant()
             : (!string.IsNullOrWhiteSpace(effectiveMerchello.DefaultShippingCountry)
                 ? effectiveMerchello.DefaultShippingCountry.Trim().ToUpperInvariant()
                 : Constants.FallbackCountryCode);
 
+        var needsTargetShippingTax = includeTaxInShipping ||
+                                     (shippingPricesIncludeTax && !enableCrossBorderDynamicVat);
         var shippingTaxConfig = ShippingTaxConfigurationResult.NotTaxed();
-        if (includeTaxInShipping && taxProviderManager != null)
+        if (needsTargetShippingTax && taxProviderManager != null)
         {
             try
             {
@@ -205,9 +209,9 @@ internal sealed class ProductFeedCatalogPipeline(
         }
 
         var homeShippingTaxConfig = ShippingTaxConfigurationResult.NotTaxed();
-        if (shippingPricesIncludeTax && taxProviderManager != null)
+        if (shippingPricesIncludeTax && enableCrossBorderDynamicVat && taxProviderManager != null)
         {
-            if (includeTaxInShipping && string.Equals(homeTaxCountryCode, feed.CountryCode, StringComparison.OrdinalIgnoreCase))
+            if (needsTargetShippingTax && string.Equals(homeTaxCountryCode, feed.CountryCode, StringComparison.OrdinalIgnoreCase))
             {
                 homeShippingTaxConfig = shippingTaxConfig;
             }
@@ -341,6 +345,7 @@ internal sealed class ProductFeedCatalogPipeline(
             IncludeTaxInShipping = includeTaxInShipping,
             PricesIncludeTax = pricesIncludeTax,
             ShippingPricesIncludeTax = shippingPricesIncludeTax,
+            EnableCrossBorderDynamicVat = enableCrossBorderDynamicVat,
             HomeTaxCountryCode = homeTaxCountryCode,
             ShippingTaxConfig = shippingTaxConfig,
             HomeShippingTaxConfig = homeShippingTaxConfig,
@@ -700,7 +705,8 @@ internal sealed class ProductFeedCatalogPipeline(
             product.CostOfGoods > 0m &&
             effectiveSale.EffectivePrice > 0m)
         {
-            var netUnitPrice = NormalizeCatalogAmountToNet(effectiveSale.EffectivePrice, run.PricesIncludeTax, homeProductTaxRate);
+            var embeddedTaxRate = run.EnableCrossBorderDynamicVat ? homeProductTaxRate : productTaxRate;
+            var netUnitPrice = NormalizeCatalogAmountToNet(effectiveSale.EffectivePrice, run.PricesIncludeTax, embeddedTaxRate);
             var cogsRatio = netUnitPrice > 0m ? product.CostOfGoods / netUnitPrice : 0m;
             if (cogsRatio >= 0.05m && cogsRatio <= 0.95m)
             {
@@ -751,6 +757,7 @@ internal sealed class ProductFeedCatalogPipeline(
             run,
             product,
             totalWeightKg,
+            effectiveSale.EffectivePrice,
             productTaxRate,
             homeProductTaxRate);
 
@@ -934,9 +941,10 @@ internal sealed class ProductFeedCatalogPipeline(
         CancellationToken cancellationToken)
     {
         var needsProportionalShippingTax = run.Options.IncludeShippingRates &&
-                                           run.IncludeTaxInShipping &&
+                                           (run.IncludeTaxInShipping || (run.ShippingPricesIncludeTax && !run.EnableCrossBorderDynamicVat)) &&
                                            run.ShippingTaxConfig.Mode == ShippingTaxMode.Proportional;
-        if (!run.TaxInclusive && !needsProportionalShippingTax)
+        var needsDestinationBackOut = run.PricesIncludeTax && !run.EnableCrossBorderDynamicVat && !run.TaxInclusive;
+        if (!run.TaxInclusive && !needsProportionalShippingTax && !needsDestinationBackOut)
         {
             return 0m;
         }
@@ -956,6 +964,11 @@ internal sealed class ProductFeedCatalogPipeline(
         Guid taxGroupId,
         CancellationToken cancellationToken)
     {
+        if (!run.EnableCrossBorderDynamicVat)
+        {
+            return 0m;
+        }
+
         var needsHomeProportionalShipping = run.Options.IncludeShippingRates &&
                                             run.ShippingPricesIncludeTax &&
                                             run.HomeShippingTaxConfig.Mode == ShippingTaxMode.Proportional;
@@ -999,13 +1012,29 @@ internal sealed class ProductFeedCatalogPipeline(
         decimal homeTaxRatePercent,
         decimal feedTaxRatePercent)
     {
-        // When catalog prices already include home VAT and the feed exports tax-inclusive prices for the
-        // same home country, preserve the exact catalog gross price to avoid double taxation or rounding drift.
-        if (run.PricesIncludeTax &&
-            run.TaxInclusive &&
-            string.Equals(run.HomeTaxCountryCode, run.Feed.CountryCode, StringComparison.OrdinalIgnoreCase))
+        if (run.PricesIncludeTax)
         {
-            return FormatPrice(catalogAmount, 0m, taxInclusive: false, run.ConversionRate, run.FeedCurrency);
+            if (!run.EnableCrossBorderDynamicVat)
+            {
+                // Matches TaxCalculationService: when cross-border dynamic VAT is disabled, non-home
+                // destinations pay the fixed catalog gross price (never stripping home VAT).
+                if (run.TaxInclusive)
+                {
+                    return FormatPrice(catalogAmount, 0m, taxInclusive: false, run.ConversionRate, run.FeedCurrency);
+                }
+
+                // Tax-exclusive feed on a fixed-gross store backs out only the destination tax rate
+                // embedded at checkout (0% when no tax is collected for the feed country).
+                var destinationNetBase = NormalizeCatalogAmountToNet(catalogAmount, catalogIncludesTax: true, feedTaxRatePercent);
+                return FormatPrice(destinationNetBase, 0m, taxInclusive: false, run.ConversionRate, run.FeedCurrency);
+            }
+
+            // Cross-border dynamic VAT enabled: preserve exact catalog gross for same-country tax-inclusive feeds.
+            if (run.TaxInclusive &&
+                string.Equals(run.HomeTaxCountryCode, run.Feed.CountryCode, StringComparison.OrdinalIgnoreCase))
+            {
+                return FormatPrice(catalogAmount, 0m, taxInclusive: false, run.ConversionRate, run.FeedCurrency);
+            }
         }
 
         var netBase = NormalizeCatalogAmountToNet(catalogAmount, run.PricesIncludeTax, homeTaxRatePercent);
@@ -1019,11 +1048,24 @@ internal sealed class ProductFeedCatalogPipeline(
         decimal homeShippingTaxRate,
         decimal targetShippingTaxRate)
     {
-        if (run.ShippingPricesIncludeTax &&
-            run.IncludeTaxInShipping &&
-            string.Equals(run.HomeTaxCountryCode, targetCountryCode, StringComparison.OrdinalIgnoreCase))
+        if (run.ShippingPricesIncludeTax)
         {
-            return FormatPrice(shippingBaseCost, 0m, taxInclusive: false, run.ConversionRate, run.FeedCurrency);
+            if (!run.EnableCrossBorderDynamicVat)
+            {
+                if (run.IncludeTaxInShipping)
+                {
+                    return FormatPrice(shippingBaseCost, 0m, taxInclusive: false, run.ConversionRate, run.FeedCurrency);
+                }
+
+                var destinationNetShipping = NormalizeCatalogAmountToNet(shippingBaseCost, catalogIncludesTax: true, targetShippingTaxRate);
+                return FormatPrice(destinationNetShipping, 0m, taxInclusive: false, run.ConversionRate, run.FeedCurrency);
+            }
+
+            if (run.IncludeTaxInShipping &&
+                string.Equals(run.HomeTaxCountryCode, targetCountryCode, StringComparison.OrdinalIgnoreCase))
+            {
+                return FormatPrice(shippingBaseCost, 0m, taxInclusive: false, run.ConversionRate, run.FeedCurrency);
+            }
         }
 
         var netShipping = NormalizeCatalogAmountToNet(shippingBaseCost, run.ShippingPricesIncludeTax, homeShippingTaxRate);
@@ -1050,6 +1092,7 @@ internal sealed class ProductFeedCatalogPipeline(
         PreparedRun run,
         Product product,
         decimal? totalWeightKg,
+        decimal effectiveCatalogPrice,
         decimal productTaxRate,
         decimal homeProductTaxRate)
     {
@@ -1078,7 +1121,7 @@ internal sealed class ProductFeedCatalogPipeline(
 
         foreach (var warehouse in rootWarehouses)
         {
-            if (!warehouse.CanServeRegion(countryCode, null))
+            if (!warehouse.CanServeCountry(countryCode))
             {
                 continue;
             }
@@ -1108,7 +1151,8 @@ internal sealed class ProductFeedCatalogPipeline(
                     run.EnabledProviderKeys,
                     run.UsesLiveRatesLookup)
                 .Select(x => x.Option)
-                .OrderBy(x => x.Name)
+                .OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(x => x.Id)
                 .ToList();
 
             if (eligible.Count == 0)
@@ -1123,8 +1167,9 @@ internal sealed class ProductFeedCatalogPipeline(
 
             if (run.Options.IncludeShippingRates)
             {
-                var shippingTaxRate = ResolveEffectiveShippingTaxRate(run.ShippingTaxConfig, run.IncludeTaxInShipping, productTaxRate);
-                var homeShippingTaxRate = ResolveEffectiveShippingTaxRate(run.HomeShippingTaxConfig, run.ShippingPricesIncludeTax, homeProductTaxRate);
+                var resolveTargetShippingTax = run.IncludeTaxInShipping || (run.ShippingPricesIncludeTax && !run.EnableCrossBorderDynamicVat);
+                var shippingTaxRate = ResolveEffectiveShippingTaxRate(run.ShippingTaxConfig, resolveTargetShippingTax, productTaxRate);
+                var homeShippingTaxRate = ResolveEffectiveShippingTaxRate(run.HomeShippingTaxConfig, run.ShippingPricesIncludeTax && run.EnableCrossBorderDynamicVat, homeProductTaxRate);
                 foreach (var option in eligible)
                 {
                     if (run.UsesLiveRatesLookup.GetValueOrDefault(option.ProviderKey, false))
@@ -1132,11 +1177,42 @@ internal sealed class ProductFeedCatalogPipeline(
                         continue;
                     }
 
-                    var baseCost = _shippingCostResolver.GetTotalShippingCost(
-                        option,
-                        countryCode,
-                        regionCode: null,
-                        weightKg: totalWeightKg);
+                    var hasOrderTiers = option.PriceTiers.Count > 0 || option.QuantityTiers.Count > 0;
+                    decimal? baseCost;
+                    if (hasOrderTiers)
+                    {
+                        var netSubTotal = run.PricesIncludeTax
+                            ? currencyService.Round(
+                                NormalizeCatalogAmountToNet(
+                                    effectiveCatalogPrice,
+                                    catalogIncludesTax: true,
+                                    run.EnableCrossBorderDynamicVat ? homeProductTaxRate : productTaxRate),
+                                run.StoreCurrency)
+                            : effectiveCatalogPrice;
+                        var itemTax = run.PricesIncludeTax
+                            ? Math.Max(0m, effectiveCatalogPrice - netSubTotal)
+                            : (productTaxRate > 0m ? currencyService.Round(netSubTotal * (productTaxRate / 100m), run.StoreCurrency) : 0m);
+
+                        baseCost = _shippingCostResolver.GetTotalShippingCost(new Shipping.Services.Parameters.ShippingCostCalculationParameters
+                        {
+                            ShippingOption = option,
+                            CountryCode = countryCode,
+                            RegionCode = null,
+                            WeightKg = totalWeightKg,
+                            OrderSubTotal = netSubTotal,
+                            OrderTax = itemTax,
+                            ItemQuantity = 1,
+                            CurrencyCode = run.StoreCurrency
+                        });
+                    }
+                    else
+                    {
+                        baseCost = _shippingCostResolver.GetTotalShippingCost(
+                            option,
+                            countryCode,
+                            regionCode: null,
+                            weightKg: totalWeightKg);
+                    }
 
                     if (!baseCost.HasValue)
                     {
@@ -1156,8 +1232,8 @@ internal sealed class ProductFeedCatalogPipeline(
                         ServiceName = FirstNonEmpty(option.Name, option.ServiceType, "Standard")!,
                         CostConverted = costConverted,
                         CostFormatted = costFormatted,
-                        MinTransitDays = option.DaysFrom > 0 ? option.DaysFrom : null,
-                        MaxTransitDays = option.DaysTo > 0 ? option.DaysTo : null
+                        MinTransitDays = option.IsNextDay ? 1 : (option.DaysFrom > 0 ? option.DaysFrom : null),
+                        MaxTransitDays = option.IsNextDay ? 1 : (option.DaysTo > 0 ? option.DaysTo : null)
                     });
                 }
             }
@@ -1166,9 +1242,15 @@ internal sealed class ProductFeedCatalogPipeline(
             break;
         }
 
+        // Sort deterministically and deduplicate identical (CountryCode, ServiceName) entries (keeping cheapest/fastest)
+        // so feeds never emit conflicting duplicate <g:shipping> service elements when same-named options overlap.
         shippingRates = shippingRates
             .OrderBy(r => r.CostConverted)
+            .ThenBy(r => r.MinTransitDays ?? int.MaxValue)
+            .ThenBy(r => r.MaxTransitDays ?? int.MaxValue)
             .ThenBy(r => r.ServiceName, StringComparer.OrdinalIgnoreCase)
+            .GroupBy(r => (r.CountryCode.ToUpperInvariant(), r.ServiceName.ToUpperInvariant()))
+            .Select(g => g.First())
             .ToList();
 
         return (shippingLabel, shippingRates);

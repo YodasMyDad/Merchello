@@ -722,6 +722,24 @@ public class StorefrontApiController(
             return BadRequest(new { message = "Invalid country code" });
         }
 
+        var normalizedRegionCode = string.IsNullOrWhiteSpace(request.RegionCode)
+            ? null
+            : request.RegionCode.Trim().ToUpperInvariant();
+        if (normalizedRegionCode != null)
+        {
+            var availableRegions = await locationsService.GetAvailableRegionsAsync(
+                new GetAvailableRegionsParameters { CountryCode = country.Code },
+                ct);
+            var matchedRegion = availableRegions.FirstOrDefault(r =>
+                r.RegionCode.Equals(normalizedRegionCode, StringComparison.OrdinalIgnoreCase));
+            if (matchedRegion == null)
+            {
+                return BadRequest(new { message = "Invalid or unavailable region code" });
+            }
+
+            normalizedRegionCode = matchedRegion.RegionCode;
+        }
+
         // Resolve target currency BEFORE writing cookies (honoring Market.CurrencyCode first,
         // then country-to-currency mapping with supported-currency and FX validation).
         var currency = await storefrontContext.ResolveCurrencyForCountryAsync(country.Code, ct);
@@ -745,7 +763,7 @@ public class StorefrontApiController(
         }
 
         // Commit shipping country and validated currency cookies now that basket conversion succeeded
-        storefrontContext.SetShippingCountry(country.Code, request.RegionCode, currency.CurrencyCode);
+        storefrontContext.SetShippingCountry(country.Code, normalizedRegionCode, currency.CurrencyCode);
 
         // Refresh shipping country/region, Market pricing, tax basis, and totals even when currency is unchanged (e.g. FR -> DE)
         var activeBasket = conversionResult.ResultObject ?? await checkoutService.GetBasket(new GetBasketParameters(), ct);
@@ -764,7 +782,7 @@ public class StorefrontApiController(
                 }
             }
             var normalizedCountry = request.CountryCode.Trim().ToUpperInvariant();
-            var normalizedRegion = string.IsNullOrWhiteSpace(request.RegionCode) ? null : request.RegionCode.Trim();
+            var normalizedRegion = normalizedRegionCode;
 
             activeBasket.ShippingAddress ??= new Address();
             activeBasket.ShippingAddress.CountryCode = normalizedCountry;

@@ -305,6 +305,7 @@ public static class Constants
     {
         public const string ExchangeRates = "merchello-exchange-rates";
         public const string ShippingQuotes = "shipping-quotes";
+        public const string Locations = "locations";
         public const string Locality = "merchello:locality:";
         public const string Tax = "merchello:tax";
         public const string GoogleShoppingTaxonomy = "merchello:products:google-shopping-taxonomy";

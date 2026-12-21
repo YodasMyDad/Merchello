@@ -5,6 +5,7 @@ import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getCurrencySymbol, getMeasurementSystem, getStoreSettings } from "@api/store-settings.js";
+import { getCurrencyStep } from "@shared/utils/formatting.js";
 import {
   displayWeightToKg,
   getWeightUnitLabel,
@@ -157,6 +158,18 @@ export class MerchelloShippingWeightTierModalElement extends UmbModalBaseElement
         selected: c.code === this._countryCode
       });
     });
+
+    if (
+      this._countryCode &&
+      this._countryCode !== "*" &&
+      !this._countries.some((c) => c.code.toUpperCase() === this._countryCode.toUpperCase())
+    ) {
+      options.push({
+        name: this.data?.tier?.regionDisplay || this._countryCode,
+        value: this._countryCode,
+        selected: true,
+      });
+    }
 
     return options;
   }
@@ -395,7 +408,7 @@ export class MerchelloShippingWeightTierModalElement extends UmbModalBaseElement
                 id="surcharge"
                 label=${localizeTerm(this, "merchelloShipping_weightSurcharge", "Weight surcharge")}
                 type="number"
-                step="0.01"
+                step=${getCurrencyStep()}
                 min="0"
                 .value=${this._surcharge.toString()}
                 @input=${(e: InputEvent) => (this._surcharge = parseFloat((e.target as HTMLInputElement).value) || 0)}

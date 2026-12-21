@@ -317,6 +317,9 @@ export function getPostalCodeLabel(countryCode: string, t: CheckoutTranslator = 
     case "US":
       return t("checkout.zipCode", "ZIP code");
     case "GB":
+    case "GG":
+    case "JE":
+    case "IM":
     case "AU":
     case "NZ":
       return t("checkout.postcode", "Postcode");

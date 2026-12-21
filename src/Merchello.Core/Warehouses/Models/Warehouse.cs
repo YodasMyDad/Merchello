@@ -218,4 +218,28 @@ public class Warehouse
 
         return false;
     }
+
+    /// <summary>
+    /// Returns true if this warehouse can serve the country as a whole or at least one specific
+    /// state/region within that country.
+    /// </summary>
+    public bool CanServeCountry(string countryCode)
+    {
+        if (string.IsNullOrWhiteSpace(countryCode))
+        {
+            return false;
+        }
+
+        if (CanServeRegion(countryCode))
+        {
+            return true;
+        }
+
+        var normalizedCountry = countryCode.Trim().ToUpperInvariant();
+        return ServiceRegions.Any(r =>
+            string.Equals(r.CountryCode?.Trim(), normalizedCountry, StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(r.RegionCode) &&
+            !r.IsExcluded &&
+            CanServeRegion(normalizedCountry, r.RegionCode));
+    }
 }
