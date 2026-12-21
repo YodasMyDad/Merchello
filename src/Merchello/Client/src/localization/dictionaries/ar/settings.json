@@ -851,7 +851,12 @@
     "overviewUcpOn": "UCP مفعّل",
     "overviewUcpOff": "UCP معطّل",
     "overviewMcpOn": "MCP مفعّل",
-    "overviewMcpOff": "MCP معطّل"
+    "overviewMcpOff": "MCP معطّل",
+    "expressCheckoutLayoutAuto": "تلقائي (عرض كامل لزر واحد، عمودان لأزرار متعددة)",
+    "expressCheckoutLayoutDescription": "تحكم في كيفية ترتيب أزرار محافظ الدفع السريع (Apple Pay وGoogle Pay وPayPal وLink) في صفحة إتمام الطلب.",
+    "expressCheckoutLayoutLabel": "تخطيط الدفع السريع",
+    "expressCheckoutLayoutSingleColumn": "عمود واحد (مكدس بعرض كامل)",
+    "expressCheckoutLayoutTwoColumns": "عمودان (يمتد للعرض الكامل عند وجود زر واحد)"
   },
   "merchelloEmail": {
     "addCustomEmail": "إضافة بريد إلكتروني مخصص",

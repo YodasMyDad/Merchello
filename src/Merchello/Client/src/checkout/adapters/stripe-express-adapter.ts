@@ -4,10 +4,16 @@ import type {
   ExpressQuoteShippingOptionDto,
 } from "../types/checkout.types.js";
 import type {
+  ExpressAdapterLayoutUpdate,
   ExpressCustomerData,
   ExpressHostApi,
   IMerchelloExpressAdapter,
 } from "../types/payment-adapter.types.js";
+import {
+  hasOtherExpressProviders,
+  normalizeExpressCheckoutLayout,
+  resolveStripeExpressMaxColumns,
+} from "../utils/express-layout.js";
 import {
   type StripeSdkClient,
   type StripeSdkElement,
@@ -44,6 +50,7 @@ let stripeInstance: StripeSdkClient | null = null;
 let stripePublishableKey: string | null = null;
 let elementsInstance: StripeSdkElements | null = null;
 let expressCheckoutElement: StripeSdkElement | null = null;
+let currentMaxColumns: number | null = null;
 
 function buildPaymentMethodsConfig(methods: ExpressCheckoutMethodDto[]): Record<string, "auto" | "never"> {
   const pmConfig: Record<string, "auto" | "never"> = {
@@ -222,14 +229,19 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
         return;
       }
       const globalStyle = window.MerchelloExpressConfig || { buttonHeight: 44, borderRadius: 6 };
+      const buttonHeight = sdkConfig.buttonHeight || globalStyle.buttonHeight || 44;
+      const configuredLayout = normalizeExpressCheckoutLayout(config.layout ?? globalStyle.layout);
+      const hasOtherProviders = hasOtherExpressProviders(config.methods ?? [], "stripe");
+      const maxColumns = resolveStripeExpressMaxColumns(configuredLayout, hasOtherProviders);
+      const expectedRows = Math.max(1, Math.ceil(Math.max(1, enabledCount) / Math.max(1, maxColumns)));
 
       const elementContainer = document.createElement("div");
       elementContainer.id = "stripe-express-element";
-      container.style.minHeight = `${Math.max(1, enabledCount) * (globalStyle.buttonHeight + 8)}px`;
+      container.style.minHeight = `${expectedRows * (buttonHeight + 8)}px`;
       container.appendChild(elementContainer);
 
       const element = elementsInstance.create("expressCheckout", {
-        buttonHeight: sdkConfig.buttonHeight || globalStyle.buttonHeight,
+        buttonHeight,
         buttonTheme: {
           applePay: "black",
           googlePay: "black",
@@ -237,7 +249,7 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
         },
         paymentMethods: paymentMethodsConfig,
         layout: {
-          maxColumns: 1,
+          maxColumns,
           maxRows: 6,
           overflow: "auto",
         },
@@ -540,10 +552,29 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
 
       element.mount(elementContainer);
       expressCheckoutElement = element;
+      currentMaxColumns = maxColumns;
     } catch (error) {
       console.warn("[StripeExpressAdapter] Failed to render Express Checkout Element:", error);
       container.style.display = "none";
     }
+  },
+
+  updateLayout(options: ExpressAdapterLayoutUpdate): void {
+    if (!expressCheckoutElement) {
+      return;
+    }
+    const nextMaxColumns = resolveStripeExpressMaxColumns(options.layout, options.hasOtherActiveProviders);
+    if (nextMaxColumns === currentMaxColumns) {
+      return;
+    }
+    currentMaxColumns = nextMaxColumns;
+    expressCheckoutElement.update?.({
+      layout: {
+        maxColumns: nextMaxColumns,
+        maxRows: 6,
+        overflow: "auto",
+      },
+    });
   },
 
   async teardownAll(): Promise<void> {
@@ -559,6 +590,7 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
       }
       expressCheckoutElement = null;
     }
+    currentMaxColumns = null;
     elementsInstance = null;
   },
 };

@@ -374,6 +374,8 @@ export interface ProcessPaymentResultDto {
   } | null;
 }
 
+export type ExpressCheckoutLayout = "Auto" | "SingleColumn" | "TwoColumns";
+
 export interface ExpressCheckoutMethodDto {
   providerAlias: string;
   methodAlias: string;
@@ -397,6 +399,7 @@ export interface ExpressCheckoutConfigDto {
   basketId?: string;
   isDigitalOnly?: boolean;
   requiresShipping?: boolean;
+  layout?: ExpressCheckoutLayout | string | null;
 }
 
 export interface ExpressQuoteRequestDto {

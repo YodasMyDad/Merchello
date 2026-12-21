@@ -851,7 +851,12 @@
     "overviewUcpOn": "UCP 활성",
     "overviewUcpOff": "UCP 비활성",
     "overviewMcpOn": "MCP 활성",
-    "overviewMcpOff": "MCP 비활성"
+    "overviewMcpOff": "MCP 비활성",
+    "expressCheckoutLayoutAuto": "자동 (버튼 1개는 전체 너비, 여러 개는 2열)",
+    "expressCheckoutLayoutDescription": "결제 페이지에서 간편 결제 지갑 버튼(Apple Pay, Google Pay, PayPal, Link)의 배열 방식을 설정합니다.",
+    "expressCheckoutLayoutLabel": "간편 결제 레이아웃",
+    "expressCheckoutLayoutSingleColumn": "단일 열 (전체 너비로 세로 배치)",
+    "expressCheckoutLayoutTwoColumns": "2열 (버튼이 1개일 때는 전체 너비로 표시)"
   },
   "merchelloEmail": {
     "addCustomEmail": "사용자 지정 이메일 추가",

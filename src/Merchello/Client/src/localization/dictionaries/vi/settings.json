@@ -851,7 +851,12 @@
     "overviewUcpOn": "UCP đang bật",
     "overviewUcpOff": "UCP đang tắt",
     "overviewMcpOn": "MCP đang bật",
-    "overviewMcpOff": "MCP đang tắt"
+    "overviewMcpOff": "MCP đang tắt",
+    "expressCheckoutLayoutAuto": "Tự động (toàn chiều rộng cho 1 nút, 2 cột cho nhiều nút)",
+    "expressCheckoutLayoutDescription": "Kiểm soát cách sắp xếp các nút ví thanh toán nhanh (Apple Pay, Google Pay, PayPal, Link) trên trang thanh toán.",
+    "expressCheckoutLayoutLabel": "Bố cục thanh toán nhanh",
+    "expressCheckoutLayoutSingleColumn": "Một cột (xếp dọc toàn chiều rộng)",
+    "expressCheckoutLayoutTwoColumns": "Hai cột (tự mở rộng toàn chiều rộng nếu chỉ có 1 nút)"
   },
   "merchelloEmail": {
     "addCustomEmail": "Thêm email tùy chỉnh",

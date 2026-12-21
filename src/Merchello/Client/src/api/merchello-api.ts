@@ -1269,6 +1269,7 @@ export interface StoreConfigurationCheckoutDto {
   headerBackgroundColor?: string | null;
   logoPosition: string;
   logoMaxWidth: number;
+  expressCheckoutLayout?: string;
   primaryColor: string;
   accentColor: string;
   backgroundColor: string;

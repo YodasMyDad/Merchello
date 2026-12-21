@@ -52,6 +52,11 @@ public class ExpressCheckoutConfigDto
     public bool RequiresShipping { get; set; } = true;
 
     /// <summary>
+    /// Express checkout button column layout ("Auto", "SingleColumn", or "TwoColumns").
+    /// </summary>
+    public string Layout { get; set; } = "Auto";
+
+    /// <summary>
     /// Available express checkout methods with their SDK configuration.
     /// </summary>
     public List<ExpressMethodConfigDto> Methods { get; set; } = [];

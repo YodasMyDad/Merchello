@@ -851,7 +851,12 @@
     "overviewUcpOn": "UCP ingeschakeld",
     "overviewUcpOff": "UCP uitgeschakeld",
     "overviewMcpOn": "MCP ingeschakeld",
-    "overviewMcpOff": "MCP uitgeschakeld"
+    "overviewMcpOff": "MCP uitgeschakeld",
+    "expressCheckoutLayoutAuto": "Automatisch (volledige breedte voor 1 knop, 2 kolommen voor meerdere)",
+    "expressCheckoutLayoutDescription": "Bepaal hoe express checkout-knoppen (Apple Pay, Google Pay, PayPal, Link) op de afrekenpagina worden weergegeven.",
+    "expressCheckoutLayoutLabel": "Indeling express checkout",
+    "expressCheckoutLayoutSingleColumn": "Eén kolom (volledige breedte onder elkaar)",
+    "expressCheckoutLayoutTwoColumns": "Twee kolommen (schakelt naar volledige breedte bij 1 knop)"
   },
   "merchelloEmail": {
     "addCustomEmail": "Aangepaste e-mail toevoegen",

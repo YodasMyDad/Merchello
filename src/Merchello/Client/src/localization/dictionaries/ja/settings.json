@@ -851,7 +851,12 @@
     "overviewUcpOn": "UCP有効",
     "overviewUcpOff": "UCP無効",
     "overviewMcpOn": "MCP有効",
-    "overviewMcpOff": "MCP無効"
+    "overviewMcpOff": "MCP無効",
+    "expressCheckoutLayoutAuto": "自動（ボタン1個は全幅、複数時は2列）",
+    "expressCheckoutLayoutDescription": "チェックアウトページでのエクスプレスチェックアウトボタン（Apple Pay、Google Pay、PayPal、Link）の配置を設定します。",
+    "expressCheckoutLayoutLabel": "エクスプレスチェックアウトのレイアウト",
+    "expressCheckoutLayoutSingleColumn": "1列（全幅で縦積み）",
+    "expressCheckoutLayoutTwoColumns": "2列（ボタンが1個の場合は全幅）"
   },
   "merchelloEmail": {
     "addCustomEmail": "カスタムメールを追加",

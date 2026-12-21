@@ -851,7 +851,12 @@
     "overviewUcpOn": "UCP activé",
     "overviewUcpOff": "UCP désactivé",
     "overviewMcpOn": "MCP activé",
-    "overviewMcpOff": "MCP désactivé"
+    "overviewMcpOff": "MCP désactivé",
+    "expressCheckoutLayoutAuto": "Automatique (pleine largeur pour 1 bouton, 2 colonnes pour plusieurs)",
+    "expressCheckoutLayoutDescription": "Contrôlez la disposition des boutons de paiement express (Apple Pay, Google Pay, PayPal, Link) sur la page de paiement.",
+    "expressCheckoutLayoutLabel": "Disposition du paiement express",
+    "expressCheckoutLayoutSingleColumn": "Une colonne (empilés en pleine largeur)",
+    "expressCheckoutLayoutTwoColumns": "Deux colonnes (passe en pleine largeur pour 1 bouton)"
   },
   "merchelloEmail": {
     "addCustomEmail": "Ajouter un e-mail personnalisé",

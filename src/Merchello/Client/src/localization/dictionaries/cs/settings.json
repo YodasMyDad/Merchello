@@ -851,7 +851,12 @@
     "overviewUcpOn": "UCP povoleno",
     "overviewUcpOff": "UCP zakázáno",
     "overviewMcpOn": "MCP povoleno",
-    "overviewMcpOff": "MCP zakázáno"
+    "overviewMcpOff": "MCP zakázáno",
+    "expressCheckoutLayoutAuto": "Automaticky (plná šířka pro 1 tlačítko, 2 sloupce pro více)",
+    "expressCheckoutLayoutDescription": "Určete, jak jsou na stránce pokladny uspořádána tlačítka rychlých peněženek (Apple Pay, Google Pay, PayPal, Link).",
+    "expressCheckoutLayoutLabel": "Rozvržení rychlé pokladny",
+    "expressCheckoutLayoutSingleColumn": "Jeden sloupec (pod sebou na plnou šířku)",
+    "expressCheckoutLayoutTwoColumns": "Dva sloupce (pro 1 tlačítko na plnou šířku)"
   },
   "merchelloEmail": {
     "addCustomEmail": "Přidat vlastní e-mail",

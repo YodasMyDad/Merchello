@@ -30,6 +30,12 @@ public class CheckoutSettings
     /// </summary>
     public int LogoMaxWidth { get; set; } = 200;
 
+    /// <summary>
+    /// Controls the column layout of Express Checkout wallet buttons on the checkout page.
+    /// Defaults to <see cref="ExpressCheckoutLayout.Auto"/>.
+    /// </summary>
+    public ExpressCheckoutLayout ExpressCheckoutLayout { get; set; } = ExpressCheckoutLayout.Auto;
+
     // === Colors ===
 
     /// <summary>

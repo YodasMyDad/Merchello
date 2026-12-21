@@ -73,6 +73,12 @@
             checkoutBaseUrl: @Html.Raw(JsonSerializer.Serialize(Model.CheckoutBaseUrl)),
             storeHomeUrl: @Html.Raw(JsonSerializer.Serialize(Model.StoreHomeUrl))
         });
+        window.MerchelloExpressConfig = Object.assign({
+            buttonHeight: 44,
+            borderRadius: 8
+        }, window.MerchelloExpressConfig || {}, {
+            layout: @Html.Raw(JsonSerializer.Serialize(settings.ExpressCheckoutLayout.ToString()))
+        });
     </script>
 
     @if (Model.Step != CheckoutStep.Confirmation && Model.Step != CheckoutStep.PostPurchase && Model.Step != CheckoutStep.PaymentCancelled)

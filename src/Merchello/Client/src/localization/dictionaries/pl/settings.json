@@ -851,7 +851,12 @@
     "overviewUcpOn": "UCP włączone",
     "overviewUcpOff": "UCP wyłączone",
     "overviewMcpOn": "MCP włączone",
-    "overviewMcpOff": "MCP wyłączone"
+    "overviewMcpOff": "MCP wyłączone",
+    "expressCheckoutLayoutAuto": "Automatyczny (pełna szerokość dla 1 przycisku, 2 kolumny dla wielu)",
+    "expressCheckoutLayoutDescription": "Określ sposób rozmieszczenia przycisków szybkich płatności (Apple Pay, Google Pay, PayPal, Link) na stronie kasy.",
+    "expressCheckoutLayoutLabel": "Układ szybkiej płatności",
+    "expressCheckoutLayoutSingleColumn": "Jedna kolumna (jeden pod drugim na pełną szerokość)",
+    "expressCheckoutLayoutTwoColumns": "Dwie kolumny (pełna szerokość dla 1 przycisku)"
   },
   "merchelloEmail": {
     "addCustomEmail": "Dodaj własny e-mail",

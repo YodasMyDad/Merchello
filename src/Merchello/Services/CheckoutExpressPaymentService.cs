@@ -1631,12 +1631,14 @@ public class CheckoutExpressPaymentService(
         var methods = await providerManager.GetExpressCheckoutMethodsAsync(cancellationToken);
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken);
 
+        var expressLayout = await GetEffectiveExpressCheckoutLayoutAsync(cancellationToken);
+
         if (basket == null ||
             !basket.LineItems.Any(li => li.ProductId.HasValue || li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.GiftCard) ||
             guardService.BasketHasSubscriptionProducts(basket))
         {
             var emptyCurrency = basket?.Currency ?? await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
-            return new ExpressCheckoutConfigDto { Currency = emptyCurrency, Methods = [] };
+            return new ExpressCheckoutConfigDto { Currency = emptyCurrency, Layout = expressLayout, Methods = [] };
         }
 
         var displayContext = await storefrontContextService.GetDisplayContextAsync(cancellationToken);
@@ -1729,6 +1731,7 @@ public class CheckoutExpressPaymentService(
             CountryCode = resolvedCountryCode,
             RequiresShipping = requiresShipping,
             IsDigitalOnly = !requiresShipping,
+            Layout = expressLayout,
             Methods = []
         };
 
@@ -1746,13 +1749,14 @@ public class CheckoutExpressPaymentService(
         CancellationToken ct = default)
     {
         var methods = await providerManager.GetExpressCheckoutMethodsAsync(ct);
+        var expressLayout = await GetEffectiveExpressCheckoutLayoutAsync(ct);
 
         if (methods.Count == 0 ||
             !basket.LineItems.Any(li => li.ProductId.HasValue || li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.GiftCard) ||
             guardService.BasketHasSubscriptionProducts(basket))
         {
             var emptyCurrency = basket.Currency ?? await GetEffectiveStoreCurrencyCodeAsync(ct);
-            return new ExpressCheckoutConfigDto { Currency = emptyCurrency, Methods = [] };
+            return new ExpressCheckoutConfigDto { Currency = emptyCurrency, Layout = expressLayout, Methods = [] };
         }
 
         var amounts = await GetPresentmentAmountsAsync(basket, ct);
@@ -1786,6 +1790,7 @@ public class CheckoutExpressPaymentService(
             CountryCode = resolvedCountryCode,
             RequiresShipping = requiresShipping,
             IsDigitalOnly = !requiresShipping,
+            Layout = expressLayout,
             Methods = []
         };
 
@@ -3423,6 +3428,20 @@ public class CheckoutExpressPaymentService(
         }
 
         return settings.Value.StoreCurrencyCode;
+    }
+
+    private async Task<string> GetEffectiveExpressCheckoutLayoutAsync(CancellationToken cancellationToken)
+    {
+        if (storeSettingsService != null)
+        {
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+            if (runtime?.Checkout != null && Enum.IsDefined(runtime.Checkout.ExpressCheckoutLayout))
+            {
+                return runtime.Checkout.ExpressCheckoutLayout.ToString();
+            }
+        }
+
+        return nameof(ExpressCheckoutLayout.Auto);
     }
 
     private async Task<(decimal Total, decimal SubTotal, decimal Shipping, decimal Tax, string Currency, int DecimalPlaces)>

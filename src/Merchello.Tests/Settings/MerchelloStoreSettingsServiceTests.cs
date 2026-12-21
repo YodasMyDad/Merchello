@@ -837,6 +837,51 @@ public class MerchelloStoreSettingsServiceTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task SaveStoreConfiguration_PersistsExpressCheckoutLayout_AndRejectsInvalidValues()
+    {
+        var singleColumnResult = await _service.SaveStoreConfigurationAsync(new StoreConfigurationDto
+        {
+            Checkout = new StoreConfigurationCheckoutDto
+            {
+                ExpressCheckoutLayout = "SingleColumn"
+            }
+        }, CancellationToken.None);
+
+        singleColumnResult.Success.ShouldBeTrue();
+        singleColumnResult.ResultObject.ShouldNotBeNull();
+        singleColumnResult.ResultObject.Checkout.ExpressCheckoutLayout.ShouldBe("SingleColumn");
+
+        var runtimeSingle = await _service.GetRuntimeSettingsAsync(CancellationToken.None);
+        runtimeSingle.Checkout.ExpressCheckoutLayout.ShouldBe(ExpressCheckoutLayout.SingleColumn);
+
+        var twoColumnsResult = await _service.SaveStoreConfigurationAsync(new StoreConfigurationDto
+        {
+            Checkout = new StoreConfigurationCheckoutDto
+            {
+                ExpressCheckoutLayout = "TwoColumns"
+            }
+        }, CancellationToken.None);
+
+        twoColumnsResult.Success.ShouldBeTrue();
+        twoColumnsResult.ResultObject!.Checkout.ExpressCheckoutLayout.ShouldBe("TwoColumns");
+
+        var runtimeTwo = await _service.GetRuntimeSettingsAsync(CancellationToken.None);
+        runtimeTwo.Checkout.ExpressCheckoutLayout.ShouldBe(ExpressCheckoutLayout.TwoColumns);
+
+        var invalidResult = await _service.SaveStoreConfigurationAsync(new StoreConfigurationDto
+        {
+            Checkout = new StoreConfigurationCheckoutDto
+            {
+                ExpressCheckoutLayout = "ThreeColumns"
+            }
+        }, CancellationToken.None);
+
+        invalidResult.Success.ShouldBeFalse();
+        invalidResult.Messages.ShouldContain(m =>
+            m.Message != null && m.Message.Contains("Express Checkout Layout", StringComparison.OrdinalIgnoreCase));
+    }
+
     public void Dispose()
     {
         _db.Dispose();
