@@ -1,7 +1,9 @@
 using System.Text;
 using Merchello.Core;
+using Merchello.Core.Email.Attachments;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Email.Services.Interfaces;
+using Merchello.Core.Email.Services.Parameters;
 using Merchello.Core.Fulfilment.Models;
 using Merchello.Core.Fulfilment.Notifications;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect.Csv;
@@ -340,6 +342,289 @@ public class SupplierDirectFulfilmentProviderTests
         ftpClientFactory.Verify(
             x => x.CreateClientAsync(It.IsAny<FtpConnectionSettings>(), It.IsAny<CancellationToken>()),
             Times.Never);
+    }
+
+    [Fact]
+    public async Task SubmitOrderAsync_Email_WithAttachCsvAndUseEmptyBody_QueuesCsvAttachmentAndResolvedSubject()
+    {
+        var emailConfigurationService = new Mock<IEmailConfigurationService>();
+        var emailService = new Mock<IEmailService>();
+        var ftpClientFactory = new Mock<IFtpClientFactory>();
+        var deliveryId = Guid.NewGuid();
+        EmailConfiguration? capturedConfig = null;
+        QueueEmailDeliveryOptions? capturedOptions = null;
+
+        emailConfigurationService
+            .Setup(x => x.GetEnabledByTopicAsync(Constants.EmailTopics.FulfilmentSupplierOrder, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                new EmailConfiguration
+                {
+                    Id = Guid.NewGuid(),
+                    Name = "Supplier Order",
+                    Topic = Constants.EmailTopics.FulfilmentSupplierOrder,
+                    Enabled = true,
+                    TemplatePath = "SupplierOrder.cshtml",
+                    ToExpression = "placeholder@example.com",
+                    ReplyToExpression = "ops@store.test",
+                    SubjectExpression = "placeholder"
+                }
+            ]);
+
+        emailService
+            .Setup(x => x.QueueDeliveryAsync(
+                It.IsAny<EmailConfiguration>(),
+                It.IsAny<SupplierOrderNotification>(),
+                It.IsAny<QueueEmailDeliveryOptions>(),
+                It.IsAny<CancellationToken>()))
+            .Callback<EmailConfiguration, SupplierOrderNotification, QueueEmailDeliveryOptions, CancellationToken>((cfg, _, opts, _) =>
+            {
+                capturedConfig = cfg;
+                capturedOptions = opts;
+            })
+            .ReturnsAsync(new OutboundDelivery
+            {
+                Id = deliveryId,
+                Status = OutboundDeliveryStatus.Pending
+            });
+
+        var provider = CreateProvider(emailConfigurationService.Object, emailService.Object, ftpClientFactory.Object);
+        await ConfigureProviderAsync(provider);
+
+        var request = CreateRequest() with
+        {
+            OrderDateUtc = new DateTime(2026, 12, 21, 9, 0, 0, DateTimeKind.Utc),
+            ShippingAddress = new FulfilmentAddress
+            {
+                Name = "Alice Smith",
+                AddressOne = "10 Downing Street",
+                TownCity = "London",
+                CountyState = "Greater London",
+                CountyStateName = "Greater London",
+                PostalCode = "SW1A 2AA",
+                CountryCode = "GB",
+                CountryName = "United Kingdom",
+                Phone = "+447700900123"
+            }
+        };
+
+        var profile = new SupplierDirectProfile
+        {
+            DeliveryMethod = SupplierDirectDeliveryMethod.Email,
+            EmailSettings = new EmailDeliverySettings
+            {
+                RecipientEmail = "easycsv@parser.test",
+                SubjectTemplate = "Belts Order {Date:yyyy-MM-dd}",
+                AttachCsv = true,
+                UseEmptyBody = true
+            },
+            CsvSettings = new CsvColumnMapping
+            {
+                FileNameTemplate = "Belts_{OrderNumber}.csv",
+                QuoteAllFields = true,
+                IncludeUtf8Bom = false,
+                SanitizeFormulas = false,
+                Columns = new Dictionary<string, string>
+                {
+                    ["OrderNumber"] = "Order Number",
+                    ["Sku"] = "SKU",
+                    ["CountryName"] = "Country",
+                    ["Phone"] = "Phone"
+                }
+            }
+        };
+        request.ExtendedData[SupplierDirectExtendedDataKeys.Profile] = profile.ToJson();
+
+        var result = await provider.SubmitOrderAsync(request);
+
+        result.Success.ShouldBeTrue();
+        result.ProviderReference.ShouldBe($"email:{deliveryId}");
+        result.ExtendedData["FileName"].ShouldBe("Belts_ORD-1001.csv");
+
+        capturedConfig.ShouldNotBeNull();
+        capturedConfig!.ToExpression.ShouldBe("easycsv@parser.test");
+        capturedConfig.ReplyToExpression.ShouldBe("ops@store.test");
+        capturedConfig.SubjectExpression.ShouldBe("Belts Order 2026-12-21");
+
+        capturedOptions.ShouldNotBeNull();
+        capturedOptions!.UseEmptyPlainTextBody.ShouldBeTrue();
+        capturedOptions.FailOnAttachmentError.ShouldBeTrue();
+        capturedOptions.AdditionalAttachments.ShouldNotBeNull();
+        capturedOptions.AdditionalAttachments!.Count.ShouldBe(1);
+
+        var attachment = capturedOptions.AdditionalAttachments[0];
+        attachment.FileName.ShouldBe("Belts_ORD-1001.csv");
+        attachment.ContentType.ShouldBe("text/csv");
+        (attachment.Content[0] == 0xEF && attachment.Content[1] == 0xBB && attachment.Content[2] == 0xBF).ShouldBeFalse();
+        var lines = Encoding.UTF8.GetString(attachment.Content)
+            .Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries);
+        lines[0].ShouldBe("\"Order Number\",\"SKU\",\"Country\",\"Phone\"");
+        lines[1].ShouldBe("\"ORD-1001\",\"SKU-001\",\"United Kingdom\",\"+447700900123\"");
+    }
+
+    [Fact]
+    public async Task SubmitOrderAsync_Email_WhenAttachCsvFailsDuringQueueing_FailsSubmissionForRetry()
+    {
+        var emailConfigurationService = new Mock<IEmailConfigurationService>();
+        var emailService = new Mock<IEmailService>();
+        var ftpClientFactory = new Mock<IFtpClientFactory>();
+
+        emailConfigurationService
+            .Setup(x => x.GetEnabledByTopicAsync(Constants.EmailTopics.FulfilmentSupplierOrder, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                new EmailConfiguration
+                {
+                    Id = Guid.NewGuid(),
+                    Name = "Supplier Order",
+                    Topic = Constants.EmailTopics.FulfilmentSupplierOrder,
+                    Enabled = true,
+                    TemplatePath = "SupplierOrder.cshtml",
+                    ToExpression = "placeholder@example.com",
+                    SubjectExpression = "placeholder"
+                }
+            ]);
+
+        emailService
+            .Setup(x => x.QueueDeliveryAsync(
+                It.IsAny<EmailConfiguration>(),
+                It.IsAny<SupplierOrderNotification>(),
+                It.IsAny<QueueEmailDeliveryOptions>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new OutboundDelivery
+            {
+                Id = Guid.NewGuid(),
+                Status = OutboundDeliveryStatus.Failed,
+                ErrorMessage = "Attachment error: Disk full"
+            });
+
+        var provider = CreateProvider(emailConfigurationService.Object, emailService.Object, ftpClientFactory.Object);
+        await ConfigureProviderAsync(provider);
+
+        var request = CreateRequest();
+        request.ExtendedData[SupplierDirectExtendedDataKeys.Profile] = new SupplierDirectProfile
+        {
+            DeliveryMethod = SupplierDirectDeliveryMethod.Email,
+            EmailSettings = new EmailDeliverySettings
+            {
+                RecipientEmail = "orders@supplier.test",
+                AttachCsv = true,
+                UseEmptyBody = true
+            }
+        }.ToJson();
+
+        var result = await provider.SubmitOrderAsync(request);
+
+        result.Success.ShouldBeFalse();
+        result.ErrorMessage.ShouldNotBeNull();
+        result.ErrorMessage.ShouldContain("Disk full");
+    }
+
+    [Fact]
+    public async Task SubmitOrderAsync_Email_WithDefaultColumnsAndFormattingOverrides_PreservesCsvOptions()
+    {
+        var emailConfigurationService = new Mock<IEmailConfigurationService>();
+        var emailService = new Mock<IEmailService>();
+        var ftpClientFactory = new Mock<IFtpClientFactory>();
+        QueueEmailDeliveryOptions? capturedOptions = null;
+
+        emailConfigurationService
+            .Setup(x => x.GetEnabledByTopicAsync(Constants.EmailTopics.FulfilmentSupplierOrder, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                new EmailConfiguration
+                {
+                    Id = Guid.NewGuid(),
+                    Name = "Supplier Order",
+                    Topic = Constants.EmailTopics.FulfilmentSupplierOrder,
+                    Enabled = true,
+                    TemplatePath = "SupplierOrder.cshtml",
+                    ToExpression = "placeholder@example.com",
+                    SubjectExpression = "placeholder"
+                }
+            ]);
+
+        emailService
+            .Setup(x => x.QueueDeliveryAsync(
+                It.IsAny<EmailConfiguration>(),
+                It.IsAny<SupplierOrderNotification>(),
+                It.IsAny<QueueEmailDeliveryOptions>(),
+                It.IsAny<CancellationToken>()))
+            .Callback<EmailConfiguration, SupplierOrderNotification, QueueEmailDeliveryOptions, CancellationToken>((_, _, opts, _) => capturedOptions = opts)
+            .ReturnsAsync(new OutboundDelivery
+            {
+                Id = Guid.NewGuid(),
+                Status = OutboundDeliveryStatus.Pending
+            });
+
+        var provider = CreateProvider(emailConfigurationService.Object, emailService.Object, ftpClientFactory.Object);
+        await ConfigureProviderAsync(provider);
+
+        var request = CreateRequest();
+        request.ExtendedData[SupplierDirectExtendedDataKeys.Profile] = new SupplierDirectProfile
+        {
+            DeliveryMethod = SupplierDirectDeliveryMethod.Email,
+            EmailSettings = new EmailDeliverySettings
+            {
+                RecipientEmail = "orders@supplier.test",
+                AttachCsv = true
+            },
+            CsvSettings = new CsvColumnMapping
+            {
+                Columns = [],
+                FileNameTemplate = "Custom_{OrderNumber}.csv",
+                QuoteAllFields = true,
+                IncludeUtf8Bom = false,
+                SanitizeFormulas = false
+            }
+        }.ToJson();
+
+        var result = await provider.SubmitOrderAsync(request);
+
+        result.Success.ShouldBeTrue();
+        capturedOptions.ShouldNotBeNull();
+        var attachment = capturedOptions!.AdditionalAttachments!.Single();
+        attachment.FileName.ShouldBe("Custom_ORD-1001.csv");
+        var text = Encoding.UTF8.GetString(attachment.Content);
+        text.ShouldStartWith("\"Order Number\",\"SKU\"");
+    }
+
+    [Fact]
+    public async Task SubmitOrderAsync_Ftp_WithCustomFileNameTemplate_UsesResolvedTemplateFileName()
+    {
+        var emailConfigurationService = new Mock<IEmailConfigurationService>();
+        var emailService = new Mock<IEmailService>();
+        var ftpClientFactory = new Mock<IFtpClientFactory>();
+        var ftpClient = new Mock<IFtpClient>();
+        string? capturedRemotePath = null;
+
+        ftpClientFactory
+            .Setup(x => x.CreateClientAsync(It.IsAny<FtpConnectionSettings>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ftpClient.Object);
+
+        ftpClient
+            .Setup(x => x.UploadFileAsync(It.IsAny<string>(), It.IsAny<byte[]>(), false, It.IsAny<CancellationToken>()))
+            .Callback<string, byte[], bool, CancellationToken>((path, _, _, _) => capturedRemotePath = path)
+            .ReturnsAsync(true);
+
+        var provider = CreateProvider(emailConfigurationService.Object, emailService.Object, ftpClientFactory.Object);
+        await ConfigureProviderAsync(provider);
+
+        var request = CreateRequest() with
+        {
+            OrderDateUtc = new DateTime(2026, 8, 15, 0, 0, 0, DateTimeKind.Utc)
+        };
+        request.ExtendedData[SupplierDirectExtendedDataKeys.Profile] = CreateFtpProfile(
+            new CsvColumnMapping
+            {
+                FileNameTemplate = "Belts_{OrderNumber}_{Date:yyyyMMdd}.csv"
+            }).ToJson();
+
+        var result = await provider.SubmitOrderAsync(request);
+
+        result.Success.ShouldBeTrue();
+        capturedRemotePath.ShouldBe("/orders/Belts_ORD-1001_20260815.csv");
+        result.ProviderReference.ShouldBe("ftp:/orders/Belts_ORD-1001_20260815.csv");
     }
 
     private static SupplierDirectFulfilmentProvider CreateProvider(

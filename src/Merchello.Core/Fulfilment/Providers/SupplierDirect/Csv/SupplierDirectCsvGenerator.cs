@@ -23,15 +23,18 @@ public sealed class SupplierDirectCsvGenerator
     /// </summary>
     /// <param name="request">The order request to convert to CSV.</param>
     /// <param name="mapping">Optional column mapping. Uses default if not provided.</param>
-    /// <returns>UTF-8 encoded CSV content with a single BOM.</returns>
+    /// <returns>UTF-8 encoded CSV content (with optional BOM per mapping settings).</returns>
     public byte[] Generate(FulfilmentOrderRequest request, CsvColumnMapping? mapping = null)
     {
         mapping ??= CsvColumnMapping.Default;
 
         using var memoryStream = new MemoryStream();
 
-        // Write a single UTF-8 BOM for Excel compatibility (StreamWriter uses Utf8WithoutBom)
-        memoryStream.Write(Utf8Bom, 0, Utf8Bom.Length);
+        if (mapping.IncludeUtf8Bom)
+        {
+            // Write a single UTF-8 BOM for Excel compatibility (StreamWriter uses Utf8WithoutBom)
+            memoryStream.Write(Utf8Bom, 0, Utf8Bom.Length);
+        }
 
         using var writer = new StreamWriter(memoryStream, Utf8WithoutBom, leaveOpen: true);
 
@@ -62,6 +65,42 @@ public sealed class SupplierDirectCsvGenerator
     }
 
     /// <summary>
+    /// Generates a CSV file name from an optional template, falling back to <see cref="GenerateFileName(FulfilmentOrderRequest)"/>
+    /// when blank or invalid after sanitization.
+    /// Supports placeholders: {OrderNumber}, {OrderId}, {Date}, and {Date:&lt;format&gt;}.
+    /// </summary>
+    /// <param name="request">The order request.</param>
+    /// <param name="fileNameTemplate">Optional custom file name template.</param>
+    /// <returns>A safe CSV file name ending in .csv.</returns>
+    public static string GenerateFileName(FulfilmentOrderRequest request, string? fileNameTemplate)
+    {
+        if (string.IsNullOrWhiteSpace(fileNameTemplate))
+        {
+            return GenerateFileName(request);
+        }
+
+        var supplierName = request.ExtendedData.GetValueOrDefault("SupplierName")?.UnwrapJsonElement()?.ToString();
+        var resolved = SupplierDirectTemplateResolver.Resolve(fileNameTemplate, request, supplierName);
+        var sanitized = CsvSanitizer.SanitizeFileName(resolved).Trim().TrimEnd('.');
+
+        if (string.IsNullOrWhiteSpace(sanitized))
+        {
+            return GenerateFileName(request);
+        }
+
+        if (!sanitized.EndsWith(".csv", StringComparison.OrdinalIgnoreCase))
+        {
+            sanitized += ".csv";
+        }
+        else if (sanitized.Length == 4)
+        {
+            return GenerateFileName(request);
+        }
+
+        return sanitized;
+    }
+
+    /// <summary>
     /// Generates the full remote path including file name.
     /// </summary>
     /// <param name="remotePath">Base remote path.</param>
@@ -84,7 +123,8 @@ public sealed class SupplierDirectCsvGenerator
     private static void WriteHeaderRow(StreamWriter writer, CsvColumnMapping mapping)
     {
         var headers = mapping.Columns.Values.Concat(mapping.StaticColumns.Keys);
-        writer.WriteLine(string.Join(",", headers.Select(CsvSanitizer.EscapeCsvField)));
+        writer.WriteLine(string.Join(",", headers.Select(header =>
+            CsvSanitizer.EscapeCsvField(header, mapping.QuoteAllFields, mapping.SanitizeFormulas))));
     }
 
     private static void WriteDataRow(
@@ -99,13 +139,13 @@ public sealed class SupplierDirectCsvGenerator
         foreach (var (fieldName, _) in mapping.Columns)
         {
             var value = GetFieldValue(fieldName, request, lineItem);
-            values.Add(CsvSanitizer.EscapeCsvField(value));
+            values.Add(CsvSanitizer.EscapeCsvField(value, mapping.QuoteAllFields, mapping.SanitizeFormulas));
         }
 
         // Add static column values
         foreach (var (_, staticValue) in mapping.StaticColumns)
         {
-            values.Add(CsvSanitizer.EscapeCsvField(staticValue));
+            values.Add(CsvSanitizer.EscapeCsvField(staticValue, mapping.QuoteAllFields, mapping.SanitizeFormulas));
         }
 
         writer.WriteLine(string.Join(",", values));
@@ -120,6 +160,7 @@ public sealed class SupplierDirectCsvGenerator
         {
             // Order fields
             "OrderNumber" => request.OrderNumber,
+            "OrderDate" => (request.OrderDateUtc ?? DateTime.UtcNow).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             "CustomerEmail" => request.CustomerEmail ?? "",
             "CustomerPhone" => request.CustomerPhone ?? "",
             "RequestedDeliveryDate" => request.RequestedDeliveryDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "",
@@ -147,9 +188,17 @@ public sealed class SupplierDirectCsvGenerator
             "AddressOne" => request.ShippingAddress.AddressOne,
             "AddressTwo" => request.ShippingAddress.AddressTwo ?? "",
             "TownCity" => request.ShippingAddress.TownCity,
-            "CountyState" => request.ShippingAddress.CountyState ?? "",
+            "CountyState" => !string.IsNullOrWhiteSpace(request.ShippingAddress.CountyState)
+                ? request.ShippingAddress.CountyState
+                : (request.ShippingAddress.CountyStateName ?? ""),
+            "CountyStateName" => !string.IsNullOrWhiteSpace(request.ShippingAddress.CountyStateName)
+                ? request.ShippingAddress.CountyStateName
+                : (request.ShippingAddress.CountyState ?? ""),
             "PostalCode" => request.ShippingAddress.PostalCode,
             "CountryCode" => request.ShippingAddress.CountryCode,
+            "CountryName" => !string.IsNullOrWhiteSpace(request.ShippingAddress.CountryName)
+                ? request.ShippingAddress.CountryName
+                : request.ShippingAddress.CountryCode,
             "Phone" => request.ShippingAddress.Phone ?? "",
 
             // Look for custom fields in extended data

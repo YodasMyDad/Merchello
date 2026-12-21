@@ -2524,7 +2524,7 @@ public class DraftOrderService(
             return new Address();
         }
 
-        return addressFactory.CreateAddress(
+        var address = addressFactory.CreateAddress(
             dto.Name,
             dto.AddressOne,
             dto.AddressTwo,
@@ -2536,6 +2536,8 @@ public class DraftOrderService(
             dto.Company,
             dto.Phone,
             dto.Email);
+        address.Country = dto.Country;
+        return address;
     }
 
     private static bool IsLineItemMarkedBackordered(Dictionary<string, object>? extendedData)
@@ -2554,8 +2556,9 @@ public class DraftOrderService(
         };
     }
 
-    private Address CloneAddress(Address source) =>
-        addressFactory.CreateAddress(
+    private Address CloneAddress(Address source)
+    {
+        var address = addressFactory.CreateAddress(
             source.Name ?? string.Empty,
             source.AddressOne ?? string.Empty,
             source.AddressTwo,
@@ -2567,4 +2570,7 @@ public class DraftOrderService(
             source.Company,
             source.Phone,
             source.Email);
+        address.Country = source.Country;
+        return address;
+    }
 }

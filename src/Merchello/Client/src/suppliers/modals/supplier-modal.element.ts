@@ -57,6 +57,9 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
   @state() private _submissionTrigger: SupplierDirectSubmissionTrigger = "OnPaid";
   @state() private _emailRecipient = "";
   @state() private _emailCcAddresses = "";
+  @state() private _emailSubjectTemplate = "";
+  @state() private _emailAttachCsv = false;
+  @state() private _emailUseEmptyBody = false;
   @state() private _ftpHost = "";
   @state() private _ftpPort = "";
   @state() private _ftpUsername = "";
@@ -64,6 +67,10 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
   @state() private _ftpRemotePath = "";
   @state() private _ftpHostFingerprint = "";
   @state() private _useCustomCsvSettings = false;
+  @state() private _csvFileNameTemplate = "";
+  @state() private _csvQuoteAllFields = false;
+  @state() private _csvIncludeUtf8Bom = true;
+  @state() private _csvSanitizeFormulas = true;
   @state() private _csvColumns: CsvColumnRow[] = this._createDefaultCsvColumns();
   @state() private _csvStaticColumns: CsvStaticColumnRow[] = [];
   @state() private _isTestingFtpConnection = false;
@@ -190,6 +197,9 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
     this._submissionTrigger = submissionTrigger;
     this._emailRecipient = profile.emailSettings?.recipientEmail ?? "";
     this._emailCcAddresses = (profile.emailSettings?.ccAddresses ?? []).join(", ");
+    this._emailSubjectTemplate = profile.emailSettings?.subjectTemplate ?? "";
+    this._emailAttachCsv = profile.emailSettings?.attachCsv ?? false;
+    this._emailUseEmptyBody = this._emailAttachCsv && (profile.emailSettings?.useEmptyBody ?? false);
     this._ftpHost = profile.ftpSettings?.host ?? "";
     this._ftpPort =
       profile.ftpSettings?.port !== undefined && profile.ftpSettings?.port !== null
@@ -209,6 +219,10 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
     const hasCustomCsv = csvColumns.length > 0 || csvStaticColumns.length > 0;
 
     this._useCustomCsvSettings = hasCustomCsv;
+    this._csvFileNameTemplate = profile.csvSettings?.fileNameTemplate ?? "";
+    this._csvQuoteAllFields = profile.csvSettings?.quoteAllFields ?? false;
+    this._csvIncludeUtf8Bom = profile.csvSettings?.includeUtf8Bom ?? true;
+    this._csvSanitizeFormulas = profile.csvSettings?.sanitizeFormulas ?? true;
     this._csvColumns = hasCustomCsv ? csvColumns : this._createDefaultCsvColumns();
     this._csvStaticColumns = hasCustomCsv ? csvStaticColumns : [];
     this._clearFtpConnectionTestState();
@@ -219,9 +233,14 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
     return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
   }
 
+  private _usesCsvSettings(): boolean {
+    return this._deliveryMethod !== "Email" || this._emailAttachCsv;
+  }
+
   private _getBuiltInCsvFields(): Array<{ key: string; label: string }> {
     return [
       { key: "OrderNumber", label: localizeTerm(this, "merchelloSuppliers_csvFieldOrderNumber", "Order number") },
+      { key: "OrderDate", label: localizeTerm(this, "merchelloSuppliers_csvFieldOrderDate", "Order date (yyyy-MM-dd)") },
       { key: "CustomerEmail", label: localizeTerm(this, "merchelloSuppliers_csvFieldCustomerEmail", "Customer email") },
       { key: "CustomerPhone", label: localizeTerm(this, "merchelloSuppliers_csvFieldCustomerPhone", "Customer phone") },
       { key: "RequestedDeliveryDate", label: localizeTerm(this, "merchelloSuppliers_csvFieldRequestedDeliveryDate", "Requested delivery date") },
@@ -239,8 +258,10 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
       { key: "AddressTwo", label: localizeTerm(this, "merchelloSuppliers_csvFieldAddressTwo", "Shipping address line 2") },
       { key: "TownCity", label: localizeTerm(this, "merchelloSuppliers_csvFieldTownCity", "Shipping town / city") },
       { key: "CountyState", label: localizeTerm(this, "merchelloSuppliers_csvFieldCountyState", "Shipping county / state") },
+      { key: "CountyStateName", label: localizeTerm(this, "merchelloSuppliers_csvFieldCountyStateName", "Shipping county / state name") },
       { key: "PostalCode", label: localizeTerm(this, "merchelloSuppliers_csvFieldPostalCode", "Shipping postcode") },
       { key: "CountryCode", label: localizeTerm(this, "merchelloSuppliers_csvFieldCountryCode", "Shipping country code") },
+      { key: "CountryName", label: localizeTerm(this, "merchelloSuppliers_csvFieldCountryName", "Shipping country name") },
       { key: "Phone", label: localizeTerm(this, "merchelloSuppliers_csvFieldPhone", "Shipping phone") },
     ];
   }
@@ -333,7 +354,31 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
       );
     }
 
-    if (isSupplierDirectSelected && this._deliveryMethod !== "Email" && this._useCustomCsvSettings) {
+    if (
+      isSupplierDirectSelected &&
+      this._deliveryMethod === "Email" &&
+      /[\r\n]/.test(this._emailSubjectTemplate)
+    ) {
+      errors.emailSubjectTemplate = localizeTerm(
+        this,
+        "merchelloSuppliers_subjectTemplateInvalidLineBreak",
+        "Subject template cannot contain line break characters.",
+      );
+    }
+
+    if (
+      isSupplierDirectSelected &&
+      this._usesCsvSettings() &&
+      /[\r\n]/.test(this._csvFileNameTemplate)
+    ) {
+      errors.csvFileNameTemplate = localizeTerm(
+        this,
+        "merchelloSuppliers_csvFileNameTemplateInvalidLineBreak",
+        "File name template cannot contain line break characters.",
+      );
+    }
+
+    if (isSupplierDirectSelected && this._usesCsvSettings() && this._useCustomCsvSettings) {
       const hasIncompleteColumn = this._csvColumns.some(
         (column) => !column.field.trim() || !column.header.trim()
       );
@@ -405,14 +450,23 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
   }
 
   private _buildCsvSettings(): CsvDeliverySettingsDto {
+    const fileNameTemplate = this._csvFileNameTemplate.trim() || undefined;
+    const baseFormatting: CsvDeliverySettingsDto = {
+      fileNameTemplate,
+      quoteAllFields: this._csvQuoteAllFields,
+      includeUtf8Bom: this._csvIncludeUtf8Bom,
+      sanitizeFormulas: this._csvSanitizeFormulas,
+    };
+
     if (!this._useCustomCsvSettings) {
-      return {};
+      return baseFormatting;
     }
 
     const columns = this._normalizeCsvColumns(this._csvColumns);
     const staticColumns = this._normalizeCsvStaticColumns(this._csvStaticColumns);
 
     return {
+      ...baseFormatting,
       columns:
         columns.length > 0
           ? Object.fromEntries(columns.map((column) => [column.field, column.header]))
@@ -426,12 +480,24 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
 
   private _buildSupplierDirectProfile(): SupplierDirectProfileDto {
     const parsedCcAddresses = this._parseEmailList(this._emailCcAddresses);
+    const subjectTemplate = this._emailSubjectTemplate.trim() || undefined;
+    const attachCsv = this._emailAttachCsv;
+    const useEmptyBody = attachCsv && this._emailUseEmptyBody;
     const csvSettings = this._buildCsvSettings();
+    const hasEmailSettings =
+      Boolean(this._emailRecipient.trim()) ||
+      parsedCcAddresses.length > 0 ||
+      Boolean(subjectTemplate) ||
+      attachCsv ||
+      useEmptyBody;
     const emailSettings =
-      this._emailRecipient.trim() || parsedCcAddresses.length > 0
+      this._deliveryMethod === "Email" || hasEmailSettings
         ? {
             recipientEmail: this._emailRecipient.trim() || undefined,
             ccAddresses: parsedCcAddresses.length > 0 ? parsedCcAddresses : undefined,
+            subjectTemplate,
+            attachCsv,
+            useEmptyBody,
           }
         : undefined;
 
@@ -669,6 +735,18 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
     this._csvColumns = this._csvColumns.filter((_, currentIndex) => currentIndex !== index);
   }
 
+  private _moveCsvColumn(index: number, direction: -1 | 1): void {
+    const targetIndex = index + direction;
+    if (targetIndex < 0 || targetIndex >= this._csvColumns.length) {
+      return;
+    }
+
+    const updated = [...this._csvColumns];
+    const [moved] = updated.splice(index, 1);
+    updated.splice(targetIndex, 0, moved);
+    this._csvColumns = updated;
+  }
+
   private _updateCsvColumnField(index: number, value: string): void {
     const updated = [...this._csvColumns];
     const row = updated[index];
@@ -754,7 +832,84 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
   private _renderCsvSettingsSection(): unknown {
     return html`
       <div class="subsection">
-        <h5>${localizeTerm(this, "merchelloSuppliers_csvFormatHeading", "CSV Format (FTP/SFTP)")}</h5>
+        <h5>${localizeTerm(this, "merchelloSuppliers_csvFormatHeading", "CSV Format")}</h5>
+
+        ${this._renderFormLayoutItem({
+          id: "csv-filename-template",
+          label: localizeTerm(this, "merchelloSuppliers_csvFileNameTemplate", "File name template"),
+          input: html`
+            <uui-input
+              id="csv-filename-template"
+              .value=${this._csvFileNameTemplate}
+              @input=${(e: Event) => (this._csvFileNameTemplate = (e.target as HTMLInputElement).value)}
+              placeholder="{OrderNumber}-{OrderId:N}.csv"
+              label=${localizeTerm(this, "merchelloSuppliers_csvFileNameTemplate", "File name template")}>
+            </uui-input>
+          `,
+          hint: localizeTerm(
+            this,
+            "merchelloSuppliers_csvFileNameTemplateHint",
+            "Optional. Supports {OrderNumber}, {OrderId}, {Date}, and {Date:yyyy-MM-dd}. Defaults to {OrderNumber}-{OrderId:N}.csv.",
+          ),
+          error: this._errors.csvFileNameTemplate,
+        })}
+
+        <div class="csv-format-toggles">
+          <div class="checkbox-field">
+            <uui-checkbox
+              id="csv-quote-all-fields"
+              label=${localizeTerm(this, "merchelloSuppliers_csvQuoteAllFields", "Quote all fields")}
+              ?checked=${this._csvQuoteAllFields}
+              @change=${(e: Event) => (this._csvQuoteAllFields = (e.target as HTMLInputElement).checked)}
+            >
+              ${localizeTerm(this, "merchelloSuppliers_csvQuoteAllFields", "Quote all fields")}
+            </uui-checkbox>
+            <span class="hint">
+              ${localizeTerm(
+                this,
+                "merchelloSuppliers_csvQuoteAllFieldsHint",
+                "Wraps every header and value (including empty fields) in double quotes.",
+              )}
+            </span>
+          </div>
+
+          <div class="checkbox-field">
+            <uui-checkbox
+              id="csv-include-utf8-bom"
+              label=${localizeTerm(this, "merchelloSuppliers_csvIncludeUtf8Bom", "Include UTF-8 BOM")}
+              ?checked=${this._csvIncludeUtf8Bom}
+              @change=${(e: Event) => (this._csvIncludeUtf8Bom = (e.target as HTMLInputElement).checked)}
+            >
+              ${localizeTerm(this, "merchelloSuppliers_csvIncludeUtf8Bom", "Include UTF-8 BOM")}
+            </uui-checkbox>
+            <span class="hint">
+              ${localizeTerm(
+                this,
+                "merchelloSuppliers_csvIncludeUtf8BomHint",
+                "Prepends a UTF-8 byte order mark for Excel compatibility. Disable if your parser rejects a leading BOM.",
+              )}
+            </span>
+          </div>
+
+          <div class="checkbox-field">
+            <uui-checkbox
+              id="csv-sanitize-formulas"
+              label=${localizeTerm(this, "merchelloSuppliers_csvSanitizeFormulas", "Sanitize spreadsheet formulas")}
+              ?checked=${this._csvSanitizeFormulas}
+              @change=${(e: Event) => (this._csvSanitizeFormulas = (e.target as HTMLInputElement).checked)}
+            >
+              ${localizeTerm(this, "merchelloSuppliers_csvSanitizeFormulas", "Sanitize spreadsheet formulas")}
+            </uui-checkbox>
+            <span class="hint">
+              ${localizeTerm(
+                this,
+                "merchelloSuppliers_csvSanitizeFormulasHint",
+                "Prefixes leading =, +, -, and @ characters with a single quote for spreadsheet safety. Disable if a machine parser needs leading + on phone numbers preserved.",
+              )}
+            </span>
+          </div>
+        </div>
+
         <uui-checkbox
           label=${localizeTerm(this, "merchelloSuppliers_useCustomCsvFormat", "Use custom CSV format for this supplier")}
           ?checked=${this._useCustomCsvSettings}
@@ -792,14 +947,34 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
                       placeholder=${localizeTerm(this, "merchelloSuppliers_columnHeaderPlaceholder", "e.g., Order Number")}
                       label=${localizeTerm(this, "merchelloSuppliers_columnHeader", "Column header")}
                     ></uui-input>
-                    <uui-button
-                      look="secondary"
-                      compact
-                      label=${localizeTerm(this, "merchelloSuppliers_removeColumn", "Remove column")}
-                      @click=${() => this._removeCsvColumn(index)}
-                    >
-                      ${localizeTerm(this, "merchelloCommon_remove", "Remove")}
-                    </uui-button>
+                    <div class="csv-row-actions">
+                      <uui-button
+                        look="secondary"
+                        compact
+                        ?disabled=${index === 0}
+                        label=${localizeTerm(this, "merchelloSuppliers_moveColumnUp", "Move column up")}
+                        @click=${() => this._moveCsvColumn(index, -1)}
+                      >
+                        <uui-icon name="icon-arrow-up"></uui-icon>
+                      </uui-button>
+                      <uui-button
+                        look="secondary"
+                        compact
+                        ?disabled=${index === this._csvColumns.length - 1}
+                        label=${localizeTerm(this, "merchelloSuppliers_moveColumnDown", "Move column down")}
+                        @click=${() => this._moveCsvColumn(index, 1)}
+                      >
+                        <uui-icon name="icon-arrow-down"></uui-icon>
+                      </uui-button>
+                      <uui-button
+                        look="secondary"
+                        compact
+                        label=${localizeTerm(this, "merchelloSuppliers_removeColumn", "Remove column")}
+                        @click=${() => this._removeCsvColumn(index)}
+                      >
+                        ${localizeTerm(this, "merchelloCommon_remove", "Remove")}
+                      </uui-button>
+                    </div>
                   </div>
                 `
               )}
@@ -937,7 +1112,75 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
           hint: localizeTerm(this, "merchelloSuppliers_ccAddressesHint", "Use comma, semicolon, or newline separators."),
           error: this._errors.emailCcAddresses,
         })}
+
+        ${this._renderFormLayoutItem({
+          id: "supplier-email-subject",
+          label: localizeTerm(this, "merchelloSuppliers_subjectTemplate", "Subject template"),
+          input: html`
+            <uui-input
+              id="supplier-email-subject"
+              .value=${this._emailSubjectTemplate}
+              @input=${(e: Event) => (this._emailSubjectTemplate = (e.target as HTMLInputElement).value)}
+              placeholder="New Order: {OrderNumber}"
+              label=${localizeTerm(this, "merchelloSuppliers_subjectTemplate", "Subject template")}>
+            </uui-input>
+          `,
+          hint: localizeTerm(
+            this,
+            "merchelloSuppliers_subjectTemplateHint",
+            "Optional. Supports {OrderNumber}, {SupplierName}, {Date}, and {Date:yyyy-MM-dd}. Defaults to New Order: {OrderNumber}.",
+          ),
+          error: this._errors.emailSubjectTemplate,
+        })}
+
+        <div class="checkbox-field">
+          <uui-checkbox
+            id="supplier-email-attach-csv"
+            label=${localizeTerm(this, "merchelloSuppliers_attachCsv", "Attach order CSV")}
+            ?checked=${this._emailAttachCsv}
+            @change=${(e: Event) => {
+              const checked = (e.target as HTMLInputElement).checked;
+              this._emailAttachCsv = checked;
+              if (!checked) {
+                this._emailUseEmptyBody = false;
+              }
+            }}
+          >
+            ${localizeTerm(this, "merchelloSuppliers_attachCsv", "Attach order CSV")}
+          </uui-checkbox>
+          <span class="hint">
+            ${localizeTerm(
+              this,
+              "merchelloSuppliers_attachCsvHint",
+              "Generates and attaches an order CSV file using the CSV format configured below.",
+            )}
+          </span>
+        </div>
+
+        ${this._emailAttachCsv
+          ? html`
+              <div class="checkbox-field">
+                <uui-checkbox
+                  id="supplier-email-empty-body"
+                  label=${localizeTerm(this, "merchelloSuppliers_useEmptyBody", "Send empty email body (CSV attachment only)")}
+                  ?checked=${this._emailUseEmptyBody}
+                  @change=${(e: Event) => (this._emailUseEmptyBody = (e.target as HTMLInputElement).checked)}
+                >
+                  ${localizeTerm(this, "merchelloSuppliers_useEmptyBody", "Send empty email body (CSV attachment only)")}
+                </uui-checkbox>
+                <span class="hint">
+                  ${localizeTerm(
+                    this,
+                    "merchelloSuppliers_useEmptyBodyHint",
+                    "Skips the HTML email template and sends a minimal plain-text email with only the CSV attachment (ideal for automated CSV parsers).",
+                  )}
+                </span>
+              </div>
+            `
+          : nothing}
       </div>
+
+      ${this._emailAttachCsv ? this._renderCsvSettingsSection() : nothing}
     `;
   }
 
@@ -1440,9 +1683,29 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
 
     .csv-grid {
       display: grid;
-      grid-template-columns: 1fr 1fr auto;
+      grid-template-columns: 1fr 1fr 144px;
       gap: var(--uui-size-space-2);
       align-items: center;
+    }
+
+    .csv-row-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: var(--uui-size-space-1);
+    }
+
+    .csv-format-toggles {
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-2);
+      margin-bottom: var(--uui-size-space-2);
+    }
+
+    .checkbox-field {
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-1);
     }
 
     .csv-grid-header {

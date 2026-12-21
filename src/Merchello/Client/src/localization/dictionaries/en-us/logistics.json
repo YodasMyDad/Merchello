@@ -51,7 +51,8 @@
     "deliveryMethodHint": "Choose how this supplier receives fulfillment orders.",
     "csvFieldTownCity": "Shipping city",
     "csvFieldCountyState": "Shipping state / province",
-    "csvFieldPostalCode": "Shipping ZIP / postal code"
+    "csvFieldPostalCode": "Shipping ZIP / postal code",
+    "csvFieldCountyStateName": "Shipping state / province name"
   },
   "merchelloFulfilment": {
     "fulfilmentProvider": "Fulfillment provider",

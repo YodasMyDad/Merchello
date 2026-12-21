@@ -7,6 +7,7 @@ public record FulfilmentOrderRequest
 {
     public required Guid OrderId { get; init; }
     public required string OrderNumber { get; init; }
+    public DateTime? OrderDateUtc { get; init; }
     public required IReadOnlyList<FulfilmentLineItem> LineItems { get; init; }
     public required FulfilmentAddress ShippingAddress { get; init; }
     public FulfilmentAddress? BillingAddress { get; init; }
