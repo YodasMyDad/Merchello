@@ -159,7 +159,7 @@ Physical orders also store `ShippingServiceName`, `ShippingServiceCategory`, `Qu
 ### Shareable Discount Links & Unified Promo Input
 
 - **Shareable links:** Share `/discount/{code}` (optionally with `?redirect=/shop`) or append `?discount={code}` to any storefront URL. Merchello stores the code in a Data Protection-signed, store-scoped `HttpOnly` cookie, validates local-only redirects (blocking open redirects), strips `?discount=` via a clean redirect, and automatically applies the code as soon as the shopper's basket qualifies.
-- **Unified checkout promo endpoint (`POST /api/merchello/checkout/promo-code/apply`):** Accepts `{ "code": "...", "pin": null }`, tries discount codes first, and falls back to gift cards when enabled (`appliedType: "discount" | "gift_card"`), honoring the **Hide gift card input when unused** setting in **Store Settings → Checkout & Appearance**.
+- **Unified checkout promo endpoint (`POST /api/merchello/checkout/promo-code/apply`):** Accepts `{ "code": "...", "pin": null }`, tries discount codes first, and falls back to gift cards when enabled (`appliedType: "discount" | "gift_card"`), honoring the **Hide gift card input when unused** setting in **Store Settings → Checkout → Flow & Recovery**.
 - **`POST /api/merchello/checkout/discount/apply`** (`{ "code": "SAVE10" }`):
   - `200 OK` (`ApplyDiscountResponseDto`): `{ "success": true, "message": "Discount applied successfully.", "basket": { ... }, "discountDelta": 5.00, "warnings": [] }` (`discountDelta` is the absolute change in `displayDiscount`, `>= 0`).
   - `400 Bad Request`: invalid/expired code, minimum purchase not met, usage limit reached, or customer ineligible.

@@ -10,29 +10,30 @@ Merchello's checkout views live in its Razor Class Library (`~/App_Plugins/Merch
 
 ### Level 1: Branding, Colors, Fonts & Policies (No Code)
 
-Configure store branding, colors, fonts, legal policies, and consent checkboxes in **Merchello → Store Settings** (**Store & Currency**, **Policies & Legal**, and **Checkout & Appearance**; in multi-store setups, click **Customize Checkout** directly from **Merchello → Stores**):
+Configure store branding, colors, fonts, legal policies, and consent checkboxes in **Merchello → Configuration → Store Settings** (**General & Policies** and **Checkout**; in multi-store setups, click **Customize Checkout** directly from **Merchello → Configuration → Stores**):
 
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
   <span class="merch-shot__dots"><span></span><span></span><span></span></span>
-  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root (Checkout tab)</span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-settings-checkout/edit/checkout/view/appearance</span>
   <span class="merch-shot__zoom-hint">Click to zoom</span>
 </div>
 
 ![Backoffice Checkout Branding Settings](../assets/screenshots/backoffice-checkout-settings.png){ loading=lazy }
 
-<figcaption><strong>No-Code Checkout Branding:</strong> Configure header background image/color, logo position and width, brand colors, fonts, and policy consent checkboxes directly in Umbraco.</figcaption>
+<figcaption><strong>No-Code Checkout Branding:</strong> Configure header background image/color, logo position and width, brand colors, fonts, and inspect a live side-by-side preview under <strong>Store Settings → Checkout → Appearance</strong> (with checkout fields, consent terms, redirects, and recovery timings on <strong>Flow &amp; Recovery</strong>).</figcaption>
 </figure>
 
-- **Store & Currency:** Store name, logo, support email, phone, and website URL (all scoped per store in multi-store setups).
-- **Policies & Legal:** DB-backed rich-text content and optional external URLs for **Terms & Conditions** (`TermsContent`, `TermsUrl`), **Privacy Policy** (`PrivacyContent`, `PrivacyUrl`), **Refund Policy** (`RefundPolicyContent`, `RefundPolicyUrl`, hosted at `/checkout/refund-policy`), and **Shipping Policy** (`ShippingPolicyContent`, `ShippingPolicyUrl`, hosted at `/checkout/shipping-policy`).
-- **Checkout & Appearance:** Header banner/color, logo alignment/width, primary/accent/background/text/error colors, heading/body fonts, configurable checkout fields (`GuestCheckoutPolicy`, `BillingPhoneRequired`, `CompanyFieldMode`, `ShowAddressTwoField`, `ShowMarketingOptIn`, `DefaultMarketingOptIn`, `RequireMarketingDoubleOptIn`, `HideGiftCardInputWhenUnused`, `ShowOrderNotes`, `ShowDeliveryInstructions`, `ShowGiftOptions`), custom script URL, confirmation redirect URL, **Order Terms** checkbox (`ShowCheckbox` and `CheckboxRequired`, both `false` by default), and a **Live Checkout Preview**. In multi-store setups, every branding, policy, script, and redirect setting applies independently per store.
+- **General & Policies → Store & Currency:** Store name, logo, support email, phone, and website URL (all scoped per store in multi-store setups).
+- **General & Policies → Policies & Legal:** DB-backed rich-text content and optional external URLs for **Terms & Conditions** (`TermsContent`, `TermsUrl`), **Privacy Policy** (`PrivacyContent`, `PrivacyUrl`), **Refund Policy** (`RefundPolicyContent`, `RefundPolicyUrl`, hosted at `/checkout/refund-policy`), and **Shipping Policy** (`ShippingPolicyContent`, `ShippingPolicyUrl`, hosted at `/checkout/shipping-policy`).
+- **Checkout → Appearance:** Header banner/color, logo alignment/width, primary/accent/background/text/error colors, heading/body fonts, and a side-by-side **Live Checkout Preview**.
+- **Checkout → Flow & Recovery:** Configurable checkout fields (`GuestCheckoutPolicy`, `BillingPhoneRequired`, `CompanyFieldMode`, `ShowAddressTwoField`, `ShowMarketingOptIn`, `DefaultMarketingOptIn`, `RequireMarketingDoubleOptIn`, `HideGiftCardInputWhenUnused`, `ShowOrderNotes`, `ShowDeliveryInstructions`, `ShowGiftOptions`), custom script URL, confirmation redirect URL, **Order Terms** checkbox (`ShowCheckbox` and `CheckboxRequired`, both `false` by default), and abandoned checkout recovery timings. In multi-store setups, every branding, policy, script, and redirect setting applies independently per store.
 
 `{terms:...}`, `{privacy:...}`, `{refund:...}` / `{refundPolicy:...}`, and `{shipping:...}` / `{shippingPolicy:...}` open side-pane modals backed by backoffice DB policy content (falling back to `~/Views/Checkout/{Key}.cshtml` when unconfigured; any other `{key:Label}` token renders `~/Views/Checkout/{Key}.cshtml` if present). See [Store Settings & Modes](../store-configuration/store-settings.md) and [Configuration Reference](../getting-started/configuration-reference.md).
 
 ### Level 2: Custom Analytics & Tracking Scripts
 
-Set **Custom Script URL** in **Merchello → Store Settings → Checkout & Appearance** (e.g. `/js/checkout-analytics.js` in `wwwroot`) to wire up GA4, GTM, Meta Pixel, or Plausible without editing `_Layout.cshtml`. Merchello loads your script after `/App_Plugins/Merchello/js/checkout/analytics.js` and exposes `window.MerchelloCheckout.on(eventName, callback)`:
+Set **Custom Script URL** in **Merchello → Configuration → Store Settings → Checkout → Flow & Recovery** (e.g. `/js/checkout-analytics.js` in `wwwroot`) to wire up GA4, GTM, Meta Pixel, or Plausible without editing `_Layout.cshtml`. Merchello loads your script after `/App_Plugins/Merchello/js/checkout/analytics.js` and exposes `window.MerchelloCheckout.on(eventName, callback)`:
 
 !!! warning "Custom Script URL Host Allowlist"
     For XSS and supply-chain protection, `_Layout.cshtml` only emits `<script src="...">` when `CustomScriptUrl` is a **root-relative path** (e.g. `/js/checkout-analytics.js`, rejecting `//` and `/\`) or an **`https://` URL on an allowlisted host** (the current request host, `Store.WebsiteUrl`'s host, or a hostname registered to the active store under **Merchello → Stores → Domains & Routing**). Arbitrary third-party CDN URLs (such as `https://www.googletagmanager.com/...`) are **silently suppressed**—host a small same-origin script at `/js/checkout-analytics.js` to bridge events to `dataLayer` or your tag manager.
@@ -93,7 +94,7 @@ To add trust badges, notices, or promo banners without rebuilding the checkout U
 
 ### Level 4: Confirmation Redirect & Full View Overrides
 
-- **Confirmation Redirect URL:** Set in **Merchello → Store Settings → Checkout & Appearance** (e.g. `"/thank-you"`). After verifying `ConfirmationToken` and clearing the basket cookie, Merchello redirects to `/thank-you?invoiceId={guid}&invoiceNumber={number}`.
+- **Confirmation Redirect URL:** Set in **Merchello → Configuration → Store Settings → Checkout → Flow & Recovery** (e.g. `"/thank-you"`). After verifying `ConfirmationToken` and clearing the basket cookie, Merchello redirects to `/thank-you?invoiceId={guid}&invoiceNumber={number}`.
 - **View search order (with Multi-Store overrides):** Merchello registers `/Views/{0}.cshtml` ahead of `/App_Plugins/Merchello/Views/{0}.cshtml`, and automatically probes a store-specific subfolder first using the active store's `storeKey` (e.g. `uk`, `eu`):
   1. `YourProject/Views/Checkout/{storeKey}/{ViewName}.cshtml` *(per-store override, including `_Layout.cshtml`)*
   2. `YourProject/Views/Checkout/{ViewName}.cshtml` *(shared override across all stores — recommended)*

@@ -8,7 +8,7 @@ Merchello uses a **single-owner configuration model** so every setting lives in 
 
 | Layer | Where Configured | What Belongs Here |
 | --- | --- | --- |
-| **Store & Merchant Settings** | **Backoffice (`Merchello → Store Settings` & Setup Wizard)** (`MerchelloStore`) | Store identity, base currency, default shipping country, `DisplayPricesIncTax`, `PricesIncludeTax`, `ShippingPricesIncludeTax`, `EnableCrossBorderDynamicVat`, `ShowStockLevels`, `LowStockThreshold`, `InvoiceNumberPrefix`, `InvoiceNumberTemplate`, `OrderRoundingMode`, `DiscountSelectionMode`, `TaxCalculationSource`, `MeasurementSystem`, `FreezeBasketPrices` / `PriceFreezeDurationMinutes`, Store Mode (`Simple`/`Advanced`), policies & legal (`Policies & Legal`), checkout branding/terms & field toggles (`GuestCheckoutPolicy`, `RequireMarketingDoubleOptIn`, `CompanyFieldMode`, address-two/order-notes/delivery-instructions/gift-options/gift-card visibility under `Checkout & Appearance`), Returns & RMA + Return Reasons (`Returns & RMA`), Product Reviews (`Product Reviews`), Back-in-Stock Waitlist (`Store & Currency`), Custom Order Statuses (`Order Statuses`), Document Templates (`Document Templates`), email sender & theme (`Email Branding & Theme`), abandoned checkout & invoice reminder schedules, UCP store toggles (`Universal Commerce (UCP)`), MCP store toggles/quotas (`AI & MCP`), and Config Sync (`Config Sync`). |
+| **Store & Merchant Settings** | **Backoffice (`Merchello → Store Settings` & Setup Wizard)** (`MerchelloStore`) | Store identity, base currency, default shipping country, `DisplayPricesIncTax`, `PricesIncludeTax`, `ShippingPricesIncludeTax`, `EnableCrossBorderDynamicVat`, `ShowStockLevels`, `LowStockThreshold`, `InvoiceNumberPrefix`, `InvoiceNumberTemplate`, `OrderRoundingMode`, `DiscountSelectionMode`, `TaxCalculationSource`, `MeasurementSystem`, `FreezeBasketPrices` / `PriceFreezeDurationMinutes`, Store Mode (`Simple`/`Advanced`), policies & legal (`Policies & Legal`), checkout branding/terms & field toggles (`GuestCheckoutPolicy`, `RequireMarketingDoubleOptIn`, `CompanyFieldMode`, address-two/order-notes/delivery-instructions/gift-options/gift-card visibility under `Checkout → Appearance` and `Checkout → Flow & Recovery`), Returns & RMA + Return Reasons (`Returns & RMA`), Product Reviews (`Product Reviews`), Back-in-Stock Waitlist (`Store & Currency`), Custom Order Statuses (`Order Statuses`), Document Templates (`Document Templates`), email sender & theme (`Email Branding & Theme`), abandoned checkout & invoice reminder schedules, UCP store toggles (`Universal Commerce (UCP)`), MCP store toggles/quotas (`AI & MCP`), while **Config Sync** lives under **Developer → Config Sync**. |
 | **Infrastructure & Deployment** | **`appsettings.json` / Environment Variables / Key Vault** (`"Merchello"`) | Headless routing toggles (`EnableCheckout`, `EnableProductRendering`), `InstallSeedData`, secrets (`DownloadTokenSecret`, `OrderStatusTokenSecret`), rounding/strategy overrides, view locations, session/expiration timeouts, RBAC rollout mode, compliance audit trail, reverse-proxy forwarded headers (`ReverseProxy`), storefront cookies, cache/worker/DataSync tuning, protocol TLS/base URL/agent allowlists, MCP host kill-switch/caps, and optional companion package options (`Automate`, `uSync`, plus `Merchello.Search` in code). |
 
 !!! tip "Zero `appsettings.json` required to start"
@@ -54,7 +54,7 @@ Merchello uses a **single-owner configuration model** so every setting lives in 
     }
     ```
 
-    Omit `"Cookies": { "SameSite": "None" }` behind a same-origin reverse proxy. Set **Website URL** in **Store Settings → Store & Currency** and see [Headless & SPA Guide](./headless-spa-guide.md).
+    Omit `"Cookies": { "SameSite": "None" }` behind a same-origin reverse proxy. Set **Website URL** in **Store Settings → General & Policies → Store & Currency** and see [Headless & SPA Guide](./headless-spa-guide.md).
 
 ## Top-Level Infrastructure (`Merchello`)
 
@@ -124,7 +124,7 @@ Opt-in ASP.NET Core forwarded-header middleware so rate limiting, audit logging,
 | `Checkout:LogSessionExpirations` | `true` | Logs warnings on session expiration. |
 | `Checkout:UnpaidInvoiceExpirationHours` / `UnpaidInvoiceExpirationIntervalMinutes` | `24` / `15` | Auto-cancels unconfirmed unpaid checkout ghost invoices and releases stock (`0` disables) / sweep interval. |
 | `Checkout:AnonymousBasketRetentionDays` / `BasketCleanupIntervalHours` | `30` / `6` | Purges stale guest baskets without active checkouts/unpaid invoices (`0` disables) / sweep interval. |
-| `AbandonedCheckout:RecoveryUrlBase` | `"/checkout/recover"` | Base URL path for cart recovery links (timings live in Backoffice **Store Settings → Checkout & Appearance**). |
+| `AbandonedCheckout:RecoveryUrlBase` | `"/checkout/recover"` | Base URL path for cart recovery links (timings live in Backoffice **Store Settings → Checkout → Flow & Recovery**). |
 | `Cache:DefaultTtlSeconds` | `300` | Default `ICacheService` TTL (`CacheOptions`). |
 | `ExchangeRates:CacheTtlMinutes` / `RefreshIntervalMinutes` | `60` / `60` | FX cache TTL and `ExchangeRateRefreshJob` polling interval (`ExchangeRateOptions`). |
 

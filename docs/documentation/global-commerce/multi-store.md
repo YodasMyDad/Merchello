@@ -163,8 +163,8 @@ Open **Manage → Catalog & Warehouses**:
 
 Click **Settings** or **Customize Checkout** on the store row (or switch into the store via the top-left **Active Store** switcher and open **Store Settings**):
 
-1. **Store & Operations → Store & Currency:** Set store identity (`Name`, `Email`, `Phone`, `Address`, `Logo`), canonical `WebsiteUrl`, `InvoiceNumberPrefix` (e.g. `UK-`, `EU-`), `DisplayPricesIncTax`, `PricesIncludeTax` (Gross vs. Net catalog pricing), `ShippingPricesIncludeTax`, and Back-in-Stock Waitlist settings.
-2. **Checkout & Branding → Checkout & Appearance** and **Store & Operations → Policies & Legal:** Customize header image/color (header text contrast adjusts automatically), logo position/width, brand colors, fonts, `BillingPhoneRequired`, custom analytics script URL, confirmation redirect URL, Order Terms checkbox, and Terms/Privacy policies—checking your changes live in the built-in **Live Checkout Preview**.
+1. **General & Policies → Store & Currency:** Set store identity (`Name`, `Email`, `Phone`, `Address`, `Logo`), canonical `WebsiteUrl`, `InvoiceNumberPrefix` (e.g. `UK-`, `EU-`), `DisplayPricesIncTax`, `PricesIncludeTax` (Gross vs. Net catalog pricing), `ShippingPricesIncludeTax`, and Back-in-Stock Waitlist settings.
+2. **Checkout → Appearance / Flow & Recovery** and **General & Policies → Policies & Legal:** Customize header image/color (header text contrast adjusts automatically), logo position/width, brand colors, fonts, `BillingPhoneRequired`, custom analytics script URL, confirmation redirect URL, Order Terms checkbox, and Terms/Privacy policies—checking your changes live in the built-in **Live Checkout Preview**.
 3. **Communications → Email Branding & Theme:** Set store-specific `DefaultFromAddress`, `DefaultFromName`, and MJML branding.
 
 ### 6. Configure Global vs. Store-Override Providers & Webhooks

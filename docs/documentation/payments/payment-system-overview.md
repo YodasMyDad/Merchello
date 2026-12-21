@@ -41,7 +41,7 @@ flowchart TB
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
   <span class="merch-shot__dots"><span></span><span></span><span></span></span>
-  <span class="merch-shot__url">/umbraco/section/merchello/providers/payments</span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-provider-payments/edit/payments</span>
   <span class="merch-shot__zoom-hint">Click to zoom</span>
 </div>
 

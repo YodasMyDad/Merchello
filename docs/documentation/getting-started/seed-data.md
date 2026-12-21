@@ -43,8 +43,8 @@ description: Populate a local development Merchello store with realistic Simple 
 ## Running Seed Data
 
 1. Set `"Merchello": { "InstallSeedData": true }` in `appsettings.json` (seeding **never** runs automatically on startup).
-2. Choose **Simple** or **Advanced** Store Mode first (**Merchello → Store Settings → Store & Currency**).
-3. Enable **Install sample store data** on Step 5 of the Setup Wizard, or open **Merchello → Store Settings → Store & Currency** and click **Install Sample Data** (`POST /umbraco/api/v1/seed-data/install`; status via `GET /umbraco/api/v1/seed-data/status`). Takes a few seconds in Simple Mode or ~1 minute in Advanced Mode; the panel hides once complete.
+2. Choose **Simple** or **Advanced** Store Mode first (**Merchello → Store Settings → General & Policies → Store & Currency**).
+3. Enable **Install sample store data** on Step 5 of the Setup Wizard, or open **Merchello → Store Settings → General & Policies → Store & Currency** and click **Install Sample Data** (`POST /umbraco/api/v1/seed-data/install`; status via `GET /umbraco/api/v1/seed-data/status`). Takes a few seconds in Simple Mode or ~1 minute in Advanced Mode; the panel hides once complete.
 
 ## Simple Mode vs Advanced Mode Seeding
 

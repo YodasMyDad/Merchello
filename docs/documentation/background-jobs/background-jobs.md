@@ -22,15 +22,15 @@ Merchello registers **29 hosted `BackgroundService` workers** in [`MerchelloBuil
 | `FulfilmentPollingJob` | `PollingIntervalMinutes` (`15m`) | `Merchello:Fulfilment` | Polls 3PL providers for order/shipment status updates |
 | `FulfilmentRetryJob` | Fixed `1m` | `Merchello:Fulfilment` | Retries failed 3PL order submissions with configured backoff |
 | `FulfilmentCleanupJob` | Fixed `24h` | `Merchello:Fulfilment` | Purges expired `FulfilmentSyncLog` and `FulfilmentWebhookLog` rows |
-| `AbandonedCheckoutDetectionJob` | `CheckIntervalMinutes` (`15m`) | Backoffice (**Store Settings → Checkout & Appearance**) | Marks abandoned carts, triggers 3-stage recovery emails, expires old tokens |
+| `AbandonedCheckoutDetectionJob` | `CheckIntervalMinutes` (`15m`) | Backoffice (**Store Settings → Checkout → Flow & Recovery**) | Marks abandoned carts, triggers 3-stage recovery emails, expires old tokens |
 | `ProductFeedRefreshJob` | `RefreshIntervalHours` (`3h`) | `Merchello:ProductFeeds` | Rebuilds enabled Google Shopping (XML + Promotions), OpenAI (JSONL/JSON/CSV/TSV), and social catalog feeds (Meta, TikTok, Pinterest) |
 | `ProductSyncWorkerJob` | `WorkerIntervalSeconds` (`10s`) | `Merchello:ProductSync` | Processes queued legacy Shopify CSV import/export runs |
 | `ProductSyncCleanupJob` | Fixed `24h` | `Merchello:ProductSync` | Purges expired product sync runs and CSV artifact files |
 | `DataSyncWorkerJob` | Channel-signaled (fallback `10s`) | `Merchello:DataSync` | Processes queued universal DataSync multi-entity import/export runs (incl. AI-staged sessions) |
 | `DataSyncCleanupJob` | Fixed `6h` (`5m` delay) | `Merchello:DataSync` | Purges expired DataSync sessions, completed runs, and temporary CSV artifacts |
 | `McpMaintenanceJob` | Fixed `1h` (`2m` startup delay) | `Merchello:Mcp` | Expires stale pending AI proposals; purges expired OAuth requests/codes/grants/API keys and nulls completed proposal payloads >90d |
-| `InvoiceReminderJob` | `CheckIntervalHours` (`24h`) | Backoffice (**Store Settings → Store & Currency**) | Dispatches due-soon (`InvoiceReminderNotification`) and overdue (`InvoiceOverdueNotification`) alerts |
-| `UnpaidInvoiceExpirationJob` | `UnpaidInvoiceExpirationIntervalMinutes` (`15m`, min `5m`) | Backoffice (**Store Settings → Checkout & Appearance**) / `Merchello:Checkout` | Cancels unpaid, unconfirmed checkout ghost invoices older than `UnpaidInvoiceExpirationHours` (`24h`) and releases reserved stock *(Backoffice runtime settings take precedence per store over `Merchello:Checkout` defaults)* |
+| `InvoiceReminderJob` | `CheckIntervalHours` (`24h`) | Backoffice (**Store Settings → General & Policies → Store & Currency**) | Dispatches due-soon (`InvoiceReminderNotification`) and overdue (`InvoiceOverdueNotification`) alerts |
+| `UnpaidInvoiceExpirationJob` | `UnpaidInvoiceExpirationIntervalMinutes` (`15m`, min `5m`) | Backoffice (**Store Settings → Checkout → Flow & Recovery**) / `Merchello:Checkout` | Cancels unpaid, unconfirmed checkout ghost invoices older than `UnpaidInvoiceExpirationHours` (`24h`) and releases reserved stock *(Backoffice runtime settings take precedence per store over `Merchello:Checkout` defaults)* |
 | `BasketCleanupJob` | `BasketCleanupIntervalHours` (`6h`) | `Merchello:Checkout` | Purges inactive anonymous baskets (`CustomerId == null`) older than `AnonymousBasketRetentionDays` (`30d`) with no active abandoned checkout or unpaid invoice |
 | `CustomUploadCleanupJob` | Fixed `6h` (`10m` delay, `24h` orphan age) | *(none)* | Deletes unreferenced customer personalization uploads from `App_Data/Merchello/CustomUploads` |
 | `GiftCardExpirationJob` | Fixed `1h` (`2m` delay, `7d` pre-expiry warning) | *(none)* | Expires overdue active gift cards per store and emits pre-expiry warning notifications |
@@ -38,7 +38,7 @@ Merchello registers **29 hosted `BackgroundService` workers** in [`MerchelloBuil
 | `ProductPublishingScheduleJob` | Fixed `1m` (`45s` delay) | *(none)* | Transitions scheduled products `Draft → Active` at `PublishAtUtc` and `Active → Archived` at `UnpublishAtUtc`, detects sale-window transitions, and updates search indexes, Smart Collections, and catalog/sitemap caches |
 | `SmartCollectionReconciliationJob` | Fixed `15m` (`60s` delay) | *(none)* | Reconciles automated (Smart) product collection memberships in `merchelloProductRootCollections` (rolling `DateCreated` windows and out-of-band catalog/stock updates) |
 | `BackInStockNotificationJob` | Signal-driven (`5s` debounce) + `2m` safety poll (`45s` delay) | *(none)* | Dispatches FIFO batched Back-in-Stock Waitlist restock emails across active stores whenever tracked stock or exploded bundle capacity transitions `<= 0 → > 0` |
-| `ReviewInvitationJob` | Fixed `10m` (`45s` delay, batch `50`, max `3` attempts) | Backoffice (**Store Settings → Product Reviews**) | Dispatches scheduled post-purchase review invitations and single follow-up reminders across active stores via the active `IReviewProvider` |
+| `ReviewInvitationJob` | Fixed `10m` (`45s` delay, batch `50`, max `3` attempts) | Backoffice (**Store Settings → Returns & Reviews → Product Reviews**) | Dispatches scheduled post-purchase review invitations and single follow-up reminders across active stores via the active `IReviewProvider` |
 | `ReviewPhotoCleanupJob` | Fixed `6h` (`11m` delay, `24h` orphan age) | *(none)* | Deletes unreferenced storefront review photo uploads from `App_Data/Merchello/ReviewPhotos` |
 | `AuditTrailCleanupJob` | Fixed `24h` (`2m` delay) | `Merchello:AuditTrail` | Batch-purges `AuditTrailEntry` rows older than `RetentionDays` (`2555` default; `<= 0` disables cleanup) |
 | `ExchangeRateRefreshJob` | `RefreshIntervalMinutes` (`60m`) | `Merchello:ExchangeRates` | Refreshes currency rates from active provider; publishes refresh/failure notifications |
@@ -108,8 +108,8 @@ Infrastructure worker settings live in `appsettings.json` (configuring any retry
 
 Merchant-facing job schedules are configured in Backoffice (**Merchello → Store Settings**, persisted in `MerchelloStore`):
 
-- **Abandoned Checkout (`Checkout & Appearance` tab):** `CheckIntervalMinutes` (`15`), `AbandonmentThresholdHours` (`1.0`), `FirstEmailDelayHours` (`1`), `ReminderEmailDelayHours` (`24`), `FinalEmailDelayHours` (`48`), `MaxRecoveryEmails` (`3`), `RecoveryExpiryDays` (`30`). Only `Merchello:AbandonedCheckout:RecoveryUrlBase` (`"/checkout/recover"`) stays in `appsettings.json`.
-- **Unpaid Invoice Expiration (`Checkout & Appearance` tab):** Per-store runtime `UnpaidInvoiceExpirationHours` and `UnpaidInvoiceExpirationIntervalMinutes` override the `Merchello:Checkout` defaults in `appsettings.json`.
+- **Abandoned Checkout (`Checkout → Flow & Recovery` tab):** `CheckIntervalMinutes` (`15`), `AbandonmentThresholdHours` (`1.0`), `FirstEmailDelayHours` (`1`), `ReminderEmailDelayHours` (`24`), `FinalEmailDelayHours` (`48`), `MaxRecoveryEmails` (`3`), `RecoveryExpiryDays` (`30`). Only `Merchello:AbandonedCheckout:RecoveryUrlBase` (`"/checkout/recover"`) stays in `appsettings.json`.
+- **Unpaid Invoice Expiration (`Checkout → Flow & Recovery` tab):** Per-store runtime `UnpaidInvoiceExpirationHours` and `UnpaidInvoiceExpirationIntervalMinutes` override the `Merchello:Checkout` defaults in `appsettings.json`.
 - **Invoice Reminders (`Store & Currency` tab):** `CheckIntervalHours` (`24`), `ReminderDaysBeforeDue` (`7`), `OverdueReminderIntervalDays` (`7`), `MaxOverdueReminders` (`3`).
 - **Product Review Invitations (`Product Reviews` tab):** `Enabled` (`true`), `EnableReviewInvitations` (`false`), `InvitationTrigger` (`ShipmentCreated`), `InvitationDelayDays` (`7`), `SendReminderEmail` (`true`), `ReminderDelayDays` (`7`), `RequireMarketingConsent` (`false`).
 

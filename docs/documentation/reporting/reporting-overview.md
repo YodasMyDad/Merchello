@@ -15,13 +15,13 @@ All monetary values normalize to **store currency** (using locked `*InStoreCurre
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
   <span class="merch-shot__dots"><span></span><span></span><span></span></span>
-  <span class="merch-shot__url">/umbraco/section/merchello/analytics</span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-analytics/edit/analytics</span>
   <span class="merch-shot__zoom-hint">Click to zoom</span>
 </div>
 
 ![Merchello Analytics Dashboard](../assets/screenshots/backoffice-analytics.png){ loading=lazy }
 
-<figcaption><strong>Analytics Workspace:</strong> Seven interactive tabs (Overview, Tax liability, Products &amp; SKUs, Sales breakdown, Payments &amp; FX, Inventory, Customers &amp; cohorts) with inclusive date presets, hourly/daily/weekly/monthly granularity, COGS &amp; gross profit margin breakdowns, Best Sellers, and one-click CSV/XLSX downloads.</figcaption>
+<figcaption><strong>Analytics Subtree &amp; Overview:</strong> Overview dashboard on the root plus 6 expandable specialist report workspaces in the sidebar (Tax liability, Products &amp; SKUs, Sales breakdown, Payments &amp; FX, Inventory, Customers &amp; cohorts) sharing persistent date/comparison filters, COGS &amp; gross profit margin breakdowns, Best Sellers, and one-click CSV/XLSX downloads.</figcaption>
 </figure>
 
 ## Period Comparison (`compareMode`) & Granularity (`granularity`)

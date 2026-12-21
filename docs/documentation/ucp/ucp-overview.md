@@ -55,7 +55,7 @@ Session `status` values ([`ProtocolSessionStatuses.cs`](https://github.com/Yodas
 
 ## Configuration
 
-- **Backoffice (`Merchello → Store Settings → Integrations → Universal Commerce (UCP)`):** `PublicBaseUrl` (defaults to Store `WebsiteUrl`), `AllowedAgents` (`["*"]`), `WebhookTimeoutSeconds` (`30`, clamped `1–300`), Capabilities & Extensions toggles. Legal URLs (`TermsUrl`, `PrivacyUrl`) are owned in **Merchello → Store Settings → Store & Operations → Policies & Legal** and synced automatically.
+- **Backoffice (`Merchello → Store Settings → Integrations → Universal Commerce (UCP)`):** `PublicBaseUrl` (defaults to Store `WebsiteUrl`), `AllowedAgents` (`["*"]`), `WebhookTimeoutSeconds` (`30`, clamped `1–300`), Capabilities & Extensions toggles. Legal URLs (`TermsUrl`, `PrivacyUrl`) are owned in **Merchello → Store Settings → General & Policies → Policies & Legal** and synced automatically.
 - **`appsettings.json` (`Merchello:Protocols` → [`ProtocolSettings`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Models/ProtocolSettings.cs) / [`UcpSettings`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Models/UcpSettings.cs)):** `ManifestCacheDurationMinutes` (`60`), `RequireHttps` (`true`), `MinimumTlsVersion` (`"1.3"`, accepts `"1.0"`–`"1.3"` / `"tls1.0"`–`"tls1.3"`), `Ucp:Version` (`"2026-08-25"`), `Ucp:SigningKeyRotationDays` (`90`). Supplying `Ucp:AllowedAgents` during pre-DB bootstrap replaces `["*"]` rather than appending. See [Configuration Reference](../getting-started/configuration-reference.md).
 
 ## Architecture, Testing & Order Webhooks

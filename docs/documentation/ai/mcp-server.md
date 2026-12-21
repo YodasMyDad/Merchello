@@ -10,13 +10,13 @@ Merchello ships a built-in **Model Context Protocol (MCP)** server (`Streamable 
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
   <span class="merch-shot__dots"><span></span><span></span><span></span></span>
-  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root/edit/root?tab=mcp</span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-settings-integrations/edit/integrations/view/mcp</span>
   <span class="merch-shot__zoom-hint">Click to zoom</span>
 </div>
 
 ![Merchello Store Settings AI & MCP Tab](../assets/screenshots/backoffice-mcp-settings.png){ loading=lazy }
 
-<figcaption><strong>Store Settings &rarr; Integrations &amp; Sync &rarr; AI &amp; MCP:</strong> Live self-test handshake (91 tools, 9 resources, 5 resource templates, 11 prompts), Quick Connect snippets (including VS Code &amp; Umbraco MCP pairing), connected OAuth apps with 1-click Disconnect, scoped API keys, and staged proposal queue.</figcaption>
+<figcaption><strong>Store Settings &rarr; Integrations &rarr; AI &amp; MCP:</strong> Live self-test handshake (91 tools, 9 resources, 5 resource templates, 11 prompts), Quick Connect snippets (including VS Code &amp; Umbraco MCP pairing), connected OAuth apps with 1-click Disconnect, scoped API keys, and staged proposal queue.</figcaption>
 </figure>
 
 <figure class="merch-shot" markdown="1">
@@ -103,7 +103,7 @@ Every MCP call is authorized through the **live intersection** of the credential
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
   <span class="merch-shot__dots"><span></span><span></span><span></span></span>
-  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root/edit/root?tab=mcp&amp;mcpProposal=...</span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-settings-integrations/edit/integrations/view/mcp?mcpProposal=...</span>
   <span class="merch-shot__zoom-hint">Click to zoom</span>
 </div>
 
