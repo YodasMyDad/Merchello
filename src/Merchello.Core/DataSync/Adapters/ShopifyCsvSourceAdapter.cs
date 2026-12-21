@@ -189,6 +189,11 @@ public class ShopifyCsvSourceAdapter : IImportSourceAdapter
 
     private static readonly Dictionary<string, string> ShippingHeaderMap = new(StringComparer.OrdinalIgnoreCase)
     {
+        ["Option Key"] = "OptionKey",
+        ["OptionKey"] = "OptionKey",
+        ["Option ID"] = "OptionKey",
+        ["OptionId"] = "OptionKey",
+        ["Shipping Option ID"] = "OptionKey",
         ["Shipping Option"] = "OptionName",
         ["Option Name"] = "OptionName",
         ["OptionName"] = "OptionName",
@@ -216,6 +221,9 @@ public class ShopifyCsvSourceAdapter : IImportSourceAdapter
         ["Rate"] = "Cost",
         ["Cost"] = "Cost",
         ["Price"] = "Cost",
+        ["Fixed Cost"] = "FixedCost",
+        ["Fixed Fallback Cost"] = "FixedCost",
+        ["FixedCost"] = "FixedCost",
         ["Currency"] = "Currency",
         ["Rate Mode"] = "RateMode",
         ["RateMode"] = "RateMode",
@@ -223,6 +231,8 @@ public class ShopifyCsvSourceAdapter : IImportSourceAdapter
         ["MinOrderTotal"] = "MinOrderTotal",
         ["Max Order Value"] = "MaxOrderTotal",
         ["MaxOrderTotal"] = "MaxOrderTotal",
+        ["Include Tax In Threshold"] = "IncludeTaxInThreshold",
+        ["IncludeTaxInThreshold"] = "IncludeTaxInThreshold",
         ["Min Weight (kg)"] = "MinWeightKg",
         ["Min Weight"] = "MinWeightKg",
         ["MinWeightKg"] = "MinWeightKg",

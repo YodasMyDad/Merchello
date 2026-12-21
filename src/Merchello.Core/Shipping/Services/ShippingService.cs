@@ -814,9 +814,12 @@ public class ShippingService(
                         .Cast<Products.Models.Product>()
                         .ToList();
 
-                    var optionAllowedForAllProducts = groupProducts.All(p =>
-                        (p.AllowedShippingOptions.Count == 0 || p.AllowedShippingOptions.Any(o => o.Id == shippingOption.Id)) &&
-                        !p.ExcludedShippingOptions.Any(o => o.Id == shippingOption.Id));
+                    var optionAllowedForAllProducts = groupProducts.All(p => p.ShippingRestrictionMode switch
+                    {
+                        Products.Models.ShippingRestrictionMode.AllowList => p.AllowedShippingOptions.Any(o => o.Id == shippingOption.Id),
+                        Products.Models.ShippingRestrictionMode.ExcludeList => !p.ExcludedShippingOptions.Any(o => o.Id == shippingOption.Id),
+                        _ => true
+                    });
                     if (!optionAllowedForAllProducts)
                     {
                         continue;
@@ -882,7 +885,10 @@ public class ShippingService(
 
                     if (markupPercent != 0m)
                     {
-                        resolvedCost = Math.Max(0m, Math.Round(resolvedCost.Value * (1m + (markupPercent / 100m)), 2, MidpointRounding.AwayFromZero));
+                        var markedUp = resolvedCost.Value * (1m + (markupPercent / 100m));
+                        resolvedCost = Math.Max(0m, currencyService != null
+                            ? currencyService.Round(markedUp, storeCurrencyCode)
+                            : Math.Round(markedUp, 2, MidpointRounding.AwayFromZero));
                     }
                 }
 

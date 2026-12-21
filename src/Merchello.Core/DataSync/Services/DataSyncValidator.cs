@@ -633,7 +633,14 @@ public class DataSyncValidator(
             }
 
             var location = row.Get("Location")?.Trim() ?? string.Empty;
-            distinctOptions.Add($"{location}||{optionName}");
+            var optionKey = row.Get("OptionKey")?.Trim();
+            var transitSig = ShippingDataSyncProcessor.ExtractExplicitTransitSignature(row);
+            var distinctKey = !string.IsNullOrWhiteSpace(optionKey)
+                ? $"{location}||key:{optionKey}"
+                : transitSig.HasValue
+                    ? $"{location}||{optionName}||{transitSig.Value.DaysFrom}-{transitSig.Value.DaysTo}-{transitSig.Value.IsNextDay}"
+                    : $"{location}||{optionName}";
+            distinctOptions.Add(distinctKey);
 
             var profile = row.Get("ProfileName")?.Trim();
             if (!string.IsNullOrWhiteSpace(profile))
@@ -1315,10 +1322,11 @@ public class DataSyncValidator(
         HashSet<Guid> allowedWarehouseIdSet;
         Guid defaultWarehouseId;
         HashSet<(Guid WarehouseId, string OptionKey)> existingOptionKeys;
+        List<(Guid Id, Guid WarehouseId, string Name, int DaysFrom, int DaysTo, bool IsNextDay)> existingOptionDetails;
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            (warehousesByName, allowedWarehouseIdSet, defaultWarehouseId, existingOptionKeys) = await scope.ExecuteWithContextAsync(async db =>
+            (warehousesByName, allowedWarehouseIdSet, defaultWarehouseId, existingOptionKeys, existingOptionDetails) = await scope.ExecuteWithContextAsync(async db =>
             {
                 var whQuery = db.Warehouses.AsNoTracking();
                 if (allowedWarehouseIds != null)
@@ -1349,24 +1357,35 @@ public class DataSyncValidator(
 
                 var existingOpts = await db.ShippingOptions.AsNoTracking()
                     .Where(o => whIdSet.Contains(o.WarehouseId) && o.Name != null)
-                    .Select(o => new { o.WarehouseId, o.Name })
+                    .Select(o => new { o.Id, o.WarehouseId, o.Name, o.DaysFrom, o.DaysTo, o.IsNextDay })
                     .ToListAsync(cancellationToken);
 
                 var optSet = existingOpts
                     .Select(o => (o.WarehouseId, o.Name!.Trim().ToUpperInvariant()))
                     .ToHashSet();
 
-                return (byName, whIdSet, defWhId, optSet);
+                var optDetails = existingOpts
+                    .Select(o => (o.Id, o.WarehouseId, o.Name!, o.DaysFrom, o.DaysTo, o.IsNextDay))
+                    .ToList();
+
+                return (byName, whIdSet, defWhId, optSet, optDetails);
             });
             scope.Complete();
         }
 
+        var existingByIdSet = existingOptionDetails
+            .Select(o => (o.WarehouseId, o.Id))
+            .ToHashSet();
+        var existingByNameAndTransit = existingOptionDetails
+            .Select(o => (o.WarehouseId, o.Name!.Trim().ToUpperInvariant(), o.IsNextDay ? 1 : o.DaysFrom, o.IsNextDay ? 1 : o.DaysTo, o.IsNextDay))
+            .ToHashSet();
+
         var locations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var carrierOnlyCount = 0;
 
-        var grouped = rows
+        var rowsWithWh = rows
             .Where(r => !string.IsNullOrWhiteSpace(r.Get("OptionName")))
-            .GroupBy(r =>
+            .Select(r =>
             {
                 var loc = r.Get("Location")?.Trim() ?? string.Empty;
                 if (!string.IsNullOrEmpty(loc))
@@ -1394,29 +1413,51 @@ public class DataSyncValidator(
                     resolvedWhId = defaultWarehouseId;
                 }
 
-                var whKey = resolvedWhId != Guid.Empty ? resolvedWhId.ToString("N") : $"new:{loc.ToUpperInvariant()}";
-                return (ResolvedWarehouseId: resolvedWhId, WhKey: whKey, OptionKey: r.Get("OptionName")!.Trim().ToUpperInvariant());
+                var optKey = r.Get("OptionKey")?.Trim();
+                return (
+                    WarehouseId: resolvedWhId,
+                    OptionName: DataSyncHelpers.Truncate(r.Get("OptionName")!.Trim(), 200)!,
+                    OptionKey: string.IsNullOrWhiteSpace(optKey) ? null : optKey,
+                    Row: r);
             })
             .ToList();
 
+        var grouped = ShippingDataSyncProcessor.BuildOptionGroups(rowsWithWh);
+        var incomingCountByName = grouped
+            .GroupBy(g => (g.WarehouseId, g.OptionName.ToUpperInvariant()))
+            .ToDictionary(g => g.Key, g => g.Count());
+
         foreach (var group in grouped)
         {
-            var hasActionable = group.Any(r => ShippingDataSyncProcessor.NormalizeRateType(r.Get("RateType")) != "carrier_calculated");
-            if (!hasActionable)
+            var actionable = group.Rows
+                .Where(r => ShippingDataSyncProcessor.NormalizeRateType(r.Get("RateType")) != "carrier_calculated")
+                .ToList();
+            if (actionable.Count == 0)
             {
                 carrierOnlyCount++;
                 preview.WillSkipCount++;
                 continue;
             }
 
-            if (group.Key.ResolvedWarehouseId == Guid.Empty && !importOptions.CreateMissingWarehouses)
+            if (group.WarehouseId == Guid.Empty && !importOptions.CreateMissingWarehouses)
             {
                 preview.WillSkipCount++;
                 continue;
             }
 
-            var isExisting = group.Key.ResolvedWarehouseId != Guid.Empty &&
-                             existingOptionKeys.Contains((group.Key.ResolvedWarehouseId, group.Key.OptionKey));
+            var firstActionable = actionable.FirstOrDefault(r => ShippingDataSyncProcessor.NormalizeRateType(r.Get("RateType")) != "exclude")
+                ?? actionable[0];
+            var isNextDay = firstActionable.GetBool("IsNextDay") ?? false;
+            var rawDaysFrom = firstActionable.GetInt("DaysFrom");
+            var rawDaysTo = firstActionable.GetInt("DaysTo");
+            var daysFrom = isNextDay ? 1 : (rawDaysFrom is > 0 ? rawDaysFrom.Value : 3);
+            var daysTo = isNextDay ? 1 : (rawDaysTo is > 0 ? Math.Max(daysFrom, rawDaysTo.Value) : Math.Max(daysFrom, 5));
+            var normalizedName = group.OptionName.ToUpperInvariant();
+
+            var isExisting = group.WarehouseId != Guid.Empty && (
+                (!string.IsNullOrWhiteSpace(group.OptionKey) && Guid.TryParse(group.OptionKey, out var parsedId) && existingByIdSet.Contains((group.WarehouseId, parsedId))) ||
+                existingByNameAndTransit.Contains((group.WarehouseId, normalizedName, daysFrom, daysTo, isNextDay)) ||
+                (incomingCountByName.GetValueOrDefault((group.WarehouseId, normalizedName), 1) == 1 && existingOptionKeys.Contains((group.WarehouseId, normalizedName))));
 
             if (isExisting)
             {

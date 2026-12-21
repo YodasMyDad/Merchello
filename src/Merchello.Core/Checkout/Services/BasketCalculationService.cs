@@ -888,41 +888,76 @@ public class BasketCalculationService(
         string? countryCode,
         CancellationToken cancellationToken = default)
     {
-        if (countryCurrencyMappingService == null || string.IsNullOrWhiteSpace(countryCode))
+        if (string.IsNullOrWhiteSpace(countryCode))
         {
             return;
         }
 
-        var mappedCurrency = countryCurrencyMappingService.GetCurrencyForCountry(countryCode);
-        if (string.IsNullOrWhiteSpace(mappedCurrency))
-        {
-            return;
-        }
+        var normalizedCountry = countryCode.Trim().ToUpperInvariant();
+        string? candidateCurrency = null;
 
-        if (string.Equals(basket.Currency, mappedCurrency, StringComparison.OrdinalIgnoreCase))
+        // Honor explicit Market currency override first (matching StorefrontContextService.ResolveCurrencyForCountryAsync).
+        if (marketService != null)
         {
-            return;
-        }
-
-        // If mapping changes away from store currency, ensure we have a valid exchange rate.
-        var effectiveSettings = await GetEffectiveSettingsAsync(cancellationToken);
-        var storeCurrencyCode = effectiveSettings.StoreCurrencyCode;
-        if (!string.Equals(storeCurrencyCode, mappedCurrency, StringComparison.OrdinalIgnoreCase))
-        {
-            var rate = await exchangeRateCache.GetRateAsync(storeCurrencyCode, mappedCurrency, cancellationToken);
-            if (rate is null or <= 0m)
+            var activeMarket = await marketService.ResolveMarketForCountryAsync(normalizedCountry, cancellationToken);
+            if (!string.IsNullOrWhiteSpace(activeMarket?.CurrencyCode))
             {
-                logger.LogWarning(
-                    "Exchange rate unavailable for {StoreCurrency} -> {MappedCurrency}. Basket {BasketId} currency not updated.",
-                    storeCurrencyCode,
-                    mappedCurrency,
-                    basket.Id);
-                return;
+                candidateCurrency = activeMarket.CurrencyCode.Trim().ToUpperInvariant();
             }
         }
 
-        basket.Currency = mappedCurrency;
-        basket.CurrencySymbol = currencyService.GetCurrency(mappedCurrency).Symbol;
+        if (string.IsNullOrWhiteSpace(candidateCurrency) && countryCurrencyMappingService != null)
+        {
+            candidateCurrency = countryCurrencyMappingService.GetCurrencyForCountry(normalizedCountry);
+        }
+
+        if (string.IsNullOrWhiteSpace(candidateCurrency))
+        {
+            return;
+        }
+
+        var effectiveSettings = await GetEffectiveSettingsAsync(cancellationToken);
+        var storeCurrencyCode = effectiveSettings.StoreCurrencyCode.Trim().ToUpperInvariant();
+        var targetCurrency = candidateCurrency.Trim().ToUpperInvariant();
+
+        if (!string.Equals(storeCurrencyCode, targetCurrency, StringComparison.OrdinalIgnoreCase))
+        {
+            var supportedCurrencies = currencyService.GetSupportedCurrencies();
+            if (supportedCurrencies is { Count: > 0 } &&
+                !supportedCurrencies.Any(c => string.Equals(c.Code, targetCurrency, StringComparison.OrdinalIgnoreCase)))
+            {
+                logger.LogWarning(
+                    "Mapped currency {MappedCurrency} for country {CountryCode} is not supported; falling back to store currency {StoreCurrency} for basket {BasketId}.",
+                    targetCurrency,
+                    normalizedCountry,
+                    storeCurrencyCode,
+                    basket.Id);
+                targetCurrency = storeCurrencyCode;
+            }
+            else
+            {
+                var rate = await exchangeRateCache.GetRateAsync(storeCurrencyCode, targetCurrency, cancellationToken);
+                if (rate is null or <= 0m)
+                {
+                    logger.LogWarning(
+                        "Exchange rate unavailable for {StoreCurrency} -> {MappedCurrency} ({CountryCode}); falling back to store currency {StoreCurrency} for basket {BasketId}.",
+                        storeCurrencyCode,
+                        targetCurrency,
+                        normalizedCountry,
+                        storeCurrencyCode,
+                        basket.Id);
+                    targetCurrency = storeCurrencyCode;
+                }
+            }
+        }
+
+        if (string.Equals(basket.Currency, targetCurrency, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        basket.Currency = targetCurrency;
+        basket.CurrencySymbol = currencyService.GetCurrency(targetCurrency).Symbol;
     }
 
     /// <inheritdoc />

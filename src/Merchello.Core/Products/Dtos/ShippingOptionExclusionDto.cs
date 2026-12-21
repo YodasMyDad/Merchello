@@ -9,6 +9,12 @@ public class ShippingOptionExclusionDto
     public string? Name { get; set; }
     public string? WarehouseName { get; set; }
     public string? ProviderKey { get; set; }
+    public int DaysFrom { get; set; }
+    public int DaysTo { get; set; }
+    public bool IsNextDay { get; set; }
+    public decimal? FixedCost { get; set; }
+    public string? DestinationSummary { get; set; }
+    public bool IsEnabled { get; set; } = true;
 
     /// <summary>
     /// True when ALL variants have this option excluded.

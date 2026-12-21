@@ -43,6 +43,7 @@ import {
 } from "@warehouses/components/local-pickup-editor.element.js";
 import "@warehouses/components/local-pickup-editor.element.js";
 import { formatCurrency, formatDateTime } from "@shared/utils/formatting.js";
+import { formatCountryRegionDisplay } from "@shared/utils/country-presets.js";
 import { getCurrencySymbol } from "@api/store-settings.js";
 import type { AddressDto, SelectOption } from "@shared/types/index.js";
 import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagination.types.js";
@@ -90,6 +91,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
   @state() private _suppliers: SupplierDto[] = [];
   @state() private _countries: CountryInfo[] = [];
   @state() private _shippingOptions: ShippingOptionDto[] = [];
+  @state() private _shippingOptionsLoaded = false;
   @state() private _fulfilmentProviderOptions: FulfilmentProviderOptionDto[] = [];
   @state() private _isDeletingRegion: string | null = null;
   @state() private _isDeletingOption: string | null = null;
@@ -169,6 +171,15 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
             this._captureSavedSnapshot();
             if (warehouse.id !== previousId) {
               this._hasAttemptedSave = false;
+              this._shippingOptions = [];
+              this._shippingOptionsLoaded = false;
+              this._productsLoaded = false;
+              this._warehouseProducts = [];
+              this._inventoryLoaded = false;
+              this._inventoryItems = [];
+              if (warehouse.id) {
+                this._loadActiveTabData();
+              }
             }
           }
           this._isLoading = !warehouse;
@@ -230,16 +241,19 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
 
   private _onRouterChange(event: UmbRouterSlotChangeEvent): void {
     this._activePath = event.target.localActiveViewPath || "";
-    // Load shipping options when navigating to options tab
-    if (this._getActiveTab() === "options" && this._shippingOptions.length === 0) {
-      this._loadShippingOptions();
+    this._loadActiveTabData();
+  }
+
+  private _loadActiveTabData(): void {
+    if (!this._warehouse?.id) return;
+    const activeTab = this._getActiveTab();
+    if (activeTab === "options" && !this._shippingOptionsLoaded) {
+      void this._loadShippingOptions();
     }
-    // Load products when navigating to products tab
-    if (this._getActiveTab() === "products" && !this._productsLoaded) {
-      this._loadWarehouseProducts();
+    if (activeTab === "products" && !this._productsLoaded) {
+      void this._loadWarehouseProducts();
     }
-    // Load inventory & movements when navigating to inventory tab
-    if (this._getActiveTab() === "inventory" && !this._inventoryLoaded) {
+    if (activeTab === "inventory" && !this._inventoryLoaded) {
       void this._loadInventoryTabData();
     }
   }
@@ -270,11 +284,13 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
 
   private async _loadShippingOptions(): Promise<void> {
     if (!this._warehouse?.id) return;
+    const targetWarehouseId = this._warehouse.id;
     const { data } = await MerchelloApi.getShippingOptions();
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || this._warehouse?.id !== targetWarehouseId) return;
+    this._shippingOptionsLoaded = true;
     if (data) {
       // Filter to only this warehouse's options
-      this._shippingOptions = data.filter((o) => o.warehouseId === this._warehouse?.id);
+      this._shippingOptions = data.filter((o) => o.warehouseId === targetWarehouseId);
     }
   }
 
@@ -361,7 +377,17 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
 
   private _handleCountryChange(e: Event): void {
     const select = e.target as HTMLSelectElement;
-    this._handleAddressChange("countryCode", select.value);
+    const countryCode = select.value;
+    const matched = this._countries.find((c) => c.code === countryCode);
+    const address = this._formData.address ?? createEmptyAddress();
+    this._formData = {
+      ...this._formData,
+      address: {
+        ...address,
+        countryCode,
+        country: matched?.name ?? null,
+      },
+    };
   }
 
   private async _openCreateSupplierModal(): Promise<void> {
@@ -601,11 +627,21 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
     }
   }
 
+  private _getCountryNameMap(): Map<string, string> {
+    return new Map(this._countries.map((c) => [c.code.toUpperCase(), c.name]));
+  }
+
   private async _handleDeleteRegion(e: Event, region: ServiceRegionDto): Promise<void> {
     e.stopPropagation();
     if (!this._warehouse?.id) return;
 
-    const regionDisplay = region.regionDisplay || `${region.regionCode || ""} ${region.countryCode}`.trim();
+    const regionDisplay = formatCountryRegionDisplay(
+      region.countryCode,
+      region.regionCode,
+      this._getCountryNameMap(),
+      localizeTerm(this, "merchelloShipping_worldwideAllCountries", "Worldwide (All Countries)"),
+      region.regionDisplay,
+    );
 
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
@@ -686,8 +722,22 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
     }
   }
 
+  private _formatOptionDeliveryWindow(option: ShippingOptionDto): string {
+    if (option.isNextDay) return localizeTerm(this, "merchelloShipping_nextDay", "Next Day");
+    if (option.daysFrom === option.daysTo) {
+      return option.daysFrom === 1
+        ? localizeTerm(this, "merchelloShipping_daySingular", "%0% day", option.daysFrom)
+        : localizeTerm(this, "merchelloShipping_dayPlural", "%0% days", option.daysFrom);
+    }
+    return localizeTerm(this, "merchelloShipping_daysRange", "%0%–%1% days", option.daysFrom, option.daysTo);
+  }
+
   private async _handleDeleteOption(e: Event, option: ShippingOptionDto): Promise<void> {
     e.stopPropagation();
+
+    const baseName = option.name || localizeTerm(this, "merchelloWarehouses_unnamed", "Unnamed");
+    const details = [this._formatOptionDeliveryWindow(option), option.destinationSummary].filter(Boolean).join(" · ");
+    const displayName = details ? `${baseName} (${details})` : baseName;
 
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
@@ -696,7 +746,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
           this,
           "merchelloWarehouses_deleteOptionConfirm",
           'Delete shipping option "%0%". This action cannot be undone.',
-          option.name ?? "",
+          displayName,
         ),
         confirmLabel: localizeTerm(this, "merchelloCommon_delete", "Delete"),
         color: "danger",
@@ -1597,9 +1647,9 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                 </div>
               `
             : html`
-                <div class="info-banner warning">
-                  <uui-icon name="icon-alert"></uui-icon>
-                  <span>${localizeTerm(this, "merchelloWarehouses_noRegionsWarning", "This warehouse has no service regions and won't ship anywhere. Add regions to define where this warehouse can fulfil orders.")}</span>
+                <div class="info-banner info">
+                  <uui-icon name="icon-info"></uui-icon>
+                  <span>${localizeTerm(this, "merchelloWarehouses_noRegionsShipsEverywhere", "No service regions configured. This warehouse currently ships to all countries; add specific regions to restrict delivery zones.")}</span>
                 </div>
               `
           : nothing}
@@ -1649,7 +1699,13 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
 
   private _renderRegionRow(region: ServiceRegionDto, canWriteSettings: boolean): unknown {
     const isDeleting = this._isDeletingRegion === region.id;
-    const regionLabel = region.regionDisplay || `${region.regionCode || ""} ${region.countryCode}`.trim();
+    const regionLabel = formatCountryRegionDisplay(
+      region.countryCode,
+      region.regionCode,
+      this._getCountryNameMap(),
+      localizeTerm(this, "merchelloShipping_worldwideAllCountries", "Worldwide (All Countries)"),
+      region.regionDisplay,
+    );
 
     return html`
       <uui-table-row class="${region.isExcluded ? "excluded-row" : ""}">
@@ -1811,18 +1867,16 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
     const isLiveRates = option.usesLiveRates;
 
     // Build delivery time description from daysFrom/daysTo
-    const deliveryTime = option.isNextDay
-      ? localizeTerm(this, "merchelloShipping_nextDay", "Next Day")
-      : option.daysFrom === option.daysTo
-        ? option.daysFrom === 1
-          ? localizeTerm(this, "merchelloShipping_daySingular", "%0% day", option.daysFrom)
-          : localizeTerm(this, "merchelloShipping_dayPlural", "%0% days", option.daysFrom)
-        : localizeTerm(this, "merchelloShipping_daysRange", "%0%–%1% days", option.daysFrom, option.daysTo);
+    const deliveryTime = this._formatOptionDeliveryWindow(option);
 
     // Display cost info - for live rate providers show "Live Rates", otherwise show fixed cost or location-based
     let costDisplay: string;
     if (isLiveRates) {
       costDisplay = localizeTerm(this, "merchelloWarehouses_liveRates", "Live Rates");
+    } else if (option.fixedCost === 0) {
+      costDisplay = option.costCount > 0
+        ? localizeTerm(this, "merchelloShipping_freeFallback", "Free fallback")
+        : localizeTerm(this, "merchelloShipping_free", "Free");
     } else if (option.fixedCost != null) {
       costDisplay = formatCurrency(option.fixedCost);
     } else if (option.costCount > 0) {
@@ -1851,6 +1905,9 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
         </uui-table-cell>
         <uui-table-cell>
           <span class="option-name">${optionLabel}</span>
+          ${option.destinationSummary
+            ? html`<span class="option-destination-summary">${option.destinationSummary}</span>`
+            : nothing}
         </uui-table-cell>
         <uui-table-cell>${deliveryTime}</uui-table-cell>
         <uui-table-cell>${costDisplay}</uui-table-cell>
@@ -2379,7 +2436,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
               href="${this._routerPath}/tab/regions"
               ?active=${this._getActiveTab() === "regions"}>
               <span class="tab-label">
-                ${localizeTerm(this, "merchelloWarehouses_serviceRegions", "Service Regions")}${!isPickupEnabled && (this._warehouse?.serviceRegions.length ?? 0) === 0 ? html`<uui-icon name="icon-alert" class="tab-warning"></uui-icon>` : nothing}
+                ${localizeTerm(this, "merchelloWarehouses_serviceRegions", "Service Regions")}
                 <span class="tab-count">(${this._warehouse?.serviceRegions.length ?? 0})</span>
               </span>
             </uui-tab>
@@ -2744,6 +2801,14 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
 
       .option-name {
         font-weight: 500;
+        display: block;
+      }
+
+      .option-destination-summary {
+        display: block;
+        font-size: 0.75rem;
+        color: var(--uui-color-text-alt);
+        margin-top: 2px;
       }
 
       .actions-header {

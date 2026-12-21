@@ -149,15 +149,44 @@ export class MerchelloProductShippingExclusionsElement extends UmbElementMixin(L
     `;
   }
 
+  private _formatDeliveryWindow(option: ShippingOptionExclusionDto): string | null {
+    if (option.isNextDay) {
+      return localizeTerm(this, "merchelloShipping_nextDay", "Next Day");
+    }
+    if (option.daysFrom != null && option.daysTo != null) {
+      if (option.daysFrom === option.daysTo) {
+        return option.daysFrom === 1
+          ? localizeTerm(this, "merchelloShipping_daySingular", "%0% day", option.daysFrom)
+          : localizeTerm(this, "merchelloShipping_dayPlural", "%0% days", option.daysFrom);
+      }
+      return localizeTerm(this, "merchelloShipping_daysRange", "%0%–%1% days", option.daysFrom, option.daysTo);
+    }
+    return null;
+  }
+
   private _renderOption(option: ShippingOptionExclusionDto): unknown {
     const isInherited = this.inheritedExclusionIds.includes(option.id);
     const hasPartialState = option.isPartiallyExcluded && !this.variantMode;
     const optionName = option.name ?? localizeTerm(this, "merchelloProducts_unnamed", "Unnamed");
+    const warehouseName = option.warehouseName ?? localizeTerm(this, "merchelloProducts_unknownWarehouse", "Unknown warehouse");
+    const deliveryWindow = this._formatDeliveryWindow(option);
+    const metaParts: string[] = [warehouseName];
+    if (option.providerKey && option.providerKey !== "flat-rate") {
+      metaParts.push(option.providerKey);
+    }
+    if (deliveryWindow) {
+      metaParts.push(deliveryWindow);
+    }
+    if (option.destinationSummary) {
+      metaParts.push(option.destinationSummary);
+    }
+    const metaText = metaParts.join(" · ");
+    const checkboxLabel = metaText ? `${optionName} — ${metaText}` : optionName;
 
     return html`
       <div class="option-item ${isInherited ? "inherited" : ""} ${hasPartialState ? "partial" : ""}">
         <uui-checkbox
-          label=${optionName}
+          label=${checkboxLabel}
           ?checked=${option.isExcluded || option.isPartiallyExcluded}
           .indeterminate=${hasPartialState}
           ?disabled=${this.disabled || isInherited}
@@ -166,11 +195,9 @@ export class MerchelloProductShippingExclusionsElement extends UmbElementMixin(L
           <span class="option-label">
             <span class="option-name">${optionName}</span>
             <span class="option-meta">
-              ${option.warehouseName ?? localizeTerm(this, "merchelloProducts_unknownWarehouse", "Unknown warehouse")}${option.providerKey !== "flat-rate"
-                ? ` - ${option.providerKey}`
-                : ""}
+              ${metaText}
               ${hasPartialState
-                ? html` -
+                ? html` ·
                     <em class="partial-count">
                       ${localizeTerm(
                         this,
@@ -185,6 +212,11 @@ export class MerchelloProductShippingExclusionsElement extends UmbElementMixin(L
           </span>
         </uui-checkbox>
         <div class="badges">
+          ${option.isEnabled === false
+            ? html`<span class="status-pill status-pill--default">
+                ${localizeTerm(this, "merchelloCommon_disabled", "Disabled")}
+              </span>`
+            : nothing}
           ${isInherited
             ? html`<span class="status-pill status-pill--default">
                 ${localizeTerm(this, "merchelloProducts_inherited", "Inherited")}

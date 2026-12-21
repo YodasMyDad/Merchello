@@ -918,6 +918,12 @@ async function renderGooglePay(
         if (config.isDigitalOnly !== true) {
           paymentDataRequest.shippingAddressRequired = true;
           paymentDataRequest.shippingOptionRequired = true;
+          if (Array.isArray(config.allowedShippingCountries) && config.allowedShippingCountries.length > 0) {
+            paymentDataRequest.shippingAddressParameters = {
+              ...((paymentDataRequest.shippingAddressParameters as Record<string, unknown> | undefined) ?? {}),
+              allowedCountryCodes: config.allowedShippingCountries,
+            };
+          }
         }
 
         const paymentData = await paymentsClient.loadPaymentData(paymentDataRequest);

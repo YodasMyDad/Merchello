@@ -34,7 +34,9 @@
     "rateModeFixedPerOrderExample": "Fixed Per Order (e.g., $0 for free shipping over $50)",
     "priceTiersHint": "Set shipping rates by order subtotal (for example, $5 under $50 and $0 Free over $50, or a percentage of subtotal). Use \"*\" for all destinations.",
     "postcodeRulesTableHint": "Block delivery or add surcharges for specific ZIP or postal codes. Rules match by prefix (IM, HS), UK outcode range (IV21-IV28), numeric range (20010-21000), or exact match. The most specific rule wins when multiple patterns match.",
-    "noPostcodeRules": "No ZIP / postal code rules configured."
+    "noPostcodeRules": "No ZIP / postal code rules configured.",
+    "postcodeRuleCountPlural": "%0% ZIP / postal code rules",
+    "postcodeRuleCountSingular": "%0% ZIP / postal code rule"
   },
   "merchelloWarehouses": {
     "fulfilmentProviderOverride": "Fulfillment Provider Override",

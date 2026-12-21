@@ -2837,6 +2837,16 @@ public class WarehouseService(
             return result;
         }
 
+        if (string.IsNullOrWhiteSpace(dto.CountryCode))
+        {
+            result.Messages.Add(new Shared.Models.ResultMessage
+            {
+                Message = "Country code is required",
+                ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+            });
+            return result;
+        }
+
         bool saved;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -2858,7 +2868,9 @@ public class WarehouseService(
 
                 // Check for duplicate
                 var normalizedCountry = dto.CountryCode.Trim().ToUpperInvariant();
-                var normalizedState = string.IsNullOrWhiteSpace(dto.RegionCode) ? null : dto.RegionCode.Trim().ToUpperInvariant();
+                var normalizedState = normalizedCountry == "*" || string.IsNullOrWhiteSpace(dto.RegionCode)
+                    ? null
+                    : dto.RegionCode.Trim().ToUpperInvariant();
 
                 var regions = warehouse.ServiceRegions;
                 var exists = regions.Any(r =>
@@ -2932,6 +2944,16 @@ public class WarehouseService(
             return result;
         }
 
+        if (string.IsNullOrWhiteSpace(dto.CountryCode))
+        {
+            result.Messages.Add(new Shared.Models.ResultMessage
+            {
+                Message = "Country code is required",
+                ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+            });
+            return result;
+        }
+
         bool saved;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -2963,7 +2985,9 @@ public class WarehouseService(
                 }
 
                 var normalizedCountry = dto.CountryCode.Trim().ToUpperInvariant();
-                var normalizedState = string.IsNullOrWhiteSpace(dto.RegionCode) ? null : dto.RegionCode.Trim().ToUpperInvariant();
+                var normalizedState = normalizedCountry == "*" || string.IsNullOrWhiteSpace(dto.RegionCode)
+                    ? null
+                    : dto.RegionCode.Trim().ToUpperInvariant();
 
                 // Check for duplicate (excluding current region)
                 var duplicate = regions.Any(r =>
@@ -3092,11 +3116,152 @@ public class WarehouseService(
         return result;
     }
 
+    public async Task<CrudResult<ServiceRegionsBatchResultDto>> AddServiceRegionsBatchAsync(
+        Guid warehouseId,
+        CreateServiceRegionsBatchDto dto,
+        CancellationToken cancellationToken = default)
+    {
+        var result = new CrudResult<ServiceRegionsBatchResultDto>();
+        if (!await IsWarehouseAllowedInActiveStoreAsync(warehouseId, cancellationToken))
+        {
+            result.Messages.Add(new Shared.Models.ResultMessage
+            {
+                Message = "Warehouse not found",
+                ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+            });
+            return result;
+        }
+
+        var normalizedCountries = (dto.CountryCodes ?? [])
+            .Where(c => !string.IsNullOrWhiteSpace(c))
+            .Select(c => c.Trim().ToUpperInvariant())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (normalizedCountries.Count == 0)
+        {
+            result.Messages.Add(new Shared.Models.ResultMessage
+            {
+                Message = "At least one country code is required",
+                ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+            });
+            return result;
+        }
+
+        // Only apply RegionCode when targeting a single non-wildcard country
+        var normalizedRegion = normalizedCountries.Count == 1 && normalizedCountries[0] != "*" && !string.IsNullOrWhiteSpace(dto.RegionCode)
+            ? dto.RegionCode.Trim().ToUpperInvariant()
+            : null;
+
+        bool saved;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+            {
+                var warehouse = await db.Warehouses
+                    .FirstOrDefaultAsync(w => w.Id == warehouseId, cancellationToken);
+
+                if (warehouse == null)
+                {
+                    result.Messages.Add(new Shared.Models.ResultMessage
+                    {
+                        Message = "Warehouse not found",
+                        ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
+                    });
+                    return false;
+                }
+
+                var regions = warehouse.ServiceRegions;
+                var createdCount = 0;
+                var updatedCount = 0;
+                var skippedCount = 0;
+                var affectedRegions = new List<WarehouseServiceRegion>();
+
+                foreach (var countryCode in normalizedCountries)
+                {
+                    var stateCode = countryCode == "*" ? null : normalizedRegion;
+                    var existing = regions.FirstOrDefault(r =>
+                        string.Equals(r.CountryCode?.Trim(), countryCode, StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(string.IsNullOrWhiteSpace(r.RegionCode) ? null : r.RegionCode.Trim(), stateCode, StringComparison.OrdinalIgnoreCase));
+
+                    if (existing != null)
+                    {
+                        if (dto.UpdateExisting && existing.IsExcluded != dto.IsExcluded)
+                        {
+                            existing.IsExcluded = dto.IsExcluded;
+                            updatedCount++;
+                            affectedRegions.Add(existing);
+                        }
+                        else
+                        {
+                            skippedCount++;
+                        }
+
+                        continue;
+                    }
+
+                    var created = new WarehouseServiceRegion
+                    {
+                        CountryCode = countryCode,
+                        RegionCode = stateCode,
+                        IsExcluded = dto.IsExcluded
+                    };
+                    regions.Add(created);
+                    createdCount++;
+                    affectedRegions.Add(created);
+                }
+
+                if (createdCount > 0 || updatedCount > 0)
+                {
+                    warehouse.SetServiceRegions(regions);
+                    warehouse.DateUpdated = DateTime.UtcNow;
+                    await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                    if (!result.Success)
+                    {
+                        return false;
+                    }
+                }
+
+                result.ResultObject = new ServiceRegionsBatchResultDto
+                {
+                    CreatedCount = createdCount,
+                    UpdatedCount = updatedCount,
+                    SkippedCount = skippedCount,
+                    Regions = affectedRegions
+                        .OrderBy(r => r.CountryCode)
+                        .ThenBy(r => r.RegionCode)
+                        .Select(r => new ServiceRegionDto
+                        {
+                            Id = r.Id,
+                            CountryCode = r.CountryCode,
+                            RegionCode = r.RegionCode,
+                            IsExcluded = r.IsExcluded,
+                            RegionDisplay = BuildRegionDisplay(r.CountryCode, r.RegionCode)
+                        })
+                        .ToList()
+                };
+                return true;
+            });
+
+            if (saved && result.Success)
+            {
+                scope.Complete();
+            }
+        }
+
+        if (saved && result.Success && (result.ResultObject?.CreatedCount > 0 || result.ResultObject?.UpdatedCount > 0))
+        {
+            await InvalidateLocationCachesAsync(cancellationToken);
+        }
+
+        return result;
+    }
+
     private async Task InvalidateLocationCachesAsync(CancellationToken cancellationToken)
     {
         if (cacheService != null)
         {
-            await cacheService.RemoveByTagAsync("locations", cancellationToken);
+            await cacheService.RemoveByTagAsync(Constants.CacheTags.Locations, cancellationToken);
             await cacheService.RemoveByTagAsync(Constants.CacheTags.ShippingQuotes, cancellationToken);
         }
     }

@@ -129,7 +129,7 @@ public sealed class MerchelloCacheRefresher(
         {
             runtimeCache.ClearByRegex("^merchello:s:[0-9a-fA-F]{32}:shipping-quote:");
         }
-        else if (string.Equals(tag, "locations", StringComparison.OrdinalIgnoreCase))
+        else if (string.Equals(tag, Constants.CacheTags.Locations, StringComparison.OrdinalIgnoreCase))
         {
             runtimeCache.ClearByRegex("^merchello:s:[0-9a-fA-F]{32}:locations:");
         }
@@ -188,7 +188,7 @@ public sealed class MerchelloCacheRefresher(
             return $"merchello:protocols:manifest:{alias}";
         }
 
-        if (string.Equals(tag, "locations", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(tag, Constants.CacheTags.Locations, StringComparison.OrdinalIgnoreCase))
         {
             return "merchello:AvailableCountries";
         }

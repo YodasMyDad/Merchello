@@ -302,6 +302,9 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
           shippingAddressRequired: requiresShipping,
         };
         if (requiresShipping) {
+          if (Array.isArray(config.allowedShippingCountries) && config.allowedShippingCountries.length > 0) {
+            resolveOptions.allowedShippingCountries = config.allowedShippingCountries;
+          }
           const initialShippingAmount =
             typeof config.shipping === "number" && Number.isFinite(config.shipping) ? config.shipping : 0;
           resolveOptions.shippingRates =

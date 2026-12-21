@@ -673,6 +673,8 @@ import type {
   CreateShippingOptionDto,
   ShippingCostDto,
   CreateShippingCostDto,
+  BatchShippingCostsDto,
+  BatchShippingCostsResultDto,
   ShippingWeightTierDto,
   CreateShippingWeightTierDto,
   ShippingPriceTierDto,
@@ -761,6 +763,8 @@ import type {
   UpdateWarehouseDto,
   ServiceRegionDto,
   CreateServiceRegionDto,
+  CreateServiceRegionsBatchDto,
+  ServiceRegionsBatchResultDto,
   CountryInfo,
   SubdivisionInfo,
   WarehouseShippingOptionsResultDto,
@@ -2948,6 +2952,10 @@ export const MerchelloApi = {
   addShippingCost: (optionId: string, data: CreateShippingCostDto) =>
     apiPost<ShippingCostDto>(`shipping-options/${optionId}/costs`, data),
 
+  /** Add or bulk-update shipping costs for multiple destinations */
+  batchUpsertShippingCosts: (optionId: string, data: BatchShippingCostsDto) =>
+    apiPost<BatchShippingCostsResultDto>(`shipping-options/${optionId}/costs/batch`, data),
+
   /** Update a shipping cost */
   updateShippingCost: (costId: string, data: CreateShippingCostDto) =>
     apiPut<ShippingCostDto>(`shipping-costs/${costId}`, data),
@@ -3028,6 +3036,10 @@ export const MerchelloApi = {
   /** Add a service region to a warehouse */
   addServiceRegion: (warehouseId: string, data: CreateServiceRegionDto) =>
     apiPost<ServiceRegionDto>(`warehouses/${warehouseId}/service-regions`, data),
+
+  /** Add or update multiple service regions on a warehouse in one atomic operation */
+  addServiceRegionsBatch: (warehouseId: string, data: CreateServiceRegionsBatchDto) =>
+    apiPost<ServiceRegionsBatchResultDto>(`warehouses/${warehouseId}/service-regions/batch`, data),
 
   /** Update a service region */
   updateServiceRegion: (warehouseId: string, regionId: string, data: CreateServiceRegionDto) =>

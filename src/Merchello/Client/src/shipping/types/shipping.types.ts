@@ -119,7 +119,7 @@ export interface ShippingOptionDto {
   name?: string;
   warehouseId: string;
   warehouseName?: string;
-  fixedCost?: number;
+  fixedCost?: number | null;
   daysFrom: number;
   daysTo: number;
   isNextDay: boolean;
@@ -129,6 +129,8 @@ export interface ShippingOptionDto {
   priceTierCount?: number;
   quantityTierCount?: number;
   exclusionCount: number;
+  postcodeRuleCount?: number;
+  destinationSummary?: string | null;
   updateDate: string;
   /** The provider key (e.g., "flat-rate", "ups", "fedex") */
   providerKey: string;
@@ -256,7 +258,7 @@ export interface CreateShippingDestinationExclusionDto {
 export interface CreateShippingOptionDto {
   name: string;
   warehouseId: string;
-  fixedCost?: number;
+  fixedCost?: number | null;
   daysFrom?: number;
   daysTo?: number;
   isNextDay?: boolean;
@@ -283,6 +285,22 @@ export interface CreateShippingCostDto {
   countryCode: string;
   regionCode?: string;
   cost: number;
+}
+
+/** DTO for batch-adding or bulk-updating flat-rate shipping costs */
+export interface BatchShippingCostsDto {
+  countryCodes: string[];
+  regionCode?: string;
+  cost: number;
+  updateExisting: boolean;
+}
+
+/** Result DTO returned after batch shipping cost upsert */
+export interface BatchShippingCostsResultDto {
+  createdCount: number;
+  updatedCount: number;
+  skippedCount: number;
+  costs: ShippingCostDto[];
 }
 
 /** DTO for creating/updating a weight tier */

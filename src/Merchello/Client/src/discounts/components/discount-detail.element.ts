@@ -1691,10 +1691,19 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
                         "Leave all unchecked to apply this shipping discount to all flat-rate and live carrier options.",
                       )}>
                   <div slot="editor" class="checkbox-group">
-                    ${this._shippingOptions.map(
-                      (opt) => html`
+                    ${this._shippingOptions.map((opt) => {
+                      const deliveryWindow = opt.isNextDay
+                        ? localizeTerm(this, "merchelloShipping_nextDay", "Next Day")
+                        : opt.daysFrom === opt.daysTo
+                          ? opt.daysFrom === 1
+                            ? localizeTerm(this, "merchelloShipping_daySingular", "%0% day", opt.daysFrom)
+                            : localizeTerm(this, "merchelloShipping_dayPlural", "%0% days", opt.daysFrom)
+                          : localizeTerm(this, "merchelloShipping_daysRange", "%0%–%1% days", opt.daysFrom, opt.daysTo);
+                      const meta = [opt.warehouseName, deliveryWindow, opt.destinationSummary].filter(Boolean).join(" · ");
+                      const label = meta ? `${opt.name ?? opt.id} (${meta})` : (opt.name ?? opt.id);
+                      return html`
                         <uui-checkbox
-                          label=${opt.name ?? opt.id}
+                          label=${label}
                           .checked=${allowedOptionIds.includes(opt.id)}
                           ?disabled=${!canWrite}
                           @change=${(e: Event) => {
@@ -1706,10 +1715,10 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
                               allowedShippingOptionIds: next.length > 0 ? next : null,
                             });
                           }}>
-                          ${opt.name ?? opt.id}${opt.warehouseName ? ` (${opt.warehouseName})` : ""}
+                          ${label}
                         </uui-checkbox>
-                      `,
-                    )}
+                      `;
+                    })}
                   </div>
                 </umb-property-layout>
               `

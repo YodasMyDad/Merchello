@@ -776,6 +776,8 @@ public class HeadlessSpaModeTests : IClassFixture<ServiceTestFixture>
     {
         var dataBuilder = _fixture.CreateDataBuilder();
         var warehouse = dataBuilder.CreateWarehouse("Main Warehouse", "US");
+        dataBuilder.AddServiceRegion(warehouse, "US");
+        dataBuilder.CreateShippingOption("Standard", warehouse, fixedCost: 5m);
         var taxGroup = dataBuilder.CreateTaxGroup("Standard Tax", 0m);
         var productRoot = dataBuilder.CreateProductRoot("SPA Mug", taxGroup);
         var product = dataBuilder.CreateProduct("Ceramic", productRoot, price: 25m);

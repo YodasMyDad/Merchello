@@ -700,9 +700,18 @@ public class CheckoutApiController(
         var savedShippingAddress = activeSavedBasket.ShippingAddress;
         if (savedShippingAddress != null && !string.IsNullOrWhiteSpace(savedShippingAddress.CountryCode))
         {
-            storefrontContext.SetShippingCountry(
-                savedShippingAddress.CountryCode,
-                savedShippingAddress.CountyState?.RegionCode);
+            var availableShippingCountries = await checkoutService.GetAvailableCountriesAsync(
+                new GetAvailableShippingCountriesParameters(),
+                ct);
+            if (availableShippingCountries is not { Count: > 0 } ||
+                availableShippingCountries.Any(c => c.Code.Equals(savedShippingAddress.CountryCode, StringComparison.OrdinalIgnoreCase)))
+            {
+                var resolvedCurrency = await storefrontContext.ResolveCurrencyForCountryAsync(savedShippingAddress.CountryCode, ct);
+                storefrontContext.SetShippingCountry(
+                    savedShippingAddress.CountryCode,
+                    savedShippingAddress.CountyState?.RegionCode,
+                    resolvedCurrency?.CurrencyCode ?? activeSavedBasket.Currency);
+            }
         }
 
         // Retry any pending shareable discount link now that email and shipping country/market are known
@@ -1417,7 +1426,18 @@ public class CheckoutApiController(
 
         var currencyCookieName = StorefrontCookieHelper.ResolveCookieName(Core.Constants.Cookies.Currency, storeContext);
         var hasExplicitCurrencyCookie = Request.Cookies.ContainsKey(currencyCookieName);
-        storefrontContext.SetShippingCountry(request.CountryCode, resolvedStateCode);
+        var availableInitCountries = await checkoutService.GetAvailableCountriesAsync(
+            new GetAvailableShippingCountriesParameters(),
+            ct);
+        if (availableInitCountries is not { Count: > 0 } ||
+            availableInitCountries.Any(c => c.Code.Equals(request.CountryCode.Trim(), StringComparison.OrdinalIgnoreCase)))
+        {
+            var resolvedInitCurrency = await storefrontContext.ResolveCurrencyForCountryAsync(request.CountryCode, ct);
+            storefrontContext.SetShippingCountry(
+                request.CountryCode,
+                resolvedStateCode,
+                resolvedInitCurrency?.CurrencyCode);
+        }
 
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
         if (basket == null || basket.LineItems.Count == 0)

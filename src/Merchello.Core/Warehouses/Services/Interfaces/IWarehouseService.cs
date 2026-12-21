@@ -126,5 +126,14 @@ public interface IWarehouseService
         Guid warehouseId,
         Guid regionId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Adds or updates multiple service regions on a warehouse in a single atomic operation.
+    /// </summary>
+    Task<CrudResult<ServiceRegionsBatchResultDto>> AddServiceRegionsBatchAsync(
+        Guid warehouseId,
+        CreateServiceRegionsBatchDto dto,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(new CrudResult<ServiceRegionsBatchResultDto>());
 }
 

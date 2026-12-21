@@ -193,6 +193,7 @@ public static class DataSyncTargetSchema
 
     public static IReadOnlyList<DataSyncTargetFieldDto> ShippingFields { get; } =
     [
+        new() { Key = "OptionKey", Label = "Option Key / ID", Group = "Shipping Method", MaxLength = 100, Description = "Optional unique key or Merchello shipping option ID to disambiguate multiple options sharing the same customer-facing name." },
         new() { Key = "OptionName", Label = "Shipping Option Name", Group = "Shipping Method", Required = true, MaxLength = 200, Description = "Customer-facing shipping option name (e.g. Standard Shipping, Free UK Delivery)." },
         new() { Key = "Location", Label = "Warehouse / Location", Group = "Shipping Method", MaxLength = 200, Description = "Source fulfilment location or Merchello warehouse name." },
         new() { Key = "ProfileName", Label = "Shipping Profile", Group = "Shipping Method", MaxLength = 200, Description = "Optional source shipping profile (e.g. Shopify General profile)." },
@@ -201,10 +202,12 @@ public static class DataSyncTargetSchema
         new() { Key = "RegionCode", Label = "State / Province Code", Group = "Destination", MaxLength = 20, Description = "Optional state/province code (e.g. CA, NY); leave blank for whole country." },
         new() { Key = "RateType", Label = "Rate Type", Group = "Pricing & Conditions", MaxLength = 30, Description = "flat (default), price_tier, weight_tier, quantity_tier, exclude, or carrier_calculated." },
         new() { Key = "Cost", Label = "Rate / Cost", Group = "Pricing & Conditions", DataType = "decimal", Description = "Rate amount in store currency (0.00 = free shipping), or percentage when Rate Mode is percent." },
+        new() { Key = "FixedCost", Label = "Fixed Fallback Cost", Group = "Pricing & Conditions", DataType = "decimal", Description = "Optional fallback cost when no destination rate or tier matches. Leave blank so unlisted countries are ineligible." },
         new() { Key = "Currency", Label = "Currency", Group = "Pricing & Conditions", MaxLength = 3, Description = "ISO 4217 currency code of the rate amount." },
         new() { Key = "RateMode", Label = "Rate Mode", Group = "Pricing & Conditions", MaxLength = 30, Description = "fixed (default), percent (price_tier), or per_item (quantity_tier)." },
         new() { Key = "MinOrderTotal", Label = "Min Order Value", Group = "Pricing & Conditions", DataType = "decimal", Description = "Inclusive minimum order subtotal for price_tier rows." },
         new() { Key = "MaxOrderTotal", Label = "Max Order Value", Group = "Pricing & Conditions", DataType = "decimal", Description = "Exclusive maximum order subtotal for price_tier rows (blank = unlimited)." },
+        new() { Key = "IncludeTaxInThreshold", Label = "Include Tax In Threshold", Group = "Pricing & Conditions", DataType = "bool", Description = "Whether price_tier thresholds include order tax." },
         new() { Key = "MinWeightKg", Label = "Min Weight (kg)", Group = "Pricing & Conditions", DataType = "decimal", Description = "Inclusive minimum parcel weight in kg for weight_tier rows." },
         new() { Key = "MaxWeightKg", Label = "Max Weight (kg)", Group = "Pricing & Conditions", DataType = "decimal", Description = "Exclusive maximum parcel weight in kg for weight_tier rows (blank = unlimited)." },
         new() { Key = "MinQuantity", Label = "Min Quantity", Group = "Pricing & Conditions", DataType = "int", Description = "Inclusive minimum item quantity for quantity_tier rows." },
@@ -214,7 +217,7 @@ public static class DataSyncTargetSchema
         new() { Key = "IsNextDay", Label = "Next Day Delivery", Group = "Delivery Estimate", DataType = "bool" },
         new() { Key = "IsEnabled", Label = "Enabled", Group = "Shipping Method", DataType = "bool" },
         new() { Key = "ProviderKey", Label = "Shipping Provider", Group = "Shipping Method", MaxLength = 50, Description = "Defaults to flat-rate." },
-        new() { Key = "ServiceType", Label = "Carrier Service Code", Group = "Shipping Method", MaxLength = 100 },
+        new() { Key = "ServiceType", Label = "Carrier Service Code", Group = "Shipping Method", MaxLength = 50 },
         new() { Key = "Description", Label = "Description / Notes", Group = "Shipping Method", MaxLength = 500 }
     ];
 

@@ -198,6 +198,22 @@ public class WarehousesApiController(
     }
 
     /// <summary>
+    /// Add or update multiple service regions on a warehouse in a single atomic operation
+    /// </summary>
+    [HttpPost("warehouses/{warehouseId:guid}/service-regions/batch")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
+    [ProducesResponseType<ServiceRegionsBatchResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> AddServiceRegionsBatch(Guid warehouseId, [FromBody] CreateServiceRegionsBatchDto dto, CancellationToken ct)
+    {
+        var result = await warehouseService.AddServiceRegionsBatchAsync(warehouseId, dto, ct);
+        if (CrudError(result) is { } error) return error;
+
+        return Ok(result.ResultObject);
+    }
+
+    /// <summary>
     /// Update a service region
     /// </summary>
     [HttpPut("warehouses/{warehouseId:guid}/service-regions/{regionId:guid}")]
