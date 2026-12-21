@@ -1,0 +1,39 @@
+@using System.Globalization
+@using Merchello.Core.Email.Models
+@using Merchello.Core.Notifications.Subscription
+@using Merchello.Email.Extensions
+@model EmailModel<SubscriptionEndedNotification>
+@{
+    var sub = Model.Notification.Subscription;
+    var customerName = !string.IsNullOrWhiteSpace(sub.Customer?.FirstName) ? sub.Customer!.FirstName : "there";
+    var storeUrl = Model.Store.WebsiteUrl?.TrimEnd('/');
+}
+
+@Html.Mjml().EmailStart(
+    $"Subscription Ended: {sub.PlanName}",
+    $"Your subscription to {sub.PlanName} has ended")
+
+@Html.Mjml().Header(Model.Store)
+
+<mj-section>
+  <mj-column>
+    @Html.Mjml().Heading("Subscription Ended")
+    @Html.Mjml().Text($"Hi {customerName},")
+    <mj-text>
+      Your subscription to <strong>@sub.PlanName</strong> has reached the end of its final billing period and is now closed.
+      Thank you for being a subscriber — you are welcome back anytime.
+    </mj-text>
+  </mj-column>
+</mj-section>
+
+@if (!string.IsNullOrWhiteSpace(storeUrl))
+{
+<mj-section>
+  <mj-column>
+    @Html.Mjml().Button("Visit Store", storeUrl)
+  </mj-column>
+</mj-section>
+}
+
+@Html.Mjml().Footer(Model.Store)
+@Html.Mjml().EmailEnd()

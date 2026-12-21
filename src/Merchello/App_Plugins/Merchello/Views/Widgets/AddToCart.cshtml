@@ -1,4 +1,7 @@
 @model MerchelloAddToCartViewModel
+@{
+    var culture = ViewData["Culture"] as string ?? CultureInfo.CurrentUICulture.Name;
+}
 @if (Model.IncludeScript)
 {
     <script type="module" src="/App_Plugins/Merchello/js/storefront/add-to-cart.js"></script>
@@ -13,4 +16,5 @@
                        disabled="@(Model.Disabled ? "true" : "false")"
                        open-cart="@(Model.OpenCart ? "true" : "false")"
                        api-base="@Model.ApiBase"
-                       store-key="@Model.StoreKey"></merchello-add-to-cart>
+                       store-key="@Model.StoreKey"
+                       culture="@culture"></merchello-add-to-cart>

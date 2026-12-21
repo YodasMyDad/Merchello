@@ -10,10 +10,12 @@ import "./upsells.element.js";
 import "./star-rating.element.js";
 import "./product-reviews.element.js";
 import "./reviews-carousel.element.js";
+import "./back-in-stock.element.js";
 
 export { MERCHELLO_EVENTS, dispatchMerchelloEvent } from "./widget-utils.js";
 export { MerchelloAccountPortalElement } from "./account-portal.element.js";
 export { MerchelloAddToCartElement } from "./add-to-cart.element.js";
+export { MerchelloBackInStockElement } from "./back-in-stock.element.js";
 export { MerchelloCountrySwitcherElement } from "./country-switcher.element.js";
 export { MerchelloGiftCardBalanceElement } from "./gift-card-balance.element.js";
 export { MerchelloMiniCartElement } from "./mini-cart.element.js";

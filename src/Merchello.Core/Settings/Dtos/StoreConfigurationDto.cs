@@ -21,4 +21,8 @@ public class StoreConfigurationDto
     public StoreConfigurationMcpDto Mcp { get; set; } = new();
 
     public StoreConfigurationReviewsDto Reviews { get; set; } = new();
+
+    public StoreConfigurationReturnsDto Returns { get; set; } = new();
+
+    public StoreConfigurationBackInStockDto BackInStock { get; set; } = new();
 }

@@ -8,6 +8,7 @@ using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Shipping.Models;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core.Events;
 
@@ -62,6 +63,14 @@ public class FulfilmentOrderSubmissionHandler(
 
             foreach (var order in invoice.Orders)
             {
+                if (order.FulfillmentType == ShipmentType.LocalPickup)
+                {
+                    logger.LogDebug(
+                        "Skipping automatic 3PL fulfilment submission for local pickup order {OrderId}.",
+                        order.Id);
+                    continue;
+                }
+
                 await SubmitOrderAsync(order, ct);
             }
         }

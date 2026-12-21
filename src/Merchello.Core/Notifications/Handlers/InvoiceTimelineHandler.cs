@@ -4,9 +4,12 @@ using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
+using Merchello.Core.Notifications.Return;
 using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Returns.Models;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Shipping.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core.Events;
@@ -26,13 +29,20 @@ public class InvoiceTimelineHandler(
     : INotificationAsyncHandler<OrderStatusChangedNotification>,
       INotificationAsyncHandler<OrderCustomStatusChangedNotification>,
       INotificationAsyncHandler<ShipmentCreatedNotification>,
+      INotificationAsyncHandler<ShipmentStatusChangedNotification>,
       INotificationAsyncHandler<PaymentCreatedNotification>,
       INotificationAsyncHandler<PaymentCapturedNotification>,
       INotificationAsyncHandler<PaymentVoidedNotification>,
       INotificationAsyncHandler<PaymentFailedNotification>,
       INotificationAsyncHandler<PaymentDisputeOpenedNotification>,
       INotificationAsyncHandler<PaymentDisputeResolvedNotification>,
-      INotificationAsyncHandler<PaymentRefundedNotification>
+      INotificationAsyncHandler<PaymentRefundedNotification>,
+      INotificationAsyncHandler<ReturnRequestedNotification>,
+      INotificationAsyncHandler<ReturnApprovedNotification>,
+      INotificationAsyncHandler<ReturnRejectedNotification>,
+      INotificationAsyncHandler<ReturnReceivedNotification>,
+      INotificationAsyncHandler<ReturnRefundedNotification>,
+      INotificationAsyncHandler<ReturnStatusChangedNotification>
 {
     private static readonly ConcurrentDictionary<Guid, RefCountedSemaphore> InvoiceLocks = new();
     private static readonly object InvoiceLockGate = new();
@@ -123,6 +133,66 @@ public class InvoiceTimelineHandler(
             // Don't let timeline failures break shipment creation
             logger.LogWarning(ex, "Failed to handle ShipmentCreatedNotification timeline entry for Order {OrderId}", notification.Shipment.OrderId);
         }
+    }
+
+    public async Task HandleAsync(ShipmentStatusChangedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (notification.NewStatus is not (ShipmentStatus.ReadyForPickup or ShipmentStatus.PickedUp))
+            {
+                return;
+            }
+
+            var shipment = notification.Shipment;
+            var description = notification.NewStatus switch
+            {
+                ShipmentStatus.ReadyForPickup => "Pickup order marked ready for collection",
+                ShipmentStatus.PickedUp => BuildPickedUpTimelineDescription(shipment),
+                _ => null
+            };
+
+            if (string.IsNullOrWhiteSpace(description))
+            {
+                return;
+            }
+
+            var invoiceId = shipment.Order?.InvoiceId ?? Guid.Empty;
+            if (invoiceId == Guid.Empty)
+            {
+                using var scope = efCoreScopeProvider.CreateScope();
+                invoiceId = await scope.ExecuteWithContextAsync(async db =>
+                    await db.Orders
+                        .AsNoTracking()
+                        .Where(o => o.Id == shipment.OrderId)
+                        .Select(o => o.InvoiceId)
+                        .FirstOrDefaultAsync(cancellationToken));
+                scope.Complete();
+            }
+
+            if (invoiceId != Guid.Empty)
+            {
+                await AddTimelineEntryAsync(invoiceId, description, cancellationToken);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to handle ShipmentStatusChangedNotification timeline entry for Shipment {ShipmentId}", notification.Shipment.Id);
+        }
+    }
+
+    private static string BuildPickedUpTimelineDescription(Shipping.Models.Shipment shipment)
+    {
+        var description = "Pickup order collected by customer";
+        if (!string.IsNullOrWhiteSpace(shipment.PickedUpBy))
+        {
+            description += $" ({shipment.PickedUpBy})";
+        }
+        if (!string.IsNullOrWhiteSpace(shipment.PickupConfirmedByUser))
+        {
+            description += $" — confirmed by {shipment.PickupConfirmedByUser}";
+        }
+        return description;
     }
 
     public async Task HandleAsync(PaymentCreatedNotification notification, CancellationToken cancellationToken)
@@ -282,6 +352,117 @@ public class InvoiceTimelineHandler(
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Failed to handle PaymentDisputeResolvedNotification timeline entry");
+        }
+    }
+
+    public async Task HandleAsync(ReturnRequestedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var ret = notification.Return;
+            var itemCount = ret.LineItems?.Sum(li => li.QuantityRequested) ?? 0;
+            var description = $"Return {ret.RmaNumber} requested ({ret.ReturnType}, {itemCount} item(s))";
+            await AddTimelineEntryAsync(ret.InvoiceId, description, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to handle ReturnRequestedNotification timeline entry");
+        }
+    }
+
+    public async Task HandleAsync(ReturnApprovedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var ret = notification.Return;
+            var description = $"Return {ret.RmaNumber} approved";
+            if (!string.IsNullOrWhiteSpace(ret.ApprovedBy))
+            {
+                description += $" by {ret.ApprovedBy}";
+            }
+
+            await AddTimelineEntryAsync(ret.InvoiceId, description, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to handle ReturnApprovedNotification timeline entry");
+        }
+    }
+
+    public async Task HandleAsync(ReturnRejectedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var ret = notification.Return;
+            var description = $"Return {ret.RmaNumber} rejected: {notification.RejectionReason}";
+            await AddTimelineEntryAsync(ret.InvoiceId, description, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to handle ReturnRejectedNotification timeline entry");
+        }
+    }
+
+    public async Task HandleAsync(ReturnReceivedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var ret = notification.Return;
+            var receivedQty = ret.LineItems?.Sum(li => li.QuantityReceived) ?? 0;
+            var description = $"Return {ret.RmaNumber} received ({receivedQty} item(s) inspected)";
+            await AddTimelineEntryAsync(ret.InvoiceId, description, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to handle ReturnReceivedNotification timeline entry");
+        }
+    }
+
+    public async Task HandleAsync(ReturnRefundedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var ret = notification.Return;
+            var formattedAmount = currencyService.FormatAmount(notification.RefundAmount, ret.CurrencyCode);
+            var description = ret.ReturnType switch
+            {
+                ReturnType.StoreCredit => $"Return {ret.RmaNumber} settled via store credit ({formattedAmount})",
+                ReturnType.Exchange => notification.RefundAmount > 0m
+                    ? $"Return {ret.RmaNumber} settled as exchange with {formattedAmount} refund"
+                    : $"Return {ret.RmaNumber} settled as exchange",
+                _ => $"Return {ret.RmaNumber} refunded ({formattedAmount})"
+            };
+
+            await AddTimelineEntryAsync(ret.InvoiceId, description, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to handle ReturnRefundedNotification timeline entry");
+        }
+    }
+
+    public async Task HandleAsync(ReturnStatusChangedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            // Dedicated handlers already log Approved, Rejected, Received, and Completed/Refunded transitions
+            if (notification.NewStatus is not (ReturnStatus.InTransit or ReturnStatus.Cancelled or ReturnStatus.Pending or ReturnStatus.Processing))
+            {
+                return;
+            }
+
+            var ret = notification.Return;
+            var description = $"Return {ret.RmaNumber} status changed from {notification.OldStatus} to {notification.NewStatus}";
+            if (!string.IsNullOrWhiteSpace(notification.Reason))
+            {
+                description += $": {notification.Reason}";
+            }
+
+            await AddTimelineEntryAsync(ret.InvoiceId, description, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to handle ReturnStatusChangedNotification timeline entry");
         }
     }
 

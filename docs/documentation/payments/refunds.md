@@ -16,7 +16,7 @@ description: Issue full or partial gateway refunds, record manual refunds in the
 !!! warning "What a refund does (and does not) do"
     A refund records a negative child `Payment` row, updates invoice payment status and balance due, logs a timeline event, and fires `PaymentRefundedNotification` (emails `payment.refunded`/`invoice.refunded`, webhook `invoice.refunded`). It does **not** restock inventory or cancel shipments/3PL orders—adjust those separately.
 
-**Backoffice flow:** Open **Merchello → Orders → [Order]**, click **Refund** on a payment, select **Provider** or **Manual Refund**, enter a full or partial amount/percentage (previewed via `PreviewRefundAsync`), supply the required **Reason**, and confirm.
+**Backoffice flow:** Open **Merchello → Sales → Orders → [Order]**, click **Refund** on a payment, select **Provider** or **Manual Refund**, enter a full or partial amount/percentage (previewed via `PreviewRefundAsync`), supply the required **Reason**, and confirm.
 
 ## Provider Refund Support (All 17 Providers)
 
@@ -31,7 +31,7 @@ Disabled providers can still refund existing payments (`requireEnabled: false`).
 | **Manual / Purchase Order** | Yes / Yes | Accounting record only (no gateway call) |
 | **Zero-Value (`zero`)** | **No / No** | `$0` order—nothing to refund |
 
-## Processing, Previewing &amp; Recording Refunds in C#
+## Processing, Previewing & Recording Refunds in C#
 
 ```csharp
 // 1. Preview refundable balance & capabilities (Percentage 0-100 takes precedence over Amount; both null = full remaining)
@@ -56,18 +56,21 @@ var manual = await paymentService.RecordManualRefundAsync(new RecordManualRefund
 }, ct);
 ```
 
-`ProcessRefundAsync` flow: (1) validates payment is not itself a refund and amount <= remaining refundable balance, (2) publishes cancelable `PaymentRefundingNotification`, (3) resolves provider (`requireEnabled: false`) and checks `SupportsRefunds`/`SupportsPartialRefunds`, (4) calls `provider.RefundPaymentAsync()`, (5) saves negative child `Payment` (`ParentPaymentId`, `PaymentType.Refund` or `PartialRefund`, `-refundAmount` + `AmountInStoreCurrency`), and (6) publishes `PaymentRefundedNotification`.
+`ProcessRefundAsync` flow (serialized under the per-invoice lock `InvoicePaymentLocks`): (1) validates payment is not itself a refund and `amount` is within the refundable ceiling (`CalculateRefundableCeilingAsync`: remaining payment balance bounded by invoice net remaining after successful refunds, lost chargebacks `PaymentType.Chargeback`, and prior completed `StoreCredit` RMAs), (2) re-evaluates RBAC refund caps inside the lock when `AuthorizingUser` is supplied, (3) publishes cancelable `PaymentRefundingNotification`, (4) resolves provider (`requireEnabled: false`) and checks `SupportsRefunds`/`SupportsPartialRefunds`, (5) calls `provider.RefundPaymentAsync()`, (6) saves negative child `Payment` (`ParentPaymentId`, `PaymentType.Refund` or `PartialRefund`, `-refundAmount` + `AmountInStoreCurrency`), and (7) publishes `PaymentRefundedNotification`.
 
 !!! warning "Reconciling failed local saves"
     If the gateway refund succeeds but local DB persistence fails, reconcile via `RecordManualRefundAsync` (or `isManualRefund: true`) instead of retrying `ProcessRefundAsync`.
 
-## Backoffice API &amp; RBAC Refund Caps
+## Backoffice API & RBAC Refund Caps { #backoffice-api-rbac-refund-caps }
 
 Exposed by [`PaymentsApiController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/PaymentsApiController.cs) (requires `Merchello.Payments.Refund`):
 
-- **Role-based store-currency caps (`MerchelloRefundCap`, `IRefundAuthorizationService`):** See [Permissions &amp; Roles (RBAC)](../store-configuration/permissions-and-rbac.md#store-currency-refund-caps).
+- **Role-based store-currency caps (`MerchelloRefundCap`, `IRefundAuthorizationService`):** See [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md#store-currency-refund-caps).
   - `POST /umbraco/api/v1/payments/{paymentId}/preview-refund` (`{ "amount": 25.00, "percentage": null }`) returns `RefundPreviewDto` including `requestedAmountInStoreCurrency`, `storeCurrencyCode`, `storeCurrencySymbol`, `userMaxRefundAmount`, `enforceRefundCapPerInvoice`, `existingRefundedInStoreCurrency`, `isRefundLimitExceeded`, and `refundLimitExceededReason`.
-  - `POST /umbraco/api/v1/payments/{paymentId}/refund` (`{ "amount": 25.00, "reason": "Customer return", "isManualRefund": false }`) checks caps before contacting any gateway and returns **`403 Forbidden`** (`ProblemDetails` with `requestedAmountInStoreCurrency`, `existingRefundedInStoreCurrency`, `maxRefundAmount`, `storeCurrencyCode`, `enforcePerInvoiceCumulative`) if exceeded (per-refund or cumulative per invoice when `EnforcePerInvoiceCumulative` is enabled). Omit/`null` `amount` for full remaining (`0` only resolves to full when `isManualRefund: true`; `400` for provider refunds). `reason` is required (max 1000 chars).
+  - `POST /umbraco/api/v1/payments/{paymentId}/refund` (`{ "amount": 25.00, "reason": "Customer return", "isManualRefund": false }`) rejects any `amount <= 0` with **`400 Bad Request`** (for both provider and manual refunds—omit `amount` or pass `null` to refund the full remaining refundable ceiling). `reason` is required (max 1000 chars).
+  - **Pre-check + locked authoritative cap enforcement:** The controller evaluates `IRefundAuthorizationService.AuthorizeRefundAsync` before contacting any gateway and returns **`403 Forbidden`** (`ProblemDetails` with `requestedAmountInStoreCurrency`, `existingRefundedInStoreCurrency`, `maxRefundAmount`, `storeCurrencyCode`, `enforcePerInvoiceCumulative`) if exceeded. `PaymentService` then re-evaluates the cap **inside the per-invoice lock (`InvoicePaymentLocks`)** so concurrent partial refunds cannot race past a cap.
+  - **Cumulative cap & refundable ceiling deductions:** When `EnforcePerInvoiceCumulative` is enabled, `existingRefundedInStoreCurrency` cumulatively counts both settled and in-flight/pending non-voided refund rows (`PaymentSuccess || CaptureStatus != PaymentCaptureStatus.Voided`) **and** completed `StoreCredit` RMAs on the invoice. Both the refundable ceiling and null-amount full-remaining refunds deduct prior refunds, lost chargebacks (`PaymentType.Chargeback`), and completed `StoreCredit` RMAs.
+  - **Privilege anti-escalation guard (`MerchelloUserGroupPrivilegeGuardHandler`):** Fails closed on `UserGroupSavingNotification`—blocks non-administrators from granting Merchello permissions they do not hold, raising refund caps or adding/switching cap currencies above their own effective cap, or disabling `EnforcePerInvoiceCumulative` when they are cumulatively constrained (and cancels saves whenever the acting backoffice user cannot be resolved on an HTTP request).
 
 ## Resulting Payment Status
 
@@ -83,4 +86,4 @@ Refund methods return `CrudResult<Payment>`; inspect `result.Messages` where `Re
 
 ## Next Steps
 
-- [Permissions &amp; Roles (RBAC)](../store-configuration/permissions-and-rbac.md) · [Payment System Overview](payment-system-overview.md) · [Built-in Payment Providers](payment-providers.md) · [Orders Overview](../orders/orders-overview.md) · [Inventory &amp; Stock](../products/inventory-and-stock.md)
+- [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md) · [Payment System Overview](payment-system-overview.md) · [Built-in Payment Providers](payment-providers.md) · [Orders Overview](../orders/orders-overview.md) · [Inventory & Stock](../products/inventory-and-stock.md)

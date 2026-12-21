@@ -10,6 +10,7 @@ import type { UmbControllerHost } from "@umbraco-cms/backoffice/controller-api";
 import { UmbBooleanState, UmbObjectState, UmbStringState } from "@umbraco-cms/backoffice/observable-api";
 import { MERCHELLO_ORDERS_ENTITY_TYPE } from "@tree/types/tree.types.js";
 import { MerchelloTreeExpansionController } from "@tree/services/tree-expansion.controller.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import type { OrderDetailDto } from "@orders/types/order.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { localizeTerm } from "@localization/utils/localize.js";
@@ -47,6 +48,15 @@ export class MerchelloOrdersWorkspaceContext
   #loadError = new UmbStringState<string | undefined>(undefined);
   readonly loadError = this.#loadError.asObservable();
 
+  #handleStoreChanged = (): void => {
+    if (!this.#orderId) return;
+    this.#loadRequestId++;
+    this.#order.setValue(undefined);
+    this.#loadError.setValue(undefined);
+    this.#isLoading.setValue(true);
+    void this.load(this.#orderId);
+  };
+
   constructor(host: UmbControllerHost) {
     super(host, UMB_WORKSPACE_CONTEXT.toString());
 
@@ -54,6 +64,10 @@ export class MerchelloOrdersWorkspaceContext
     this.#entityContext.setUnique("orders");
 
     new MerchelloTreeExpansionController(this, MERCHELLO_ORDERS_ENTITY_TYPE, "orders");
+
+    if (typeof window !== "undefined") {
+      window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
+    }
 
     this.routes = new UmbWorkspaceRouteManager(host);
 
@@ -98,6 +112,13 @@ export class MerchelloOrdersWorkspaceContext
         redirectTo: "edit/orders",
       },
     ]);
+  }
+
+  override destroy(): void {
+    if (typeof window !== "undefined") {
+      window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
+    }
+    super.destroy();
   }
 
   getEntityType(): string {

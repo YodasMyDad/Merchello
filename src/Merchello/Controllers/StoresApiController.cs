@@ -1,5 +1,6 @@
 using Asp.Versioning;
 using Merchello.Authorization;
+using Merchello.Core.ApiKeys.Security;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Settings.Dtos;
 using Merchello.Core.Settings.Models;
@@ -35,6 +36,11 @@ public class StoresApiController(
 {
     private IUser? GetCurrentBackOfficeUser()
     {
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(User))
+        {
+            return null;
+        }
+
         if (backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser is { } user)
         {
             return user;
@@ -89,6 +95,9 @@ public class StoresApiController(
             IsMultiStore = activeStores.Count > 1,
             CanSwitchStores = accessible.Count > 1,
             CanViewAllStores = accessible.Count > 1 || (currentUser != null && permissionEvaluator.IsAdministrator(currentUser)),
+            HasAccessToAllActiveStores = activeStores.Count <= 1 ||
+                                         accessible.Count >= activeStores.Count ||
+                                         (currentUser != null && permissionEvaluator.IsAdministrator(currentUser)),
             DefaultStoreId = defaultStore?.Id,
             Stores = accessible.Select(MapSummary).ToList()
         });
@@ -123,6 +132,11 @@ public class StoresApiController(
     [ProducesResponseType<StoreManagementOptionsDto>(StatusCodes.Status200OK)]
     public async Task<IActionResult> GetStoreManagementOptions(CancellationToken ct = default)
     {
+        if (GetCurrentBackOfficeUser() == null)
+        {
+            return Forbid();
+        }
+
         var dto = new StoreManagementOptionsDto();
 
         if (userGroupService != null)

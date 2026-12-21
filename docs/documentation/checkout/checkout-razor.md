@@ -10,7 +10,7 @@ Merchello's checkout views live in its Razor Class Library (`~/App_Plugins/Merch
 
 ### Level 1: Branding, Colors, Fonts & Policies (No Code)
 
-Configure store branding, colors, fonts, legal policies, and consent checkboxes in **Merchello → Store Settings** (**Store**, **Checkout**, and **Policies** tabs; in multi-store setups, click **Customize Checkout** directly from **Merchello → Stores**):
+Configure store branding, colors, fonts, legal policies, and consent checkboxes in **Merchello → Store Settings** (**Store & Currency**, **Policies & Legal**, and **Checkout & Appearance**; in multi-store setups, click **Customize Checkout** directly from **Merchello → Stores**):
 
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
@@ -24,15 +24,18 @@ Configure store branding, colors, fonts, legal policies, and consent checkboxes 
 <figcaption><strong>No-Code Checkout Branding:</strong> Configure header background image/color, logo position and width, brand colors, fonts, and policy consent checkboxes directly in Umbraco.</figcaption>
 </figure>
 
-- **Store tab:** Store name, logo, support email, phone, and website URL (all scoped per store in multi-store setups).
-- **Policies tab:** Terms & Conditions / Privacy Policy rich-text content and optional external URLs (`TermsUrl`, `PrivacyUrl`).
-- **Checkout tab:** Header banner/color, logo alignment/width, primary/accent/background/text/error colors, heading/body fonts, `BillingPhoneRequired`, custom script URL, confirmation redirect URL, **Order Terms** checkbox (`ShowCheckbox` and `CheckboxRequired`, both `false` by default), and a **Live Checkout Preview**. In multi-store setups, every branding, policy, script, and redirect setting applies independently per store.
+- **Store & Currency:** Store name, logo, support email, phone, and website URL (all scoped per store in multi-store setups).
+- **Policies & Legal:** DB-backed rich-text content and optional external URLs for **Terms & Conditions** (`TermsContent`, `TermsUrl`), **Privacy Policy** (`PrivacyContent`, `PrivacyUrl`), **Refund Policy** (`RefundPolicyContent`, `RefundPolicyUrl`, hosted at `/checkout/refund-policy`), and **Shipping Policy** (`ShippingPolicyContent`, `ShippingPolicyUrl`, hosted at `/checkout/shipping-policy`).
+- **Checkout & Appearance:** Header banner/color, logo alignment/width, primary/accent/background/text/error colors, heading/body fonts, configurable checkout fields (`GuestCheckoutPolicy`, `BillingPhoneRequired`, `CompanyFieldMode`, `ShowAddressTwoField`, `ShowMarketingOptIn`, `DefaultMarketingOptIn`, `RequireMarketingDoubleOptIn`, `HideGiftCardInputWhenUnused`, `ShowOrderNotes`, `ShowDeliveryInstructions`, `ShowGiftOptions`), custom script URL, confirmation redirect URL, **Order Terms** checkbox (`ShowCheckbox` and `CheckboxRequired`, both `false` by default), and a **Live Checkout Preview**. In multi-store setups, every branding, policy, script, and redirect setting applies independently per store.
 
-`{terms:...}` and `{privacy:...}` open side-pane modals backed by backoffice policy content (any other `{key:Label}` token renders `~/Views/Checkout/{Key}.cshtml` if present). See [Store Settings & Modes](../store-configuration/store-settings.md) and [Configuration Reference](../getting-started/configuration-reference.md).
+`{terms:...}`, `{privacy:...}`, `{refund:...}` / `{refundPolicy:...}`, and `{shipping:...}` / `{shippingPolicy:...}` open side-pane modals backed by backoffice DB policy content (falling back to `~/Views/Checkout/{Key}.cshtml` when unconfigured; any other `{key:Label}` token renders `~/Views/Checkout/{Key}.cshtml` if present). See [Store Settings & Modes](../store-configuration/store-settings.md) and [Configuration Reference](../getting-started/configuration-reference.md).
 
 ### Level 2: Custom Analytics & Tracking Scripts
 
-Set **Custom Script URL** in **Merchello → Store Settings → Checkout** (e.g. `/js/checkout-analytics.js` in `wwwroot`) to wire up GA4, GTM, Meta Pixel, or Plausible without editing `_Layout.cshtml`. Merchello loads your script after `/App_Plugins/Merchello/js/checkout/analytics.js` and exposes `window.MerchelloCheckout.on(eventName, callback)`:
+Set **Custom Script URL** in **Merchello → Store Settings → Checkout & Appearance** (e.g. `/js/checkout-analytics.js` in `wwwroot`) to wire up GA4, GTM, Meta Pixel, or Plausible without editing `_Layout.cshtml`. Merchello loads your script after `/App_Plugins/Merchello/js/checkout/analytics.js` and exposes `window.MerchelloCheckout.on(eventName, callback)`:
+
+!!! warning "Custom Script URL Host Allowlist"
+    For XSS and supply-chain protection, `_Layout.cshtml` only emits `<script src="...">` when `CustomScriptUrl` is a **root-relative path** (e.g. `/js/checkout-analytics.js`, rejecting `//` and `/\`) or an **`https://` URL on an allowlisted host** (the current request host, `Store.WebsiteUrl`'s host, or a hostname registered to the active store under **Merchello → Stores → Domains & Routing**). Arbitrary third-party CDN URLs (such as `https://www.googletagmanager.com/...`) are **silently suppressed**—host a small same-origin script at `/js/checkout-analytics.js` to bridge events to `dataLayer` or your tag manager.
 
 ```javascript
 // wwwroot/js/checkout-analytics.js
@@ -90,7 +93,7 @@ To add trust badges, notices, or promo banners without rebuilding the checkout U
 
 ### Level 4: Confirmation Redirect & Full View Overrides
 
-- **Confirmation Redirect URL:** Set in **Merchello → Store Settings → Checkout** (e.g. `"/thank-you"`). After verifying `ConfirmationToken` and clearing the basket cookie, Merchello redirects to `/thank-you?invoiceId={guid}&invoiceNumber={number}`.
+- **Confirmation Redirect URL:** Set in **Merchello → Store Settings → Checkout & Appearance** (e.g. `"/thank-you"`). After verifying `ConfirmationToken` and clearing the basket cookie, Merchello redirects to `/thank-you?invoiceId={guid}&invoiceNumber={number}`.
 - **View search order (with Multi-Store overrides):** Merchello registers `/Views/{0}.cshtml` ahead of `/App_Plugins/Merchello/Views/{0}.cshtml`, and automatically probes a store-specific subfolder first using the active store's `storeKey` (e.g. `uk`, `eu`):
   1. `YourProject/Views/Checkout/{storeKey}/{ViewName}.cshtml` *(per-store override, including `_Layout.cshtml`)*
   2. `YourProject/Views/Checkout/{ViewName}.cshtml` *(shared override across all stores — recommended)*
@@ -98,8 +101,8 @@ To add trust badges, notices, or promo banners without rebuilding the checkout U
   4. Embedded RCL view (`~/App_Plugins/Merchello/Views/Checkout/{ViewName}.cshtml`)
   Overriding `_Layout.cshtml`, `SinglePage.cshtml`, `_OrderSummary.cshtml`, or `Confirmation.cshtml` never collides with `/Views/Shared/_Layout.cshtml`. The built-in `_Layout.cshtml` also emits `data-store-key="{storeKey}"` on `<body>` for simple per-store CSS overrides.
 
-!!! warning "Preserve `--color-*-rgb` and `--checkout-*` CSS variables when overriding `_Layout.cshtml`"
-    Merchello's `checkout.css` uses Tailwind opacity utilities backed by space-separated RGB triplets (`--color-primary-rgb`, `--color-accent-rgb`, `--color-error-rgb`, generated via `CheckoutCssHelper.ToRgbTriplet(...)`, e.g. `0 102 255`) plus semantic theme tokens (`--checkout-bg`, `--checkout-surface`, `--checkout-surface-subtle`, `--checkout-text`, `--checkout-text-muted`, `--checkout-border`). Stripe Elements adapters also read these custom properties so embedded payment iframes match custom themes automatically. Omitting them breaks button hovers, focus rings, alert backgrounds, and custom/dark theme contrast.
+!!! warning "Preserve `--color-*-rgb`, `--checkout-*`, and `--font-*` CSS variables when overriding `_Layout.cshtml`"
+    Merchello's `checkout.css` uses Tailwind opacity utilities backed by space-separated RGB triplets (`--color-primary-rgb`, `--color-accent-rgb`, `--color-error-rgb`, generated via `CheckoutCssHelper.ToRgbTriplet(...)`, e.g. `0 102 255`), `--color-primary-contrast` (auto-contrasting primary button text), semantic theme tokens (`--checkout-bg`, `--checkout-surface`, `--checkout-surface-subtle`, `--checkout-text`, `--checkout-text-muted`, `--checkout-border`, `--checkout-header-bg`, `--checkout-header-text`), and font stacks (`--font-heading`, `--font-body`). Stripe Elements adapters also read these custom properties so embedded payment iframes match custom themes automatically. Omitting them breaks button hovers, focus rings, alert backgrounds, and custom/dark theme contrast.
 
 !!! warning "Display & Multi-Currency Invariant"
     Render pre-calculated `Display*` and `TaxInclusive*` properties on `CheckoutViewModel` directly; never calculate totals, tax, or FX in Razor or JS ([Multi-Currency Overview](../multi-currency/multi-currency-overview.md)).
@@ -110,7 +113,7 @@ To add trust badges, notices, or promo banners without rebuilding the checkout U
 - **Confirmation & post-purchase protection:** Verifies the Data Protection-signed, time-bound `Merchello.ConfirmationToken` cookie (`ct1:...`) bound to `invoiceId`, sends `Cache-Control: no-store, no-cache, must-revalidate, max-age=0`, and clears `MerchBasketId` + `merchello:Basket`.
 
 ??? info "Reference: Built-In RCL Views & `CheckoutViewModel`"
-    ### Built-In Views (`~/App_Plugins/Merchello/Views/Checkout/`)
+    ### Built-In Checkout Views (`~/App_Plugins/Merchello/Views/Checkout/`)
 
     | View | Route / Step | Model |
     |------|--------------|-------|
@@ -118,10 +121,24 @@ To add trust badges, notices, or promo banners without rebuilding the checkout U
     | `Confirmation.cshtml` | `/checkout/confirmation/{invoiceId}` | `CheckoutViewModel` |
     | `PostPurchase.cshtml` | `/checkout/post-purchase/{invoiceId}` | `CheckoutViewModel` |
     | `Return.cshtml` / `Cancel.cshtml` | `/checkout/return`, `/checkout/cancel` | `CheckoutViewModel` |
-    | `RecoveryStatus.cshtml` / `RecoveryUnsubscribe.cshtml` | `/checkout/recover/{token}` (error/expired status) &amp; `/checkout/recovery/unsubscribe` | Recovery status / unsubscribe view model |
-    | `ResetPassword.cshtml` | `/checkout/reset-password` (`CheckoutPasswordResetController`) | `PasswordResetViewModel` |
+    | `OrderLookup.cshtml` | `/checkout/order-lookup` | `OrderLookupViewModel` |
+    | `OrderStatus.cshtml` | `/checkout/order-status/{token}` | `OrderStatusPageViewModel` |
+    | `RecoveryStatus.cshtml` | `/checkout/recover/{token}` (error/expired status) | `CheckoutRecoveryStatusViewModel` |
+    | `RecoveryUnsubscribe.cshtml` | `/checkout/recovery/unsubscribe` | `CheckoutRecoveryUnsubscribeViewModel` |
+    | `ResetPassword.cshtml` | `/checkout/reset-password` | `PasswordResetViewModel` |
+    | `ActivateAccount.cshtml` | `/account/activate` | `AccountActivationViewModel` |
+    | `MarketingConsentConfirm.cshtml` | `/marketing/confirm` | `MarketingConsentConfirmViewModel` |
+    | `PolicyPage.cshtml` | `/checkout/refund-policy`, `/checkout/shipping-policy` | `CheckoutPolicyPageViewModel` |
+    | `Terms.cshtml`, `Privacy.cshtml`, `RefundPolicy.cshtml`, `ShippingPolicy.cshtml` | Default fallback templates when DB policy rich text is unconfigured (custom `{key}` modals check `~/Views/Checkout/{Key}.cshtml` first) | None |
     | `_Layout.cshtml`, `_OrderSummary.cshtml` | Shared checkout layout and confirmation order summary partial | `CheckoutViewModel` |
-    | `Terms.cshtml`, `Privacy.cshtml` | Reference templates (`terms`/`privacy` use DB-backed policies; custom `{key}` modals check `~/Views/Checkout/{Key}.cshtml` first) | None |
+
+    ### Built-In Reviews & Waitlist Views (`~/App_Plugins/Merchello/Views/{Reviews,Waitlist}/`)
+
+    | View | Route | Model |
+    |------|-------|-------|
+    | `Views/Reviews/Submit.cshtml` | `/reviews/submit/{token}` | `ReviewSubmissionViewModel` |
+    | `Views/Reviews/Unsubscribe.cshtml` | `/reviews/unsubscribe` | `ReviewUnsubscribeViewModel` |
+    | `Views/Waitlist/Unsubscribe.cshtml` | `/waitlist/unsubscribe` | `BackInStockUnsubscribeController.WaitlistUnsubscribeViewModel` |
 
     ### `CheckoutViewModel` Properties
 
@@ -129,10 +146,11 @@ To add trust badges, notices, or promo banners without rebuilding the checkout U
     |-------|------------|
     | **Core** | `Step`, `Settings` (`CheckoutSettings`), `Store` (`StoreSettings`), `Basket?`, `Session?` |
     | **Hydration & Mode** | `InitialState` (`CheckoutStateDto?`), `IsSimpleMode`, `IsDigitalOnly`, `IsSinglePageCheckout` |
+    | **Multi-Store & Localization** | `StoreKey`, `StoreHomeUrl`, `CheckoutBaseUrl`, `LayoutViewName`, `Culture`, `LocalizedStrings` |
     | **Location & Shipping** | `BillingCountries`, `ShippingCountries`, `ShippingGroups`, `DefaultCountryCode`, `DefaultStateCode` |
     | **Display Currency** | `DisplayCurrencyCode`, `DisplayCurrencySymbol`, `ExchangeRate`, `CurrencyDecimalPlaces`, `DisplayTotal`, `DisplaySubTotal`, `DisplayShipping`, `DisplayTax`, `DisplayDiscount` |
     | **Tax-Inclusive** | `DisplayPricesIncTax`, `TaxInclusiveDisplaySubTotal`, `FormattedTaxInclusiveDisplaySubTotal`, `TaxInclusiveDisplayDiscount`, `TaxIncludedMessage` |
-    | **UI & Auth** | `HasItems`, `ShowDiscountCode`, `IsLoggedIn`, `MemberEmail`, `HasDigitalProducts`, `LogoPositionClass` |
+    | **UI, Auth & Recovery** | `HasItems`, `ShowDiscountCode`, `IsLoggedIn`, `MemberEmail`, `HasDigitalProducts`, `LogoPositionClass`, `RecoveryNotice`, `RecoveryWarnings` |
     | **Confirmation & SDKs** | `Confirmation` (`OrderConfirmationDto?`), `ConfirmationUpsells` (`List<UpsellSuggestionDto>`), `LineItemsJson`, `AddressLookup` (`AddressLookupClientConfigDto?`), `ExpressCheckoutConfig` (`ExpressCheckoutConfigDto?`) |
 
 ## Next Steps

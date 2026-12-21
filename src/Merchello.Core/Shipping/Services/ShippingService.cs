@@ -1,5 +1,6 @@
 using System.Globalization;
 using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Strategies;
 using Merchello.Core.Checkout.Strategies.Interfaces;
@@ -16,7 +17,9 @@ using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Dtos;
+using Merchello.Core.Shipping.Extensions;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Providers.Interfaces;
 using Merchello.Core.Shipping.Services.Interfaces;
@@ -41,7 +44,9 @@ public class ShippingService(
     IShippingCostResolver? shippingCostResolver = null,
     IMerchelloMultiStoreService? multiStoreService = null,
     IStoreContext? storeContext = null,
-    IWarehouseProviderConfigService? warehouseProviderConfigService = null) : IShippingService
+    IWarehouseProviderConfigService? warehouseProviderConfigService = null,
+    ICurrencyService? currencyService = null,
+    ITaxService? taxService = null) : IShippingService
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -49,6 +54,9 @@ public class ShippingService(
 
     private Task<HashSet<Guid>?> GetActiveStoreAllowedWarehouseIdsAsync(CancellationToken ct) =>
         storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, ct);
+
+    private Task<HashSet<Guid>?> GetActiveStoreAllowedProductRootIdsAsync(CancellationToken ct) =>
+        storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
 
     /// <summary>
     /// Calculates the aggregate stock status based on available stock, track stock setting, and threshold.
@@ -217,6 +225,12 @@ public class ShippingService(
             string? destinationStateCode,
             CancellationToken cancellationToken)
     {
+        var allowedProductRootIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
+        if (allowedProductRootIds is { Count: 0 })
+        {
+            return (null, new WarehouseStockResult(0, false, false, null), StockStatus.OutOfStock);
+        }
+
         Products.Models.Product? product;
         Dictionary<Guid, (bool TrackStock, int AvailableStock)>? explodedBundleWarehouseStock = null;
         using (var scope = efCoreScopeProvider.CreateScope())
@@ -311,7 +325,7 @@ public class ShippingService(
             scope.Complete();
         }
 
-        if (product == null)
+        if (product == null || (allowedProductRootIds != null && !allowedProductRootIds.Contains(product.ProductRootId)))
         {
             return (null, new WarehouseStockResult(0, false, false, null), StockStatus.OutOfStock);
         }
@@ -369,8 +383,10 @@ public class ShippingService(
         var basket = parameters.Basket;
         var shippingAddress = parameters.ShippingAddress;
         var selectedShippingOptions = parameters.SelectedShippingOptions ?? [];
+        var isPickupMode = string.Equals(parameters.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase) ||
+            selectedShippingOptions.Values.Any(SelectionKeyExtensions.IsLocalPickup);
 
-        if (string.IsNullOrWhiteSpace(shippingAddress.CountryCode))
+        if (!isPickupMode && string.IsNullOrWhiteSpace(shippingAddress.CountryCode))
         {
             logger.LogWarning("Shipping address must have a valid country code");
             return new ShippingSelectionResult
@@ -382,6 +398,8 @@ public class ShippingService(
                 Total = basket.Total
             };
         }
+
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(cancellationToken);
 
         var productIds = basket.LineItems
             .Where(li => li.ProductId.HasValue)
@@ -433,7 +451,7 @@ public class ShippingService(
                 }
                 else
                 {
-                    // Default strategy only needs warehouses referenced by products in the basket.
+                    // Default strategy needs warehouses referenced by products in the basket plus store-allowed local pickup warehouses.
                     var warehouseIds = loadedProducts.Values
                         .SelectMany(p => p.ProductRoot?.ProductRootWarehouses ?? [])
                         .Select(prw => prw.WarehouseId)
@@ -441,13 +459,24 @@ public class ShippingService(
                         .Distinct()
                         .ToList();
 
-                    loadedWarehouses = warehouseIds.Count == 0
-                        ? []
-                        : await db.Warehouses
-                            .AsNoTracking()
-                            .Include(w => w.ShippingOptions)
-                            .Where(w => warehouseIds.Contains(w.Id))
+                    var warehouseQuery = db.Warehouses
+                        .AsNoTracking()
+                        .Include(w => w.ShippingOptions)
+                        .AsQueryable();
+
+                    if (allowedWarehouseIds != null)
+                    {
+                        var allowedPickupIds = allowedWarehouseIds;
+                        loadedWarehouses = await warehouseQuery
+                            .Where(w => warehouseIds.Contains(w.Id) || (w.AllowLocalPickup && allowedPickupIds.Contains(w.Id)))
                             .ToDictionaryAsync(w => w.Id, cancellationToken);
+                    }
+                    else
+                    {
+                        loadedWarehouses = await warehouseQuery
+                            .Where(w => warehouseIds.Contains(w.Id) || w.AllowLocalPickup)
+                            .ToDictionaryAsync(w => w.Id, cancellationToken);
+                    }
                 }
 
                 return (loadedProducts, loadedWarehouses);
@@ -456,6 +485,20 @@ public class ShippingService(
         }
 
         // Build the grouping context
+        var extendedData = new Dictionary<string, object>();
+        if (!string.IsNullOrWhiteSpace(parameters.FulfillmentMode))
+        {
+            extendedData[Constants.Shipping.FulfillmentModeContextKey] = parameters.FulfillmentMode;
+        }
+        if (parameters.SelectedPickupWarehouseId.HasValue)
+        {
+            extendedData[Constants.Shipping.SelectedPickupWarehouseIdContextKey] = parameters.SelectedPickupWarehouseId.Value;
+        }
+        if (allowedWarehouseIds != null)
+        {
+            extendedData[Constants.Shipping.AllowedWarehouseIdsContextKey] = allowedWarehouseIds;
+        }
+
         var context = new OrderGroupingContext
         {
             Basket = basket,
@@ -466,7 +509,8 @@ public class ShippingService(
             Products = products,
             Warehouses = warehouses,
             SelectedShippingOptions = selectedShippingOptions,
-            ReleasableReservations = parameters.ReleasableReservations
+            ReleasableReservations = parameters.ReleasableReservations,
+            ExtendedData = extendedData
         };
 
         // Get the configured strategy and execute grouping
@@ -524,6 +568,7 @@ public class ShippingService(
         return new ShippingSelectionResult
         {
             WarehouseGroups = warehouseGroups,
+            AvailablePickupLocations = groupingResult.AvailablePickupLocations,
             Errors = groupingResult.Errors,
             StockErrors = groupingResult.StockErrors,
             SubTotal = groupingResult.SubTotal,
@@ -668,11 +713,18 @@ public class ShippingService(
         }
 
         var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(cancellationToken);
-        var storeCurrencyCode = _storeSettingsService != null
-            ? (await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello.StoreCurrencyCode
-            : _settings.StoreCurrencyCode;
+        var runtimeSettings = _storeSettingsService != null
+            ? await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)
+            : null;
+        var effectiveSettings = runtimeSettings?.Merchello ?? _settings;
+        var storeCurrencyCode = effectiveSettings.StoreCurrencyCode;
+        var homeTaxRatesByGroup = await ShippingGroupMetricsHelper.ResolveHomeTaxRatesByGroupAsync(
+            basket,
+            effectiveSettings,
+            taxService,
+            cancellationToken);
         var flatRateWarehouseConfigs = warehouseProviderConfigService != null
-            ? (await warehouseProviderConfigService.GetByProviderAsync("flat-rate", cancellationToken))
+            ? (await warehouseProviderConfigService.GetByProviderAsync("flat-rate", cancellationToken) ?? [])
                 .ToDictionary(c => c.WarehouseId)
             : [];
 
@@ -691,6 +743,39 @@ public class ShippingService(
 
             if (string.IsNullOrEmpty(selectionKey))
             {
+                continue;
+            }
+
+            // Handle Click & Collect local pickup selection keys ("pickup:{warehouseId}")
+            if (Extensions.SelectionKeyExtensions.TryParseLocalPickup(selectionKey, out var pickupWarehouseId))
+            {
+                var matchedPickup = warehouseGroup.AvailableShippingOptions.FirstOrDefault(o =>
+                    o.IsLocalPickup &&
+                    (o.PickupWarehouseId == pickupWarehouseId ||
+                     string.Equals(o.SelectionKey, selectionKey, StringComparison.OrdinalIgnoreCase)))
+                    ?? shippingResult.AvailablePickupLocations.FirstOrDefault(o =>
+                        o.PickupWarehouseId == pickupWarehouseId ||
+                        string.Equals(o.SelectionKey, selectionKey, StringComparison.OrdinalIgnoreCase));
+
+                var pickupLabel = !string.IsNullOrWhiteSpace(matchedPickup?.ServiceName)
+                    ? matchedPickup.ServiceName
+                    : (!string.IsNullOrWhiteSpace(matchedPickup?.Name)
+                        ? $"Local Pickup — {matchedPickup.Name}"
+                        : "Local Pickup");
+
+                shipmentSummaries.Add(new ShipmentSummary
+                {
+                    ShippingMethodName = pickupLabel,
+                    DeliveryTimeDescription = matchedPickup?.ExpectedReadyTimeLabel ?? string.Empty,
+                    ShippingCost = 0m,
+                    LineItems = warehouseGroup.LineItems.Select(li => new ShipmentLineItemSummary
+                    {
+                        Name = li.Name,
+                        Sku = li.Sku,
+                        Quantity = li.Quantity,
+                        Amount = li.Amount
+                    }).ToList()
+                });
                 continue;
             }
 
@@ -751,11 +836,22 @@ public class ShippingService(
                         markupPercent = whConfig.GetMarkupForService(serviceCodeForConfig);
                     }
 
-                    var (groupWeightKg, groupSubTotal, groupTax, groupQuantity) = ComputeGroupMetricsForFallback(
-                        warehouseGroup,
+                    var groupMetrics = ShippingGroupMetricsHelper.ComputeGroupMetrics(
+                        warehouseGroup.LineItems,
+                        li => li.LineItemId,
+                        li => li.Quantity,
+                        li => li.Amount,
                         basket,
                         basketLineItemsById,
-                        productsById);
+                        productsById,
+                        storeCurrencyCode,
+                        currencyService,
+                        effectiveSettings.EnableCrossBorderDynamicVat,
+                        homeTaxRatesByGroup);
+                    var groupWeightKg = groupMetrics.WeightKg;
+                    var groupSubTotal = groupMetrics.NetSubTotal;
+                    var groupTax = groupMetrics.TaxAmount;
+                    var groupQuantity = groupMetrics.Quantity;
 
                     var hasOrderTiers = shippingOption.PriceTiers.Count > 0 || shippingOption.QuantityTiers.Count > 0;
                     resolvedCost = hasOrderTiers
@@ -888,6 +984,16 @@ public class ShippingService(
             };
         }
 
+        var allowedProductRootIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
+        if (allowedProductRootIds is { Count: 0 })
+        {
+            return new ProductShippingOptionsResultDto
+            {
+                CanShipToLocation = false,
+                Message = "Product not found"
+            };
+        }
+
         var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(cancellationToken);
 
         // Build enabled provider and live-rate capability lookups.
@@ -922,7 +1028,7 @@ public class ShippingService(
                 .AsSplitQuery()
                 .FirstOrDefaultAsync(p => p.Id == productId, cancellationToken);
 
-            if (product == null)
+            if (product == null || (allowedProductRootIds != null && !allowedProductRootIds.Contains(product.ProductRootId)))
             {
                 return new ProductShippingOptionsResultDto
                 {
@@ -1268,80 +1374,6 @@ public class ShippingService(
             AggregateStockStatusLabel = aggregateStockStatus.ToLabel(),
             AggregateStockStatusCssClass = aggregateStockStatus.ToCssClass()
         };
-    }
-
-    private static (decimal WeightKg, decimal SubTotal, decimal Tax, int Quantity) ComputeGroupMetricsForFallback(
-        WarehouseShippingGroup warehouseGroup,
-        Basket basket,
-        Dictionary<Guid, Accounting.Models.LineItem> basketLineItemsById,
-        Dictionary<Guid, Products.Models.Product> productsById)
-    {
-        var isTaxExemptBasket = basket.GetProtectedExtendedData().TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var exemptVal) &&
-                                bool.TryParse(exemptVal, out var parsedExempt) && parsedExempt;
-
-        decimal totalWeightKg = 0m;
-        decimal subTotal = 0m;
-        decimal tax = 0m;
-        var quantity = 0;
-
-        foreach (var groupLine in warehouseGroup.LineItems)
-        {
-            var qty = Math.Max(0, groupLine.Quantity);
-            quantity += qty;
-            var lineTotal = groupLine.Amount * qty;
-            subTotal += lineTotal;
-
-            if (!basketLineItemsById.TryGetValue(groupLine.LineItemId, out var basketLine))
-            {
-                continue;
-            }
-
-            if (!basket.PricesIncludeTax && !isTaxExemptBasket && basketLine.IsTaxable && basketLine.TaxRate > 0m)
-            {
-                tax += Math.Round(lineTotal * (basketLine.TaxRate / 100m), 2, MidpointRounding.AwayFromZero);
-            }
-
-            if (basketLine.ProductId.HasValue && productsById.TryGetValue(basketLine.ProductId.Value, out var product))
-            {
-                var packages = product.PackageConfigurations.Count > 0
-                    ? product.PackageConfigurations
-                    : product.ProductRoot?.DefaultPackageConfigurations ?? [];
-                var unitWeight = packages.Sum(p => p.Weight);
-                totalWeightKg += unitWeight * qty;
-            }
-
-            var splitRatio = basketLine.Quantity > 0
-                ? (decimal)qty / basketLine.Quantity
-                : 1m;
-
-            foreach (var addon in basket.LineItems.Where(li => li.IsAddonLinkedToParent(basketLine)))
-            {
-                var effectiveAddonQty = addon.Quantity * splitRatio;
-                var addonTotal = addon.Amount * effectiveAddonQty;
-                subTotal += addonTotal;
-                if (!basket.PricesIncludeTax && !isTaxExemptBasket && addon.IsTaxable && addon.TaxRate > 0m)
-                {
-                    tax += Math.Round(addonTotal * (addon.TaxRate / 100m), 2, MidpointRounding.AwayFromZero);
-                }
-
-                if (addon.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.WeightKg, out var weightObj))
-                {
-                    var unwrapped = weightObj.UnwrapJsonElement();
-                    if (unwrapped is decimal d && d > 0m)
-                    {
-                        totalWeightKg += d * effectiveAddonQty;
-                    }
-                    else if (unwrapped != null &&
-                             decimal.TryParse(unwrapped.ToString(), NumberStyles.Any, CultureInfo.InvariantCulture, out var parsedWeight) &&
-                             parsedWeight > 0m)
-                    {
-                        totalWeightKg += parsedWeight * effectiveAddonQty;
-                    }
-                }
-            }
-        }
-
-        return (totalWeightKg, subTotal, tax, quantity);
     }
 }
 

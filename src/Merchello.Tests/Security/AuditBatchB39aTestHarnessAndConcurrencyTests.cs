@@ -218,7 +218,7 @@ public class AuditBatchB39aTestHarnessAndConcurrencyTests
         var row = await competitorDb.GiftCards.SingleAsync(g => g.Id == cardId);
         staleRead.Arm(cardId, row.CurrentBalance, row.ConcurrencyStamp);
         row.CurrentBalance += competingDelta;
-        row.ConcurrencyStamp = Guid.NewGuid().ToString("N");
+        // S14-09: Do NOT rotate ConcurrencyStamp manually — MerchelloDbContext.UpdateConcurrencyTokens() must auto-rotate it.
         await competitorDb.SaveChangesAsync();
     }
 

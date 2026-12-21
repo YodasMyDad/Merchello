@@ -170,6 +170,75 @@ internal static class StoreRoutingHelper
     }
 
     /// <summary>
+    /// Resolves a safe storefront home URL for the active store. Only returns <c>/{prefix}/</c> when an
+    /// Umbraco content root or domain actually exists for that path prefix; host-agnostic path-prefix stores
+    /// without a dedicated Umbraco root fall back to <c>/</c> so "Return to store" links never 404.
+    /// </summary>
+    public static string ResolveSafeStoreHomeUrl(
+        HttpContext? httpContext,
+        IUmbracoContextAccessor? umbracoContextAccessor = null)
+    {
+        var prefix = GetStashedPathPrefix(httpContext);
+        if (string.IsNullOrEmpty(prefix))
+        {
+            return "/";
+        }
+
+        IUmbracoContext? umbracoContext = null;
+        if (umbracoContextAccessor != null)
+        {
+            umbracoContextAccessor.TryGetUmbracoContext(out umbracoContext);
+        }
+
+        return HasUmbracoRootForPrefix(httpContext, umbracoContext, prefix) ? $"{prefix}/" : "/";
+    }
+
+    public static bool HasUmbracoRootForPrefix(
+        HttpContext? httpContext,
+        IUmbracoContext? umbracoContext,
+        string normalizedPrefix)
+    {
+        if (umbracoContext == null)
+        {
+            return false;
+        }
+
+        if (httpContext?.Items.TryGetValue(StashedRootKeyItemKey, out var rootObj) == true &&
+            rootObj is Guid rootKey &&
+            rootKey != Guid.Empty &&
+            umbracoContext.Content?.GetById(rootKey) != null)
+        {
+            return true;
+        }
+
+        var domains = umbracoContext.Domains?.GetAll(includeWildcards: false);
+        if (domains != null)
+        {
+            foreach (var domain in domains)
+            {
+                var domainPath = domain.Name;
+                if (Uri.TryCreate(domainPath, UriKind.Absolute, out var uri))
+                {
+                    domainPath = uri.AbsolutePath;
+                }
+                else if (domainPath.Contains('/'))
+                {
+                    var slashIndex = domainPath.IndexOf('/');
+                    domainPath = domainPath[slashIndex..];
+                }
+
+                var domainPrefix = NormalizePathPrefix(domainPath);
+                if (string.Equals(domainPrefix, normalizedPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Returns <c>true</c> when <paramref name="redirectUrl"/> targets the checkout post-purchase step,
     /// matching both default (<c>/checkout/post-purchase/...</c>) and path-prefixed
     /// (<c>/{prefix}/checkout/post-purchase/...</c>) local routes.

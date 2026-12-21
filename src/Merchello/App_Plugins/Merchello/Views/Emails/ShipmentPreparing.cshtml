@@ -1,6 +1,8 @@
 @using Merchello.Core.Email.Models
 @using Merchello.Core.Notifications.Shipment
+@using Merchello.Core.Shipping.Models
 @using Merchello.Email.Extensions
+@using Merchello.Email.Services
 @model EmailModel<ShipmentCreatedNotification>
 @{
     var shipment = Model.Notification.Shipment;
@@ -9,21 +11,43 @@
     var customerName = !string.IsNullOrWhiteSpace(shipment.Address?.Name)
         ? shipment.Address.Name
         : (!string.IsNullOrWhiteSpace(invoice?.BillingAddress?.Name) ? invoice.BillingAddress.Name : "there");
+    var isLocalPickup = shipment.Order?.FulfillmentType == ShipmentType.LocalPickup;
+    var isGift = invoice?.IsGift == true;
+    var warehouse = shipment.Warehouse;
+    var destinationAddress = isLocalPickup ? (warehouse?.Address ?? shipment.Address) : shipment.Address;
+    var openHours = isLocalPickup
+        ? (warehouse?.PickupOperatingHours ?? [])
+            .Where(h => h.IsOpen && !string.IsNullOrWhiteSpace(h.OpenTime) && !string.IsNullOrWhiteSpace(h.CloseTime))
+            .ToList()
+        : [];
+    var mjml = Html.Mjml() as MjmlHelper;
+    var emailTitle = isLocalPickup
+        ? $"Preparing Your Pickup Order - Order #{orderNumber}"
+        : $"Preparing Your Shipment - Order #{orderNumber}";
+    var emailPreview = isLocalPickup
+        ? "Your order is being prepared for pickup"
+        : "Your order is being packed for dispatch";
 }
 
-@Html.Mjml().EmailStart(
-    $"Preparing Your Shipment - Order #{orderNumber}",
-    "Your order is being packed for dispatch")
+@(mjml != null
+    ? mjml.EmailStart(emailTitle, emailPreview, invoice?.Culture)
+    : Html.Mjml().EmailStart(emailTitle, emailPreview))
 
 @Html.Mjml().Header(Model.Store)
 
 <mj-section>
   <mj-column>
-    @Html.Mjml().Heading("We're Preparing Your Order")
+    @Html.Mjml().Heading(isLocalPickup ? "We're Preparing Your Pickup Order" : "We're Preparing Your Order")
     @Html.Mjml().Text($"Hi {customerName},")
     <mj-text>
-      Good news! Your shipment for order <strong>#@orderNumber</strong> is being prepared at our warehouse.
-      We'll send you tracking details as soon as it leaves our facility.
+      @if (isLocalPickup)
+      {
+        <text>Good news! Your order <strong>#@orderNumber</strong> is being prepared for local pickup@if (!string.IsNullOrWhiteSpace(warehouse?.Name)) { <text> at <strong>@warehouse!.Name</strong></text> }. We'll email you as soon as it's ready to collect.</text>
+      }
+      else
+      {
+        <text>Good news! Your shipment for order <strong>#@orderNumber</strong> is being prepared at our warehouse. We'll send you tracking details as soon as it leaves our facility.</text>
+      }
     </mj-text>
   </mj-column>
 </mj-section>
@@ -32,16 +56,50 @@
 {
 <mj-section padding="0 20px">
   <mj-column>
-    @Html.Mjml().LineItemsTable(shipment.LineItems, invoice?.CurrencyCode, invoice?.CurrencySymbol)
+    @(mjml != null
+        ? mjml.LineItemsTable(shipment.LineItems, invoice?.CurrencyCode, invoice?.CurrencySymbol, isGift, invoice?.Culture)
+        : Html.Mjml().LineItemsTable(shipment.LineItems, invoice?.CurrencyCode, invoice?.CurrencySymbol))
   </mj-column>
 </mj-section>
 }
 
-@if (shipment.Address != null)
+@if (destinationAddress != null)
 {
 <mj-section>
   <mj-column>
-    @Html.Mjml().AddressBlock(shipment.Address, "Shipping Address")
+    @Html.Mjml().AddressBlock(destinationAddress, isLocalPickup ? (!string.IsNullOrWhiteSpace(warehouse?.Name) ? $"Pickup Location — {warehouse.Name}" : "Pickup Location") : "Shipping Address")
+  </mj-column>
+</mj-section>
+}
+
+@if (isLocalPickup && (!string.IsNullOrWhiteSpace(warehouse?.PickupInstructions) || !string.IsNullOrWhiteSpace(warehouse?.ExpectedReadyTimeLabel) || openHours.Count > 0))
+{
+<mj-section padding="10px 20px">
+  <mj-column background-color="#f8f9fa" border-radius="6px" padding="16px">
+    @if (!string.IsNullOrWhiteSpace(warehouse?.ExpectedReadyTimeLabel))
+    {
+      <mj-text><strong>Expected Ready Time:</strong> @warehouse.ExpectedReadyTimeLabel</mj-text>
+    }
+    @if (!string.IsNullOrWhiteSpace(warehouse?.PickupInstructions))
+    {
+      <mj-text><strong>Pickup Instructions:</strong> @warehouse.PickupInstructions</mj-text>
+    }
+    @if (openHours.Count > 0)
+    {
+      <mj-text>
+        <strong>Opening Hours:</strong>
+        @string.Join(" · ", openHours.Select(h => $"{h.DayOfWeek.ToString()[..3]}: {h.OpenTime}–{h.CloseTime}"))
+      </mj-text>
+    }
+  </mj-column>
+</mj-section>
+}
+
+@if (!string.IsNullOrWhiteSpace(Model.OrderStatusUrl))
+{
+<mj-section>
+  <mj-column>
+    @Html.Mjml().Button(isLocalPickup ? "View Order & Pickup Details" : "View Order Status", Model.OrderStatusUrl)
   </mj-column>
 </mj-section>
 }
@@ -49,7 +107,7 @@
 <mj-section>
   <mj-column>
     <mj-text>
-      If you have any questions about your shipment, contact us@if (!string.IsNullOrEmpty(Model.Store.Email)) { <text> at <a href="mailto:@Model.Store.Email">@Model.Store.Email</a></text> }.
+      If you have any questions about your @(isLocalPickup ? "pickup" : "shipment"), contact us@if (!string.IsNullOrEmpty(Model.Store.Email)) { <text> at <a href="mailto:@Model.Store.Email">@Model.Store.Email</a></text> }.
     </mj-text>
   </mj-column>
 </mj-section>

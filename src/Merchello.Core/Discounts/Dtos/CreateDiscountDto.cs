@@ -39,4 +39,8 @@ public class CreateDiscountDto
     public List<DiscountTier>? Tiers { get; set; }
     public bool IsBulkCodePool { get; set; }
     public DiscountRewardType RewardType { get; set; } = DiscountRewardType.Standard;
+    public decimal? MaxDiscountAmount { get; set; }
+    public bool FirstOrderOnly { get; set; }
+    public List<string>? AllowedChannels { get; set; }
+    public List<Guid>? AllowedMarketIds { get; set; }
 }

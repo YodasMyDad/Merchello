@@ -9,6 +9,7 @@ using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Notifications.Warehouse;
 using Merchello.Core.Products.Factories;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Products.Services;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -206,8 +207,9 @@ public class WarehouseService(
             candidateWarehouses = regionEligibleWarehouses;
         }
 
-        // Collect eligible warehouses with stock info for potential multi-warehouse allocation
+        // Collect eligible warehouses with stock info for potential multi-warehouse allocation or backorder fallback
         List<(Warehouse warehouse, int availableStock, bool trackStock)> warehousesWithStock = [];
+        List<Warehouse> backorderCapableWarehouses = [];
 
         var isExplodedBundle = product.IsBundle &&
             product.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents &&
@@ -218,12 +220,13 @@ public class WarehouseService(
         {
             if (isExplodedBundle)
             {
-                var bundleFloorStock = await productBundleService!.CalculateBundleAvailableStockAsync(
+                var bundleCapacity = await productBundleService!.CalculateBundleStockCapacityAsync(
                     product.Id,
                     warehouse.Id,
                     parameters.AlreadyAllocatedStock,
                     parameters.ReleasableReservations,
                     cancellationToken);
+                var bundleFloorStock = bundleCapacity.ImmediateAvailable;
 
                 if (bundleFloorStock == int.MaxValue)
                 {
@@ -252,6 +255,15 @@ public class WarehouseService(
                         Warehouse = warehouse,
                         AvailableStock = effectiveBundleAvail
                     };
+                }
+
+                // Track backorder-capable warehouses for exploded bundles when all required tracked
+                // components permit backordering within remaining backorder capacity.
+                if (bundleCapacity.AllowsBackorder &&
+                    (!bundleCapacity.MaxOrderableQuantity.HasValue ||
+                     (bundleCapacity.MaxOrderableQuantity.Value - bundleAlreadyAllocated) >= quantity))
+                {
+                    backorderCapableWarehouses.Add(warehouse);
                 }
 
                 continue;
@@ -326,6 +338,17 @@ public class WarehouseService(
                 };
             }
 
+            // Track backorder-capable warehouses for Phase 3 fallback (in priority order)
+            if (productWarehouse.AllowBackorder)
+            {
+                var backorderCapacityOk = !productWarehouse.BackorderLimit.HasValue ||
+                    ((long)productWarehouse.Stock + productWarehouse.BackorderLimit.Value - effectiveReservedStock - alreadyAllocated) >= quantity;
+                if (backorderCapacityOk)
+                {
+                    backorderCapableWarehouses.Add(warehouse);
+                }
+            }
+
             logger.LogDebug(
                 "Warehouse {WarehouseId} ({WarehouseName}) has insufficient available stock: {Available} < {Required} (Stock: {Stock}, Reserved: {Reserved}, AlreadyAllocated: {AlreadyAllocated})",
                 warehouse.Id,
@@ -385,7 +408,27 @@ public class WarehouseService(
             }
         }
 
-        // No suitable warehouse found (single or multi)
+        // PHASE 3: Backorder fallback — select the highest-priority eligible warehouse that permits backorders
+        // and has remaining backorder capacity for the requested quantity.
+        if (backorderCapableWarehouses.Count > 0)
+        {
+            var selectedBackorderWarehouse = backorderCapableWarehouses[0];
+            logger.LogInformation(
+                "Selected warehouse {WarehouseId} ({WarehouseName}) for backorder of product {ProductId} (quantity: {Quantity})",
+                selectedBackorderWarehouse.Id,
+                selectedBackorderWarehouse.Name,
+                product.Id,
+                quantity);
+
+            return new WarehouseSelectionResult
+            {
+                Warehouse = selectedBackorderWarehouse,
+                AvailableStock = 0,
+                IsBackorder = true
+            };
+        }
+
+        // No suitable warehouse found (single, multi, or backorder)
         var countryDisplay = !string.IsNullOrEmpty(shippingAddress.Country)
             ? shippingAddress.Country
             : shippingAddress.CountryCode;
@@ -409,12 +452,21 @@ public class WarehouseService(
     {
         var result = new CrudResult<Warehouse>();
 
+        if (!ValidatePickupOperatingHours(parameters.PickupOperatingHours, result))
+        {
+            return result;
+        }
+
         var warehouse = warehouseFactory.Create(parameters.Name, parameters.Address);
         warehouse.Code = parameters.Code;
         warehouse.SupplierId = parameters.SupplierId;
         warehouse.AutomationMethod = parameters.AutomationMethod;
         warehouse.ExtendedData = parameters.ExtendedData ?? [];
         warehouse.FulfilmentProviderConfigurationId = parameters.FulfilmentProviderConfigurationId;
+        warehouse.AllowLocalPickup = parameters.AllowLocalPickup;
+        warehouse.PickupInstructions = NormalizeOptionalPickupText(parameters.PickupInstructions, 2000);
+        warehouse.ExpectedReadyTimeLabel = NormalizeOptionalPickupText(parameters.ExpectedReadyTimeLabel, 200);
+        warehouse.SetPickupOperatingHours(NormalizePickupOperatingHours(parameters.PickupOperatingHours));
 
         // Build service regions list before publishing creating notification so handlers can inspect/modify them
         List<WarehouseServiceRegion> serviceRegions = [];
@@ -547,6 +599,11 @@ public class WarehouseService(
             return result;
         }
 
+        if (!ValidatePickupOperatingHours(parameters.PickupOperatingHours, result))
+        {
+            return result;
+        }
+
         // Phase 1 (short read scope): Load detached warehouse and apply proposed mutations
         Warehouse? candidateWarehouse = null;
         using (var readScope = efCoreScopeProvider.CreateScope())
@@ -605,6 +662,10 @@ public class WarehouseService(
                 warehouse.AutomationMethod = candidateWarehouse.AutomationMethod;
                 warehouse.ExtendedData = candidateWarehouse.ExtendedData;
                 warehouse.FulfilmentProviderConfigurationId = candidateWarehouse.FulfilmentProviderConfigurationId;
+                warehouse.AllowLocalPickup = candidateWarehouse.AllowLocalPickup;
+                warehouse.PickupInstructions = candidateWarehouse.PickupInstructions;
+                warehouse.ExpectedReadyTimeLabel = candidateWarehouse.ExpectedReadyTimeLabel;
+                warehouse.PickupOperatingHoursJson = candidateWarehouse.PickupOperatingHoursJson;
                 warehouse.DateUpdated = DateTime.UtcNow;
 
                 await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
@@ -659,7 +720,106 @@ public class WarehouseService(
         else if (parameters.FulfilmentProviderConfigurationId.HasValue)
             warehouse.FulfilmentProviderConfigurationId = parameters.FulfilmentProviderConfigurationId;
 
+        if (parameters.AllowLocalPickup.HasValue)
+            warehouse.AllowLocalPickup = parameters.AllowLocalPickup.Value;
+
+        if (parameters.PickupInstructions != null)
+            warehouse.PickupInstructions = NormalizeOptionalPickupText(parameters.PickupInstructions, 2000);
+
+        if (parameters.ExpectedReadyTimeLabel != null)
+            warehouse.ExpectedReadyTimeLabel = NormalizeOptionalPickupText(parameters.ExpectedReadyTimeLabel, 200);
+
+        if (parameters.PickupOperatingHours != null)
+            warehouse.SetPickupOperatingHours(NormalizePickupOperatingHours(parameters.PickupOperatingHours));
+
         warehouse.DateUpdated = DateTime.UtcNow;
+    }
+
+    private static string? NormalizeOptionalPickupText(string? value, int maxLength)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var trimmed = value.Trim();
+        return trimmed.Length > maxLength ? trimmed[..maxLength] : trimmed;
+    }
+
+    private static bool ValidatePickupOperatingHours(
+        List<WarehousePickupHoursEntry>? entries,
+        CrudResult<Warehouse> result)
+    {
+        if (entries == null || entries.Count == 0)
+        {
+            return true;
+        }
+
+        foreach (var entry in entries)
+        {
+            if (!Enum.IsDefined(typeof(DayOfWeek), entry.DayOfWeek))
+            {
+                result.AddErrorMessage($"Invalid pickup operating hours day of week: {(int)entry.DayOfWeek}.");
+                return false;
+            }
+
+            if (!entry.IsOpen)
+            {
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(entry.OpenTime) || string.IsNullOrWhiteSpace(entry.CloseTime))
+            {
+                result.AddErrorMessage($"Pickup open and close times are required for {entry.DayOfWeek}.");
+                return false;
+            }
+
+            if (!TimeOnly.TryParseExact(
+                    entry.OpenTime.Trim(),
+                    "HH:mm",
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None,
+                    out var openTime) ||
+                !TimeOnly.TryParseExact(
+                    entry.CloseTime.Trim(),
+                    "HH:mm",
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None,
+                    out var closeTime))
+            {
+                result.AddErrorMessage($"Pickup hours for {entry.DayOfWeek} must use HH:mm format (e.g. 09:00 to 17:00).");
+                return false;
+            }
+
+            if (openTime >= closeTime)
+            {
+                result.AddErrorMessage($"Pickup opening time must be earlier than closing time for {entry.DayOfWeek}.");
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static List<WarehousePickupHoursEntry>? NormalizePickupOperatingHours(List<WarehousePickupHoursEntry>? entries)
+    {
+        if (entries == null || entries.Count == 0)
+        {
+            return null;
+        }
+
+        return entries
+            .GroupBy(e => e.DayOfWeek)
+            .Select(g => g.First())
+            .OrderBy(e => e.DayOfWeek)
+            .Select(e => new WarehousePickupHoursEntry
+            {
+                DayOfWeek = e.DayOfWeek,
+                IsOpen = e.IsOpen,
+                OpenTime = e.IsOpen && !string.IsNullOrWhiteSpace(e.OpenTime) ? e.OpenTime.Trim() : null,
+                CloseTime = e.IsOpen && !string.IsNullOrWhiteSpace(e.CloseTime) ? e.CloseTime.Trim() : null
+            })
+            .ToList();
     }
 
     /// <summary>
@@ -1501,6 +1661,10 @@ public class WarehouseService(
         int? effectiveReorderPoint = null;
         string? productName = null;
 
+        var stockLock = InventoryService.GetStockLock(productId, warehouseId);
+        await stockLock.WaitAsync(cancellationToken);
+        try
+        {
         for (var attempt = 1; attempt <= MaxConcurrencyRetries; attempt++)
         {
             result = new CrudResult<bool>();
@@ -1686,6 +1850,11 @@ public class WarehouseService(
                 return result;
             }
         }
+        }
+        finally
+        {
+            stockLock.Release();
+        }
 
         if (result.Success && stockChanged)
         {
@@ -1749,6 +1918,10 @@ public class WarehouseService(
         int? effectiveReorderPoint = null;
         string? productName = null;
 
+        var adjustStockLock = InventoryService.GetStockLock(parameters.ProductId, parameters.WarehouseId);
+        await adjustStockLock.WaitAsync(cancellationToken);
+        try
+        {
         for (var attempt = 1; attempt <= MaxConcurrencyRetries; attempt++)
         {
             result = new CrudResult<bool>();
@@ -1876,6 +2049,11 @@ public class WarehouseService(
                 return result;
             }
         }
+        }
+        finally
+        {
+            adjustStockLock.Release();
+        }
 
         if (result.Success && result.ResultObject)
         {
@@ -1964,6 +2142,17 @@ public class WarehouseService(
         var fromTracked = false;
         int? fromReorderPoint = null;
         string? productName = null;
+
+        var transferStockLocks = InventoryService.GetSortedStockLocks(
+            [(productId, fromWarehouseId), (productId, toWarehouseId)]);
+        var acquiredTransferLocks = 0;
+        try
+        {
+        foreach (var sem in transferStockLocks)
+        {
+            await sem.WaitAsync(cancellationToken);
+            acquiredTransferLocks++;
+        }
 
         for (var attempt = 1; attempt <= MaxConcurrencyRetries; attempt++)
         {
@@ -2142,6 +2331,14 @@ public class WarehouseService(
                 result = new CrudResult<bool>();
                 result.AddErrorMessage("Stock was modified concurrently. Please try again.");
                 return result;
+            }
+        }
+        }
+        finally
+        {
+            for (var i = acquiredTransferLocks - 1; i >= 0; i--)
+            {
+                transferStockLocks[i].Release();
             }
         }
 
@@ -2458,6 +2655,7 @@ public class WarehouseService(
                     SupplierName = w.Supplier != null ? w.Supplier.Name : null,
                     ServiceRegionCount = w.ServiceRegions.Count,
                     ShippingOptionCount = w.ShippingOptions.Count,
+                    AllowLocalPickup = w.AllowLocalPickup,
                     AddressSummary = BuildAddressSummary(w.Address),
                     DateUpdated = w.DateUpdated
                 })
@@ -2515,6 +2713,10 @@ public class WarehouseService(
                     })
                     .ToList(),
                 ShippingOptionCount = warehouse.ShippingOptions.Count,
+                AllowLocalPickup = warehouse.AllowLocalPickup,
+                PickupInstructions = warehouse.PickupInstructions,
+                ExpectedReadyTimeLabel = warehouse.ExpectedReadyTimeLabel,
+                PickupOperatingHours = warehouse.PickupOperatingHours,
                 DateCreated = warehouse.DateCreated,
                 DateUpdated = warehouse.DateUpdated
             };
@@ -2902,11 +3104,28 @@ public class WarehouseService(
     /// <inheritdoc />
     public async Task<WarehouseInventoryPageDto> GetWarehouseInventoryPagedAsync(
         WarehouseInventoryQueryParameters parameters,
+        CancellationToken cancellationToken = default) =>
+        await GetCrossLocationInventoryPagedAsync(
+            new CrossLocationInventoryQueryParameters
+            {
+                WarehouseId = parameters.WarehouseId,
+                Search = parameters.Search,
+                LowStockOnly = parameters.LowStockOnly,
+                Page = parameters.Page,
+                PageSize = parameters.PageSize
+            },
+            cancellationToken);
+
+    public async Task<WarehouseInventoryPageDto> GetCrossLocationInventoryPagedAsync(
+        CrossLocationInventoryQueryParameters parameters,
         CancellationToken cancellationToken = default)
     {
         var page = Math.Max(1, parameters.Page);
         var pageSize = Math.Clamp(parameters.PageSize, 1, 200);
-        if (!await IsWarehouseAllowedInActiveStoreAsync(parameters.WarehouseId, cancellationToken))
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(cancellationToken);
+        if (allowedWarehouseIds != null &&
+            (allowedWarehouseIds.Count == 0 ||
+             (parameters.WarehouseId.HasValue && !allowedWarehouseIds.Contains(parameters.WarehouseId.Value))))
         {
             return new WarehouseInventoryPageDto
             {
@@ -2932,6 +3151,7 @@ public class WarehouseService(
         }
 
         var fallbackThreshold = await ResolveFallbackLowStockThresholdAsync(cancellationToken);
+        var effectiveFallback = fallbackThreshold ?? 5;
 
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
@@ -2939,21 +3159,37 @@ public class WarehouseService(
             var query = db.ProductWarehouses
                 .AsNoTracking()
                 .Include(pw => pw.Product)
-                .Where(pw => pw.WarehouseId == parameters.WarehouseId);
+                    .ThenInclude(p => p.ProductRoot)
+                .Include(pw => pw.Warehouse)
+                .Where(pw => pw.Product != null && pw.Product.ProductRoot != null && !pw.Product.ProductRoot.IsDigitalProduct);
+
+            if (parameters.WarehouseId.HasValue)
+            {
+                var whId = parameters.WarehouseId.Value;
+                query = query.Where(pw => pw.WarehouseId == whId);
+            }
+            else if (allowedWarehouseIds != null)
+            {
+                query = query.Where(pw => allowedWarehouseIds.Contains(pw.WarehouseId));
+            }
 
             if (allowedProductRootIds != null)
             {
-                query = query.Where(pw => pw.Product != null && allowedProductRootIds.Contains(pw.Product.ProductRootId));
+                query = query.Where(pw => allowedProductRootIds.Contains(pw.Product.ProductRootId));
             }
 
             if (!string.IsNullOrWhiteSpace(parameters.Search))
             {
                 var term = parameters.Search.Trim().ToLower();
                 query = query.Where(pw =>
-                    (pw.Product != null && pw.Product.Name != null && pw.Product.Name.ToLower().Contains(term)) ||
-                    (pw.Product != null && pw.Product.Sku != null && pw.Product.Sku.ToLower().Contains(term)));
+                    (pw.Product.Name != null && pw.Product.Name.ToLower().Contains(term)) ||
+                    (pw.Product.ProductRoot.RootName != null && pw.Product.ProductRoot.RootName.ToLower().Contains(term)) ||
+                    (pw.Product.Sku != null && pw.Product.Sku.ToLower().Contains(term)) ||
+                    (pw.Product.ProductRoot.Vendor != null && pw.Product.ProductRoot.Vendor.ToLower().Contains(term)) ||
+                    (pw.Warehouse != null && pw.Warehouse.Name != null && pw.Warehouse.Name.ToLower().Contains(term)));
             }
 
+            var statusFilter = parameters.StockStatus?.Trim().ToLowerInvariant();
             if (parameters.LowStockOnly)
             {
                 query = query.Where(pw =>
@@ -2961,53 +3197,147 @@ public class WarehouseService(
                     ((pw.ReorderPoint.HasValue && (pw.Stock - pw.ReservedStock) <= pw.ReorderPoint.Value) ||
                      (!pw.ReorderPoint.HasValue && fallbackThreshold.HasValue && (pw.Stock - pw.ReservedStock) <= fallbackThreshold.Value)));
             }
+            else if (statusFilter == "low-stock")
+            {
+                query = query.Where(pw =>
+                    pw.TrackStock &&
+                    (pw.Stock - pw.ReservedStock) > 0 &&
+                    ((pw.ReorderPoint.HasValue && (pw.Stock - pw.ReservedStock) <= pw.ReorderPoint.Value) ||
+                     (!pw.ReorderPoint.HasValue && (pw.Stock - pw.ReservedStock) <= effectiveFallback)));
+            }
+            else if (statusFilter == "out-of-stock")
+            {
+                query = query.Where(pw =>
+                    pw.TrackStock &&
+                    !pw.AllowBackorder &&
+                    pw.ReservedStock <= pw.Stock &&
+                    (pw.Stock - pw.ReservedStock) <= 0);
+            }
+            else if (statusFilter == "backordered")
+            {
+                query = query.Where(pw => pw.TrackStock && pw.ReservedStock > pw.Stock);
+            }
+            else if (statusFilter == "backorder-open")
+            {
+                query = query.Where(pw =>
+                    pw.TrackStock &&
+                    pw.AllowBackorder &&
+                    pw.ReservedStock <= pw.Stock &&
+                    (pw.Stock - pw.ReservedStock) <= 0);
+            }
+            else if (statusFilter == "in-stock")
+            {
+                query = query.Where(pw =>
+                    pw.TrackStock &&
+                    ((pw.ReorderPoint.HasValue && (pw.Stock - pw.ReservedStock) > pw.ReorderPoint.Value) ||
+                     (!pw.ReorderPoint.HasValue && (pw.Stock - pw.ReservedStock) > effectiveFallback)));
+            }
+            else if (statusFilter == "untracked")
+            {
+                query = query.Where(pw => !pw.TrackStock);
+            }
 
             var totalItems = await query.CountAsync(cancellationToken);
             var totalPages = totalItems == 0 ? 0 : (int)Math.Ceiling(totalItems / (double)pageSize);
 
             var rows = await query
-                .OrderBy(pw => pw.Product != null && pw.Product.ProductRoot != null ? pw.Product.ProductRoot.RootName : string.Empty)
-                .ThenBy(pw => pw.Product != null ? pw.Product.Name : string.Empty)
-                .ThenBy(pw => pw.Product != null ? pw.Product.Sku : string.Empty)
+                .OrderBy(pw => pw.Product.ProductRoot.RootName ?? string.Empty)
+                .ThenBy(pw => pw.Product.Name ?? string.Empty)
+                .ThenBy(pw => pw.Product.Sku ?? string.Empty)
+                .ThenBy(pw => pw.Warehouse != null && pw.Warehouse.Name != null ? pw.Warehouse.Name : string.Empty)
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
                 .Select(pw => new
                 {
                     pw.ProductId,
-                    ProductRootId = pw.Product != null ? pw.Product.ProductRootId : Guid.Empty,
-                    ProductRootName = pw.Product != null && pw.Product.ProductRoot != null ? pw.Product.ProductRoot.RootName : null,
-                    ProductName = pw.Product != null ? pw.Product.Name : null,
-                    Sku = pw.Product != null ? pw.Product.Sku : null,
+                    ProductRootId = pw.Product.ProductRootId,
+                    pw.WarehouseId,
+                    WarehouseName = pw.Warehouse != null ? pw.Warehouse.Name : null,
+                    ProductRootName = pw.Product.ProductRoot.RootName,
+                    ProductName = pw.Product.Name,
+                    Sku = pw.Product.Sku,
                     pw.Stock,
                     pw.ReservedStock,
                     pw.TrackStock,
                     pw.ReorderPoint,
-                    pw.ReorderQuantity
+                    pw.ReorderQuantity,
+                    pw.AllowBackorder,
+                    pw.BackorderLimit,
+                    IsPreOrder = pw.Product.IsPreOrder,
+                    ExpectedReleaseDateUtc = pw.Product.ExpectedReleaseDateUtc
                 })
                 .ToListAsync(cancellationToken);
 
             var items = rows.Select(r =>
             {
-                var available = r.TrackStock ? Math.Max(0, r.Stock - r.ReservedStock) : int.MaxValue;
-                var effectiveThreshold = r.ReorderPoint ?? fallbackThreshold;
+                var available = r.TrackStock ? Math.Max(0, r.Stock - r.ReservedStock) : 0;
+                var backorderedQty = r.TrackStock ? Math.Max(0, r.ReservedStock - r.Stock) : 0;
+                var effectiveThreshold = r.ReorderPoint ?? effectiveFallback;
+                var isLowStock = r.TrackStock && available > 0 && available <= effectiveThreshold;
+                var isOutOfStock = r.TrackStock && available <= 0;
                 var displayName = !string.IsNullOrWhiteSpace(r.ProductRootName) &&
                                   !string.IsNullOrWhiteSpace(r.ProductName) &&
                                   !string.Equals(r.ProductRootName, r.ProductName, StringComparison.OrdinalIgnoreCase)
                     ? $"{r.ProductRootName} — {r.ProductName}"
                     : r.ProductName ?? r.ProductRootName;
+
+                string stockStatus;
+                string stockStatusLabel;
+                string stockStatusCssClass;
+                if (!r.TrackStock)
+                {
+                    stockStatus = "Untracked";
+                    stockStatusLabel = "Untracked";
+                    stockStatusCssClass = "default";
+                }
+                else if (backorderedQty > 0)
+                {
+                    stockStatus = "Backordered";
+                    stockStatusLabel = "Backordered";
+                    stockStatusCssClass = "warning";
+                }
+                else if (isOutOfStock)
+                {
+                    stockStatus = r.AllowBackorder ? "BackorderOpen" : "OutOfStock";
+                    stockStatusLabel = r.AllowBackorder ? "Backorder Open" : "Out of Stock";
+                    stockStatusCssClass = r.AllowBackorder ? "warning" : "danger";
+                }
+                else if (isLowStock)
+                {
+                    stockStatus = "LowStock";
+                    stockStatusLabel = "Low Stock";
+                    stockStatusCssClass = "warning";
+                }
+                else
+                {
+                    stockStatus = "InStock";
+                    stockStatusLabel = "In Stock";
+                    stockStatusCssClass = "positive";
+                }
+
                 return new WarehouseInventoryItemDto
                 {
                     ProductId = r.ProductId,
                     ProductRootId = r.ProductRootId,
+                    WarehouseId = r.WarehouseId,
+                    WarehouseName = r.WarehouseName,
                     ProductName = displayName,
                     Sku = r.Sku,
                     Stock = r.Stock,
                     ReservedStock = r.ReservedStock,
-                    AvailableStock = r.TrackStock ? available : 0,
+                    AvailableStock = available,
                     TrackStock = r.TrackStock,
                     ReorderPoint = r.ReorderPoint,
                     ReorderQuantity = r.ReorderQuantity,
-                    IsLowStock = r.TrackStock && effectiveThreshold.HasValue && available <= effectiveThreshold.Value
+                    IsLowStock = isLowStock,
+                    AllowBackorder = r.AllowBackorder,
+                    BackorderLimit = r.BackorderLimit,
+                    BackorderedQuantity = backorderedQty,
+                    IsPreOrder = r.IsPreOrder,
+                    ExpectedReleaseDateUtc = r.ExpectedReleaseDateUtc,
+                    StockStatus = stockStatus,
+                    StockStatusLabel = stockStatusLabel,
+                    StockStatusCssClass = stockStatusCssClass
                 };
             }).ToList();
 
@@ -3115,6 +3445,7 @@ public class WarehouseService(
                 {
                     Id = m.Id,
                     ProductId = m.ProductId,
+                    ProductRootId = m.Product != null ? m.Product.ProductRootId : (Guid?)null,
                     ProductName = m.Product != null ? m.Product.Name : null,
                     Sku = m.Product != null ? m.Product.Sku : null,
                     WarehouseId = m.WarehouseId,

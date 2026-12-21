@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
-import { manifests, MERCHELLO_MENU_LOGISTICS_ALIAS } from "@section/manifest.js";
+import {
+  manifests,
+  MERCHELLO_MENU_CATALOG_ALIAS,
+  MERCHELLO_MENU_LOGISTICS_ALIAS,
+} from "@section/manifest.js";
 
 interface PermissionCondition {
   alias: string;
@@ -84,12 +88,28 @@ describe("section grouped sidebar RBAC invariants", () => {
     expect(new Set(icons).size).toBe(icons.length);
   });
 
-  it("orders Stores above Store Settings in Configuration & Developer", () => {
+  it("orders Stores above Store Settings, Providers, Emails, and Developer tree in Configuration", () => {
     const storesItem = menuItems.find((m) => m.alias === "Merchello.MenuItem.Stores");
     const storeSettingsItem = menuItems.find((m) => m.alias === "Merchello.MenuItem.StoreSettings");
+    const providersItem = menuItems.find((m) => m.alias === "Merchello.MenuItem.Providers");
+    const developerItem = menuItems.find((m) => m.alias === "Merchello.MenuItem.Developer");
+    const ordersItem = menuItems.find((m) => m.alias === "Merchello.MenuItem.Orders");
+    const analyticsItem = menuItems.find((m) => m.alias === "Merchello.MenuItem.Analytics");
+    const productsItem = menuItems.find((m) => m.alias === "Merchello.MenuItem.Products");
     expect(storesItem).toBeDefined();
     expect(storeSettingsItem).toBeDefined();
+    expect(providersItem).toBeDefined();
+    expect(developerItem).toBeDefined();
+    expect(ordersItem).toBeDefined();
+    expect(analyticsItem).toBeDefined();
+    expect(productsItem).toBeDefined();
     expect(storesItem!.weight!).toBeGreaterThan(storeSettingsItem!.weight!);
+    expect(storeSettingsItem!.kind).toBe("tree");
+    expect(providersItem!.kind).toBe("tree");
+    expect(developerItem!.kind).toBe("tree");
+    expect(ordersItem!.kind).toBe("tree");
+    expect(analyticsItem!.kind).toBe("tree");
+    expect(productsItem!.kind).toBe("tree");
   });
 
   it("gates every Logistics item on Merchello.Condition.StoreMode", () => {
@@ -112,5 +132,18 @@ describe("section grouped sidebar RBAC invariants", () => {
     const verbs = getPermissionVerbs(importExportItem?.conditions);
     expect(verbs.has(MERCHELLO_PERMISSIONS.ordersRead)).toBe(true);
     expect(verbs.has(MERCHELLO_PERMISSIONS.ordersWrite)).toBe(true);
+  });
+
+  it("Phase 8: places Products tree (including Inventory) in Catalog & Marketing without a StoreMode gate", () => {
+    const productsItem = menuItems.find((m) => m.alias === "Merchello.MenuItem.Products");
+    expect(productsItem).toBeDefined();
+    expect(productsItem?.kind).toBe("tree");
+    expect(productsItem?.meta?.menus).toContain(MERCHELLO_MENU_CATALOG_ALIAS);
+    const storeModeCondition = productsItem?.conditions?.find(
+      (c) => c.alias === "Merchello.Condition.StoreMode",
+    );
+    expect(storeModeCondition).toBeUndefined();
+    const verbs = getPermissionVerbs(productsItem?.conditions);
+    expect(verbs.has(MERCHELLO_PERMISSIONS.catalogRead)).toBe(true);
   });
 });

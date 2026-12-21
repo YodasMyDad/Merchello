@@ -43,6 +43,13 @@ public interface ITaxProviderManager
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Returns true when a persisted active tax provider is configured for the current store scope
+    /// but failed to load (for example due to Data Protection decryption or configuration failure).
+    /// </summary>
+    Task<bool> HasFailedActiveProviderAsync(CancellationToken cancellationToken = default)
+        => Task.FromResult(false);
+
+    /// <summary>
     /// Clears cached provider instances so subsequent reads reload settings from the database.
     /// </summary>
     void RefreshCache() { }

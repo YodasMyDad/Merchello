@@ -9,4 +9,10 @@ namespace Merchello.Core.Accounting.Services.Interfaces;
 public interface IOrderExportRenderer
 {
     Task<RenderedDocumentResult?> RenderExportAsync(RenderOrderExportParameters parameters, CancellationToken ct = default);
+
+    /// <summary>
+    /// Renders a sample export preview (e.g., CSV with custom column selection) using synthetic sample order data.
+    /// </summary>
+    Task<RenderedDocumentResult?> RenderSamplePreviewAsync(DocumentTemplate template, CancellationToken ct = default) =>
+        Task.FromResult<RenderedDocumentResult?>(null);
 }

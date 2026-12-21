@@ -92,7 +92,7 @@ public class EmailConfigurationApiController(
         {
             Name = dto.Name,
             Topic = dto.Topic,
-            TemplatePath = dto.TemplatePath,
+            TemplatePath = dto.TemplatePath ?? string.Empty,
             ToExpression = dto.ToExpression,
             SubjectExpression = dto.SubjectExpression,
             Enabled = dto.Enabled,
@@ -101,7 +101,14 @@ public class EmailConfigurationApiController(
             FromExpression = dto.FromExpression,
             ReplyToExpression = dto.ReplyToExpression,
             Description = dto.Description,
-            AttachmentAliases = dto.AttachmentAliases
+            AttachmentAliases = dto.AttachmentAliases,
+            UseCustomCopy = dto.UseCustomCopy,
+            HeadingExpression = dto.HeadingExpression,
+            BodyContent = dto.BodyContent,
+            CtaLabelExpression = dto.CtaLabelExpression,
+            CtaUrlExpression = dto.CtaUrlExpression,
+            FooterCopyExpression = dto.FooterCopyExpression,
+            IncludeOrderSummary = dto.IncludeOrderSummary
         }, ct);
 
         if (!result.Success)
@@ -131,7 +138,7 @@ public class EmailConfigurationApiController(
             Id = id,
             Name = dto.Name,
             Topic = dto.Topic,
-            TemplatePath = dto.TemplatePath,
+            TemplatePath = dto.TemplatePath ?? string.Empty,
             ToExpression = dto.ToExpression,
             SubjectExpression = dto.SubjectExpression,
             Enabled = dto.Enabled,
@@ -140,7 +147,14 @@ public class EmailConfigurationApiController(
             FromExpression = dto.FromExpression,
             ReplyToExpression = dto.ReplyToExpression,
             Description = dto.Description,
-            AttachmentAliases = dto.AttachmentAliases
+            AttachmentAliases = dto.AttachmentAliases,
+            UseCustomCopy = dto.UseCustomCopy,
+            HeadingExpression = dto.HeadingExpression,
+            BodyContent = dto.BodyContent,
+            CtaLabelExpression = dto.CtaLabelExpression,
+            CtaUrlExpression = dto.CtaUrlExpression,
+            FooterCopyExpression = dto.FooterCopyExpression,
+            IncludeOrderSummary = dto.IncludeOrderSummary
         }, ct);
 
         if (!result.Success)
@@ -218,7 +232,7 @@ public class EmailConfigurationApiController(
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> PreviewDraft([FromBody] PreviewEmailDraftDto dto, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(dto.Topic) || string.IsNullOrWhiteSpace(dto.TemplatePath))
+        if (string.IsNullOrWhiteSpace(dto.Topic) || (!dto.UseCustomCopy && string.IsNullOrWhiteSpace(dto.TemplatePath)))
         {
             return BadRequest("Topic and template path are required to preview.");
         }
@@ -226,14 +240,21 @@ public class EmailConfigurationApiController(
         var preview = await emailService.PreviewDraftAsync(new PreviewEmailDraftParameters
         {
             Topic = dto.Topic,
-            TemplatePath = dto.TemplatePath,
+            TemplatePath = dto.TemplatePath ?? string.Empty,
             ToExpression = dto.ToExpression,
             SubjectExpression = dto.SubjectExpression,
             CcExpression = dto.CcExpression,
             BccExpression = dto.BccExpression,
             FromExpression = dto.FromExpression,
             ReplyToExpression = dto.ReplyToExpression,
-            AttachmentAliases = dto.AttachmentAliases
+            AttachmentAliases = dto.AttachmentAliases,
+            UseCustomCopy = dto.UseCustomCopy,
+            HeadingExpression = dto.HeadingExpression,
+            BodyContent = dto.BodyContent,
+            CtaLabelExpression = dto.CtaLabelExpression,
+            CtaUrlExpression = dto.CtaUrlExpression,
+            FooterCopyExpression = dto.FooterCopyExpression,
+            IncludeOrderSummary = dto.IncludeOrderSummary
         }, ct);
 
         return Ok(preview);
@@ -401,7 +422,8 @@ public class EmailConfigurationApiController(
             TotalSent = config.TotalSent,
             TotalFailed = config.TotalFailed,
             LastSentUtc = config.LastSentUtc,
-            AttachmentAliases = config.AttachmentAliases
+            AttachmentAliases = config.AttachmentAliases,
+            UseCustomCopy = config.UseCustomCopy
         };
     }
 
@@ -429,7 +451,14 @@ public class EmailConfigurationApiController(
             TotalSent = config.TotalSent,
             TotalFailed = config.TotalFailed,
             LastSentUtc = config.LastSentUtc,
-            AttachmentAliases = config.AttachmentAliases
+            AttachmentAliases = config.AttachmentAliases,
+            UseCustomCopy = config.UseCustomCopy,
+            HeadingExpression = config.HeadingExpression,
+            BodyContent = config.BodyContent,
+            CtaLabelExpression = config.CtaLabelExpression,
+            CtaUrlExpression = config.CtaUrlExpression,
+            FooterCopyExpression = config.FooterCopyExpression,
+            IncludeOrderSummary = config.IncludeOrderSummary
         };
     }
 }

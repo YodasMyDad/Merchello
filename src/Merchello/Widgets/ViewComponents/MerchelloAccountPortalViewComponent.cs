@@ -21,15 +21,23 @@ public class MerchelloAccountPortalViewComponent(
         string? storeKey = null,
         bool includeScript = false,
         string? cssClass = null,
-        string? viewName = null)
+        string? viewName = null,
+        string? returnUrl = null,
+        string? logoutRedirectUrl = null,
+        int? ordersPageSize = null,
+        string? culture = null)
     {
         var prefix = ResolvePathPrefix();
         var model = new MerchelloAccountPortalViewModel
         {
             ApiBase = apiBase,
             LoginUrl = loginUrl,
+            ReturnUrl = returnUrl,
+            LogoutRedirectUrl = logoutRedirectUrl,
             CheckoutUrl = ResolveCheckoutUrl(checkoutUrl, prefix),
             StoreKey = ResolveStoreKey(storeKey),
+            OrdersPageSize = ordersPageSize,
+            Culture = culture,
             IncludeScript = includeScript,
             CssClass = cssClass
         };

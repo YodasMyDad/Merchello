@@ -1,0 +1,168 @@
+@model Merchello.Controllers.BackInStockUnsubscribeController.WaitlistUnsubscribeViewModel
+@using System.Globalization
+@using Merchello.Core.Checkout.Models
+@using Merchello.Core.Localization.Services.Interfaces
+@using Merchello.Core.Settings.Services.Interfaces
+@using Merchello.Extensions
+@{
+    Layout = null;
+    var ct = Context?.RequestAborted ?? CancellationToken.None;
+    var culture = CultureInfo.CurrentUICulture.Name;
+    var htmlLang = string.IsNullOrWhiteSpace(culture) ? "en" : culture;
+    var htmlDir = CultureInfo.CurrentUICulture.TextInfo.IsRightToLeft ? "rtl" : "ltr";
+
+    var locService = Context?.RequestServices?.GetService(typeof(ICheckoutLocalizationService)) as ICheckoutLocalizationService;
+    var localizedStrings = locService != null
+        ? await locService.GetLocalizedStringsAsync(htmlLang, ct)
+        : new Dictionary<string, string>();
+    string T(string key, string fallback, params object[] args)
+    {
+        var template = localizedStrings.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val) ? val : fallback;
+        return args.Length > 0 ? string.Format(CultureInfo.CurrentCulture, template, args) : template;
+    }
+
+    var settingsService = Context?.RequestServices?.GetService(typeof(IMerchelloStoreSettingsService)) as IMerchelloStoreSettingsService;
+    var checkoutSettings = settingsService != null
+        ? (await settingsService.GetRuntimeSettingsAsync(ct)).Checkout
+        : new CheckoutSettings();
+
+    var primaryColor = CheckoutCssHelper.SanitizeColor(checkoutSettings.PrimaryColor, "#111827");
+    var primaryContrast = CheckoutCssHelper.GetContrastingTextColor(primaryColor, "#FFFFFF");
+    var accentColor = CheckoutCssHelper.SanitizeColor(checkoutSettings.AccentColor, primaryColor);
+    var errorColor = CheckoutCssHelper.SanitizeColor(checkoutSettings.ErrorColor, "#b91c1c");
+    var bgColor = CheckoutCssHelper.SanitizeColor(checkoutSettings.BackgroundColor, "#f9fafb");
+    var textColor = CheckoutCssHelper.SanitizeColor(checkoutSettings.TextColor, "#111827");
+    var bodyFont = CheckoutCssHelper.SanitizeFontFamily(checkoutSettings.BodyFontFamily);
+    var headingFont = CheckoutCssHelper.SanitizeFontFamily(checkoutSettings.HeadingFontFamily);
+
+    var storeName = string.IsNullOrWhiteSpace(Model.StoreName) ? T("checkout.store", "Store") : Model.StoreName.Trim();
+    var heading = !string.IsNullOrWhiteSpace(Model.HeadingKey)
+        ? T(Model.HeadingKey, Model.Heading)
+        : Model.Heading;
+    var message = !string.IsNullOrWhiteSpace(Model.MessageKey)
+        ? (!string.IsNullOrWhiteSpace(Model.ItemLabel)
+            ? T(Model.MessageKey, Model.Message, Model.ItemLabel)
+            : T(Model.MessageKey, Model.Message))
+        : Model.Message;
+    var headingColor = !Model.IsProcessed ? "var(--wl-text)" : (Model.IsSuccess ? "var(--wl-success)" : "var(--wl-error)");
+}
+<!DOCTYPE html>
+<html lang="@htmlLang" dir="@htmlDir">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>@T("waitlist.unsubscribeTitle", "{0} — {1}", heading, storeName)</title>
+    <style>
+        :root {
+            --wl-bg: color-mix(in srgb, @bgColor 94%, @textColor 6%);
+            --wl-surface: @bgColor;
+            --wl-border: color-mix(in srgb, @textColor 14%, transparent);
+            --wl-text: @textColor;
+            --wl-muted: color-mix(in srgb, @textColor 62%, transparent);
+            --wl-primary: @primaryColor;
+            --wl-primary-contrast: @primaryContrast;
+            --wl-focus: @accentColor;
+            --wl-success: #047857;
+            --wl-error: @errorColor;
+            --wl-font-body: @Html.Raw(!string.IsNullOrWhiteSpace(bodyFont) ? $"{bodyFont}, " : "")system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+            --wl-font-heading: @Html.Raw(!string.IsNullOrWhiteSpace(headingFont) ? $"{headingFont}, " : "")var(--wl-font-body);
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            font-family: var(--wl-font-body);
+            background: var(--wl-bg);
+            color: var(--wl-text);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            padding: 24px 16px;
+        }
+        .card {
+            max-width: 480px;
+            width: 100%;
+            background: var(--wl-surface);
+            border: 1px solid var(--wl-border);
+            border-radius: 12px;
+            padding: 32px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+        }
+        .store-label {
+            margin: 0 0 8px;
+            font-size: 0.8rem;
+            color: var(--wl-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+        h1 {
+            font-family: var(--wl-font-heading);
+            margin: 0 0 12px;
+            font-size: 1.375rem;
+            color: @headingColor;
+        }
+        .message {
+            margin: 0;
+            line-height: 1.6;
+            color: var(--wl-muted);
+        }
+        .actions { margin-top: 22px; }
+        button {
+            background: var(--wl-primary);
+            color: var(--wl-primary-contrast);
+            border: 0;
+            border-radius: 8px;
+            padding: 11px 22px;
+            font: inherit;
+            font-size: 0.95rem;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        a {
+            color: var(--wl-text);
+            font-weight: 600;
+            text-decoration: none;
+        }
+        a:hover { text-decoration: underline; }
+        button:focus-visible, a:focus-visible {
+            outline: 2px solid var(--wl-focus);
+            outline-offset: 2px;
+        }
+    </style>
+</head>
+<body>
+    <main class="card">
+        <p class="store-label">@storeName</p>
+        <h1>@heading</h1>
+        <p class="message">@message</p>
+
+        <div class="actions">
+            @if (!Model.IsProcessed && !string.IsNullOrWhiteSpace(Model.Token))
+            {
+                <form method="post">
+                    <input type="hidden" name="token" value="@Model.Token" />
+                    <button type="submit">@T("waitlist.unsubscribeConfirmCta", "Confirm Unsubscribe")</button>
+                </form>
+            }
+            else
+            {
+                <a href="@Model.StoreHomeUrl">@T("reviews.returnToNamedStore", "Return to {0}", storeName)</a>
+            }
+        </div>
+    </main>
+    <script>
+        try {
+            if (window.location.search && window.history && typeof window.history.replaceState === "function") {
+                const url = new URL(window.location.href);
+                if (url.searchParams.has("token")) {
+                    url.searchParams.delete("token");
+                    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+                }
+            }
+        } catch {
+            // Ignore history restrictions
+        }
+    </script>
+</body>
+</html>

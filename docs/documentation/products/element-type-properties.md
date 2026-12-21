@@ -9,7 +9,7 @@ Attach any Umbraco **Element Type** to a `ProductRoot` to give editors Rich Text
 ## Setup Workflow
 
 1. **Create an Element Type:** In the Umbraco backoffice (**Settings → Document Types**), create a document type, enable **Is an Element Type**, add your properties, and save.
-2. **Assign it to a Product:** Open the product in **Merchello → Products** and select the Element Type (`ProductRoot.ElementTypeAlias`). Its tabs and property editors render inline on the product workspace, persisting raw values as JSON in `ProductRoot.ElementPropertyData`.
+2. **Assign it to a Product:** Open the product in **Merchello → Catalog & Marketing → Products** and select the Element Type (`ProductRoot.ElementTypeAlias`). Its tabs and property editors render inline on the product workspace, persisting raw values as JSON in `ProductRoot.ElementPropertyData`.
 3. **Read typed values in Razor views:** Call `Model.Content.Value<T>()` just like any Umbraco template, or iterate `Model.Properties`:
 
 ```html

@@ -19,6 +19,9 @@
     var classes = string.IsNullOrWhiteSpace(Model.CssClass)
         ? "merchello-product-card"
         : $"merchello-product-card {Model.CssClass}";
+    var hasRequiredOptions = ViewData["HasRequiredOptions"] is true ||
+        (ViewData["ProductsWithRequiredOptions"] is IReadOnlySet<Guid> requiredSet && requiredSet.Contains(Model.ProductId));
+    var culture = CultureInfo.CurrentUICulture.Name;
 }
 <article class="@classes">
     <div class="merchello-product-card__media">
@@ -121,16 +124,17 @@
         @if (Model.ShowAddToCart)
         {
             <div class="merchello-product-card__actions">
-                @if (!Model.HasMultipleVariants && Model.CanPurchase)
+                @if (!Model.HasMultipleVariants && !Model.RequiresSellingPlan && !hasRequiredOptions && Model.CanPurchase)
                 {
                     <merchello-add-to-cart product-id="@Model.ProductId"
                                            open-cart="@(Model.OpenCartOnAdd ? "true" : "false")"
-                                           store-key="@Model.StoreKey"></merchello-add-to-cart>
+                                           store-key="@Model.StoreKey"
+                                           culture="@culture"></merchello-add-to-cart>
                 }
                 else
                 {
                     <a href="@Model.ProductUrl" class="merchello-product-card__link">
-                        @(Model.HasMultipleVariants ? T("widget.selectOptions", "Select Options") : T("widget.viewProduct", "View Product"))
+                        @((Model.HasMultipleVariants || Model.RequiresSellingPlan || hasRequiredOptions) ? T("widget.selectOptions", "Select Options") : T("widget.viewProduct", "View Product"))
                     </a>
                 }
             </div>

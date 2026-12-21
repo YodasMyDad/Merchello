@@ -1,3 +1,5 @@
+using Merchello.Core.Shared.Services;
+using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.uSync.Handlers;
 using Merchello.uSync.Models;
 using Merchello.uSync.Services.Interfaces;
@@ -42,6 +44,45 @@ public class MerchelloUSyncLifecycleHandlerTests
         trackerLog.ResolvedScopeIds.Count.ShouldBe(2);
         trackerLog.ResolvedScopeIds.Distinct().Count().ShouldBe(2);
         trackerLog.DisposedScopeCount.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task LifecycleHandler_WhenMigrationsNotCompleted_SkipsExportAndImportUntilMigrationsSucceed()
+    {
+        var trackerLog = new ScopeResolutionLog();
+        var startupState = new MerchelloStartupState();
+        var services = new ServiceCollection();
+        services.AddSingleton(trackerLog);
+        services.AddSingleton<IMerchelloStartupState>(startupState);
+        services.AddSingleton<IOptions<MerchelloUSyncOptions>>(Options.Create(new MerchelloUSyncOptions { Enabled = true }));
+        services.AddSingleton<ILogger<MerchelloUSyncLifecycleHandler>>(NullLogger<MerchelloUSyncLifecycleHandler>.Instance);
+        services.AddScoped<ScopedDependency>();
+        services.AddScoped<IMerchelloUSyncService, TrackingUSyncService>();
+        services.AddSingleton<MerchelloUSyncLifecycleHandler>();
+
+        await using var rootProvider = services.BuildServiceProvider(new ServiceProviderOptions
+        {
+            ValidateScopes = true,
+            ValidateOnBuild = true
+        });
+
+        var handler = rootProvider.GetRequiredService<MerchelloUSyncLifecycleHandler>();
+
+        // Before RunMerchMigration finishes (e.g., uSync ExportOnFirstBoot), both notifications must be skipped cleanly.
+        await handler.HandleAsync(new uSyncExportCompletedNotification(Array.Empty<uSyncAction>(), "All"), CancellationToken.None);
+        await handler.HandleAsync(new uSyncImportCompletedNotification(Array.Empty<uSyncAction>(), "All"), CancellationToken.None);
+
+        trackerLog.ExportCount.ShouldBe(0);
+        trackerLog.ImportCount.ShouldBe(0);
+
+        // Once Merchello migrations complete, uSync lifecycle hooks run normally.
+        startupState.MarkMigrationSucceeded();
+
+        await handler.HandleAsync(new uSyncExportCompletedNotification(Array.Empty<uSyncAction>(), "All"), CancellationToken.None);
+        await handler.HandleAsync(new uSyncImportCompletedNotification(Array.Empty<uSyncAction>(), "All"), CancellationToken.None);
+
+        trackerLog.ExportCount.ShouldBe(1);
+        trackerLog.ImportCount.ShouldBe(1);
     }
 
     private sealed class ScopeResolutionLog

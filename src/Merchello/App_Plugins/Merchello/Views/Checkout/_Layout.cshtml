@@ -49,6 +49,9 @@
     var headerTextColor = CheckoutCssHelper.GetContrastingTextColor(headerBgColor ?? backgroundColor, textColor);
     var headerBgImageUrl = CheckoutCssHelper.SanitizeBackgroundUrl(settings.HeaderBackgroundImageUrl);
 
+    // Text colour for primary buttons: white on dark brand colours, near-black on light ones.
+    var primaryContrastColor = CheckoutCssHelper.GetContrastingTextColor(primaryColor, "#FFFFFF");
+
     var primaryRgb = CheckoutCssHelper.ToRgbTriplet(primaryColor, "0 0 0");
     var accentRgb = CheckoutCssHelper.ToRgbTriplet(accentColor, "0 102 255");
     var errorRgb = CheckoutCssHelper.ToRgbTriplet(errorColor, "220 38 38");
@@ -58,7 +61,7 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>@(store.Name ?? T("checkout.title", "Checkout")) - @T($"checkout.step.{Model.Step}", Model.Step.ToString())</title>
+    <title>@(!string.IsNullOrWhiteSpace(store.Name) ? store.Name : T("checkout.title", "Checkout")) - @T($"checkout.step.{Model.Step}", Model.Step.ToString())</title>
 
     @if (!string.IsNullOrWhiteSpace(Model.StoreKey))
     {
@@ -85,6 +88,7 @@
         :root {
             --color-primary: @primaryColor;
             --color-primary-rgb: @primaryRgb;
+            --color-primary-contrast: @primaryContrastColor;
             --color-accent: @accentColor;
             --color-accent-rgb: @accentRgb;
             --color-error: @errorColor;
@@ -164,17 +168,38 @@
     </main>
 
     <!-- Footer -->
-    <footer class="checkout-footer border-t@(Model.IsSinglePageCheckout ? " pb-32 lg:pb-0" : "")">
+    <footer class="checkout-footer border-t">
         <div class="max-w-6xl mx-auto px-4 lg:px-8 py-6">
             <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 text-sm">
                 <div class="flex flex-wrap items-center gap-4">
-                    @if (!string.IsNullOrEmpty(store.TermsUrl))
-                    {
-                        <a href="@store.TermsUrl" class="hover:underline">@T("checkout.termsAndConditions", "Terms & Conditions")</a>
+                    @{
+                        var checkoutBaseTrimmed = (Model.CheckoutBaseUrl ?? "/checkout").TrimEnd('/');
+                        var safeTermsHref = CheckoutCssHelper.SanitizePolicyUrl(store.TermsUrl);
+                        var safePrivacyHref = CheckoutCssHelper.SanitizePolicyUrl(store.PrivacyUrl);
+                        var refundPolicyHref = CheckoutCssHelper.SanitizePolicyUrl(
+                            string.Equals(store.RefundPolicyUrl, "/checkout/refund-policy", StringComparison.OrdinalIgnoreCase)
+                                ? $"{checkoutBaseTrimmed}/refund-policy"
+                                : store.RefundPolicyUrl);
+                        var shippingPolicyHref = CheckoutCssHelper.SanitizePolicyUrl(
+                            string.Equals(store.ShippingPolicyUrl, "/checkout/shipping-policy", StringComparison.OrdinalIgnoreCase)
+                                ? $"{checkoutBaseTrimmed}/shipping-policy"
+                                : store.ShippingPolicyUrl);
                     }
-                    @if (!string.IsNullOrEmpty(store.PrivacyUrl))
+                    @if (!string.IsNullOrEmpty(safeTermsHref))
                     {
-                        <a href="@store.PrivacyUrl" class="hover:underline">@T("checkout.privacyPolicy", "Privacy Policy")</a>
+                        <a href="@safeTermsHref" class="hover:underline">@T("checkout.termsAndConditions", "Terms & Conditions")</a>
+                    }
+                    @if (!string.IsNullOrEmpty(safePrivacyHref))
+                    {
+                        <a href="@safePrivacyHref" class="hover:underline">@T("checkout.privacyPolicy", "Privacy Policy")</a>
+                    }
+                    @if (!string.IsNullOrEmpty(refundPolicyHref))
+                    {
+                        <a href="@refundPolicyHref" class="hover:underline">@T("checkout.refundPolicy", "Refund Policy")</a>
+                    }
+                    @if (!string.IsNullOrEmpty(shippingPolicyHref))
+                    {
+                        <a href="@shippingPolicyHref" class="hover:underline">@T("checkout.shippingPolicy", "Shipping Policy")</a>
                     }
                 </div>
                 <div class="flex flex-wrap items-center gap-4">
@@ -251,13 +276,57 @@
     @if (!string.IsNullOrWhiteSpace(settings.CustomScriptUrl))
     {
         var customScript = settings.CustomScriptUrl.Trim();
-        var isSafeRelativeScript = customScript.StartsWith('/') &&
+        var hasControlChars = customScript.Contains('\r') || customScript.Contains('\n');
+        var isSafeRelativeScript = !hasControlChars &&
+            customScript.StartsWith('/') &&
             !customScript.StartsWith("//", StringComparison.Ordinal) &&
             !customScript.StartsWith("/\\", StringComparison.Ordinal);
-        var isSafeHttpsScript = Uri.TryCreate(customScript, UriKind.Absolute, out var scriptUri) &&
+
+        var isSafeAllowedHttpsScript = false;
+        if (!hasControlChars &&
+            !isSafeRelativeScript &&
+            Uri.TryCreate(customScript, UriKind.Absolute, out var scriptUri) &&
             scriptUri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
-            string.IsNullOrEmpty(scriptUri.UserInfo);
-        if (isSafeRelativeScript || isSafeHttpsScript)
+            string.IsNullOrEmpty(scriptUri.UserInfo) &&
+            !string.IsNullOrWhiteSpace(scriptUri.Host))
+        {
+            var allowedHosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var reqHost = Context?.Request.Host.Host;
+            if (!string.IsNullOrWhiteSpace(reqHost))
+            {
+                allowedHosts.Add(reqHost);
+            }
+
+            if (!string.IsNullOrWhiteSpace(store.WebsiteUrl) &&
+                Uri.TryCreate(store.WebsiteUrl.Trim(), UriKind.Absolute, out var storeWebsiteUri) &&
+                !string.IsNullOrWhiteSpace(storeWebsiteUri.Host))
+            {
+                allowedHosts.Add(storeWebsiteUri.Host);
+            }
+
+            var multiStoreSvc = Context?.RequestServices?.GetService(typeof(Merchello.Core.Settings.Services.Interfaces.IMerchelloMultiStoreService))
+                as Merchello.Core.Settings.Services.Interfaces.IMerchelloMultiStoreService;
+            var activeStoreCtx = Context?.RequestServices?.GetService(typeof(Merchello.Core.Settings.Services.Interfaces.IStoreContext))
+                as Merchello.Core.Settings.Services.Interfaces.IStoreContext;
+            if (multiStoreSvc != null && activeStoreCtx?.CurrentStoreId is Guid currentStoreId && currentStoreId != Guid.Empty)
+            {
+                var activeStore = await multiStoreSvc.GetStoreByIdAsync(currentStoreId, Context!.RequestAborted);
+                if (activeStore?.Domains != null)
+                {
+                    foreach (var domain in activeStore.Domains)
+                    {
+                        if (!string.IsNullOrWhiteSpace(domain.Hostname))
+                        {
+                            allowedHosts.Add(domain.Hostname.Trim());
+                        }
+                    }
+                }
+            }
+
+            isSafeAllowedHttpsScript = allowedHosts.Contains(scriptUri.Host);
+        }
+
+        if (isSafeRelativeScript || isSafeAllowedHttpsScript)
         {
             <!-- Custom analytics/tracking script -->
             <script src="@customScript"></script>

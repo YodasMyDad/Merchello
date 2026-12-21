@@ -44,4 +44,11 @@ public class UpdateDiscountDto
     public bool ClearTiers { get; set; }
     public bool? IsBulkCodePool { get; set; }
     public DiscountRewardType? RewardType { get; set; }
+    public decimal? MaxDiscountAmount { get; set; }
+    public bool ClearMaxDiscountAmount { get; set; }
+    public bool? FirstOrderOnly { get; set; }
+    public List<string>? AllowedChannels { get; set; }
+    public bool ClearAllowedChannels { get; set; }
+    public List<Guid>? AllowedMarketIds { get; set; }
+    public bool ClearAllowedMarketIds { get; set; }
 }

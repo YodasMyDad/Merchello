@@ -69,6 +69,7 @@ public static class Startup
 
         assembliesToScan.Add(typeof(Startup).Assembly);
         assembliesToScan.Add(typeof(MerchelloDbContext).Assembly);
+        assembliesToScan.AddRange(AssemblyManager.GetRegisteredPluginAssemblies());
         assembliesToScan.AddRange(DiscoverProviderAssemblies());
 
         AssemblyManager.SetAssemblies(assembliesToScan.Distinct().ToArray());

@@ -31,6 +31,12 @@ internal class PayPalWebhookResource
     [JsonPropertyName("quantity")]
     public string? Quantity { get; set; }
 
+    [JsonPropertyName("status_change_note")]
+    public string? StatusChangeNote { get; set; }
+
+    [JsonPropertyName("billing_info")]
+    public PayPalWebhookSubscriptionBillingInfo? BillingInfo { get; set; }
+
     [JsonPropertyName("sale_id")]
     public string? SaleId { get; set; }
 

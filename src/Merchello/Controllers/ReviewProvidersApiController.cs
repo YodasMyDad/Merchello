@@ -185,9 +185,28 @@ public class ReviewProvidersApiController(
             existingConfiguration,
             fields);
 
-        if (crossingGlobalToStore && ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys))
+        if (crossingGlobalToStore &&
+            (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
+             ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingConfiguration, sensitiveKeys)))
         {
             return BadRequest("Cannot inherit global provider credentials into a store override. Please enter credentials for this store.");
+        }
+
+        if (crossingGlobalToStore)
+        {
+            var missingRequiredSensitive = fields
+                .Where(f => f.IsRequired && f.IsSensitive && !string.IsNullOrWhiteSpace(f.Key))
+                .Where(f => !filteredSubmitted.TryGetValue(f.Key, out var submittedVal) ||
+                            string.IsNullOrWhiteSpace(submittedVal) ||
+                            ProviderSettingsMaskingHelper.IsMaskedValue(submittedVal))
+                .Select(f => f.Label)
+                .ToList();
+
+            if (missingRequiredSensitive.Count > 0)
+            {
+                return BadRequest(
+                    $"Cannot create a store override without entering store-specific credentials. Required field(s) missing: {string.Join(", ", missingRequiredSensitive)}.");
+            }
         }
 
         if (targetChanged &&
@@ -265,6 +284,10 @@ public class ReviewProvidersApiController(
             config = ProviderSettingsMaskingHelper.MaskSensitiveValues(configurationValues, sensitiveKeys);
         }
 
+        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        var isStoreOverride = targetStoreId.HasValue && registered.Setting?.StoreId == targetStoreId.Value;
+        var inheritsGlobal = targetStoreId.HasValue && registered.Setting != null && !registered.Setting.StoreId.HasValue;
+
         return new ReviewProviderDto
         {
             Alias = meta.Alias,
@@ -280,6 +303,8 @@ public class ReviewProvidersApiController(
             SetupInstructions = meta.SetupInstructions,
             IsActive = isEffectiveActive,
             IsConfigured = registered.IsConfigured || meta.SupportsNativeReviews,
+            IsStoreOverride = isStoreOverride,
+            InheritsGlobal = inheritsGlobal,
             Configuration = config
         };
     }

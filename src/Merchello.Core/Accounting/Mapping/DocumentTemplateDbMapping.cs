@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Shared.Extensions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
@@ -48,6 +49,11 @@ public class DocumentTemplateDbMapping : IEntityTypeConfiguration<DocumentTempla
             .HasMaxLength(500);
 
         builder.Property(x => x.TemplateContent);
+
+        builder.Property(x => x.PdfSettings)
+            .HasColumnName("PdfSettingsJson")
+            .IsRequired(false)
+            .ToNullableJsonConversion(null);
 
         builder.Property(x => x.OutputFormat)
             .IsRequired()

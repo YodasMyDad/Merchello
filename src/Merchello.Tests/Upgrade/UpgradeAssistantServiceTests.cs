@@ -290,6 +290,124 @@ public class UpgradeAssistantServiceTests : IDisposable
         healthDetails.Items.ShouldBeEmpty();
     }
 
+    [Fact]
+    public async Task S01_04_GetStatusAsync_OnFreshInstallOrCompletedUpgrade_SkipsInspectorAndDbScans()
+    {
+        _stateStore.RecordFreshV2Install();
+        await SeedSimulatedV1DataAsync();
+
+        var scopeCount = 0;
+        var inspectorCalls = 0;
+        var sut = CreateService(
+            onCreateScope: () => scopeCount++,
+            onInspect: () => inspectorCalls++);
+
+        var freshStatus = await sut.GetStatusAsync();
+        freshStatus.IsFreshV2Install.ShouldBeTrue();
+        freshStatus.ShouldShowUpgradeWizard.ShouldBeFalse();
+        freshStatus.ShouldShowUpgradeBanner.ShouldBeFalse();
+        scopeCount.ShouldBe(0);
+        inspectorCalls.ShouldBe(0);
+
+        // Completed v1 upgrade must also take the lightweight fast path.
+        _stateStore.RecordV1UpgradeDetected(["20260220140323_Initial"]);
+        _stateStore.MarkUpgradeCompleted();
+
+        var completedStatus = await sut.GetStatusAsync();
+        completedStatus.IsV1UpgradeDetected.ShouldBeTrue();
+        completedStatus.UpgradeCompleted.ShouldBeTrue();
+        completedStatus.ShouldShowUpgradeWizard.ShouldBeFalse();
+        completedStatus.ShouldShowUpgradeBanner.ShouldBeFalse();
+        scopeCount.ShouldBe(0);
+        inspectorCalls.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task S01_04_GetStatusAsync_OnActiveV1Upgrade_MatchesRunAuditStatusCounts()
+    {
+        _stateStore.RecordV1UpgradeDetected(["20260220140323_Initial"]);
+        await SeedSimulatedV1DataAsync();
+
+        var sut = CreateService(new MerchelloSettings { DownloadTokenSecret = "short" });
+
+        var lightweightStatus = await sut.GetStatusAsync();
+        var fullReport = await sut.RunAuditAsync();
+
+        lightweightStatus.BlockerCount.ShouldBe(fullReport.Status.BlockerCount);
+        lightweightStatus.WarningCount.ShouldBe(fullReport.Status.WarningCount);
+        lightweightStatus.AutoFixableCount.ShouldBe(fullReport.Status.AutoFixableCount);
+        lightweightStatus.PassedCount.ShouldBe(fullReport.Status.PassedCount);
+        lightweightStatus.TotalChecks.ShouldBe(fullReport.Status.TotalChecks);
+        lightweightStatus.ShouldShowUpgradeWizard.ShouldBe(fullReport.Status.ShouldShowUpgradeWizard);
+        lightweightStatus.ShouldShowUpgradeBanner.ShouldBe(fullReport.Status.ShouldShowUpgradeBanner);
+    }
+
+    [Fact]
+    public async Task S01_04_HandleLegacyUnpaidInvoicesAsync_Exempt_BatchesAcrossMultipleScopes()
+    {
+        _stateStore.RecordV1UpgradeDetected(["20260220140323_Initial"]);
+
+        var customer = new Customer
+        {
+            Email = "batch@example.com",
+            FirstName = "Batch",
+            LastName = "Customer",
+        };
+        _db.Customers.Add(customer);
+
+        const int eligibleCount = 525;
+        var baseTime = DateTime.UtcNow.AddDays(-10);
+        for (var i = 0; i < eligibleCount; i++)
+        {
+            _db.Invoices.Add(new Invoice
+            {
+                InvoiceNumber = $"INV-BATCH-{i:D4}",
+                CustomerId = customer.Id,
+                BasketId = Guid.NewGuid(),
+                BillingAddress = new Address { Name = "Batch", Email = "batch@example.com", CountryCode = "GB" },
+                ShippingAddress = new Address { Name = "Batch", Email = "batch@example.com", CountryCode = "GB" },
+                CurrencyCode = "GBP",
+                CurrencySymbol = "£",
+                StoreCurrencyCode = "GBP",
+                Total = 10m,
+                TotalInStoreCurrency = 10m,
+                DateCreated = baseTime.AddMinutes(i),
+            });
+        }
+
+        // One already-exempt invoice that must not be double-counted.
+        var alreadyExempt = new Invoice
+        {
+            InvoiceNumber = "INV-BATCH-EXEMPT",
+            CustomerId = customer.Id,
+            BasketId = Guid.NewGuid(),
+            BillingAddress = new Address { Name = "Batch", Email = "batch@example.com", CountryCode = "GB" },
+            ShippingAddress = new Address { Name = "Batch", Email = "batch@example.com", CountryCode = "GB" },
+            CurrencyCode = "GBP",
+            CurrencySymbol = "£",
+            StoreCurrencyCode = "GBP",
+            Total = 10m,
+            TotalInStoreCurrency = 10m,
+            DateCreated = baseTime.AddMinutes(-1),
+        };
+        alreadyExempt.ExtendedData["NotificationsPublished"] = true;
+        _db.Invoices.Add(alreadyExempt);
+        await _db.SaveChangesAsync();
+
+        var scopeCount = 0;
+        var sut = CreateService(onCreateScope: () => scopeCount++);
+
+        var result = await sut.HandleLegacyUnpaidInvoicesAsync(new HandleLegacyUnpaidInvoicesDto { Action = "exempt" });
+
+        result.Success.ShouldBeTrue();
+        result.ResultObject!.ExemptedInvoiceCount.ShouldBe(eligibleCount);
+        // 526 matching SQL candidates across batch size 500 requires 2 read scopes + 2 write scopes = 4 scopes.
+        scopeCount.ShouldBeGreaterThanOrEqualTo(4);
+
+        var allInvoices = await _db.Invoices.AsNoTracking().ToListAsync();
+        allInvoices.All(i => i.ExtendedData.ContainsKey("NotificationsPublished")).ShouldBeTrue();
+    }
+
     private async Task SeedSimulatedV1DataAsync()
     {
         var taxGroup = new TaxGroup { Name = "Standard", TaxPercentage = 20m };
@@ -394,7 +512,9 @@ public class UpgradeAssistantServiceTests : IDisposable
     private UpgradeAssistantService CreateService(
         MerchelloSettings? merchelloSettings = null,
         Dictionary<string, string?>? configValues = null,
-        UpgradeEnvironmentInspection? inspection = null)
+        UpgradeEnvironmentInspection? inspection = null,
+        Action? onCreateScope = null,
+        Action? onInspect = null)
     {
         var effectiveSettings = merchelloSettings ?? new MerchelloSettings();
         var checkoutSettings = new CheckoutSettings { UnpaidInvoiceExpirationHours = 24 };
@@ -425,13 +545,17 @@ public class UpgradeAssistantServiceTests : IDisposable
 
         var inspectorMock = new Mock<IUpgradeEnvironmentInspector>();
         inspectorMock.Setup(i => i.InspectAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(inspection ?? new UpgradeEnvironmentInspection
+            .ReturnsAsync(() =>
             {
-                UmbracoVersion = "17.8.2",
-                MerchelloVersion = "2.3.0",
-                EnvironmentName = "Development",
-                IsDevelopment = true,
-                HasPersistentDataProtectionKeys = true,
+                onInspect?.Invoke();
+                return inspection ?? new UpgradeEnvironmentInspection
+                {
+                    UmbracoVersion = "17.8.2",
+                    MerchelloVersion = "2.3.0",
+                    EnvironmentName = "Development",
+                    IsDevelopment = true,
+                    HasPersistentDataProtectionKeys = true,
+                };
             });
 
         var paymentProviderManager = new Mock<IPaymentProviderManager>();
@@ -444,7 +568,7 @@ public class UpgradeAssistantServiceTests : IDisposable
         var extensionManager = new ExtensionManager(services.GetRequiredService<IServiceScopeFactory>());
 
         return new UpgradeAssistantService(
-            CreateMockScopeProvider(_db),
+            CreateMockScopeProvider(_db, onCreateScope),
             _stateStore,
             inspectorMock.Object,
             storeSettingsService.Object,
@@ -482,13 +606,16 @@ public class UpgradeAssistantServiceTests : IDisposable
             !string.IsNullOrWhiteSpace(payload) && payload.StartsWith(Prefix, StringComparison.Ordinal);
     }
 
-    private static IEFCoreScopeProvider<MerchelloDbContext> CreateMockScopeProvider(MerchelloDbContext db)
+    private static IEFCoreScopeProvider<MerchelloDbContext> CreateMockScopeProvider(
+        MerchelloDbContext db,
+        Action? onCreateScope = null)
     {
         var scopeProviderMock = new Mock<IEFCoreScopeProvider<MerchelloDbContext>>();
         scopeProviderMock
             .Setup(p => p.CreateScope(It.IsAny<RepositoryCacheMode>(), It.IsAny<bool?>()))
             .Returns(() =>
             {
+                onCreateScope?.Invoke();
                 var scopeMock = new Mock<IEFCoreScope<MerchelloDbContext>>();
                 scopeMock
                     .Setup(s => s.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<It.IsAnyType>>>()))

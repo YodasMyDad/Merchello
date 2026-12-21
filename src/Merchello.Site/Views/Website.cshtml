@@ -1,8 +1,10 @@
 ﻿@inherits Umbraco.Cms.Web.Common.Views.UmbracoViewPage
+@using System.Globalization
 @using Merchello.Site.Shared.Helpers
 @using Umbraco.Cms.Web.Common.PublishedModels
 @inject Merchello.Core.Settings.Services.Interfaces.IMerchelloStoreSettingsService StoreSettingsService
 @inject Merchello.Core.Settings.Services.Interfaces.IStoreContext StoreContext
+@inject Merchello.Core.Localization.Services.Interfaces.ICheckoutLocalizationService CheckoutLocalizationService
 @{
     Layout = null;
 
@@ -48,14 +50,18 @@
     var metaDescription = !string.IsNullOrWhiteSpace(explicitMetaDescription)
         ? explicitMetaDescription
         : metaModel?.MetaDescription;
+
+    var activeCulture = !string.IsNullOrWhiteSpace(CultureInfo.CurrentUICulture.Name)
+        ? CultureInfo.CurrentUICulture.Name
+        : "en";
+    var isRtl = CheckoutLocalizationService.IsRightToLeft(activeCulture);
 }
 
 <!doctype html>
-<html lang="en">
+<html lang="@activeCulture" dir="@(isRtl ? "rtl" : "ltr")">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <base href="/" />
     <title>@documentTitle</title>
     @if (!string.IsNullOrWhiteSpace(metaDescription))
     {
@@ -247,23 +253,6 @@
                 </ul>
             </nav>
             </div>
-
-            <div class="site-mobile-drawer-footer" x-show="$store.country.countries.length > 0" x-cloak>
-                <label for="mobileCountrySelect" class="form-label small fw-semibold mb-2">
-                    Shipping Country (<span x-text="$store.currency.code"></span>)
-                </label>
-                <select id="mobileCountrySelect"
-                        class="form-select"
-                        :value="$store.country.code"
-                        :disabled="$store.country.isLoading"
-                        @@change="$store.country.setCountry($event.target.value)">
-                    <template x-for="country in $store.country.countries" :key="country.code">
-                        <option :value="country.code"
-                                :selected="country.code === $store.country.code"
-                                x-text="country.name"></option>
-                    </template>
-                </select>
-            </div>
         </div>
     </div>
 
@@ -307,6 +296,7 @@
                         <li><a href="@homeUrl">Home</a></li>
                         <li><a href="@basketUrl">Your Basket</a></li>
                         <li><a href="@checkoutUrl">Checkout</a></li>
+                        <li><a href="@($"{checkoutUrl.TrimEnd('/')}/order-lookup")">Track Order</a></li>
                     </ul>
                 </div>
             </div>
@@ -321,8 +311,8 @@
     <script src="https://cdn.jsdelivr.net/npm/swiper@11.2.10/swiper-bundle.min.js"
             integrity="sha384-2UI1PfnXFjVMQ7/ZDEF70CR943oH3v6uZrFQGGqJYlvhh4g6z6uVktxYbOlAczav"
             crossorigin="anonymous"></script>
-    <script src="/scripts/merchello-api.js"></script>
-    <script type="module" src="/scripts/storefront/index.js"></script>
+    <script src="~/scripts/merchello-api.js" asp-append-version="true"></script>
+    <script type="module" src="~/scripts/storefront/index.js" asp-append-version="true"></script>
     <script defer
             src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.3/dist/cdn.min.js"
             integrity="sha384-iZD2X8o1Zdq0HR5H/7oa8W30WS4No+zWCKUPD7fHRay9I1Gf+C4F8sVmw7zec1wW"

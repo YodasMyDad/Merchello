@@ -10,4 +10,7 @@ public class UpdateWarehouseStockDto
     public int? ReorderPoint { get; set; }
     public int? ReorderQuantity { get; set; }
     public bool TrackStock { get; set; } = true;
+    public bool? AllowBackorder { get; set; }
+    public int? BackorderLimit { get; set; }
+    public bool ClearBackorderLimit { get; set; }
 }

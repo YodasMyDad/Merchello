@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Globalization;
 using System.Text.RegularExpressions;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
@@ -10,6 +12,8 @@ public partial class CustomLineItemFileService(
 {
     private const long DefaultMaxBytes = 5 * 1024 * 1024; // 5 MB
     private const long HardMaxBytes = 25 * 1024 * 1024;   // 25 MB absolute ceiling
+    private const int MagicHeaderLength = 12;
+    private const int StreamBufferSize = 16384;
 
     private static readonly Dictionary<string, string> SafeExtensionToMime = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -58,38 +62,111 @@ public partial class CustomLineItemFileService(
         }
 
         var limit = Math.Min(maxFileSizeBytes is > 0 ? maxFileSizeBytes.Value : DefaultMaxBytes, HardMaxBytes);
-        using var ms = new MemoryStream();
-        var buffer = new byte[16384];
+        var buffer = ArrayPool<byte>.Shared.Rent(StreamBufferSize);
+        var headerBytes = new byte[MagicHeaderLength];
+        var headerRead = 0;
         long totalRead = 0;
-        int read;
-        while ((read = await fileStream.ReadAsync(buffer.AsMemory(0, buffer.Length), ct)) > 0)
+        string? tempPath = null;
+        FileStream? tempStream = null;
+        var moved = false;
+
+        try
         {
-            totalRead += read;
-            if (totalRead > limit)
+            while (true)
             {
-                return CustomFileUploadResult.Failed($"File exceeds maximum allowed size of {limit} bytes.");
+                var read = await fileStream.ReadAsync(buffer.AsMemory(0, StreamBufferSize), ct);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                totalRead += read;
+                if (totalRead > limit)
+                {
+                    return CustomFileUploadResult.Failed($"File exceeds maximum allowed size of {FormatFileSize(limit)}.");
+                }
+
+                if (ext == ".txt" && buffer.AsSpan(0, read).Contains((byte)0x00))
+                {
+                    return CustomFileUploadResult.Failed($"File contents do not match the declared '{ext}' file format.");
+                }
+
+                if (headerRead < MagicHeaderLength)
+                {
+                    var toCopy = Math.Min(MagicHeaderLength - headerRead, read);
+                    Buffer.BlockCopy(buffer, 0, headerBytes, headerRead, toCopy);
+                    headerRead += toCopy;
+                }
+
+                if (tempStream == null)
+                {
+                    // Validate binary magic bytes as soon as enough header bytes arrive before creating any file on disk.
+                    if (ext != ".txt" && headerRead >= RequiredHeaderBytes(ext) && !MatchesMagicBytes(ext, headerBytes.AsSpan(0, headerRead)))
+                    {
+                        return CustomFileUploadResult.Failed($"File contents do not match the declared '{ext}' file format.");
+                    }
+
+                    Directory.CreateDirectory(StorageRoot);
+                    tempPath = Path.Combine(StorageRoot, $"{Guid.NewGuid():N}.tmp");
+                    tempStream = new FileStream(
+                        tempPath,
+                        FileMode.CreateNew,
+                        FileAccess.Write,
+                        FileShare.None,
+                        bufferSize: 81920,
+                        FileOptions.Asynchronous | FileOptions.SequentialScan);
+                }
+
+                await tempStream.WriteAsync(buffer.AsMemory(0, read), ct);
             }
 
-            ms.Write(buffer, 0, read);
-        }
+            if (totalRead == 0)
+            {
+                return CustomFileUploadResult.Failed("Uploaded file is empty.");
+            }
 
-        if (totalRead == 0)
+            if (ext != ".txt" && !MatchesMagicBytes(ext, headerBytes.AsSpan(0, headerRead)))
+            {
+                return CustomFileUploadResult.Failed($"File contents do not match the declared '{ext}' file format.");
+            }
+
+            if (tempStream != null)
+            {
+                await tempStream.FlushAsync(ct);
+                await tempStream.DisposeAsync();
+                tempStream = null;
+            }
+
+            var opaqueToken = $"{Guid.NewGuid():N}{ext}";
+            var fullPath = Path.Combine(StorageRoot, opaqueToken);
+            File.Move(tempPath!, fullPath);
+            moved = true;
+
+            return CustomFileUploadResult.Succeeded(opaqueToken, safeName, expectedMime, totalRead);
+        }
+        finally
         {
-            return CustomFileUploadResult.Failed("Uploaded file is empty.");
+            ArrayPool<byte>.Shared.Return(buffer);
+            if (tempStream != null)
+            {
+                await tempStream.DisposeAsync();
+            }
+
+            if (!moved && tempPath != null)
+            {
+                try
+                {
+                    if (File.Exists(tempPath))
+                    {
+                        File.Delete(tempPath);
+                    }
+                }
+                catch (IOException)
+                {
+                    // Orphan cleanup job will sweep any transient locked temp file
+                }
+            }
         }
-
-        var bytes = ms.ToArray();
-        if (!MatchesMagicBytes(ext, bytes))
-        {
-            return CustomFileUploadResult.Failed($"File contents do not match the declared '{ext}' file format.");
-        }
-
-        Directory.CreateDirectory(StorageRoot);
-        var opaqueToken = $"{Guid.NewGuid():N}{ext}";
-        var fullPath = Path.Combine(StorageRoot, opaqueToken);
-        await File.WriteAllBytesAsync(fullPath, bytes, ct);
-
-        return CustomFileUploadResult.Succeeded(opaqueToken, safeName, expectedMime, totalRead);
     }
 
     public bool IsValidToken(string? opaqueToken) =>
@@ -226,7 +303,16 @@ public partial class CustomLineItemFileService(
         return normalizedPath;
     }
 
-    private static bool MatchesMagicBytes(string ext, byte[] bytes)
+    private static int RequiredHeaderBytes(string ext) => ext switch
+    {
+        ".png" => 8,
+        ".jpg" or ".jpeg" => 3,
+        ".webp" => 12,
+        ".pdf" => 5,
+        _ => 1
+    };
+
+    private static bool MatchesMagicBytes(string ext, ReadOnlySpan<byte> bytes)
     {
         return ext switch
         {
@@ -243,5 +329,22 @@ public partial class CustomLineItemFileService(
             ".txt" => !bytes.Contains((byte)0x00), // Reject binary payloads masquerading as .txt
             _ => false
         };
+    }
+
+    private static string FormatFileSize(long bytes)
+    {
+        if (bytes >= 1024 * 1024)
+        {
+            var mb = bytes / (1024d * 1024d);
+            return $"{mb.ToString("0.#", CultureInfo.InvariantCulture)} MB";
+        }
+
+        if (bytes >= 1024)
+        {
+            var kb = Math.Round(bytes / 1024d);
+            return $"{kb.ToString("0", CultureInfo.InvariantCulture)} KB";
+        }
+
+        return $"{bytes.ToString(CultureInfo.InvariantCulture)} bytes";
     }
 }

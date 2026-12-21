@@ -19,4 +19,10 @@ public class StorefrontContextDto
     public string? Culture { get; set; }
     public Guid? MarketId { get; set; }
     public StorefrontStoreDto? Store { get; set; }
+
+    /// <summary>
+    /// Optional shareable discount code captured via <c>/discount/{code}</c> or <c>?discount=</c>
+    /// that is currently queued waiting for an eligible basket.
+    /// </summary>
+    public string? PendingDiscountCode { get; set; }
 }

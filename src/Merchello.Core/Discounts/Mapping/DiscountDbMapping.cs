@@ -81,6 +81,10 @@ public class DiscountDbMapping : IEntityTypeConfiguration<Discount>
         builder.Property(x => x.TotalUsageLimit);
         builder.Property(x => x.PerCustomerUsageLimit);
         builder.Property(x => x.PerOrderUsageLimit);
+        builder.Property(x => x.MaxDiscountAmount)
+            .HasPrecision(18, 4);
+        builder.Property(x => x.FirstOrderOnly)
+            .HasDefaultValue(false);
 
         // Requirements
         builder.Property(x => x.RequirementType)
@@ -116,6 +120,8 @@ public class DiscountDbMapping : IEntityTypeConfiguration<Discount>
         builder.Property(x => x.RuleTreeJson);
         builder.Property(x => x.CurrencyValuesJson);
         builder.Property(x => x.TieredConfigJson);
+        builder.Property(x => x.AllowedChannelsJson).HasMaxLength(1000);
+        builder.Property(x => x.AllowedMarketIdsJson).HasMaxLength(2000);
         builder.Property(x => x.IsBulkCodePool).HasDefaultValue(false);
         builder.Property(x => x.RewardType).HasDefaultValue(DiscountRewardType.Standard);
 
@@ -127,6 +133,8 @@ public class DiscountDbMapping : IEntityTypeConfiguration<Discount>
         builder.Ignore(x => x.RuleTree);
         builder.Ignore(x => x.CurrencyValues);
         builder.Ignore(x => x.Tiers);
+        builder.Ignore(x => x.AllowedChannels);
+        builder.Ignore(x => x.AllowedMarketIds);
     }
 
     private static DateTime NormalizeToUtc(DateTime value) => value.Kind switch

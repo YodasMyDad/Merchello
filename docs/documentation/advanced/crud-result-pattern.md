@@ -4,7 +4,7 @@ description: How Merchello services return business validation errors and warnin
 
 # CrudResult Pattern
 
-Merchello uses `CrudResult<T>` for service mutations that can fail for business reasons (duplicate codes, invalid dates, missing references), reserving exceptions for unexpected failures. Queries (`Get`, `List`, `Exists`) return `Task<T?>`, `Task<List<T>>`, or `Task<bool>` directly.
+Merchello uses `CrudResult<T>` for service mutations that can fail for business reasons (duplicate codes, invalid dates, missing references; enforced across core service mutations by Roslyn analyzer `MERCH007` `CrudResultForMutations`), reserving exceptions for unexpected failures. Queries (`Get`, `List`, `Exists`) return `Task<T?>`, `Task<List<T>>`, or `Task<bool>` directly. For lightweight non-CRUD internal operations that only need a single error string (such as upsell/checkout helper actions), Merchello also provides `OperationResult<T>` (`Ok(data)` / `Fail(errorMessage)`, implementing `IResult`).
 
 ## Core Types
 
@@ -60,10 +60,12 @@ public async Task<CrudResult<Discount>> CreateAsync(CreateDiscountParameters p, 
     return result;
 }
 
-// Controller: map failures to 400
+// Controller (inheriting MerchelloApiControllerBase):
+// CrudError(result) returns 404 when an error mentions "not found", else 400 with the first message (or null on success).
+// CrudErrors(result) returns 404 when any error mentions "not found", else 400 with { errors: [...] }.
 var result = await discountService.CreateAsync(MapParameters(dto), ct);
-if (!result.Success)
-    return BadRequest(new { errors = result.Messages.ErrorMessages().Select(m => m.Message) });
+if (CrudErrors(result) is { } error)
+    return error;
 return Ok(MapToDto(result.ResultObject!));
 
 // Cross-type propagation between services
@@ -75,7 +77,7 @@ if (!invoiceResult.Success)
 }
 ```
 
-**Key files:** `src/Merchello.Core/Shared/Models/{IResult,CrudResult,ResultMessage}.cs`, `Enums/ResultMessageType.cs`, `Extensions/CrudResultExtensions.cs`.
+**Key files:** `src/Merchello.Core/Shared/Models/{IResult,CrudResult,ResultMessage}.cs`, `src/Merchello.Core/Shared/OperationResult.cs`, `Enums/ResultMessageType.cs`, `Extensions/CrudResultExtensions.cs`, `src/Merchello/Controllers/MerchelloApiControllerBase.cs`.
 
 ## Related Guides
 

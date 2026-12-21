@@ -3,6 +3,9 @@ using Merchello.Authorization;
 using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
+using Merchello.Core.Auditing.Models;
+using Merchello.Core.Auditing.Services.Interfaces;
+using Merchello.Core.Auditing.Services.Parameters;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Locality.Services.Interfaces;
@@ -41,7 +44,9 @@ public class SettingsApiController(
     IStoreContext? storeContext = null,
     IMerchelloPermissionEvaluator? permissionEvaluator = null,
     IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null,
-    IAuthorizationHelper? authorizationHelper = null) : MerchelloApiControllerBase
+    IAuthorizationHelper? authorizationHelper = null,
+    IAuditTrailService? auditTrailService = null,
+    IAuditChangeDetector? auditChangeDetector = null) : MerchelloApiControllerBase
 {
     private static readonly string[] DefaultOptionTypeAliases = ["colour", "size", "material", "pattern"];
     private static readonly string[] DefaultOptionUiAliases = ["dropdown", "colour", "image", "checkbox", "radiobutton"];
@@ -76,6 +81,7 @@ public class SettingsApiController(
             InvoiceNumberTemplate = runtimeSettings.Merchello.InvoiceNumberTemplate,
             MeasurementSystem = runtimeSettings.Merchello.MeasurementSystem,
             OrderRoundingMode = runtimeSettings.Merchello.OrderRoundingMode,
+            DiscountSelectionMode = runtimeSettings.Merchello.DiscountSelectionMode,
             TaxCalculationSource = runtimeSettings.Merchello.TaxCalculationSource,
             PricesIncludeTax = runtimeSettings.Merchello.PricesIncludeTax,
             ShippingPricesIncludeTax = runtimeSettings.Merchello.ShippingPricesIncludeTax,
@@ -151,6 +157,13 @@ public class SettingsApiController(
             return error;
         }
 
+        await TryAuditSettingsChangeAsync(
+            "StoreMode",
+            targetMode.ToString(),
+            $"Store mode switched to {targetMode}.",
+            result.ResultObject?.StoreKey,
+            ct: ct);
+
         return Ok(result.ResultObject);
     }
 
@@ -188,6 +201,7 @@ public class SettingsApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<StoreConfigurationDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> SaveStoreConfiguration(
         [FromBody] StoreConfigurationDto configuration,
@@ -224,11 +238,16 @@ public class SettingsApiController(
             }
         }
 
-        // Modifying Checkout.CustomScriptUrl injects executable JS onto PCI checkout pages and requires Umbraco Administrator.
-        if (permissionEvaluator != null && configuration?.Checkout != null)
+        StoreConfigurationDto? existingConfigBeforeSave = null;
+        if (configuration != null)
         {
-            var existing = await storeSettingsService.GetStoreConfigurationAsync(ct);
-            var existingScriptUrl = (existing?.Checkout?.CustomScriptUrl ?? string.Empty).Trim();
+            existingConfigBeforeSave = await storeSettingsService.GetStoreConfigurationAsync(ct);
+        }
+
+        // Modifying Checkout.CustomScriptUrl injects executable JS onto PCI checkout pages and requires Umbraco Administrator.
+        if (configuration?.Checkout != null)
+        {
+            var existingScriptUrl = (existingConfigBeforeSave?.Checkout?.CustomScriptUrl ?? string.Empty).Trim();
             var requestedScriptUrl = (configuration.Checkout.CustomScriptUrl ?? string.Empty).Trim();
             if (!string.Equals(existingScriptUrl, requestedScriptUrl, StringComparison.Ordinal) &&
                 !GlobalResourceAuthorizationHelper.IsAdministrator(
@@ -239,6 +258,19 @@ public class SettingsApiController(
             {
                 return Forbid();
             }
+        }
+
+        // Modifying MCP server governance settings (enabling MCP, write proposals, scopes, quotas, or public base URL)
+        // requires an authenticated Umbraco Administrator session (rejects non-admins and all M2M API keys).
+        if (configuration?.Mcp != null &&
+            HasMcpConfigurationChanged(existingConfigBeforeSave?.Mcp, configuration.Mcp) &&
+            !GlobalResourceAuthorizationHelper.IsAdministrator(
+                permissionEvaluator,
+                backOfficeSecurityAccessor,
+                authorizationHelper,
+                User))
+        {
+            return Forbid();
         }
 
         var result = await storeSettingsService.SaveStoreConfigurationAsync(configuration!, ct);
@@ -259,7 +291,136 @@ public class SettingsApiController(
             }
         }
 
+        var detectedChanges = DetectStoreConfigChanges(existingConfigBeforeSave, result.ResultObject);
+        await TryAuditSettingsChangeAsync(
+            fieldName: detectedChanges.Count == 1 ? detectedChanges[0].FieldName : null,
+            newValue: detectedChanges.Count == 1 ? detectedChanges[0].NewValue : null,
+            description: detectedChanges.Count > 0
+                ? $"Store configuration updated ({detectedChanges.Count} field{(detectedChanges.Count == 1 ? "" : "s")} changed)."
+                : "Store configuration updated.",
+            storeKey: result.ResultObject?.StoreKey,
+            changes: detectedChanges.Count > 0 ? detectedChanges : null,
+            ct: ct);
+
         return Ok(result.ResultObject);
+    }
+
+    private static bool HasMcpConfigurationChanged(
+        StoreConfigurationMcpDto? existing,
+        StoreConfigurationMcpDto requested)
+    {
+        var baseline = existing ?? new StoreConfigurationMcpDto();
+
+        if (baseline.Enabled != requested.Enabled ||
+            baseline.AllowWriteProposals != requested.AllowWriteProposals ||
+            baseline.DailyToolCallQuota != requested.DailyToolCallQuota ||
+            baseline.DefaultRateLimitPerMinute != requested.DefaultRateLimitPerMinute)
+        {
+            return true;
+        }
+
+        var existingPublicBaseUrl = (baseline.PublicBaseUrl ?? string.Empty).Trim();
+        var requestedPublicBaseUrl = (requested.PublicBaseUrl ?? string.Empty).Trim();
+        if (!string.Equals(existingPublicBaseUrl, requestedPublicBaseUrl, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var existingScopes = NormalizeMcpScopes(baseline.AllowedScopes);
+        var requestedScopes = NormalizeMcpScopes(requested.AllowedScopes);
+        return !existingScopes.SetEquals(requestedScopes);
+    }
+
+    private static HashSet<string> NormalizeMcpScopes(IEnumerable<string>? scopes)
+    {
+        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (scopes == null)
+        {
+            return result;
+        }
+
+        foreach (var scope in scopes)
+        {
+            if (!string.IsNullOrWhiteSpace(scope))
+            {
+                result.Add(scope.Trim());
+            }
+        }
+
+        return result;
+    }
+
+    private IReadOnlyList<FieldChange> DetectStoreConfigChanges(
+        StoreConfigurationDto? before,
+        StoreConfigurationDto? after)
+    {
+        if (auditChangeDetector == null || before == null || after == null)
+        {
+            return [];
+        }
+
+        var changes = new List<FieldChange>();
+        AppendPanelChanges("Store", before.Store, after.Store, changes);
+        AppendPanelChanges("Checkout", before.Checkout, after.Checkout, changes);
+        AppendPanelChanges("InvoiceReminders", before.InvoiceReminders, after.InvoiceReminders, changes);
+        AppendPanelChanges("Policies", before.Policies, after.Policies, changes);
+        AppendPanelChanges("AbandonedCheckout", before.AbandonedCheckout, after.AbandonedCheckout, changes);
+        AppendPanelChanges("Email", before.Email, after.Email, changes);
+        AppendPanelChanges("Ucp", before.Ucp, after.Ucp, changes);
+        AppendPanelChanges("Mcp", before.Mcp, after.Mcp, changes);
+        AppendPanelChanges("Reviews", before.Reviews, after.Reviews, changes);
+        AppendPanelChanges("Returns", before.Returns, after.Returns, changes);
+        AppendPanelChanges("BackInStock", before.BackInStock, after.BackInStock, changes);
+        return changes;
+    }
+
+    private void AppendPanelChanges<T>(string prefix, T? before, T? after, List<FieldChange> target) where T : class
+    {
+        if (auditChangeDetector == null || before == null || after == null)
+        {
+            return;
+        }
+
+        foreach (var change in auditChangeDetector.DetectChanges(before, after))
+        {
+            target.Add(new FieldChange($"{prefix}.{change.FieldName}", change.OldValue, change.NewValue));
+        }
+    }
+
+    private async Task TryAuditSettingsChangeAsync(
+        string? fieldName,
+        string? newValue,
+        string description,
+        string? storeKey,
+        IReadOnlyList<FieldChange>? changes = null,
+        CancellationToken ct = default)
+    {
+        if (auditTrailService == null)
+        {
+            return;
+        }
+
+        try
+        {
+            await auditTrailService.LogAsync(new LogAuditEntryParameters
+            {
+                StoreId = storeContext?.CurrentStoreId,
+                EntityType = "StoreSettings",
+                EntityId = storeContext?.CurrentStoreId ?? Guid.Empty,
+                EntityReference = string.IsNullOrWhiteSpace(storeKey)
+                    ? (storeContext?.CurrentStoreKey ?? "default")
+                    : storeKey,
+                Action = AuditAction.Updated,
+                ActionDescription = description,
+                FieldName = fieldName,
+                NewValue = newValue,
+                Changes = changes
+            }, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Failed to record audit entry for StoreSettings change.");
+        }
     }
 
     /// <summary>

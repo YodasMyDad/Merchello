@@ -53,12 +53,28 @@ export const manifests: Array<UmbExtensionManifest> = [
     ],
   },
 
+  // Customer create modal
+  {
+    type: "modal",
+    alias: "Merchello.Customer.Create.Modal",
+    name: "Customer Create Modal",
+    js: () => import("@customers/modals/customer-create-modal.element.js"),
+  },
+
   // Customer edit modal
   {
     type: "modal",
     alias: "Merchello.Customer.Edit.Modal",
     name: "Customer Edit Modal",
     js: () => import("@customers/modals/customer-edit-modal.element.js"),
+  },
+
+  // Customer address modal
+  {
+    type: "modal",
+    alias: "Merchello.Customer.Address.Modal",
+    name: "Customer Address Modal",
+    js: () => import("@customers/modals/customer-address-modal.element.js"),
   },
 
   // Customer DSAR export modal
@@ -83,6 +99,14 @@ export const manifests: Array<UmbExtensionManifest> = [
     alias: "Merchello.Customer.Merge.Modal",
     name: "Customer Merge Modal",
     js: () => import("@customers/modals/customer-merge-modal.element.js"),
+  },
+
+  // Customer account activation modal
+  {
+    type: "modal",
+    alias: "Merchello.Customer.AccountActivation.Modal",
+    name: "Customer Account Activation Modal",
+    js: () => import("@customers/modals/account-activation-modal.element.js"),
   },
 
   // Customer picker modal (for adding members to segments)

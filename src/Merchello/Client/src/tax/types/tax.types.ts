@@ -109,6 +109,10 @@ export interface TaxProviderDto {
   setupInstructions?: string;
   /** Whether this provider is currently active */
   isActive: boolean;
+  /** Whether this configuration is a store-specific override */
+  isStoreOverride?: boolean;
+  /** Whether this store inherits the global provider configuration */
+  inheritsGlobal?: boolean;
   /** Current configuration values */
   configuration?: Record<string, string>;
 }

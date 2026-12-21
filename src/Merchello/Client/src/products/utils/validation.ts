@@ -63,6 +63,17 @@ export function validateProductRoot(
       "At least one warehouse is required for physical products";
   }
 
+  // Scheduled unpublish must be after scheduled publish when both are set
+  if (data.publishAtUtc && data.unpublishAtUtc) {
+    const publishMs = parseUtcTimestamp(data.publishAtUtc);
+    const unpublishMs = parseUtcTimestamp(data.unpublishAtUtc);
+    if (Number.isFinite(publishMs) && Number.isFinite(unpublishMs) && unpublishMs <= publishMs) {
+      errors.unpublishAtUtc =
+        lookupLocalizedTerm("merchelloProducts_unpublishAfterPublish") ??
+        "Scheduled unpublish date must be after scheduled publish date";
+    }
+  }
+
   return {
     isValid: Object.keys(errors).length === 0,
     errors,
@@ -78,6 +89,14 @@ export function validateProductRoot(
  * @param data - Partial variant data to validate
  * @returns Validation result with field-level errors
  */
+export function parseUtcTimestamp(isoString: string | null | undefined): number {
+  if (!isoString) return Number.NaN;
+  const trimmed = isoString.trim();
+  if (!trimmed) return Number.NaN;
+  const normalized = /Z$|[+-]\d{2}:\d{2}$/i.test(trimmed) ? trimmed : `${trimmed}Z`;
+  return Date.parse(normalized);
+}
+
 export function validateVariant(data: Partial<ProductVariantDto>): ValidationResult {
   const errors: Record<string, string> = {};
 
@@ -100,6 +119,26 @@ export function validateVariant(data: Partial<ProductVariantDto>): ValidationRes
   if (data.onSale && data.previousPrice !== undefined && data.previousPrice !== null && data.previousPrice < 0) {
     errors.previousPrice =
       lookupLocalizedTerm("merchelloProducts_previousPriceMinZero") ?? "Previous price must be 0 or greater";
+  }
+
+  // Scheduled sale date & regular price checks
+  if (data.onSale) {
+    const hasStart = Boolean(data.saleStartUtc);
+    const hasEnd = Boolean(data.saleEndUtc);
+    if (hasStart && hasEnd) {
+      const startMs = parseUtcTimestamp(data.saleStartUtc);
+      const endMs = parseUtcTimestamp(data.saleEndUtc);
+      if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs <= startMs) {
+        errors.saleEndUtc =
+          lookupLocalizedTerm("merchelloProducts_saleEndAfterStart") ??
+          "Sale end date must be after sale start date";
+      }
+    }
+    if ((hasStart || hasEnd) && (data.previousPrice === null || data.previousPrice === undefined || data.previousPrice <= (data.price ?? 0))) {
+      errors.previousPrice =
+        lookupLocalizedTerm("merchelloProducts_scheduledSalePreviousPriceRequired") ??
+        "Scheduled sales require a previous (regular) price higher than the sale price";
+    }
   }
 
   return {

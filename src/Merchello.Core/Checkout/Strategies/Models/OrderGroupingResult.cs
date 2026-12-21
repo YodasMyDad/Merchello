@@ -1,4 +1,5 @@
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shipping.Models;
 
 namespace Merchello.Core.Checkout.Strategies.Models;
 
@@ -12,6 +13,12 @@ public class OrderGroupingResult : IResult
     /// Each group will become a separate order.
     /// </summary>
     public List<OrderGroup> Groups { get; set; } = [];
+
+    /// <summary>
+    /// Store-allowed Click &amp; Collect (local pickup) locations evaluated for this basket,
+    /// including both available and out-of-stock locations so checkout can render them clearly.
+    /// </summary>
+    public List<ShippingOptionInfo> AvailablePickupLocations { get; set; } = [];
 
     /// <summary>
     /// Validation errors that occurred during grouping.

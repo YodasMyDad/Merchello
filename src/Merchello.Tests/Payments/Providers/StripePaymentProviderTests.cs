@@ -395,6 +395,156 @@ public class StripePaymentProviderTests
     }
 
     [Fact]
+    public async Task UpdatePaymentSessionVaultAsync_Save_SetsOffSessionUsageAndCustomerOnTheExistingPaymentIntent()
+    {
+        var customerId = Guid.NewGuid();
+        var invoiceId = Guid.NewGuid();
+        using var harness = CreateHarness((req, _, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path == "/v1/customers/search")
+            {
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, $$"""
+                {
+                  "object": "search_result",
+                  "has_more": false,
+                  "data": [{ "id": "cus_existing", "object": "customer", "metadata": { "merchelloCustomerId": "{{customerId}}" } }]
+                }
+                """));
+            }
+
+            if (path == "/v1/payment_intents/pi_vault_1")
+            {
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, $$"""
+                {
+                  "id": "pi_vault_1",
+                  "object": "payment_intent",
+                  "amount": 4500,
+                  "currency": "usd",
+                  "status": "requires_payment_method",
+                  "metadata": { "invoiceId": "{{invoiceId}}" }
+                }
+                """));
+            }
+
+            throw new InvalidOperationException($"Unexpected request: {req.Method} {req.RequestUri}");
+        });
+
+        await harness.Provider.ConfigureAsync(CreateConfig());
+
+        var result = await harness.Provider.UpdatePaymentSessionVaultAsync(new PaymentSessionVaultUpdateRequest
+        {
+            InvoiceId = invoiceId,
+            SessionId = "pi_vault_1",
+            SavePaymentMethod = true,
+            CustomerId = customerId,
+            CustomerEmail = "buyer@example.com",
+            CustomerName = "Buyer Example"
+        });
+
+        result.Success.ShouldBeTrue(result.ErrorMessage);
+
+        var updateReq = harness.Handler.Requests.Single(r =>
+            r.Method == HttpMethod.Post && r.Uri.AbsolutePath == "/v1/payment_intents/pi_vault_1");
+        var form = ParseFormBody(updateReq.Body);
+        form["setup_future_usage"].ShouldBe("off_session");
+        form["customer"].ShouldBe("cus_existing");
+    }
+
+    [Fact]
+    public async Task UpdatePaymentSessionVaultAsync_DoNotSave_ClearsSetupFutureUsageWithoutTouchingTheCustomer()
+    {
+        var invoiceId = Guid.NewGuid();
+        using var harness = CreateHarness((req, _, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/v1/payment_intents/pi_vault_2")
+            {
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, $$"""
+                {
+                  "id": "pi_vault_2",
+                  "object": "payment_intent",
+                  "amount": 4500,
+                  "currency": "usd",
+                  "status": "requires_payment_method",
+                  "setup_future_usage": "off_session",
+                  "metadata": { "invoiceId": "{{invoiceId}}" }
+                }
+                """));
+            }
+
+            throw new InvalidOperationException($"Unexpected request: {req.Method} {req.RequestUri}");
+        });
+
+        await harness.Provider.ConfigureAsync(CreateConfig());
+
+        var result = await harness.Provider.UpdatePaymentSessionVaultAsync(new PaymentSessionVaultUpdateRequest
+        {
+            InvoiceId = invoiceId,
+            SessionId = "pi_vault_2",
+            SavePaymentMethod = false,
+            CustomerId = Guid.NewGuid(),
+            CustomerEmail = "buyer@example.com"
+        });
+
+        result.Success.ShouldBeTrue(result.ErrorMessage);
+
+        var updateReq = harness.Handler.Requests.Single(r =>
+            r.Method == HttpMethod.Post && r.Uri.AbsolutePath == "/v1/payment_intents/pi_vault_2");
+        var form = ParseFormBody(updateReq.Body);
+        // Stripe clears a value when the key is sent empty; leaving it out would keep the card being saved.
+        form.ShouldContainKey("setup_future_usage");
+        form["setup_future_usage"].ShouldBeEmpty();
+        form.ShouldNotContainKey("customer");
+    }
+
+    [Theory]
+    [InlineData("cs_test_hosted_session", "requires_payment_method", true)]
+    [InlineData("pi_vault_3", "requires_payment_method", false)]
+    [InlineData("pi_vault_3", "succeeded", true)]
+    [InlineData("pi_vault_3", "processing", true)]
+    public async Task UpdatePaymentSessionVaultAsync_NeverChangesAForeignOrFinishedPaymentIntent(
+        string sessionId,
+        string status,
+        bool isSameInvoice)
+    {
+        var invoiceId = Guid.NewGuid();
+        var intentInvoiceId = isSameInvoice ? invoiceId : Guid.NewGuid();
+        using var harness = CreateHarness((req, _, _) =>
+        {
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath == "/v1/payment_intents/pi_vault_3")
+            {
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, $$"""
+                {
+                  "id": "pi_vault_3",
+                  "object": "payment_intent",
+                  "amount": 4500,
+                  "currency": "usd",
+                  "status": "{{status}}",
+                  "metadata": { "invoiceId": "{{intentInvoiceId}}" }
+                }
+                """));
+            }
+
+            throw new InvalidOperationException($"Unexpected request: {req.Method} {req.RequestUri}");
+        });
+
+        await harness.Provider.ConfigureAsync(CreateConfig());
+
+        var result = await harness.Provider.UpdatePaymentSessionVaultAsync(new PaymentSessionVaultUpdateRequest
+        {
+            InvoiceId = invoiceId,
+            SessionId = sessionId,
+            SavePaymentMethod = true,
+            CustomerId = Guid.NewGuid(),
+            CustomerEmail = "buyer@example.com"
+        });
+
+        result.Success.ShouldBeFalse();
+        result.ErrorMessage.ShouldNotBeNullOrWhiteSpace();
+        harness.Handler.Requests.ShouldNotContain(r => r.Method == HttpMethod.Post);
+    }
+
+    [Fact]
     public async Task CreatePaymentLinkAsync_ValidatesPositiveAmountAndSetsSingleUseRestrictionAndPaymentIntentMetadata()
     {
         var invoiceId = Guid.NewGuid();
@@ -1173,6 +1323,352 @@ public class StripePaymentProviderTests
 
         var roundTrip = harness.Provider.ConvertFromStripeAmount(minor, currency);
         roundTrip.ShouldBe(expectedRoundTrip);
+    }
+
+    #endregion
+
+    #region Batch B02 Security & Financial Reconciliation Regression Tests
+
+    [Fact]
+    public async Task VerifyExpressIntentOwnershipForCompensationAsync_RequiresMerchelloExpressAndMatchingBasketMetadata()
+    {
+        var expectedBasketId = Guid.NewGuid();
+        var otherBasketId = Guid.NewGuid();
+        var expectedStoreId = Guid.NewGuid();
+
+        using var harness = CreateHarness((req, _, _) =>
+        {
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath == "/v1/payment_intents/pi_valid_express")
+            {
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, $$"""
+                {
+                  "id": "pi_valid_express",
+                  "object": "payment_intent",
+                  "amount": 4500,
+                  "currency": "usd",
+                  "status": "succeeded",
+                  "metadata": {
+                    "source": "merchello",
+                    "expressCheckout": "true",
+                    "basketId": "{{expectedBasketId}}",
+                    "storeId": "{{expectedStoreId}}"
+                  }
+                }
+                """));
+            }
+
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath == "/v1/payment_intents/pi_sub_renewal")
+            {
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, """
+                {
+                  "id": "pi_sub_renewal",
+                  "object": "payment_intent",
+                  "amount": 4500,
+                  "currency": "usd",
+                  "status": "succeeded",
+                  "metadata": {}
+                }
+                """));
+            }
+
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath == "/v1/payment_intents/pi_other_basket")
+            {
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, $$"""
+                {
+                  "id": "pi_other_basket",
+                  "object": "payment_intent",
+                  "amount": 4500,
+                  "currency": "usd",
+                  "status": "succeeded",
+                  "metadata": {
+                    "source": "merchello",
+                    "expressCheckout": "true",
+                    "basketId": "{{otherBasketId}}"
+                  }
+                }
+                """));
+            }
+
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath == "/v1/payment_intents/pi_standard_elements")
+            {
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, $$"""
+                {
+                  "id": "pi_standard_elements",
+                  "object": "payment_intent",
+                  "amount": 4500,
+                  "currency": "usd",
+                  "status": "succeeded",
+                  "metadata": {
+                    "source": "merchello",
+                    "basketId": "{{expectedBasketId}}"
+                  }
+                }
+                """));
+            }
+
+            return Task.FromResult(JsonResponse(HttpStatusCode.NotFound, "{}"));
+        });
+        await harness.Provider.ConfigureAsync(CreateConfig());
+
+        (await harness.Provider.VerifyExpressIntentOwnershipForCompensationAsync("pi_valid_express", expectedBasketId, expectedStoreId))
+            .ShouldBeTrue();
+        (await harness.Provider.VerifyExpressIntentOwnershipForCompensationAsync("pi_valid_express", expectedBasketId, Guid.NewGuid()))
+            .ShouldBeFalse();
+        (await harness.Provider.VerifyExpressIntentOwnershipForCompensationAsync("pi_sub_renewal", expectedBasketId, expectedStoreId))
+            .ShouldBeFalse();
+        (await harness.Provider.VerifyExpressIntentOwnershipForCompensationAsync("pi_other_basket", expectedBasketId, expectedStoreId))
+            .ShouldBeFalse();
+        (await harness.Provider.VerifyExpressIntentOwnershipForCompensationAsync("pi_standard_elements", expectedBasketId, expectedStoreId))
+            .ShouldBeFalse();
+        (await harness.Provider.VerifyExpressIntentOwnershipForCompensationAsync("pi_missing", expectedBasketId, expectedStoreId))
+            .ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ProcessWebhookAsync_InvoicePaid_ResolvesPaymentIntentTransactionId_WhilePreservingProviderInvoiceId()
+    {
+        using var harness = CreateHarness((req, _, _) =>
+        {
+            if (req.Method == HttpMethod.Get &&
+                req.RequestUri!.AbsolutePath == "/v1/invoice_payments" &&
+                req.RequestUri.Query.Contains("invoice=in_api_lookup_1", StringComparison.Ordinal))
+            {
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, """
+                {
+                  "object": "list",
+                  "data": [
+                    {
+                      "id": "inpay_1",
+                      "object": "invoice_payment",
+                      "invoice": "in_api_lookup_1",
+                      "is_default": true,
+                      "status": "paid",
+                      "payment": {
+                        "type": "payment_intent",
+                        "payment_intent": "pi_renewal_from_api_1"
+                      }
+                    }
+                  ]
+                }
+                """));
+            }
+
+            return Task.FromResult(JsonResponse(HttpStatusCode.NotFound, "{}"));
+        });
+        await harness.Provider.ConfigureAsync(CreateConfig());
+
+        // Case 1: Modern Stripe API with expanded payments.data on invoice.paid
+        const string expandedPayload = """
+        {
+          "id": "evt_inv_paid_expanded",
+          "object": "event",
+          "type": "invoice.paid",
+          "data": {
+            "object": {
+              "id": "in_expanded_1",
+              "object": "invoice",
+              "billing_reason": "subscription_cycle",
+              "currency": "usd",
+              "amount_paid": 2999,
+              "customer": "cus_sub_1",
+              "parent": {
+                "type": "subscription_details",
+                "subscription_details": { "subscription": "sub_123" }
+              },
+              "payments": {
+                "object": "list",
+                "data": [
+                  {
+                    "id": "inpay_exp_1",
+                    "object": "invoice_payment",
+                    "is_default": true,
+                    "status": "paid",
+                    "payment": {
+                      "type": "payment_intent",
+                      "payment_intent": "pi_renewal_expanded_1"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+        """;
+
+        var expandedResult = await harness.Provider.ProcessWebhookAsync(expandedPayload, BuildSignedHeaders(expandedPayload));
+        expandedResult.Success.ShouldBeTrue();
+        expandedResult.EventType.ShouldBe(WebhookEventType.SubscriptionRenewed);
+        expandedResult.TransactionId.ShouldBe("pi_renewal_expanded_1");
+        expandedResult.SubscriptionData.ShouldNotBeNull();
+        expandedResult.SubscriptionData.ProviderInvoiceId.ShouldBe("in_expanded_1");
+
+        // Case 2: Unexpanded modern Stripe invoice.paid -> falls back to GET /v1/invoice_payments
+        const string unexpandedPayload = """
+        {
+          "id": "evt_inv_paid_api",
+          "object": "event",
+          "type": "invoice.paid",
+          "data": {
+            "object": {
+              "id": "in_api_lookup_1",
+              "object": "invoice",
+              "billing_reason": "subscription_cycle",
+              "currency": "usd",
+              "amount_paid": 2999,
+              "customer": "cus_sub_1",
+              "parent": {
+                "type": "subscription_details",
+                "subscription_details": { "subscription": "sub_123" }
+              }
+            }
+          }
+        }
+        """;
+
+        var apiResult = await harness.Provider.ProcessWebhookAsync(unexpandedPayload, BuildSignedHeaders(unexpandedPayload));
+        apiResult.Success.ShouldBeTrue();
+        apiResult.EventType.ShouldBe(WebhookEventType.SubscriptionRenewed);
+        apiResult.TransactionId.ShouldBe("pi_renewal_from_api_1");
+        apiResult.SubscriptionData.ShouldNotBeNull();
+        apiResult.SubscriptionData.ProviderInvoiceId.ShouldBe("in_api_lookup_1");
+        harness.Handler.Requests.ShouldContain(r => r.Method == HttpMethod.Get && r.Uri.AbsolutePath == "/v1/invoice_payments");
+    }
+
+    [Fact]
+    public async Task RefundPaymentAsync_LegacyStripeInvoiceId_ResolvesPaymentIntentBeforeRefunding()
+    {
+        using var harness = CreateHarness((req, _, _) =>
+        {
+            if (req.Method == HttpMethod.Get &&
+                req.RequestUri!.AbsolutePath == "/v1/invoice_payments" &&
+                req.RequestUri.Query.Contains("invoice=in_legacy_renewal_1", StringComparison.Ordinal))
+            {
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, """
+                {
+                  "object": "list",
+                  "data": [
+                    {
+                      "id": "inpay_legacy_1",
+                      "object": "invoice_payment",
+                      "invoice": "in_legacy_renewal_1",
+                      "is_default": true,
+                      "status": "paid",
+                      "payment": {
+                        "type": "payment_intent",
+                        "payment_intent": "pi_resolved_from_legacy_in"
+                      }
+                    }
+                  ]
+                }
+                """));
+            }
+
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == "/v1/refunds")
+            {
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, """
+                {
+                  "id": "re_legacy_1",
+                  "object": "refund",
+                  "amount": 1999,
+                  "currency": "usd",
+                  "status": "succeeded"
+                }
+                """));
+            }
+
+            return Task.FromResult(JsonResponse(HttpStatusCode.NotFound, "{}"));
+        });
+        await harness.Provider.ConfigureAsync(CreateConfig());
+
+        var result = await harness.Provider.RefundPaymentAsync(new RefundRequest
+        {
+            PaymentId = Guid.NewGuid(),
+            TransactionId = "in_legacy_renewal_1",
+            Amount = 19.99m,
+            CurrencyCode = "USD",
+            Reason = "Requested by customer"
+        });
+
+        result.Success.ShouldBeTrue();
+        result.RefundTransactionId.ShouldBe("re_legacy_1");
+
+        var postRefund = harness.Handler.Requests.Single(r => r.Method == HttpMethod.Post && r.Uri.AbsolutePath == "/v1/refunds");
+        var form = ParseFormBody(postRefund.Body);
+        form["payment_intent"].ShouldBe("pi_resolved_from_legacy_in");
+        form.ContainsKey("charge").ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ProcessWebhookAsync_ChargeRefundedWithMultiplePartialRefunds_ReturnsAllSucceededRefundEntriesOldestFirst()
+    {
+        var invoiceId = Guid.NewGuid();
+        using var harness = CreateHarness((req, _, _) =>
+        {
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath == "/v1/refunds")
+            {
+                // Stripe returns newest first (re_2 then re_1)
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, """
+                {
+                  "object": "list",
+                  "has_more": false,
+                  "data": [
+                    {
+                      "id": "re_2",
+                      "object": "refund",
+                      "amount": 3000,
+                      "currency": "usd",
+                      "status": "succeeded",
+                      "created": 1735000020,
+                      "payment_intent": "pi_multi_ref_1"
+                    },
+                    {
+                      "id": "re_1",
+                      "object": "refund",
+                      "amount": 2000,
+                      "currency": "usd",
+                      "status": "succeeded",
+                      "created": 1735000010,
+                      "payment_intent": "pi_multi_ref_1"
+                    }
+                  ]
+                }
+                """));
+            }
+
+            return Task.FromResult(JsonResponse(HttpStatusCode.NotFound, "{}"));
+        });
+        await harness.Provider.ConfigureAsync(CreateConfig());
+
+        var payload = $$"""
+        {
+          "id": "evt_multi_partial_1",
+          "object": "event",
+          "type": "charge.refunded",
+          "data": {
+            "object": {
+              "id": "ch_multi_ref_1",
+              "object": "charge",
+              "amount": 10000,
+              "amount_refunded": 5000,
+              "currency": "usd",
+              "payment_intent": "pi_multi_ref_1",
+              "metadata": { "invoiceId": "{{invoiceId}}" }
+            }
+          }
+        }
+        """;
+
+        var result = await harness.Provider.ProcessWebhookAsync(payload, BuildSignedHeaders(payload));
+
+        result.Success.ShouldBeTrue();
+        result.EventType.ShouldBe(WebhookEventType.RefundCompleted);
+        result.IsCumulativeRefundAmount.ShouldBeFalse();
+        result.RefundEntries.ShouldNotBeNull();
+        result.RefundEntries.Count.ShouldBe(2);
+        result.RefundEntries[0].TransactionId.ShouldBe("re_1");
+        result.RefundEntries[0].Amount.ShouldBe(20.00m);
+        result.RefundEntries[1].TransactionId.ShouldBe("re_2");
+        result.RefundEntries[1].Amount.ShouldBe(30.00m);
     }
 
     #endregion

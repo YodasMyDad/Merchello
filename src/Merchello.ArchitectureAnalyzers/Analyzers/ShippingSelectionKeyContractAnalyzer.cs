@@ -12,12 +12,13 @@ namespace Merchello.ArchitectureAnalyzers.Analyzers;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ShippingSelectionKeyContractAnalyzer : DiagnosticAnalyzer
 {
-    // Valid patterns: "so:{guid}" or "dyn:{provider}:{serviceCode}"
+    // Valid patterns: "so:{guid}", "dyn:{provider}:{serviceCode}", or "pickup:{warehouseId}"
     private static readonly Regex FlatRatePattern = new(@"^so:[0-9a-fA-F\-]+$", RegexOptions.Compiled);
     private static readonly Regex DynamicPattern = new(@"^dyn:[a-zA-Z0-9\-]+:[a-zA-Z0-9_\-]+$", RegexOptions.Compiled);
+    private static readonly Regex LocalPickupPattern = new(@"^pickup:[0-9a-fA-F\-]+$", RegexOptions.Compiled);
 
     // Only flag strings that start with known prefixes but have wrong format
-    private static readonly string[] SelectionKeyPrefixes = ["so:", "dyn:"];
+    private static readonly string[] SelectionKeyPrefixes = ["so:", "dyn:", "pickup:"];
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics
         => [DiagnosticDescriptors.ShippingSelectionKeyContract];
@@ -62,15 +63,15 @@ public sealed class ShippingSelectionKeyContractAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        // Check the string is a valid format prefix ("so:" or "dyn:") alone — these are format
+        // Check the string is a valid format prefix ("so:", "dyn:", or "pickup:") alone — these are format
         // constants used in string interpolation/concatenation and should not be flagged.
-        if (stringValue is "so:" or "dyn:")
+        if (stringValue is "so:" or "dyn:" or "pickup:")
         {
             return;
         }
 
         // Validate against known patterns
-        if (FlatRatePattern.IsMatch(stringValue) || DynamicPattern.IsMatch(stringValue))
+        if (FlatRatePattern.IsMatch(stringValue) || DynamicPattern.IsMatch(stringValue) || LocalPickupPattern.IsMatch(stringValue))
         {
             return;
         }

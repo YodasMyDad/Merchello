@@ -18,7 +18,7 @@ Use this skill when setting up, integrating, or extending **Merchello** (`Umbrac
 
 ### 1. Install Packages & Wire `Program.cs`
 
-1. Match Merchello major version to Umbraco CMS (`2.x` for Umbraco `[17.4.0, 18.0.0)` / `net10.0`, `3.x` for `[18.0.0, 19.0.0)` / `net10.0`, `4.x` for `[19.0.0, 20.0.0)` / `net11.0`) and optional companions (`.AI`, `.Automate`, `.uSync`, `.Deploy`, `.Testing`). See `references/program-cs.md`.
+1. Match Merchello major version to Umbraco CMS (`2.x` for Umbraco `[17.4.0, 18.0.0)` / `net10.0`, `3.x` for `[18.0.0, 19.0.0)` / `net10.0`, `4.x` for `[19.0.0, 20.0.0)` / `net11.0`) and optional companions (`.AI`, `.Automate`, `.Search`, `.uSync`, `.Deploy`, `.Testing`). See `references/program-cs.md`.
 2. Call `.AddMerchello()` on `builder.CreateUmbracoBuilder()` in `Program.cs`. Merchello automatically shares Umbraco's SQLite/SQL Server database and runs EF Core migrations on boot.
 3. Put **only** infrastructure/deployment flags in `appsettings.json` (`InstallSeedData`, `EnableCheckout`, `EnableProductRendering`, `DownloadTokenSecret`, `Merchello:Mcp:AllowEnable`). Never hardcode store identity, currency, tax display, or branding in `appsettings.json` — manage them in **Merchello → Store Settings** and read via `IMerchelloStoreSettingsService.GetRuntimeSettingsAsync()`.
 

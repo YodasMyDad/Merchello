@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Reflection;
+using Merchello.Core;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Customers.Models;
@@ -11,8 +12,10 @@ using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Parameters;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Returns.Models;
 using Merchello.Core.Reviews.Models;
 using Merchello.Core.Shared.Models.Enums;
+using Merchello.Core.Subscriptions.Models;
 using Merchello.Core.Webhooks.Models;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.EntityFrameworkCore;
@@ -79,7 +82,8 @@ public class GdprTableClassificationCompletenessTests
         nameof(MerchelloDbContext.DataSyncRunRecords),
         nameof(MerchelloDbContext.McpActionProposals),
         nameof(MerchelloDbContext.ProductReviews),
-        nameof(MerchelloDbContext.ReviewInvitations)
+        nameof(MerchelloDbContext.ReviewInvitations),
+        nameof(MerchelloDbContext.BackInStockSubscriptions)
     };
 
     /// <summary>
@@ -90,7 +94,10 @@ public class GdprTableClassificationCompletenessTests
     {
         nameof(MerchelloDbContext.RootProducts),
         nameof(MerchelloDbContext.Products),
+        nameof(MerchelloDbContext.ProductTags),
+        nameof(MerchelloDbContext.ProductRootTags),
         nameof(MerchelloDbContext.ProductCollections),
+        nameof(MerchelloDbContext.ProductRootCollections),
         nameof(MerchelloDbContext.ProductFilters),
         nameof(MerchelloDbContext.ProductFilterGroups),
         nameof(MerchelloDbContext.ProductTypes),
@@ -134,13 +141,19 @@ public class GdprTableClassificationCompletenessTests
         nameof(MerchelloDbContext.EmailConfigurationTranslations),
         nameof(MerchelloDbContext.ReturnReasons),
         nameof(MerchelloDbContext.SubscriptionInvoices),
+        nameof(MerchelloDbContext.SellingPlanGroups),
+        nameof(MerchelloDbContext.SellingPlans),
+        nameof(MerchelloDbContext.ProductRootSellingPlanGroups),
         nameof(MerchelloDbContext.ProductBundleComponents),
         nameof(MerchelloDbContext.McpOAuthClients),
         nameof(MerchelloDbContext.McpOAuthAuthorizeRequests),
         nameof(MerchelloDbContext.McpOAuthAuthorizationCodes),
         nameof(MerchelloDbContext.McpOAuthGrants),
         nameof(MerchelloDbContext.McpApiKeys),
+        nameof(MerchelloDbContext.CommerceApiKeys),
         nameof(MerchelloDbContext.ReviewVotes),
+        nameof(MerchelloDbContext.UrlRedirects),
+        nameof(MerchelloDbContext.ProductUrlHistories),
 
         // Mapped without a DbSet: provider settings and many-to-many join entities (catalog/configuration only)
         "AddressLookupProviderSetting",
@@ -153,7 +166,6 @@ public class GdprTableClassificationCompletenessTests
         "ProductShippingOption",
         "ProductShippingOption1",
         "merchelloProductFiltersProducts",
-        "merchelloProductRootCollections",
         "merchelloProductRootShippingOptions"
     };
 
@@ -272,23 +284,24 @@ public class GdprTableClassificationCompletenessTests
     {
         ["AbandonedCheckouts"] = "Culture CurrencyCode CurrencySymbol CustomerName Email ExtendedData RecoveryToken",
         ["AuditTrailEntries"] = "ActionDescription ChangesJson EntityReference EntityType ExtendedData FieldName IpAddress NewValue OldValue ParentEntityType Source UserAgent UserEmail UserName",
-        ["Baskets"] = "BillingAddress ConcurrencyStamp Culture Currency CurrencySymbol CustomPropertiesJson LineItems ProtectedExtendedDataJson ShippingAddress TaxEstimationReason",
+        ["BackInStockSubscriptions"] = "Culture Email LastError NormalizedEmail UnsubscribeNonce",
+        ["Baskets"] = "BillingAddress ClickId ConcurrencyStamp Culture Currency CurrencySymbol CustomPropertiesJson CustomerNote DeliveryInstructions GiftMessage LandingPage LineItems ProtectedExtendedDataJson ReferringSite ShippingAddress TaxEstimationReason UtmCampaign UtmContent UtmMedium UtmSource UtmTerm",
         ["CustomerAddresses"] = "AddressOne AddressTwo Company Country CountryCode CountyState CountyStateCode Label Name Phone PostalCode TownCity",
         ["CustomerSegmentMembers"] = "Notes",
-        ["Customers"] = "AnonymizedBy Email ExtendedData FirstName LastName Notes Phone PreferredCulture TagsJson TaxExemptionNumber",
+        ["Customers"] = "AnonymizedBy Email ExtendedData FirstName LastName MarketingConsentSource Notes Phone PreferredCulture TagsJson TaxExemptionNumber",
         ["DataSyncIssues"] = "AutoFixCode Code EntityKey Field Message RawValue SuggestedValue",
         ["DataSyncRunRecords"] = "EntityKind ExternalKey",
         ["DataSyncRuns"] = "ErrorMessage ErrorReportFilePath InputFileName InputFilePath OptionsJson OutputFileName OutputFilePath RedirectMapFilePath RequestedByUserId RequestedByUserName SourceAdapterAlias StageMessage SummaryJson",
         ["DataSyncSessions"] = "ArtifactFilePath CellOverridesJson ColumnMappingsJson DetectedDelimiter DetectedEncoding DryRunPreviewJson FileHealthJson HeadersJson LastValidationJson OptionsJson OriginalFileName RequestedByUserId RequestedByUserName SourceAdapterAlias TransformsJson",
         ["DiscountCouponCodes"] = "BatchName Code",
-        ["Discounts"] = "BuyXGetYConfigJson Code CurrencyValuesJson Description EligibilityRulesJson FeedPromotionName FreeShippingConfigJson Name RuleTreeJson TargetRulesJson TieredConfigJson Timezone",
+        ["Discounts"] = "AllowedChannelsJson AllowedMarketIdsJson BuyXGetYConfigJson Code CurrencyValuesJson Description EligibilityRulesJson FeedPromotionName FreeShippingConfigJson Name RuleTreeJson TargetRulesJson TieredConfigJson Timezone",
         ["DownloadLinks"] = "FileName MediaId Token",
         ["DraftOrderLineItems"] = "ExtendedData Name Sku",
         ["DraftOrders"] = "BillingAddress.AddressOne BillingAddress.AddressTwo BillingAddress.Company BillingAddress.Country BillingAddress.CountryCode BillingAddress.CountyState.Name BillingAddress.CountyState.RegionCode BillingAddress.Email BillingAddress.Name BillingAddress.Phone BillingAddress.PostalCode BillingAddress.TownCity CreatedBy CurrencyCode CurrencySymbol CustomerEmail DiscountDescription DraftNumber ExtendedData Notes PaymentLinkLandingUrl PaymentLinkToken PaymentLinkUrl PurchaseOrder ShippingAddress.AddressOne ShippingAddress.AddressTwo ShippingAddress.Company ShippingAddress.Country ShippingAddress.CountryCode ShippingAddress.CountyState.Name ShippingAddress.CountyState.RegionCode ShippingAddress.Email ShippingAddress.Name ShippingAddress.Phone ShippingAddress.PostalCode ShippingAddress.TownCity ShippingName StoreCurrencyCode",
         ["FulfilmentWebhookLogs"] = "EventType MessageId Payload",
         ["GiftCardTransactions"] = "Description PerformedBy TransactionReference",
         ["GiftCards"] = "BatchNumber Code ConcurrencyStamp CurrencyCode ExtendedData PersonalMessage PhysicalCardNumber Pin PinHash RecipientEmail RecipientName",
-        ["Invoices"] = "BillingAddress.AddressOne BillingAddress.AddressTwo BillingAddress.Company BillingAddress.Country BillingAddress.CountryCode BillingAddress.CountyState.Name BillingAddress.CountyState.RegionCode BillingAddress.Email BillingAddress.Name BillingAddress.Phone BillingAddress.PostalCode BillingAddress.TownCity CancellationReason CancelledBy Channel Culture CurrencyCode CurrencySymbol ExtendedData InvoiceNumber Notes PricingExchangeRateSource PurchaseOrder ShippingAddress.AddressOne ShippingAddress.AddressTwo ShippingAddress.Company ShippingAddress.Country ShippingAddress.CountryCode ShippingAddress.CountyState.Name ShippingAddress.CountyState.RegionCode ShippingAddress.Email ShippingAddress.Name ShippingAddress.Phone ShippingAddress.PostalCode ShippingAddress.TownCity Source StoreCurrencyCode",
+        ["Invoices"] = "BillingAddress.AddressOne BillingAddress.AddressTwo BillingAddress.Company BillingAddress.Country BillingAddress.CountryCode BillingAddress.CountyState.Name BillingAddress.CountyState.RegionCode BillingAddress.Email BillingAddress.Name BillingAddress.Phone BillingAddress.PostalCode BillingAddress.TownCity CancellationReason CancelledBy Channel ClickId Culture CurrencyCode CurrencySymbol CustomerNote DeliveryInstructions ExtendedData GiftMessage InvoiceNumber LandingPage Notes PricingExchangeRateSource PurchaseOrder ReferringSite ShippingAddress.AddressOne ShippingAddress.AddressTwo ShippingAddress.Company ShippingAddress.Country ShippingAddress.CountryCode ShippingAddress.CountyState.Name ShippingAddress.CountyState.RegionCode ShippingAddress.Email ShippingAddress.Name ShippingAddress.Phone ShippingAddress.PostalCode ShippingAddress.TownCity Source StoreCurrencyCode TagsJson UtmCampaign UtmContent UtmMedium UtmSource UtmTerm",
         ["LineItems"] = "CustomPropertiesJson DependantLineItemSku ExtendedData Name ProtectedExtendedDataJson Sku",
         ["McpActionProposals"] = "ConfirmationPhrase ConfirmedByUserName CreatedByUserName CredentialId CredentialKind ErrorCode PayloadJson PreviewJson RequiredPermissionsJson ResultJson ReviewPath SnapshotHash Summary TargetIdsJson Title",
         ["Orders"] = "CancellationReason CustomPropertiesJson ExtendedData FulfilmentErrorMessage FulfilmentProviderReference InternalNotes ProtectedExtendedDataJson ShippingProviderKey ShippingServiceCode ShippingServiceName",
@@ -298,11 +311,11 @@ public class GdprTableClassificationCompletenessTests
         ["ProtocolIdempotencyRecords"] = "AgentId CompositeKeyHash HttpMethod IdempotencyKey Protocol RequestBodyHash RequestPath ResponseBody ResponseContentType State",
         ["ProtocolSessions"] = "AgentId ConcurrencyStamp ProfileUri Protocol SessionType StateJson Status",
         ["ReturnLineItems"] = "CustomerComments Name Sku",
-        ["Returns"] = "ApprovedBy Carrier CurrencyCode CustomerNotes ExtendedData RejectionReason RmaNumber StaffNotes TrackingNumber",
+        ["Returns"] = "ApprovedBy CancellationReason Carrier ConcurrencyStamp CurrencyCode CustomerNotes ExtendedData RejectionReason RmaNumber StaffNotes TrackingNumber",
         ["ReviewInvitations"] = "CustomerEmail CustomerName ExternalReferenceId LastError ProductItemsJson ProviderAlias TokenHash",
         ["SavedPaymentMethods"] = "BillingEmail BillingName CardBrand ConsentIpAddress DisplayLabel ExtendedData Last4 MethodType ProviderAlias ProviderCustomerId ProviderMethodId",
-        ["Shipments"] = "Address Carrier ExtendedData LineItems ProviderShipmentId TrackingNumber TrackingUrl",
-        ["Subscriptions"] = "CancellationReason CurrencyCode ExtendedData PaymentProviderAlias PlanName ProviderCustomerId ProviderPlanId ProviderSubscriptionId",
+        ["Shipments"] = "Address Carrier ExtendedData LineItems PickedUpBy PickupConfirmedByUser ProviderShipmentId TrackingNumber TrackingUrl",
+        ["Subscriptions"] = "CancellationReason CurrencyCode ExtendedData PaymentProviderAlias PlanName ProviderCustomerId ProviderPlanId ProviderSubscriptionId ShippingAddress",
         ["UpsellRules"] = "Description DisplayStylesJson EligibilityRulesJson Heading Message Name RecommendationRulesJson Timezone TriggerRulesJson"
     };
 
@@ -361,6 +374,14 @@ public class GdprTableClassificationCompletenessTests
         FillAddress(invoice.BillingAddress, marker, email);
         FillAddress(invoice.ShippingAddress, marker, email);
         invoice.Notes.Add(new InvoiceNote { DateCreated = DateTime.UtcNow, Author = "Staff", Description = $"Called {marker}" });
+        invoice.UtmSource = $"email-{marker}";
+        invoice.UtmMedium = $"cpc-{marker}";
+        invoice.UtmCampaign = $"promo-{marker}";
+        invoice.UtmTerm = $"term-{marker}";
+        invoice.UtmContent = $"ad-{marker}";
+        invoice.ClickId = $"gclid-{marker}";
+        invoice.ReferringSite = $"https://partner.example.test/{marker}";
+        invoice.LandingPage = $"/products/{marker}";
 
         var order = builder.CreateOrder(invoice, warehouse, shippingOption, OrderStatus.Completed);
         order.InternalNotes = $"Leave with {marker}";
@@ -395,6 +416,10 @@ public class GdprTableClassificationCompletenessTests
         var basket = builder.CreateBasket(customer.Id, "USD", "$");
         FillAddress(basket.BillingAddress, marker, email);
         FillAddress(basket.ShippingAddress, marker, email);
+        basket.UtmSource = $"meta-{marker}";
+        basket.ClickId = $"fbclid-{marker}";
+        basket.ReferringSite = $"https://social.example.test/{marker}";
+        basket.LandingPage = $"/shop/{marker}";
         _fixture.DbContext.Baskets.Add(basket);
 
         _fixture.DbContext.CustomerAddresses.Add(new CustomerAddress
@@ -423,6 +448,29 @@ public class GdprTableClassificationCompletenessTests
         });
 
         var productRoot = builder.CreateProductRoot("GDPR Reviewed Product");
+        var subVariant = builder.CreateProduct("GDPR Sub Variant", productRoot, 20m);
+        var subShippingAddress = new Address();
+        FillAddress(subShippingAddress, marker, email);
+        _fixture.DbContext.Subscriptions.Add(new Subscription
+        {
+            Id = Guid.NewGuid(),
+            CustomerId = customer.Id,
+            ProductId = subVariant.Id,
+            PlanName = "Monthly Box",
+            PaymentProviderAlias = "stripe",
+            ProviderSubscriptionId = $"sub_gdpr_{Guid.NewGuid():N}",
+            ProviderCustomerId = $"cus_gdpr_{marker}",
+            Status = SubscriptionStatus.Cancelled,
+            BillingInterval = BillingInterval.Monthly,
+            BillingIntervalCount = 1,
+            Amount = 20m,
+            CurrencyCode = "USD",
+            Quantity = 1,
+            CancellationReason = $"Cancelled by Mark {marker}",
+            ShippingAddress = subShippingAddress,
+            DateCreated = DateTime.UtcNow,
+            DateUpdated = DateTime.UtcNow
+        });
         var reviewInvitation = new ReviewInvitation
         {
             Id = Guid.NewGuid(),
@@ -489,6 +537,84 @@ public class GdprTableClassificationCompletenessTests
             EmailRecipients = "staff-bcc@example.test",
             EmailSubject = $"Review request for {marker}",
             EmailBody = $"Review link for Mark {marker}",
+            Status = OutboundDeliveryStatus.Succeeded,
+            DateCreated = DateTime.UtcNow
+        });
+
+        var returnReason = new ReturnReason
+        {
+            Id = Guid.NewGuid(),
+            Name = "GDPR Reason",
+            IsActive = true,
+            SortOrder = 1,
+            DateCreated = DateTime.UtcNow
+        };
+        _fixture.DbContext.ReturnReasons.Add(returnReason);
+
+        var originalLine = builder.CreateLineItem(order, name: "GDPR Item", quantity: 1, amount: 60m, isTaxable: false, taxRate: 0m);
+        var seededReturnId = Guid.NewGuid();
+        var seededReturn = new Return
+        {
+            Id = seededReturnId,
+            InvoiceId = invoice.Id,
+            CustomerId = customer.Id,
+            RmaNumber = $"RMA-GDPR-{marker[..6]}",
+            Status = ReturnStatus.Requested,
+            ReturnType = ReturnType.Refund,
+            CurrencyCode = "USD",
+            RefundAmount = 60m,
+            RefundAmountInStoreCurrency = 60m,
+            CustomerNotes = $"Customer return note for Mark {marker}",
+            StaffNotes = $"Staff return note for {email}",
+            RejectionReason = $"Rejected note for {marker}",
+            CancellationReason = $"Cancelled note for {marker}",
+            TrackingNumber = "1Z999AA10123456784",
+            ExtendedData = new Dictionary<string, object> { ["contact"] = email },
+            DateCreated = DateTime.UtcNow,
+            DateUpdated = DateTime.UtcNow,
+            LineItems =
+            [
+                new ReturnLineItem
+                {
+                    Id = Guid.NewGuid(),
+                    ReturnId = seededReturnId,
+                    OriginalLineItemId = originalLine.Id,
+                    ReturnReasonId = returnReason.Id,
+                    Name = "GDPR Item",
+                    Sku = "GDPR-1",
+                    QuantityRequested = 1,
+                    UnitPrice = 60m,
+                    CustomerComments = $"Returned by Mark {marker} ({email})"
+                }
+            ]
+        };
+        _fixture.DbContext.Returns.Add(seededReturn);
+
+        _fixture.DbContext.OutboundDeliveries.Add(new OutboundDelivery
+        {
+            Id = Guid.NewGuid(),
+            DeliveryType = OutboundDeliveryType.Webhook,
+            ConfigurationId = Guid.NewGuid(),
+            Topic = Constants.WebhookTopics.ReturnRequested,
+            EntityType = "Return",
+            EntityId = seededReturn.Id,
+            EmailRecipients = null,
+            RequestBody = $"{{\"customer\":\"Mark {marker}\",\"email\":\"{email}\"}}",
+            Status = OutboundDeliveryStatus.Succeeded,
+            DateCreated = DateTime.UtcNow
+        });
+
+        _fixture.DbContext.OutboundDeliveries.Add(new OutboundDelivery
+        {
+            Id = Guid.NewGuid(),
+            DeliveryType = OutboundDeliveryType.Email,
+            ConfigurationId = Guid.NewGuid(),
+            Topic = Constants.EmailTopics.ReturnRequested,
+            EntityType = "Return",
+            EntityId = seededReturn.Id,
+            EmailRecipients = "merchant@example.test",
+            EmailSubject = $"New return from Mark {marker}",
+            EmailBody = $"Customer {email} requested return {marker}",
             Status = OutboundDeliveryStatus.Succeeded,
             DateCreated = DateTime.UtcNow
         });

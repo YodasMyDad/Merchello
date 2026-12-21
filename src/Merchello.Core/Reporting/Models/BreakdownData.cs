@@ -9,6 +9,7 @@ internal record BreakdownData(
     decimal Returns,
     decimal NetSales,
     decimal ShippingCharges,
+    decimal PaymentFees,
     decimal ReturnFees,
     decimal Taxes,
     decimal TotalSales,
@@ -16,5 +17,5 @@ internal record BreakdownData(
     decimal GrossProfit,
     decimal GrossProfitMargin)
 {
-    public static readonly BreakdownData Empty = new(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    public static readonly BreakdownData Empty = new(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 }

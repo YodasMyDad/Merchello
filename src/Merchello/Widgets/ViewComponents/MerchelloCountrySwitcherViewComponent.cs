@@ -22,7 +22,8 @@ public class MerchelloCountrySwitcherViewComponent(
         string appearance = "default",
         bool includeScript = false,
         string? cssClass = null,
-        string? viewName = null)
+        string? viewName = null,
+        string? culture = null)
     {
         var normalizedAppearance = appearance is "default" or "subtle" or "dark" ? appearance : "default";
         var model = new MerchelloCountrySwitcherViewModel
@@ -35,6 +36,8 @@ public class MerchelloCountrySwitcherViewComponent(
             IncludeScript = includeScript,
             CssClass = cssClass
         };
+
+        ViewData["Culture"] = ResolveCulture(culture);
 
         return View(ResolveWidgetViewPath("CountrySwitcher", viewName), model);
     }

@@ -154,6 +154,15 @@ public abstract class MerchelloActionBase<TSettings, TOutput>(
                 storeContext.CurrentStoreId != Guid.Empty &&
                 !storeContext.IsAllStoresScope)
             {
+                if (multiStoreService is not null)
+                {
+                    var activeStore = await multiStoreService.GetStoreByIdAsync(storeContext.CurrentStoreId, cancellationToken);
+                    if (activeStore is null || !activeStore.IsActive)
+                    {
+                        return FailValidation($"Store '{storeContext.CurrentStoreId}' was not found or is not active.");
+                    }
+                }
+
                 if (actionContext is not null)
                 {
                     var activeAuthFailure = await AuthorizeStoreForContextAsync(
@@ -176,6 +185,11 @@ public abstract class MerchelloActionBase<TSettings, TOutput>(
                 var defaultStore = await multiStoreService.GetDefaultStoreAsync(cancellationToken);
                 if (defaultStore is not null)
                 {
+                    if (!defaultStore.IsActive)
+                    {
+                        return FailValidation($"Store '{defaultStore.DisplayName}' is not active.");
+                    }
+
                     if (actionContext is not null)
                     {
                         var defaultAuthFailure = await AuthorizeStoreForContextAsync(
@@ -213,9 +227,9 @@ public abstract class MerchelloActionBase<TSettings, TOutput>(
             ? await multiStoreService.GetStoreByIdAsync(parsedId, cancellationToken)
             : await multiStoreService.GetStoreByKeyAsync(trimmed, cancellationToken);
 
-        if (store is null)
+        if (store is null || !store.IsActive)
         {
-            return FailValidation($"Store '{trimmed}' was not found.");
+            return FailValidation($"Store '{trimmed}' was not found or is not active.");
         }
 
         if (actionContext is not null)
@@ -250,23 +264,43 @@ public abstract class MerchelloActionBase<TSettings, TOutput>(
         CancellationToken cancellationToken,
         IMerchelloAutomateAuthorizer? explicitAuthorizer = null)
     {
-        if (!entityStoreId.HasValue || entityStoreId.Value == Guid.Empty)
+        var storeContext = scopedServices.GetService<IStoreContext>();
+        var multiStoreService = scopedServices.GetService<IMerchelloMultiStoreService>();
+
+        Guid? targetStoreId = entityStoreId.HasValue && entityStoreId.Value != Guid.Empty
+            ? entityStoreId.Value
+            : null;
+
+        if (!targetStoreId.HasValue && multiStoreService is not null)
         {
-            return await RunInOptionalStoreScopeAsync(
-                scopedServices,
-                storeIdOrKey: null,
-                callback,
-                cancellationToken,
-                actionContext,
-                explicitAuthorizer);
+            var defaultStore = await multiStoreService.GetDefaultStoreAsync(cancellationToken);
+            if (defaultStore is null)
+            {
+                return FailAuth("Unable to resolve default Merchello store for entity scope.");
+            }
+
+            if (!defaultStore.IsActive)
+            {
+                return FailValidation($"Store '{defaultStore.DisplayName}' is not active.");
+            }
+
+            targetStoreId = defaultStore.Id;
+        }
+        else if (targetStoreId.HasValue && multiStoreService is not null)
+        {
+            var targetStore = await multiStoreService.GetStoreByIdAsync(targetStoreId.Value, cancellationToken);
+            if (targetStore is null || !targetStore.IsActive)
+            {
+                return FailValidation($"Store '{targetStoreId.Value}' was not found or is not active.");
+            }
         }
 
-        if (actionContext is not null)
+        if (actionContext is not null && targetStoreId.HasValue)
         {
             var storeAuthFailure = await AuthorizeStoreForContextAsync(
                 scopedServices,
                 actionContext,
-                entityStoreId.Value,
+                targetStoreId.Value,
                 cancellationToken,
                 explicitAuthorizer);
             if (storeAuthFailure is not null)
@@ -275,15 +309,26 @@ public abstract class MerchelloActionBase<TSettings, TOutput>(
             }
         }
 
-        var storeContext = scopedServices.GetService<IStoreContext>();
-        var multiStoreService = scopedServices.GetService<IMerchelloMultiStoreService>();
-        if (storeContext is null || multiStoreService is null)
+        if (storeContext is null)
         {
             return await callback();
         }
 
+        if (multiStoreService is null)
+        {
+            if (!targetStoreId.HasValue && !storeContext.IsDefaultStore)
+            {
+                using (storeContext.BeginScope(Guid.Empty, Merchello.Core.Settings.Services.StoreContext.DefaultStoreKey, isDefaultStore: true))
+                {
+                    return await callback();
+                }
+            }
+
+            return await callback();
+        }
+
         var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(
-            entityStoreId,
+            targetStoreId,
             multiStoreService,
             cancellationToken);
         using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);

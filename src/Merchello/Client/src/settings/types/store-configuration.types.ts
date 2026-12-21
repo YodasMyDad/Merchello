@@ -1,5 +1,6 @@
 import type {
   StoreConfigurationAbandonedCheckoutDto,
+  StoreConfigurationBackInStockDto,
   StoreConfigurationCheckoutDto,
   StoreConfigurationDto,
   StoreConfigurationEmailDto,
@@ -8,6 +9,7 @@ import type {
   StoreConfigurationMcpDto,
   StoreConfigurationOrderTermsDto,
   StoreConfigurationPoliciesDto,
+  StoreConfigurationReturnsDto,
   StoreConfigurationReviewsDto,
   StoreConfigurationStorePanelDto,
   StoreConfigurationUcpDto,
@@ -25,20 +27,24 @@ export type {
   StoreConfigurationEmailThemeDto,
   StoreConfigurationUcpDto,
   StoreConfigurationMcpDto,
+  StoreConfigurationReturnsDto,
+  StoreConfigurationBackInStockDto,
   StoreConfigurationReviewsDto,
 };
 
 export type SettingsTabKey =
   | "store"
   | "policies"
-  | "checkout"
-  | "email"
-  | "reviews"
-  | "ucp"
-  | "mcp"
   | "order-statuses"
   | "document-templates"
-  | "search"
+  | "checkout"
+  | "checkout-appearance"
+  | "checkout-flow"
+  | "returns"
+  | "reviews"
+  | "email"
+  | "ucp"
+  | "mcp"
   | "config-sync";
 
 export interface RichTextEditorValue {

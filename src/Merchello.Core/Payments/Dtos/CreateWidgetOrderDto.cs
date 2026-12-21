@@ -27,12 +27,24 @@ public class CreateWidgetOrderDto
     public bool SavePaymentMethod { get; set; }
 
     /// <summary>
-    /// Optional return URL for headless/SPA storefronts overriding the default /checkout/confirmation/{invoiceId} path.
+    /// Optional return URL for headless/SPA storefronts overriding the default /checkout/return path.
     /// </summary>
     public string? ReturnUrl { get; set; }
 
     /// <summary>
-    /// Optional cancel URL for headless/SPA storefronts overriding the default /checkout/payment path.
+    /// Optional cancel URL for headless/SPA storefronts overriding the default /checkout/cancel path.
     /// </summary>
     public string? CancelUrl { get; set; }
+
+    /// <summary>
+    /// Whether the customer accepted the store's order terms and conditions.
+    /// Required when a widget method dynamically switches to a redirect vault setup flow.
+    /// </summary>
+    public bool? AcceptedTerms { get; set; }
+
+    /// <summary>
+    /// Whether the customer accepted recurring subscription billing terms.
+    /// Required when a widget method dynamically switches to a redirect vault setup flow for subscriptions.
+    /// </summary>
+    public bool? AcceptedRecurringBilling { get; set; }
 }

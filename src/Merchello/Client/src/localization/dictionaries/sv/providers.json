@@ -35,7 +35,34 @@
     "providersDiscoveredHint": "Leverantörer upptäcks automatiskt från installerade paket.",
     "saved": "Sparad",
     "unexpectedError": "Oväntat fel",
-    "unexpectedErrorOccurred": "Ett oväntat fel uppstod."
+    "unexpectedErrorOccurred": "Ett oväntat fel uppstod.",
+    "hideNamed": "Dölj %0%",
+    "restrictedAllStoresBody": "Ditt konto har inte åtkomst till globala standardinställningar för tjänsteleverantörer. Välj en av dina tilldelade butiker nedan för att visa eller konfigurera butiksspecifika åsidosättningar.",
+    "showNamed": "Visa %0%",
+    "storeOverrideSecretsHeadline": "Skapar butiksåsidosättning",
+    "storeOverrideSecretsMessage": "Ärvda globala hemligheter kopieras aldrig till butiksåsidosättningar. Ange inloggningsuppgifter för denna butik innan du sparar.",
+    "overviewHeadline": "Leverantörskategorier",
+    "overviewIntro": "Välj en leverantörskategori nedan eller expandera Leverantörer i sidopanelen för att konfigurera integrationer, inloggningsuppgifter och tester.",
+    "overviewPaymentsDesc": "Anslut betalningsgateways, snabbkassor, kortlagring och betalningsmetoder i kassan.",
+    "overviewShippingDesc": "Konfigurera fraktprisleverantörer i realtid som FedEx, UPS eller plugins för fasta priser.",
+    "overviewTaxDesc": "Välj mellan inbyggda manuella momstabeller eller skatteberäkning i realtid.",
+    "overviewExchangeRatesDesc": "Automatisera växelkurser för priser i flera valutor och rapportering.",
+    "overviewAddressLookupDesc": "Aktivera adressautokomplettering och postnummervalidering i kassan.",
+    "overviewFulfilmentDesc": "Integrera 3PL-lager, leverantörsflöden och automatiska leveranswebhooks.",
+    "overviewReviewsDesc": "Välj inbyggda Merchello-produktrecensioner eller synkronisera med externa plattformar.",
+    "overviewSearchDesc": "Konfigurera sök-backends för butikskatalogen, indexeringsstatus och ombyggnad.",
+    "overviewActiveSingle": "Aktiv: %0%",
+    "overviewEnabledList": "%0% aktiverade (%1%)",
+    "overviewEnabledListMore": "%0% aktiverade (%1% +%2%)",
+    "scopeGlobal": "Global",
+    "scopeStoreOverride": "Butiksåsidosättning",
+    "scopeInheritsGlobal": "Ärver global",
+    "categoryGlobalHeadline": "%0% — Global",
+    "categoryStoreOverridesHeadline": "%0% — %1% (Butiksåsidosättningar)",
+    "categoryGlobalDefaultsHeadline": "%0% — Globala standarder",
+    "enterpriseModeRequiredHeadline": "Enterprise-läge krävs",
+    "enterpriseModeRequiredBody": "Fulfilmentleverantörer är tillgängliga i Enterprise-läge (flera lager). Byt till Enterprise-läge i Butiksinställningar eller välj en annan kategori.",
+    "backToProviders": "Alla leverantörer"
   },
   "merchelloPayments": {
     "loadingProviders": "Läser in betalningsleverantörer...",
@@ -421,6 +448,9 @@
     "requiresCredentials": "Kräver autentiseringsuppgifter",
     "noCredentialsRequired": "Inga autentiseringsuppgifter krävs",
     "connectionSuccess": "Anslutningen till leverantören lyckades",
-    "testInstructions": "Kör ett test för att bekräfta att den här leverantören kan ansluta och returnera adressförslag. Detta lagrar inga kunduppgifter."
+    "testInstructions": "Kör ett test för att bekräfta att den här leverantören kan ansluta och returnera adressförslag. Detta lagrar inga kunduppgifter.",
+    "configureBeforeActivatingHeadline": "Konfiguration krävs",
+    "configureBeforeActivatingMessage": "Konfigurera inloggningsuppgifter för %0% innan du aktiverar tjänsten i kassan.",
+    "setupRequired": "Konfiguration krävs"
   }
 }

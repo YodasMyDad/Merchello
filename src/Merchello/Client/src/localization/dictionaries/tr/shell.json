@@ -59,7 +59,14 @@
     "estimatedAbbrev": "tahm.",
     "calculatedAtCheckout": "Ödeme adımında hesaplanır",
     "addSelected": "Seçilenleri Ekle",
-    "addSelectedCount": "Seçilenleri Ekle (%0%)"
+    "addSelectedCount": "Seçilenleri Ekle (%0%)",
+    "searchEntityProduct": "Ürün",
+    "searchEntityOrder": "Sipariş",
+    "searchEntityCustomer": "Müşteri",
+    "searchEntityDiscount": "İndirim",
+    "searchEntityDraftOrder": "Taslak Sipariş",
+    "searchFailedHeadline": "Arama başarısız",
+    "searchFailedMessage": "Şu anda Merchello içinde arama yapılamıyor."
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Mağaza genel bakışı yüklenemedi.",
@@ -443,7 +450,10 @@
     "colWebhookUrl": "Mağaza Webhook URL'si",
     "storeOverride": "Mağaza Geçersiz Kılması",
     "inheritsGlobal": "Genel'i Devralır",
-    "copyWebhookUrl": "Webhook URL'sini kopyala"
+    "copyWebhookUrl": "Webhook URL'sini kopyala",
+    "discardInspectorUnsavedContent": "%0% için kaydedilmemiş değişiklikleriniz var. Devam ederseniz bu değişiklikler silinecektir.",
+    "domainRowValidationError": "Her alan adı bağlaması en az bir Ana Bilgisayar Adı, Yol Ön Eki veya Umbraco Site Kökü belirtmelidir. Kaydetmeden önce boş veya yalnızca kültür içeren satırları kaldırın.",
+    "unnamedWarehouse": "Adsız depo"
   },
   "merchelloHealthChecks": {
     "notChecked": "Denetlenmedi",

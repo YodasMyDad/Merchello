@@ -12,28 +12,31 @@ Merchello's transactional email pipeline connects internal [notifications](../no
 ## Pipeline
 
 ```text
-Notification -> EmailNotificationHandler (priority 2100; 30 notifications)
+Notification -> EmailNotificationHandler (priority 2100; 48 notifications)
   -> Resolve enabled configs for topic -> Validate tokens/addresses & render Razor/MJML & attachments
-  -> Queue OutboundDelivery (Pending) -> Bounded inline dispatch (5s budget via Umbraco IEmailSender)
+  -> Queue OutboundDelivery (Pending) -> Bounded inline dispatch (5s budget via Umbraco IEmailSender / MerchelloHeaderAwareEmailSender)
   -> Fallback / retries via OutboundDeliveryJob
 ```
 
 - Multiple email configurations can subscribe to one topic (e.g., customer receipt + warehouse alert).
-- [`EmailNotificationHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/Handlers/EmailNotificationHandler.cs#L194) catches and logs all errors without rethrowing so email failures never break the triggering operation.
+- [`EmailNotificationHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/Handlers/EmailNotificationHandler.cs) catches and logs all errors without rethrowing so email failures never break the triggering operation.
 - Priority **2100** runs after business logic (`1000`), timeline logging (`2000`), and upsell email enrichment (`2050`), and before outbound webhooks (`2200`). See [Notification System](../notifications/notification-system.md).
+- **Custom SMTP headers (`MerchelloHeaderAwareEmailSender`):** Merchello decorates Umbraco's `IEmailSender` with [`MerchelloHeaderAwareEmailSender`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Email/Services/MerchelloHeaderAwareEmailSender.cs) so emails carrying ambient headers via `MerchelloEmailHeadersContext` (such as RFC 8058 `List-Unsubscribe` and `List-Unsubscribe-Post` on abandoned-cart recovery emails) emit those headers directly on the outbound `MimeMessage` for both network SMTP and pickup-directory delivery. When no custom headers are present (or a custom non-SMTP `IEmailSender` is configured), it delegates transparently to the inner `IEmailSender`.
 
 ## Email Configurations & Tokens
 
-Manage configurations under **Merchello > Emails**:
+Manage configurations under **Merchello → Configuration → Emails**:
 
 | Field | Description |
 | --- | --- |
 | `Name` / `Topic` / `Enabled` | Display name, triggering topic, toggle without deleting |
 | `TemplatePath` | Relative `.cshtml` path (e.g., `OrderConfirmation.cshtml`) |
 | `ToExpression` / `CcExpression` / `BccExpression` | `,` or `;` delimited addresses supporting `{{token}}` and `{{token | fallback}}` |
-| `ReplyToExpression` | Optional Reply-To (falls back to Backoffice `DefaultReplyToAddress` under **Merchello > Store Settings > Email**) |
+| `ReplyToExpression` | Optional Reply-To (falls back to Backoffice `DefaultReplyToAddress` under **Merchello → Configuration → Store Settings → Communications → Email Branding & Theme**) |
 | `FromExpression` | Optional sender (precedence: `FromExpression` → Backoffice `DefaultFromAddress` + `DefaultFromName` → `Store.Email` → `null` / Umbraco SMTP `From`) |
 | `SubjectExpression` | Subject line with `{{token}}` and `{{token | fallback}}` |
+| `UseCustomCopy` | Toggle no-code Backoffice copy customization (`false` = render `.cshtml` Razor template; `true` = render sanitized Backoffice copy through store theme MJML) |
+| `HeadingExpression` / `BodyContent` / `CtaLabelExpression` / `CtaUrlExpression` / `FooterCopyExpression` / `IncludeOrderSummary` | Editable no-code email copy fields with `{{token}}` resolution, strict HTML allowlist sanitization, optional primary CTA button, and automatic Order/Shipment/AbandonedCart/Return summary blocks |
 | `AttachmentAliases` | Attachment aliases to include (e.g., `["invoice-saved-pdf"]`) |
 
 `IEmailTokenResolver` resolves `{{path.to.property}}` (depth up to 4, e.g., `{{shipment.order.invoice.billingAddress.email}}`) and `{{path | fallback}}` against the triggering notification and `EmailStoreContext` (`store.*`):
@@ -52,30 +55,42 @@ Subject: "PO {{invoice.purchaseOrder | N/A}} — Invoice #{{invoice.invoiceNumbe
 !!! tip "Choosing `invoice.created` vs `order.created`"
     Multi-warehouse checkouts create **one `Invoice`** and **one `Order` per warehouse**. Use `invoice.created` for single-email customer confirmations or `order.created` for per-warehouse fulfilment alerts.
 
-## Email Topics (34 Across 10 Categories)
+## Email Topics (55 Across 13 Categories)
 
-Registered in [`IEmailTopicRegistry`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/Services/EmailTopicRegistry.cs) across **30** handled notifications with constants in [`Constants.EmailTopics`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Constants.cs#L303) (always reference constants rather than raw strings):
+Registered in [`IEmailTopicRegistry`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/Services/EmailTopicRegistry.cs) across **48** handled notifications with constants in [`Constants.EmailTopics`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Constants.cs) (always reference constants rather than raw strings):
 
 | Category | Topics |
 | --- | --- |
 | **Orders** | `order.created`, `order.status_changed`, `order.custom_status_changed` *(from `OrderCustomStatusChangedNotification`)*, `order.cancelled` *(from `InvoiceCancelledNotification`)*, `draft_order.payment_link` *(from `DraftOrderLinkSentNotification`)* |
 | **Invoices** | `invoice.created` *(from `InvoiceSavedNotification`)*, `invoice.paid` *(from `PaymentCreatedNotification` & `PaymentCapturedNotification`)*, `invoice.refunded` *(from `PaymentRefundedNotification`)*, `invoice.deleted`, `invoice.reminder` *(from `InvoiceReminderJob`)*, `invoice.overdue` *(from `InvoiceReminderJob`)* |
 | **Payments** | `payment.created`, `payment.failed` *(from `PaymentFailedNotification`)*, `payment.refunded` |
-| **Shipping** | `shipment.created`, `shipment.preparing` *(from `ShipmentCreatedNotification` when `Preparing`)*, `shipment.updated`, `shipment.shipped`, `shipment.delivered`, `shipment.cancelled` *(status-routed from `ShipmentStatusChangedNotification`)* |
-| **Customers** | `customer.created`, `customer.updated` *(from `CustomerSavedNotification`)*, `customer.password_reset` |
+| **Shipping** | `shipment.created`, `shipment.preparing` *(from `ShipmentCreatedNotification` when `Preparing`)*, `shipment.updated`, `shipment.shipped`, `shipment.delivered`, `shipment.ready_for_pickup`, `shipment.picked_up`, `shipment.cancelled` *(status-routed from `ShipmentStatusChangedNotification`)* |
+| **Customers** | `customer.created`, `customer.updated` *(from `CustomerSavedNotification`)*, `customer.password_reset`, `customer.marketing_confirmation` *(optional GDPR double opt-in via `CustomerMarketingConfirmationRequestedNotification`)*, `customer.account_activation` *(migrated/unlinked account activation invite via `CustomerAccountActivationRequestedNotification`)* |
 | **Checkout** | `checkout.abandoned`, `checkout.abandoned.first`, `checkout.abandoned.reminder`, `checkout.abandoned.final`, `checkout.recovered`, `checkout.converted` |
-| **Inventory** | `inventory.low_stock` |
+| **Inventory** | `inventory.low_stock`, `inventory.back_in_stock` *(waitlist restock alert via `BackInStockNotification`)* |
 | **Digital Products** | `digital.delivered` |
 | **Fulfilment** | `fulfilment.supplier_order` *(Supplier Direct)* |
 | **Gift Cards** | `gift_card.delivered` *(from `GiftCardActivatedNotification`)*, `gift_card.expiring` *(from `GiftCardExpiringNotification`)* |
+| **Reviews** | `review.request`, `review.reminder` *(from `ReviewInvitationEmailNotification`)* |
+| **Returns** | `return.requested`, `return.approved`, `return.rejected`, `return.received`, `return.refunded`, `return.status_changed` |
+| **Subscriptions** | `subscription.created`, `subscription.renewed`, `subscription.payment_failed`, `subscription.trial_ending`, `subscription.paused`, `subscription.resumed`, `subscription.cancelled`, `subscription.ended` |
+
+## No-Code Email Copy & Store Branding
+
+Non-developer merchants can customize transactional email copy and branding directly in Backoffice without touching `.cshtml` files:
+
+- **Store-wide Email Branding (Merchello → Configuration → Store Settings → Communications → Email Branding & Theme):** Configure **Header Logo** (falls back to Store Logo), **Email Header Background Colour**, **Logo Max Width** (`150` px default, `40–400` px), **Default Footer Copy**, and up to 10 **Social Links** alongside the Email Theme colours/font. These branding settings apply automatically to *both* no-code custom copy emails and all 39 built-in MJML Razor templates (via `@Html.Mjml().Header()` and `@Html.Mjml().Footer()`).
+- **Per-Email Content & Preview (Merchello → Configuration → Emails → [Email] → Content & Preview):** Toggle **Use Custom No-Code Copy** on to edit **Subject**, **Heading**, **Body Content** (formatting toolbar + clickable `{{token}}` cursor insertion + one-click **Load Starter Copy**), **Include Dynamic Order / Activity Summary**, **Call-to-Action Label & URL**, and **Per-Email Footer Copy** alongside a debounced Desktop/Mobile sandboxed **Live Preview**.
+- **Seamless Host Override Coexistence:** Leaving **Use Custom No-Code Copy** off keeps rendering built-in or host `/Views/Emails/*.cshtml` overrides with zero changes; when a host override exists, Backoffice shows an advisory notice before switching.
+- **Security & Sanitization:** `IEmailContentSanitizer` strips scripts, event handlers, `<mj-*>` injection tags, and unsafe URL schemes (allowing only `http://`, `https://`, and `mailto:` in links), HTML-encodes resolved customer/order tokens, and compiles via `IMjmlCompiler` (failing closed on compilation errors).
 
 ## Built-In MJML Templates & Rendering
 
-Merchello ships **20 compiled, responsive MJML `.cshtml` templates** in the NuGet RCL (`src/Merchello/App_Plugins/Merchello/Views/Emails/`), covering orders, payments (including `PaymentFailed.cshtml`), refunds, invoice reminders/overdue, shipments (preparing/shipped/delivered/cancelled), customer welcome & password reset, digital delivery, supplier orders, low-stock alerts, and all 3 abandoned-cart stages.
+Merchello ships **39 selectable, responsive MJML `.cshtml` templates** in the NuGet RCL (`src/Merchello/App_Plugins/Merchello/Views/Emails/`), covering orders, payments (including `PaymentFailed.cshtml`), refunds, returns, subscriptions (`SubscriptionCreated` through `SubscriptionEnded`), invoice reminders/overdue, shipments (preparing/shipped/delivered/ready-for-pickup/picked-up/cancelled), customer welcome, password reset, marketing double opt-in confirmation (`CustomerMarketingConfirmation.cshtml`), migrated customer account activation (`CustomerAccountActivation.cshtml`), product review requests, digital delivery, supplier orders, low-stock alerts, back-in-stock waitlist alerts (`BackInStock.cshtml`), and all 3 abandoned-cart stages.
 
-- **One-click Starter Emails:** **Merchello > Emails → Create Starter Emails** (`POST /umbraco/api/v1/emails/starter-configs`) idempotently creates **disabled-by-default** configs for all 20 built-in templates (existing topics skipped).
-- **Discovery & Host Overrides:** `IEmailTemplateDiscoveryService` merges RCL views (`BuiltIn`) with host `/Views/Emails/` (recursive, excluding `_*.cshtml` partials and `Shared/`). Default [`EmailSettings.TemplateViewLocations`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/EmailSettings.cs#L12) searches `/Views/Emails/{0}.cshtml` first (`SiteOverride` / `SiteCustom`), then `/App_Plugins/Merchello/Views/Emails/{0}.cshtml`. Templates expose `ModelTypeName` and `CompatibleTopics` so the picker warns on mismatches.
-- **Razor + MJML & Preview:** Strongly typed to `EmailModel<TNotification>` and compiled by [`IMjmlCompiler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/Services/MjmlCompiler.cs). Mix `@Html.Mjml()` helpers (`Merchello.Email.Extensions`: `Header`, `Footer(store, unsubscribeUrl)`, `Button`, `OrderSummary`, `LineItemsTable`, `AbandonedCartItems`, `UpsellSuggestions`) with raw MJML. Relative `/media/...` store logos resolve against Store `WebsiteUrl`, and `Footer()` renders Store `Address` (`AddressOne`, `AddressTwo`, `TownCity`, `PostalCode`, `Country`). Preview unsaved drafts via `POST /umbraco/api/v1/emails/preview-draft` (`ISampleNotificationFactory`) and theme colors/fonts under **Merchello > Store Settings > Email**.
+- **One-click Starter Emails:** **Merchello → Configuration → Emails → Create Starter Emails** (`POST /umbraco/api/v1/emails/starter-configs`) idempotently creates **disabled-by-default** configs for all **40** starter presets (`ReviewRequest.cshtml` is shared by `review.request` and `review.reminder`; existing topics are skipped).
+- **Discovery & Host Overrides:** `IEmailTemplateDiscoveryService` merges RCL views (`BuiltIn`) with host `/Views/Emails/` (recursive, excluding `_*.cshtml` partials and `Shared/`). Default [`EmailSettings.TemplateViewLocations`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/EmailSettings.cs) searches `/Views/Emails/{0}.cshtml` first (`SiteOverride` / `SiteCustom`), then `/App_Plugins/Merchello/Views/Emails/{0}.cshtml`. Templates expose `ModelTypeName` and `CompatibleTopics` so the picker warns on mismatches.
+- **Razor + MJML & Preview:** Strongly typed to `EmailModel<TNotification>` and compiled by [`IMjmlCompiler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/Services/MjmlCompiler.cs). Mix `@Html.Mjml()` helpers (`Merchello.Email.Extensions`: `Header`, `Footer(store, unsubscribeUrl)`, `Button`, `OrderSummary`, `LineItemsTable`, `AbandonedCartItems`, `UpsellSuggestions`) with raw MJML. Relative `/media/...` store logos resolve against Store `WebsiteUrl`, and `Footer()` renders Store `Address` (`AddressOne`, `AddressTwo`, `TownCity`, `PostalCode`, `Country`). Preview unsaved drafts via `POST /umbraco/api/v1/emails/preview-draft` (`ISampleNotificationFactory`) and configure theme colors/fonts under **Merchello → Configuration → Store Settings → Communications → Email Branding & Theme**.
 
 !!! note "Path containment & isolated rendering"
     [`EmailRazorViewRenderer`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Email/Services/EmailRazorViewRenderer.cs) enforces strict `.cshtml` containment inside `TemplateViewLocations` (blocking `..`/`.` traversal, backslashes, and drive prefixes), renders in an **isolated `DefaultHttpContext`** with a no-op in-memory `TempData` provider so live `RouteData`/`TempData`/cookies are untouched, and **fails closed** on MJML errors so raw `<mjml>` markup is never sent.
@@ -99,27 +114,27 @@ Email and [webhooks](../webhooks/webhooks-overview.md) share [`OutboundDelivery`
 - **Queue-time validation:** `EmailService.QueueDeliveryAsync` resolves tokens, validates all addresses (failing fast on unresolved `{{tokens}}` or malformed addresses, incrementing `TotalFailed`), renders MJML, and generates attachments at queue time.
 - **Inline dispatch & retries:** `EmailNotificationHandler` attempts `TryDeliverInlineAsync` within a 5s budget; transient failures retry via `OutboundDeliveryJob` in batches of 50 using `RetryDelaysSeconds` (`[60, 300, 900]`) up to `MaxRetries` (`3`) and recover stale `Sending` rows older than 10 minutes.
 - **Statuses & cleanup:** `Pending`, `Sending`, `Succeeded`, `Failed`, `Retrying`, `Abandoned`. Non-active rows (`Succeeded`/`Failed`/`Abandoned`) are purged after `DeliveryRetentionDays` (`30`).
-- **Sensitive body redaction:** `OutboundDelivery.EmailBody` is redacted at rest after `customer.password_reset` or `digital.delivered` completes so reset/download tokens cannot be persisted or replayed via manual retry.
-- **Diagnostics:** View rendered HTML, headers, errors, and manual retries in **Merchello > Emails > Deliveries**; check live Umbraco SMTP/pickup-directory readiness via `GET /umbraco/api/v1/emails/smtp-status`.
+- **Sensitive body redaction:** `OutboundDelivery.EmailBody` is encrypted at rest while queued and redacted after delivery completes for token- and code-bearing topics (`customer.password_reset`, `customer.marketing_confirmation`, `customer.account_activation`, `digital.delivered`, `checkout.abandoned` / `.first` / `.reminder` / `.final`, `gift_card.delivered`, `return.refunded`, `draft_order.payment_link`, `review.request`, `review.reminder`, and `inventory.back_in_stock`) so signed tokens, redemption codes, and one-click unsubscribe links cannot be persisted or replayed via manual retry.
+- **Diagnostics:** View rendered HTML, headers, errors, and manual retries in **Merchello → Configuration → Emails** (per-email **Deliveries** tab); check live Umbraco SMTP/pickup-directory readiness via `GET /umbraco/api/v1/emails/smtp-status`.
 
-**Settings split:** Sender addresses/name and MJML theme live in **Merchello > Store Settings > Email**. Infrastructure settings bind from `Merchello:Email` (`EmailSettings`: `TemplateViewLocations`, `MaxRetries`, `RetryDelaysSeconds`, `DeliveryRetentionDays`, `MaxAttachmentSizeBytes`, `MaxTotalAttachmentSizeBytes`, `AttachmentStoragePath`, `AttachmentRetentionHours`; configured arrays replace defaults rather than appending). See [Configuration Reference](../getting-started/configuration-reference.md).
+**Settings split:** Sender addresses/name, branding, and MJML theme live in **Merchello → Configuration → Store Settings → Communications → Email Branding & Theme**. Infrastructure settings bind from `Merchello:Email` (`EmailSettings`: `TemplateViewLocations`, `MaxRetries`, `RetryDelaysSeconds`, `DeliveryRetentionDays`, `MaxAttachmentSizeBytes`, `MaxTotalAttachmentSizeBytes`, `AttachmentStoragePath`, `AttachmentRetentionHours`; configured arrays replace defaults rather than appending). See [Configuration Reference](../getting-started/configuration-reference.md).
 
 ## Backoffice API
 
-Requires `MerchelloAuthorizationPolicies.SectionAccessMerchello`. Source: [EmailConfigurationApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/EmailConfigurationApiController.cs), [EmailMetadataApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/EmailMetadataApiController.cs).
+Requires `MerchelloAuthorizationPolicies.SectionAccessMerchello` plus `MerchelloAuthorizationPolicies.SettingsRead` (`Merchello.Settings.Read`) or `MerchelloAuthorizationPolicies.SettingsWrite` (`Merchello.Settings.Write`). Source: [EmailConfigurationApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/EmailConfigurationApiController.cs), [EmailMetadataApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/EmailMetadataApiController.cs).
 
-| Method | Endpoint | Description |
-| --- | --- | --- |
-| `GET` / `POST` | `/umbraco/api/v1/emails` | List configs (`topic`, `category`, `enabled`, `searchTerm`) / create config |
-| `GET` / `PUT` / `DELETE` | `/umbraco/api/v1/emails/{id}` | Get, update, or delete configuration |
-| `POST` | `/umbraco/api/v1/emails/{id}/toggle` | Toggle enabled state |
-| `GET` / `POST` | `/umbraco/api/v1/emails/{id}/preview`, `/preview-draft` | Preview saved config or unsaved draft with sample data |
-| `POST` | `/umbraco/api/v1/emails/{id}/test` | Send test email (`[TEST]` subject prefix) |
-| `GET` | `/umbraco/api/v1/emails/deliveries`, `/{id}/deliveries`, `/deliveries/{deliveryId}` | List deliveries (`configurationId`, `topic`, `status`, `statuses`) or inspect body/headers/error |
-| `POST` | `/umbraco/api/v1/emails/deliveries/{deliveryId}/retry` | Retry failed/abandoned delivery (blocked for redacted bodies) |
-| `GET` / `POST` | `/umbraco/api/v1/emails/smtp-status`, `/starter-configs` | Check SMTP status / idempotently create 20 disabled starter configs |
-| `GET` | `/umbraco/api/v1/emails/topics`, `/topics/categories`, `/topics/{topic}/tokens`, `/topics/{topic}/attachments` | Topic catalog, tokens, and compatible attachments |
-| `GET` | `/umbraco/api/v1/emails/templates`, `/templates/exists?path=...`, `/attachments` | Discover `.cshtml` templates (`source`, `isHostOverride`, `modelTypeName`, `compatibleTopics`) and attachment aliases |
+| Method | Endpoint | Policy | Description |
+| --- | --- | --- | --- |
+| `GET` / `POST` | `/umbraco/api/v1/emails` | `SettingsRead` / `SettingsWrite` | List configs (`topic`, `category`, `enabled`, `searchTerm`) / create config |
+| `GET` / `PUT` / `DELETE` | `/umbraco/api/v1/emails/{id}` | `SettingsRead` / `SettingsWrite` | Get, update, or delete configuration |
+| `POST` | `/umbraco/api/v1/emails/{id}/toggle` | `SettingsWrite` | Toggle enabled state |
+| `GET` / `POST` | `/umbraco/api/v1/emails/{id}/preview`, `/preview-draft` | `SettingsRead` | Preview saved config or unsaved draft with sample data |
+| `POST` | `/umbraco/api/v1/emails/{id}/test` | `SettingsWrite` | Send test email (`[TEST]` subject prefix) |
+| `GET` | `/umbraco/api/v1/emails/{id}/deliveries`, `/deliveries/{deliveryId}` | `SettingsRead` | List deliveries for a configuration (`status`, `statuses`, `page`, `pageSize`) or inspect body/headers/error |
+| `POST` | `/umbraco/api/v1/emails/deliveries/{deliveryId}/retry` | `SettingsWrite` | Retry failed/abandoned delivery (blocked for redacted bodies) |
+| `GET` / `POST` | `/umbraco/api/v1/emails/smtp-status`, `/starter-configs` | `SettingsRead` / `SettingsWrite` | Check SMTP status / idempotently create 40 disabled starter configs |
+| `GET` | `/umbraco/api/v1/emails/topics`, `/topics/categories`, `/topics/{topic}/tokens`, `/topics/{topic}/attachments`, `/topics/{topic}/starter-copy` | `SettingsRead` | Topic catalog, tokens, compatible attachments, and suggested starter copy |
+| `GET` | `/umbraco/api/v1/emails/templates`, `/templates/exists?path=...`, `/attachments` | `SettingsRead` | Discover `.cshtml` templates (`source`, `isHostOverride`, `modelTypeName`, `compatibleTopics`) and attachment aliases |
 
 ## Related Topics
 

@@ -28,6 +28,7 @@ public partial class RichTextRenderer(
     ILogger<RichTextRenderer> logger) : IRichTextRenderer
 {
     /// <inheritdoc />
+    [Obsolete("Use RenderAsync instead to avoid sync-over-async blocking.")]
     public IHtmlEncodedString Render(string? richTextJson) =>
         RenderAsync(richTextJson).GetAwaiter().GetResult();
 

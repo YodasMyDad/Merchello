@@ -122,58 +122,9 @@ public class MerchelloCheckoutController(
             return "/";
         }
 
-        // Only point back to "/{prefix}/" when an Umbraco content root actually exists at that prefix.
-        // Host-agnostic path-prefix stores (e.g. "/eu" without a dedicated Umbraco root) fall back to "/"
-        // so empty-basket redirects and "Return to Store" links never 404.
-        if (HasUmbracoRootForPrefix(prefix))
-        {
-            return $"{prefix}/";
-        }
-
-        return "/";
-    }
-
-    private bool HasUmbracoRootForPrefix(string normalizedPrefix)
-    {
-        var umbracoContext = UmbracoContext;
-        if (umbracoContext == null)
-        {
-            return false;
-        }
-
-        if (HttpContext?.Items.TryGetValue(StoreRoutingHelper.StashedRootKeyItemKey, out var rootObj) == true &&
-            rootObj is Guid rootKey &&
-            rootKey != Guid.Empty &&
-            umbracoContext.Content?.GetById(rootKey) != null)
-        {
-            return true;
-        }
-
-        var domains = umbracoContext.Domains?.GetAll(includeWildcards: false);
-        if (domains != null)
-        {
-            foreach (var domain in domains)
-            {
-                var domainPath = domain.Name;
-                if (Uri.TryCreate(domainPath, UriKind.Absolute, out var uri))
-                {
-                    domainPath = uri.AbsolutePath;
-                }
-                else if (domainPath.Contains('/'))
-                {
-                    var slashIndex = domainPath.IndexOf('/');
-                    domainPath = domainPath[slashIndex..];
-                }
-
-                var domainPrefix = StoreRoutingHelper.NormalizePathPrefix(domainPath);
-                if (string.Equals(domainPrefix, normalizedPrefix, StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
+        return StoreRoutingHelper.HasUmbracoRootForPrefix(HttpContext, UmbracoContext, prefix)
+            ? $"{prefix}/"
+            : "/";
     }
     private string BasketCookieName => StorefrontCookieHelper.ResolveCookieName(Core.Constants.Cookies.BasketId, storeContext);
     private string ConfirmationTokenCookieName => StorefrontCookieHelper.ResolveCookieName(Core.Constants.Cookies.ConfirmationToken, storeContext);
@@ -248,10 +199,11 @@ public class MerchelloCheckoutController(
             }
 
             // Multi-store isolation: verify invoice belongs to active store
-            if (invoiceService != null && guardService != null)
+            if (invoiceService != null)
             {
                 var confirmationInvoice = await invoiceService.GetInvoiceAsync(checkoutPage.InvoiceId.Value, ct);
-                if (confirmationInvoice == null || !guardService.IsInvoiceInActiveStore(confirmationInvoice))
+                if (confirmationInvoice == null ||
+                    (guardService != null ? !guardService.IsInvoiceInActiveStore(confirmationInvoice) : confirmationInvoice.StoreId.HasValue))
                 {
                     logger.LogWarning(
                         "Cross-store confirmation access blocked for invoice {InvoiceId}.",
@@ -427,10 +379,11 @@ public class MerchelloCheckoutController(
                 return View(ResolveCheckoutViewName("Checkout/PostPurchase"), postPurchaseViewModel);
             }
 
-            if (invoiceService != null && guardService != null)
+            if (invoiceService != null)
             {
                 var ppInvoice = await invoiceService.GetInvoiceAsync(checkoutPage.InvoiceId.Value, ct);
-                if (ppInvoice == null || !guardService.IsInvoiceInActiveStore(ppInvoice))
+                if (ppInvoice == null ||
+                    (guardService != null ? !guardService.IsInvoiceInActiveStore(ppInvoice) : ppInvoice.StoreId.HasValue))
                 {
                     logger.LogWarning(
                         "Cross-store post-purchase access blocked for invoice {InvoiceId}.",
@@ -566,9 +519,20 @@ public class MerchelloCheckoutController(
             defaultStateCode = storefrontLocation.RegionCode;
         }
 
+        // Check if basket contains digital or subscription products (which still require an account even under GuestOnly)
+        var hasDigitalProducts = await checkoutService.BasketHasDigitalProductsAsync(
+            new BasketHasDigitalProductsParameters { Basket = basket },
+            ct);
+        var hasSubscriptionProducts = guardService?.BasketHasSubscriptionProducts(basket) == true
+            || BasketHasSubscriptionLineItem(basket);
+        var isGuestOnlyCheckout = checkoutSettings.GuestCheckoutPolicy == GuestCheckoutPolicy.GuestOnly
+            && !hasDigitalProducts
+            && !hasSubscriptionProducts;
+
         // Check if the current user is logged in as a member BEFORE initializing checkout
         // so logged-in members are tracked for abandoned checkout immediately on /checkout entry.
-        var currentMember = await memberManager.GetCurrentMemberAsync();
+        // In strict GuestOnly mode (non-digital, non-subscription), decouple checkout from Umbraco Members.
+        var currentMember = isGuestOnlyCheckout ? null : await memberManager.GetCurrentMemberAsync();
         var isLoggedIn = currentMember != null;
 
         // Clean stale basket email for authenticated members before checkout initialization
@@ -591,25 +555,59 @@ public class MerchelloCheckoutController(
                     ? session.BillingAddress.Email
                     : basket.BillingAddress?.Email;
 
-            var initResult = await checkoutService.InitializeCheckoutAsync(
-                new InitializeCheckoutParameters
-                {
-                    Basket = basket,
-                    CountryCode = defaultCountryCode,
-                    StateCode = defaultStateCode,
-                    AutoSelectShipping = true,
-                    Email = effectiveEmail
-                }, ct);
+            CrudResult<InitializeCheckoutResult> initResult;
+            if (session != null &&
+                string.Equals(session.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase))
+            {
+                initResult = await checkoutService.SetFulfillmentModeAsync(
+                    new SetFulfillmentModeParameters
+                    {
+                        Basket = basket,
+                        Session = session,
+                        FulfillmentMode = "pickup",
+                        PickupWarehouseId = session.SelectedPickupWarehouseId
+                    }, ct);
+            }
+            else
+            {
+                initResult = await checkoutService.InitializeCheckoutAsync(
+                    new InitializeCheckoutParameters
+                    {
+                        Basket = basket,
+                        CountryCode = defaultCountryCode,
+                        StateCode = defaultStateCode,
+                        AutoSelectShipping = true,
+                        Email = effectiveEmail,
+                        // Reloading or returning to /checkout must keep the shipping methods the customer already
+                        // chose; auto-select only fills in shipments that have no valid choice yet.
+                        PreviousShippingSelections = session?.SelectedShippingOptions is { Count: > 0 } savedSelections
+                            ? savedSelections.ToDictionary(selection => selection.Key.ToString(), selection => selection.Value)
+                            : null
+                    }, ct);
+            }
 
-            if (initResult.Success && initResult.ResultObject != null)
+            if (initResult.ResultObject != null)
             {
                 initPayload = initResult.ResultObject;
-                basket = initPayload.Basket;
-
-                // Sync currency cookie if initialization updated basket.Currency and no explicit cookie overrides it
-                if (!hasExplicitCurrencyCookie && !string.IsNullOrWhiteSpace(basket.Currency))
+                if (initResult.Success)
                 {
-                    storefrontContext.SetCurrency(basket.Currency);
+                    basket = initPayload.Basket;
+
+                    // Sync shipping country/region cookie when pickup mode resolved a warehouse in a different jurisdiction
+                    var resolvedCountry = basket.ShippingAddress?.CountryCode;
+                    var resolvedRegion = basket.ShippingAddress?.CountyState?.RegionCode;
+                    if (!string.IsNullOrWhiteSpace(resolvedCountry))
+                    {
+                        defaultCountryCode = resolvedCountry;
+                        defaultStateCode = resolvedRegion;
+                        storefrontContext.SetShippingCountry(resolvedCountry, resolvedRegion);
+                    }
+
+                    // Sync currency cookie if initialization updated basket.Currency and no explicit cookie overrides it
+                    if (!hasExplicitCurrencyCookie && !string.IsNullOrWhiteSpace(basket.Currency))
+                    {
+                        storefrontContext.SetCurrency(basket.Currency);
+                    }
                 }
             }
         }
@@ -621,6 +619,7 @@ public class MerchelloCheckoutController(
         var exchangeRate = displayContext.ExchangeRate;
 
         List<ShippingGroupDto>? shippingGroups = null;
+        List<CheckoutShippingOptionDto>? pickupLocations = null;
         if (initPayload != null)
         {
             shippingGroups = checkoutDtoMapper.MapOrderGroupsToDto(
@@ -629,6 +628,9 @@ public class MerchelloCheckoutController(
                 displayContext,
                 basket.EffectiveShippingTaxRate,
                 session?.SelectedDeliveryDates);
+            pickupLocations = checkoutDtoMapper.MapPickupLocationsToDto(
+                initPayload.GroupingResult.AvailablePickupLocations,
+                displayContext);
         }
 
         // Reload session after initialization (may have been updated)
@@ -639,11 +641,6 @@ public class MerchelloCheckoutController(
 
         // Read and clear transient recovery notice cookie (set by HandleRecoveryLinkAsync)
         var (recoveryNotice, recoveryWarnings) = ConsumeRecoveryNoticeCookie(merchelloSettings);
-
-        // Check if basket contains digital products (requires account creation)
-        var hasDigitalProducts = await checkoutService.BasketHasDigitalProductsAsync(
-            new BasketHasDigitalProductsParameters { Basket = basket },
-            ct);
 
         var addressLookupConfig = await addressLookupService.GetClientConfigAsync(null, ct);
 
@@ -658,11 +655,13 @@ public class MerchelloCheckoutController(
             {
                 initialState = await checkoutStateService.GetCheckoutStateAsync(new GetCheckoutStateParameters
                 {
+                    PrecomputedBasket = basket,
                     CountryCode = defaultCountryCode,
                     RegionCode = defaultStateCode,
                     IncludePaymentOptions = true,
                     IncludeUpsells = true,
                     PrecomputedShippingGroups = shippingGroups,
+                    PrecomputedPickupLocations = pickupLocations,
                     PrecomputedExpressConfig = expressConfig,
                     PrecomputedHasDigitalProducts = hasDigitalProducts,
                     PrecomputedHasActiveCodeDiscounts = showDiscountCode,
@@ -844,6 +843,12 @@ public class MerchelloCheckoutController(
         MerchelloStoreRuntimeSettings runtimeSettings,
         CancellationToken ct)
     {
+        Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0";
+        Response.Headers["Pragma"] = "no-cache";
+        Response.Headers["Expires"] = "0";
+        Response.Headers["Referrer-Policy"] = "no-referrer";
+        Response.Headers["X-Robots-Tag"] = "noindex, nofollow";
+
         var checkoutSettings = runtimeSettings.Checkout;
         var merchelloSettings = runtimeSettings.Merchello;
         var (recoveryCulture, recoveryStrings) = await ResolveLocalizationAsync(null, ct);
@@ -927,7 +932,13 @@ public class MerchelloCheckoutController(
             (recoveryCulture, recoveryStrings) = await ResolveLocalizationAsync(validatedBasket.Culture, ct);
         }
 
-        var currentMember = await memberManager.GetCurrentMemberAsync();
+        var isGuestOnlyRecovery = checkoutSettings.GuestCheckoutPolicy == GuestCheckoutPolicy.GuestOnly
+            && !BasketHasSubscriptionLineItem(validatedBasket)
+            && !await checkoutService.BasketHasDigitalProductsAsync(
+                new BasketHasDigitalProductsParameters { Basket = validatedBasket },
+                ct);
+
+        var currentMember = isGuestOnlyRecovery ? null : await memberManager.GetCurrentMemberAsync();
         var isOwnerAuthenticated = false;
         if (validatedBasket.CustomerId.HasValue && currentMember != null && customerService != null)
         {
@@ -987,7 +998,8 @@ public class MerchelloCheckoutController(
             Shipping = sessionShipping,
             SameAsBilling = string.IsNullOrWhiteSpace(sessionShipping.AddressOne) ||
                             string.Equals(sessionBilling.AddressOne, sessionShipping.AddressOne, StringComparison.OrdinalIgnoreCase),
-            AcceptsMarketing = false
+            PreserveExistingMarketingPreference = true,
+            HasExplicitMarketingPreference = false
         }, ct);
 
         EnsureBasketCookie(basket, merchelloSettings);
@@ -1018,7 +1030,7 @@ public class MerchelloCheckoutController(
                     .Replace("{0}", unavailableCount.ToString(CultureInfo.InvariantCulture)));
         }
 
-        var notice = isUnownedCustomerBasket
+        var notice = isUnownedCustomerBasket && !isGuestOnlyRecovery
             ? Localize(recoveryStrings, "checkout.recoveryRestoredGuestNotice", "Your saved basket has been restored. Sign in to use your saved shipping and billing details.")
             : Localize(recoveryStrings, "checkout.recoveryRestoredNotice", "Welcome back! Your saved basket has been restored.");
 
@@ -1238,6 +1250,12 @@ public class MerchelloCheckoutController(
 
         return false;
     }
+
+    private static bool BasketHasSubscriptionLineItem(Basket? basket) =>
+        basket?.LineItems.Any(li =>
+            li.ExtendedData.TryGetValue(Core.Constants.ExtendedDataKeys.IsSubscription, out var value) &&
+            value.UnwrapJsonElement() is var unwrapped &&
+            (unwrapped is true || (unwrapped is string s && bool.TryParse(s, out var parsed) && parsed))) == true;
 
     /// <summary>
     /// Builds express config without throwing - returns null on failure so the client can fall back to the API.

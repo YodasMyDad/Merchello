@@ -23,6 +23,18 @@ internal static class ProductFeedValidator
     private static readonly HashSet<string> OpenAiAvailabilityValues =
         new(["in_stock", "out_of_stock", "pre_order", "backorder", "unknown"], StringComparer.OrdinalIgnoreCase);
 
+    private static readonly HashSet<string> MetaAvailabilityValues =
+        new(["in stock", "out of stock", "preorder", "available for order", "discontinued"], StringComparer.OrdinalIgnoreCase);
+
+    private static readonly HashSet<string> TikTokAvailabilityValues =
+        new(["in stock", "out of stock", "preorder"], StringComparer.OrdinalIgnoreCase);
+
+    private static readonly HashSet<string> PinterestAvailabilityValues =
+        new(["in stock", "out of stock", "preorder"], StringComparer.OrdinalIgnoreCase);
+
+    private static readonly HashSet<string> AllowedSocialConditions =
+        new(["new", "refurbished", "used"], StringComparer.OrdinalIgnoreCase);
+
     private static readonly HashSet<string> DisallowedOpenAiBrandPlaceholders =
         new(["n/a", "na", "unknown", "none", "null", "unbranded", "generic", "-"], StringComparer.OrdinalIgnoreCase);
 
@@ -79,17 +91,28 @@ internal static class ProductFeedValidator
                 requestedPreviewProductIds,
                 maxIssues,
                 cancellationToken)
-            : ValidateGoogleStream(
-                feed,
-                format,
-                contentStream,
-                productResult,
-                promotionResult,
-                warnings,
-                emittedIdByProductGuid,
-                requestedPreviewProductIds,
-                maxIssues,
-                cancellationToken);
+            : ProductFeedChannelCatalog.IsSocialChannel(channel)
+                ? ValidateSocialStream(
+                    channel,
+                    format,
+                    contentStream,
+                    productResult,
+                    warnings,
+                    emittedIdByProductGuid,
+                    requestedPreviewProductIds,
+                    maxIssues,
+                    cancellationToken)
+                : ValidateGoogleStream(
+                    feed,
+                    format,
+                    contentStream,
+                    productResult,
+                    promotionResult,
+                    warnings,
+                    emittedIdByProductGuid,
+                    requestedPreviewProductIds,
+                    maxIssues,
+                    cancellationToken);
 
         HydrateIssueProductRootIds(validation.Issues, productResult.Items);
         return validation;
@@ -573,6 +596,275 @@ internal static class ProductFeedValidator
             issues,
             previews,
             missingRequested);
+    }
+
+    private static ProductFeedValidationDto ValidateSocialStream(
+        string channel,
+        string format,
+        Stream contentStream,
+        ProductFeedGenerationResult productResult,
+        List<string> warnings,
+        Dictionary<string, string> emittedIdByProductGuid,
+        List<string> requestedPreviewProductIds,
+        int maxIssues,
+        CancellationToken cancellationToken)
+    {
+        var issues = new List<ProductFeedValidationIssueDto>();
+        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var requestedLookupKeys = BuildRequestedLookupKeys(requestedPreviewProductIds, emittedIdByProductGuid);
+        var rowsById = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+
+        var idField = SocialProductFeedGenerator.GetIdentifierFieldName(channel, format);
+        var allowedAvailability = channel switch
+        {
+            Constants.ProductFeedChannels.Meta => MetaAvailabilityValues,
+            Constants.ProductFeedChannels.TikTok => TikTokAvailabilityValues,
+            _ => PinterestAvailabilityValues
+        };
+        var maxTitleLength = channel == Constants.ProductFeedChannels.Meta ? 200 : 500;
+        var maxDescriptionLength = channel == Constants.ProductFeedChannels.Meta ? 9999 : 10000;
+        var channelLabel = ProductFeedChannelCatalog.GetChannel(channel)?.DisplayName ?? channel;
+
+        IEnumerable<Dictionary<string, string>> rows = format == Constants.ProductFeedFormats.Xml
+            ? ReadXmlItems(contentStream).Select(ExtractXmlItemRow)
+            : ReadDelimitedRows(contentStream, format == Constants.ProductFeedFormats.Tsv ? '\t' : ',');
+
+        foreach (var row in rows)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var itemId = GetRowString(row, idField);
+            if (!string.IsNullOrWhiteSpace(itemId) &&
+                requestedLookupKeys.Contains(itemId) &&
+                !rowsById.ContainsKey(itemId))
+            {
+                rowsById[itemId] = row;
+            }
+
+            if (issues.Count >= maxIssues)
+            {
+                if (rowsById.Count >= requestedLookupKeys.Count)
+                {
+                    break;
+                }
+
+                continue;
+            }
+
+            var title = GetRowString(row, "title");
+
+            // Channel-specific required fields
+            ValidateRowRequired(row, idField, itemId, title, issues, maxIssues);
+            ValidateRowRequired(row, "title", itemId, title, issues, maxIssues);
+            ValidateRowRequired(row, "description", itemId, title, issues, maxIssues);
+            ValidateRowRequired(row, "link", itemId, title, issues, maxIssues);
+            ValidateRowRequired(row, "image_link", itemId, title, issues, maxIssues);
+            ValidateRowRequired(row, "availability", itemId, title, issues, maxIssues);
+            ValidateRowRequired(row, "price", itemId, title, issues, maxIssues);
+
+            if (channel is Constants.ProductFeedChannels.Meta or Constants.ProductFeedChannels.TikTok)
+            {
+                ValidateRowRequired(row, "condition", itemId, title, issues, maxIssues);
+            }
+
+            if (channel == Constants.ProductFeedChannels.TikTok)
+            {
+                ValidateRowRequired(row, "brand", itemId, title, issues, maxIssues);
+            }
+
+            if (!string.IsNullOrWhiteSpace(itemId) && !seenIds.Add(itemId))
+            {
+                AddIssue(issues, maxIssues, "error", "duplicate_id", $"Duplicate {idField} '{itemId}' found in {channelLabel} feed.", itemId, title, idField);
+            }
+
+            if (!string.IsNullOrWhiteSpace(title) && title.Length > maxTitleLength)
+            {
+                AddIssue(issues, maxIssues, "warning", "title_too_long", $"Title length ({title.Length}) exceeds {channelLabel}'s {maxTitleLength}-character maximum.", itemId, title, "title");
+            }
+
+            var description = GetRowString(row, "description");
+            if (!string.IsNullOrWhiteSpace(description))
+            {
+                if (description.Length > maxDescriptionLength)
+                {
+                    AddIssue(issues, maxIssues, "warning", "description_too_long", $"Description length ({description.Length}) exceeds {channelLabel}'s {maxDescriptionLength}-character maximum.", itemId, title, "description");
+                }
+
+                if (ProductFeedValueHelpers.ContainsHtmlTags(description))
+                {
+                    AddIssue(issues, maxIssues, "error", "html_in_description", $"{channelLabel} requires plain-text descriptions without HTML tags.", itemId, title, "description");
+                }
+            }
+
+            var availability = GetRowString(row, "availability");
+            if (!string.IsNullOrWhiteSpace(availability) && !allowedAvailability.Contains(availability))
+            {
+                AddIssue(
+                    issues,
+                    maxIssues,
+                    "error",
+                    "invalid_availability",
+                    $"Unsupported {channelLabel} availability '{availability}'. Expected one of: {string.Join(", ", allowedAvailability)}.",
+                    itemId,
+                    title,
+                    "availability");
+            }
+
+            var condition = GetRowString(row, "condition");
+            if (!string.IsNullOrWhiteSpace(condition) && !AllowedSocialConditions.Contains(condition))
+            {
+                AddIssue(issues, maxIssues, "error", "invalid_condition", $"Unsupported condition '{condition}'. Expected new, refurbished, or used.", itemId, title, "condition");
+            }
+
+            var price = GetRowString(row, "price");
+            decimal? parsedPrice = null;
+            string? parsedPriceCurrency = null;
+            if (!string.IsNullOrWhiteSpace(price))
+            {
+                if (!TryParseMoney(price, out var p, out var priceCurrency))
+                {
+                    AddIssue(issues, maxIssues, "error", "invalid_price_format", $"Price '{price}' does not match '<amount> <ISO currency>' format.", itemId, title, "price");
+                }
+                else
+                {
+                    parsedPrice = p;
+                    parsedPriceCurrency = priceCurrency;
+                    if (channel == Constants.ProductFeedChannels.Pinterest && p <= 0m)
+                    {
+                        AddIssue(issues, maxIssues, "error", "invalid_price_zero", "Pinterest Catalog requires price to be greater than zero.", itemId, title, "price");
+                    }
+                }
+            }
+
+            var salePrice = GetRowString(row, "sale_price");
+            if (!string.IsNullOrWhiteSpace(salePrice))
+            {
+                if (!TryParseMoney(salePrice, out var sp, out var salePriceCurrency))
+                {
+                    AddIssue(issues, maxIssues, "error", "invalid_sale_price_format", $"Sale price '{salePrice}' does not match '<amount> <ISO currency>' format.", itemId, title, "sale_price");
+                }
+                else
+                {
+                    if (!string.IsNullOrWhiteSpace(parsedPriceCurrency) &&
+                        !string.IsNullOrWhiteSpace(salePriceCurrency) &&
+                        !string.Equals(parsedPriceCurrency, salePriceCurrency, StringComparison.OrdinalIgnoreCase))
+                    {
+                        AddIssue(issues, maxIssues, "error", "sale_price_currency_mismatch", $"Sale price currency '{salePriceCurrency}' must match regular price currency '{parsedPriceCurrency}'.", itemId, title, "sale_price");
+                    }
+                    else if (parsedPrice.HasValue && sp >= parsedPrice.Value)
+                    {
+                        AddIssue(issues, maxIssues, "error", "sale_price_not_lower", $"Sale price '{salePrice}' must be lower than regular price '{price}'.", itemId, title, "sale_price");
+                    }
+                }
+            }
+
+            var saleEffectiveDate = GetRowString(row, "sale_price_effective_date");
+            if (!string.IsNullOrWhiteSpace(saleEffectiveDate) && !IsValidIso8601Interval(saleEffectiveDate))
+            {
+                AddIssue(issues, maxIssues, "error", "invalid_sale_price_effective_date", $"Sale price effective date '{saleEffectiveDate}' must be a valid ISO 8601 'start/end' range with start earlier than end.", itemId, title, "sale_price_effective_date");
+            }
+
+            ValidateAbsoluteHttpUrl(GetRowString(row, "link"), "link", itemId, title, issues, maxIssues);
+            ValidateAbsoluteHttpUrl(GetRowString(row, "image_link"), "image_link", itemId, title, issues, maxIssues);
+
+            var brand = GetRowString(row, "brand");
+            var gtin = GetRowString(row, "gtin");
+            var mpn = GetRowString(row, "mpn");
+
+            if (channel == Constants.ProductFeedChannels.Meta &&
+                string.IsNullOrWhiteSpace(brand) &&
+                string.IsNullOrWhiteSpace(gtin) &&
+                string.IsNullOrWhiteSpace(mpn))
+            {
+                AddIssue(issues, maxIssues, "warning", "missing_brand_or_identifier", "Meta recommends supplying brand, gtin, or mpn on every item.", itemId, title, "brand");
+            }
+
+            if (!string.IsNullOrWhiteSpace(gtin) && !ProductFeedValueHelpers.IsValidGtin(gtin))
+            {
+                AddIssue(issues, maxIssues, "warning", "invalid_gtin", $"GTIN '{gtin}' is not a valid 8/12/13/14-digit GS1 barcode with check digit.", itemId, title, "gtin");
+            }
+        }
+
+        var previews = new List<ProductFeedValidationProductPreviewDto>();
+        var missingRequested = new List<string>();
+        foreach (var requestedId in requestedPreviewProductIds)
+        {
+            var lookupKey = emittedIdByProductGuid.TryGetValue(requestedId, out var mappedItemId)
+                ? mappedItemId
+                : requestedId;
+
+            if (!rowsById.TryGetValue(lookupKey, out var row) &&
+                !rowsById.TryGetValue(requestedId, out row))
+            {
+                missingRequested.Add(requestedId);
+                continue;
+            }
+
+            previews.Add(MapSocialProductPreview(requestedId, row));
+        }
+
+        return BuildValidationResult(
+            channel,
+            format,
+            productResult,
+            promotionCount: 0,
+            warnings,
+            issues,
+            previews,
+            missingRequested);
+    }
+
+    private static Dictionary<string, string> ExtractXmlItemRow(XElement item)
+    {
+        var row = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var element in item.Elements())
+        {
+            var key = element.Name.LocalName;
+            var value = element.HasElements
+                ? string.Join(", ", element.Elements().Select(sub => $"{sub.Name.LocalName}: {sub.Value.Trim()}"))
+                : element.Value.Trim();
+
+            if (row.TryGetValue(key, out var existing) && !string.IsNullOrWhiteSpace(existing))
+            {
+                row[key] = $"{existing},{value}";
+            }
+            else
+            {
+                row[key] = value;
+            }
+        }
+
+        return row;
+    }
+
+    private static ProductFeedValidationProductPreviewDto MapSocialProductPreview(
+        string productId,
+        Dictionary<string, string> row)
+    {
+        var fields = row
+            .Where(kvp => !string.IsNullOrWhiteSpace(kvp.Value))
+            .Select(kvp => new ProductFeedValidationPreviewFieldDto
+            {
+                Field = kvp.Key,
+                Value = kvp.Value.Trim()
+            })
+            .ToList();
+
+        return new ProductFeedValidationProductPreviewDto
+        {
+            ProductId = productId,
+            ProductName = GetRowString(row, "title"),
+            Title = GetRowString(row, "title"),
+            Price = GetRowString(row, "price"),
+            Availability = GetRowString(row, "availability"),
+            Link = GetRowString(row, "link"),
+            ImageLink = GetRowString(row, "image_link"),
+            Brand = GetRowString(row, "brand"),
+            Gtin = GetRowString(row, "gtin"),
+            Mpn = GetRowString(row, "mpn"),
+            ShippingLabel = GetRowString(row, "shipping_label") ?? GetRowString(row, "shipping"),
+            Fields = fields
+        };
     }
 
     private static HashSet<string> BuildRequestedLookupKeys(
@@ -1212,5 +1504,22 @@ internal static class ProductFeedValidator
             ProductName = productName,
             Field = field
         });
+    }
+
+    private static bool IsValidIso8601Interval(string value)
+    {
+        var parts = value.Split('/', StringSplitOptions.TrimEntries);
+        if (parts.Length != 2 || string.IsNullOrWhiteSpace(parts[0]) || string.IsNullOrWhiteSpace(parts[1]))
+        {
+            return false;
+        }
+
+        if (!DateTimeOffset.TryParse(parts[0], CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var start) ||
+            !DateTimeOffset.TryParse(parts[1], CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var end))
+        {
+            return false;
+        }
+
+        return start < end;
     }
 }

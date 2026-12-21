@@ -18,6 +18,10 @@ public class ExchangeRateProviderDto
     /// </summary>
     public bool IsActive { get; set; }
 
+    public bool IsStoreOverride { get; set; }
+
+    public bool InheritsGlobal { get; set; }
+
     /// <summary>
     /// When rates were last fetched from this provider
     /// </summary>

@@ -14,6 +14,7 @@ import { MerchelloApi } from "@api/merchello-api.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
 import { getProductDetailHref } from "@shared/utils/navigation.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { localizeTerm, localizeStatusLabel } from "@localization/utils/localize.js";
 
 type ValidationTab = "issues" | "preview";
@@ -379,10 +380,17 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
       </p>`;
     }
 
-    const isGoogle = this._validation.channel !== "openai";
-    const channelLabel = isGoogle
-      ? localizeTerm(this, "merchelloFeeds_channelGoogleShopping", "Google Shopping")
-      : localizeTerm(this, "merchelloFeeds_channelOpenAi", "OpenAI");
+    const channel = this._validation.channel || "google-shopping";
+    const isGoogle = channel === "google-shopping";
+    const channelLabel = channel === "openai"
+      ? localizeTerm(this, "merchelloFeeds_channelOpenAi", "OpenAI")
+      : channel === "meta"
+        ? localizeTerm(this, "merchelloFeeds_channelMetaFull", "Meta (Facebook / Instagram)")
+        : channel === "tiktok"
+          ? localizeTerm(this, "merchelloFeeds_channelTikTokFull", "TikTok Catalog")
+          : channel === "pinterest"
+            ? localizeTerm(this, "merchelloFeeds_channelPinterestFull", "Pinterest Catalog")
+            : localizeTerm(this, "merchelloFeeds_channelGoogleShopping", "Google Shopping");
 
     return html`
       <div class="summary-grid">
@@ -553,8 +561,8 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
               ${localizeTerm(this, "merchelloFeeds_noIssuesForFilter", "No issues found for the selected filter.")}
             </p>`
           : html`
-              <div class="issues-table-wrap">
-                <uui-table>
+              <div class="issues-table-wrap table-container">
+                <uui-table class="merchello-table">
                   <uui-table-head>
                     <uui-table-head-cell>${localizeTerm(this, "merchelloFeeds_columnSeverity", "Severity")}</uui-table-head-cell>
                     <uui-table-head-cell>${localizeTerm(this, "merchelloFeeds_columnProduct", "Product")}</uui-table-head-cell>
@@ -651,8 +659,8 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
             ${localizeTerm(this, "merchelloFeeds_noFeedFieldsReturned", "No feed fields were returned for this product.")}
           </p>`
         : html`
-            <div class="preview-fields-wrap">
-              <uui-table>
+            <div class="preview-fields-wrap table-container">
+              <uui-table class="merchello-table">
                 <uui-table-head>
                   <uui-table-head-cell>${localizeTerm(this, "merchelloFeeds_columnField", "Field")}</uui-table-head-cell>
                   <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_value", "Value")}</uui-table-head-cell>
@@ -792,6 +800,7 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
 
   static override readonly styles = [
     modalLayoutStyles,
+    merchelloTableStyles,
     css`
     :host {
       display: block;

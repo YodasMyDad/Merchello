@@ -17,8 +17,27 @@ public class OrdersRequestMapper : IOrdersRequestMapper
             CurrentPage = query.Page,
             AmountPerPage = query.PageSize,
             Search = query.Search,
-            OrderBy = MapOrderBy(query.SortBy, query.SortDir)
+            OrderBy = MapOrderBy(query.SortBy, query.SortDir),
+            DateFrom = query.DateFrom,
+            DateTo = NormalizeEndOfDayIfDateOnly(query.DateTo),
+            CustomOrderStatusId = query.CustomOrderStatusId,
+            Channel = string.IsNullOrWhiteSpace(query.Channel) ? null : query.Channel.Trim(),
+            SourceType = string.IsNullOrWhiteSpace(query.SourceType) ? null : query.SourceType.Trim(),
+            WarehouseId = query.WarehouseId,
+            PaymentProviderAlias = string.IsNullOrWhiteSpace(query.PaymentProvider) ? null : query.PaymentProvider.Trim(),
+            CurrencyCode = string.IsNullOrWhiteSpace(query.Currency) ? null : query.Currency.Trim().ToUpperInvariant(),
+            Tag = string.IsNullOrWhiteSpace(query.Tag) ? null : query.Tag.Trim()
         };
+
+        if (!string.IsNullOrWhiteSpace(query.ArchivedStatus))
+        {
+            parameters.ArchiveStatusFilter = query.ArchivedStatus.Trim().ToLowerInvariant() switch
+            {
+                "archived" => InvoiceArchiveStatusFilter.Archived,
+                "all" => InvoiceArchiveStatusFilter.All,
+                _ => InvoiceArchiveStatusFilter.Active
+            };
+        }
 
         if (!string.IsNullOrEmpty(query.PaymentStatus))
         {
@@ -61,7 +80,8 @@ public class OrdersRequestMapper : IOrdersRequestMapper
             Carrier = request.Carrier,
             TrackingNumber = request.TrackingNumber,
             TrackingUrl = SanitizeTrackingUrl(request.TrackingUrl, preserveEmpty: false),
-            MarkAsShipped = request.MarkAsShipped
+            MarkAsShipped = request.MarkAsShipped,
+            MarkAsReadyForPickup = request.MarkAsReadyForPickup
         };
 
     public UpdateShipmentParameters MapUpdateShipmentParameters(Guid shipmentId, UpdateShipmentDto request) =>
@@ -82,7 +102,8 @@ public class OrdersRequestMapper : IOrdersRequestMapper
             NewStatus = request.NewStatus,
             Carrier = request.Carrier,
             TrackingNumber = request.TrackingNumber,
-            TrackingUrl = SanitizeTrackingUrl(request.TrackingUrl, preserveEmpty: true)
+            TrackingUrl = SanitizeTrackingUrl(request.TrackingUrl, preserveEmpty: true),
+            PickedUpBy = request.PickedUpBy
         };
 
     public OutstandingInvoicesQueryParameters MapOutstandingInvoicesQuery(
@@ -136,6 +157,19 @@ public class OrdersRequestMapper : IOrdersRequestMapper
                 string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
             ? trimmed
             : null;
+    }
+
+    private static DateTime? NormalizeEndOfDayIfDateOnly(DateTime? dateTo)
+    {
+        if (!dateTo.HasValue)
+        {
+            return null;
+        }
+
+        var value = dateTo.Value;
+        return value.TimeOfDay == TimeSpan.Zero
+            ? value.Date.AddDays(1).AddTicks(-1)
+            : value;
     }
 
     private static InvoiceOrderBy MapOrderBy(string? sortBy, string? sortDir)

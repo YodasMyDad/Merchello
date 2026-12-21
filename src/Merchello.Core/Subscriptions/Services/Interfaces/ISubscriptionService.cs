@@ -1,3 +1,5 @@
+using Merchello.Core.Locality.Models;
+using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Subscriptions.Dtos;
 using Merchello.Core.Subscriptions.Models;
@@ -61,4 +63,87 @@ public interface ISubscriptionService
         string paymentProviderAlias,
         string providerSubscriptionId,
         CancellationToken ct = default) => Task.FromResult(true);
+
+    /// <summary>
+    /// Processes an inbound trial-ending webhook notification (e.g. Stripe <c>customer.subscription.trial_will_end</c>
+    /// or Braintree <c>SUBSCRIPTION_TRIAL_ENDED</c>), updating trial dates and publishing
+    /// <see cref="Notifications.Subscription.SubscriptionTrialEndingNotification"/>.
+    /// </summary>
+    Task<CrudResult<Subscription>> ProcessTrialEndingWebhookAsync(
+        string paymentProviderAlias,
+        SubscriptionWebhookData data,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<Subscription>();
+        result.AddErrorMessage("Trial-ending webhook processing is not supported by this implementation.");
+        return Task.FromResult(result);
+    }
+
+    /// <summary>
+    /// Fetches authoritative subscription state from the remote payment provider and reconciles the local record.
+    /// </summary>
+    Task<CrudResult<SubscriptionDetailDto>> SyncFromProviderAsync(
+        Guid subscriptionId,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<SubscriptionDetailDto>();
+        result.AddErrorMessage("Provider sync is not supported by this implementation.");
+        return Task.FromResult(result);
+    }
+
+    /// <summary>
+    /// Backfills <see cref="Subscription.SavedPaymentMethodId"/> (and <see cref="Subscription.ProviderCustomerId"/> when absent)
+    /// for subscriptions provisioned from <paramref name="invoiceId"/> after checkout vaulting completes.
+    /// </summary>
+    Task<int> LinkSavedPaymentMethodForInvoiceAsync(
+        Guid invoiceId,
+        Guid savedPaymentMethodId,
+        string? providerCustomerId = null,
+        CancellationToken ct = default) => Task.FromResult(0);
+
+    /// <summary>
+    /// Loads subscriptions linked to an initial or renewal invoice (used for confirmation surfaces and approval redirects).
+    /// </summary>
+    Task<List<SubscriptionListItemDto>> GetByInvoiceIdAsync(
+        Guid invoiceId,
+        CancellationToken ct = default) => Task.FromResult<List<SubscriptionListItemDto>>([]);
+
+    /// <summary>
+    /// Updates the shipping address used for future physical subscription renewals, validating shipping eligibility
+    /// and recalculating estimated renewal shipping cost.
+    /// </summary>
+    Task<CrudResult<Subscription>> UpdateShippingAddressAsync(
+        Guid subscriptionId,
+        Address shippingAddress,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<Subscription>();
+        result.AddErrorMessage("Updating subscription shipping address is not supported by this implementation.");
+        return Task.FromResult(result);
+    }
+
+    /// <summary>
+    /// Skips the next upcoming billing/delivery cycle when supported by the payment provider.
+    /// </summary>
+    Task<CrudResult<Subscription>> SkipNextDeliveryAsync(
+        Guid subscriptionId,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<Subscription>();
+        result.AddErrorMessage("Skipping the next delivery is not supported by this implementation.");
+        return Task.FromResult(result);
+    }
+
+    /// <summary>
+    /// Switches the vaulted payment method attached to a subscription for future renewals.
+    /// </summary>
+    Task<CrudResult<Subscription>> UpdatePaymentMethodAsync(
+        Guid subscriptionId,
+        Guid savedPaymentMethodId,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<Subscription>();
+        result.AddErrorMessage("Updating subscription payment method is not supported by this implementation.");
+        return Task.FromResult(result);
+    }
 }

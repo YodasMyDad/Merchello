@@ -1,3 +1,5 @@
+using Merchello.Core.Email.Models;
+
 namespace Merchello.Core.Email;
 
 /// <summary>
@@ -52,6 +54,36 @@ public class EmailSettings
     /// Theme settings for MJML email templates.
     /// </summary>
     public EmailThemeSettings Theme { get; set; } = new();
+
+    /// <summary>
+    /// Optional Umbraco Media Key overriding the store logo specifically for email headers.
+    /// </summary>
+    public Guid? HeaderLogoMediaKey { get; set; }
+
+    /// <summary>
+    /// Resolved URL of the email header logo override (falls back to Store.LogoUrl when null).
+    /// </summary>
+    public string? HeaderLogoUrl { get; set; }
+
+    /// <summary>
+    /// Optional hex color for the email header background (falls back to Theme.PrimaryColor when null).
+    /// </summary>
+    public string? HeaderBackgroundColor { get; set; }
+
+    /// <summary>
+    /// Maximum width in pixels for the email header logo (default 150).
+    /// </summary>
+    public int LogoMaxWidth { get; set; } = 150;
+
+    /// <summary>
+    /// Optional store-wide default footer message rendered in email footers.
+    /// </summary>
+    public string? DefaultFooterText { get; set; }
+
+    /// <summary>
+    /// Optional list of store social profile links rendered in email footers.
+    /// </summary>
+    public List<EmailSocialLink> SocialLinks { get; set; } = [];
 
     /// <summary>
     /// Maximum size in bytes for a single attachment. Default: 10 MB.

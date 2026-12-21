@@ -104,7 +104,11 @@ public class WarehousesApiController(
             Code = dto.Code,
             SupplierId = dto.SupplierId,
             FulfilmentProviderConfigurationId = dto.FulfilmentProviderConfigurationId,
-            Address = dto.Address != null ? MapAddressFromDto(dto.Address) : null
+            Address = dto.Address != null ? MapAddressFromDto(dto.Address) : null,
+            AllowLocalPickup = dto.AllowLocalPickup,
+            PickupInstructions = dto.PickupInstructions,
+            ExpectedReadyTimeLabel = dto.ExpectedReadyTimeLabel,
+            PickupOperatingHours = dto.PickupOperatingHours
         };
 
         var result = await warehouseService.CreateWarehouse(parameters, ct);
@@ -133,7 +137,11 @@ public class WarehousesApiController(
             ShouldClearSupplierId = dto.ShouldClearSupplierId,
             FulfilmentProviderConfigurationId = dto.FulfilmentProviderConfigurationId,
             ShouldClearFulfilmentProviderId = dto.ShouldClearFulfilmentProviderId,
-            Address = dto.Address != null ? MapAddressFromDto(dto.Address) : null
+            Address = dto.Address != null ? MapAddressFromDto(dto.Address) : null,
+            AllowLocalPickup = dto.AllowLocalPickup,
+            PickupInstructions = dto.PickupInstructions,
+            ExpectedReadyTimeLabel = dto.ExpectedReadyTimeLabel,
+            PickupOperatingHours = dto.PickupOperatingHours
         };
 
         var result = await warehouseService.UpdateWarehouse(parameters, ct);
@@ -322,6 +330,63 @@ public class WarehousesApiController(
     #endregion
 
     #region Warehouse Stock & Inventory Ledger
+
+    /// <summary>
+    /// Get paginated variant inventory levels across one or all accessible warehouses in the active store.
+    /// Supports both Simple Mode (single default location) and Enterprise Mode (multi-warehouse).
+    /// </summary>
+    [HttpGet("inventory")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrCatalogReadOrOrdersRead)]
+    [ProducesResponseType<WarehouseInventoryPageDto>(StatusCodes.Status200OK)]
+    public async Task<WarehouseInventoryPageDto> GetCrossLocationInventory(
+        [FromQuery] Guid? warehouseId = null,
+        [FromQuery] string? search = null,
+        [FromQuery] string? stockStatus = null,
+        [FromQuery] bool lowStockOnly = false,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 25,
+        CancellationToken ct = default)
+    {
+        return await warehouseService.GetCrossLocationInventoryPagedAsync(
+            new CrossLocationInventoryQueryParameters
+            {
+                WarehouseId = warehouseId,
+                Search = search,
+                StockStatus = stockStatus,
+                LowStockOnly = lowStockOnly,
+                Page = page,
+                PageSize = pageSize
+            },
+            ct);
+    }
+
+    /// <summary>
+    /// Get paginated immutable inventory movement history across one or all accessible warehouses.
+    /// </summary>
+    [HttpGet("inventory/movements")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrCatalogReadOrOrdersRead)]
+    [ProducesResponseType<InventoryMovementPageDto>(StatusCodes.Status200OK)]
+    public async Task<InventoryMovementPageDto> GetCrossLocationInventoryMovements(
+        [FromQuery] Guid? warehouseId = null,
+        [FromQuery] Guid? productId = null,
+        [FromQuery] InventoryMovementType? movementType = null,
+        [FromQuery] string? search = null,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 25,
+        CancellationToken ct = default)
+    {
+        return await warehouseService.GetInventoryMovementsAsync(
+            new InventoryMovementQueryParameters
+            {
+                WarehouseId = warehouseId,
+                ProductId = productId,
+                MovementType = movementType,
+                Search = search,
+                Page = page,
+                PageSize = pageSize
+            },
+            ct);
+    }
 
     /// <summary>
     /// Get paginated variant inventory levels for a warehouse.

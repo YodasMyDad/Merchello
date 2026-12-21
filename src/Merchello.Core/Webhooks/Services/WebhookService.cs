@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Merchello.Core.Auditing.Factories;
+using Merchello.Core.Auditing.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Settings.Extensions;
@@ -17,6 +19,7 @@ using Merchello.Core.Webhooks.Models.Enums;
 using Merchello.Core.Webhooks.Services.Interfaces;
 using Merchello.Core.Webhooks.Services.Parameters;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
@@ -33,7 +36,9 @@ public class WebhookService(
     IOptions<WebhookSettings> options,
     ILogger<WebhookService> logger,
     IProviderSettingsProtector? providerSettingsProtector = null,
-    IStoreContext? storeContext = null) : IWebhookService
+    IStoreContext? storeContext = null,
+    AuditTrailEntryFactory? auditTrailEntryFactory = null,
+    IServiceScopeFactory? serviceScopeFactory = null) : IWebhookService
 {
     private readonly WebhookSettings _settings = options.Value;
     private readonly IProviderSettingsProtector _settingsProtector =
@@ -213,6 +218,26 @@ public class WebhookService(
         await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             db.WebhookSubscriptions.Add(subscription);
+            if (auditTrailEntryFactory != null)
+            {
+                db.AuditTrailEntries.Add(auditTrailEntryFactory.Create(new CreateAuditTrailEntryParameters
+                {
+                    StoreId = subscription.StoreId,
+                    EntityType = "WebhookSubscription",
+                    EntityId = subscription.Id,
+                    EntityReference = subscription.Name,
+                    Action = AuditAction.Created,
+                    ActionDescription = $"Created webhook subscription '{subscription.Name}' for topic '{subscription.Topic}'.",
+                    Source = "Backoffice",
+                    ExtendedData = new Dictionary<string, object>
+                    {
+                        ["topic"] = subscription.Topic,
+                        ["targetUrl"] = subscription.TargetUrl,
+                        ["authType"] = subscription.AuthType.ToString()
+                    }
+                }));
+            }
+
             await db.SaveChangesAsync(ct);
             return true;
         });
@@ -392,7 +417,17 @@ public class WebhookService(
                     protectedHeadersToSave = new Dictionary<string, string>();
                 }
 
-                if (parameters.IsActive.HasValue) subscription.IsActive = parameters.IsActive.Value;
+                if (parameters.IsActive.HasValue)
+                {
+                    subscription.IsActive = parameters.IsActive.Value;
+                    if (parameters.IsActive.Value)
+                    {
+                        // Manual re-enable clears circuit breaker state so deliveries resume cleanly
+                        subscription.ConsecutiveFailures = 0;
+                        subscription.AutoDisabledAtUtc = null;
+                        subscription.AutoDisabledReason = null;
+                    }
+                }
                 subscription.AuthType = effectiveAuthType;
                 subscription.AuthHeaderName = normalizedAuthHeaderName;
                 subscription.AuthHeaderValue = protectedAuthHeaderValue;
@@ -411,6 +446,26 @@ public class WebhookService(
                 }
 
                 subscription.DateUpdated = DateTime.UtcNow;
+
+                if (auditTrailEntryFactory != null)
+                {
+                    db.AuditTrailEntries.Add(auditTrailEntryFactory.Create(new CreateAuditTrailEntryParameters
+                    {
+                        StoreId = subscription.StoreId,
+                        EntityType = "WebhookSubscription",
+                        EntityId = subscription.Id,
+                        EntityReference = subscription.Name,
+                        Action = AuditAction.Updated,
+                        ActionDescription = $"Updated webhook subscription '{subscription.Name}' (active: {subscription.IsActive}).",
+                        Source = "Backoffice",
+                        ExtendedData = new Dictionary<string, object>
+                        {
+                            ["topic"] = subscription.Topic,
+                            ["targetUrl"] = subscription.TargetUrl,
+                            ["isActive"] = subscription.IsActive
+                        }
+                    }));
+                }
 
                 await db.SaveChangesAsync(ct);
                 updatedSubscription = subscription;
@@ -452,6 +507,20 @@ public class WebhookService(
                         .SetProperty(d => d.NextRetryUtc, _ => (DateTime?)null)
                         .SetProperty(d => d.ErrorMessage, _ => "Subscription deleted"),
                     ct);
+
+            if (auditTrailEntryFactory != null)
+            {
+                db.AuditTrailEntries.Add(auditTrailEntryFactory.Create(new CreateAuditTrailEntryParameters
+                {
+                    StoreId = subscription.StoreId,
+                    EntityType = "WebhookSubscription",
+                    EntityId = subscription.Id,
+                    EntityReference = subscription.Name,
+                    Action = AuditAction.Deleted,
+                    ActionDescription = $"Deleted webhook subscription '{subscription.Name}' (topic '{subscription.Topic}').",
+                    Source = "Backoffice"
+                }));
+            }
 
             db.WebhookSubscriptions.Remove(subscription);
             await db.SaveChangesAsync(ct);
@@ -739,7 +808,11 @@ public class WebhookService(
                 var capturedStoreId = storeContext?.CurrentStoreId ?? Guid.Empty;
                 var capturedStoreKey = storeContext?.CurrentStoreKey;
                 var capturedIsDefaultStore = storeContext?.IsDefaultStore ?? true;
+                var capturedIsMultiStoreActive = storeContext?.IsMultiStoreActive ?? false;
                 var capturedIsAllStoresScope = storeContext?.IsAllStoresScope ?? false;
+                var capturedFilter = storeContext?.GetScopeFilter();
+                var capturedAllowedStoreIds = capturedFilter?.AllowedStoreIds;
+                var capturedAllowedIncludesDefault = capturedFilter?.AllowedIncludesDefault ?? false;
 
                 using var semaphore = new SemaphoreSlim(MaxInlineConcurrency);
                 List<Task> tasks;
@@ -750,11 +823,50 @@ public class WebhookService(
                         var acquired = false;
                         try
                         {
-                            using var workerStoreScope = hasStoreContext
+                            if (serviceScopeFactory != null)
+                            {
+                                using var workerDiScope = serviceScopeFactory.CreateScope();
+                                var workerStoreContext = workerDiScope.ServiceProvider.GetService<IStoreContext>();
+                                var workerWebhookService = workerDiScope.ServiceProvider.GetService<IWebhookService>() as WebhookService;
+                                using var workerStoreScope = hasStoreContext && workerStoreContext != null
+                                    ? (capturedIsAllStoresScope
+                                        ? workerStoreContext.BeginAllStoresScope()
+                                        : workerStoreContext.BeginScope(
+                                            capturedStoreId,
+                                            capturedStoreKey,
+                                            capturedIsDefaultStore,
+                                            capturedIsMultiStoreActive))
+                                    : null;
+
+                                if (capturedIsAllStoresScope &&
+                                    workerStoreContext != null &&
+                                    capturedAllowedStoreIds != null)
+                                {
+                                    workerStoreContext.SetAllowedStores(capturedAllowedStoreIds, capturedAllowedIncludesDefault);
+                                }
+
+                                await semaphore.WaitAsync(inlineCts.Token);
+                                acquired = true;
+                                await (workerWebhookService ?? this).TryDeliverInlineAsync(item.Delivery.Id, inlineCts.Token, ct);
+                                return;
+                            }
+
+                            using var fallbackStoreScope = hasStoreContext
                                 ? (capturedIsAllStoresScope
                                     ? storeContext!.BeginAllStoresScope()
-                                    : storeContext!.BeginScope(capturedStoreId, capturedStoreKey, capturedIsDefaultStore))
+                                    : storeContext!.BeginScope(
+                                        capturedStoreId,
+                                        capturedStoreKey,
+                                        capturedIsDefaultStore,
+                                        capturedIsMultiStoreActive))
                                 : null;
+
+                            if (capturedIsAllStoresScope &&
+                                storeContext != null &&
+                                capturedAllowedStoreIds != null)
+                            {
+                                storeContext.SetAllowedStores(capturedAllowedStoreIds, capturedAllowedIncludesDefault);
+                            }
 
                             await semaphore.WaitAsync(inlineCts.Token);
                             acquired = true;
@@ -836,6 +948,20 @@ public class WebhookService(
                 ct);
             missingSubscriptionResult.DeliveryId = deliveryId;
             return missingSubscriptionResult;
+        }
+
+        var isTestPingDelivery = string.Equals(
+            delivery.Topic,
+            Constants.WebhookTopics.TestPing,
+            StringComparison.Ordinal);
+        if (!subscription.IsActive && !isTestPingDelivery && !allowExceedMaxRetries)
+        {
+            var inactiveResult = await MarkDeliveryAbandonedAsync(
+                delivery.Id,
+                "Subscription is inactive",
+                ct);
+            inactiveResult.DeliveryId = deliveryId;
+            return inactiveResult;
         }
 
         OutboundDeliveryResult result;
@@ -1667,6 +1793,11 @@ public class WebhookService(
                 persistedDelivery.ErrorMessage = truncatedError;
 
                 var now = DateTime.UtcNow;
+                var isTestPing = string.Equals(
+                    persistedDelivery.Topic,
+                    Constants.WebhookTopics.TestPing,
+                    StringComparison.Ordinal);
+
                 if (result.Success)
                 {
                     persistedDelivery.Status = OutboundDeliveryStatus.Succeeded;
@@ -1675,23 +1806,48 @@ public class WebhookService(
 
                     if (subscription != null)
                     {
-                        subscription.SuccessCount++;
-                        subscription.LastSuccessUtc = now;
-                        subscription.LastErrorMessage = null;
-                        subscription.DateUpdated = now;
+                        var subId = subscription.Id;
+                        var wasActive = subscription.IsActive;
+                        db.Entry(subscription).State = EntityState.Detached;
+
+                        if (!isTestPing && wasActive)
+                        {
+                            await db.WebhookSubscriptions
+                                .Where(s => s.Id == subId)
+                                .ExecuteUpdateAsync(setters => setters
+                                    .SetProperty(s => s.SuccessCount, s => s.SuccessCount + 1)
+                                    .SetProperty(s => s.ConsecutiveFailures, 0)
+                                    .SetProperty(s => s.AutoDisabledAtUtc, _ => (DateTime?)null)
+                                    .SetProperty(s => s.AutoDisabledReason, _ => (string?)null)
+                                    .SetProperty(s => s.LastSuccessUtc, _ => (DateTime?)now)
+                                    .SetProperty(s => s.LastErrorMessage, _ => (string?)null)
+                                    .SetProperty(s => s.DateUpdated, now), ct);
+                        }
+                        else
+                        {
+                            // Test pings on disabled/auto-disabled endpoints must not wipe AutoDisabled state or ConsecutiveFailures.
+                            await db.WebhookSubscriptions
+                                .Where(s => s.Id == subId)
+                                .ExecuteUpdateAsync(setters => setters
+                                    .SetProperty(s => s.SuccessCount, s => s.SuccessCount + 1)
+                                    .SetProperty(s => s.LastSuccessUtc, _ => (DateTime?)now)
+                                    .SetProperty(s => s.DateUpdated, now), ct);
+                        }
                     }
                 }
                 else
                 {
-                    var isTestPing = string.Equals(
-                        persistedDelivery.Topic,
-                        Constants.WebhookTopics.TestPing,
-                        StringComparison.Ordinal);
-
                     if (isTestPing)
                     {
                         // Never automatically retry manual test pings in the background
                         persistedDelivery.Status = OutboundDeliveryStatus.Failed;
+                        persistedDelivery.DateCompleted = now;
+                        persistedDelivery.NextRetryUtc = null;
+                    }
+                    else if (subscription != null && !subscription.IsActive)
+                    {
+                        // Subscription was already disabled (manually or by a concurrent circuit breaker trip) — abandon in-flight delivery.
+                        persistedDelivery.Status = OutboundDeliveryStatus.Abandoned;
                         persistedDelivery.DateCompleted = now;
                         persistedDelivery.NextRetryUtc = null;
                     }
@@ -1718,10 +1874,121 @@ public class WebhookService(
 
                     if (subscription != null)
                     {
-                        subscription.FailureCount++;
-                        subscription.LastFailureUtc = now;
-                        subscription.LastErrorMessage = truncatedError;
-                        subscription.DateUpdated = now;
+                        var subId = subscription.Id;
+                        var subStoreId = subscription.StoreId;
+                        var subName = subscription.Name;
+                        var subTopic = subscription.Topic;
+                        db.Entry(subscription).State = EntityState.Detached;
+
+                        if (isTestPing)
+                        {
+                            await db.WebhookSubscriptions
+                                .Where(s => s.Id == subId)
+                                .ExecuteUpdateAsync(setters => setters
+                                    .SetProperty(s => s.FailureCount, s => s.FailureCount + 1)
+                                    .SetProperty(s => s.LastFailureUtc, _ => (DateTime?)now)
+                                    .SetProperty(s => s.LastErrorMessage, _ => truncatedError)
+                                    .SetProperty(s => s.DateUpdated, now), ct);
+                        }
+                        else
+                        {
+                            // Atomic SQL increment prevents lost failure counts under concurrent deliveries.
+                            await db.WebhookSubscriptions
+                                .Where(s => s.Id == subId)
+                                .ExecuteUpdateAsync(setters => setters
+                                    .SetProperty(s => s.FailureCount, s => s.FailureCount + 1)
+                                    .SetProperty(s => s.ConsecutiveFailures, s => s.ConsecutiveFailures + 1)
+                                    .SetProperty(s => s.LastFailureUtc, _ => (DateTime?)now)
+                                    .SetProperty(s => s.LastErrorMessage, _ => truncatedError)
+                                    .SetProperty(s => s.DateUpdated, now), ct);
+
+                            var threshold = _settings.CircuitBreakerFailureThreshold;
+                            if (threshold > 0)
+                            {
+                                var currentFailures = await db.WebhookSubscriptions
+                                    .AsNoTracking()
+                                    .Where(s => s.Id == subId)
+                                    .Select(s => new { s.IsActive, s.ConsecutiveFailures })
+                                    .FirstOrDefaultAsync(ct);
+
+                                if (currentFailures != null &&
+                                    currentFailures.IsActive &&
+                                    currentFailures.ConsecutiveFailures >= threshold)
+                                {
+                                    var reason = Truncate(
+                                        $"Automatically disabled after {currentFailures.ConsecutiveFailures} consecutive delivery failures. Last error: {truncatedError ?? "Unknown error"}",
+                                        500);
+
+                                    // Atomic CAS trip: only one concurrent failure transitions IsActive true -> false.
+                                    var trippedRows = await db.WebhookSubscriptions
+                                        .Where(s => s.Id == subId && s.IsActive && s.ConsecutiveFailures >= threshold)
+                                        .ExecuteUpdateAsync(setters => setters
+                                            .SetProperty(s => s.IsActive, false)
+                                            .SetProperty(s => s.AutoDisabledAtUtc, _ => (DateTime?)now)
+                                            .SetProperty(s => s.AutoDisabledReason, _ => reason)
+                                            .SetProperty(s => s.DateUpdated, now), ct);
+
+                                    if (persistedDelivery.Status == OutboundDeliveryStatus.Retrying)
+                                    {
+                                        persistedDelivery.Status = OutboundDeliveryStatus.Abandoned;
+                                        persistedDelivery.DateCompleted = now;
+                                        persistedDelivery.NextRetryUtc = null;
+                                    }
+
+                                    if (trippedRows == 1)
+                                    {
+                                        // Abandon other queued retries for this dead endpoint so background workers stop hammering it
+                                        await db.OutboundDeliveries
+                                            .Where(d => d.DeliveryType == OutboundDeliveryType.Webhook &&
+                                                        d.ConfigurationId == subId &&
+                                                        d.Id != persistedDelivery.Id &&
+                                                        (d.Status == OutboundDeliveryStatus.Pending ||
+                                                         d.Status == OutboundDeliveryStatus.Retrying))
+                                            .ExecuteUpdateAsync(setters => setters
+                                                    .SetProperty(d => d.Status, OutboundDeliveryStatus.Abandoned)
+                                                    .SetProperty(d => d.DateCompleted, _ => (DateTime?)now)
+                                                    .SetProperty(d => d.NextRetryUtc, _ => (DateTime?)null)
+                                                    .SetProperty(d => d.ErrorMessage, _ => "Subscription auto-disabled by circuit breaker"),
+                                                ct);
+
+                                        if (auditTrailEntryFactory != null)
+                                        {
+                                            db.AuditTrailEntries.Add(auditTrailEntryFactory.Create(new CreateAuditTrailEntryParameters
+                                            {
+                                                StoreId = subStoreId,
+                                                EntityType = "WebhookSubscription",
+                                                EntityId = subId,
+                                                EntityReference = subName,
+                                                Action = AuditAction.Deactivated,
+                                                ActionDescription = reason,
+                                                UserName = "System",
+                                                Source = "System",
+                                                ExtendedData = new Dictionary<string, object>
+                                                {
+                                                    ["topic"] = subTopic,
+                                                    ["consecutiveFailures"] = currentFailures.ConsecutiveFailures,
+                                                    ["threshold"] = threshold
+                                                }
+                                            }));
+                                        }
+
+                                        logger.LogWarning(
+                                            "Webhook circuit breaker auto-disabled subscription {SubscriptionId} ('{Name}', topic {Topic}) after {Failures} consecutive failures.",
+                                            subId,
+                                            subName,
+                                            subTopic,
+                                            currentFailures.ConsecutiveFailures);
+                                    }
+                                }
+                                else if (currentFailures is { IsActive: false } &&
+                                         persistedDelivery.Status == OutboundDeliveryStatus.Retrying)
+                                {
+                                    persistedDelivery.Status = OutboundDeliveryStatus.Abandoned;
+                                    persistedDelivery.DateCompleted = now;
+                                    persistedDelivery.NextRetryUtc = null;
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1774,6 +2041,21 @@ public class WebhookService(
 
             subscription.Secret = ProtectString(newSecret) ?? newSecret;
             subscription.DateUpdated = DateTime.UtcNow;
+
+            if (auditTrailEntryFactory != null)
+            {
+                db.AuditTrailEntries.Add(auditTrailEntryFactory.Create(new CreateAuditTrailEntryParameters
+                {
+                    StoreId = subscription.StoreId,
+                    EntityType = "WebhookSubscription",
+                    EntityId = subscription.Id,
+                    EntityReference = subscription.Name,
+                    Action = AuditAction.Updated,
+                    ActionDescription = $"Regenerated signing secret for webhook subscription '{subscription.Name}'.",
+                    Source = "Backoffice"
+                }));
+            }
+
             await db.SaveChangesAsync(ct);
             return true;
         });
@@ -1888,6 +2170,9 @@ public class WebhookService(
             LastSuccessUtc = source.LastSuccessUtc,
             LastFailureUtc = source.LastFailureUtc,
             LastErrorMessage = source.LastErrorMessage,
+            ConsecutiveFailures = source.ConsecutiveFailures,
+            AutoDisabledAtUtc = source.AutoDisabledAtUtc,
+            AutoDisabledReason = source.AutoDisabledReason,
             DateCreated = source.DateCreated,
             DateUpdated = source.DateUpdated,
             ExtendedData = new Dictionary<string, object>(source.ExtendedData)

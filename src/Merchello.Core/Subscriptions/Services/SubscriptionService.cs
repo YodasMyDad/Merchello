@@ -1,31 +1,54 @@
 using System.Collections.Concurrent;
+using System.Globalization;
+using System.Text.Json;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
+using Merchello.Core.Auditing.Models;
+using Merchello.Core.Auditing.Services.Interfaces;
+using Merchello.Core.Auditing.Services.Parameters;
+using Merchello.Core.Checkout.Services;
+using Merchello.Core.Customers.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
+using Merchello.Core.DigitalProducts.Notifications;
+using Merchello.Core.DigitalProducts.Services.Interfaces;
+using Merchello.Core.DigitalProducts.Services.Parameters;
 using Merchello.Core.ExchangeRates.Helpers;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
+using Merchello.Core.Fulfilment;
+using Merchello.Core.Fulfilment.Services.Interfaces;
+using Merchello.Core.Fulfilment.Services.Parameters;
+using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Subscription;
 using Merchello.Core.Payments.Factories;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Products.Extensions;
+using Merchello.Core.Products.Models;
+using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Shipping.Models;
+using Merchello.Core.Shipping.Services.Interfaces;
 using Merchello.Core.Subscriptions.Dtos;
+using Merchello.Core.Subscriptions.Extensions;
 using Merchello.Core.Subscriptions.Factories;
+using Merchello.Core.Subscriptions.Helpers;
 using Merchello.Core.Subscriptions.Models;
 using Merchello.Core.Subscriptions.Providers.Interfaces;
 using Merchello.Core.Subscriptions.Providers.Models;
 using Merchello.Core.Subscriptions.Services.Interfaces;
 using Merchello.Core.Subscriptions.Services.Parameters;
+using Merchello.Core.Tax.Providers.Interfaces;
+using Merchello.Core.Tax.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
@@ -46,20 +69,40 @@ public class SubscriptionService(
     IStoreContext? storeContext = null,
     OrderFactory? orderFactory = null,
     ITaxService? taxService = null,
-    IInvoiceNumberGenerator? invoiceNumberGenerator = null) : ISubscriptionService
+    IInvoiceNumberGenerator? invoiceNumberGenerator = null,
+    IInventoryService? inventoryService = null,
+    IDigitalProductService? digitalProductService = null,
+    IFulfilmentSubmissionService? fulfilmentSubmissionService = null,
+    IShippingCostResolver? shippingCostResolver = null,
+    ITaxProviderManager? taxProviderManager = null,
+    ITaxCalculationService? taxCalculationService = null,
+    IAuditTrailService? auditTrailService = null) : ISubscriptionService
 {
     private const int MaxInvoiceNumberRetryAttempts = 5;
+    private const int MaxShippingAddressJsonLength = 2000;
 
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> InvoiceNumberLocks =
         new(StringComparer.OrdinalIgnoreCase);
 
+    private static readonly SemaphoreSlim[] SubscriptionOperationLocks =
+        Enumerable.Range(0, 256).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
     private static SemaphoreSlim GetInvoiceNumberLock(string prefix) =>
         InvoiceNumberLocks.GetOrAdd(prefix ?? string.Empty, _ => new SemaphoreSlim(1, 1));
+
+    private static SemaphoreSlim GetSubscriptionLock(Guid subscriptionId) =>
+        SubscriptionOperationLocks[(subscriptionId.GetHashCode() & int.MaxValue) % SubscriptionOperationLocks.Length];
+
+    private static bool IsManualProvider(string? providerAlias) =>
+        string.IsNullOrWhiteSpace(providerAlias) ||
+        string.Equals(providerAlias.Trim(), Constants.PaymentProviders.Aliases.Manual, StringComparison.OrdinalIgnoreCase);
 
     public async Task<SubscriptionPageDto> QueryAsync(SubscriptionQueryParameters parameters, CancellationToken ct = default)
     {
         var page = Math.Max(1, parameters.Page);
         var pageSize = Math.Clamp(parameters.PageSize, 1, 200);
+
+        var capabilitiesMap = await LoadProviderCapabilitiesMapAsync(ct);
 
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
@@ -67,6 +110,9 @@ public class SubscriptionService(
             var query = db.Subscriptions
                 .AsNoTracking()
                 .Include(s => s.Customer)
+                .Include(s => s.SellingPlan)
+                .Include(s => s.Product)
+                    .ThenInclude(p => p!.ProductRoot)
                 .AsQueryable()
                 .ApplyStoreScope(storeContext, s => s.StoreId);
 
@@ -89,10 +135,19 @@ public class SubscriptionService(
             if (!string.IsNullOrWhiteSpace(parameters.Search))
             {
                 var term = parameters.Search.Trim().ToLowerInvariant();
-                query = query.Where(s =>
-                    s.PlanName.ToLower().Contains(term) ||
-                    s.ProviderSubscriptionId.ToLower().Contains(term) ||
-                    (s.Customer != null && s.Customer.Email.ToLower().Contains(term)));
+                if (parameters.CanSearchCustomerEmail)
+                {
+                    query = query.Where(s =>
+                        s.PlanName.ToLower().Contains(term) ||
+                        s.ProviderSubscriptionId.ToLower().Contains(term) ||
+                        (s.Customer != null && s.Customer.Email.ToLower().Contains(term)));
+                }
+                else
+                {
+                    query = query.Where(s =>
+                        s.PlanName.ToLower().Contains(term) ||
+                        s.ProviderSubscriptionId.ToLower().Contains(term));
+                }
             }
 
             var totalCount = await query.CountAsync(ct);
@@ -102,7 +157,8 @@ public class SubscriptionService(
                 .Take(pageSize)
                 .ToListAsync(ct);
 
-            var items = rows.Select(MapListItem).ToList();
+            var paymentMethodLabels = await LoadSavedPaymentMethodLabelsAsync(db, rows, ct);
+            var items = rows.Select(r => MapListItem(r, capabilitiesMap, paymentMethodLabels)).ToList();
             return new SubscriptionPageDto(items, totalCount, page, pageSize);
         });
         scope.Complete();
@@ -119,7 +175,9 @@ public class SubscriptionService(
                 .AsNoTracking()
                 .ApplyStoreScope(storeContext, s => s.StoreId)
                 .Include(s => s.Customer)
+                .Include(s => s.SellingPlan)
                 .Include(s => s.Product)
+                    .ThenInclude(p => p!.ProductRoot)
                 .Include(s => s.SubscriptionInvoices!)
                     .ThenInclude(si => si.Invoice)
                 .AsSplitQuery()
@@ -131,24 +189,84 @@ public class SubscriptionService(
     public async Task<SubscriptionDetailDto?> GetDetailByIdAsync(Guid id, CancellationToken ct = default)
     {
         var sub = await GetByIdAsync(id, ct);
-        return sub == null ? null : MapDetail(sub);
+        if (sub == null) return null;
+
+        var capabilitiesMap = await LoadProviderCapabilitiesMapAsync(ct);
+        Dictionary<Guid, string>? paymentMethodLabels = null;
+        if (sub.SavedPaymentMethodId.HasValue && sub.SavedPaymentMethodId.Value != Guid.Empty)
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            paymentMethodLabels = await scope.ExecuteWithContextAsync(db =>
+                LoadSavedPaymentMethodLabelsAsync(db, [sub], ct));
+            scope.Complete();
+        }
+
+        return MapDetail(sub, capabilitiesMap, paymentMethodLabels);
     }
 
     public async Task<List<SubscriptionListItemDto>> GetByCustomerAsync(Guid customerId, CancellationToken ct = default)
     {
         if (customerId == Guid.Empty) return [];
 
+        var capabilitiesMap = await LoadProviderCapabilitiesMapAsync(ct);
+
         using var scope = efCoreScopeProvider.CreateScope();
-        var rows = await scope.ExecuteWithContextAsync(async db =>
-            await db.Subscriptions
+        var (rows, paymentMethodLabels) = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var list = await db.Subscriptions
                 .AsNoTracking()
                 .ApplyStoreScope(storeContext, s => s.StoreId)
                 .Include(s => s.Customer)
+                .Include(s => s.SellingPlan)
+                .Include(s => s.Product)
+                    .ThenInclude(p => p!.ProductRoot)
                 .Where(s => s.CustomerId == customerId)
                 .OrderByDescending(s => s.DateCreated)
-                .ToListAsync(ct));
+                .ToListAsync(ct);
+            var labels = await LoadSavedPaymentMethodLabelsAsync(db, list, ct);
+            return (list, labels);
+        });
         scope.Complete();
-        return rows.Select(MapListItem).ToList();
+        return rows.Select(r => MapListItem(r, capabilitiesMap, paymentMethodLabels)).ToList();
+    }
+
+    public async Task<List<SubscriptionListItemDto>> GetByInvoiceIdAsync(Guid invoiceId, CancellationToken ct = default)
+    {
+        if (invoiceId == Guid.Empty) return [];
+
+        var capabilitiesMap = await LoadProviderCapabilitiesMapAsync(ct);
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var (rows, paymentMethodLabels) = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var subIds = await db.SubscriptionInvoices
+                .AsNoTracking()
+                .Where(si => si.InvoiceId == invoiceId)
+                .Select(si => si.SubscriptionId)
+                .Distinct()
+                .ToListAsync(ct);
+
+            if (subIds.Count == 0)
+            {
+                return (new List<Subscription>(), new Dictionary<Guid, string>());
+            }
+
+            var list = await db.Subscriptions
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, s => s.StoreId)
+                .Include(s => s.Customer)
+                .Include(s => s.SellingPlan)
+                .Include(s => s.Product)
+                    .ThenInclude(p => p!.ProductRoot)
+                .Where(s => subIds.Contains(s.Id))
+                .OrderByDescending(s => s.DateCreated)
+                .ToListAsync(ct);
+            var labels = await LoadSavedPaymentMethodLabelsAsync(db, list, ct);
+            return (list, labels);
+        });
+        scope.Complete();
+
+        return rows.Select(r => MapListItem(r, capabilitiesMap, paymentMethodLabels)).ToList();
     }
 
     public async Task<SubscriptionMetricsDto> GetMetricsAsync(CancellationToken ct = default)
@@ -248,14 +366,17 @@ public class SubscriptionService(
 
         fx.LogSkipped(logger, "Subscription metrics");
 
+        var roundedMrr = currencyService.Round(mrr, storeCurrency);
         return new SubscriptionMetricsDto
         {
-            ActiveCount = subs.Count(s => s.Status == SubscriptionStatus.Active),
-            TrialingCount = subs.Count(s => s.Status == SubscriptionStatus.Trialing),
+            ActiveCount = subs.Count(s => s.Status == SubscriptionStatus.Active && !s.IsPaused),
+            TrialingCount = subs.Count(s => s.Status == SubscriptionStatus.Trialing && !s.IsPaused),
             PastDueCount = subs.Count(s => s.Status == SubscriptionStatus.PastDue),
             PausedCount = subs.Count(s => s.Status == SubscriptionStatus.Paused || s.IsPaused),
             CancelledCount = subs.Count(s => s.Status is SubscriptionStatus.Cancelled or SubscriptionStatus.Ended),
-            MonthlyRecurringRevenueInStoreCurrency = currencyService.Round(mrr, storeCurrency),
+            UnpaidCount = subs.Count(s => s.Status == SubscriptionStatus.Unpaid),
+            MonthlyRecurringRevenueInStoreCurrency = roundedMrr,
+            AnnualRecurringRevenueInStoreCurrency = currencyService.Round(mrr * 12m, storeCurrency),
             StoreCurrencyCode = storeCurrency
         };
     }
@@ -285,6 +406,8 @@ public class SubscriptionService(
         var pricesIncludeTax = runtime?.Merchello.PricesIncludeTax ?? false;
 
         // Load customer & product in a short read scope (never hold scope open across gateway HTTP calls!)
+        Customer loadedCustomer;
+        Product loadedProduct;
         string customerEmail;
         string? customerName;
         bool customerTaxExempt;
@@ -301,7 +424,10 @@ public class SubscriptionService(
             {
                 var customer = await db.Customers.AsNoTracking().FirstOrDefaultAsync(c => c.Id == parameters.CustomerId, ct);
                 var product = await db.Products.AsNoTracking().Include(p => p.ProductRoot).FirstOrDefaultAsync(p => p.Id == parameters.ProductId, ct);
-                return (Customer: customer, Product: product);
+                var sellingPlan = parameters.SellingPlanId.HasValue && parameters.SellingPlanId.Value != Guid.Empty
+                    ? await db.SellingPlans.AsNoTracking().FirstOrDefaultAsync(sp => sp.Id == parameters.SellingPlanId.Value, ct)
+                    : null;
+                return (Customer: customer, Product: product, SellingPlan: sellingPlan);
             });
             readScope.Complete();
 
@@ -317,16 +443,58 @@ public class SubscriptionService(
                 return result;
             }
 
+            loadedCustomer = snapshot.Customer;
+            loadedProduct = snapshot.Product;
             customerEmail = snapshot.Customer.Email;
             customerName = string.Join(" ", new[] { snapshot.Customer.FirstName, snapshot.Customer.LastName }.Where(x => !string.IsNullOrWhiteSpace(x)));
             customerTaxExempt = snapshot.Customer.TaxExempt;
             productName = parameters.PlanName ?? snapshot.Product.Name ?? snapshot.Product.ProductRoot?.RootName ?? "Subscription";
-            defaultAmount = parameters.UnitAmount ?? snapshot.Product.Price;
-            effectiveInterval = parameters.BillingInterval ?? snapshot.Product.ProductRoot?.SubscriptionBillingInterval ?? BillingInterval.Monthly;
-            effectiveIntervalCount = Math.Max(1, parameters.BillingIntervalCount ?? snapshot.Product.ProductRoot?.SubscriptionBillingIntervalCount ?? 1);
-            effectiveTrialDays = parameters.TrialDays ?? snapshot.Product.ProductRoot?.SubscriptionTrialDays;
+            var effectiveProductPrice = snapshot.Product.GetEffectiveSalePricing().EffectivePrice;
+            if (parameters.UnitAmount.HasValue)
+            {
+                defaultAmount = parameters.UnitAmount.Value;
+            }
+            else if (snapshot.SellingPlan != null)
+            {
+                var (_, recurringUnitPrice, _) = SellingPlanPricingHelper.ComputePrices(
+                    effectiveProductPrice,
+                    snapshot.SellingPlan.PricingAdjustmentType,
+                    snapshot.SellingPlan.PricingAdjustmentValue,
+                    snapshot.SellingPlan.TrialDays,
+                    snapshot.SellingPlan.IsZeroUpfrontTrial,
+                    storeCurrency,
+                    currencyService);
+                defaultAmount = recurringUnitPrice;
+            }
+            else
+            {
+                defaultAmount = effectiveProductPrice;
+            }
+            effectiveInterval = parameters.BillingInterval
+                ?? snapshot.SellingPlan?.BillingInterval
+                ?? snapshot.Product.ProductRoot?.SubscriptionBillingInterval
+                ?? BillingInterval.Monthly;
+            effectiveIntervalCount = Math.Max(1, parameters.BillingIntervalCount
+                ?? snapshot.SellingPlan?.BillingIntervalCount
+                ?? snapshot.Product.ProductRoot?.SubscriptionBillingIntervalCount
+                ?? 1);
+            effectiveTrialDays = parameters.TrialDays
+                ?? snapshot.SellingPlan?.TrialDays
+                ?? snapshot.Product.ProductRoot?.SubscriptionTrialDays;
 
             configuredProviderPlanId = parameters.ProviderPlanId;
+            if (string.IsNullOrWhiteSpace(configuredProviderPlanId) && snapshot.SellingPlan != null)
+            {
+                var providerAliasLower = parameters.PaymentProviderAlias.Trim().ToLowerInvariant();
+                configuredProviderPlanId = providerAliasLower switch
+                {
+                    "stripe" => snapshot.SellingPlan.StripePriceId,
+                    "paypal" => snapshot.SellingPlan.PayPalPlanId,
+                    "braintree" => snapshot.SellingPlan.BraintreePlanId,
+                    _ => null
+                };
+            }
+
             if (string.IsNullOrWhiteSpace(configuredProviderPlanId) && snapshot.Product.ProductRoot?.ExtendedData != null)
             {
                 var providerAliasLower = parameters.PaymentProviderAlias.Trim().ToLowerInvariant();
@@ -387,7 +555,14 @@ public class SubscriptionService(
             amountInStoreCurrency: amountInStore,
             status: initialStatus,
             hasTrial: hasTrial,
-            trialEndsAt: initialTrialEndsAt);
+            trialEndsAt: initialTrialEndsAt,
+            sellingPlanId: parameters.SellingPlanId,
+            shippingAddress: CloneAddressOrNull(parameters.ShippingAddress));
+
+        if (parameters.InitialShippingCost is > 0m)
+        {
+            preFlightSubscription.ExtendedData[Constants.ExtendedDataKeys.SubscriptionShippingCost] = parameters.InitialShippingCost.Value;
+        }
 
         if (taxIncludedInRenewal)
         {
@@ -398,6 +573,36 @@ public class SubscriptionService(
         {
             preFlightSubscription.ExtendedData[Constants.ExtendedDataKeys.SubscriptionInitialLineItemId] =
                 parameters.InitialLineItemId.Value.ToString();
+        }
+
+        if (parameters.WarehouseId.HasValue && parameters.WarehouseId.Value != Guid.Empty)
+        {
+            preFlightSubscription.ExtendedData[Constants.ExtendedDataKeys.SubscriptionWarehouseId] =
+                parameters.WarehouseId.Value.ToString();
+        }
+
+        if (parameters.ShippingOptionId.HasValue && parameters.ShippingOptionId.Value != Guid.Empty)
+        {
+            preFlightSubscription.ExtendedData[Constants.ExtendedDataKeys.SubscriptionShippingOptionId] =
+                parameters.ShippingOptionId.Value.ToString();
+        }
+
+        if (!string.IsNullOrWhiteSpace(parameters.ShippingProviderKey))
+        {
+            preFlightSubscription.ExtendedData[Constants.ExtendedDataKeys.SubscriptionShippingProviderKey] =
+                parameters.ShippingProviderKey.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(parameters.ShippingServiceCode))
+        {
+            preFlightSubscription.ExtendedData[Constants.ExtendedDataKeys.SubscriptionShippingServiceCode] =
+                parameters.ShippingServiceCode.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(parameters.ShippingServiceName))
+        {
+            preFlightSubscription.ExtendedData[Constants.ExtendedDataKeys.SubscriptionShippingServiceName] =
+                parameters.ShippingServiceName.Trim();
         }
 
         var creatingNotification = new SubscriptionCreatingNotification(preFlightSubscription);
@@ -469,6 +674,21 @@ public class SubscriptionService(
         ProviderSubscriptionResult? providerResult = null;
         if (registered?.Provider is ISubscriptionPaymentProvider subProvider)
         {
+            var providerMetadata = new Dictionary<string, string>();
+            if (parameters.InitialInvoiceId.HasValue && parameters.InitialInvoiceId.Value != Guid.Empty)
+            {
+                providerMetadata["invoiceId"] = parameters.InitialInvoiceId.Value.ToString("N");
+                var lineKey = parameters.InitialLineItemId.HasValue && parameters.InitialLineItemId.Value != Guid.Empty
+                    ? parameters.InitialLineItemId.Value.ToString("N")
+                    : parameters.ProductId.ToString("N");
+                providerMetadata["idempotencyKey"] = $"sub-create-{parameters.InitialInvoiceId.Value:N}-{lineKey}";
+            }
+
+            if (parameters.InitialLineItemId.HasValue && parameters.InitialLineItemId.Value != Guid.Empty)
+            {
+                providerMetadata["initialLineItemId"] = parameters.InitialLineItemId.Value.ToString("N");
+            }
+
             providerResult = await subProvider.CreateSubscriptionAsync(new CreateProviderSubscriptionRequest
             {
                 CustomerId = parameters.CustomerId,
@@ -487,7 +707,8 @@ public class SubscriptionService(
                 TrialDays = effectiveTrialDays,
                 FirstBillingDateUtc = parameters.FirstBillingDateUtc,
                 ReturnUrl = parameters.ReturnUrl,
-                CancelUrl = parameters.CancelUrl
+                CancelUrl = parameters.CancelUrl,
+                Metadata = providerMetadata
             }, ct);
 
             if (!providerResult.Success)
@@ -541,7 +762,9 @@ public class SubscriptionService(
                 : providerResult?.CurrentPeriodEndUtc,
             nextBillingDate: deferredPaidInitialCycle
                 ? parameters.FirstBillingDateUtc
-                : providerResult?.NextBillingDateUtc);
+                : providerResult?.NextBillingDateUtc,
+            sellingPlanId: preFlightSubscription.SellingPlanId,
+            shippingAddress: CloneAddressOrNull(preFlightSubscription.ShippingAddress));
 
         foreach (var (key, value) in preFlightSubscription.ExtendedData)
         {
@@ -550,7 +773,7 @@ public class SubscriptionService(
 
         if (!string.IsNullOrWhiteSpace(providerResult?.ApprovalRedirectUrl))
         {
-            subscription.ExtendedData["ApprovalRedirectUrl"] = providerResult.ApprovalRedirectUrl;
+            subscription.ExtendedData[Constants.ExtendedDataKeys.SubscriptionApprovalRedirectUrl] = providerResult.ApprovalRedirectUrl;
         }
 
         // Once a remote provider has created a live subscription, do not allow request-abort cancellation
@@ -577,7 +800,11 @@ public class SubscriptionService(
             writeScope.Complete();
         }
 
-        await notificationPublisher.PublishAsync(new SubscriptionCreatedNotification(subscription), persistCt);
+        // Hydrate detached navigations so email, webhook, and Automate handlers always have Customer/Product context.
+        subscription.Customer = loadedCustomer;
+        subscription.Product = loadedProduct;
+
+        await PublishNotificationSafeAsync(new SubscriptionCreatedNotification(subscription), nameof(SubscriptionCreatedNotification));
         result.ResultObject = subscription;
         return result;
     }
@@ -599,6 +826,12 @@ public class SubscriptionService(
         if (existing.Status is SubscriptionStatus.Cancelled or SubscriptionStatus.Ended)
         {
             result.AddErrorMessage($"Subscription is already {existing.Status}.");
+            return result;
+        }
+
+        if (cancelAtPeriodEnd && existing.CancelAtPeriodEnd)
+        {
+            result.AddErrorMessage("Subscription is already scheduled to cancel at the end of the current billing period.");
             return result;
         }
 
@@ -644,6 +877,8 @@ public class SubscriptionService(
             {
                 var sub = await db.Subscriptions
                     .ApplyStoreScope(storeContext, s => s.StoreId)
+                    .Include(s => s.Customer)
+                    .Include(s => s.Product)
                     .FirstOrDefaultAsync(s => s.Id == subscriptionId, persistCt);
                 if (sub == null) return null;
 
@@ -654,8 +889,11 @@ public class SubscriptionService(
                 if (!effectiveCancelAtPeriodEnd)
                 {
                     sub.Status = SubscriptionStatus.Cancelled;
+                    sub.IsPaused = false;
                     sub.EndedAt = now;
                     sub.NextBillingDate = null;
+                    sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionApprovalRedirectUrl);
+                    sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionPendingQuantity);
                 }
                 sub.DateUpdated = now;
                 await db.SaveChangesAsync(persistCt);
@@ -670,7 +908,7 @@ public class SubscriptionService(
             return result;
         }
 
-        await notificationPublisher.PublishAsync(new SubscriptionCancelledNotification(updated, effectiveCancelAtPeriodEnd, reason), persistCt);
+        await PublishNotificationSafeAsync(new SubscriptionCancelledNotification(updated, effectiveCancelAtPeriodEnd, reason), nameof(SubscriptionCancelledNotification));
         result.ResultObject = updated;
         return result;
     }
@@ -723,6 +961,8 @@ public class SubscriptionService(
             {
                 var sub = await db.Subscriptions
                     .ApplyStoreScope(storeContext, s => s.StoreId)
+                    .Include(s => s.Customer)
+                    .Include(s => s.Product)
                     .FirstOrDefaultAsync(s => s.Id == subscriptionId, persistCt);
                 if (sub == null) return null;
 
@@ -744,7 +984,7 @@ public class SubscriptionService(
             return result;
         }
 
-        await notificationPublisher.PublishAsync(new SubscriptionPausedNotification(updated, resumeAtUtc), persistCt);
+        await PublishNotificationSafeAsync(new SubscriptionPausedNotification(updated, resumeAtUtc), nameof(SubscriptionPausedNotification));
         result.ResultObject = updated;
         return result;
     }
@@ -759,8 +999,9 @@ public class SubscriptionService(
             return result;
         }
 
-        var canResume = existing.Status == SubscriptionStatus.Paused ||
-                        (existing.Status == SubscriptionStatus.Active && existing.CancelAtPeriodEnd);
+        var isPausedState = existing.Status == SubscriptionStatus.Paused || existing.IsPaused;
+        var isScheduledCancelState = existing.Status is SubscriptionStatus.Active or SubscriptionStatus.Trialing && existing.CancelAtPeriodEnd;
+        var canResume = isPausedState || isScheduledCancelState;
         if (!canResume)
         {
             result.AddErrorMessage($"Cannot resume a subscription in {existing.Status} status.");
@@ -771,16 +1012,23 @@ public class SubscriptionService(
         using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
 
         var gatewayMutated = false;
+        ProviderSubscriptionResult? providerRes = null;
         var registered = await paymentProviderManager.GetProviderAsync(existing.PaymentProviderAlias, requireEnabled: false, ct);
         if (registered?.Provider is ISubscriptionPaymentProvider subProvider)
         {
-            if (!subProvider.SubscriptionCapabilities.SupportsPause)
+            if (isPausedState && !subProvider.SubscriptionCapabilities.SupportsPause)
             {
-                result.AddErrorMessage($"Payment provider '{existing.PaymentProviderAlias}' does not support resuming subscriptions.");
+                result.AddErrorMessage($"Payment provider '{existing.PaymentProviderAlias}' does not support resuming paused subscriptions.");
                 return result;
             }
 
-            var providerRes = await subProvider.ResumeSubscriptionAsync(existing.ProviderSubscriptionId, ct);
+            if (!isPausedState && isScheduledCancelState && !subProvider.SubscriptionCapabilities.SupportsCancelAtPeriodEnd)
+            {
+                result.AddErrorMessage($"Payment provider '{existing.PaymentProviderAlias}' does not support undoing scheduled cancellations.");
+                return result;
+            }
+
+            providerRes = await subProvider.ResumeSubscriptionAsync(existing.ProviderSubscriptionId, ct);
             if (!providerRes.Success)
             {
                 result.AddErrorMessage(providerRes.ErrorMessage ?? "Payment provider failed to resume subscription.");
@@ -799,12 +1047,25 @@ public class SubscriptionService(
             {
                 var sub = await db.Subscriptions
                     .ApplyStoreScope(storeContext, s => s.StoreId)
+                    .Include(s => s.Customer)
+                    .Include(s => s.Product)
                     .FirstOrDefaultAsync(s => s.Id == subscriptionId, persistCt);
                 if (sub == null) return null;
 
                 var now = DateTime.UtcNow;
                 sub.IsPaused = false;
-                sub.Status = SubscriptionStatus.Active;
+                // Preserve Trialing when undoing CancelAtPeriodEnd on an active trial
+                if (sub.Status == SubscriptionStatus.Trialing && !isPausedState &&
+                    (providerRes == null || providerRes.Status == SubscriptionStatus.Trialing))
+                {
+                    sub.Status = SubscriptionStatus.Trialing;
+                }
+                else
+                {
+                    sub.Status = providerRes?.Status is SubscriptionStatus.Trialing
+                        ? SubscriptionStatus.Trialing
+                        : SubscriptionStatus.Active;
+                }
                 sub.PausedAt = null;
                 sub.ResumeAt = null;
                 sub.CancelAtPeriodEnd = false;
@@ -821,7 +1082,7 @@ public class SubscriptionService(
             return result;
         }
 
-        await notificationPublisher.PublishAsync(new SubscriptionResumedNotification(updated), persistCt);
+        await PublishNotificationSafeAsync(new SubscriptionResumedNotification(updated), nameof(SubscriptionResumedNotification));
         result.ResultObject = updated;
         return result;
     }
@@ -829,80 +1090,191 @@ public class SubscriptionService(
     public async Task<CrudResult<Subscription>> UpdateQuantityAsync(Guid subscriptionId, int quantity, CancellationToken ct = default)
     {
         var result = new CrudResult<Subscription>();
-        if (quantity < 1)
+        if (quantity < 1 || quantity > Constants.Basket.MaxLineItemQuantity)
         {
-            result.AddErrorMessage("Quantity must be at least 1.");
+            result.AddErrorMessage($"Quantity must be between 1 and {Constants.Basket.MaxLineItemQuantity}.");
             return result;
         }
 
-        var existing = await GetByIdAsync(subscriptionId, ct);
-        if (existing == null)
+        var opLock = GetSubscriptionLock(subscriptionId);
+        await opLock.WaitAsync(ct);
+        try
         {
-            result.AddErrorMessage("Subscription not found.");
-            return result;
-        }
-
-        if (existing.Status is SubscriptionStatus.Cancelled or SubscriptionStatus.Ended)
-        {
-            result.AddErrorMessage($"Cannot update quantity on a subscription in {existing.Status} status.");
-            return result;
-        }
-
-        var storeScopeTarget = await ResolveStoreScopeMetadataAsync(existing.StoreId, ct);
-        using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
-
-        var gatewayMutated = false;
-        var registered = await paymentProviderManager.GetProviderAsync(existing.PaymentProviderAlias, requireEnabled: false, ct);
-        if (registered?.Provider is ISubscriptionPaymentProvider subProvider)
-        {
-            if (!subProvider.SubscriptionCapabilities.SupportsQuantityChange)
+            var existing = await GetByIdAsync(subscriptionId, ct);
+            if (existing == null)
             {
-                result.AddErrorMessage($"Payment provider '{existing.PaymentProviderAlias}' does not support updating subscription quantity.");
+                result.AddErrorMessage("Subscription not found.");
                 return result;
             }
 
-            var providerRes = await subProvider.UpdateSubscriptionQuantityAsync(
-                existing.ProviderSubscriptionId,
-                quantity,
-                existing.Amount,
-                ct);
-            if (!providerRes.Success)
+            if (existing.Status is not (SubscriptionStatus.Active or SubscriptionStatus.Trialing or SubscriptionStatus.Paused))
             {
-                result.AddErrorMessage(providerRes.ErrorMessage ?? "Payment provider failed to update quantity.");
+                result.AddErrorMessage($"Cannot update quantity on a subscription in {existing.Status} status.");
                 return result;
             }
 
-            gatewayMutated = true;
-        }
-
-        var persistCt = gatewayMutated ? CancellationToken.None : ct;
-
-        Subscription? updated = null;
-        using (var scope = efCoreScopeProvider.CreateScope())
-        {
-            updated = await scope.ExecuteWriteWithContextAsync(async db =>
+            if (existing.Product != null && !existing.Product.AvailableForPurchase)
             {
-                var sub = await db.Subscriptions
-                    .ApplyStoreScope(storeContext, s => s.StoreId)
-                    .FirstOrDefaultAsync(s => s.Id == subscriptionId, persistCt);
-                if (sub == null) return null;
+                result.AddErrorMessage("This product is currently unavailable for purchase.");
+                return result;
+            }
 
-                sub.Quantity = quantity;
-                sub.DateUpdated = DateTime.UtcNow;
-                await db.SaveChangesAsync(persistCt);
-                return sub;
-            });
-            scope.Complete();
-        }
+            var storeScopeTarget = await ResolveStoreScopeMetadataAsync(existing.StoreId, ct);
+            using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
 
-        if (updated == null)
-        {
-            result.AddErrorMessage("Subscription not found.");
+            var gatewayMutated = false;
+            string? pendingApprovalUrl = null;
+            var registered = await paymentProviderManager.GetProviderAsync(existing.PaymentProviderAlias, requireEnabled: false, ct);
+            if (registered?.Provider is ISubscriptionPaymentProvider subProvider)
+            {
+                if (!subProvider.SubscriptionCapabilities.SupportsQuantityChange)
+                {
+                    result.AddErrorMessage($"Payment provider '{existing.PaymentProviderAlias}' does not support updating subscription quantity.");
+                    return result;
+                }
+
+                var providerRes = await subProvider.UpdateSubscriptionQuantityAsync(
+                    existing.ProviderSubscriptionId,
+                    quantity,
+                    existing.Amount,
+                    ct);
+                if (!providerRes.Success)
+                {
+                    result.AddErrorMessage(providerRes.ErrorMessage ?? "Payment provider failed to update quantity.");
+                    return result;
+                }
+
+                pendingApprovalUrl = providerRes.ApprovalRedirectUrl;
+                gatewayMutated = true;
+            }
+            else if (!IsManualProvider(existing.PaymentProviderAlias))
+            {
+                result.AddErrorMessage($"Payment provider '{existing.PaymentProviderAlias}' is unavailable or does not support subscription updates.");
+                return result;
+            }
+
+            var persistCt = gatewayMutated ? CancellationToken.None : ct;
+            var previousQuantity = existing.Quantity;
+
+            // Recalculate weight-tiered flat-rate shipping cost when quantity changes immediately on physical subscriptions
+            decimal? recalculatedShippingCost = null;
+            if (string.IsNullOrWhiteSpace(pendingApprovalUrl) &&
+                existing.Product?.ProductRoot?.IsDigitalProduct != true &&
+                shippingCostResolver != null)
+            {
+                var savedShippingOptionId = GetExtendedGuid(existing, Constants.ExtendedDataKeys.SubscriptionShippingOptionId);
+                var shipAddress = existing.ShippingAddress
+                    ?? existing.SubscriptionInvoices?
+                        .OrderByDescending(si => si.DateCreated)
+                        .Select(si => si.Invoice?.ShippingAddress)
+                        .FirstOrDefault(a => a != null);
+
+                if (savedShippingOptionId != Guid.Empty && !string.IsNullOrWhiteSpace(shipAddress?.CountryCode))
+                {
+                    ShippingOption? flatOption;
+                    using (var optScope = efCoreScopeProvider.CreateScope())
+                    {
+                        flatOption = await optScope.ExecuteWithContextAsync(async db =>
+                            await db.ShippingOptions
+                                .AsNoTracking()
+                                .FirstOrDefaultAsync(so => so.Id == savedShippingOptionId && so.IsEnabled, persistCt));
+                        optScope.Complete();
+                    }
+
+                    if (flatOption != null &&
+                        (string.IsNullOrWhiteSpace(flatOption.ProviderKey) ||
+                         string.Equals(flatOption.ProviderKey, "flat-rate", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        var effectivePackages = existing.Product?.PackageConfigurations is { Count: > 0 } variantPackages
+                            ? variantPackages
+                            : existing.Product?.ProductRoot?.DefaultPackageConfigurations;
+                        var unitWeightKg = effectivePackages?.Sum(p => Math.Max(0m, p.Weight)) ?? 0m;
+                        decimal? totalWeightKg = unitWeightKg > 0m ? unitWeightKg * quantity : null;
+
+                        var matchedStoreCost = shippingCostResolver.GetTotalShippingCost(
+                            flatOption,
+                            shipAddress.CountryCode!,
+                            shipAddress.CountyState?.RegionCode,
+                            weightKg: totalWeightKg,
+                            postalCode: shipAddress.PostalCode);
+
+                        if (matchedStoreCost.HasValue && matchedStoreCost.Value >= 0m)
+                        {
+                            var runtime = storeSettingsService != null
+                                ? await storeSettingsService.GetRuntimeSettingsAsync(persistCt)
+                                : null;
+                            var storeCurrency = runtime?.Merchello.StoreCurrencyCode ?? "USD";
+
+                            if (string.Equals(existing.CurrencyCode, storeCurrency, StringComparison.OrdinalIgnoreCase))
+                            {
+                                recalculatedShippingCost = currencyService.Round(matchedStoreCost.Value, existing.CurrencyCode);
+                            }
+                            else
+                            {
+                                var storeToSub = await exchangeRateCache.GetRateAsync(storeCurrency, existing.CurrencyCode, persistCt);
+                                if (storeToSub is > 0m)
+                                {
+                                    recalculatedShippingCost = currencyService.Round(matchedStoreCost.Value * storeToSub.Value, existing.CurrencyCode);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Subscription? updated = null;
+            using (var scope = efCoreScopeProvider.CreateScope())
+            {
+                updated = await scope.ExecuteWriteWithContextAsync(async db =>
+                {
+                    var sub = await db.Subscriptions
+                        .ApplyStoreScope(storeContext, s => s.StoreId)
+                        .FirstOrDefaultAsync(s => s.Id == subscriptionId, persistCt);
+                    if (sub == null) return null;
+
+                    // When the gateway requires buyer re-approval (e.g. PayPal /revise), record pending quantity and
+                    // approval URL instead of prematurely overwriting the active billed quantity.
+                    if (!string.IsNullOrWhiteSpace(pendingApprovalUrl))
+                    {
+                        sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionPendingQuantity] = quantity;
+                        sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionApprovalRedirectUrl] = pendingApprovalUrl;
+                    }
+                    else
+                    {
+                        sub.Quantity = quantity;
+                        sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionPendingQuantity);
+                        if (recalculatedShippingCost.HasValue)
+                        {
+                            sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionShippingCost] = recalculatedShippingCost.Value;
+                        }
+                    }
+
+                    sub.DateUpdated = DateTime.UtcNow;
+                    await db.SaveChangesAsync(persistCt);
+                    return sub;
+                });
+                scope.Complete();
+            }
+
+            if (updated == null)
+            {
+                result.AddErrorMessage("Subscription not found.");
+                return result;
+            }
+
+            await LogSubscriptionAuditAsync(
+                updated,
+                "Subscription quantity updated",
+                $"Subscription quantity changed from {previousQuantity} to {quantity}.",
+                new Dictionary<string, object> { ["previousQuantity"] = previousQuantity, ["newQuantity"] = quantity });
+
+            result.ResultObject = updated;
             return result;
         }
-
-        result.ResultObject = updated;
-        return result;
+        finally
+        {
+            opLock.Release();
+        }
     }
 
     public async Task<CrudResult<string>> CreateCustomerPortalUrlAsync(Guid subscriptionId, string returnUrl, CancellationToken ct = default)
@@ -942,6 +1314,738 @@ public class SubscriptionService(
         return result;
     }
 
+    public async Task<CrudResult<Subscription>> UpdateShippingAddressAsync(
+        Guid subscriptionId,
+        Address shippingAddress,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<Subscription>();
+        if (subscriptionId == Guid.Empty)
+        {
+            result.AddErrorMessage("Subscription ID is required.");
+            return result;
+        }
+
+        var trimmedCountryCode = shippingAddress?.CountryCode?.Trim().ToUpperInvariant();
+        var isPostalCodeOptional = !string.IsNullOrWhiteSpace(trimmedCountryCode) &&
+            CheckoutValidator.PostalCodeOptionalCountries.Contains(trimmedCountryCode);
+
+        if (shippingAddress == null ||
+            string.IsNullOrWhiteSpace(shippingAddress.AddressOne) ||
+            string.IsNullOrWhiteSpace(shippingAddress.TownCity) ||
+            (!isPostalCodeOptional && string.IsNullOrWhiteSpace(shippingAddress.PostalCode)) ||
+            string.IsNullOrWhiteSpace(trimmedCountryCode))
+        {
+            result.AddErrorMessage(isPostalCodeOptional
+                ? "Street address, city, and country are required."
+                : "Street address, city, postal code, and country are required.");
+            return result;
+        }
+
+        var normalizedAddress = new Address
+        {
+            Name = shippingAddress.Name?.Trim(),
+            Company = shippingAddress.Company?.Trim(),
+            AddressOne = shippingAddress.AddressOne.Trim(),
+            AddressTwo = string.IsNullOrWhiteSpace(shippingAddress.AddressTwo) ? null : shippingAddress.AddressTwo.Trim(),
+            TownCity = shippingAddress.TownCity.Trim(),
+            CountyState = new CountyState
+            {
+                Name = shippingAddress.CountyState?.Name?.Trim(),
+                RegionCode = shippingAddress.CountyState?.RegionCode?.Trim().ToUpperInvariant()
+            },
+            Country = shippingAddress.Country?.Trim(),
+            CountryCode = trimmedCountryCode,
+            PostalCode = string.IsNullOrWhiteSpace(shippingAddress.PostalCode) ? string.Empty : shippingAddress.PostalCode.Trim(),
+            Email = string.IsNullOrWhiteSpace(shippingAddress.Email) ? null : shippingAddress.Email.Trim(),
+            Phone = string.IsNullOrWhiteSpace(shippingAddress.Phone) ? null : shippingAddress.Phone.Trim()
+        };
+
+        if (normalizedAddress.AddressOne.Length > 250 ||
+            (normalizedAddress.AddressTwo?.Length ?? 0) > 250 ||
+            normalizedAddress.TownCity.Length > 150 ||
+            normalizedAddress.PostalCode.Length > 40 ||
+            (normalizedAddress.Name?.Length ?? 0) > 200 ||
+            (normalizedAddress.Company?.Length ?? 0) > 200 ||
+            (normalizedAddress.Phone?.Length ?? 0) > 50 ||
+            (normalizedAddress.Email?.Length ?? 0) > 254 ||
+            JsonSerializer.Serialize(normalizedAddress).Length > MaxShippingAddressJsonLength)
+        {
+            result.AddErrorMessage("Shipping address fields exceed the maximum allowed length.");
+            return result;
+        }
+
+        var opLock = GetSubscriptionLock(subscriptionId);
+        await opLock.WaitAsync(ct);
+        try
+        {
+            Subscription? existing;
+            List<ShippingOption> candidateOptions;
+            Guid savedWarehouseId;
+            Guid savedShippingOptionId;
+            Address? priorShippingAddress;
+            using (var readScope = efCoreScopeProvider.CreateScope())
+            {
+                var data = await readScope.ExecuteWithContextAsync(async db =>
+                {
+                    var sub = await db.Subscriptions
+                        .AsNoTracking()
+                        .ApplyStoreScope(storeContext, s => s.StoreId)
+                        .Include(s => s.Customer)
+                        .Include(s => s.Product)
+                            .ThenInclude(p => p!.ProductRoot)
+                                .ThenInclude(pr => pr!.ProductRootWarehouses)
+                        .FirstOrDefaultAsync(s => s.Id == subscriptionId, ct);
+                    if (sub == null)
+                    {
+                        return (Sub: (Subscription?)null, Options: new List<ShippingOption>(), WhId: Guid.Empty, OptId: Guid.Empty, PriorAddr: (Address?)null);
+                    }
+
+                    Address? fallbackAddr = sub.ShippingAddress;
+                    if (fallbackAddr == null || string.IsNullOrWhiteSpace(fallbackAddr.CountryCode))
+                    {
+                        fallbackAddr = await (
+                            from si in db.SubscriptionInvoices.AsNoTracking()
+                            join i in db.Invoices.AsNoTracking() on si.InvoiceId equals i.Id
+                            where si.SubscriptionId == sub.Id
+                            orderby si.DateCreated descending
+                            select i.ShippingAddress)
+                            .FirstOrDefaultAsync(ct);
+                    }
+
+                    var whId = GetExtendedGuid(sub, Constants.ExtendedDataKeys.SubscriptionWarehouseId);
+                    var optId = GetExtendedGuid(sub, Constants.ExtendedDataKeys.SubscriptionShippingOptionId);
+
+                    HashSet<Guid>? storeWarehouseSet = null;
+                    List<Guid> storeOrderedWarehouses = [];
+                    if (sub.StoreId.HasValue)
+                    {
+                        storeOrderedWarehouses = await db.MerchelloStoreWarehouses
+                            .AsNoTracking()
+                            .Where(sw => sw.StoreId == sub.StoreId.Value)
+                            .OrderBy(sw => sw.SortOrder)
+                            .Select(sw => sw.WarehouseId)
+                            .ToListAsync(ct);
+                        if (storeOrderedWarehouses.Count > 0)
+                        {
+                            storeWarehouseSet = storeOrderedWarehouses.ToHashSet();
+                        }
+                    }
+
+                    var candidateWarehouseIds = new List<Guid>();
+                    if (whId != Guid.Empty && (storeWarehouseSet == null || storeWarehouseSet.Contains(whId)))
+                    {
+                        candidateWarehouseIds.Add(whId);
+                    }
+
+                    if (sub.Product?.ProductRoot?.ProductRootWarehouses is { Count: > 0 } rootWhs)
+                    {
+                        foreach (var w in rootWhs.OrderBy(x => x.PriorityOrder).Select(x => x.WarehouseId))
+                        {
+                            if ((storeWarehouseSet == null || storeWarehouseSet.Contains(w)) && !candidateWarehouseIds.Contains(w))
+                            {
+                                candidateWarehouseIds.Add(w);
+                            }
+                        }
+                    }
+
+                    if (candidateWarehouseIds.Count == 0 && storeOrderedWarehouses.Count > 0)
+                    {
+                        candidateWarehouseIds = storeOrderedWarehouses;
+                    }
+
+                    var options = candidateWarehouseIds.Count > 0
+                        ? await db.ShippingOptions
+                            .AsNoTracking()
+                            .Include(so => so.Warehouse)
+                            .Where(so => candidateWarehouseIds.Contains(so.WarehouseId) && so.IsEnabled)
+                            .ToListAsync(ct)
+                        : [];
+
+                    return (Sub: (Subscription?)sub, Options: options, WhId: whId, OptId: optId, PriorAddr: fallbackAddr);
+                });
+                readScope.Complete();
+
+                existing = data.Sub;
+                candidateOptions = data.Options;
+                savedWarehouseId = data.WhId;
+                savedShippingOptionId = data.OptId;
+                priorShippingAddress = data.PriorAddr;
+            }
+
+            if (existing == null)
+            {
+                result.AddErrorMessage("Subscription not found.");
+                return result;
+            }
+
+            if (existing.Status is SubscriptionStatus.Cancelled or SubscriptionStatus.Ended)
+            {
+                result.AddErrorMessage($"Cannot update shipping address on a subscription in {existing.Status} status.");
+                return result;
+            }
+
+            if (existing.Product?.ProductRoot?.IsDigitalProduct == true)
+            {
+                result.AddErrorMessage("Digital subscriptions do not have a shipping address.");
+                return result;
+            }
+
+            var storeScopeTarget = await ResolveStoreScopeMetadataAsync(existing.StoreId, ct);
+            using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+            var runtime = storeSettingsService != null ? await storeSettingsService.GetRuntimeSettingsAsync(ct) : null;
+            var storeCurrency = runtime?.Merchello.StoreCurrencyCode ?? "USD";
+            var pricesIncludeTax = runtime?.Merchello.PricesIncludeTax ?? false;
+            var enableCrossBorderDynamicVat = runtime?.Merchello.EnableCrossBorderDynamicVat ?? false;
+
+            // Guard cross-tax-jurisdiction moves whenever destination tax affects renewal pricing
+            // (including 0%-tax / VAT-stripped initial subscriptions moving to a taxable jurisdiction).
+            decimal? repricedManualAmount = null;
+            bool? updatedTaxIncludedFlag = null;
+            if ((!pricesIncludeTax || enableCrossBorderDynamicVat) &&
+                existing.Customer?.TaxExempt != true &&
+                existing.Product?.ProductRoot?.TaxGroupId is { } taxGroupId &&
+                taxGroupId != Guid.Empty &&
+                taxService != null &&
+                !string.IsNullOrWhiteSpace(priorShippingAddress?.CountryCode))
+            {
+                var previousTaxRate = await taxService.GetApplicableRateAsync(
+                    taxGroupId,
+                    priorShippingAddress.CountryCode!,
+                    priorShippingAddress.CountyState?.RegionCode,
+                    ct);
+                var newTaxRate = await taxService.GetApplicableRateAsync(
+                    taxGroupId,
+                    normalizedAddress.CountryCode!,
+                    normalizedAddress.CountyState?.RegionCode,
+                    ct);
+
+                if (previousTaxRate != newTaxRate)
+                {
+                    if (!IsManualProvider(existing.PaymentProviderAlias))
+                    {
+                        result.AddErrorMessage(
+                            $"Changing the shipping address to a different tax jurisdiction ({previousTaxRate:0.##}% to {newTaxRate:0.##}%) is not supported on '{existing.PaymentProviderAlias}' subscriptions because the recurring gateway plan cannot be repriced automatically. Please cancel and resubscribe with the new shipping address.");
+                        return result;
+                    }
+
+                    var wasTaxIncluded = HasSubscriptionTaxIncludedInRenewal(existing);
+                    var baseNet = wasTaxIncluded && previousTaxRate > 0m
+                        ? existing.Amount / (1m + (previousTaxRate / 100m))
+                        : existing.Amount;
+                    repricedManualAmount = newTaxRate > 0m
+                        ? currencyService.Round(baseNet * (1m + (newTaxRate / 100m)), existing.CurrencyCode)
+                        : currencyService.Round(baseNet, existing.CurrencyCode);
+                    updatedTaxIncludedFlag = newTaxRate > 0m;
+                }
+            }
+
+            Guid? resolvedWarehouseId = savedWarehouseId != Guid.Empty ? savedWarehouseId : null;
+            Guid? resolvedOptionId = savedShippingOptionId != Guid.Empty ? savedShippingOptionId : null;
+            string? resolvedServiceName = null;
+            string? resolvedProviderKey = null;
+            decimal? recalculatedShippingCost = null;
+            var clearStaleFlatRateMetadata = false;
+
+            var effectivePackages = existing.Product?.PackageConfigurations is { Count: > 0 } variantPackages
+                ? variantPackages
+                : existing.Product?.ProductRoot?.DefaultPackageConfigurations;
+            var unitWeightKg = effectivePackages?.Sum(p => Math.Max(0m, p.Weight)) ?? 0m;
+            decimal? totalWeightKg = unitWeightKg > 0m ? unitWeightKg * Math.Max(1, existing.Quantity) : null;
+
+            if (shippingCostResolver != null && candidateOptions.Count > 0)
+            {
+                var regionCode = normalizedAddress.CountyState?.RegionCode;
+                var servableOptions = candidateOptions
+                    .Where(o => o.Warehouse == null || o.Warehouse.CanServeRegion(normalizedAddress.CountryCode!, regionCode))
+                    .ToList();
+
+                if (servableOptions.Count == 0)
+                {
+                    result.AddErrorMessage("We cannot ship this subscription to the selected country or region.");
+                    return result;
+                }
+
+                var flatRateOptions = servableOptions
+                    .Where(o => string.IsNullOrWhiteSpace(o.ProviderKey) ||
+                                string.Equals(o.ProviderKey, "flat-rate", StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+
+                if (flatRateOptions.Count > 0)
+                {
+                    var orderedFlat = flatRateOptions
+                        .OrderByDescending(o => shippingCostResolver.ResolveBaseCost(
+                            o.ShippingCosts,
+                            normalizedAddress.CountryCode!,
+                            regionCode,
+                            fixedCostFallback: null).HasValue)
+                        .ThenByDescending(o => o.Id == savedShippingOptionId)
+                        .ThenByDescending(o => o.WarehouseId == savedWarehouseId)
+                        .ToList();
+
+                    ShippingOption? matchedOption = null;
+                    decimal? matchedStoreCost = null;
+                    foreach (var opt in orderedFlat)
+                    {
+                        var cost = shippingCostResolver.GetTotalShippingCost(
+                            opt,
+                            normalizedAddress.CountryCode!,
+                            regionCode,
+                            weightKg: totalWeightKg,
+                            postalCode: normalizedAddress.PostalCode);
+                        if (cost.HasValue)
+                        {
+                            matchedOption = opt;
+                            matchedStoreCost = cost.Value;
+                            break;
+                        }
+                    }
+
+                    if (matchedOption == null)
+                    {
+                        result.AddErrorMessage("We cannot ship this subscription to the selected country or region.");
+                        return result;
+                    }
+
+                    resolvedWarehouseId = matchedOption.WarehouseId;
+                    resolvedOptionId = matchedOption.Id;
+                    resolvedServiceName = matchedOption.Name;
+
+                    if (matchedStoreCost.HasValue)
+                    {
+                        if (string.Equals(existing.CurrencyCode, storeCurrency, StringComparison.OrdinalIgnoreCase))
+                        {
+                            recalculatedShippingCost = currencyService.Round(matchedStoreCost.Value, existing.CurrencyCode);
+                        }
+                        else
+                        {
+                            var storeToSub = await exchangeRateCache.GetRateAsync(storeCurrency, existing.CurrencyCode, ct);
+                            if (storeToSub is not > 0m)
+                            {
+                                result.AddErrorMessage("Unable to recalculate shipping cost in the subscription currency right now. Please try again shortly.");
+                                return result;
+                            }
+
+                            recalculatedShippingCost = currencyService.Round(matchedStoreCost.Value * storeToSub.Value, existing.CurrencyCode);
+                        }
+                    }
+                }
+                else
+                {
+                    // Dynamic-only servable options: select a servable warehouse and clear stale flat-rate metadata
+                    var matchedDynamic = servableOptions
+                        .OrderByDescending(o => o.WarehouseId == savedWarehouseId)
+                        .First();
+                    resolvedWarehouseId = matchedDynamic.WarehouseId;
+                    resolvedOptionId = null;
+                    resolvedServiceName = matchedDynamic.Name;
+                    resolvedProviderKey = matchedDynamic.ProviderKey;
+                    recalculatedShippingCost = null;
+                    clearStaleFlatRateMetadata = true;
+                }
+            }
+
+            Subscription? updated = null;
+            using (var writeScope = efCoreScopeProvider.CreateScope())
+            {
+                updated = await writeScope.ExecuteWriteWithContextAsync(async db =>
+                {
+                    var sub = await db.Subscriptions
+                        .ApplyStoreScope(storeContext, s => s.StoreId)
+                        .Include(s => s.Customer)
+                        .Include(s => s.SellingPlan)
+                        .Include(s => s.Product)
+                            .ThenInclude(p => p!.ProductRoot)
+                        .FirstOrDefaultAsync(s => s.Id == subscriptionId, ct);
+                    if (sub == null) return null;
+
+                    sub.ShippingAddress = normalizedAddress;
+                    if (repricedManualAmount.HasValue)
+                    {
+                        sub.Amount = repricedManualAmount.Value;
+                    }
+
+                    if (updatedTaxIncludedFlag.HasValue)
+                    {
+                        if (updatedTaxIncludedFlag.Value)
+                        {
+                            sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionTaxIncludedInRenewal] = true;
+                        }
+                        else
+                        {
+                            sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionTaxIncludedInRenewal);
+                        }
+                    }
+
+                    if (resolvedWarehouseId.HasValue && resolvedWarehouseId.Value != Guid.Empty)
+                    {
+                        sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionWarehouseId] = resolvedWarehouseId.Value.ToString();
+                    }
+
+                    if (clearStaleFlatRateMetadata)
+                    {
+                        sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionShippingOptionId);
+                        sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionShippingCost);
+                        if (!string.IsNullOrWhiteSpace(resolvedProviderKey))
+                        {
+                            sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionShippingProviderKey] = resolvedProviderKey;
+                        }
+                        sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionShippingServiceCode);
+                    }
+                    else
+                    {
+                        if (resolvedOptionId.HasValue && resolvedOptionId.Value != Guid.Empty)
+                        {
+                            sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionShippingOptionId] = resolvedOptionId.Value.ToString();
+                        }
+
+                        if (recalculatedShippingCost.HasValue)
+                        {
+                            sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionShippingCost] = recalculatedShippingCost.Value;
+                        }
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(resolvedServiceName))
+                    {
+                        sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionShippingServiceName] = resolvedServiceName;
+                    }
+
+                    // Clear local-pickup provider metadata if migrating to a parcel shipping address
+                    if (sub.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.SubscriptionShippingProviderKey, out var rawProviderKey) &&
+                        string.Equals(rawProviderKey.UnwrapJsonElement()?.ToString(), "local-pickup", StringComparison.OrdinalIgnoreCase))
+                    {
+                        sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionShippingProviderKey] =
+                            !string.IsNullOrWhiteSpace(resolvedProviderKey) ? resolvedProviderKey : "flat-rate";
+                        sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionShippingServiceCode);
+                    }
+
+                    sub.DateUpdated = DateTime.UtcNow;
+                    await db.SaveChangesAsync(ct);
+                    return sub;
+                });
+                writeScope.Complete();
+            }
+
+            if (updated == null)
+            {
+                result.AddErrorMessage("Subscription not found.");
+                return result;
+            }
+
+            await LogSubscriptionAuditAsync(
+                updated,
+                "Subscription shipping address updated",
+                $"Subscription shipping address updated ({normalizedAddress.TownCity}, {normalizedAddress.CountryCode}).");
+
+            result.ResultObject = updated;
+            return result;
+        }
+        finally
+        {
+            opLock.Release();
+        }
+    }
+
+    public async Task<CrudResult<Subscription>> SkipNextDeliveryAsync(
+        Guid subscriptionId,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<Subscription>();
+        var opLock = GetSubscriptionLock(subscriptionId);
+        await opLock.WaitAsync(ct);
+        try
+        {
+            var existing = await GetByIdAsync(subscriptionId, ct);
+            if (existing == null)
+            {
+                result.AddErrorMessage("Subscription not found.");
+                return result;
+            }
+
+            if (existing.Status != SubscriptionStatus.Active || existing.IsPaused)
+            {
+                result.AddErrorMessage($"Only active subscriptions can skip the next delivery (current status: {existing.Status}).");
+                return result;
+            }
+
+            if (existing.CancelAtPeriodEnd)
+            {
+                result.AddErrorMessage("Cannot skip a delivery on a subscription scheduled for cancellation.");
+                return result;
+            }
+
+            var now = DateTime.UtcNow;
+            if (existing.NextDeliverySkippedUntilUtc.HasValue && existing.NextDeliverySkippedUntilUtc.Value > now)
+            {
+                result.AddErrorMessage("The next delivery for this subscription has already been skipped.");
+                return result;
+            }
+
+            var baseNext = existing.NextBillingDate ?? existing.CurrentPeriodEnd ?? now;
+            if (baseNext < now)
+            {
+                baseNext = now;
+            }
+
+            var targetNextBillingDate = SubscriptionFactory.ComputeNextPeriodDate(
+                baseNext,
+                existing.BillingInterval,
+                existing.BillingIntervalCount);
+
+            var storeScopeTarget = await ResolveStoreScopeMetadataAsync(existing.StoreId, ct);
+            using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+
+            var gatewayMutated = false;
+            var effectiveNextBilling = targetNextBillingDate;
+            var registered = await paymentProviderManager.GetProviderAsync(existing.PaymentProviderAlias, requireEnabled: false, ct);
+            if (registered?.Provider is ISubscriptionPaymentProvider subProvider)
+            {
+                if (!subProvider.SubscriptionCapabilities.SupportsSkipNextBilling)
+                {
+                    result.AddErrorMessage($"Payment provider '{existing.PaymentProviderAlias}' does not support skipping the next delivery.");
+                    return result;
+                }
+
+                var providerRes = await subProvider.SkipNextBillingAsync(existing.ProviderSubscriptionId, targetNextBillingDate, ct);
+                if (!providerRes.Success)
+                {
+                    result.AddErrorMessage(providerRes.ErrorMessage ?? "Payment provider failed to skip the next delivery.");
+                    return result;
+                }
+
+                if (providerRes.NextBillingDateUtc.HasValue)
+                {
+                    effectiveNextBilling = providerRes.NextBillingDateUtc.Value;
+                }
+
+                gatewayMutated = true;
+            }
+            else if (!IsManualProvider(existing.PaymentProviderAlias))
+            {
+                result.AddErrorMessage($"Payment provider '{existing.PaymentProviderAlias}' is unavailable or does not support skipping deliveries.");
+                return result;
+            }
+
+            var persistCt = gatewayMutated ? CancellationToken.None : ct;
+            Subscription? updated = null;
+            using (var writeScope = efCoreScopeProvider.CreateScope())
+            {
+                updated = await writeScope.ExecuteWriteWithContextAsync(async db =>
+                {
+                    var sub = await db.Subscriptions
+                        .ApplyStoreScope(storeContext, s => s.StoreId)
+                        .Include(s => s.Customer)
+                        .Include(s => s.SellingPlan)
+                        .Include(s => s.Product)
+                            .ThenInclude(p => p!.ProductRoot)
+                        .FirstOrDefaultAsync(s => s.Id == subscriptionId, persistCt);
+                    if (sub == null) return null;
+
+                    sub.NextBillingDate = effectiveNextBilling;
+                    sub.CurrentPeriodEnd = effectiveNextBilling;
+                    sub.SkippedBillingCyclesCount += 1;
+                    sub.NextDeliverySkippedUntilUtc = effectiveNextBilling;
+                    sub.DateUpdated = DateTime.UtcNow;
+                    await db.SaveChangesAsync(persistCt);
+                    return sub;
+                });
+                writeScope.Complete();
+            }
+
+            if (updated == null)
+            {
+                result.AddErrorMessage("Subscription not found.");
+                return result;
+            }
+
+            await LogSubscriptionAuditAsync(
+                updated,
+                "Subscription next delivery skipped",
+                $"Next delivery skipped until {effectiveNextBilling:O} (total skipped: {updated.SkippedBillingCyclesCount}).");
+
+            result.ResultObject = updated;
+            return result;
+        }
+        finally
+        {
+            opLock.Release();
+        }
+    }
+
+    public async Task<CrudResult<Subscription>> UpdatePaymentMethodAsync(
+        Guid subscriptionId,
+        Guid savedPaymentMethodId,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<Subscription>();
+        if (subscriptionId == Guid.Empty || savedPaymentMethodId == Guid.Empty)
+        {
+            result.AddErrorMessage("Subscription ID and SavedPaymentMethodId are required.");
+            return result;
+        }
+
+        var opLock = GetSubscriptionLock(subscriptionId);
+        await opLock.WaitAsync(ct);
+        try
+        {
+            Subscription? existing;
+            SavedPaymentMethod? savedMethod;
+            Guid? defaultStoreId;
+            using (var readScope = efCoreScopeProvider.CreateScope())
+            {
+                var data = await readScope.ExecuteWithContextAsync(async db =>
+                {
+                    var sub = await db.Subscriptions
+                        .AsNoTracking()
+                        .ApplyStoreScope(storeContext, s => s.StoreId)
+                        .FirstOrDefaultAsync(s => s.Id == subscriptionId, ct);
+                    var method = await db.SavedPaymentMethods
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(m => m.Id == savedPaymentMethodId, ct);
+                    var defStoreId = await db.MerchelloStores
+                        .AsNoTracking()
+                        .Where(s => s.IsDefault)
+                        .Select(s => (Guid?)s.Id)
+                        .FirstOrDefaultAsync(ct);
+                    return (Sub: sub, Method: method, DefaultStoreId: defStoreId);
+                });
+                readScope.Complete();
+                existing = data.Sub;
+                savedMethod = data.Method;
+                defaultStoreId = data.DefaultStoreId;
+            }
+
+            if (existing == null)
+            {
+                result.AddErrorMessage("Subscription not found.");
+                return result;
+            }
+
+            if (existing.Status is SubscriptionStatus.Cancelled or SubscriptionStatus.Ended)
+            {
+                result.AddErrorMessage($"Cannot change payment method on a subscription in {existing.Status} status.");
+                return result;
+            }
+
+            if (savedMethod == null || savedMethod.CustomerId != existing.CustomerId)
+            {
+                result.AddErrorMessage("Saved payment method not found for this customer.");
+                return result;
+            }
+
+            var normalizedSubStoreId = existing.StoreId ?? defaultStoreId;
+            var normalizedMethodStoreId = savedMethod.StoreId ?? defaultStoreId;
+            if (normalizedSubStoreId != normalizedMethodStoreId)
+            {
+                result.AddErrorMessage("Saved payment method belongs to a different store.");
+                return result;
+            }
+
+            if (!string.Equals(savedMethod.ProviderAlias, existing.PaymentProviderAlias, StringComparison.OrdinalIgnoreCase))
+            {
+                result.AddErrorMessage($"The selected payment method must belong to payment provider '{existing.PaymentProviderAlias}'.");
+                return result;
+            }
+
+            if (!string.IsNullOrWhiteSpace(existing.ProviderCustomerId) &&
+                !string.IsNullOrWhiteSpace(savedMethod.ProviderCustomerId) &&
+                !string.Equals(existing.ProviderCustomerId, savedMethod.ProviderCustomerId, StringComparison.Ordinal))
+            {
+                result.AddErrorMessage("The selected payment method belongs to a different provider customer account.");
+                return result;
+            }
+
+            if (IsSavedMethodExpired(savedMethod.ExpiryMonth, savedMethod.ExpiryYear))
+            {
+                result.AddErrorMessage("The selected payment method has expired.");
+                return result;
+            }
+
+            if (string.IsNullOrWhiteSpace(savedMethod.ProviderMethodId))
+            {
+                result.AddErrorMessage("The selected saved payment method is missing a provider token.");
+                return result;
+            }
+
+            var storeScopeTarget = await ResolveStoreScopeMetadataAsync(existing.StoreId, ct);
+            using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+
+            var gatewayMutated = false;
+            var registered = await paymentProviderManager.GetProviderAsync(existing.PaymentProviderAlias, requireEnabled: false, ct);
+            if (registered?.Provider is ISubscriptionPaymentProvider subProvider)
+            {
+                if (!subProvider.SubscriptionCapabilities.SupportsPaymentMethodChange)
+                {
+                    result.AddErrorMessage($"Payment provider '{existing.PaymentProviderAlias}' does not support switching payment methods in-app.");
+                    return result;
+                }
+
+                var providerRes = await subProvider.UpdateSubscriptionPaymentMethodAsync(
+                    existing.ProviderSubscriptionId,
+                    savedMethod.ProviderMethodId,
+                    ct);
+                if (!providerRes.Success)
+                {
+                    result.AddErrorMessage(providerRes.ErrorMessage ?? "Payment provider failed to update subscription payment method.");
+                    return result;
+                }
+
+                gatewayMutated = true;
+            }
+            else if (!IsManualProvider(existing.PaymentProviderAlias))
+            {
+                result.AddErrorMessage($"Payment provider '{existing.PaymentProviderAlias}' is unavailable or does not support switching payment methods.");
+                return result;
+            }
+
+            var persistCt = gatewayMutated ? CancellationToken.None : ct;
+            Subscription? updated = null;
+            using (var writeScope = efCoreScopeProvider.CreateScope())
+            {
+                updated = await writeScope.ExecuteWriteWithContextAsync(async db =>
+                {
+                    var sub = await db.Subscriptions
+                        .ApplyStoreScope(storeContext, s => s.StoreId)
+                        .Include(s => s.Customer)
+                        .Include(s => s.SellingPlan)
+                        .Include(s => s.Product)
+                            .ThenInclude(p => p!.ProductRoot)
+                        .FirstOrDefaultAsync(s => s.Id == subscriptionId, persistCt);
+                    if (sub == null) return null;
+
+                    sub.SavedPaymentMethodId = savedMethod.Id;
+                    if (string.IsNullOrWhiteSpace(sub.ProviderCustomerId) && !string.IsNullOrWhiteSpace(savedMethod.ProviderCustomerId))
+                    {
+                        sub.ProviderCustomerId = savedMethod.ProviderCustomerId;
+                    }
+
+                    sub.DateUpdated = DateTime.UtcNow;
+                    await db.SaveChangesAsync(persistCt);
+                    return sub;
+                });
+                writeScope.Complete();
+            }
+
+            if (updated == null)
+            {
+                result.AddErrorMessage("Subscription not found.");
+                return result;
+            }
+
+            await LogSubscriptionAuditAsync(
+                updated,
+                "Subscription payment method updated",
+                $"Subscription payment method switched to {savedMethod.DisplayLabel}.");
+
+            result.ResultObject = updated;
+            return result;
+        }
+        finally
+        {
+            opLock.Release();
+        }
+    }
+
     public async Task<CrudResult<Subscription>> ProcessRenewalWebhookAsync(
         string paymentProviderAlias,
         SubscriptionWebhookData data,
@@ -956,7 +2060,7 @@ public class SubscriptionService(
             return result;
         }
 
-        // Pre-resolve subscription metadata (store-scoped), original customer address, product, and tax rate outside write scope
+        // Pre-resolve subscription metadata (store-scoped), original customer address, product, warehouse, shipping, and tax rate outside write scope
         Guid? preloadedStoreId = null;
         string? preloadedStoreKey = null;
         bool preloadedIsDefaultStore = false;
@@ -966,11 +2070,18 @@ public class SubscriptionService(
         decimal preloadedCost = 0m;
         decimal preloadedTaxRate = 0m;
         bool preloadedTaxExempt = false;
+        bool preloadedIsDigital = false;
         string? subCurrencyCheck = null;
         Address? preloadedBillingAddress = null;
         Address? preloadedShippingAddress = null;
         string? preloadedCustomerName = null;
         Guid preloadedWarehouseId = Guid.Empty;
+        Guid preloadedShippingOptionId = Guid.Empty;
+        string? preloadedShippingProviderKey = null;
+        string? preloadedShippingServiceCode = null;
+        string? preloadedShippingServiceName = null;
+        decimal? preloadedSavedShippingCostInSubCurrency = null;
+        decimal? preloadedTotalWeightKg = null;
 
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
@@ -982,6 +2093,7 @@ public class SubscriptionService(
                     .Include(s => s.Customer)
                     .Include(s => s.Product)
                         .ThenInclude(p => p!.ProductRoot)
+                            .ThenInclude(pr => pr!.ProductRootWarehouses)
                     .FirstOrDefaultAsync(
                         s => s.PaymentProviderAlias == alias && s.ProviderSubscriptionId == data.ProviderSubscriptionId,
                         ct);
@@ -1020,30 +2132,95 @@ public class SubscriptionService(
                     .AsNoTracking()
                     .CountAsync(s => s.IsActive, ct) > 1;
 
-                // Prefer billing/shipping addresses from the subscription's initial/latest invoice
+                // Prefer billing/shipping addresses and shipping/warehouse configuration from the subscription's latest invoice
                 var priorInvoice = await (
                     from si in db.SubscriptionInvoices.AsNoTracking()
                     join i in db.Invoices.AsNoTracking() on si.InvoiceId equals i.Id
                     where si.SubscriptionId == subRow.Id
                     orderby si.DateCreated descending
-                    select new { i.BillingAddress, i.ShippingAddress })
+                    select new { i.Id, i.BillingAddress, i.ShippingAddress })
                     .FirstOrDefaultAsync(ct);
 
-                var whId = Guid.Empty;
-                if (subRow.StoreId.HasValue)
+                Guid priorOrderWarehouseId = Guid.Empty;
+                Guid priorOrderShippingOptionId = Guid.Empty;
+                string? priorOrderShippingProviderKey = null;
+                string? priorOrderShippingServiceCode = null;
+                string? priorOrderShippingServiceName = null;
+
+                if (priorInvoice != null)
                 {
-                    whId = await db.MerchelloStoreWarehouses
+                    var priorOrders = await db.Orders
                         .AsNoTracking()
-                        .Where(sw => sw.StoreId == subRow.StoreId.Value)
+                        .Include(o => o.LineItems)
+                        .Where(o => o.InvoiceId == priorInvoice.Id)
+                        .ToListAsync(ct);
+                    var matchingOrder = priorOrders.FirstOrDefault(o => o.LineItems?.Any(li => li.ProductId == subRow.ProductId) == true)
+                        ?? priorOrders.FirstOrDefault();
+                    if (matchingOrder != null)
+                    {
+                        priorOrderWarehouseId = matchingOrder.WarehouseId;
+                        priorOrderShippingOptionId = matchingOrder.ShippingOptionId;
+                        priorOrderShippingProviderKey = matchingOrder.ShippingProviderKey;
+                        priorOrderShippingServiceCode = matchingOrder.ShippingServiceCode;
+                        priorOrderShippingServiceName = matchingOrder.ShippingServiceName;
+                    }
+                }
+
+                var storeAllowedWarehouseIds = resolvedStoreId.HasValue
+                    ? await db.MerchelloStoreWarehouses
+                        .AsNoTracking()
+                        .Where(sw => sw.StoreId == resolvedStoreId.Value)
                         .OrderBy(sw => sw.SortOrder)
                         .Select(sw => sw.WarehouseId)
-                        .FirstOrDefaultAsync(ct);
+                        .ToListAsync(ct)
+                    : [];
+
+                var savedWarehouseId = GetExtendedGuid(subRow, Constants.ExtendedDataKeys.SubscriptionWarehouseId);
+                var candidateWarehouseId = savedWarehouseId != Guid.Empty ? savedWarehouseId : priorOrderWarehouseId;
+
+                var whId = Guid.Empty;
+                if (candidateWarehouseId != Guid.Empty)
+                {
+                    var candidateExists = await db.Warehouses.AsNoTracking().AnyAsync(w => w.Id == candidateWarehouseId, ct);
+                    if (candidateExists && (storeAllowedWarehouseIds.Count == 0 || storeAllowedWarehouseIds.Contains(candidateWarehouseId)))
+                    {
+                        whId = candidateWarehouseId;
+                    }
+                }
+
+                if (whId == Guid.Empty && subRow.Product?.ProductRoot?.ProductRootWarehouses is { Count: > 0 } productWarehouses)
+                {
+                    var orderedProductWarehouses = productWarehouses
+                        .OrderBy(prw => prw.PriorityOrder)
+                        .Select(prw => prw.WarehouseId)
+                        .ToList();
+                    whId = storeAllowedWarehouseIds.Count > 0
+                        ? orderedProductWarehouses.FirstOrDefault(id => storeAllowedWarehouseIds.Contains(id))
+                        : orderedProductWarehouses.FirstOrDefault();
+                }
+
+                if (whId == Guid.Empty && storeAllowedWarehouseIds.Count > 0)
+                {
+                    whId = storeAllowedWarehouseIds[0];
                 }
 
                 if (whId == Guid.Empty)
                 {
                     whId = await db.Warehouses.AsNoTracking().Select(w => w.Id).FirstOrDefaultAsync(ct);
                 }
+
+                var savedShippingOptionId = GetExtendedGuid(subRow, Constants.ExtendedDataKeys.SubscriptionShippingOptionId);
+                var effectiveShippingOptionId = savedShippingOptionId != Guid.Empty ? savedShippingOptionId : priorOrderShippingOptionId;
+                var effectiveShippingProviderKey = GetExtendedString(subRow, Constants.ExtendedDataKeys.SubscriptionShippingProviderKey) ?? priorOrderShippingProviderKey;
+                var effectiveShippingServiceCode = GetExtendedString(subRow, Constants.ExtendedDataKeys.SubscriptionShippingServiceCode) ?? priorOrderShippingServiceCode;
+                var effectiveShippingServiceName = GetExtendedString(subRow, Constants.ExtendedDataKeys.SubscriptionShippingServiceName) ?? priorOrderShippingServiceName;
+
+                var effectivePackages = subRow.Product?.PackageConfigurations is { Count: > 0 } variantPackages
+                    ? variantPackages
+                    : subRow.Product?.ProductRoot?.DefaultPackageConfigurations;
+                var unitWeightKg = effectivePackages?.Sum(p => Math.Max(0m, p.Weight)) ?? 0m;
+                var effectiveWeightQty = Math.Max(1, data.Quantity ?? subRow.Quantity);
+                decimal? totalWeightKg = unitWeightKg > 0m ? unitWeightKg * effectiveWeightQty : null;
 
                 var custName = string.Join(" ", new[] { subRow.Customer?.FirstName, subRow.Customer?.LastName }.Where(x => !string.IsNullOrWhiteSpace(x)));
                 return new
@@ -1054,12 +2231,19 @@ public class SubscriptionService(
                     IsMultiStoreActive = isMultiStoreActive,
                     subRow.CurrencyCode,
                     TaxExempt = subRow.Customer?.TaxExempt ?? false,
+                    IsDigital = subRow.Product?.ProductRoot?.IsDigitalProduct ?? false,
                     TaxGroupId = subRow.Product?.ProductRoot?.TaxGroupId,
                     Sku = subRow.Product?.Sku,
                     Cost = subRow.Product?.CostOfGoods ?? 0m,
                     WarehouseId = whId,
+                    ShippingOptionId = effectiveShippingOptionId,
+                    ShippingProviderKey = effectiveShippingProviderKey,
+                    ShippingServiceCode = effectiveShippingServiceCode,
+                    ShippingServiceName = effectiveShippingServiceName,
                     BillingAddress = priorInvoice?.BillingAddress,
-                    ShippingAddress = priorInvoice?.ShippingAddress,
+                    ShippingAddress = subRow.ShippingAddress ?? priorInvoice?.ShippingAddress,
+                    SavedShippingCost = GetExtendedDecimal(subRow, Constants.ExtendedDataKeys.SubscriptionShippingCost),
+                    TotalWeightKg = totalWeightKg,
                     CustomerName = string.IsNullOrWhiteSpace(custName) ? null : custName
                 };
             });
@@ -1078,12 +2262,19 @@ public class SubscriptionService(
             preloadedIsMultiStoreActive = meta.IsMultiStoreActive;
             subCurrencyCheck = meta.CurrencyCode;
             preloadedTaxExempt = meta.TaxExempt;
+            preloadedIsDigital = meta.IsDigital;
             preloadedTaxGroupId = meta.TaxGroupId;
             preloadedSku = meta.Sku;
             preloadedCost = meta.Cost;
             preloadedWarehouseId = meta.WarehouseId;
+            preloadedShippingOptionId = meta.ShippingOptionId;
+            preloadedShippingProviderKey = meta.ShippingProviderKey;
+            preloadedShippingServiceCode = meta.ShippingServiceCode;
+            preloadedShippingServiceName = meta.ShippingServiceName;
             preloadedBillingAddress = meta.BillingAddress;
             preloadedShippingAddress = meta.ShippingAddress;
+            preloadedSavedShippingCostInSubCurrency = meta.SavedShippingCost;
+            preloadedTotalWeightKg = meta.TotalWeightKg;
             preloadedCustomerName = meta.CustomerName;
         }
 
@@ -1127,8 +2318,59 @@ public class SubscriptionService(
             preloadedTaxRate = await taxService.GetApplicableRateAsync(preloadedTaxGroupId.Value, taxCountry, taxRegion, ct);
         }
 
+        // Recalculate physical renewal shipping cost for the subscription's current shipping address
+        decimal? preloadedRenewalShippingStoreCost = null;
+        if (!preloadedIsDigital && preloadedShippingAddress != null)
+        {
+            if (shippingCostResolver != null && preloadedShippingOptionId != Guid.Empty)
+            {
+                using var shipScope = efCoreScopeProvider.CreateScope();
+                var shippingOption = await shipScope.ExecuteWithContextAsync(async db =>
+                    await db.ShippingOptions
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(so => so.Id == preloadedShippingOptionId && so.IsEnabled, ct));
+                shipScope.Complete();
+
+                if (shippingOption != null &&
+                    (string.IsNullOrWhiteSpace(shippingOption.ProviderKey) ||
+                     string.Equals(shippingOption.ProviderKey, "flat-rate", StringComparison.OrdinalIgnoreCase)))
+                {
+                    var resolvedShip = shippingCostResolver.GetTotalShippingCost(
+                        shippingOption,
+                        taxCountry,
+                        taxRegion,
+                        weightKg: preloadedTotalWeightKg,
+                        postalCode: preloadedShippingAddress.PostalCode);
+                    if (resolvedShip.HasValue && resolvedShip.Value >= 0m)
+                    {
+                        preloadedRenewalShippingStoreCost = resolvedShip.Value;
+                    }
+                }
+            }
+        }
+
+        decimal? preloadedShippingTaxRate = null;
+        var preloadedIsShippingTaxable = false;
+        if (!preloadedIsDigital && !preloadedTaxExempt && taxProviderManager != null)
+        {
+            var shipTaxCfg = await taxProviderManager.GetShippingTaxConfigurationAsync(taxCountry, taxRegion, ct);
+            if (shipTaxCfg.Mode == Tax.Providers.Models.ShippingTaxMode.FixedRate && shipTaxCfg.Rate is > 0m)
+            {
+                preloadedIsShippingTaxable = true;
+                preloadedShippingTaxRate = shipTaxCfg.Rate.Value;
+            }
+            else if (shipTaxCfg.Mode == Tax.Providers.Models.ShippingTaxMode.Proportional)
+            {
+                preloadedIsShippingTaxable = true;
+                preloadedShippingTaxRate = null;
+            }
+        }
+
         Subscription? renewedSub = null;
         Invoice? renewalInvoice = null;
+        Guid renewalOrderId = Guid.Empty;
+        Guid renewalWarehouseId = Guid.Empty;
+        int renewalQuantity = 1;
         var duplicate = false;
 
         var invoiceNumberLock = GetInvoiceNumberLock(prefix);
@@ -1146,15 +2388,16 @@ public class SubscriptionService(
                             var sub = await db.Subscriptions
                                 .ApplyStoreScope(storeContext, s => s.StoreId)
                                 .Include(s => s.Customer)
+                                .Include(s => s.Product)
                                 .FirstOrDefaultAsync(
                                     s => s.PaymentProviderAlias == alias && s.ProviderSubscriptionId == data.ProviderSubscriptionId,
                                     ct);
                             if (sub == null)
                             {
-                                return (Sub: (Subscription?)null, Inv: (Invoice?)null, IsDuplicate: false);
+                                return (Sub: (Subscription?)null, Inv: (Invoice?)null, OrderId: Guid.Empty, WarehouseId: Guid.Empty, Qty: 0, IsDuplicate: false);
                             }
 
-                            // Idempotency guard: skip duplicate provider renewal invoice IDs
+                            // Idempotency guard: skip duplicate provider renewal invoice IDs or transaction IDs
                             if (!string.IsNullOrWhiteSpace(data.ProviderInvoiceId))
                             {
                                 var alreadyExists = await db.SubscriptionInvoices.AnyAsync(
@@ -1162,29 +2405,276 @@ public class SubscriptionService(
                                     ct);
                                 if (alreadyExists)
                                 {
-                                    return (Sub: sub, Inv: (Invoice?)null, IsDuplicate: true);
+                                    return (Sub: sub, Inv: (Invoice?)null, OrderId: Guid.Empty, WarehouseId: Guid.Empty, Qty: 0, IsDuplicate: true);
+                                }
+                            }
+                            else if (!string.IsNullOrWhiteSpace(transactionId))
+                            {
+                                var alreadyRecordedByTx = await (
+                                    from si in db.SubscriptionInvoices
+                                    join p in db.Payments on si.InvoiceId equals p.InvoiceId
+                                    where si.SubscriptionId == sub.Id &&
+                                          (p.TransactionId == transactionId || p.WebhookEventId == transactionId)
+                                    select si.Id)
+                                    .AnyAsync(ct);
+                                if (alreadyRecordedByTx)
+                                {
+                                    return (Sub: sub, Inv: (Invoice?)null, OrderId: Guid.Empty, WarehouseId: Guid.Empty, Qty: 0, IsDuplicate: true);
                                 }
                             }
 
                             var now = DateTime.UtcNow;
-                            var periodStart = data.CurrentPeriodStartUtc ?? sub.CurrentPeriodEnd ?? now;
+                            // Guard against stale CurrentPeriodEnd from long pauses/dunning outages when webhook omits CurrentPeriodStartUtc
+                            var periodStart = data.CurrentPeriodStartUtc
+                                ?? (sub.CurrentPeriodEnd.HasValue && sub.CurrentPeriodEnd.Value >= now.AddDays(-1)
+                                    ? sub.CurrentPeriodEnd.Value
+                                    : now);
                             var periodEnd = data.CurrentPeriodEndUtc ?? SubscriptionFactory.ComputeNextPeriodDate(periodStart, sub.BillingInterval, sub.BillingIntervalCount);
                             var currency = string.IsNullOrWhiteSpace(data.CurrencyCode) ? sub.CurrencyCode : data.CurrencyCode.Trim().ToUpperInvariant();
                             var effectiveQty = Math.Max(1, data.Quantity ?? sub.Quantity);
-                            var renewalTotal = currencyService.Round(data.Amount ?? (sub.Amount * effectiveQty), currency);
-
-                            // Split net/tax when either the store uses gross pricing OR the subscription was provisioned
-                            // with tax included in its recurring amount (marked in ExtendedData). Legacy pre-fix net
-                            // subscriptions without the marker collected net only, so we do not retroactively strip tax.
-                            var taxIncludedInRenewal = pricesIncludeTax || HasSubscriptionTaxIncludedInRenewal(sub);
-                            var applyTaxOnRenewal = taxIncludedInRenewal && !preloadedTaxExempt && preloadedTaxRate > 0m && renewalTotal > 0m;
-                            decimal renewalTax = 0m;
-                            decimal renewalSubTotal = renewalTotal;
-                            if (applyTaxOnRenewal)
+                            var baseProductTotal = currencyService.Round(sub.Amount * effectiveQty, currency);
+                            var estimatedShippingInCurrency = 0m;
+                            if (!preloadedIsDigital)
                             {
-                                var net = currencyService.Round(renewalTotal / (1m + (preloadedTaxRate / 100m)), currency);
-                                renewalTax = Math.Max(0m, currencyService.Round(renewalTotal - net, currency));
-                                renewalSubTotal = pricesIncludeTax ? renewalTotal : net;
+                                if (preloadedRenewalShippingStoreCost is > 0m)
+                                {
+                                    if (string.Equals(currency, storeCurrency, StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        estimatedShippingInCurrency = currencyService.Round(preloadedRenewalShippingStoreCost.Value, currency);
+                                    }
+                                    else if (preloadedQuote != null && preloadedQuote.Rate > 0m)
+                                    {
+                                        estimatedShippingInCurrency = currencyService.Round(preloadedRenewalShippingStoreCost.Value / preloadedQuote.Rate, currency);
+                                    }
+                                    else
+                                    {
+                                        estimatedShippingInCurrency = currencyService.Round(preloadedRenewalShippingStoreCost.Value, currency);
+                                    }
+                                }
+                                else if (!preloadedRenewalShippingStoreCost.HasValue && preloadedSavedShippingCostInSubCurrency is > 0m)
+                                {
+                                    estimatedShippingInCurrency = currencyService.Round(preloadedSavedShippingCostInSubCurrency.Value, currency);
+                                }
+                            }
+
+                            var taxIncludedInRenewal = pricesIncludeTax || HasSubscriptionTaxIncludedInRenewal(sub);
+                            var smallestUnit = 1m / (decimal)Math.Pow(10, currencyService.GetDecimalPlaces(currency));
+                            var renewalShippingCost = 0m;
+                            decimal renewalTotal;
+                            decimal renewalTax = 0m;
+                            decimal renewalSubTotal;
+                            bool applyTaxOnRenewal;
+
+                            if (data.Amount.HasValue)
+                            {
+                                renewalTotal = currencyService.Round(data.Amount.Value, currency);
+
+                                // Detect gateway-collected product tax on net-priced subscriptions where sub.Amount
+                                // is net (taxIncludedInRenewal == false) so gateway tax is never misclassified as shipping.
+                                var handledGatewayCollectedTax = false;
+                                if (!taxIncludedInRenewal && !preloadedTaxExempt && preloadedTaxRate > 0m && renewalTotal > baseProductTotal)
+                                {
+                                    var expectedProductTax = currencyService.Round(baseProductTotal * (preloadedTaxRate / 100m), currency);
+                                    var expectedProductWithTax = currencyService.Round(baseProductTotal + expectedProductTax, currency);
+                                    var gatewayShipTaxRate = preloadedIsShippingTaxable
+                                        ? (preloadedShippingTaxRate ?? preloadedTaxRate)
+                                        : 0m;
+                                    var expectedShipTax = gatewayShipTaxRate > 0m
+                                        ? currencyService.Round(estimatedShippingInCurrency * (gatewayShipTaxRate / 100m), currency)
+                                        : 0m;
+                                    var expectedShipGross = currencyService.Round(estimatedShippingInCurrency + expectedShipTax, currency);
+                                    var expectedBasePlusShip = currencyService.Round(baseProductTotal + expectedShipGross, currency);
+
+                                    var matchesProductWithTaxOnly =
+                                        Math.Abs(renewalTotal - expectedProductWithTax) <= smallestUnit &&
+                                        (estimatedShippingInCurrency <= 0m || Math.Abs(renewalTotal - expectedBasePlusShip) > smallestUnit);
+                                    var matchesProductWithTaxAndShipping =
+                                        estimatedShippingInCurrency > 0m &&
+                                        renewalTotal >= currencyService.Round(expectedProductWithTax + estimatedShippingInCurrency, currency) - smallestUnit;
+
+                                    if (matchesProductWithTaxOnly)
+                                    {
+                                        renewalShippingCost = 0m;
+                                        renewalSubTotal = baseProductTotal;
+                                        renewalTax = Math.Max(0m, currencyService.Round(renewalTotal - baseProductTotal, currency));
+                                        applyTaxOnRenewal = true;
+                                        handledGatewayCollectedTax = true;
+                                    }
+                                    else if (matchesProductWithTaxAndShipping)
+                                    {
+                                        var shippingExcess = Math.Max(0m, currencyService.Round(renewalTotal - expectedProductWithTax, currency));
+                                        decimal shippingTax = 0m;
+                                        decimal grossShippingPortion;
+                                        if (gatewayShipTaxRate > 0m)
+                                        {
+                                            grossShippingPortion = Math.Min(expectedShipGross, shippingExcess);
+                                            renewalShippingCost = currencyService.Round(grossShippingPortion / (1m + (gatewayShipTaxRate / 100m)), currency);
+                                            shippingTax = Math.Max(0m, currencyService.Round(grossShippingPortion - renewalShippingCost, currency));
+                                        }
+                                        else
+                                        {
+                                            renewalShippingCost = Math.Min(estimatedShippingInCurrency, shippingExcess);
+                                            grossShippingPortion = renewalShippingCost;
+                                        }
+
+                                        var productGrossPortion = Math.Max(0m, currencyService.Round(renewalTotal - grossShippingPortion, currency));
+                                        var net = currencyService.Round(productGrossPortion / (1m + (preloadedTaxRate / 100m)), currency);
+                                        var productTax = Math.Max(0m, currencyService.Round(productGrossPortion - net, currency));
+                                        renewalSubTotal = net;
+                                        renewalTax = currencyService.Round(productTax + shippingTax, currency);
+                                        applyTaxOnRenewal = true;
+                                        handledGatewayCollectedTax = true;
+                                    }
+                                    else
+                                    {
+                                        renewalSubTotal = renewalTotal;
+                                        applyTaxOnRenewal = false;
+                                    }
+                                }
+                                else
+                                {
+                                    renewalSubTotal = renewalTotal;
+                                    applyTaxOnRenewal = false;
+                                }
+
+                                if (!handledGatewayCollectedTax)
+                                {
+                                    if (!pricesIncludeTax)
+                                    {
+                                        var willApplyProductTax = taxIncludedInRenewal && !preloadedTaxExempt && preloadedTaxRate > 0m;
+                                        var applicableShipTaxRate = preloadedIsShippingTaxable && !preloadedTaxExempt
+                                            ? (preloadedShippingTaxRate ?? (willApplyProductTax ? preloadedTaxRate : 0m))
+                                            : 0m;
+
+                                        var shippingTax = 0m;
+                                        var grossShippingPortion = 0m;
+                                        if (estimatedShippingInCurrency > 0m && renewalTotal > baseProductTotal)
+                                        {
+                                            var excess = currencyService.Round(renewalTotal - baseProductTotal, currency);
+                                            if (applicableShipTaxRate > 0m)
+                                            {
+                                                var estimatedShippingGross = currencyService.Round(
+                                                    estimatedShippingInCurrency * (1m + (applicableShipTaxRate / 100m)),
+                                                    currency);
+                                                grossShippingPortion = Math.Min(estimatedShippingGross, excess);
+                                                renewalShippingCost = currencyService.Round(
+                                                    grossShippingPortion / (1m + (applicableShipTaxRate / 100m)),
+                                                    currency);
+                                                shippingTax = Math.Max(0m, currencyService.Round(grossShippingPortion - renewalShippingCost, currency));
+                                            }
+                                            else
+                                            {
+                                                renewalShippingCost = Math.Min(estimatedShippingInCurrency, excess);
+                                                grossShippingPortion = renewalShippingCost;
+                                            }
+                                        }
+
+                                        var productGrossPortion = Math.Max(0m, currencyService.Round(renewalTotal - grossShippingPortion, currency));
+                                        applyTaxOnRenewal = willApplyProductTax && productGrossPortion > 0m;
+                                        if (applyTaxOnRenewal)
+                                        {
+                                            var net = currencyService.Round(productGrossPortion / (1m + (preloadedTaxRate / 100m)), currency);
+                                            var productTax = Math.Max(0m, currencyService.Round(productGrossPortion - net, currency));
+                                            renewalSubTotal = net;
+                                            renewalTax = currencyService.Round(productTax + shippingTax, currency);
+                                        }
+                                        else
+                                        {
+                                            renewalSubTotal = productGrossPortion;
+                                            renewalTax = shippingTax;
+                                        }
+                                    }
+                                    else
+                                    {
+                                        if (estimatedShippingInCurrency > 0m && renewalTotal > baseProductTotal)
+                                        {
+                                            renewalShippingCost = Math.Min(
+                                                estimatedShippingInCurrency,
+                                                currencyService.Round(renewalTotal - baseProductTotal, currency));
+                                        }
+
+                                        var productGrossPortion = Math.Max(0m, currencyService.Round(renewalTotal - renewalShippingCost, currency));
+                                        applyTaxOnRenewal = !preloadedTaxExempt && preloadedTaxRate > 0m && productGrossPortion > 0m;
+                                        renewalSubTotal = productGrossPortion;
+                                        if (applyTaxOnRenewal)
+                                        {
+                                            var net = currencyService.Round(productGrossPortion / (1m + (preloadedTaxRate / 100m)), currency);
+                                            renewalTax = Math.Max(0m, currencyService.Round(productGrossPortion - net, currency));
+                                        }
+
+                                        if (renewalShippingCost > 0m && preloadedIsShippingTaxable && !preloadedTaxExempt)
+                                        {
+                                            decimal shippingTax;
+                                            if (preloadedShippingTaxRate.HasValue)
+                                            {
+                                                shippingTax = Math.Max(0m, currencyService.Round(
+                                                    renewalShippingCost - currencyService.Round(renewalShippingCost / (1m + (preloadedShippingTaxRate.Value / 100m)), currency),
+                                                    currency));
+                                            }
+                                            else if (taxCalculationService != null && applyTaxOnRenewal)
+                                            {
+                                                shippingTax = taxCalculationService.CalculateProportionalShippingTax(
+                                                    renewalShippingCost,
+                                                    renewalTax,
+                                                    renewalSubTotal,
+                                                    currency);
+                                            }
+                                            else
+                                            {
+                                                shippingTax = 0m;
+                                            }
+
+                                            renewalTax = currencyService.Round(renewalTax + shippingTax, currency);
+                                        }
+                                    }
+                                }
+                            }
+                            else
+                            {
+                                renewalShippingCost = estimatedShippingInCurrency;
+                                renewalTotal = currencyService.Round(baseProductTotal + renewalShippingCost, currency);
+                                var productGrossPortion = Math.Max(0m, currencyService.Round(renewalTotal - renewalShippingCost, currency));
+                                applyTaxOnRenewal = taxIncludedInRenewal && !preloadedTaxExempt && preloadedTaxRate > 0m && productGrossPortion > 0m;
+                                renewalSubTotal = productGrossPortion;
+                                if (applyTaxOnRenewal)
+                                {
+                                    var net = currencyService.Round(productGrossPortion / (1m + (preloadedTaxRate / 100m)), currency);
+                                    renewalTax = Math.Max(0m, currencyService.Round(productGrossPortion - net, currency));
+                                    renewalSubTotal = pricesIncludeTax ? productGrossPortion : net;
+                                }
+
+                                if (renewalShippingCost > 0m && preloadedIsShippingTaxable && !preloadedTaxExempt)
+                                {
+                                    decimal shippingTax;
+                                    if (preloadedShippingTaxRate.HasValue)
+                                    {
+                                        shippingTax = pricesIncludeTax
+                                            ? Math.Max(0m, currencyService.Round(renewalShippingCost - currencyService.Round(renewalShippingCost / (1m + (preloadedShippingTaxRate.Value / 100m)), currency), currency))
+                                            : currencyService.Round(renewalShippingCost * (preloadedShippingTaxRate.Value / 100m), currency);
+                                    }
+                                    else if (taxCalculationService != null && applyTaxOnRenewal)
+                                    {
+                                        shippingTax = taxCalculationService.CalculateProportionalShippingTax(
+                                            renewalShippingCost,
+                                            renewalTax,
+                                            renewalSubTotal,
+                                            currency);
+                                    }
+                                    else
+                                    {
+                                        shippingTax = 0m;
+                                    }
+
+                                    if (pricesIncludeTax)
+                                    {
+                                        renewalTax = currencyService.Round(renewalTax + shippingTax, currency);
+                                    }
+                                    else if (shippingTax > 0m)
+                                    {
+                                        renewalTax = currencyService.Round(renewalTax + shippingTax, currency);
+                                        renewalTotal = currencyService.Round(renewalTotal + shippingTax, currency);
+                                    }
+                                }
                             }
 
                             var numGen = invoiceNumberGenerator ?? new SequentialInvoiceNumberGenerator();
@@ -1262,38 +2752,54 @@ public class SubscriptionService(
                                 RecordedAtUtc = now
                             };
 
-                            // Attach an Order + LineItem so the renewal invoice appears in customer order history & accounting ledgers
+                            // Attach an Order + Product LineItem so fulfilment, inventory, digital delivery, RMA, and product analytics work identically to initial orders
+                            Guid createdOrderId = Guid.Empty;
                             var fallbackWarehouseId = preloadedWarehouseId != Guid.Empty
                                 ? preloadedWarehouseId
                                 : await db.Warehouses.AsNoTracking().Select(w => w.Id).FirstOrDefaultAsync(ct);
                             if (orderFactory != null && fallbackWarehouseId != Guid.Empty)
                             {
-                                var renewalOrder = orderFactory.Create(inv.Id, fallbackWarehouseId, Guid.Empty, 0m);
+                                var renewalOrder = orderFactory.Create(inv.Id, fallbackWarehouseId, preloadedShippingOptionId, renewalShippingCost);
                                 renewalOrder.StoreId = inv.StoreId;
-                                renewalOrder.Status = OrderStatus.Completed;
-                                renewalOrder.CompletedDate = now;
-                                renewalOrder.ShippingProviderKey = "subscription";
-                                renewalOrder.ShippingServiceCode = "subscription-renewal";
-                                renewalOrder.ShippingServiceName = "Subscription Renewal";
+                                if (preloadedIsDigital)
+                                {
+                                    renewalOrder.Status = OrderStatus.Completed;
+                                    renewalOrder.CompletedDate = now;
+                                    renewalOrder.ShippingProviderKey = preloadedShippingProviderKey ?? "digital";
+                                    renewalOrder.ShippingServiceCode = preloadedShippingServiceCode ?? "digital-delivery";
+                                    renewalOrder.ShippingServiceName = preloadedShippingServiceName ?? "Digital Delivery";
+                                }
+                                else
+                                {
+                                    renewalOrder.Status = OrderStatus.ReadyToFulfill;
+                                    renewalOrder.CompletedDate = null;
+                                    renewalOrder.ShippingProviderKey = preloadedShippingProviderKey ?? "subscription";
+                                    renewalOrder.ShippingServiceCode = preloadedShippingServiceCode ?? "subscription-renewal";
+                                    renewalOrder.ShippingServiceName = preloadedShippingServiceName ?? "Subscription Renewal";
+                                }
 
                                 var unitAmt = currencyService.Round(renewalSubTotal / effectiveQty, currency);
-                                var renewalLine = LineItemFactory.CreateCustomLineItem(
-                                    renewalOrder.Id,
-                                    sub.PlanName,
-                                    preloadedSku ?? $"SUB-{sub.Id.ToString("N")[..8].ToUpperInvariant()}",
-                                    unitAmt,
-                                    preloadedCost,
-                                    effectiveQty,
-                                    isTaxable: applyTaxOnRenewal,
-                                    taxRate: applyTaxOnRenewal ? preloadedTaxRate : 0m);
-                                renewalLine.ProductId = sub.ProductId;
-                                renewalLine.TaxGroupId = preloadedTaxGroupId;
-                                renewalLine.AmountInStoreCurrency = lockedRate.HasValue
+                                var unitAmtInStoreCurrency = lockedRate.HasValue
                                     ? currencyService.Round(unitAmt * lockedRate.Value, storeCurrency)
-                                    : (string.Equals(currency, storeCurrency, StringComparison.OrdinalIgnoreCase) ? unitAmt : null);
-                                renewalLine.ExtendedData[Constants.ExtendedDataKeys.IsSubscription] = true;
+                                    : (string.Equals(currency, storeCurrency, StringComparison.OrdinalIgnoreCase) ? unitAmt : (decimal?)null);
+
+                                var renewalLine = LineItemFactory.CreateSubscriptionRenewalLineItem(
+                                    orderId: renewalOrder.Id,
+                                    productId: sub.ProductId,
+                                    name: sub.PlanName,
+                                    sku: preloadedSku ?? $"SUB-{sub.Id.ToString("N")[..8].ToUpperInvariant()}",
+                                    unitAmount: unitAmt,
+                                    cost: preloadedCost,
+                                    quantity: effectiveQty,
+                                    isTaxable: applyTaxOnRenewal,
+                                    taxRate: applyTaxOnRenewal ? preloadedTaxRate : 0m,
+                                    taxGroupId: preloadedTaxGroupId,
+                                    isDigitalProduct: preloadedIsDigital,
+                                    amountInStoreCurrency: unitAmtInStoreCurrency);
+
                                 renewalOrder.LineItems = [renewalLine];
                                 inv.Orders = [renewalOrder];
+                                createdOrderId = renewalOrder.Id;
                             }
 
                             var payment = paymentFactory.CreatePayment(
@@ -1308,6 +2814,10 @@ public class SubscriptionService(
                             payment.WebhookEventId = !string.IsNullOrWhiteSpace(data.ProviderInvoiceId)
                                 ? $"{alias}:subinv:{data.ProviderInvoiceId}"
                                 : transactionId;
+                            if (!string.IsNullOrWhiteSpace(data.ProviderInvoiceId))
+                            {
+                                inv.ExtendedData["ProviderInvoiceId"] = data.ProviderInvoiceId;
+                            }
                             inv.Payments ??= [];
                             inv.Payments.Add(payment);
 
@@ -1325,22 +2835,31 @@ public class SubscriptionService(
                             {
                                 sub.Status = SubscriptionStatus.Active;
                                 sub.IsPaused = false;
+                                sub.PausedAt = null;
+                                sub.ResumeAt = null;
                                 sub.NextBillingDate = data.NextBillingDateUtc ?? periodEnd;
                             }
                             sub.CurrentPeriodStart = periodStart;
                             sub.CurrentPeriodEnd = periodEnd;
+                            sub.NextDeliverySkippedUntilUtc = null;
                             if (data.Quantity.HasValue && data.Quantity.Value > 0)
                             {
                                 sub.Quantity = data.Quantity.Value;
                             }
+                            ClearDunningState(sub);
+                            sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionApprovalRedirectUrl);
+                            sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionPendingQuantity);
                             sub.DateUpdated = now;
 
                             await db.SaveChangesAsync(ct);
-                            return (Sub: sub, Inv: inv, IsDuplicate: false);
+                            return (Sub: sub, Inv: inv, OrderId: createdOrderId, WarehouseId: fallbackWarehouseId, Qty: effectiveQty, IsDuplicate: false);
                         });
 
                         renewedSub = outcome.Sub;
                         renewalInvoice = outcome.Inv;
+                        renewalOrderId = outcome.OrderId;
+                        renewalWarehouseId = outcome.WarehouseId;
+                        renewalQuantity = outcome.Qty;
                         duplicate = outcome.IsDuplicate;
                         scope.Complete();
                     }
@@ -1400,9 +2919,125 @@ public class SubscriptionService(
             return result;
         }
 
-        if (!duplicate)
+        if (!duplicate && renewalInvoice != null)
         {
-            await notificationPublisher.PublishAsync(new SubscriptionRenewedNotification(renewedSub, renewalInvoice), CancellationToken.None);
+            // Post-commit fulfilment & digital delivery run in separate short scopes so they never roll back the paid renewal invoice
+            if (preloadedIsDigital)
+            {
+                if (digitalProductService != null)
+                {
+                    try
+                    {
+                        var linksResult = await digitalProductService.CreateDownloadLinksWithStatusAsync(
+                            new CreateDownloadLinksParameters { InvoiceId = renewalInvoice.Id },
+                            CancellationToken.None);
+                        if (linksResult.Success && linksResult.ResultObject is { CreatedNewLinks: true, Links.Count: > 0 } created)
+                        {
+                            await PublishNotificationSafeAsync(
+                                new DigitalProductDeliveredNotification(renewalInvoice, created.Links),
+                                nameof(DigitalProductDeliveredNotification));
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogError(
+                            ex,
+                            "Failed to generate digital download links for renewal invoice {InvoiceId} of subscription {SubscriptionId}.",
+                            renewalInvoice.Id,
+                            renewedSub.Id);
+                    }
+                }
+            }
+            else if (renewalOrderId != Guid.Empty && renewalWarehouseId != Guid.Empty)
+            {
+                var shouldSubmitToFulfilment = true;
+                if (inventoryService != null)
+                {
+                    try
+                    {
+                        var reserveRes = await inventoryService.ReserveStockDetailedAsync(
+                            renewedSub.ProductId,
+                            renewalWarehouseId,
+                            Math.Max(1, renewalQuantity),
+                            cancellationToken: CancellationToken.None);
+
+                        if (!reserveRes.Success || reserveRes.ResultObject?.Reserved != true)
+                        {
+                            // Unreserved renewal (AllowBackorder == false & insufficient stock): place OnHold
+                            // rather than AwaitingStock so it never corrupts BackorderPromotionService's FIFO
+                            // backorder pool, steals reserved stock from ReadyToFulfill orders, or fires Waitlist emails.
+                            shouldSubmitToFulfilment = false;
+                            logger.LogWarning(
+                                "Insufficient stock reserving renewal order {OrderId} for subscription {SubscriptionId} (product {ProductId}, warehouse {WarehouseId}, qty {Qty}). Marking order OnHold.",
+                                renewalOrderId,
+                                renewedSub.Id,
+                                renewedSub.ProductId,
+                                renewalWarehouseId,
+                                renewalQuantity);
+                            await TransitionRenewalOrderStatusAsync(renewalOrderId, OrderStatus.OnHold, markBackorderedLine: false);
+                        }
+                        else if (reserveRes.ResultObject.IsBackordered)
+                        {
+                            shouldSubmitToFulfilment = false;
+                            logger.LogInformation(
+                                "Renewal order {OrderId} for subscription {SubscriptionId} (product {ProductId}, warehouse {WarehouseId}, qty {Qty}) reserved into backorder capacity. Marking order AwaitingStock.",
+                                renewalOrderId,
+                                renewedSub.Id,
+                                renewedSub.ProductId,
+                                renewalWarehouseId,
+                                renewalQuantity);
+                            await TransitionRenewalOrderStatusAsync(renewalOrderId, OrderStatus.AwaitingStock, markBackorderedLine: true);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        shouldSubmitToFulfilment = false;
+                        logger.LogError(
+                            ex,
+                            "Error reserving inventory for renewal order {OrderId} of subscription {SubscriptionId}. Marking order OnHold.",
+                            renewalOrderId,
+                            renewedSub.Id);
+                        try
+                        {
+                            await TransitionRenewalOrderStatusAsync(renewalOrderId, OrderStatus.OnHold, markBackorderedLine: false);
+                        }
+                        catch (Exception holdEx)
+                        {
+                            logger.LogError(
+                                holdEx,
+                                "Failed to mark renewal order {OrderId} OnHold after inventory error.",
+                                renewalOrderId);
+                        }
+                    }
+                }
+
+                if (shouldSubmitToFulfilment && fulfilmentSubmissionService != null)
+                {
+                    try
+                    {
+                        await fulfilmentSubmissionService.SubmitOrderAsync(
+                            new SubmitFulfilmentOrderParameters
+                            {
+                                OrderId = renewalOrderId,
+                                Source = FulfilmentSubmissionSource.PaymentCreated,
+                                RequirePaidInvoice = false
+                            },
+                            CancellationToken.None);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogError(
+                            ex,
+                            "Failed to submit renewal order {OrderId} for subscription {SubscriptionId} to fulfilment.",
+                            renewalOrderId,
+                            renewedSub.Id);
+                    }
+                }
+            }
+
+            await PublishNotificationSafeAsync(
+                new SubscriptionRenewedNotification(renewedSub, renewalInvoice),
+                nameof(SubscriptionRenewedNotification));
         }
 
         result.ResultObject = renewedSub;
@@ -1419,6 +3054,7 @@ public class SubscriptionService(
         var alias = paymentProviderAlias.Trim().ToLowerInvariant();
         Subscription? updated = null;
         var ignoredTerminal = false;
+        var effectiveReason = !string.IsNullOrWhiteSpace(reason) ? reason.Trim() : data.FailureReason?.Trim();
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -1426,6 +3062,8 @@ public class SubscriptionService(
             {
                 var sub = await db.Subscriptions
                     .ApplyStoreScope(storeContext, s => s.StoreId)
+                    .Include(s => s.Customer)
+                    .Include(s => s.Product)
                     .FirstOrDefaultAsync(
                         s => s.PaymentProviderAlias == alias && s.ProviderSubscriptionId == data.ProviderSubscriptionId,
                         ct);
@@ -1444,10 +3082,21 @@ public class SubscriptionService(
                     return sub;
                 }
 
+                var now = DateTime.UtcNow;
                 sub.Status = data.Status == SubscriptionStatus.Unpaid
                     ? SubscriptionStatus.Unpaid
                     : SubscriptionStatus.PastDue;
-                sub.DateUpdated = DateTime.UtcNow;
+
+                var failures = GetExtendedInt(sub, Constants.ExtendedDataKeys.SubscriptionPaymentFailureCount) + 1;
+                sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionPaymentFailureCount] = failures;
+                sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionLastPaymentFailedAtUtc] = now.ToString("O", CultureInfo.InvariantCulture);
+                if (!string.IsNullOrWhiteSpace(effectiveReason))
+                {
+                    sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionLastPaymentFailureReason] =
+                        effectiveReason.Length <= 500 ? effectiveReason : effectiveReason[..500];
+                }
+
+                sub.DateUpdated = now;
                 await db.SaveChangesAsync(ct);
                 return sub;
             });
@@ -1462,7 +3111,9 @@ public class SubscriptionService(
 
         if (!ignoredTerminal)
         {
-            await notificationPublisher.PublishAsync(new SubscriptionPaymentFailedNotification(updated, reason), ct);
+            await PublishNotificationSafeAsync(
+                new SubscriptionPaymentFailedNotification(updated, effectiveReason),
+                nameof(SubscriptionPaymentFailedNotification));
         }
 
         result.ResultObject = updated;
@@ -1484,12 +3135,30 @@ public class SubscriptionService(
         var ignoredTerminal = false;
         var effectiveTargetStatus = data.Status ?? targetStatus;
 
+        // Pre-fetch FX quote outside DB scope only when webhook changes Amount or CurrencyCode
+        string? storeCurrency = null;
+        ExchangeRates.Models.ExchangeRateQuote? fxQuote = null;
+        if (data.Amount.HasValue || !string.IsNullOrWhiteSpace(data.CurrencyCode))
+        {
+            var runtime = storeSettingsService != null
+                ? await storeSettingsService.GetRuntimeSettingsAsync(ct)
+                : null;
+            storeCurrency = runtime?.Merchello.StoreCurrencyCode ?? "USD";
+            if (!string.IsNullOrWhiteSpace(data.CurrencyCode) &&
+                !string.Equals(data.CurrencyCode.Trim(), storeCurrency, StringComparison.OrdinalIgnoreCase))
+            {
+                fxQuote = await exchangeRateCache.GetRateQuoteAsync(data.CurrencyCode.Trim().ToUpperInvariant(), storeCurrency, ct);
+            }
+        }
+
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             updated = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var sub = await db.Subscriptions
                     .ApplyStoreScope(storeContext, s => s.StoreId)
+                    .Include(s => s.Customer)
+                    .Include(s => s.Product)
                     .FirstOrDefaultAsync(
                         s => s.PaymentProviderAlias == alias && s.ProviderSubscriptionId == data.ProviderSubscriptionId,
                         ct);
@@ -1517,24 +3186,99 @@ public class SubscriptionService(
                 }
 
                 var now = DateTime.UtcNow;
+                // Defense-in-depth: Stripe uses TrialEnd to shift the next billing date during SkipNextDeliveryAsync.
+                // Never let a skip-shift webhook demote an Active subscription back to Trialing or overwrite TrialEndsAt.
+                var isSkipShiftWebhook =
+                    sub.Status == SubscriptionStatus.Active &&
+                    sub.NextDeliverySkippedUntilUtc.HasValue &&
+                    effectiveTargetStatus == SubscriptionStatus.Trialing &&
+                    data.TrialEndsAtUtc.HasValue &&
+                    Math.Abs((data.TrialEndsAtUtc.Value.ToUniversalTime() - sub.NextDeliverySkippedUntilUtc.Value.ToUniversalTime()).TotalMinutes) <= 5;
+                if (isSkipShiftWebhook)
+                {
+                    effectiveTargetStatus = SubscriptionStatus.Active;
+                }
+
                 sub.Status = effectiveTargetStatus;
                 sub.IsPaused = effectiveTargetStatus == SubscriptionStatus.Paused;
-                if (data.CancelAtPeriodEnd.HasValue) sub.CancelAtPeriodEnd = data.CancelAtPeriodEnd.Value;
+
+                if (effectiveTargetStatus == SubscriptionStatus.Paused)
+                {
+                    sub.PausedAt ??= now;
+                    if (data.ResumeAtUtc.HasValue)
+                    {
+                        sub.ResumeAt = data.ResumeAtUtc;
+                    }
+                }
+                else if (effectiveTargetStatus is SubscriptionStatus.Active or SubscriptionStatus.Trialing)
+                {
+                    sub.PausedAt = null;
+                    sub.ResumeAt = null;
+                    sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionApprovalRedirectUrl);
+                    sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionPendingQuantity);
+                    if (previousStatus is SubscriptionStatus.PastDue or SubscriptionStatus.Unpaid)
+                    {
+                        ClearDunningState(sub);
+                    }
+                }
+
+                if (data.CancelAtPeriodEnd.HasValue)
+                {
+                    sub.CancelAtPeriodEnd = data.CancelAtPeriodEnd.Value;
+                    if (data.CancelAtPeriodEnd.Value)
+                    {
+                        sub.CancelledAt ??= now;
+                        if (!string.IsNullOrWhiteSpace(data.CancellationReason))
+                        {
+                            sub.CancellationReason = data.CancellationReason;
+                        }
+                    }
+                    else if (effectiveTargetStatus is SubscriptionStatus.Active or SubscriptionStatus.Trialing)
+                    {
+                        sub.CancelledAt = null;
+                    }
+                }
+
                 if (data.CurrentPeriodStartUtc.HasValue) sub.CurrentPeriodStart = data.CurrentPeriodStartUtc;
                 if (data.CurrentPeriodEndUtc.HasValue) sub.CurrentPeriodEnd = data.CurrentPeriodEndUtc;
                 if (data.NextBillingDateUtc.HasValue) sub.NextBillingDate = data.NextBillingDateUtc;
-                if (data.TrialEndsAtUtc.HasValue) sub.TrialEndsAt = data.TrialEndsAtUtc;
+                if (data.TrialEndsAtUtc.HasValue && !isSkipShiftWebhook) sub.TrialEndsAt = data.TrialEndsAtUtc;
                 if (data.Quantity.HasValue && data.Quantity.Value > 0) sub.Quantity = data.Quantity.Value;
                 if (!string.IsNullOrWhiteSpace(data.ProviderPlanId)) sub.ProviderPlanId = data.ProviderPlanId;
+
+                if (!string.IsNullOrWhiteSpace(data.CurrencyCode))
+                {
+                    sub.CurrencyCode = data.CurrencyCode.Trim().ToUpperInvariant();
+                }
+
+                if (data.Amount.HasValue && data.Amount.Value > 0m)
+                {
+                    sub.Amount = currencyService.Round(data.Amount.Value, sub.CurrencyCode);
+                    var effectiveStoreCurrency = storeCurrency ?? sub.CurrencyCode;
+                    if (string.Equals(sub.CurrencyCode, effectiveStoreCurrency, StringComparison.OrdinalIgnoreCase))
+                    {
+                        sub.AmountInStoreCurrency = sub.Amount;
+                    }
+                    else if (fxQuote != null && fxQuote.Rate > 0m)
+                    {
+                        sub.AmountInStoreCurrency = currencyService.Round(sub.Amount * fxQuote.Rate, effectiveStoreCurrency);
+                    }
+                }
+
                 if (effectiveTargetStatus == SubscriptionStatus.Cancelled)
                 {
                     sub.CancelledAt ??= now;
+                    sub.NextBillingDate = null;
                     if (!string.IsNullOrWhiteSpace(data.CancellationReason)) sub.CancellationReason = data.CancellationReason;
+                    sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionApprovalRedirectUrl);
+                    sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionPendingQuantity);
                 }
                 else if (effectiveTargetStatus == SubscriptionStatus.Ended)
                 {
                     sub.EndedAt ??= now;
                     sub.NextBillingDate = null;
+                    sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionApprovalRedirectUrl);
+                    sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionPendingQuantity);
                 }
 
                 sub.DateUpdated = now;
@@ -1552,20 +3296,44 @@ public class SubscriptionService(
 
         if (!ignoredTerminal)
         {
-            switch (effectiveTargetStatus)
+            var scheduledCancelTriggered =
+                !previousCancelAtPeriodEnd &&
+                updated.CancelAtPeriodEnd &&
+                effectiveTargetStatus is SubscriptionStatus.Active or SubscriptionStatus.Trialing;
+            var resumedOrRecovered =
+                effectiveTargetStatus is SubscriptionStatus.Active or SubscriptionStatus.Trialing &&
+                (previousStatus is SubscriptionStatus.Paused or SubscriptionStatus.PastDue or SubscriptionStatus.Unpaid ||
+                 (previousCancelAtPeriodEnd && !updated.CancelAtPeriodEnd));
+
+            if (effectiveTargetStatus == SubscriptionStatus.Cancelled && previousStatus != SubscriptionStatus.Cancelled)
             {
-                case SubscriptionStatus.Cancelled when previousStatus != SubscriptionStatus.Cancelled:
-                    await notificationPublisher.PublishAsync(new SubscriptionCancelledNotification(updated, updated.CancelAtPeriodEnd, data.CancellationReason), ct);
-                    break;
-                case SubscriptionStatus.Paused when previousStatus != SubscriptionStatus.Paused:
-                    await notificationPublisher.PublishAsync(new SubscriptionPausedNotification(updated), ct);
-                    break;
-                case SubscriptionStatus.Active when previousStatus == SubscriptionStatus.Paused || (previousCancelAtPeriodEnd && !updated.CancelAtPeriodEnd):
-                    await notificationPublisher.PublishAsync(new SubscriptionResumedNotification(updated), ct);
-                    break;
-                case SubscriptionStatus.Ended when previousStatus != SubscriptionStatus.Ended:
-                    await notificationPublisher.PublishAsync(new SubscriptionEndedNotification(updated), ct);
-                    break;
+                await PublishNotificationSafeAsync(
+                    new SubscriptionCancelledNotification(updated, updated.CancelAtPeriodEnd, data.CancellationReason),
+                    nameof(SubscriptionCancelledNotification));
+            }
+            else if (scheduledCancelTriggered)
+            {
+                await PublishNotificationSafeAsync(
+                    new SubscriptionCancelledNotification(updated, true, data.CancellationReason),
+                    nameof(SubscriptionCancelledNotification));
+            }
+            else if (effectiveTargetStatus == SubscriptionStatus.Paused && previousStatus != SubscriptionStatus.Paused)
+            {
+                await PublishNotificationSafeAsync(
+                    new SubscriptionPausedNotification(updated),
+                    nameof(SubscriptionPausedNotification));
+            }
+            else if (resumedOrRecovered)
+            {
+                await PublishNotificationSafeAsync(
+                    new SubscriptionResumedNotification(updated),
+                    nameof(SubscriptionResumedNotification));
+            }
+            else if (effectiveTargetStatus == SubscriptionStatus.Ended && previousStatus != SubscriptionStatus.Ended)
+            {
+                await PublishNotificationSafeAsync(
+                    new SubscriptionEndedNotification(updated),
+                    nameof(SubscriptionEndedNotification));
             }
         }
 
@@ -1573,11 +3341,312 @@ public class SubscriptionService(
         return result;
     }
 
+    public async Task<CrudResult<Subscription>> ProcessTrialEndingWebhookAsync(
+        string paymentProviderAlias,
+        SubscriptionWebhookData data,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<Subscription>();
+        var alias = paymentProviderAlias.Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(data.ProviderSubscriptionId))
+        {
+            result.AddErrorMessage("ProviderSubscriptionId is required for trial-ending webhook.");
+            return result;
+        }
+
+        Subscription? updated = null;
+        var ignoredTerminal = false;
+
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            updated = await scope.ExecuteWriteWithContextAsync(async db =>
+            {
+                var sub = await db.Subscriptions
+                    .ApplyStoreScope(storeContext, s => s.StoreId)
+                    .Include(s => s.Customer)
+                    .Include(s => s.Product)
+                    .FirstOrDefaultAsync(
+                        s => s.PaymentProviderAlias == alias && s.ProviderSubscriptionId == data.ProviderSubscriptionId,
+                        ct);
+                if (sub == null) return null;
+
+                if (sub.Status is SubscriptionStatus.Cancelled or SubscriptionStatus.Ended)
+                {
+                    ignoredTerminal = true;
+                    return sub;
+                }
+
+                // Suppress bogus trial-ending webhooks triggered by Stripe's TrialEnd shift during SkipNextDeliveryAsync
+                if (sub.Status != SubscriptionStatus.Trialing &&
+                    sub.NextDeliverySkippedUntilUtc.HasValue &&
+                    data.TrialEndsAtUtc.HasValue &&
+                    Math.Abs((data.TrialEndsAtUtc.Value.ToUniversalTime() - sub.NextDeliverySkippedUntilUtc.Value.ToUniversalTime()).TotalMinutes) <= 5)
+                {
+                    ignoredTerminal = true;
+                    return sub;
+                }
+
+                if (data.TrialEndsAtUtc.HasValue)
+                {
+                    sub.TrialEndsAt = data.TrialEndsAtUtc;
+                }
+
+                if (data.NextBillingDateUtc.HasValue)
+                {
+                    sub.NextBillingDate = data.NextBillingDateUtc;
+                }
+
+                sub.DateUpdated = DateTime.UtcNow;
+                await db.SaveChangesAsync(ct);
+                return sub;
+            });
+            scope.Complete();
+        }
+
+        if (updated == null)
+        {
+            result.AddErrorMessage("Subscription not found.");
+            return result;
+        }
+
+        if (!ignoredTerminal)
+        {
+            await PublishNotificationSafeAsync(
+                new SubscriptionTrialEndingNotification(updated),
+                nameof(SubscriptionTrialEndingNotification));
+        }
+
+        result.ResultObject = updated;
+        return result;
+    }
+
+    public async Task<CrudResult<SubscriptionDetailDto>> SyncFromProviderAsync(Guid subscriptionId, CancellationToken ct = default)
+    {
+        var result = new CrudResult<SubscriptionDetailDto>();
+        var existing = await GetByIdAsync(subscriptionId, ct);
+        if (existing == null)
+        {
+            result.AddErrorMessage("Subscription not found.");
+            return result;
+        }
+
+        var storeScopeTarget = await ResolveStoreScopeMetadataAsync(existing.StoreId, ct);
+        using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+
+        var registered = await paymentProviderManager.GetProviderAsync(existing.PaymentProviderAlias, requireEnabled: false, ct);
+        if (registered?.Provider is not ISubscriptionPaymentProvider subProvider)
+        {
+            result.AddErrorMessage($"Payment provider '{existing.PaymentProviderAlias}' does not support subscription synchronization.");
+            return result;
+        }
+
+        var providerRes = await subProvider.GetProviderSubscriptionAsync(existing.ProviderSubscriptionId, ct);
+        if (!providerRes.Success)
+        {
+            result.AddErrorMessage(providerRes.ErrorMessage ?? "Failed to fetch subscription state from payment provider.");
+            return result;
+        }
+
+        var webhookData = new SubscriptionWebhookData
+        {
+            ProviderSubscriptionId = existing.ProviderSubscriptionId,
+            ProviderCustomerId = providerRes.ProviderCustomerId,
+            ProviderPlanId = providerRes.ProviderPlanId,
+            Status = providerRes.Status,
+            CurrentPeriodStartUtc = providerRes.CurrentPeriodStartUtc,
+            CurrentPeriodEndUtc = providerRes.CurrentPeriodEndUtc,
+            NextBillingDateUtc = providerRes.NextBillingDateUtc,
+            TrialEndsAtUtc = providerRes.TrialEndsAtUtc,
+            CancelAtPeriodEnd = providerRes.CancelAtPeriodEnd
+        };
+
+        var syncRes = await ProcessStatusWebhookAsync(existing.PaymentProviderAlias, webhookData, providerRes.Status, ct);
+        if (!syncRes.Success)
+        {
+            foreach (var msg in syncRes.Messages)
+            {
+                result.Messages.Add(msg);
+            }
+            return result;
+        }
+
+        // Preserve any freshly returned approval redirect URL when still awaiting buyer approval
+        if (!string.IsNullOrWhiteSpace(providerRes.ApprovalRedirectUrl) &&
+            providerRes.Status == SubscriptionStatus.Unpaid)
+        {
+            using var urlScope = efCoreScopeProvider.CreateScope();
+            await urlScope.ExecuteWriteWithContextAsync(async db =>
+            {
+                var sub = await db.Subscriptions
+                    .ApplyStoreScope(storeContext, s => s.StoreId)
+                    .FirstOrDefaultAsync(s => s.Id == subscriptionId, ct);
+                if (sub != null)
+                {
+                    sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionApprovalRedirectUrl] = providerRes.ApprovalRedirectUrl;
+                    sub.DateUpdated = DateTime.UtcNow;
+                    await db.SaveChangesAsync(ct);
+                }
+                return true;
+            });
+            urlScope.Complete();
+        }
+
+        var refreshed = await GetDetailByIdAsync(subscriptionId, ct);
+        if (refreshed == null)
+        {
+            result.AddErrorMessage("Subscription not found after synchronization.");
+            return result;
+        }
+
+        result.ResultObject = refreshed;
+        return result;
+    }
+
+    public async Task<int> LinkSavedPaymentMethodForInvoiceAsync(
+        Guid invoiceId,
+        Guid savedPaymentMethodId,
+        string? providerCustomerId = null,
+        CancellationToken ct = default)
+    {
+        if (invoiceId == Guid.Empty || savedPaymentMethodId == Guid.Empty)
+        {
+            return 0;
+        }
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var updatedCount = await scope.ExecuteWriteWithContextAsync(async db =>
+        {
+            var subIds = await db.SubscriptionInvoices
+                .AsNoTracking()
+                .Where(si => si.InvoiceId == invoiceId)
+                .Select(si => si.SubscriptionId)
+                .Distinct()
+                .ToListAsync(ct);
+            if (subIds.Count == 0)
+            {
+                return 0;
+            }
+
+            var subs = await db.Subscriptions
+                .ApplyStoreScope(storeContext, s => s.StoreId)
+                .Where(s => subIds.Contains(s.Id))
+                .ToListAsync(ct);
+
+            var count = 0;
+            var now = DateTime.UtcNow;
+            foreach (var sub in subs)
+            {
+                var changed = false;
+                if (!sub.SavedPaymentMethodId.HasValue)
+                {
+                    sub.SavedPaymentMethodId = savedPaymentMethodId;
+                    changed = true;
+                }
+
+                if (string.IsNullOrWhiteSpace(sub.ProviderCustomerId) && !string.IsNullOrWhiteSpace(providerCustomerId))
+                {
+                    sub.ProviderCustomerId = providerCustomerId;
+                    changed = true;
+                }
+
+                if (changed)
+                {
+                    sub.DateUpdated = now;
+                    count++;
+                }
+            }
+
+            if (count > 0)
+            {
+                await db.SaveChangesAsync(ct);
+            }
+
+            return count;
+        });
+        scope.Complete();
+        return updatedCount;
+    }
+
+    private async Task TransitionRenewalOrderStatusAsync(
+        Guid orderId,
+        OrderStatus targetStatus,
+        bool markBackorderedLine)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        await scope.ExecuteWriteWithContextAsync(async db =>
+        {
+            var order = await db.Orders
+                .Include(o => o.LineItems)
+                .FirstOrDefaultAsync(o => o.Id == orderId, CancellationToken.None);
+            if (order != null && order.Status == OrderStatus.ReadyToFulfill)
+            {
+                order.Status = targetStatus;
+                order.DateUpdated = DateTime.UtcNow;
+                if (markBackorderedLine && order.LineItems != null)
+                {
+                    foreach (var li in order.LineItems.Where(li => li.LineItemType == LineItemType.Product))
+                    {
+                        li.ExtendedData[Constants.ExtendedDataKeys.IsBackorder] = true;
+                    }
+                }
+                await db.SaveChangesAsync(CancellationToken.None);
+            }
+            return true;
+        });
+        scope.Complete();
+    }
+
+    private async Task PublishNotificationSafeAsync<TNotification>(TNotification notification, string notificationName)
+        where TNotification : Notifications.Base.MerchelloNotification
+    {
+        try
+        {
+            await notificationPublisher.PublishAsync(notification, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Error publishing {NotificationName}.", notificationName);
+        }
+    }
+
+    private async Task<Dictionary<string, SubscriptionProviderCapabilitiesDto>> LoadProviderCapabilitiesMapAsync(CancellationToken ct)
+    {
+        var map = new Dictionary<string, SubscriptionProviderCapabilitiesDto>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var providers = await paymentProviderManager.GetAvailableProvidersAsync(ct);
+            foreach (var registered in providers)
+            {
+                if (registered.Provider is ISubscriptionPaymentProvider subProvider &&
+                    !string.IsNullOrWhiteSpace(registered.Metadata.Alias))
+                {
+                    var caps = subProvider.SubscriptionCapabilities;
+                    map[registered.Metadata.Alias] = new SubscriptionProviderCapabilitiesDto
+                    {
+                        SupportsPause = caps.SupportsPause,
+                        SupportsQuantityChange = caps.SupportsQuantityChange,
+                        SupportsCustomerPortal = caps.SupportsCustomerPortal,
+                        SupportsTrialPeriods = caps.SupportsTrialPeriods,
+                        SupportsCancelAtPeriodEnd = caps.SupportsCancelAtPeriodEnd,
+                        SupportsSkipNextBilling = caps.SupportsSkipNextBilling,
+                        SupportsPaymentMethodChange = caps.SupportsPaymentMethodChange
+                    };
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Unable to resolve subscription provider capabilities map; falling back to default DTO values.");
+        }
+
+        return map;
+    }
+
     private async Task<(Guid StoreId, string? StoreKey, bool IsDefault, bool IsMultiStoreActive)?> ResolveStoreScopeMetadataAsync(
         Guid? storeId,
         CancellationToken ct)
     {
-        if (storeContext == null || !storeId.HasValue || storeId.Value == Guid.Empty)
+        if (storeContext == null)
         {
             return null;
         }
@@ -1585,19 +3654,36 @@ public class SubscriptionService(
         using var scope = efCoreScopeProvider.CreateScope();
         var meta = await scope.ExecuteWithContextAsync(async db =>
         {
-            var storeMeta = await db.MerchelloStores
-                .AsNoTracking()
-                .Where(s => s.Id == storeId.Value)
-                .Select(s => new { s.StoreKey, s.IsDefault })
-                .FirstOrDefaultAsync(ct);
             var isMultiStoreActive = await db.MerchelloStores
                 .AsNoTracking()
                 .CountAsync(s => s.IsActive, ct) > 1;
-            return (storeMeta?.StoreKey, storeMeta?.IsDefault ?? false, isMultiStoreActive);
+
+            if (storeId.HasValue && storeId.Value != Guid.Empty)
+            {
+                var storeMeta = await db.MerchelloStores
+                    .AsNoTracking()
+                    .Where(s => s.Id == storeId.Value)
+                    .Select(s => new { s.Id, s.StoreKey, s.IsDefault })
+                    .FirstOrDefaultAsync(ct);
+                return storeMeta == null
+                    ? (StoreId: storeId.Value, StoreKey: (string?)null, IsDefault: false, IsMultiStoreActive: true)
+                    : (StoreId: storeMeta.Id, StoreKey: (string?)storeMeta.StoreKey, IsDefault: storeMeta.IsDefault, IsMultiStoreActive: isMultiStoreActive || !storeMeta.IsDefault);
+            }
+
+            // Legacy default-store rows store StoreId == null; resolve the default store so All-Stores calls pick up default-store provider overrides
+            var defaultStore = await db.MerchelloStores
+                .AsNoTracking()
+                .Where(s => s.IsDefault)
+                .Select(s => new { s.Id, s.StoreKey, s.IsDefault })
+                .FirstOrDefaultAsync(ct);
+
+            return defaultStore == null
+                ? ((Guid StoreId, string? StoreKey, bool IsDefault, bool IsMultiStoreActive)?)null
+                : (StoreId: defaultStore.Id, StoreKey: (string?)defaultStore.StoreKey, IsDefault: true, IsMultiStoreActive: isMultiStoreActive);
         });
         scope.Complete();
 
-        return (storeId.Value, meta.StoreKey, meta.Item2, meta.isMultiStoreActive || !meta.Item2);
+        return meta;
     }
 
     private async Task<Subscription?> TryLoadDuplicateRenewalSubscriptionAsync(
@@ -1669,6 +3755,77 @@ public class SubscriptionService(
         };
     }
 
+    private static void ClearDunningState(Subscription sub)
+    {
+        sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionPaymentFailureCount);
+        sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionLastPaymentFailedAtUtc);
+        sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionLastPaymentFailureReason);
+    }
+
+    private static string? GetExtendedString(Subscription sub, string key)
+    {
+        if (sub.ExtendedData == null || !sub.ExtendedData.TryGetValue(key, out var raw))
+        {
+            return null;
+        }
+
+        var str = raw.UnwrapJsonElement()?.ToString();
+        return string.IsNullOrWhiteSpace(str) ? null : str.Trim();
+    }
+
+    private static Guid GetExtendedGuid(Subscription sub, string key)
+    {
+        var raw = GetExtendedString(sub, key);
+        return !string.IsNullOrWhiteSpace(raw) && Guid.TryParse(raw, out var parsed) ? parsed : Guid.Empty;
+    }
+
+    private static int GetExtendedInt(Subscription sub, string key)
+    {
+        if (sub.ExtendedData == null || !sub.ExtendedData.TryGetValue(key, out var raw))
+        {
+            return 0;
+        }
+
+        var unwrapped = raw.UnwrapJsonElement();
+        return unwrapped switch
+        {
+            int i => i,
+            long l => (int)l,
+            decimal d => (int)d,
+            double dbl => (int)dbl,
+            string s when int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) => parsed,
+            _ => 0
+        };
+    }
+
+    private static DateTime? GetExtendedDateTime(Subscription sub, string key)
+    {
+        var raw = GetExtendedString(sub, key);
+        return !string.IsNullOrWhiteSpace(raw) &&
+               DateTime.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var parsed)
+            ? parsed
+            : null;
+    }
+
+    private static string? GetSafeApprovalRedirectUrl(Subscription sub)
+    {
+        var hasPendingRevision = GetExtendedInt(sub, Constants.ExtendedDataKeys.SubscriptionPendingQuantity) > 0;
+        if (sub.Status != SubscriptionStatus.Unpaid && !hasPendingRevision)
+        {
+            return null;
+        }
+
+        var raw = GetExtendedString(sub, Constants.ExtendedDataKeys.SubscriptionApprovalRedirectUrl);
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        return Uri.TryCreate(raw, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps
+            ? uri.AbsoluteUri
+            : null;
+    }
+
     private static bool IsUniqueConstraintViolation(DbUpdateException ex)
     {
         for (Exception? current = ex; current != null; current = current.InnerException)
@@ -1715,8 +3872,144 @@ public class SubscriptionService(
         return false;
     }
 
-    private static SubscriptionListItemDto MapListItem(Subscription s) =>
-        new()
+    private static decimal? GetExtendedDecimal(Subscription sub, string key)
+    {
+        if (sub.ExtendedData == null || !sub.ExtendedData.TryGetValue(key, out var raw))
+        {
+            return null;
+        }
+
+        var unwrapped = raw.UnwrapJsonElement();
+        if (unwrapped is decimal d)
+        {
+            return d;
+        }
+
+        return unwrapped != null &&
+               decimal.TryParse(Convert.ToString(unwrapped, CultureInfo.InvariantCulture), NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed)
+            ? parsed
+            : null;
+    }
+
+    private static bool IsSavedMethodExpired(int? expiryMonth, int? expiryYear)
+    {
+        if (!expiryMonth.HasValue || !expiryYear.HasValue)
+        {
+            return false;
+        }
+
+        var now = DateTime.UtcNow;
+        var fullYear = expiryYear.Value < 100 ? 2000 + expiryYear.Value : expiryYear.Value;
+        return fullYear < now.Year || (fullYear == now.Year && expiryMonth.Value < now.Month);
+    }
+
+    private static Address? CloneAddressOrNull(Address? source)
+    {
+        if (source == null ||
+            (string.IsNullOrWhiteSpace(source.AddressOne) &&
+             string.IsNullOrWhiteSpace(source.TownCity) &&
+             string.IsNullOrWhiteSpace(source.CountryCode)))
+        {
+            return null;
+        }
+
+        return new Address
+        {
+            Name = source.Name,
+            Company = source.Company,
+            AddressOne = source.AddressOne,
+            AddressTwo = source.AddressTwo,
+            TownCity = source.TownCity,
+            CountyState = source.CountyState != null
+                ? new CountyState { Name = source.CountyState.Name, RegionCode = source.CountyState.RegionCode }
+                : new CountyState(),
+            Country = source.Country,
+            CountryCode = source.CountryCode,
+            PostalCode = source.PostalCode,
+            Email = source.Email,
+            Phone = source.Phone
+        };
+    }
+
+    private static AddressDto? MapAddressDto(Address? address)
+    {
+        if (address == null ||
+            (string.IsNullOrWhiteSpace(address.AddressOne) &&
+             string.IsNullOrWhiteSpace(address.TownCity) &&
+             string.IsNullOrWhiteSpace(address.CountryCode)))
+        {
+            return null;
+        }
+
+        return new AddressDto
+        {
+            Name = address.Name,
+            Company = address.Company,
+            AddressOne = address.AddressOne,
+            AddressTwo = address.AddressTwo,
+            TownCity = address.TownCity,
+            CountyState = address.CountyState?.Name,
+            RegionCode = address.CountyState?.RegionCode,
+            PostalCode = address.PostalCode,
+            Country = address.Country,
+            CountryCode = address.CountryCode,
+            Email = address.Email,
+            Phone = address.Phone
+        };
+    }
+
+    private static async Task<Dictionary<Guid, string>> LoadSavedPaymentMethodLabelsAsync(
+        MerchelloDbContext db,
+        IReadOnlyCollection<Subscription> subscriptions,
+        CancellationToken ct)
+    {
+        var ids = subscriptions
+            .Where(s => s.SavedPaymentMethodId.HasValue && s.SavedPaymentMethodId.Value != Guid.Empty)
+            .Select(s => s.SavedPaymentMethodId!.Value)
+            .Distinct()
+            .ToList();
+
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+
+        var rows = await db.SavedPaymentMethods
+            .AsNoTracking()
+            .Where(m => ids.Contains(m.Id))
+            .Select(m => new { m.Id, m.DisplayLabel, m.CardBrand, m.Last4 })
+            .ToListAsync(ct);
+
+        var map = new Dictionary<Guid, string>(rows.Count);
+        foreach (var row in rows)
+        {
+            var label = !string.IsNullOrWhiteSpace(row.DisplayLabel)
+                ? row.DisplayLabel
+                : (!string.IsNullOrWhiteSpace(row.Last4) ? $"{row.CardBrand ?? "Card"} ending in {row.Last4}" : "Saved payment method");
+            map[row.Id] = label;
+        }
+
+        return map;
+    }
+
+    private static SubscriptionListItemDto MapListItem(
+        Subscription s,
+        IReadOnlyDictionary<string, SubscriptionProviderCapabilitiesDto>? capabilitiesMap = null,
+        IReadOnlyDictionary<Guid, string>? savedPaymentMethodLabels = null)
+    {
+        SubscriptionProviderCapabilitiesDto? capabilities = null;
+        if (capabilitiesMap != null && !string.IsNullOrWhiteSpace(s.PaymentProviderAlias))
+        {
+            capabilitiesMap.TryGetValue(s.PaymentProviderAlias, out capabilities);
+        }
+
+        string? savedMethodLabel = null;
+        if (s.SavedPaymentMethodId.HasValue && savedPaymentMethodLabels != null)
+        {
+            savedPaymentMethodLabels.TryGetValue(s.SavedPaymentMethodId.Value, out savedMethodLabel);
+        }
+
+        return new SubscriptionListItemDto
         {
             Id = s.Id,
             StoreId = s.StoreId,
@@ -1726,11 +4019,16 @@ public class SubscriptionService(
                 ? string.Empty
                 : string.Join(" ", new[] { s.Customer.FirstName, s.Customer.LastName }.Where(x => !string.IsNullOrWhiteSpace(x))),
             ProductId = s.ProductId,
+            SellingPlanId = s.SellingPlanId,
+            SellingPlanName = s.SellingPlan?.Name,
             PlanName = s.PlanName,
             PaymentProviderAlias = s.PaymentProviderAlias,
             ProviderSubscriptionId = s.ProviderSubscriptionId,
+            SavedPaymentMethodId = s.SavedPaymentMethodId,
+            SavedPaymentMethodLabel = savedMethodLabel,
             Status = s.Status,
-            StatusLabel = s.Status.ToString(),
+            StatusLabel = s.Status.GetStatusLabel(),
+            StatusCssClass = s.Status.GetStatusCssClass(),
             BillingInterval = s.BillingInterval,
             BillingIntervalCount = s.BillingIntervalCount,
             Amount = s.Amount,
@@ -1742,13 +4040,38 @@ public class SubscriptionService(
             CurrentPeriodStart = s.CurrentPeriodStart,
             CurrentPeriodEnd = s.CurrentPeriodEnd,
             NextBillingDate = s.NextBillingDate,
+            SkippedBillingCyclesCount = s.SkippedBillingCyclesCount,
+            NextDeliverySkippedUntilUtc = s.NextDeliverySkippedUntilUtc,
             CancelAtPeriodEnd = s.CancelAtPeriodEnd,
             IsPaused = s.IsPaused,
+            IsDigitalProduct = s.Product?.ProductRoot?.IsDigitalProduct ?? false,
+            ShippingAddress = MapAddressDto(s.ShippingAddress),
+            EstimatedShippingCost = GetExtendedDecimal(s, Constants.ExtendedDataKeys.SubscriptionShippingCost),
+            ShippingServiceName = GetExtendedString(s, Constants.ExtendedDataKeys.SubscriptionShippingServiceName),
+            PaymentFailureCount = GetExtendedInt(s, Constants.ExtendedDataKeys.SubscriptionPaymentFailureCount),
+            ApprovalRedirectUrl = GetSafeApprovalRedirectUrl(s),
+            Capabilities = capabilities,
             DateCreated = s.DateCreated
         };
+    }
 
-    private static SubscriptionDetailDto MapDetail(Subscription s)
+    private static SubscriptionDetailDto MapDetail(
+        Subscription s,
+        IReadOnlyDictionary<string, SubscriptionProviderCapabilitiesDto>? capabilitiesMap = null,
+        IReadOnlyDictionary<Guid, string>? savedPaymentMethodLabels = null)
     {
+        SubscriptionProviderCapabilitiesDto? capabilities = null;
+        if (capabilitiesMap != null && !string.IsNullOrWhiteSpace(s.PaymentProviderAlias))
+        {
+            capabilitiesMap.TryGetValue(s.PaymentProviderAlias, out capabilities);
+        }
+
+        string? savedMethodLabel = null;
+        if (s.SavedPaymentMethodId.HasValue && savedPaymentMethodLabels != null)
+        {
+            savedPaymentMethodLabels.TryGetValue(s.SavedPaymentMethodId.Value, out savedMethodLabel);
+        }
+
         var dto = new SubscriptionDetailDto
         {
             Id = s.Id,
@@ -1759,14 +4082,20 @@ public class SubscriptionService(
                 ? string.Empty
                 : string.Join(" ", new[] { s.Customer.FirstName, s.Customer.LastName }.Where(x => !string.IsNullOrWhiteSpace(x))),
             ProductId = s.ProductId,
+            SellingPlanId = s.SellingPlanId,
+            SellingPlanName = s.SellingPlan?.Name,
+            ProductName = s.Product?.Name ?? s.Product?.ProductRoot?.RootName,
+            ProductSku = s.Product?.Sku,
             PlanName = s.PlanName,
             PaymentProviderAlias = s.PaymentProviderAlias,
             ProviderSubscriptionId = s.ProviderSubscriptionId,
             ProviderCustomerId = s.ProviderCustomerId,
             ProviderPlanId = s.ProviderPlanId,
             SavedPaymentMethodId = s.SavedPaymentMethodId,
+            SavedPaymentMethodLabel = savedMethodLabel,
             Status = s.Status,
-            StatusLabel = s.Status.ToString(),
+            StatusLabel = s.Status.GetStatusLabel(),
+            StatusCssClass = s.Status.GetStatusCssClass(),
             BillingInterval = s.BillingInterval,
             BillingIntervalCount = s.BillingIntervalCount,
             Amount = s.Amount,
@@ -1778,6 +4107,8 @@ public class SubscriptionService(
             CurrentPeriodStart = s.CurrentPeriodStart,
             CurrentPeriodEnd = s.CurrentPeriodEnd,
             NextBillingDate = s.NextBillingDate,
+            SkippedBillingCyclesCount = s.SkippedBillingCyclesCount,
+            NextDeliverySkippedUntilUtc = s.NextDeliverySkippedUntilUtc,
             CancelAtPeriodEnd = s.CancelAtPeriodEnd,
             CancelledAt = s.CancelledAt,
             EndedAt = s.EndedAt,
@@ -1785,6 +4116,15 @@ public class SubscriptionService(
             IsPaused = s.IsPaused,
             PausedAt = s.PausedAt,
             ResumeAt = s.ResumeAt,
+            IsDigitalProduct = s.Product?.ProductRoot?.IsDigitalProduct ?? false,
+            ShippingAddress = MapAddressDto(s.ShippingAddress),
+            EstimatedShippingCost = GetExtendedDecimal(s, Constants.ExtendedDataKeys.SubscriptionShippingCost),
+            ShippingServiceName = GetExtendedString(s, Constants.ExtendedDataKeys.SubscriptionShippingServiceName),
+            PaymentFailureCount = GetExtendedInt(s, Constants.ExtendedDataKeys.SubscriptionPaymentFailureCount),
+            LastPaymentFailedAtUtc = GetExtendedDateTime(s, Constants.ExtendedDataKeys.SubscriptionLastPaymentFailedAtUtc),
+            LastPaymentFailureReason = GetExtendedString(s, Constants.ExtendedDataKeys.SubscriptionLastPaymentFailureReason),
+            ApprovalRedirectUrl = GetSafeApprovalRedirectUrl(s),
+            Capabilities = capabilities,
             DateCreated = s.DateCreated,
             DateUpdated = s.DateUpdated,
             Invoices = (s.SubscriptionInvoices ?? [])
@@ -1836,5 +4176,35 @@ public class SubscriptionService(
         }
 
         return subStoreRow.StoreId.MatchesStoreScope(storeContext);
+    }
+
+    private async Task LogSubscriptionAuditAsync(
+        Subscription subscription,
+        string actionDescription,
+        string detail,
+        Dictionary<string, object>? extendedData = null)
+    {
+        if (auditTrailService == null)
+        {
+            return;
+        }
+
+        try
+        {
+            await auditTrailService.LogAsync(new LogAuditEntryParameters
+            {
+                StoreId = subscription.StoreId ?? storeContext?.GetStampStoreId(),
+                EntityType = "Subscription",
+                EntityId = subscription.Id,
+                EntityReference = subscription.ProviderSubscriptionId,
+                Action = AuditAction.Updated,
+                ActionDescription = $"{actionDescription}: {detail}",
+                ExtendedData = extendedData
+            }, CancellationToken.None);
+        }
+        catch
+        {
+            // Non-fatal audit logging failure
+        }
     }
 }

@@ -111,7 +111,7 @@ export class MerchelloTermsModalElement extends LightDomElement {
             class="flex items-center justify-between px-5 py-4 border-b flex-shrink-0"
             style="border-color: var(--checkout-border, #e5e7eb);"
           >
-            <h3 id="terms-modal-title" class="font-heading text-lg font-semibold">
+            <h3 id="terms-modal-title" class="font-heading text-xl font-semibold">
               ${s.termsModalTitle}
             </h3>
             <button

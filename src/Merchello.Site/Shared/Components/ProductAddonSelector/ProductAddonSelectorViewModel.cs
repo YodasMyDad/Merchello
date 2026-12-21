@@ -1,7 +1,9 @@
+using Merchello.Core.Products.Models;
+
 namespace Merchello.Site.Shared.Components.ProductAddonSelector;
 
 /// <summary>
-/// ViewModel for rendering a product add-on option selector.
+/// ViewModel for rendering a product add-on or custom personalization option selector.
 /// </summary>
 public class ProductAddonSelectorViewModel
 {
@@ -11,12 +13,42 @@ public class ProductAddonSelectorViewModel
     public string OptionId { get; set; } = string.Empty;
 
     /// <summary>
+    /// The canonical custom property key submitted to the basket API for non-Select personalization inputs.
+    /// </summary>
+    public string PropertyKey { get; set; } = string.Empty;
+
+    /// <summary>
     /// The display name for the option.
     /// </summary>
     public string Name { get; set; } = string.Empty;
 
     /// <summary>
-    /// The UI type to render (checkbox, dropdown, colour, image, radiobutton).
+    /// The input control type (Select, Text, TextArea, Date, Number, FileUpload).
+    /// </summary>
+    public OptionInputType InputType { get; set; } = OptionInputType.Select;
+
+    /// <summary>
+    /// Optional maximum text length for Text / TextArea personalization inputs.
+    /// </summary>
+    public int? MaxLength { get; set; }
+
+    /// <summary>
+    /// Optional regular expression validation pattern for Text / TextArea / Number inputs.
+    /// </summary>
+    public string? ValidationRegex { get; set; }
+
+    /// <summary>
+    /// Optional allowlisted file extensions for FileUpload inputs.
+    /// </summary>
+    public List<string> AllowedFileExtensions { get; set; } = [];
+
+    /// <summary>
+    /// Optional maximum file upload size in bytes for FileUpload inputs.
+    /// </summary>
+    public long? MaxFileSizeBytes { get; set; }
+
+    /// <summary>
+    /// The UI type to render for Select options (checkbox, dropdown, colour, image, radiobutton).
     /// </summary>
     public string UiType { get; set; } = "checkbox";
 

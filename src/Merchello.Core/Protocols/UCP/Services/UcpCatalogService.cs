@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Localization.Dtos;
 using Merchello.Core.Localization.Services.Interfaces;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
@@ -519,12 +520,15 @@ public class UcpCatalogService(
         ProductRootTranslationDto? translation = null)
     {
         var allVariants = root.Products is { Count: > 0 } ? root.Products.ToList() : variants.ToList();
-        var minPrice = ConvertToMinorUnits(allVariants.Min(v => v.Price), displayCurrency, storeCurrency, displayRate);
-        var maxPrice = ConvertToMinorUnits(allVariants.Max(v => v.Price), displayCurrency, storeCurrency, displayRate);
+        var effectiveVariantPrices = allVariants
+            .Select(v => (Variant: v, Sale: v.GetEffectiveSalePricing()))
+            .ToList();
+        var minPrice = ConvertToMinorUnits(effectiveVariantPrices.Min(x => x.Sale.EffectivePrice), displayCurrency, storeCurrency, displayRate);
+        var maxPrice = ConvertToMinorUnits(effectiveVariantPrices.Max(x => x.Sale.EffectivePrice), displayCurrency, storeCurrency, displayRate);
 
-        var listPrices = allVariants
-            .Where(v => v.OnSale && v.PreviousPrice.HasValue && v.PreviousPrice.Value > v.Price)
-            .Select(v => v.PreviousPrice!.Value)
+        var listPrices = effectiveVariantPrices
+            .Where(x => x.Sale.IsOnSale && x.Sale.CompareAtPrice.HasValue && x.Sale.CompareAtPrice.Value > x.Sale.EffectivePrice)
+            .Select(x => x.Sale.CompareAtPrice!.Value)
             .ToList();
 
         object? listPriceRange = listPrices.Count > 0
@@ -614,11 +618,12 @@ public class UcpCatalogService(
         bool includeFulfillment,
         List<(string InputId, string Match)>? correlations)
     {
-        var priceMinor = ConvertToMinorUnits(variant.Price, displayCurrency, storeCurrency, displayRate);
-        object? listPrice = variant.OnSale && variant.PreviousPrice.HasValue && variant.PreviousPrice.Value > variant.Price
+        var variantSale = variant.GetEffectiveSalePricing();
+        var priceMinor = ConvertToMinorUnits(variantSale.EffectivePrice, displayCurrency, storeCurrency, displayRate);
+        object? listPrice = variantSale.IsOnSale && variantSale.CompareAtPrice.HasValue && variantSale.CompareAtPrice.Value > variantSale.EffectivePrice
             ? new
             {
-                amount = ConvertToMinorUnits(variant.PreviousPrice.Value, displayCurrency, storeCurrency, displayRate),
+                amount = ConvertToMinorUnits(variantSale.CompareAtPrice.Value, displayCurrency, storeCurrency, displayRate),
                 currency = displayCurrency
             }
             : null;

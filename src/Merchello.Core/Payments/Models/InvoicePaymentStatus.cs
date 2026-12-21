@@ -38,6 +38,11 @@ public enum InvoicePaymentStatus
     /// <summary>
     /// Invoice was paid but has been fully refunded.
     /// </summary>
-    Refunded = 50
+    Refunded = 50,
+
+    /// <summary>
+    /// Invoice payment funds were reversed due to a lost chargeback / dispute.
+    /// </summary>
+    ChargedBack = 60
 }
 

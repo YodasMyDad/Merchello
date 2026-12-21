@@ -5,6 +5,7 @@ using Merchello.Core.Fulfilment.Providers;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Services.Interfaces;
 using Merchello.Core.Shared.Models;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Routing;
 using Moq;
@@ -331,10 +332,16 @@ public class FulfilmentProvidersApiControllerTests
         Mock<IFulfilmentService> fulfilmentServiceMock,
         Mock<IFulfilmentSyncService> syncServiceMock)
     {
+        var authServiceMock = new Mock<IAuthorizationService>();
+        authServiceMock
+            .Setup(x => x.AuthorizeAsync(It.IsAny<System.Security.Claims.ClaimsPrincipal>(), It.IsAny<object?>(), It.IsAny<string>()))
+            .ReturnsAsync(AuthorizationResult.Success());
+
         return new FulfilmentProvidersApiController(
             providerManagerMock.Object,
             fulfilmentServiceMock.Object,
-            syncServiceMock.Object);
+            syncServiceMock.Object,
+            authorizationService: authServiceMock.Object);
     }
 
     private static Mock<IFulfilmentProvider> CreateProviderMock(FulfilmentProviderMetadata metadata)

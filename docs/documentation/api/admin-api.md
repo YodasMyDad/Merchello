@@ -1,5 +1,5 @@
 ---
-description: Authenticate to the Merchello Admin API with an Umbraco API User OAuth Bearer token, understand pagination and error formats, and browse all /umbraco/api/v1 route areas.
+description: Authenticate to the Merchello Admin API with Scoped M2M Admin API Keys (mk_live_*) or Umbraco API User OAuth Bearer tokens, understand pagination and error formats, and browse all /umbraco/api/v1 route areas.
 ---
 
 # Admin API Overview
@@ -15,10 +15,50 @@ The Admin API powers the Merchello backoffice UI and exposes full store manageme
 
 All Admin API controllers inherit from `MerchelloApiControllerBase` (`[BackOfficeRoute("api/v{version:apiVersion}")]`, `[Authorize(Policy = MerchelloAuthorizationPolicies.SectionAccessMerchello)]`, `[MapToApi("merchello")]`) and declare `[ApiVersion("1.0")]`. Every action additionally declares a granular capability policy (`MerchelloAuthorizationPolicies.*`, backed by Umbraco User Group `Merchello.*` permission verbs; see [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md)).
 
-- Uses Umbraco Management API authentication (OpenIddict OAuth 2.0 Bearer tokens or an authenticated backoffice user session).
-- Returns **`401 Unauthorized`** when no valid token/session is present and **`403 Forbidden`** when the authenticated user lacks access to **Merchello** (`Merchello.Section`), lacks the required `Merchello.*` capability verb, or exceeds their configured store-currency refund cap.
+- Supports **Scoped M2M Admin API Keys (`mk_live_*`)** (no Umbraco Backoffice user session or OAuth token exchange required) as well as **Umbraco Management API authentication** (OpenIddict OAuth 2.0 Bearer tokens or an authenticated backoffice user session). On **Umbraco 19 (Merchello `4.x`)**, `MerchelloAuthorizationPolicies` accepts both OpenIddict Bearer tokens and Umbraco 19's cookie-based backoffice authentication scheme (`Constants.Security.BackOfficeAuthenticationType`); because cookie auth carries no antiforgery token, all backoffice `GET` actions are strictly read-only and never mutate state.
+- Returns **`400 Bad Request`** if a request combines `X-Merchello-Api-Key` with a separate non-`mk_` `Authorization: Bearer` token (ambiguous dual credentials), **`401 Unauthorized`** when no valid key/token/session is present, **`429 Too Many Requests`** (with `Retry-After`) when an API key exceeds its per-minute rate limit or an IP exceeds `30` invalid API-key attempts per minute, and **`403 Forbidden`** when the caller lacks access to **Merchello** (`Merchello.Section`), lacks the required `Merchello.*` capability verb, targets a disallowed store, or exceeds their configured store-currency refund cap.
 
-### Authenticating with an Umbraco API User
+### Option 1: Scoped M2M Admin API Keys (`mk_live_*`)
+
+For ERP, PIM, middleware, Zapier/Make, and headless backend integrations, create a dedicated **Scoped M2M Admin API Key** directly in **Merchello → Configuration → Developer → API Keys** (`Merchello.Settings.Read` to view keys and permissions; `Merchello.Settings.Write` to create, update, rotate, revoke, or delete keys):
+
+<figure class="merch-shot" markdown>
+  <div class="merch-shot__chrome"><span class="merch-shot__dots"><span></span><span></span><span></span></span><span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-api-keys</span><span class="merch-shot__zoom-hint">Click to zoom</span></div>
+
+  ![Backoffice M2M Admin API Keys Workspace](../assets/screenshots/backoffice-api-keys.png)
+
+  <figcaption><strong>Scoped M2M Admin API Keys</strong> — Issue least-privilege <code>mk_live_*</code> keys with store scope, per-minute rate limits, expiration, and CIDR allowlists.</figcaption>
+</figure>
+
+1. Open **Merchello → Configuration → Developer → API Keys** and click **Create API Key**.
+2. Choose a **Store Scope** (pin to a single store or allow **All Stores** if permitted), select only the minimum **Merchello RBAC permissions** required, and optionally configure a **Rate Limit** (`1–10,000` req/min, default `120`), **Expiration**, and **IPv4/IPv6 CIDR Allowlist**.
+3. Copy the plaintext `mk_live_*` key from the one-time secret banner — Merchello stores only a per-key salted HMAC-SHA256 hash and cannot retrieve the secret again (rotate anytime to issue a replacement key).
+4. Pass the key on any `/umbraco/api/v1/*` request via **`X-Merchello-Api-Key`** or **`Authorization: Bearer mk_live_...`**:
+
+```bash
+curl -X GET "https://yourdomain.com/umbraco/api/v1/orders?page=1&pageSize=25" \
+  -H "X-Merchello-Api-Key: mk_live_YOUR_SECRET_KEY" \
+  -H "Accept: application/json"
+```
+
+```bash
+# Equivalent Bearer header format
+curl -X GET "https://yourdomain.com/umbraco/api/v1/products?page=1&pageSize=25" \
+  -H "Authorization: Bearer mk_live_YOUR_SECRET_KEY" \
+  -H "Accept: application/json"
+```
+
+**Built-in M2M API Key Security Guardrails:**
+
+- **Strict least-privilege RBAC:** A key's granted `Merchello.*` scopes are always enforced (even if `Merchello:Authorization:EnforcementMode` is set to `LegacySectionOnly`). Creators cannot grant permissions or stores they do not hold themselves.
+- **No automated refunds:** `Merchello.Payments.Refund` cannot be assigned to M2M API keys because refunds enforce per-user store-currency caps and require a human Backoffice session.
+- **No self-management:** API keys receive `403 Forbidden` on `/umbraco/api/v1/api-keys*` — keys can only be viewed (`Merchello.Settings.Read`), created, updated, rotated, revoked, or deleted (`Merchello.Settings.Write`) by an authenticated Umbraco Backoffice user.
+- **No ambiguous dual credentials:** Sending `X-Merchello-Api-Key` together with a non-`mk_` `Authorization: Bearer` token is rejected immediately with `400 Bad Request`.
+- **Invalid-key brute-force throttling:** Failed API key authentication attempts are throttled at **`30` attempts / min / IP** (`429 Too Many Requests` + `Retry-After`, bucket `commerce-api-key-auth-fail:{ip}`) before hitting the database.
+- **Store pinning:** A key pinned to a specific store automatically scopes all requests to that store and rejects conflicting `X-Merchello-Store` headers with `403 Forbidden`.
+- **Rate-limit headers & audit attribution:** Every authenticated API key response includes `X-RateLimit-Limit` and `X-RateLimit-Remaining` headers (returning `429 Too Many Requests` + `Retry-After` when exceeded), and all mutations are attributed in the [Compliance Audit Trail](../store-configuration/audit-trail.md) as `Source = "API"` (`API Key: <Name> (<Prefix>)`).
+
+### Option 2: Authenticating with an Umbraco API User
 
 For server-to-server automation (ERP, PIM, scheduled jobs, B2B backends), authenticate with an Umbraco API User using OAuth 2.0 `client_credentials`:
 
@@ -82,18 +122,18 @@ On multi-store installations, pass `X-Merchello-Store: {storeKey}` (or store `Gu
 
 | Area | Route prefix(es) under `/umbraco/api/v1` | Capabilities |
 | --- | --- | --- |
-| **Orders, Drafts, Statuses & Shipments** | `/orders/*`, `/shipments/*`, `/draft-orders*`, `/custom-order-statuses*`, `/document-templates*` | Query, create manual/draft orders (`POST /draft-orders`, payment links, quote PDFs, convert/cancel), edit/preview invoices, apply discounts, cancel, add notes, batch-mark paid, export CSV rows (`POST /orders/export`, requires `Orders.Read` + `Customers.Export`), custom order statuses (`PUT /orders/{orderId}/custom-status`), PDF/document templates, shipments, explicit-release fulfilment (`POST /orders/{orderId}/fulfillment/release`) |
-| **Payments, Gift Cards & Subscriptions** | `/invoices/{id}/payments*`, `/payments/*`, `/payment-links*`, `/saved-payment-methods/*`, `/gift-cards*`, `/subscriptions*` | Payment status, manual payments, manual capture (`POST /payments/{id}/capture`), authorization void (`POST /payments/{id}/void`), refund preview & processing with per-group refund caps, payment link lifecycle, vaulted methods, gift card issue/bulk/activate/suspend/cancel/reload/adjust/transactions, subscription metrics/pause/resume/cancel/quantity |
+| **Orders, Drafts, Returns, Statuses & Shipments** | `/orders/*`, `/shipments/*`, `/draft-orders*`, `/returns*`, `/return-reasons*`, `/invoices/{invoiceId}/returns*`, `/custom-order-statuses*`, `/document-templates*` | Query, create manual/draft orders (`POST /draft-orders`, payment links, quote PDFs, convert/cancel), edit/preview invoices, apply discounts, cancel, add notes, batch-mark paid, export CSV rows (`POST /orders/export`, requires `Orders.Read` + `Customers.Export`), full Returns/RMA lifecycle & configurable return reasons (`ReturnsApiController`), custom order statuses (`PUT /orders/{orderId}/custom-status`), PDF/document templates, shipments, explicit-release fulfilment (`POST /orders/{orderId}/fulfillment/release`) |
+| **Payments, Gift Cards & Subscriptions** | `/invoices/{id}/payments*`, `/payments/*`, `/payment-links*`, `/saved-payment-methods/*`, `/gift-cards*`, `/subscriptions*`, `/selling-plans*` | Payment status, manual payments, manual capture (`POST /payments/{id}/capture`), authorization void (`POST /payments/{id}/void`), refund preview & processing with per-group refund caps, payment link lifecycle, vaulted methods, gift card issue/bulk/activate/suspend/cancel/reload/adjust/transactions, subscription metrics/pause/resume/cancel/quantity/sync (`POST /subscriptions/{id}/sync`), and Subscribe & Save selling plan groups/plans (`SellingPlansApiController`) |
 | **Multi-Store, Markets & Localization** | `/stores*`, `/products/{id}/stores`, `/markets*`, `/price-lists*`, `/localization/*` | Storefront CRUD, domain/catalog/warehouse assignments, per-store provider override inspection/removal, markets, fixed price lists & entries, multi-language translations (products, collections, filters, shipping options, emails) |
-| **Products, Bundles, Filters &amp; Search** | `/products*`, `/products/{id}/bundle-components`, `/products/types*`, `/products/collections*`, `/filter-groups*`, `/filters*`, `/search-providers*` | Product root &amp; variant CRUD, bundle components (`ProductBundleConfigDto`), options/add-ons, types, collections, filter groups, shipping exclusions, pluggable search provider activation/settings/index rebuild &amp; stats |
-| **Product Feeds & Sync** | `/product-feeds*`, `/product-sync/*`, `/data-sync/*` | Multi-channel Google Shopping (XML + Promotions) and OpenAI (JSONL/JSON/CSV/TSV) product feed configuration, validation, metadata, Shopify-format CSV import/export runs, and multi-entity data sync |
+| **Products, Bundles, SEO, Reviews, Waitlist & Search** | `/products*`, `/products/{id}/bundle-components`, `/products/types*`, `/products/collections*`, `/products/seo/*`, `/products/url-history*`, `/products/redirects*`, `/filter-groups*`, `/filters*`, `/reviews*`, `/back-in-stock*`, `/search-providers*`, `/search/global` | Product root & variant CRUD, bundle components (`ProductBundleConfigDto`), options/add-ons, types, collections, filter groups, shipping exclusions, SEO sitemap summary, product URL history & 301/302 redirect import/export (`ProductSeoApiController`), product review moderation/replies/invitations (`ReviewsApiController`), Back-in-Stock Waitlist administration & manual notification processing (`BackInStockApiController`), pluggable search provider activation/settings/index rebuild & stats, and Backoffice global command-palette search (`BackofficeSearchApiController`) |
+| **Product Feeds & Sync** | `/product-feeds*`, `/product-sync/*`, `/data-sync/*` | Multi-channel Google Shopping (XML + Promotions), OpenAI (JSONL/JSON/CSV/TSV), and social catalog feeds (Meta/Facebook & Instagram, TikTok Catalog, Pinterest Catalog in CSV/TSV/XML + `.gz`), validation, metadata, Shopify-format CSV import/export runs, and multi-entity data sync |
 | **Customers, Privacy & Segments** | `/customers*`, `/customer-segments*` | Manual customer creation (`POST /customers`), zero-history delete (`DELETE /customers/{id}`), atomic customer merge (`/customers/merge/preview`, `/customers/merge`), GDPR privacy summary (`/privacy-summary`), DSAR JSON export (`/dsar-export`), Right-to-Erasure anonymization (`POST /customers/{id}/erase`), B2B tax exemptions, tags, statements, manual & automated segments |
 | **Discounts & Upsells** | `/discounts*`, `/upsells*`, `/abandoned-checkouts*` | Discount rules/codes/metrics, pre- & post-purchase upsell rules/analytics, abandoned checkout inspection & recovery resend |
-| **Shipping, Warehouses &amp; Tax** | `/warehouses*`, `/suppliers*`, `/shipping-options*`, `/shipping-costs*`, `/shipping-weight-tiers*`, `/shipping-price-tiers*`, `/shipping-quantity-tiers*`, `/shipping-postcode-rules*`, `/tax-groups*`, `/shipping-tax-overrides*` | Warehouses, warehouse inventory &amp; immutable stock movement ledger (`/warehouses/{id}/inventory`, `/stock/set`, `/stock/adjust`, `/warehouses/stock/transfer`, `/stock/movements`), service regions, suppliers, flat-rate destination/weight/price/quantity tiers &amp; postcode rules, tax groups/rates, regional shipping tax overrides |
-| **Providers** | `/payment-providers*`, `/shipping-providers*`, `/tax-providers*`, `/fulfilment-providers*`, `/exchange-rate-providers*`, `/address-lookup-providers*` | Install, configure, toggle, test connections, inspect sync logs, and simulate payment/fulfilment webhooks |
+| **Shipping, Warehouses, Inventory & Tax** | `/warehouses*`, `/inventory*`, `/suppliers*`, `/shipping-options*`, `/shipping-costs*`, `/shipping-weight-tiers*`, `/shipping-price-tiers*`, `/shipping-quantity-tiers*`, `/shipping-postcode-rules*`, `/tax-groups*`, `/shipping-tax-overrides*` | Warehouses, warehouse & cross-warehouse inventory and immutable stock movement ledger (`/inventory`, `/inventory/movements`, `/warehouses/{id}/inventory`, `/stock/set`, `/stock/adjust`, `/warehouses/stock/transfer`), service regions, suppliers, flat-rate destination/weight/price/quantity tiers & postcode rules, tax groups/rates, regional shipping tax overrides |
+| **Providers** | `/payment-providers*`, `/shipping-providers*`, `/tax-providers*`, `/fulfilment-providers*`, `/exchange-rate-providers*`, `/address-lookup-providers*`, `/search-providers*`, `/review-providers*` | Install, configure, toggle, test connections, inspect sync logs, and simulate payment/fulfilment webhooks across all provider types (including `ReviewProvidersApiController` for **Providers → Reviews** and `SearchProvidersApiController` for **Providers → Search**) |
 | **Email & Webhooks** | `/emails*`, `/webhooks*` | Email template config, topics/tokens/attachments, preview & test send; outbound webhook subscriptions & deliveries (see [Webhook API](webhook-api.md)) |
 | **Setup, Onboarding & Upgrade** | `/setup/*`, `/upgrade/*` | Initial Setup Wizard & Getting Started checklist (`SetupApiController`), plus v1 → v2 Upgrade Assistant auditing, user group access grants, `appsettings.json` import, legacy secret encryption, unpaid invoice handling, WorldPay/SFTP fixes, and secret generation (`UpgradeApiController`) |
-| **Permissions, Reporting & Settings** | `/permissions/current`, `/reporting/*`, `/settings*`, `/countries*` | Effective user permissions & refund cap introspection, sales summaries, time-series & AOV analytics, store configuration & mode switching, country/region lookups |
+| **Permissions, API Keys, Audit, Reporting & Settings** | `/permissions/current`, `/api-keys*`, `/audit*`, `/reporting/*`, `/settings*`, `/currencies*`, `/countries*` | Effective user permissions & refund cap introspection; human-Backoffice-only M2M Admin API key CRUD/rotate/revoke (`/api-keys*`); append-only store-scoped Compliance Audit Trail query, entity/user/correlation history & CSV/JSON/PDF export (`/audit*`); KPIs, multi-granularity time-series & COGS/profit breakdowns, best sellers, tax liability, product/SKU performance, dimensional sales, payment/FX reconciliation, inventory valuation & dead stock, customer LTV/cohorts, and streaming CSV/XLSX exports; store configuration & mode switching; supported currency catalog (`/currencies`) & country/region lookups |
 | **Built-In MCP & AI Proposals** | `/mcp/*`, `/mcp/proposals/*` *(plus public `/merchello/mcp`, `/merchello/oauth/*`, `/.well-known/oauth-*/merchello/*`)* | Backoffice MCP connection self-test, OAuth app grant revocation, scoped API key lifecycle, OAuth consent approval/denial (`McpAdminApiController`), and Backoffice-only guarded AI proposal review, CAS execution, zero-secret provider handoff completion, and cancellation (`McpProposalsApiController`) |
 | **Platform, Sync & Dev Tools** | `/config-sync/*`, `/actions*`, `/health-checks*`, `/ucp-test/*`, `/notifications`, `/seed-data/*`, `/ping` | Declarative config sync export/preview/import (`uSync`/`Deploy` parity), custom [Merchello Actions](../advanced/actions-system.md), store health checks, UCP flow test runner, notification/handler priority introspection, seed data install, connectivity ping |
 
@@ -111,6 +151,7 @@ Use the [Storefront API](storefront-api.md) and [Checkout API](checkout-api.md) 
 ## Related Guides
 
 - [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md)
+- [Compliance Audit Trail](../store-configuration/audit-trail.md)
 - [Built-In MCP Server](../ai/mcp-server.md)
 - [GDPR, Privacy & Merging](../customers/gdpr-and-privacy.md)
 - [OpenAPI / Swagger Documentation](openapi-swagger.md)

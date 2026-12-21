@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Locality.Models;
@@ -39,7 +40,8 @@ public class ShippingQuoteService(
     ILogger<ShippingQuoteService> logger,
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : IShippingQuoteService
+    IMerchelloMultiStoreService? multiStoreService = null,
+    ITaxService? taxService = null) : IShippingQuoteService
 {
     internal const int MaxExpandedPackagesPerLineItem = 200;
     internal const int MaxPackagesPerShipment = 500;
@@ -388,7 +390,7 @@ public class ShippingQuoteService(
         }
 
         var currency = string.IsNullOrWhiteSpace(currencyCode) ? _settings.StoreCurrencyCode : currencyCode;
-        var isTaxExemptBasket = IsTaxExemptBasket(basket);
+        var isTaxExemptBasket = ShippingGroupMetricsHelper.IsTaxExemptBasket(basket);
 
         // Include subtotal/discount/tax/currency flags in content hash so order-value shipping tiers never serve stale cached quotes
         var totalsPart = $"{basket.SubTotal.ToString(CultureInfo.InvariantCulture)}|{basket.Discount.ToString(CultureInfo.InvariantCulture)}|{basket.PricesIncludeTax}|{isTaxExemptBasket}|{basket.Currency}";
@@ -726,13 +728,10 @@ public class ShippingQuoteService(
 
             // Get effective packages (variant override or root default)
             var productPackages = GetEffectivePackages(product);
-            var addonWeightPerUnit = basket.LineItems
-                .Where(li => li.IsAddonLinkedToParent(lineItem))
-                .Select(li => GetDecimalFromExtendedData(li.ExtendedData, Constants.ExtendedDataKeys.WeightKg))
-                .Where(weight => weight > 0m)
-                .Sum();
             var quantity = Math.Max(lineItem.Quantity, 1);
-            var totalWeightForItem = (productPackages.Sum(p => p.Weight) + addonWeightPerUnit) * quantity;
+            var totalAddonWeight = ShippingGroupMetricsHelper.CalculateLinkedAddonTotalWeight(basket, lineItem, splitRatio: 1m);
+            var addonWeightPerUnit = totalAddonWeight > 0m ? totalAddonWeight / quantity : 0m;
+            var totalWeightForItem = (productPackages.Sum(p => p.Weight) * quantity) + totalAddonWeight;
 
             items.Add(new ShippingQuoteItem
             {
@@ -754,14 +753,22 @@ public class ShippingQuoteService(
             .Where(addon => addon.LineItemType == LineItemType.Addon &&
                             lineItems.Any(parent => addon.IsAddonLinkedToParent(parent)))
             .ToList();
-        var subtotal = lineItems.Sum(item => item.Amount * item.Quantity) +
-                       linkedAddons.Sum(addon => addon.Amount * addon.Quantity);
-        var isTaxExemptBasket = IsTaxExemptBasket(basket);
-        var itemsTax = basket.PricesIncludeTax || isTaxExemptBasket
-            ? 0m
-            : lineItems.Concat(linkedAddons)
-                .Where(item => item.IsTaxable && item.TaxRate > 0m)
-                .Sum(item => _currencyService.Round(item.Amount * item.Quantity * (item.TaxRate / 100m), storeCurrencyCode));
+        var runtimeSettings = _storeSettingsService != null
+            ? await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)
+            : null;
+        var effectiveSettings = runtimeSettings?.Merchello ?? _settings;
+        var homeTaxRatesByGroup = await ShippingGroupMetricsHelper.ResolveHomeTaxRatesByGroupAsync(
+            basket,
+            effectiveSettings,
+            taxService,
+            cancellationToken);
+        var (subtotal, itemsTax) = ShippingGroupMetricsHelper.ComputeBasketLineItemsNetAndTax(
+            lineItems.Concat(linkedAddons),
+            basket,
+            storeCurrencyCode,
+            _currencyService,
+            effectiveSettings.EnableCrossBorderDynamicVat,
+            homeTaxRatesByGroup);
 
         var request = new ShippingQuoteRequest
         {
@@ -780,10 +787,6 @@ public class ShippingQuoteService(
 
         return (request, errors, providers);
     }
-
-    private static bool IsTaxExemptBasket(Basket basket) =>
-        basket.GetProtectedExtendedData().TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var exemptVal) &&
-        bool.TryParse(exemptVal, out var parsedExempt) && parsedExempt;
 
     internal static void AddPackagesForLineItem(
         List<ShipmentPackage> packages,

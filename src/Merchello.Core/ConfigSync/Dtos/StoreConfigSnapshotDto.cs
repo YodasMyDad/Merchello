@@ -12,6 +12,7 @@ public class StoreConfigSnapshotDto
     public List<ConfigSyncTaxGroupDto> TaxGroups { get; set; } = [];
     public List<ConfigSyncMarketDto> Markets { get; set; } = [];
     public List<ConfigSyncCustomOrderStatusDto> CustomOrderStatuses { get; set; } = [];
+    public List<ConfigSyncReturnReasonDto> ReturnReasons { get; set; } = [];
     public List<ConfigSyncDocumentTemplateDto> DocumentTemplates { get; set; } = [];
     public List<ConfigSyncEmailTemplateDto> EmailTemplates { get; set; } = [];
     public List<ConfigSyncProviderMetadataDto> ProviderMetadata { get; set; } = [];

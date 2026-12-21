@@ -35,7 +35,34 @@
     "providersDiscoveredHint": "Furnizorii sunt detectați automat din pachetele instalate.",
     "saved": "Salvat",
     "unexpectedError": "Eroare neașteptată",
-    "unexpectedErrorOccurred": "A apărut o eroare neașteptată."
+    "unexpectedErrorOccurred": "A apărut o eroare neașteptată.",
+    "hideNamed": "Ascunde %0%",
+    "restrictedAllStoresBody": "Contul dvs. nu are acces la setările globale implicite ale furnizorilor. Selectați unul dintre magazinele atribuite mai jos pentru a vizualiza sau configura suprascrierile specifice magazinului.",
+    "showNamed": "Afișează %0%",
+    "storeOverrideSecretsHeadline": "Crearea unei suprascrieri pentru magazin",
+    "storeOverrideSecretsMessage": "Secretele globale moștenite nu sunt niciodată copiate în suprascrierile magazinului. Introduceți acreditările pentru acest magazin înainte de salvare.",
+    "overviewHeadline": "Categorii de furnizori",
+    "overviewIntro": "Selectați o categorie mai jos sau extindeți Furnizori în bara laterală pentru a configura integrări, acreditări și teste.",
+    "overviewPaymentsDesc": "Conectați gateway-uri de plată, portofele expres, salvarea cardurilor și metode de plată la checkout.",
+    "overviewShippingDesc": "Configurați furnizori de tarife de livrare în timp real precum FedEx, UPS sau pluginuri cu tarif fix.",
+    "overviewTaxDesc": "Alegeți între tabele fiscale manuale integrate sau furnizori de calcul fiscal în timp real.",
+    "overviewExchangeRatesDesc": "Automatizați cursurile valutare pentru prețuri multi-valută și raportare.",
+    "overviewAddressLookupDesc": "Activați completarea automată a adreselor și validarea codurilor poștale la checkout.",
+    "overviewFulfilmentDesc": "Integrați depozite 3PL, fluxuri de onorare furnizori și webhook-uri automate de expediere.",
+    "overviewReviewsDesc": "Alegeți recenziile native Merchello sau sincronizați cu platforme externe de recenzii.",
+    "overviewSearchDesc": "Configurați motoare de căutare pentru catalogul magazinului, starea indexării și reconstrucția indexului.",
+    "overviewActiveSingle": "Activ: %0%",
+    "overviewEnabledList": "%0% activate (%1%)",
+    "overviewEnabledListMore": "%0% activate (%1% +%2%)",
+    "scopeGlobal": "Global",
+    "scopeStoreOverride": "Suprascriere magazin",
+    "scopeInheritsGlobal": "Moștenește global",
+    "categoryGlobalHeadline": "%0% — Global",
+    "categoryStoreOverridesHeadline": "%0% — %1% (Suprascrieri magazin)",
+    "categoryGlobalDefaultsHeadline": "%0% — Valori globale",
+    "enterpriseModeRequiredHeadline": "Mod Enterprise necesar",
+    "enterpriseModeRequiredBody": "Furnizorii de onorare sunt disponibili în modul Enterprise (multi-depozit). Comutați magazinul în modul Enterprise în Setări magazin sau alegeți altă categorie.",
+    "backToProviders": "Toți furnizorii"
   },
   "merchelloPayments": {
     "loadingProviders": "Se încarcă furnizorii de plăți...",
@@ -421,6 +448,9 @@
     "requiresCredentials": "Necesită date de autentificare",
     "noCredentialsRequired": "Nu necesită date de autentificare",
     "connectionSuccess": "Conexiunea cu furnizorul a reușit",
-    "testInstructions": "Rulează un test pentru a confirma că acest furnizor se poate conecta și poate returna sugestii de adrese. Această acțiune nu stochează date ale clienților."
+    "testInstructions": "Rulează un test pentru a confirma că acest furnizor se poate conecta și poate returna sugestii de adrese. Această acțiune nu stochează date ale clienților.",
+    "configureBeforeActivatingHeadline": "Configurare necesară",
+    "configureBeforeActivatingMessage": "Configurați acreditările pentru %0% înainte de a-l activa pentru finalizarea comenzii.",
+    "setupRequired": "Configurare necesară"
   }
 }

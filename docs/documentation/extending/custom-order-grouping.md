@@ -62,7 +62,7 @@ Auto-discovered via [Extension Manager](extension-manager.md). Select in `appset
 | --- | --- |
 | **`OrderGroupingContext`** *(pre-loaded — avoids N+1)* | `Basket`, `BillingAddress`, `ShippingAddress`, `CustomerId?`, `CustomerEmail?`, `Products` (`IReadOnlyDictionary<Guid, Product>`), `Warehouses` (`IReadOnlyDictionary<Guid, Warehouse>`), `SelectedShippingOptions` (`GroupId -> SelectionKey`), `LineItemShippingSelections` (`LineItemId -> (WarehouseId, SelectionKey)` for order edits), `ExtendedData` |
 | **`OrderGroup`** | `GroupId` (deterministic `Guid`), `GroupName`, `WarehouseId?` (`null` for drop-ship/non-warehouse), `LineItems` (`ShippingLineItem`: `LineItemId`, `Name`, `ProductRootName`, `SelectedOptions`, `Sku`, `Quantity`, `Amount`), `AvailableShippingOptions`, `SelectedShippingOptionId` (`so:{guid}` or `dyn:{provider}:{serviceCode}`), `Metadata` |
-| **`OrderGroupingResult`** (`IResult`) | `Groups`, `Errors`, `StockErrors`, `SubTotal`, `Tax`, `Total`, `Success` (`Errors.Count == 0 && Groups.Count > 0`), `Fail(string \| IEnumerable<string>)` |
+| **`OrderGroupingResult`** (`IResult`) | `Groups`, `AvailablePickupLocations` (`List<ShippingOptionInfo>` for store-allowed Click & Collect pickup locations), `Errors`, `StockErrors`, `SubTotal`, `Tax`, `Total`, `Success` (`Errors.Count == 0 && Groups.Count > 0`), `Fail(string \| IEnumerable<string>)` |
 
 ## Notifications & Rules
 
@@ -73,7 +73,7 @@ Auto-discovered via [Extension Manager](extension-manager.md). Select in `appset
 - **Validate early:** Fail when `ShippingAddress.CountryCode` is empty.
 - **Unwrap `ExtendedData`:** Always call `.UnwrapJsonElement()` before converting/stringifying `Dictionary<string, object>` values ([Umbraco EF Core Notes](../advanced/umbraco-ef-core.md#sqlite-serialization-pitfalls)).
 - **No `Task.WhenAll` over DB/service calls** (`EFCoreScope` `AsyncLocal`).
-- **Preserve selection keys:** Set `SelectedShippingOptionId` to `so:{guid}` or `dyn:{providerKey}:{serviceCode}` ([Shipping Providers](creating-shipping-providers.md#shipping-selection-key-contract-common-mistakes)).
+- **Preserve selection keys:** Set `SelectedShippingOptionId` to `so:{guid}`, `dyn:{providerKey}:{serviceCode}`, or `pickup:{warehouseId}` ([Shipping Providers](creating-shipping-providers.md#shipping-selection-key-contract-common-mistakes)).
 
 ## Related Guides
 

@@ -22,10 +22,30 @@ projects=(
   "Merchello.Automate"
   "Merchello.uSync"
   "Merchello.Deploy"
+  "Merchello.Search"
   "Merchello.Testing"
 )
 
 failures=0
+
+# Fail closed if any new packable .csproj under src/ is omitted from projects above.
+declare -A declared_projects=()
+for project in "${projects[@]}"; do
+  declared_projects["${project}"]=1
+done
+
+while IFS= read -r csproj; do
+  [[ -z "${csproj}" ]] && continue
+  proj_name="$(basename "${csproj}" .csproj)"
+  if [[ "${proj_name}" == "Merchello.StarterSite.Template" ]]; then
+    continue
+  fi
+  if [[ -z "${declared_projects[${proj_name}]+x}" ]]; then
+    echo "ERROR: Packable project '${proj_name}' (${csproj}) is missing from scripts/ci/assert-symbol-packages.sh." >&2
+    failures=$((failures + 1))
+  fi
+done < <(grep -rl "<GeneratePackageOnBuild>true</GeneratePackageOnBuild>" "${repo_root}/src" --include="*.csproj" || true)
+
 for project in "${projects[@]}"; do
   project_file="${repo_root}/src/${project}/${project}.csproj"
   if ! evaluated="$(dotnet msbuild "${project_file}" -nologo -p:Configuration=Release \

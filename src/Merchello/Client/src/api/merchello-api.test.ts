@@ -1038,4 +1038,57 @@ describe("merchello api client", () => {
     expect(outstandingUrl).toContain("sortBy=total");
     expect(outstandingUrl).toContain("sortDirection=desc");
   });
+
+  it("falls back to HTTP status error instead of exposing raw HTML or DeveloperExceptionPage headers", async () => {
+    const devExceptionBody = [
+      "System.InvalidOperationException: Nullable object must have a value.",
+      "   at Microsoft.Data.SqlClient.SqlDataReader.GetBoolean(Int32 i)",
+      "",
+      "HEADERS",
+      "=======",
+      "Cookie: UMB_UCONTEXT=secret-session-cookie",
+    ].join("\n");
+
+    fetchMock
+      .mockResolvedValueOnce(
+        createMockResponse({
+          ok: false,
+          status: 500,
+          statusText: "Internal Server Error",
+          contentType: "text/plain",
+          textData: devExceptionBody,
+        })
+      )
+      .mockResolvedValueOnce(
+        createMockResponse({
+          ok: false,
+          status: 502,
+          statusText: "Bad Gateway",
+          contentType: "text/html",
+          textData: "<!DOCTYPE html><html><body>502 Bad Gateway</body></html>",
+        })
+      )
+      .mockResolvedValueOnce(
+        createMockResponse({
+          ok: false,
+          status: 400,
+          statusText: "Bad Request",
+          contentType: "text/plain",
+          textData: "x".repeat(350),
+        })
+      );
+
+    const devExceptionResult = await MerchelloApi.getSettings();
+    expect(devExceptionResult.error?.message).toBe("HTTP 500: Internal Server Error");
+    expect(devExceptionResult.error?.message).not.toContain("HEADERS");
+    expect(devExceptionResult.error?.message).not.toContain("UMB_UCONTEXT");
+
+    const htmlResult = await MerchelloApi.getSettings();
+    expect(htmlResult.error?.message).toBe("HTTP 502: Bad Gateway");
+    expect(htmlResult.error?.message).not.toContain("<html");
+
+    const longTextResult = await MerchelloApi.getSettings();
+    expect(longTextResult.error?.message?.length).toBe(300);
+    expect(longTextResult.error?.message?.endsWith("...")).toBe(true);
+  });
 });

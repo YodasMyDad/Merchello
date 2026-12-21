@@ -494,10 +494,17 @@ public sealed class NoTaskWhenAllOverDbTouchingServicesAnalyzer : DiagnosticAnal
             return true;
         }
 
-        // Merchello Core data-access services and provider managers (excluding known non-DB helpers/caches/HTTP dispatchers)
-        if (ns.StartsWith("Merchello.Core.", StringComparison.Ordinal) &&
+        // Merchello data-access services, provider managers, engines, resolvers, evaluators, processors, and strategies
+        // (excluding known non-DB helpers/caches/HTTP dispatchers and test assemblies)
+        if (ns.StartsWith("Merchello.", StringComparison.Ordinal) &&
+            !ns.StartsWith("Merchello.Tests.", StringComparison.Ordinal) &&
             (typeName.EndsWith("Service", StringComparison.Ordinal) ||
-             typeName.EndsWith("ProviderManager", StringComparison.Ordinal)) &&
+             typeName.EndsWith("ProviderManager", StringComparison.Ordinal) ||
+             typeName.EndsWith("Engine", StringComparison.Ordinal) ||
+             typeName.EndsWith("Resolver", StringComparison.Ordinal) ||
+             typeName.EndsWith("Evaluator", StringComparison.Ordinal) ||
+             typeName.EndsWith("Processor", StringComparison.Ordinal) ||
+             typeName.EndsWith("Strategy", StringComparison.Ordinal)) &&
             !NonDbMerchelloServiceNames.Contains(typeName))
         {
             return true;

@@ -76,7 +76,11 @@ public class ShopifyCsvSourceAdapter : IImportSourceAdapter
         ["Packed Length"] = "PackedLength",
         ["Packed Width"] = "PackedWidth",
         ["Packed Height"] = "PackedHeight",
-        ["Packed Dimension Unit"] = "PackedDimensionUnit"
+        ["Packed Dimension Unit"] = "PackedDimensionUnit",
+        ["Variant Packed Length"] = "PackedLength",
+        ["Variant Packed Width"] = "PackedWidth",
+        ["Variant Packed Height"] = "PackedHeight",
+        ["Variant Packed Dimension Unit"] = "PackedDimensionUnit"
     };
 
     private static readonly Dictionary<string, string> CustomerHeaderMap = new(StringComparer.OrdinalIgnoreCase)
@@ -124,6 +128,15 @@ public class ShopifyCsvSourceAdapter : IImportSourceAdapter
         ["Notes"] = "Notes",
         ["Note Attributes"] = "NoteAttributes",
         ["Currency"] = "Currency",
+        ["Exchange Rate"] = "ExchangeRate",
+        ["Pricing Exchange Rate"] = "ExchangeRate",
+        ["Merchello:ExchangeRate"] = "ExchangeRate",
+        ["Shop Currency"] = "StoreCurrency",
+        ["Store Currency"] = "StoreCurrency",
+        ["Merchello:StoreCurrency"] = "StoreCurrency",
+        ["Shop Total"] = "StoreTotal",
+        ["Store Total"] = "StoreTotal",
+        ["Merchello:StoreTotal"] = "StoreTotal",
         ["Subtotal"] = "Subtotal",
         ["Shipping"] = "Shipping",
         ["Taxes"] = "Taxes",
@@ -141,6 +154,8 @@ public class ShopifyCsvSourceAdapter : IImportSourceAdapter
         ["Tracking Number"] = "TrackingNumber",
         ["Tracking Company"] = "TrackingCompany",
         ["Tracking URL"] = "TrackingUrl",
+        ["Merchello:FulfillmentsJson"] = "FulfillmentsJson",
+        ["Fulfillments JSON"] = "FulfillmentsJson",
         ["Lineitem quantity"] = "LineitemQuantity",
         ["Lineitem name"] = "LineitemName",
         ["Lineitem price"] = "LineitemPrice",

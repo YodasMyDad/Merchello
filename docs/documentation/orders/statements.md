@@ -8,16 +8,18 @@ For B2B account customers, [`IStatementService`](https://github.com/YodasMyDad/M
 
 ```text
 STATEMENT - Jane's Hardware Ltd (01/01/2026 - 31/03/2026)
-Opening Balance:                               250.00
-Date   Type     Reference   Debit   Credit    Balance
-15/01  Invoice  INV-0089   430.00              680.00
-22/01  Payment  INV-0089            250.00     430.00
-01/02  Invoice  INV-0102   280.00              710.00
-10/03  Refund   INV-0102    50.00              760.00
-Closing Balance:                               760.00
+Opening Balance:                                     250.00
+Date   Type         Reference   Debit   Credit      Balance
+15/01  Invoice      INV-0089   430.00                680.00
+22/01  Payment      INV-0089            250.00       430.00
+01/02  Invoice      INV-0102   280.00                710.00
+05/02  Payment      INV-0102            280.00       430.00
+10/03  Refund       INV-0102    50.00                480.00
+10/03  Credit Note  INV-0102             50.00       430.00
+Closing Balance:                                     430.00
 ```
 
-## Generating Statement Data &amp; PDFs
+## Generating Statement Data & PDFs
 
 ```csharp
 var parameters = new GenerateStatementParameters
@@ -36,7 +38,7 @@ var pdfBytes = await statementService.GenerateStatementPdfAsync(parameters, ct);
 - **PDF rendering:** Uses `IPdfService` (PDFsharp), reading store branding (`Name`, `Address`) from `IMerchelloStoreSettingsService` (fallback `MerchelloSettings.Store`), and renders customer details, summary boxes (opening balance, closing balance, credit limit), transaction table, and an **Aging Summary** table whenever `statement.Aging.Total > 0`.
 - **Admin API:** `GET /umbraco/api/v1/customers/{id}/statement?periodStart=...&periodEnd=...` downloads the PDF.
 
-## `CustomerStatementDto` &amp; Balance Math
+## `CustomerStatementDto` & Balance Math
 
 | Property | Description |
 |----------|-------------|
@@ -45,14 +47,16 @@ var pdfBytes = await statementService.GenerateStatementPdfAsync(parameters, ct);
 | `OpeningBalance`, `ClosingBalance` | Unpaid balance entering and leaving the period |
 | `Lines` | Chronological `List<StatementLineDto>` (`Date`, `Type`, `Reference`, `Description`, `Debit`, `Credit`, `Balance`) |
 | `Aging` | `StatementAgingDto` (`Current` 0–30d, `ThirtyPlus` 31–60d, `SixtyPlus` 61–90d, `NinetyPlus` >90d, `Total`) |
-| `CurrencyCode`, `PaymentTermsDays`, `CreditLimit` | Statement currency and account terms |
+| `CurrencyCode`, `PaymentTermsDays`, `CreditLimit` | Statement currency and account terms (`CreditLimitCurrencyCode` carries the store reporting currency) |
 
-Deleted and cancelled invoices are excluded:
-- **Opening balance:** sum of `(invoice.Total - successful payments before PeriodStart)` for invoices created before `PeriodStart`.
-- **Running balance:** period invoices (debit: `+Total`), successful payments (credit: `-Amount`), and refunds (`PaymentType.Refund`/`PartialRefund`, debit: `+|Amount|`) sorted chronologically.
+Deleted and cancelled invoices are excluded, and only settled payments are included (uncaptured **`Authorized`** and **`Voided`** payments are excluded):
+
+- **Opening balance:** sum of unsettled `BalanceDue` as of `PeriodStart` for invoices created before `PeriodStart` (settled, fully refunded, and charged-back invoices are excluded).
+- **Running balance:** period invoices (`Invoice`, debit: `+Total`), captured payments (`Payment`, credit: `-Amount`), refunds (`Refund`, debit: `+|Amount|`, paired with an offsetting **`Credit Note`** credit for the portion reducing payment against the invoice debt so settled/refunded invoices are not re-billed), and lost chargebacks (`Chargeback`, debit: `+|Amount|`, paired with an offsetting **`Dispute Adjustment`** credit matching aging and outstanding balances), sorted chronologically.
+- **Mixed-currency statements:** When a customer's invoices span multiple currencies, `GetStatementDataAsync()` renders the entire statement in the store's reporting currency (converting via stored `*InStoreCurrency` amounts and `ReportingCurrencyConverter`; any invoice that cannot be converted is omitted as a whole rather than mixed 1:1).
 - **Aging buckets:** evaluated per invoice via `IPaymentService.CalculatePaymentStatus()` against `invoice.DueDate ?? invoice.DateCreated`.
 
-## Outstanding Invoices &amp; Credit Status
+## Outstanding Invoices & Credit Status
 
 All outstanding-balance methods evaluate invoices through `IPaymentService.CalculatePaymentStatus()`:
 
@@ -61,6 +65,10 @@ var outstanding = await statementService.GetOutstandingInvoicesForCustomerAsync(
 var summary = await statementService.GetOutstandingBalanceAsync(customerId, ct);
 // TotalOutstanding, TotalOverdue, InvoiceCount, OverdueCount, NextDueDate,
 // CreditLimit, CreditLimitExceeded, AvailableCredit, CreditUtilizationPercent, CreditWarningLevel
+
+// Batch lookup across multiple customers in a single store-currency query
+var batchSummaries = await statementService.GetOutstandingBalancesAsync([customerId1, customerId2], ct);
+// Dictionary<Guid, OutstandingBalanceDto>
 
 var paged = await statementService.GetOutstandingInvoicesPagedAsync(new OutstandingInvoicesQueryParameters
 {
@@ -78,5 +86,5 @@ var paged = await statementService.GetOutstandingInvoicesPagedAsync(new Outstand
 
 ## Related Guides
 
-- [Orders Overview](orders-overview.md) · [Custom Statuses, Documents &amp; PDF Generation](custom-statuses-and-documents.md#pdf-generation-ipdfservice)
-- [Payment System Overview](../payments/payment-system-overview.md) · [Payment Links &amp; Invoice Reminders](../payments/payment-links.md)
+- [Orders Overview](orders-overview.md) · [Custom Statuses, Documents & PDF Generation](custom-statuses-and-documents.md#pdf-generation-ipdfservice)
+- [Payment System Overview](../payments/payment-system-overview.md) · [Payment Links & Invoice Reminders](../payments/payment-links.md)

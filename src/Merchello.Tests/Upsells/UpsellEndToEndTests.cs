@@ -110,8 +110,7 @@ public class UpsellEndToEndTests : IClassFixture<ServiceTestFixture>
             DisplayLocation = UpsellDisplayLocation.Checkout,
         });
 
-        // 5. Verify analytics
-        await Task.Delay(100);
+        // 5. Verify analytics (conversions persist directly before RecordConversionAsync completes)
         var performance = await _analyticsService.GetPerformanceAsync(new GetUpsellPerformanceParameters
         {
             UpsellRuleId = ruleId,

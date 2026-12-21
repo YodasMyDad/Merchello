@@ -50,9 +50,19 @@ public class PaymentDto
     public List<PaymentDto>? Refunds { get; set; }
 
     /// <summary>
-    /// Calculated refundable amount (original amount minus existing refunds)
+    /// Calculated refundable amount (original amount minus existing refunds and lost chargebacks)
     /// </summary>
     public decimal RefundableAmount { get; set; }
+
+    /// <summary>
+    /// Total amount already refunded on this payment (excludes lost chargebacks).
+    /// </summary>
+    public decimal RefundedAmount { get; set; }
+
+    /// <summary>
+    /// Total amount reversed via lost chargebacks on this payment (excludes merchant refunds).
+    /// </summary>
+    public decimal ChargedBackAmount { get; set; }
 
     /// <summary>
     /// Whether the payment can be refunded via the original provider.

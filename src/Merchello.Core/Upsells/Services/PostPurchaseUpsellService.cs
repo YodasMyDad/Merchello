@@ -35,6 +35,7 @@ using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Shipping.Extensions;
 using Merchello.Core.Shipping.Models;
@@ -769,7 +770,9 @@ public class PostPurchaseUpsellService(
                                 paymentResult.SettlementExchangeRate.HasValue ||
                                 paymentResult.SettlementAmount.HasValue;
 
-        // Record the payment
+        // Record the payment durably first so captured charges are never lost on edit failure,
+        // deferring PaymentCreatedNotification until EditInvoiceAsync persists the upsell lines
+        // and updated totals so downstream listeners never observe pre-edit Overpaid invoices.
         CrudResult<Payment> recordResult;
         try
         {
@@ -791,7 +794,8 @@ public class PostPurchaseUpsellService(
                 SettlementAmount = paymentResult.SettlementAmount,
                 SettlementExchangeRateSource = hasSettlementData ? savedMethod.ProviderAlias : null,
                 RiskScore = paymentResult.RiskScore,
-                RiskScoreSource = paymentResult.RiskScoreSource
+                RiskScoreSource = paymentResult.RiskScoreSource,
+                DeferCreatedNotification = true
             }, postChargeCt);
         }
         catch (Exception ex)
@@ -822,6 +826,9 @@ public class PostPurchaseUpsellService(
                 "Payment captured but failed to record. Please contact support.");
         }
 
+        var isDuplicatePaymentReplay = recordResult.Messages.Any(m =>
+            m.ResultMessageType == ResultMessageType.Warning &&
+            m.Message?.Contains("already recorded", StringComparison.OrdinalIgnoreCase) == true);
         var preEditOrderIds = (invoice.Orders ?? []).Select(o => o.Id).ToHashSet();
 
         // Apply invoice changes
@@ -846,6 +853,11 @@ public class PostPurchaseUpsellService(
                 transactionId);
 
             await TryFlagForManualReviewAsync(parameters.InvoiceId, postChargeCt);
+            if (!isDuplicatePaymentReplay)
+            {
+                await paymentService.PublishPaymentCreatedNotificationAsync(recordResult.ResultObject, postChargeCt);
+            }
+
             return OperationResult<PostPurchaseResultDto>.Fail(
                 "Payment captured but order update failed. Please contact support.");
         }
@@ -857,9 +869,20 @@ public class PostPurchaseUpsellService(
                 parameters.InvoiceId, recordedChargeAmount, transactionId);
 
             await TryFlagForManualReviewAsync(parameters.InvoiceId, postChargeCt);
+            if (!isDuplicatePaymentReplay)
+            {
+                await paymentService.PublishPaymentCreatedNotificationAsync(recordResult.ResultObject, postChargeCt);
+            }
 
             return OperationResult<PostPurchaseResultDto>.Fail(
                 "Payment captured but order update failed. Please contact support.");
+        }
+
+        // Now that upsell line items and totals are durably persisted, publish the deferred PaymentCreatedNotification
+        // so emails, webhooks, audit trail, and Automate observe the complete post-upsell invoice.
+        if (!isDuplicatePaymentReplay)
+        {
+            await paymentService.PublishPaymentCreatedNotificationAsync(recordResult.ResultObject, postChargeCt);
         }
 
         var response = new PostPurchaseResultDto
@@ -1570,6 +1593,11 @@ public class PostPurchaseUpsellService(
             return (null, null, "Quantity must be at least 1.");
         }
 
+        if (quantity > Constants.Basket.MaxLineItemQuantity)
+        {
+            return (null, null, $"Quantity cannot exceed {Constants.Basket.MaxLineItemQuantity}.");
+        }
+
         if (string.IsNullOrWhiteSpace(invoice.ShippingAddress?.CountryCode))
         {
             return (null, null, "Shipping address is missing.");
@@ -1769,10 +1797,11 @@ public class PostPurchaseUpsellService(
                     continue;
                 }
 
+                var effectiveUnitPrice = lineItem.AmountInStoreCurrency ?? product.GetEffectiveSalePricing().EffectivePrice;
                 var virtualLineItem = lineItemFactory.CreateForOrder(
                     lineItem,
                     lineItem.Quantity,
-                    product.Price,
+                    effectiveUnitPrice,
                     lineItem.CostInStoreCurrency ?? product.CostOfGoods);
                 virtualLineItem.Id = lineItem.Id;
                 virtualLineItems.Add(virtualLineItem);

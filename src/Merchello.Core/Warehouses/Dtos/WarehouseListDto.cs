@@ -12,6 +12,7 @@ public class WarehouseListDto
     public Guid? SupplierId { get; set; }
     public int ServiceRegionCount { get; set; }
     public int ShippingOptionCount { get; set; }
+    public bool AllowLocalPickup { get; set; }
 
     /// <summary>
     /// Display-friendly address summary (e.g., "London, UK").

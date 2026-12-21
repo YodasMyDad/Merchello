@@ -78,6 +78,17 @@ public class ProductReviewDbMapping : IEntityTypeConfiguration<ProductReview>
             .HasFilter("[StoreId] IS NOT NULL AND [ExternalReviewId] IS NOT NULL")
             .HasDatabaseName("IX_merchelloProductReviews_StoreId_SourceProvider_ExternalReviewId");
 
+        // Paired filtered unique indexes preventing duplicate reviews per authenticated customer per product per store (SQLite + SQL Server parity)
+        builder.HasIndex(x => new { x.ProductRootId, x.CustomerId })
+            .IsUnique()
+            .HasFilter("[StoreId] IS NULL AND [CustomerId] IS NOT NULL")
+            .HasDatabaseName("IX_merchelloProductReviews_ProductRootId_CustomerId_Global");
+
+        builder.HasIndex(x => new { x.StoreId, x.ProductRootId, x.CustomerId })
+            .IsUnique()
+            .HasFilter("[StoreId] IS NOT NULL AND [CustomerId] IS NOT NULL")
+            .HasDatabaseName("IX_merchelloProductReviews_StoreId_ProductRootId_CustomerId");
+
         // Operational indexes
         builder.HasIndex(x => x.StoreId);
         builder.HasIndex(x => new { x.ProductRootId, x.Status, x.DateReviewedUtc });

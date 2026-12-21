@@ -1,10 +1,13 @@
 using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Reviews.Dtos;
+using Merchello.Core.Reviews.Models;
 using Merchello.Core.Reviews.Services.Interfaces;
 using Merchello.Core.Reviews.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.RateLimiting.Interfaces;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Umbraco.Cms.Api.Common.Attributes;
@@ -26,8 +29,13 @@ public class StorefrontReviewsApiController(
     IMerchelloStoreSettingsService storeSettingsService,
     IRateLimiter rateLimiter,
     IMemberManager? memberManager = null,
-    ICustomerService? customerService = null) : ControllerBase
+    ICustomerService? customerService = null,
+    ICorsPolicyProvider? corsPolicyProvider = null,
+    IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null) : ControllerBase
 {
+    private const string ReviewPhotoPreviewCookieName = "Merchello.ReviewPhotoPreview";
+    private const int MaxPreviewTokensInCookie = 10;
+    private static readonly TimeSpan PreviewCookieLifetime = TimeSpan.FromMinutes(30);
     private const int MaxReviewSubmissionsPerMinute = 3;
     private const int MaxReviewSubmissionsPerHour = 12;
     private const int MaxPhotoUploadsPerMinute = 12;
@@ -52,13 +60,20 @@ public class StorefrontReviewsApiController(
         CancellationToken cancellationToken = default)
     {
         var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+        var defaultSort = Enum.IsDefined(runtimeSettings.Reviews.DefaultSort)
+            ? runtimeSettings.Reviews.DefaultSort
+            : ReviewSortOrder.MostRecent;
+        var sortBy = query.SortBy is { } requestedSort && Enum.IsDefined(requestedSort)
+            ? requestedSort
+            : defaultSort;
+
         var page = await reviewService.GetProductReviewsAsync(new StorefrontReviewQueryParameters
         {
             ProductRootId = productRootId,
             Rating = query.Rating,
             VerifiedOnly = query.VerifiedOnly ?? false,
             WithPhotosOnly = query.WithPhotosOnly ?? false,
-            SortBy = query.SortBy ?? runtimeSettings.Reviews.DefaultSort,
+            SortBy = sortBy,
             Page = query.Page,
             PageSize = query.PageSize
         }, cancellationToken);
@@ -135,6 +150,11 @@ public class StorefrontReviewsApiController(
         [FromQuery] string? invitationToken = null,
         CancellationToken cancellationToken = default)
     {
+        if (await StorefrontCsrfValidator.ValidateAsync(HttpContext, storeSettingsService, corsPolicyProvider, cancellationToken) is { } csrfError)
+        {
+            return csrfError;
+        }
+
         var ip = GetClientIp();
         if (!rateLimiter.TryAcquire($"review-photo:min:{ip}", MaxPhotoUploadsPerMinute, TimeSpan.FromMinutes(1)).IsAllowed ||
             !rateLimiter.TryAcquire($"review-photo:hr:{ip}", MaxPhotoUploadsPerHour, TimeSpan.FromHours(1)).IsAllowed)
@@ -189,6 +209,8 @@ public class StorefrontReviewsApiController(
             });
         }
 
+        AppendPhotoPreviewCookie(uploadResult.ResultObject.Token);
+
         return Ok(uploadResult.ResultObject);
     }
 
@@ -204,6 +226,19 @@ public class StorefrontReviewsApiController(
             return NotFound();
         }
 
+        var accessState = await reviewService.GetPhotoAccessStateAsync(token, cancellationToken);
+        var isPublicApproved = accessState == ReviewPhotoAccessState.Approved;
+        if (!isPublicApproved)
+        {
+            var isBackOfficeUser = await IsAuthenticatedBackOfficeUserAsync();
+            var canPreviewOwnUpload = accessState == ReviewPhotoAccessState.Unreferenced &&
+                                      HasPhotoPreviewCookieToken(token);
+            if (!isBackOfficeUser && !canPreviewOwnUpload)
+            {
+                return NotFound();
+            }
+        }
+
         var photo = await photoService.ReadPhotoAsync(token, cancellationToken);
         if (photo == null)
         {
@@ -211,7 +246,9 @@ public class StorefrontReviewsApiController(
         }
 
         Response.Headers["X-Content-Type-Options"] = "nosniff";
-        Response.Headers["Cache-Control"] = "public, max-age=31536000, immutable";
+        Response.Headers["Cache-Control"] = isPublicApproved
+            ? "public, max-age=31536000, immutable"
+            : "private, no-store";
         return File(photo.Value.Content, photo.Value.ContentType);
     }
 
@@ -299,5 +336,71 @@ public class StorefrontReviewsApiController(
         {
             return null;
         }
+    }
+
+    private void AppendPhotoPreviewCookie(string token)
+    {
+        if (HttpContext == null || string.IsNullOrWhiteSpace(token))
+        {
+            return;
+        }
+
+        var existing = ParsePhotoPreviewCookieTokens();
+        existing.RemoveAll(t => string.Equals(t, token, StringComparison.OrdinalIgnoreCase));
+        existing.Add(token.Trim());
+        if (existing.Count > MaxPreviewTokensInCookie)
+        {
+            existing = existing.Skip(existing.Count - MaxPreviewTokensInCookie).ToList();
+        }
+
+        Response.Cookies.Append(
+            ReviewPhotoPreviewCookieName,
+            string.Join(',', existing),
+            new CookieOptions
+            {
+                HttpOnly = true,
+                IsEssential = true,
+                SameSite = SameSiteMode.Lax,
+                Secure = Request.IsHttps,
+                Path = "/api/merchello/storefront/reviews/photos",
+                Expires = DateTimeOffset.UtcNow.Add(PreviewCookieLifetime)
+            });
+    }
+
+    private bool HasPhotoPreviewCookieToken(string token) =>
+        ParsePhotoPreviewCookieTokens()
+            .Any(t => string.Equals(t, token.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    private List<string> ParsePhotoPreviewCookieTokens()
+    {
+        if (Request?.Cookies == null ||
+            !Request.Cookies.TryGetValue(ReviewPhotoPreviewCookieName, out var raw) ||
+            string.IsNullOrWhiteSpace(raw))
+        {
+            return [];
+        }
+
+        return raw
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(t => photoService.IsValidToken(t))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    private async Task<bool> IsAuthenticatedBackOfficeUserAsync()
+    {
+        if (backOfficeSecurityAccessor?.BackOfficeSecurity?.CurrentUser != null)
+        {
+            return true;
+        }
+
+        if (HttpContext?.RequestServices?.GetService(typeof(IAuthenticationService)) == null)
+        {
+            return false;
+        }
+
+        var backOfficeAuth = await HttpContext.AuthenticateAsync(
+            Umbraco.Cms.Core.Constants.Security.BackOfficeAuthenticationType);
+        return backOfficeAuth.Succeeded && backOfficeAuth.Principal?.Identity?.IsAuthenticated == true;
     }
 }

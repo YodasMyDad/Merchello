@@ -1,9 +1,10 @@
 using Merchello.Core.Locality.Dtos;
+using Merchello.Core.Warehouses.Models;
 
 namespace Merchello.Core.Warehouses.Dtos;
 
 /// <summary>
-/// Full detail DTO for warehouse editing including nested service regions.
+/// Full detail DTO for warehouse editing including nested service regions and Click &amp; Collect pickup configuration.
 /// </summary>
 public class WarehouseDetailDto
 {
@@ -27,6 +28,10 @@ public class WarehouseDetailDto
     public AddressDto Address { get; set; } = new();
     public List<ServiceRegionDto> ServiceRegions { get; set; } = [];
     public int ShippingOptionCount { get; set; }
+    public bool AllowLocalPickup { get; set; }
+    public string? PickupInstructions { get; set; }
+    public string? ExpectedReadyTimeLabel { get; set; }
+    public List<WarehousePickupHoursEntry> PickupOperatingHours { get; set; } = [];
     public DateTime DateCreated { get; set; }
     public DateTime DateUpdated { get; set; }
 }

@@ -1,4 +1,7 @@
 @model MerchelloGiftCardBalanceViewModel
+@{
+    var culture = ViewData["Culture"] as string ?? CultureInfo.CurrentUICulture.Name;
+}
 @if (Model.IncludeScript)
 {
     <script type="module" src="/App_Plugins/Merchello/js/storefront/gift-card-balance.js"></script>
@@ -8,4 +11,5 @@
                              heading="@Model.Heading"
                              show-pin="@(Model.ShowPin ? "true" : "false")"
                              require-pin="@(Model.RequirePin ? "true" : "false")"
-                             store-key="@Model.StoreKey"></merchello-gift-card-balance>
+                             store-key="@Model.StoreKey"
+                             culture="@culture"></merchello-gift-card-balance>

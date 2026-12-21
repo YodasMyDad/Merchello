@@ -1,0 +1,42 @@
+{
+  "$schema": "https://marketplace.umbraco.com/umbraco-marketplace-schema.json",
+  "AuthorDetails": {
+    "Name": "Lee Messenger",
+    "ImageUrl": "https://github.com/YodasMyDad.png",
+    "Url": "https://github.com/YodasMyDad",
+    "SyncContributorsFromRepository": false
+  },
+  "Category": "Search",
+  "AlternateCategory": "Commerce",
+  "Description": "Native Umbraco Search (Umbraco.Cms.Search.Core) provider for Merchello ecommerce on Umbraco v17 LTS, v18 & v19. Indexes products in store currency with multi-store isolation, localized variations, merchandising sorts, incremental updates, and Umbraco Settings > Search dashboard rebuild support across Examine, Elasticsearch, Typesense, Algolia, and Umbraco.AI.Search.",
+  "DocumentationUrl": "https://YodasMyDad.github.io/Merchello/products/product-search/",
+  "IssueTrackerUrl": "https://github.com/YodasMyDad/Merchello/issues",
+  "LicenseTypes": [
+    "Free"
+  ],
+  "PackageType": "Package",
+  "RelatedPackages": [
+    {
+      "PackageId": "Umbraco.Community.Merchello",
+      "Description": "Core Merchello enterprise ecommerce package for Umbraco v17 LTS, v18 & v19 (required).",
+      "GroupTitle": "Core Package"
+    },
+    {
+      "PackageId": "Umbraco.Cms.Search.Core",
+      "Description": "Umbraco's pluggable search abstractions powering Examine, Elasticsearch, Typesense, Algolia, and Umbraco.AI.Search.",
+      "GroupTitle": "Search Platform"
+    }
+  ],
+  "Tags": [
+    "umbraco-search",
+    "search",
+    "examine",
+    "elasticsearch",
+    "typesense",
+    "algolia",
+    "ecommerce",
+    "commerce",
+    "merchello"
+  ],
+  "Title": "Merchello Search"
+}

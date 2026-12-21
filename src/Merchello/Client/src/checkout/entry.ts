@@ -2,6 +2,7 @@ import { ensureCheckoutPublicApi } from "./engine/analytics-bridge.js";
 import "./components/merchello-checkout.js";
 import "./components/merchello-payment-return.js";
 import "./components/merchello-password-reset.js";
+import "./components/merchello-account-activation.js";
 
 ensureCheckoutPublicApi();
 

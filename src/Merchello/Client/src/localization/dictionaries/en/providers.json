@@ -35,7 +35,34 @@
     "providersDiscoveredHint": "Providers are discovered automatically from installed packages.",
     "saved": "Saved",
     "unexpectedError": "Unexpected error",
-    "unexpectedErrorOccurred": "An unexpected error occurred."
+    "unexpectedErrorOccurred": "An unexpected error occurred.",
+    "hideNamed": "Hide %0%",
+    "restrictedAllStoresBody": "Your account does not have access to Global provider defaults. Select one of your assigned stores below to view or configure store-specific provider overrides.",
+    "showNamed": "Show %0%",
+    "storeOverrideSecretsHeadline": "Creating a store override",
+    "storeOverrideSecretsMessage": "Inherited global secrets are never copied into store overrides. Enter credentials for this store before saving.",
+    "overviewHeadline": "Provider Categories",
+    "overviewIntro": "Select a provider category below or expand Providers in the sidebar to configure integrations, credentials, and health tests.",
+    "overviewPaymentsDesc": "Connect payment gateways, express checkout wallets, vaulting, and checkout payment methods.",
+    "overviewShippingDesc": "Configure live carrier rate providers such as FedEx, UPS, or flat-rate calculation plugins.",
+    "overviewTaxDesc": "Choose between built-in manual tax tables or real-time tax calculation providers.",
+    "overviewExchangeRatesDesc": "Automate multi-currency conversion rates for presentment pricing and reporting.",
+    "overviewAddressLookupDesc": "Enable checkout address autocomplete and postcode validation providers.",
+    "overviewFulfilmentDesc": "Integrate 3PL warehouses, supplier fulfilment pipelines, and automated shipment webhooks.",
+    "overviewReviewsDesc": "Select native Merchello product reviews or sync with third-party review platforms.",
+    "overviewSearchDesc": "Configure storefront catalogue search backends, indexing status, and rebuild triggers.",
+    "overviewActiveSingle": "Active: %0%",
+    "overviewEnabledList": "%0% enabled (%1%)",
+    "overviewEnabledListMore": "%0% enabled (%1% +%2%)",
+    "scopeGlobal": "Global",
+    "scopeStoreOverride": "Store Override",
+    "scopeInheritsGlobal": "Inherits Global",
+    "categoryGlobalHeadline": "%0% — Global",
+    "categoryStoreOverridesHeadline": "%0% — %1% (Store Overrides)",
+    "categoryGlobalDefaultsHeadline": "%0% — Global Defaults",
+    "enterpriseModeRequiredHeadline": "Enterprise Mode Required",
+    "enterpriseModeRequiredBody": "Fulfilment providers are available in Enterprise (Multi-Warehouse) store mode. Switch this store to Enterprise Mode in Store Settings or choose another provider category.",
+    "backToProviders": "All Providers"
   },
   "merchelloPayments": {
     "loadingProviders": "Loading payment providers...",
@@ -421,6 +448,9 @@
     "requiresCredentials": "Requires credentials",
     "noCredentialsRequired": "No credentials required",
     "connectionSuccess": "Provider connection successful",
-    "testInstructions": "Run a test to confirm this provider can connect and return address suggestions. This does not store any customer data."
+    "testInstructions": "Run a test to confirm this provider can connect and return address suggestions. This does not store any customer data.",
+    "configureBeforeActivatingHeadline": "Configuration required",
+    "configureBeforeActivatingMessage": "Configure credentials for %0% before activating it for checkout.",
+    "setupRequired": "Setup required"
   }
 }

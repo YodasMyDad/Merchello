@@ -26,4 +26,9 @@ public record SalesBreakdownDto(
     decimal GrossProfitChange,
     decimal GrossProfitMargin,
     decimal GrossProfitMarginChange
-);
+)
+{
+    public decimal PaymentFees { get; init; }
+    public decimal PaymentFeesChange { get; init; }
+    public string CurrencyCode { get; init; } = string.Empty;
+}

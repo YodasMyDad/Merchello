@@ -102,6 +102,15 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
   #shippingRegionsRequestId = 0;
   #billingAddressSearchRequestId = 0;
   #shippingAddressSearchRequestId = 0;
+  #billingLookupSessionId = this._createLookupSessionId();
+  #shippingLookupSessionId = this._createLookupSessionId();
+
+  private _createLookupSessionId(): string {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return crypto.randomUUID();
+    }
+    return `addr-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  }
 
   constructor() {
     super();
@@ -689,7 +698,9 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
     // Check if country is in supported countries (if specified)
     const supportedCountries = this._addressLookupConfig.supportedCountries;
     if (supportedCountries && supportedCountries.length > 0) {
-      return supportedCountries.some(c => c.toUpperCase() === countryCode.toUpperCase());
+      return supportedCountries.some(
+        (c) => c === "*" || c.toUpperCase() === countryCode.toUpperCase()
+      );
     }
 
     // If no supported countries specified, assume all countries are supported
@@ -745,10 +756,15 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
         this._isSearchingShippingAddress = true;
       }
 
+      const sessionId = prefix === "billing"
+        ? this.#billingLookupSessionId
+        : this.#shippingLookupSessionId;
+
       const { data, error } = await MerchelloApi.getOrderAddressLookupSuggestions({
         query: searchValue,
         countryCode: address.countryCode ?? undefined,
         limit: this._addressLookupConfig?.maxSuggestions ?? 10,
+        sessionId,
       });
 
       const latestAfter = prefix === "billing"
@@ -797,11 +813,23 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
       this._shippingLookupQuery = "";
     }
 
+    const sessionId = prefix === "billing"
+      ? this.#billingLookupSessionId
+      : this.#shippingLookupSessionId;
+
     // Resolve the full address
     const { data, error } = await MerchelloApi.resolveOrderAddressLookup({
       id: suggestion.id,
       countryCode: address.countryCode ?? undefined,
+      sessionId,
     });
+
+    // Rotate session token after resolution for Google Places session-based billing
+    if (prefix === "billing") {
+      this.#billingLookupSessionId = this._createLookupSessionId();
+    } else {
+      this.#shippingLookupSessionId = this._createLookupSessionId();
+    }
 
     if (!this.isConnected) return;
 

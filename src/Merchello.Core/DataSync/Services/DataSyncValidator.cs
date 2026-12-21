@@ -1,3 +1,4 @@
+using System.Globalization;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
@@ -11,6 +12,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Security;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Shipping.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
@@ -65,7 +67,7 @@ public class DataSyncValidator(
         switch (entityType)
         {
             case DataSyncEntityType.Products:
-                distinctEntities = ValidateProducts(mappedRows, importOptions, issues);
+                distinctEntities = ValidateProducts(document, mappedRows, importOptions, issues);
                 break;
             case DataSyncEntityType.Inventory:
                 distinctEntities = await ValidateInventoryAsync(mappedRows, issues, cancellationToken);
@@ -196,12 +198,14 @@ public class DataSyncValidator(
     }
 
     private int ValidateProducts(
+        DataSyncTableDocument document,
         List<DataSyncMappedRow> rows,
         DataSyncImportOptionsDto importOptions,
         List<DataSyncIssueDto> issues)
     {
         var enabledFixes = new HashSet<string>(importOptions.EnabledAutoFixes ?? [], StringComparer.OrdinalIgnoreCase);
         var truncateEnabled = enabledFixes.Contains(DataSyncAutoFixCodes.TruncateMaxLength);
+        var marketPriceCols = ProductDataSyncProcessor.DetectMarketPriceColumns(document.Headers);
         var seenHandles = new Dictionary<string, List<DataSyncMappedRow>>(StringComparer.OrdinalIgnoreCase);
         var seenSkus = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var hostValidationCache = new Dictionary<string, (bool Valid, string Error)>(StringComparer.OrdinalIgnoreCase);
@@ -225,6 +229,15 @@ public class DataSyncValidator(
 
             handleRows.Add(row);
 
+            var rawStatus = row.Get("Status")?.Trim();
+            if (!string.IsNullOrWhiteSpace(rawStatus) &&
+                rawStatus.ToLowerInvariant() is not ("active" or "draft" or "archived" or "published" or "unpublished"))
+            {
+                AddIssue(issues, DataSyncIssueSeverity.Warning, DataSyncStage.Validation, "unrecognized_product_status",
+                    $"Unrecognized product Status '{rawStatus}' on handle '{handle}'. Expected active, draft, or archived.",
+                    rowNumber: row.RowNumber, entityKey: handle, field: "Status", rawValue: rawStatus);
+            }
+
             // Check SKU uniqueness
             var sku = row.Get("VariantSku");
             if (!string.IsNullOrWhiteSpace(sku))
@@ -246,6 +259,15 @@ public class DataSyncValidator(
             ValidateNonNegativeDecimal(row, handle, "VariantCompareAtPrice", issues);
             ValidateNonNegativeDecimal(row, handle, "CostPerItem", issues);
             ValidateNonNegativeDecimal(row, handle, "VariantGrams", issues);
+
+            foreach (var (_, priceHeader, compareAtHeader) in marketPriceCols)
+            {
+                ValidateRawNonNegativeDecimal(row, handle, priceHeader, issues);
+                if (!string.IsNullOrWhiteSpace(compareAtHeader))
+                {
+                    ValidateRawNonNegativeDecimal(row, handle, compareAtHeader, issues);
+                }
+            }
 
             var price = row.GetDecimal("VariantPrice");
             var compareAt = row.GetDecimal("VariantCompareAtPrice");
@@ -302,6 +324,20 @@ public class DataSyncValidator(
                 AddIssue(issues, DataSyncIssueSeverity.Warning, DataSyncStage.Validation, "mixed_variant_taxable",
                     $"Product '{handle}' has mixed Variant Taxable flags (both true and false across variants). Merchello applies TaxGroup at the product root level; taxable variants will govern the root tax group.",
                     rowNumber: handleRows[0].RowNumber, entityKey: handle, field: "VariantTaxable");
+            }
+
+            var variantHandleRows = handleRows.Where(ProductDataSyncProcessor.IsVariantRow).ToList();
+            if (variantHandleRows.Count == 0)
+            {
+                variantHandleRows = [handleRows[0]];
+            }
+
+            if (variantHandleRows.All(r => r.GetBool("VariantRequiresShipping") == false) &&
+                ProductDataSyncProcessor.HasIncomingVariantOptions(handleRows))
+            {
+                AddIssue(issues, DataSyncIssueSeverity.Warning, DataSyncStage.Validation, "digital_product_with_variants_imported_as_standard",
+                    $"Product '{handle}' has Variant Requires Shipping = false with multiple variants and will be imported as a standard product so all variants are preserved.",
+                    rowNumber: handleRows[0].RowNumber, entityKey: handle, field: "VariantRequiresShipping", rawValue: "false");
             }
         }
 
@@ -477,6 +513,19 @@ public class DataSyncValidator(
             }
 
             ValidateNonNegativeDecimal(row, orderNumber, "LineitemPrice", issues);
+            ValidateNonNegativeDecimal(row, orderNumber, "StoreTotal", issues);
+
+            var rawFx = row.Get("ExchangeRate");
+            if (!string.IsNullOrWhiteSpace(rawFx))
+            {
+                var parsedFx = row.GetDecimal("ExchangeRate");
+                if (!parsedFx.HasValue || parsedFx.Value <= 0m)
+                {
+                    AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "invalid_exchange_rate",
+                        $"Field 'ExchangeRate' has invalid value '{rawFx}' (must be a positive decimal).",
+                        rowNumber: row.RowNumber, entityKey: orderNumber, field: "ExchangeRate", rawValue: rawFx);
+                }
+            }
         }
 
         foreach (var (orderNumber, orderRows) in ordersByNumber)
@@ -1003,7 +1052,8 @@ public class DataSyncValidator(
                                 s.Status,
                                 s.TrackingNumber,
                                 s.TrackingUrl,
-                                s.Carrier
+                                s.Carrier,
+                                s.ExtendedData
                             }).ToList()
                         }).ToList(),
                         Payments = i.Payments!.Select(p => new
@@ -1024,6 +1074,19 @@ public class DataSyncValidator(
 
                     var firstOrder = inv.Orders.FirstOrDefault();
                     var firstShipment = firstOrder?.Shipments.FirstOrDefault();
+                    var trackingNumbers = firstOrder?.Shipments
+                        .Where(s => !string.IsNullOrWhiteSpace(s.TrackingNumber))
+                        .Select(s => s.TrackingNumber!.Trim())
+                        .ToList();
+                    var hasUndeliveredShipments = firstOrder?.Shipments.Any(s => s.Status != ShipmentStatus.Delivered) ?? false;
+                    var externalFulfillmentIds = firstOrder?.Shipments
+                        .Select(s => s.ExtendedData != null &&
+                                     s.ExtendedData.TryGetValue(OrderDataSyncProcessor.ExternalFulfillmentIdExtendedDataKey, out var extIdObj)
+                            ? extIdObj.UnwrapJsonElement()?.ToString()?.Trim()
+                            : null)
+                        .Where(id => !string.IsNullOrWhiteSpace(id))
+                        .Select(id => id!)
+                        .ToList();
                     var paidTotal = inv.Payments
                         .Where(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment)
                         .Sum(p => p.Amount);
@@ -1049,7 +1112,11 @@ public class DataSyncValidator(
                             PrimaryCarrier: firstShipment?.Carrier,
                             ExistingPaidTotal: paidTotal,
                             ExistingRefundedTotal: refundedTotal,
-                            HasSuccessfulPayment: hasSuccessfulPayment));
+                            HasSuccessfulPayment: hasSuccessfulPayment,
+                            ExistingTrackingNumbers: trackingNumbers,
+                            ExistingShipmentCount: firstOrder?.Shipments.Count ?? 0,
+                            HasUndeliveredShipments: hasUndeliveredShipments,
+                            ExistingExternalFulfillmentIds: externalFulfillmentIds));
                 }
 
                 var emails = new HashSet<string>(
@@ -1117,11 +1184,12 @@ public class DataSyncValidator(
         {
             var rawOrderNumber = group.Key.Trim();
             var orderNumber = OrderDataSyncResyncHelper.ResolveInvoiceNumber(rawOrderNumber, importOptions);
-            var primary = group.First();
+            var groupRows = group.ToList();
+            var primary = groupRows[0];
 
             if (existingInvoices.TryGetValue(orderNumber, out var existingSnapshot))
             {
-                if (OrderDataSyncResyncHelper.HasPendingResyncChanges(existingSnapshot, primary, importOptions))
+                if (OrderDataSyncResyncHelper.HasPendingResyncChanges(existingSnapshot, groupRows, importOptions))
                 {
                     preview.WillUpdateCount++;
                 }
@@ -1661,6 +1729,33 @@ public class DataSyncValidator(
             AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "negative_decimal",
                 $"Field '{field}' cannot be negative ({parsed.Value}).",
                 rowNumber: row.RowNumber, entityKey: entityKey, field: field, rawValue: raw);
+        }
+    }
+
+    private static void ValidateRawNonNegativeDecimal(
+        DataSyncMappedRow row,
+        string entityKey,
+        string rawHeader,
+        List<DataSyncIssueDto> issues)
+    {
+        var raw = row.RawRow[rawHeader]?.Trim();
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return;
+        }
+
+        if (!decimal.TryParse(raw, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed))
+        {
+            AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "invalid_decimal",
+                $"Column '{rawHeader}' value '{raw}' is not a valid decimal number.",
+                rowNumber: row.RowNumber, entityKey: entityKey, field: rawHeader, rawValue: raw,
+                autoFixCode: DataSyncAutoFixCodes.StripCurrencySymbols);
+        }
+        else if (parsed < 0m)
+        {
+            AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "negative_decimal",
+                $"Column '{rawHeader}' cannot be negative ({parsed}).",
+                rowNumber: row.RowNumber, entityKey: entityKey, field: rawHeader, rawValue: raw);
         }
     }
 

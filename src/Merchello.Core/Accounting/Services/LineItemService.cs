@@ -6,6 +6,7 @@ using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Subscriptions.Extensions;
 using Merchello.Core.Tax.Services.Interfaces;
 using Merchello.Core.Tax.Services.Models;
 
@@ -114,7 +115,15 @@ public class LineItemService(
 
             var existingCustomHash = CustomAndProtectedPropertiesExtensions.ComputeCustomPropertiesHash(existingLineItem.CustomPropertiesJson);
             var newCustomHash = CustomAndProtectedPropertiesExtensions.ComputeCustomPropertiesHash(newLineItem.CustomPropertiesJson);
-            return string.Equals(existingCustomHash, newCustomHash, StringComparison.Ordinal);
+            if (!string.Equals(existingCustomHash, newCustomHash, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            return string.Equals(
+                existingLineItem.GetSellingPlanMergeKey(),
+                newLineItem.GetSellingPlanMergeKey(),
+                StringComparison.Ordinal);
         }
 
         return true;

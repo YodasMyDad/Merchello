@@ -66,5 +66,35 @@ public class LineItemForEditDto
     /// Whether this line item represents an add-on (non-variant option value)
     /// </summary>
     public bool IsAddon { get; set; }
+
+    /// <summary>
+    /// Number of units already shipped/delivered on non-cancelled shipments (locked from reduction or removal).
+    /// </summary>
+    public int ShippedQuantity { get; set; }
+
+    /// <summary>
+    /// Number of unfulfilled units remaining on this line item (Quantity - ShippedQuantity).
+    /// </summary>
+    public int UnfulfilledQuantity { get; set; }
+
+    /// <summary>
+    /// Minimum editable quantity (at least ShippedQuantity when partially shipped, otherwise 1).
+    /// </summary>
+    public int MinQuantity { get; set; } = 1;
+
+    /// <summary>
+    /// Whether this line item can be edited (false when its parent order is already shipped/completed/cancelled).
+    /// </summary>
+    public bool CanEdit { get; set; } = true;
+
+    /// <summary>
+    /// Whether this line item can be completely removed (false when any units have shipped or parent order is locked).
+    /// </summary>
+    public bool CanRemove { get; set; } = true;
+
+    /// <summary>
+    /// Whether discounts can be added/removed on this line item (false when any units have shipped or parent order is locked).
+    /// </summary>
+    public bool CanEditDiscount { get; set; } = true;
 }
 

@@ -1,3 +1,4 @@
+using Merchello.Core.ApiKeys.Security;
 using Merchello.Core.Authorization;
 using Microsoft.AspNetCore.Authorization;
 using OpenIddict.Validation.AspNetCore;
@@ -60,6 +61,12 @@ public static class MerchelloAuthorizationPolicies
     /// </summary>
     public const string OrdersExport = nameof(OrdersExport);
 
+    /// <summary>
+    /// Requires BOTH <c>Merchello.Settings.Read</c> AND <c>Merchello.Customers.Export</c>
+    /// because compliance audit trail exports can include customer emails and actor IP addresses.
+    /// </summary>
+    public const string AuditExport = nameof(AuditExport);
+
     public const string CatalogReadOrOrdersRead = nameof(CatalogReadOrOrdersRead);
     public const string OrdersReadOrReportsRead = nameof(OrdersReadOrReportsRead);
     public const string OrdersReadOrCustomersRead = nameof(OrdersReadOrCustomersRead);
@@ -74,6 +81,13 @@ public static class MerchelloAuthorizationPolicies
     public const string ReportsReadOrSettingsRead = nameof(ReportsReadOrSettingsRead);
 
     /// <summary>
+    /// Requires <c>Merchello.Section</c> access plus read permission for at least one searchable backoffice
+    /// entity domain (Catalog, Orders, Customers, or Discounts). Exact per-domain filtering is enforced
+    /// inside <c>BackofficeSearchApiController</c>.
+    /// </summary>
+    public const string BackofficeGlobalSearch = nameof(BackofficeGlobalSearch);
+
+    /// <summary>
     /// Requires <c>Merchello.Section</c> access plus at least one Merchello granular capability verb.
     /// Used for MCP OAuth consent and proposal endpoints that enforce exact per-scope/per-proposal
     /// permissions against the authorizing user inside the service layer.
@@ -84,7 +98,7 @@ public static class MerchelloAuthorizationPolicies
     {
         ArgumentNullException.ThrowIfNull(options);
 
-        // Base section access policy (unchanged contract)
+        // Base section access policy (supports Umbraco Backoffice OpenIddict and scoped M2M Admin API keys)
         options.AddPolicy(SectionAccessMerchello, policy =>
         {
             AddBackOfficeAuthenticationSchemes(policy);
@@ -121,11 +135,17 @@ public static class MerchelloAuthorizationPolicies
         AddPermissionPolicy(options, ReviewsRead, MerchelloPermissions.Reviews.Read);
         AddPermissionPolicy(options, ReviewsWrite, MerchelloPermissions.Reviews.Write);
 
-        // Composite AND policy
+        // Composite AND policies
         AddCompositePolicy(
             options,
             OrdersExport,
             [MerchelloPermissions.Orders.Read, MerchelloPermissions.Customers.Export],
+            requireAll: true);
+
+        AddCompositePolicy(
+            options,
+            AuditExport,
+            [MerchelloPermissions.Settings.Read, MerchelloPermissions.Customers.Export],
             requireAll: true);
 
         // Composite OR policies for shared cross-domain pickers & lookups
@@ -203,6 +223,17 @@ public static class MerchelloAuthorizationPolicies
 
         AddCompositePolicy(
             options,
+            BackofficeGlobalSearch,
+            [
+                MerchelloPermissions.Catalog.Read,
+                MerchelloPermissions.Orders.Read,
+                MerchelloPermissions.Customers.Read,
+                MerchelloPermissions.Discounts.Read
+            ],
+            requireAll: false);
+
+        AddCompositePolicy(
+            options,
             AnyMerchelloCapability,
             MerchelloPermissions.All,
             requireAll: false);
@@ -227,5 +258,6 @@ public static class MerchelloAuthorizationPolicies
     private static void AddBackOfficeAuthenticationSchemes(AuthorizationPolicyBuilder policy) =>
         policy.AddAuthenticationSchemes(
             OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme,
-            Umbraco.Cms.Core.Constants.Security.BackOfficeAuthenticationType);
+            Umbraco.Cms.Core.Constants.Security.BackOfficeAuthenticationType,
+            CommerceApiKeyAuthenticationDefaults.AuthenticationScheme);
 }

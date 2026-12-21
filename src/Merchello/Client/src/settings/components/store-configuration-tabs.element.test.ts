@@ -1,6 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StoreConfigurationDto } from "@settings/types/store-configuration.types.js";
 
+const navigationMocks = vi.hoisted(() => ({
+  getDiscountsListHref: vi.fn(() => "#/discounts"),
+  getEmailsListHref: vi.fn(() => "#/emails"),
+  getInventoryWaitlistHref: vi.fn(() => "#/inventory/waitlist"),
+  getOverviewDashboardHref: vi.fn(() => "#/overview"),
+  getProvidersViewHref: vi.fn((view: string) => `#/providers/${view}`),
+  getStoresListHref: vi.fn(() => "#/stores"),
+  navigateToProviders: vi.fn(),
+  navigateToStoreSettings: vi.fn(),
+}));
+
 const apiMocks = vi.hoisted(() => ({
   getStoreConfiguration: vi.fn(),
   saveStoreConfiguration: vi.fn(),
@@ -68,6 +79,7 @@ vi.mock("@umbraco-cms/backoffice/external/lit", () => {
       }
       return target;
     },
+    property: () => (_proto: unknown, _key: string) => {},
     state: () => (_proto: unknown, _key: string) => {},
     query: () => (_proto: unknown, _key: string) => {},
   };
@@ -89,6 +101,9 @@ vi.mock("@umbraco-cms/backoffice/modal", () => ({
   UMB_CONFIRM_MODAL: Symbol("UMB_CONFIRM_MODAL"),
   UMB_DISCARD_CHANGES_MODAL: Symbol("UMB_DISCARD_CHANGES_MODAL"),
   UMB_MODAL_MANAGER_CONTEXT: Symbol("UMB_MODAL_MANAGER_CONTEXT"),
+  UmbModalToken: class {
+    constructor(public readonly alias: string) {}
+  },
   umbOpenModal: vi.fn(),
 }));
 
@@ -107,10 +122,15 @@ vi.mock("@umbraco-cms/backoffice/property-editor", () => ({
 
 vi.mock("@umbraco-cms/backoffice/tiptap", () => ({}));
 vi.mock("@settings/components/ucp-flow-tester.element.js", () => ({}));
+vi.mock("@settings/components/return-reasons-tab.element.js", () => ({}));
 vi.mock("@settings/components/custom-order-statuses-tab.element.js", () => ({}));
 vi.mock("@settings/components/document-templates-tab.element.js", () => ({}));
 vi.mock("@settings/components/search-providers-tab.element.js", () => ({}));
 vi.mock("@settings/components/config-sync-tab.element.js", () => ({}));
+vi.mock("@settings/contexts/store-settings-area-workspace.context-token.js", () => ({
+  MERCHELLO_SETTINGS_AREA_WORKSPACE_CONTEXT: Symbol("MERCHELLO_SETTINGS_AREA_WORKSPACE_CONTEXT"),
+}));
+
 vi.mock("@mcp/components/mcp-settings-tab.element.js", () => ({}));
 vi.mock("@mcp/modals/mcp-proposal-review-modal.token.js", () => ({
   MERCHELLO_MCP_PROPOSAL_REVIEW_MODAL: Symbol("MERCHELLO_MCP_PROPOSAL_REVIEW_MODAL"),
@@ -159,10 +179,7 @@ vi.mock("@permissions/controllers/permissions.controller.js", () => ({
   },
 }));
 
-vi.mock("@shared/utils/navigation.js", () => ({
-  getEmailsListHref: () => "#/emails",
-  getStoresListHref: () => "#/stores",
-}));
+vi.mock("@shared/utils/navigation.js", () => navigationMocks);
 
 vi.mock("@shared/utils/formatting.js", () => ({
   formatCurrency: (amount: number) => `£${amount}`,
@@ -242,9 +259,9 @@ describe("store-configuration-tabs element (FE-03)", () => {
     const loadDeferred = createDeferred<{ data: StoreConfigurationDto }>();
     apiMocks.getStoreConfiguration.mockReturnValue(loadDeferred.promise);
 
-    const saveStateEvents: Array<{ isSaving: boolean; canSave: boolean }> = [];
+    const saveStateEvents: Array<{ isSaving: boolean; canSave: boolean; showFooter?: boolean }> = [];
     const onSaveState = (e: Event): void => {
-      saveStateEvents.push((e as CustomEvent<{ isSaving: boolean; canSave: boolean }>).detail);
+      saveStateEvents.push((e as CustomEvent<{ isSaving: boolean; canSave: boolean; showFooter?: boolean }>).detail);
     };
     window.addEventListener("merchello:settings-save-state", onSaveState);
 
@@ -255,7 +272,7 @@ describe("store-configuration-tabs element (FE-03)", () => {
       // Simulate stale configuration still present while a store reload is in flight
       element._configuration = createConfig("store-a", "Store A");
       expect(element._isLoading).toBe(true);
-      expect(saveStateEvents[saveStateEvents.length - 1]).toEqual({ isSaving: false, canSave: false });
+      expect(saveStateEvents[saveStateEvents.length - 1]).toEqual({ isSaving: false, canSave: false, showFooter: true });
 
       // Attempt save via workspace button event and Ctrl+S while loading
       window.dispatchEvent(new CustomEvent("merchello:trigger-settings-save"));
@@ -269,7 +286,7 @@ describe("store-configuration-tabs element (FE-03)", () => {
       await flushMicrotasks();
 
       expect(element._isLoading).toBe(false);
-      expect(saveStateEvents[saveStateEvents.length - 1]).toEqual({ isSaving: false, canSave: true });
+      expect(saveStateEvents[saveStateEvents.length - 1]).toEqual({ isSaving: false, canSave: true, showFooter: true });
     } finally {
       window.removeEventListener("merchello:settings-save-state", onSaveState);
     }
@@ -396,9 +413,9 @@ describe("store-configuration-tabs element (FE-03)", () => {
       },
     ];
 
-    const saveStateEvents: Array<{ isSaving: boolean; canSave: boolean }> = [];
+    const saveStateEvents: Array<{ isSaving: boolean; canSave: boolean; showFooter?: boolean }> = [];
     const onSaveState = (e: Event): void => {
-      saveStateEvents.push((e as CustomEvent<{ isSaving: boolean; canSave: boolean }>).detail);
+      saveStateEvents.push((e as CustomEvent<{ isSaving: boolean; canSave: boolean; showFooter?: boolean }>).detail);
     };
     window.addEventListener("merchello:settings-save-state", onSaveState);
 
@@ -410,7 +427,7 @@ describe("store-configuration-tabs element (FE-03)", () => {
       expect(apiMocks.getStoreConfiguration).not.toHaveBeenCalled();
       expect(element._isLoading).toBe(false);
       expect(element._configuration).toBeNull();
-      expect(saveStateEvents[saveStateEvents.length - 1]).toEqual({ isSaving: false, canSave: false });
+      expect(saveStateEvents[saveStateEvents.length - 1]).toEqual({ isSaving: false, canSave: false, showFooter: true });
     } finally {
       window.removeEventListener("merchello:settings-save-state", onSaveState);
     }
@@ -460,5 +477,97 @@ describe("store-configuration-tabs element (FE-03)", () => {
       expect(beforeSwitchEvent.defaultPrevented).toBe(true);
       expect(beforeSwitchEvent.detail.isDirty).toBe(true);
     }
+  });
+
+  it("redirects ?tab=search deep links to Providers > Search and opens united returns tab for ?tab=return-reasons", async () => {
+    window.history.replaceState({}, "", "/?tab=search");
+    apiMocks.getStoreConfiguration.mockResolvedValueOnce({ data: createConfig("store-a", "Store A") });
+
+    element = new MerchelloStoreConfigurationTabsElement() as unknown as TestableTabsElement;
+    document.body.appendChild(element);
+    await flushMicrotasks();
+
+    expect(navigationMocks.navigateToProviders).toHaveBeenCalledWith("search");
+
+    element.remove();
+    window.history.replaceState({}, "", "/?tab=return-reasons");
+    apiMocks.getStoreConfiguration.mockResolvedValueOnce({ data: createConfig("store-a", "Store A") });
+
+    element = new MerchelloStoreConfigurationTabsElement() as unknown as TestableTabsElement;
+    document.body.appendChild(element);
+    await flushMicrotasks();
+
+    expect(element._activeTab).toBe("returns");
+  });
+
+  it("keeps Save footer visible on instant-save tabs when dirty, and blocks Ctrl+S when clean on instant-save tabs", async () => {
+    apiMocks.getStoreConfiguration.mockResolvedValueOnce({ data: createConfig("store-a", "Store A") });
+    const saveStateEvents: Array<{ isSaving: boolean; canSave: boolean; showFooter?: boolean }> = [];
+    const onSaveState = (e: Event): void => {
+      saveStateEvents.push((e as CustomEvent<{ isSaving: boolean; canSave: boolean; showFooter?: boolean }>).detail);
+    };
+    window.addEventListener("merchello:settings-save-state", onSaveState);
+
+    try {
+      element = new MerchelloStoreConfigurationTabsElement() as unknown as TestableTabsElement;
+      document.body.appendChild(element);
+      await flushMicrotasks();
+
+      const raw = element as unknown as {
+        _setActiveTab: (tab: string) => void;
+        _markDirty: () => void;
+      };
+
+      raw._setActiveTab("order-statuses");
+      expect(saveStateEvents[saveStateEvents.length - 1]).toEqual({
+        isSaving: false,
+        canSave: false,
+        showFooter: false,
+      });
+
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
+      await flushMicrotasks();
+      expect(apiMocks.saveStoreConfiguration).not.toHaveBeenCalled();
+
+      raw._markDirty();
+      expect(saveStateEvents[saveStateEvents.length - 1]).toEqual({
+        isSaving: false,
+        canSave: true,
+        showFooter: true,
+      });
+    } finally {
+      window.removeEventListener("merchello:settings-save-state", onSaveState);
+    }
+  });
+
+  it("blocks Save when self-service returns has zero resolutions enabled or a social link lacks https://", async () => {
+    const cfg = createConfig("store-a", "Store A");
+    cfg.returns = {
+      enableCustomerSelfServiceReturns: true,
+      returnWindowDays: 30,
+      requireShippedForSelfService: true,
+      defaultRestockingFeePercentage: 0,
+      allowRefundResolution: false,
+      allowStoreCreditResolution: false,
+      allowExchangeResolution: false,
+      autoRestockResellableByDefault: true,
+      returnAddressOverride: null,
+    };
+    apiMocks.getStoreConfiguration.mockResolvedValueOnce({ data: cfg });
+
+    element = new MerchelloStoreConfigurationTabsElement() as unknown as TestableTabsElement;
+    document.body.appendChild(element);
+    await flushMicrotasks();
+
+    await element._handleSave();
+    expect(apiMocks.saveStoreConfiguration).not.toHaveBeenCalled();
+    expect(element._activeTab).toBe("returns");
+
+    // Fix returns resolution, add invalid social link URL -> blocks save and navigates to email tab
+    cfg.returns.allowRefundResolution = true;
+    cfg.email.socialLinks = [{ platform: "Website", label: "Site", url: "http://insecure.example" }];
+    await element._handleSave();
+    expect(apiMocks.saveStoreConfiguration).not.toHaveBeenCalled();
+    expect(element._activeTab).toBe("email");
   });
 });

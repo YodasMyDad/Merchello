@@ -42,9 +42,11 @@ using Merchello.Deploy.Models;
 using Merchello.Testing.Builders;
 using Merchello.Testing.Host;
 using Merchello.Tests.TestInfrastructure;
+using Merchello.DependencyInjection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -628,6 +630,131 @@ public class AuditBatchB17UcpConfigSyncAndAsyncSettingsTests : IClassFixture<Ser
         cost.ShouldBe(10m);
 
         strictSettings.Verify(s => s.GetRuntimeSettings(), Times.Never);
+    }
+
+    [Fact]
+    public async Task S11_02_MerchelloStoreSettingsService_EmptyAllowedAgents_PersistsAndReturnsDenyAllEmptyList()
+    {
+        using var host = new InMemoryMerchelloTestHost(storeCurrencyCode: "USD", defaultShippingCountry: "US");
+        var storeContext = new StoreContext();
+        var defaultStore = new StoreBuilder()
+            .WithStoreKey("default")
+            .WithDisplayName("Default Store")
+            .WithCurrency("USD")
+            .WithDefaultCountry("US")
+            .AsDefault(true)
+            .Build();
+        await host.SeedAsync(db =>
+        {
+            db.MerchelloStores.Add(defaultStore);
+            return Task.CompletedTask;
+        });
+
+        var settingsMonitorMock = new Mock<IOptionsMonitor<MerchelloSettings>>();
+        settingsMonitorMock.Setup(m => m.CurrentValue).Returns(host.Settings);
+        var checkoutMon = new Mock<IOptionsMonitor<CheckoutSettings>>();
+        checkoutMon.Setup(m => m.CurrentValue).Returns(new CheckoutSettings());
+        var abMon = new Mock<IOptionsMonitor<AbandonedCheckoutSettings>>();
+        abMon.Setup(m => m.CurrentValue).Returns(new AbandonedCheckoutSettings());
+        var remMon = new Mock<IOptionsMonitor<Core.Accounting.InvoiceReminderSettings>>();
+        remMon.Setup(m => m.CurrentValue).Returns(new Core.Accounting.InvoiceReminderSettings());
+        var emailMon = new Mock<IOptionsMonitor<Core.Email.EmailSettings>>();
+        emailMon.Setup(m => m.CurrentValue).Returns(new Core.Email.EmailSettings());
+        var protocolMon = new Mock<IOptionsMonitor<ProtocolSettings>>();
+        protocolMon.Setup(m => m.CurrentValue).Returns(new ProtocolSettings
+        {
+            Ucp = new UcpSettings { AllowedAgents = ["*"] }
+        });
+
+        var cacheMock = new Mock<ICacheService>();
+        cacheMock
+            .Setup(c => c.GetOrCreateAsync(
+                It.IsAny<string>(),
+                It.IsAny<Func<CancellationToken, Task<MerchelloStore>>>(),
+                It.IsAny<TimeSpan?>(),
+                It.IsAny<IEnumerable<string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Returns<string, Func<CancellationToken, Task<MerchelloStore>>, TimeSpan?, IEnumerable<string>?, CancellationToken>(
+                (_, factory, _, _, ct) => factory(ct));
+
+        var storeSettingsService = new MerchelloStoreSettingsService(
+            host.ScopeProvider,
+            cacheMock.Object,
+            settingsMonitorMock.Object,
+            checkoutMon.Object,
+            abMon.Object,
+            remMon.Object,
+            emailMon.Object,
+            Mock.Of<IHttpContextAccessor>(),
+            Mock.Of<Core.Shared.Services.Interfaces.IMediaUrlResolver>(),
+            NullLogger<MerchelloStoreSettingsService>.Instance,
+            protocolOptions: protocolMon.Object,
+            storeContext: storeContext);
+
+        MerchelloStoreSettingsService.ClearRuntimeSnapshotCache();
+
+        using (storeContext.BeginScope(defaultStore.Id, defaultStore.StoreKey, isDefaultStore: true))
+        {
+            var config = await storeSettingsService.GetStoreConfigurationAsync();
+            config.Ucp.AllowedAgents = [];
+            var saveResult = await storeSettingsService.SaveStoreConfigurationAsync(config);
+            saveResult.Success.ShouldBeTrue();
+
+            var reloadedConfig = await storeSettingsService.GetStoreConfigurationAsync();
+            reloadedConfig.Ucp.AllowedAgents.ShouldNotBeNull();
+            reloadedConfig.Ucp.AllowedAgents.ShouldBeEmpty();
+
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync();
+            runtime.Ucp.AllowedAgents.ShouldNotBeNull();
+            runtime.Ucp.AllowedAgents.ShouldBeEmpty();
+            runtime.Protocols.Ucp.AllowedAgents.ShouldNotBeNull();
+            runtime.Protocols.Ucp.AllowedAgents.ShouldBeEmpty();
+
+            // Simulate transient DB/cache load failure -> GetRuntimeSettingsAsync must fail closed ([])
+            cacheMock
+                .Setup(c => c.GetOrCreateAsync(
+                    It.IsAny<string>(),
+                    It.IsAny<Func<CancellationToken, Task<MerchelloStore>>>(),
+                    It.IsAny<TimeSpan?>(),
+                    It.IsAny<IEnumerable<string>?>(),
+                    It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new InvalidOperationException("Simulated transient DB failure"));
+            MerchelloStoreSettingsService.ClearRuntimeSnapshotCache();
+
+            var fallbackRuntime = await storeSettingsService.GetRuntimeSettingsAsync();
+            fallbackRuntime.Ucp.AllowedAgents.ShouldNotBeNull();
+            fallbackRuntime.Ucp.AllowedAgents.ShouldBeEmpty();
+            fallbackRuntime.Protocols.Ucp.AllowedAgents.ShouldNotBeNull();
+            fallbackRuntime.Protocols.Ucp.AllowedAgents.ShouldBeEmpty();
+        }
+    }
+
+    [Fact]
+    public void S11_02_ApplyConfiguredUcpAllowedAgents_EmptyJsonArray_PreservesDenyAllEmptyList()
+    {
+        static ProtocolSettings Bind(string json)
+        {
+            using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
+            var config = new ConfigurationBuilder()
+                .AddJsonStream(stream)
+                .Build();
+            var options = new ProtocolSettings();
+            config.GetSection("Merchello:Protocols").Bind(options);
+            MerchelloBuilderExtensions.ApplyConfiguredUcpAllowedAgents(config, options);
+            return options;
+        }
+
+        // Explicit empty array -> deny-all (never falls back to ["*"])
+        var emptyResult = Bind("""{"Merchello":{"Protocols":{"Ucp":{"AllowedAgents":[]}}}}""");
+        emptyResult.Ucp.AllowedAgents.ShouldBeEmpty();
+
+        // Explicit list -> replaces default ["*"] without appending
+        var explicitResult = Bind("""{"Merchello":{"Protocols":{"Ucp":{"AllowedAgents":["https://agent.example"]}}}}""");
+        explicitResult.Ucp.AllowedAgents.ShouldBe(["https://agent.example"]);
+
+        // Omitted -> preserves default wildcard ["*"]
+        var omittedResult = Bind("""{"Merchello":{"Protocols":{"Ucp":{"WebhookTimeoutSeconds":15}}}}""");
+        omittedResult.Ucp.AllowedAgents.ShouldBe(["*"]);
     }
 
     private sealed class RecordingHttpHandler : HttpMessageHandler

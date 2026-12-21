@@ -29,7 +29,8 @@ public class MerchelloAddToCartViewComponent(
         string? storeKey = null,
         bool includeScript = false,
         string? cssClass = null,
-        string? viewName = null)
+        string? viewName = null,
+        string? culture = null)
     {
         var resolvedId = productId ?? product?.Id ?? Guid.Empty;
         var isDisabled = disabled ?? (product != null && (!product.AvailableForPurchase || !product.CanPurchase));
@@ -49,6 +50,8 @@ public class MerchelloAddToCartViewComponent(
             IncludeScript = includeScript,
             CssClass = cssClass
         };
+
+        ViewData["Culture"] = ResolveCulture(culture);
 
         return View(ResolveWidgetViewPath("AddToCart", viewName), model);
     }

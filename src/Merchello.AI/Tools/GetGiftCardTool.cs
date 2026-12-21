@@ -80,7 +80,7 @@ public sealed class GetGiftCardTool(
             recipientEmail = canReadCustomerPii
                 ? MerchelloAIOutputSanitizer.RedactText(card.RecipientEmail)
                 : MerchelloAIOutputSanitizer.MaskEmail(card.RecipientEmail),
-            recipientName = MerchelloAIOutputSanitizer.WrapText(card.RecipientName),
+            recipientName = canReadCustomerPii ? MerchelloAIOutputSanitizer.WrapText(card.RecipientName) : null,
             activationDateUtc = card.ActivationDate,
             expirationDateUtc = card.ExpirationDate,
             dateCreatedUtc = card.DateCreated,

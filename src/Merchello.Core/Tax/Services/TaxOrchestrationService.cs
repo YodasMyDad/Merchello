@@ -18,6 +18,27 @@ public class TaxOrchestrationService(
         var activeProvider = await taxProviderManager.GetActiveProviderAsync(cancellationToken);
         if (activeProvider?.Provider == null)
         {
+            if (await taxProviderManager.HasFailedActiveProviderAsync(cancellationToken))
+            {
+                logger.LogError(
+                    "Active tax provider is configured in the database but failed to load or decrypt. AllowEstimate={AllowEstimate}.",
+                    request.AllowEstimate);
+
+                if (!request.AllowEstimate)
+                {
+                    return TaxOrchestrationResult.Failure(
+                        "Configured tax provider failed to load or decrypt. Tax calculation cannot proceed.");
+                }
+
+                return TaxOrchestrationResult.Centralized(
+                    isEstimated: true,
+                    estimationReason: "ProviderUnavailable",
+                    warnings:
+                    [
+                        "Configured tax provider is unavailable. Falling back to estimated tax."
+                    ]);
+            }
+
             return TaxOrchestrationResult.Centralized();
         }
 

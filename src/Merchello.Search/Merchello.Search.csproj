@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
+    <Product>Merchello Search</Product>
+    <PackageId>Umbraco.Community.Merchello.Search</PackageId>
+    <Title>Merchello Search</Title>
+    <Description>Native Umbraco Search (Umbraco.Cms.Search.Core) provider for Merchello ecommerce on Umbraco v17+. Indexes products in store currency with multi-store isolation, localization, merchandising sorts, incremental notification updates, and Umbraco Settings > Search dashboard rebuild support across Examine, Elasticsearch, Typesense, Algolia, and Umbraco.AI.Search.</Description>
+    <PackageTags>umbraco;umbraco-search;umbraco-marketplace;ecommerce;commerce;merchello;search;examine;elasticsearch;typesense;algolia</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>merchello.png</PackageIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Merchello.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Umbraco.Cms.Search.Core" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Merchello.Core\Merchello.Core.csproj" />
+    <ProjectReference Include="..\Merchello\Merchello.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="" />
+    <None Include="..\Merchello\Client\public\img\merchello.png" Pack="true" PackagePath="" />
+  </ItemGroup>
+
+</Project>

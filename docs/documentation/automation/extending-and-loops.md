@@ -5,7 +5,7 @@ description: Production workflow recipes, dual-layer loop prevention, invoking I
 
 # Recipes, Extending & Loop Prevention
 
-Combine Merchello's [36 triggers](triggers.md) and [30 actions](actions.md) with Umbraco Automate approvals, branching, delays, schedules, and custom C# actions—while preventing infinite automation loops and keeping workflows portable with Umbraco Deploy.
+Combine Merchello's [45 triggers](triggers.md) and [32 actions](actions.md) with Umbraco Automate approvals, branching, delays, schedules, and custom C# actions—while preventing infinite automation loops and keeping workflows portable with Umbraco Deploy.
 
 ---
 
@@ -77,13 +77,13 @@ Every Merchello trigger inherits `MerchelloTriggerSettingsBase` (**Advanced → 
 
 ### Layer 2: Action-Level `SuppressReTrigger` & `MerchelloAutomateRecursionContext`
 
-Mutating actions (`Update Order Status`, `Cancel Invoice`, `Update Shipment Status`, `Add / Remove Customer Tag`, `Update Customer Flags`, `Adjust / Set Warehouse Stock`) expose **Advanced → Suppress Re-Triggering** (default `true`), wrapping the domain call in `using (MerchelloAutomateRecursionContext.Suppress())` (`AsyncLocal<int>`). This skips Automate bridge re-publishing while Merchello's own timeline, email, and webhook handlers still execute normally. Uncheck `SuppressReTrigger` only when intentionally chaining downstream Automate workflows (relying on `SkipOnCycle`).
+Mutating actions (`Update Order Status`, `Set Order Custom Status`, `Cancel Invoice`, `Update Shipment Status`, `Add / Remove Customer Tag`, `Update Customer Flags`, `Adjust / Set Warehouse Stock`, `Issue Gift Card`, `Pause Subscription`, `Resume Subscription`, `Update Subscription Quantity`, and `Cancel Subscription`) expose **Advanced → Suppress Re-Triggering** (default `true`), wrapping the domain call in `using (MerchelloAutomateRecursionContext.Suppress())` (`AsyncLocal<int>`). This skips Automate bridge re-publishing while Merchello's own timeline, email, and webhook handlers still execute normally. Uncheck `SuppressReTrigger` only when intentionally chaining downstream Automate workflows (relying on `SkipOnCycle`).
 
 ---
 
 ## Calling Existing `IMerchelloAction` Plugins
 
-Reuse existing server-side [Merchello Actions](../advanced/actions-system.md) (e.g., `SendToErpAction` in `Merchello.ActionExamples`) without rewriting them:
+Reuse existing server-side [Merchello Actions](../advanced/actions-system.md) (e.g., `OrderServerSideAuditAction` in `Merchello.ActionExamples`) without rewriting them:
 
 1. Add **`Merchello → Invoke Merchello Action`** (`merchello.invokeMerchelloAction`).
 2. Select any discovered `ActionBehavior.ServerSide` action via the **Server-Side Action Picker** (`Merchello.PropertyEditorUi.ServerSideActionPicker`) or bind `${...}` to `ActionKey`.

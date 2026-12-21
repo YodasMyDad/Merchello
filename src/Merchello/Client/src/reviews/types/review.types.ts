@@ -118,6 +118,8 @@ export interface ReviewProviderDto {
   setupInstructions?: string | null;
   isActive: boolean;
   isConfigured: boolean;
+  isStoreOverride?: boolean;
+  inheritsGlobal?: boolean;
   configuration?: Record<string, string> | null;
 }
 

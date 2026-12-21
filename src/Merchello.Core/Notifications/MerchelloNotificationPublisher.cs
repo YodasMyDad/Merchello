@@ -93,6 +93,18 @@ public class MerchelloNotificationPublisher(
             }
             catch (Exception ex)
             {
+                if (!notification.Cancel &&
+                    notification is IFailClosedCancelableNotification { FailClosedOnHandlerError: true } failClosed)
+                {
+                    failClosed.CancelOnHandlerError("Operation cancelled because a security validation handler failed.");
+                    logger.LogError(
+                        ex,
+                        "Security-critical cancelable notification handler {HandlerType} failed for {NotificationType}; failing closed.",
+                        handler.HandlerType.Name,
+                        typeof(TNotification).Name);
+                    return true;
+                }
+
                 // Log error but continue to next handler unless the handler already cancelled the notification
                 logger.LogError(ex, "Error executing notification handler {HandlerType} for {NotificationType}. Continuing with remaining handlers.",
                     handler.HandlerType.Name, typeof(TNotification).Name);

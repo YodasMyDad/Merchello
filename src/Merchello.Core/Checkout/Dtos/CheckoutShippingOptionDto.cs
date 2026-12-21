@@ -1,3 +1,5 @@
+using Merchello.Core.Warehouses.Models;
+
 namespace Merchello.Core.Checkout.Dtos;
 
 /// <summary>
@@ -89,4 +91,49 @@ public class CheckoutShippingOptionDto : Merchello.Core.Shipping.Dtos.ShippingOp
     /// Optional daily UTC cutoff time (HH:mm) for next-day/earliest delivery.
     /// </summary>
     public string? NextDayCutOffTime { get; set; }
+
+    /// <summary>
+    /// True when this option represents Click &amp; Collect local pickup.
+    /// </summary>
+    public bool IsLocalPickup { get; set; }
+
+    /// <summary>
+    /// Warehouse ID for local pickup options.
+    /// </summary>
+    public Guid? PickupWarehouseId { get; set; }
+
+    /// <summary>
+    /// Formatted pickup store address summary.
+    /// </summary>
+    public string? PickupAddressSummary { get; set; }
+
+    /// <summary>
+    /// Customer-facing pickup instructions configured on the warehouse.
+    /// </summary>
+    public string? PickupInstructions { get; set; }
+
+    /// <summary>
+    /// Estimated ready time label (e.g. "Usually ready in 2 hours").
+    /// </summary>
+    public string? ExpectedReadyTimeLabel { get; set; }
+
+    /// <summary>
+    /// Weekly operating hours for the pickup location.
+    /// </summary>
+    public List<WarehousePickupHoursEntry>? PickupOperatingHours { get; set; }
+
+    /// <summary>
+    /// Whether this option/location currently has stock for all items in the basket.
+    /// </summary>
+    public bool IsAvailable { get; set; } = true;
+
+    /// <summary>
+    /// Reason when <see cref="IsAvailable"/> is false.
+    /// </summary>
+    public string? UnavailableReason { get; set; }
+
+    /// <summary>
+    /// True when this pickup location requires backorder capacity for one or more basket items.
+    /// </summary>
+    public bool HasBackorderedItems { get; set; }
 }

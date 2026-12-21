@@ -59,7 +59,14 @@
     "estimatedAbbrev": "est.",
     "calculatedAtCheckout": "Beregnes ved betaling",
     "addSelected": "Tilføj valgte",
-    "addSelectedCount": "Tilføj valgte (%0%)"
+    "addSelectedCount": "Tilføj valgte (%0%)",
+    "searchEntityProduct": "Produkt",
+    "searchEntityOrder": "Ordre",
+    "searchEntityCustomer": "Kunde",
+    "searchEntityDiscount": "Rabat",
+    "searchEntityDraftOrder": "Ordrekladde",
+    "searchFailedHeadline": "Søgning mislykkedes",
+    "searchFailedMessage": "Kan ikke søge i Merchello lige nu."
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Kunne ikke indlæse butiksoversigten.",
@@ -443,7 +450,10 @@
     "colWebhookUrl": "Butikkens webhook-URL",
     "storeOverride": "Butikstilsidesættelse",
     "inheritsGlobal": "Nedarver global",
-    "copyWebhookUrl": "Kopier webhook-URL"
+    "copyWebhookUrl": "Kopier webhook-URL",
+    "discardInspectorUnsavedContent": "Du har ikke-gemte ændringer for %0%. Hvis du fortsætter, kasseres de.",
+    "domainRowValidationError": "Hver domænetilknytning skal mindst angive et værtsnavn, et stipræfiks eller en Umbraco-siterod. Fjern tomme rækker eller rækker med kun kultur, før du gemmer.",
+    "unnamedWarehouse": "Unavngivet lager"
   },
   "merchelloHealthChecks": {
     "notChecked": "Ikke kontrolleret",

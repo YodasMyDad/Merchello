@@ -5,6 +5,7 @@ using Merchello.Core.Authorization.Services.Parameters;
 using Merchello.Core.Data;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Returns.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -47,11 +48,13 @@ public sealed class RefundAuthorizationService(
 
         Payment? originalPayment;
         Invoice? invoice;
+        List<Payment> invoicePayments;
         List<Payment> invoiceRefunds;
+        List<Return> storeCreditReturns;
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            (originalPayment, invoice, invoiceRefunds) = await scope.ExecuteWithContextAsync(async db =>
+            (originalPayment, invoice, invoicePayments, invoiceRefunds, storeCreditReturns) = await scope.ExecuteWithContextAsync(async db =>
             {
                 var payment = await db.Payments
                     .AsNoTracking()
@@ -60,21 +63,32 @@ public sealed class RefundAuthorizationService(
 
                 if (payment == null)
                 {
-                    return ((Payment?)null, (Invoice?)null, new List<Payment>());
+                    return ((Payment?)null, (Invoice?)null, new List<Payment>(), new List<Payment>(), new List<Return>());
                 }
 
                 var inv = await db.Invoices
                     .AsNoTracking()
                     .FirstOrDefaultAsync(i => i.Id == payment.InvoiceId, ct);
 
-                var refunds = await db.Payments
+                var allInvPayments = await db.Payments
                     .AsNoTracking()
                     .Where(p => p.InvoiceId == payment.InvoiceId &&
-                                (p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund) &&
                                 (p.PaymentSuccess || p.CaptureStatus != PaymentCaptureStatus.Voided))
                     .ToListAsync(ct);
 
-                return (payment, inv, refunds);
+                var refunds = allInvPayments
+                    .Where(p => p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund)
+                    .ToList();
+
+                var creditReturns = await db.Returns
+                    .AsNoTracking()
+                    .Where(r => r.InvoiceId == payment.InvoiceId &&
+                                r.Status == ReturnStatus.Completed &&
+                                r.GiftCardId != null &&
+                                r.RefundPaymentId == null)
+                    .ToListAsync(ct);
+
+                return (payment, inv, allInvPayments, refunds, creditReturns);
             });
             scope.Complete();
         }
@@ -134,9 +148,40 @@ public sealed class RefundAuthorizationService(
         var existingPaymentRefunds = currencyService.Round(
             originalPayment.Refunds?.Where(r => r.PaymentSuccess).Sum(r => Math.Abs(r.Amount)) ?? 0m,
             paymentCurrency);
-        var refundableAmount = currencyService.Round(
+        var paymentRefundable = currencyService.Round(
             Math.Max(0m, originalPayment.Amount - existingPaymentRefunds),
             paymentCurrency);
+
+        // Mirror PaymentService.CalculateRefundableCeilingAsync so null RequestedAmount (full remaining refund)
+        // never double-counts completed Store Credit RMAs or invoice-level reversals against refund caps.
+        var refundableAmount = paymentRefundable;
+        var invoiceCurrency = invoice?.CurrencyCode;
+        var sameCurrency = string.IsNullOrWhiteSpace(invoiceCurrency) ||
+                           string.Equals(invoiceCurrency, paymentCurrency, StringComparison.OrdinalIgnoreCase);
+        if (paymentRefundable > 0m && sameCurrency && invoicePayments.Count > 0)
+        {
+            var invoiceTotalPaid = currencyService.Round(
+                invoicePayments
+                    .Where(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment && p.CaptureStatus == PaymentCaptureStatus.Captured)
+                    .Sum(p => p.Amount),
+                paymentCurrency);
+            if (invoiceTotalPaid > 0m)
+            {
+                var invoiceTotalReversed = currencyService.Round(
+                    invoicePayments
+                        .Where(p => p.PaymentSuccess && p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund or PaymentType.Chargeback)
+                        .Sum(p => Math.Abs(p.Amount)),
+                    paymentCurrency);
+                var priorStoreCreditSettled = currencyService.Round(
+                    storeCreditReturns.Sum(r => r.RefundAmount),
+                    paymentCurrency);
+                var invoiceNetRemaining = currencyService.Round(
+                    Math.Max(0m, invoiceTotalPaid - invoiceTotalReversed - priorStoreCreditSettled),
+                    paymentCurrency);
+                refundableAmount = Math.Min(paymentRefundable, invoiceNetRemaining);
+            }
+        }
+
         var requestedPresentmentAmount = currencyService.Round(
             parameters.RequestedAmount ?? refundableAmount,
             paymentCurrency);
@@ -151,6 +196,7 @@ public sealed class RefundAuthorizationService(
 
         var existingRefundedInStoreCurrency = await CalculateExistingInvoiceRefundsInStoreCurrencyAsync(
             invoiceRefunds,
+            storeCreditReturns,
             storeCurrencyCode,
             originalPayment,
             invoice,
@@ -362,6 +408,299 @@ public sealed class RefundAuthorizationService(
         };
     }
 
+    public async Task<RefundAuthorizationDecision> AuthorizeInvoiceSettlementAsync(
+        AuthorizeInvoiceSettlementParameters parameters,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        ArgumentNullException.ThrowIfNull(parameters.User);
+
+        var authOptions = authorizationOptions.CurrentValue;
+        var explicitCap = permissionEvaluator.GetExplicitRefundCap(parameters.User);
+        var runtimeSettings = storeSettingsService != null
+            ? await storeSettingsService.GetRuntimeSettingsAsync(ct)
+            : null;
+        var defaultStoreCurrency = !string.IsNullOrWhiteSpace(runtimeSettings?.Merchello.StoreCurrencyCode)
+            ? runtimeSettings.Merchello.StoreCurrencyCode
+            : merchelloSettings.Value.StoreCurrencyCode;
+
+        Invoice? invoice;
+        List<Payment> invoiceRefunds;
+        List<Return> storeCreditReturns;
+        Payment? referencePayment;
+
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            (invoice, invoiceRefunds, storeCreditReturns, referencePayment) = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var inv = await db.Invoices
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(i => i.Id == parameters.InvoiceId, ct);
+
+                if (inv == null)
+                {
+                    return ((Invoice?)null, new List<Payment>(), new List<Return>(), (Payment?)null);
+                }
+
+                var refunds = await db.Payments
+                    .AsNoTracking()
+                    .Where(p => p.InvoiceId == inv.Id &&
+                                (p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund) &&
+                                (p.PaymentSuccess || p.CaptureStatus != PaymentCaptureStatus.Voided))
+                    .ToListAsync(ct);
+
+                var creditReturns = await db.Returns
+                    .AsNoTracking()
+                    .Where(r => r.InvoiceId == inv.Id &&
+                                r.Status == ReturnStatus.Completed &&
+                                r.GiftCardId != null &&
+                                r.RefundPaymentId == null)
+                    .ToListAsync(ct);
+
+                var refPay = await db.Payments
+                    .AsNoTracking()
+                    .Where(p => p.InvoiceId == inv.Id && p.PaymentType == PaymentType.Payment && p.PaymentSuccess)
+                    .OrderByDescending(p => p.DateCreated)
+                    .FirstOrDefaultAsync(ct);
+
+                return (inv, refunds, creditReturns, refPay);
+            });
+            scope.Complete();
+        }
+
+        var storeCurrencyCode = !string.IsNullOrWhiteSpace(invoice?.StoreCurrencyCode)
+            ? invoice.StoreCurrencyCode
+            : defaultStoreCurrency;
+        var storeCurrencySymbol = currencyService.GetCurrency(storeCurrencyCode).Symbol;
+
+        if (!explicitCap.CanRefund)
+        {
+            if (authOptions.EnforcementMode == MerchelloAuthorizationEnforcementMode.AuditOnly)
+            {
+                logger.LogWarning(
+                    "[AuditOnly] User {UserKey} ({UserName}) lacks '{Permission}' for invoice {InvoiceId}; allowing settlement in AuditOnly mode.",
+                    parameters.User.Key,
+                    parameters.User.Username,
+                    MerchelloPermissions.Payments.Refund,
+                    parameters.InvoiceId);
+
+                return new RefundAuthorizationDecision
+                {
+                    IsAllowed = true,
+                    AllowedByAuditMode = true,
+                    StoreCurrencyCode = storeCurrencyCode,
+                    StoreCurrencySymbol = storeCurrencySymbol,
+                    EffectiveCap = EffectiveRefundCap.Unlimited
+                };
+            }
+
+            return new RefundAuthorizationDecision
+            {
+                IsAllowed = false,
+                DenialReason = "You do not have permission to process refunds or store credit settlements.",
+                StoreCurrencyCode = storeCurrencyCode,
+                StoreCurrencySymbol = storeCurrencySymbol,
+                EffectiveCap = explicitCap
+            };
+        }
+
+        var settlementCurrency = !string.IsNullOrWhiteSpace(parameters.CurrencyCode)
+            ? parameters.CurrencyCode.Trim().ToUpperInvariant()
+            : (!string.IsNullOrWhiteSpace(invoice?.CurrencyCode) ? invoice.CurrencyCode : storeCurrencyCode);
+
+        var requestedPresentmentAmount = currencyService.Round(Math.Max(0m, parameters.RequestedAmount), settlementCurrency);
+        var requestedAmountInStoreCurrency = await CalculateRefundAmountInStoreCurrencyAsync(
+            requestedPresentmentAmount,
+            settlementCurrency,
+            storeCurrencyCode,
+            referencePayment,
+            invoice,
+            ct);
+
+        var existingRefundedInStoreCurrency = await CalculateExistingInvoiceRefundsInStoreCurrencyAsync(
+            invoiceRefunds,
+            storeCreditReturns,
+            storeCurrencyCode,
+            referencePayment,
+            invoice,
+            ct);
+
+        if (explicitCap.IsUnlimited || !explicitCap.MaxRefundAmount.HasValue)
+        {
+            return new RefundAuthorizationDecision
+            {
+                IsAllowed = true,
+                RequestedAmountInStoreCurrency = requestedAmountInStoreCurrency,
+                ExistingRefundedInStoreCurrency = existingRefundedInStoreCurrency ?? 0m,
+                StoreCurrencyCode = storeCurrencyCode,
+                StoreCurrencySymbol = storeCurrencySymbol,
+                EffectiveCap = explicitCap
+            };
+        }
+
+        var defaultCapCurrency = await ResolveDefaultCapCurrencyAsync(defaultStoreCurrency, ct);
+        var resolvedCap = await ResolveEffectiveCapInStoreCurrencyAsync(
+            explicitCap,
+            defaultCapCurrency,
+            storeCurrencyCode,
+            ct);
+
+        if (resolvedCap == null)
+        {
+            var sourceCapCurrency = !string.IsNullOrWhiteSpace(explicitCap.CurrencyCode)
+                ? explicitCap.CurrencyCode.Trim().ToUpperInvariant()
+                : defaultCapCurrency;
+            var capConversionFailure =
+                $"Unable to convert your refund limit from {sourceCapCurrency} to store currency ({storeCurrencyCode}).";
+
+            if (authOptions.EnforcementMode == MerchelloAuthorizationEnforcementMode.AuditOnly)
+            {
+                return new RefundAuthorizationDecision
+                {
+                    IsAllowed = true,
+                    AllowedByAuditMode = true,
+                    DenialReason = capConversionFailure,
+                    RequestedAmountInStoreCurrency = requestedAmountInStoreCurrency,
+                    ExistingRefundedInStoreCurrency = existingRefundedInStoreCurrency ?? 0m,
+                    StoreCurrencyCode = storeCurrencyCode,
+                    StoreCurrencySymbol = storeCurrencySymbol,
+                    EffectiveCap = explicitCap
+                };
+            }
+
+            return new RefundAuthorizationDecision
+            {
+                IsAllowed = false,
+                DenialReason = capConversionFailure,
+                RequestedAmountInStoreCurrency = requestedAmountInStoreCurrency,
+                ExistingRefundedInStoreCurrency = existingRefundedInStoreCurrency ?? 0m,
+                StoreCurrencyCode = storeCurrencyCode,
+                StoreCurrencySymbol = storeCurrencySymbol,
+                EffectiveCap = explicitCap
+            };
+        }
+
+        if (!requestedAmountInStoreCurrency.HasValue)
+        {
+            const string conversionFailure =
+                "Unable to convert refund amount to store currency to verify your refund limit.";
+
+            if (authOptions.EnforcementMode == MerchelloAuthorizationEnforcementMode.AuditOnly)
+            {
+                return new RefundAuthorizationDecision
+                {
+                    IsAllowed = true,
+                    AllowedByAuditMode = true,
+                    DenialReason = conversionFailure,
+                    ExistingRefundedInStoreCurrency = existingRefundedInStoreCurrency ?? 0m,
+                    StoreCurrencyCode = storeCurrencyCode,
+                    StoreCurrencySymbol = storeCurrencySymbol,
+                    EffectiveCap = resolvedCap
+                };
+            }
+
+            return new RefundAuthorizationDecision
+            {
+                IsAllowed = false,
+                DenialReason = conversionFailure,
+                ExistingRefundedInStoreCurrency = existingRefundedInStoreCurrency ?? 0m,
+                StoreCurrencyCode = storeCurrencyCode,
+                StoreCurrencySymbol = storeCurrencySymbol,
+                EffectiveCap = resolvedCap
+            };
+        }
+
+        if (resolvedCap.EnforcePerInvoiceCumulative && !existingRefundedInStoreCurrency.HasValue)
+        {
+            const string historicalConversionFailure =
+                "Unable to convert existing refunds on this invoice to store currency to verify your cumulative refund limit.";
+
+            if (authOptions.EnforcementMode == MerchelloAuthorizationEnforcementMode.AuditOnly)
+            {
+                return new RefundAuthorizationDecision
+                {
+                    IsAllowed = true,
+                    AllowedByAuditMode = true,
+                    DenialReason = historicalConversionFailure,
+                    RequestedAmountInStoreCurrency = requestedAmountInStoreCurrency,
+                    ExistingRefundedInStoreCurrency = 0m,
+                    StoreCurrencyCode = storeCurrencyCode,
+                    StoreCurrencySymbol = storeCurrencySymbol,
+                    EffectiveCap = resolvedCap
+                };
+            }
+
+            return new RefundAuthorizationDecision
+            {
+                IsAllowed = false,
+                DenialReason = historicalConversionFailure,
+                RequestedAmountInStoreCurrency = requestedAmountInStoreCurrency,
+                ExistingRefundedInStoreCurrency = 0m,
+                StoreCurrencyCode = storeCurrencyCode,
+                StoreCurrencySymbol = storeCurrencySymbol,
+                EffectiveCap = resolvedCap
+            };
+        }
+
+        var existingRefundedAmount = existingRefundedInStoreCurrency ?? 0m;
+        var maxCap = currencyService.Round(resolvedCap.MaxRefundAmount!.Value, storeCurrencyCode);
+        var evaluatedAmount = resolvedCap.EnforcePerInvoiceCumulative
+            ? currencyService.Round(existingRefundedAmount + requestedAmountInStoreCurrency.Value, storeCurrencyCode)
+            : requestedAmountInStoreCurrency.Value;
+
+        if (evaluatedAmount <= maxCap)
+        {
+            return new RefundAuthorizationDecision
+            {
+                IsAllowed = true,
+                RequestedAmountInStoreCurrency = requestedAmountInStoreCurrency,
+                ExistingRefundedInStoreCurrency = existingRefundedAmount,
+                StoreCurrencyCode = storeCurrencyCode,
+                StoreCurrencySymbol = storeCurrencySymbol,
+                EffectiveCap = resolvedCap
+            };
+        }
+
+        var formattedMaxCap = currencyService.FormatAmount(maxCap, storeCurrencyCode);
+        var formattedRequested = currencyService.FormatAmount(requestedAmountInStoreCurrency.Value, storeCurrencyCode);
+        var denialReason = resolvedCap.EnforcePerInvoiceCumulative && existingRefundedAmount > 0m
+            ? $"Cumulative refunds and store credits on this invoice ({currencyService.FormatAmount(evaluatedAmount, storeCurrencyCode)}, including {currencyService.FormatAmount(existingRefundedAmount, storeCurrencyCode)} already settled) exceed your refund limit of {formattedMaxCap} ({storeCurrencyCode})."
+            : $"Requested settlement of {formattedRequested} ({storeCurrencyCode}) exceeds your refund limit of {formattedMaxCap} ({storeCurrencyCode}).";
+
+        if (authOptions.EnforcementMode == MerchelloAuthorizationEnforcementMode.AuditOnly)
+        {
+            return new RefundAuthorizationDecision
+            {
+                IsAllowed = true,
+                AllowedByAuditMode = true,
+                DenialReason = denialReason,
+                RequestedAmountInStoreCurrency = requestedAmountInStoreCurrency,
+                ExistingRefundedInStoreCurrency = existingRefundedAmount,
+                StoreCurrencyCode = storeCurrencyCode,
+                StoreCurrencySymbol = storeCurrencySymbol,
+                EffectiveCap = resolvedCap
+            };
+        }
+
+        logger.LogInformation(
+            "Denied invoice settlement for user {UserKey} ({UserName}) on invoice {InvoiceId}: {Reason}",
+            parameters.User.Key,
+            parameters.User.Username,
+            parameters.InvoiceId,
+            denialReason);
+
+        return new RefundAuthorizationDecision
+        {
+            IsAllowed = false,
+            DenialReason = denialReason,
+            RequestedAmountInStoreCurrency = requestedAmountInStoreCurrency,
+            ExistingRefundedInStoreCurrency = existingRefundedAmount,
+            StoreCurrencyCode = storeCurrencyCode,
+            StoreCurrencySymbol = storeCurrencySymbol,
+            EffectiveCap = resolvedCap
+        };
+    }
+
     private async Task<string> ResolveDefaultCapCurrencyAsync(string fallbackCurrency, CancellationToken ct)
     {
         if (multiStoreService != null)
@@ -442,7 +781,7 @@ public sealed class RefundAuthorizationService(
         decimal presentmentAmount,
         string paymentCurrency,
         string storeCurrencyCode,
-        Payment originalPayment,
+        Payment? originalPayment,
         Invoice? invoice,
         CancellationToken ct)
     {
@@ -460,10 +799,11 @@ public sealed class RefundAuthorizationService(
             return currencyService.Round(presentmentAmount * invoice.PricingExchangeRate.Value, storeCurrencyCode);
         }
 
-        var matchesOriginalPaymentCurrency = !string.IsNullOrWhiteSpace(originalPayment.CurrencyCode) &&
+        var matchesOriginalPaymentCurrency = originalPayment != null &&
+            !string.IsNullOrWhiteSpace(originalPayment.CurrencyCode) &&
             string.Equals(paymentCurrency, originalPayment.CurrencyCode, StringComparison.OrdinalIgnoreCase);
 
-        if (matchesOriginalPaymentCurrency && originalPayment.Amount > 0m && originalPayment.AmountInStoreCurrency.HasValue)
+        if (matchesOriginalPaymentCurrency && originalPayment!.Amount > 0m && originalPayment.AmountInStoreCurrency.HasValue)
         {
             var impliedRate = originalPayment.AmountInStoreCurrency.Value / originalPayment.Amount;
             if (impliedRate > 0m)
@@ -492,12 +832,13 @@ public sealed class RefundAuthorizationService(
 
     private async Task<decimal?> CalculateExistingInvoiceRefundsInStoreCurrencyAsync(
         List<Payment> invoiceRefunds,
+        List<Return> storeCreditReturns,
         string storeCurrencyCode,
-        Payment originalPayment,
+        Payment? originalPayment,
         Invoice? invoice,
         CancellationToken ct)
     {
-        if (invoiceRefunds.Count == 0)
+        if (invoiceRefunds.Count == 0 && storeCreditReturns.Count == 0)
         {
             return 0m;
         }
@@ -517,6 +858,38 @@ public sealed class RefundAuthorizationService(
             var converted = await CalculateRefundAmountInStoreCurrencyAsync(
                 Math.Abs(refund.Amount),
                 refundCurrency,
+                storeCurrencyCode,
+                originalPayment,
+                invoice,
+                ct);
+
+            if (!converted.HasValue)
+            {
+                return null;
+            }
+
+            total += converted.Value;
+        }
+
+        foreach (var creditRet in storeCreditReturns)
+        {
+            if (creditRet.RefundAmount <= 0m)
+            {
+                continue;
+            }
+
+            if (creditRet.RefundAmountInStoreCurrency.HasValue)
+            {
+                total += Math.Abs(creditRet.RefundAmountInStoreCurrency.Value);
+                continue;
+            }
+
+            var creditCurrency = string.IsNullOrWhiteSpace(creditRet.CurrencyCode)
+                ? storeCurrencyCode
+                : creditRet.CurrencyCode;
+            var converted = await CalculateRefundAmountInStoreCurrencyAsync(
+                Math.Abs(creditRet.RefundAmount),
+                creditCurrency,
                 storeCurrencyCode,
                 originalPayment,
                 invoice,

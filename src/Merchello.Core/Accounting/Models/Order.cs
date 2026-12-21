@@ -39,9 +39,15 @@ public class Order
     public Guid ShippingOptionId { get; set; }
 
     /// <summary>
-    /// The shipping provider key (e.g., "flat-rate", "fedex", "ups").
+    /// The shipping provider key (e.g., "flat-rate", "fedex", "ups", "local-pickup").
     /// </summary>
     public string? ShippingProviderKey { get; set; }
+
+    /// <summary>
+    /// Whether this order is fulfilled via parcel delivery or Click &amp; Collect local pickup.
+    /// Defaults to <see cref="ShipmentType.Parcel"/>.
+    /// </summary>
+    public ShipmentType FulfillmentType { get; set; } = ShipmentType.Parcel;
 
     /// <summary>
     /// The carrier service code for dynamic providers (e.g., "FEDEX_GROUND", "03").

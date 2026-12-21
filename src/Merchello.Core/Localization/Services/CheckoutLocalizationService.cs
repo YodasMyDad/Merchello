@@ -99,9 +99,7 @@ public class CheckoutLocalizationService(
         }
     }
 
-    public async Task<Dictionary<string, string>> GetLocalizedStringsAsync(
-        string? culture = null,
-        CancellationToken ct = default)
+    internal static Dictionary<string, string> GetEmbeddedStringsForCulture(string? culture)
     {
         var data = EmbeddedData.Value;
         var rawCulture = string.IsNullOrWhiteSpace(culture)
@@ -147,6 +145,22 @@ public class CheckoutLocalizationService(
                 bundle[kvp.Key] = kvp.Value;
             }
         }
+
+        return bundle;
+    }
+
+    public async Task<Dictionary<string, string>> GetLocalizedStringsAsync(
+        string? culture = null,
+        CancellationToken ct = default)
+    {
+        var rawCulture = string.IsNullOrWhiteSpace(culture)
+            ? CultureInfo.CurrentUICulture.Name
+            : culture.Trim();
+        var effectiveCulture = string.IsNullOrWhiteSpace(rawCulture)
+            ? "en"
+            : rawCulture.Replace('_', '-');
+        var bundle = GetEmbeddedStringsForCulture(effectiveCulture);
+        var lang = effectiveCulture.Split('-')[0].ToLowerInvariant();
 
         // 4. Overlay any merchant-customized Umbraco Dictionary entries under "Merchello.*"
         if (dictionaryItemService != null)

@@ -141,6 +141,13 @@ export class MerchelloProductTranslationsPanelElement extends UmbElementMixin(Li
         ),
       },
     });
+    this.dispatchEvent(
+      new CustomEvent("translation-saved", {
+        detail: { culture: this._activeCulture, rootUrl: this._translation?.rootUrl ?? null },
+        bubbles: true,
+        composed: true,
+      }),
+    );
   }
 
   private _patchField(field: keyof ProductRootTranslationDto, value: string): void {

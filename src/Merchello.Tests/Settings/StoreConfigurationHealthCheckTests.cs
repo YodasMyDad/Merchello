@@ -140,6 +140,35 @@ public class StoreConfigurationHealthCheckTests : IDisposable
         item.Description.ShouldNotContain("EnableCheckout");
     }
 
+    [Fact]
+    public async Task ExecuteAsync_WhenPaymentProviderRowHasNullIsTestMode_DoesNotThrow()
+    {
+        var provider = new PaymentProviderSetting
+        {
+            ProviderAlias = Constants.PaymentProviders.Aliases.Stripe,
+            DisplayName = "Stripe Legacy",
+            IsEnabled = true,
+            IsTestMode = false
+        };
+        _db.ProviderConfigurations.Add(provider);
+        await _db.SaveChangesAsync();
+
+        // Simulate a legacy/partial TPH row where the nullable SQL IsTestMode column is NULL.
+        await _db.Database.ExecuteSqlRawAsync(
+            "UPDATE merchelloProviderConfigurations SET IsTestMode = NULL WHERE Id = {0}",
+            provider.Id);
+
+        var check = CreateCheck(
+            new MerchelloSettings(),
+            configValues: null,
+            environmentName: Environments.Production);
+
+        var result = await check.ExecuteAsync(CancellationToken.None);
+
+        result.Status.ShouldBe(HealthCheckStatus.Success);
+        result.AffectedCount.ShouldBe(0);
+    }
+
     private StoreConfigurationHealthCheck CreateCheck(
         MerchelloSettings settings,
         Dictionary<string, string?>? configValues,

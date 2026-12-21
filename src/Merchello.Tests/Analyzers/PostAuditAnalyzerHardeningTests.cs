@@ -888,13 +888,23 @@ public class PostAuditAnalyzerHardeningTests
                         return new HttpClient(handler, disposeHandler: true);
                     }
 
+                    public HttpClient BadPooledWithoutProxyAndRedirectHardening()
+                        => new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(10) }); // BAD:missing-proxy-redirect
+
                     public HttpClient GoodPooledSocketsHandler()
-                        => new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(10) });
+                        => new HttpClient(new SocketsHttpHandler
+                        {
+                            PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+                            UseProxy = false,
+                            AllowAutoRedirect = false
+                        });
 
                     public HttpClient GoodLocalSocketsHandlerConfiguredAfterConstruction()
                     {
                         var handler = new SocketsHttpHandler();
                         handler.PooledConnectionLifetime = TimeSpan.FromMinutes(10);
+                        handler.UseProxy = false;
+                        handler.AllowAutoRedirect = false;
                         return new HttpClient(handler);
                     }
 
@@ -911,7 +921,8 @@ public class PostAuditAnalyzerHardeningTests
             "BAD:local-handler",
             "BAD:redirecting-handler",
             "BAD:bare-sockets-handler",
-            "BAD:local-sockets-handler");
+            "BAD:local-sockets-handler",
+            "BAD:missing-proxy-redirect");
     }
 
     // ---------------------------------------------------------------------------------------------

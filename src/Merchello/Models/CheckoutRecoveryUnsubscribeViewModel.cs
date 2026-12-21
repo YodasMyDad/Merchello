@@ -13,12 +13,14 @@ public class CheckoutRecoveryUnsubscribeViewModel(
     bool isProcessed,
     bool isSuccess,
     string message,
-    string? maskedEmail = null)
+    string? maskedEmail = null,
+    string? messageKey = null)
     : CheckoutViewModel(CheckoutStep.Information, settings, store)
 {
     public string? Token { get; } = token;
     public bool IsProcessed { get; } = isProcessed;
     public bool IsSuccess { get; } = isSuccess;
     public string Message { get; } = message;
+    public string? MessageKey { get; } = messageKey;
     public string? MaskedEmail { get; } = maskedEmail;
 }

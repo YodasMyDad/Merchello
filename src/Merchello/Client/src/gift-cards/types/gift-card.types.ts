@@ -15,7 +15,48 @@ export type GiftCardStatus =
   | "Cancelled";
 
 export type GiftCardStatusName = "Inactive" | "Active" | "Depleted" | "Expired" | "Suspended" | "Cancelled";
-export type GiftCardType = 0 | 10 | 20 | "Digital" | "Physical" | "StoreCredit";
+export type GiftCardType = 1 | 2 | 3 | "Digital" | "Physical" | "StoreCredit";
+export type GiftCardTypeName = "Digital" | "Physical" | "StoreCredit";
+
+export function normalizeGiftCardType(cardType: GiftCardType | number | string | null | undefined): GiftCardTypeName {
+  if (typeof cardType === "number") {
+    switch (cardType) {
+      case 2:
+        return "Physical";
+      case 3:
+        return "StoreCredit";
+      default:
+        return "Digital";
+    }
+  }
+  const s = String(cardType ?? "").trim().toLowerCase();
+  switch (s) {
+    case "2":
+    case "physical":
+      return "Physical";
+    case "3":
+    case "storecredit":
+    case "store_credit":
+    case "store-credit":
+      return "StoreCredit";
+    default:
+      return "Digital";
+  }
+}
+
+export function localizeGiftCardType(
+  host: object | undefined,
+  cardType: GiftCardType | number | string | null | undefined,
+): string {
+  switch (normalizeGiftCardType(cardType)) {
+    case "Physical":
+      return localizeTerm(host, "merchelloGiftCards_typePhysical", "Gift Card (Physical)");
+    case "StoreCredit":
+      return localizeTerm(host, "merchelloGiftCards_typeStoreCredit", "Store Credit");
+    default:
+      return localizeTerm(host, "merchelloGiftCards_typeDigital", "Gift Card (Digital)");
+  }
+}
 
 export function normalizeGiftCardStatus(status: GiftCardStatus | number | string | null | undefined): GiftCardStatusName {
   if (typeof status === "number") {
@@ -165,6 +206,7 @@ export interface CreateGiftCardDto {
   isReloadable?: boolean;
   activateImmediately?: boolean;
   generatePin?: boolean;
+  issuedToCustomerId?: string | null;
   recipientEmail?: string | null;
   recipientName?: string | null;
   personalMessage?: string | null;

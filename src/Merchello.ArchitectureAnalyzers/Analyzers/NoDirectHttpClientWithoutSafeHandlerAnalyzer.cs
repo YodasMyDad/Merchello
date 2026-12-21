@@ -42,9 +42,11 @@ public sealed class NoDirectHttpClientWithoutSafeHandlerAnalyzer : DiagnosticAna
             return;
         }
 
-        // Flag parameterless `new HttpClient()` and `new HttpClient(handler)` where the handler is (or a local holding)
-        // a directly constructed default handler without pooling/SSRF configuration.
-        var isUnsafe = creation.Arguments.Length == 0 || IsUnsafeHandler(creation.Arguments[0].Value);
+        // Flag parameterless `new HttpClient()` and `new HttpClient(handler)` where the handler (including wrapped
+        // DelegatingHandler inner handlers) is a directly constructed HttpClientHandler or an under-hardened
+        // SocketsHttpHandler missing PooledConnectionLifetime, UseProxy = false, or AllowAutoRedirect = false.
+        var isUnsafe = creation.Arguments.Length == 0 ||
+                       IsUnsafeHandler(creation.Arguments[0].Value, new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default));
         if (!isUnsafe)
         {
             return;
@@ -60,56 +62,141 @@ public sealed class NoDirectHttpClientWithoutSafeHandlerAnalyzer : DiagnosticAna
             locationName));
     }
 
-    /// <summary>
-    /// A handler is unsafe when it is constructed in place (or held in a local whose assigned values are) as:
-    /// any <c>HttpClientHandler</c> (follows redirects, no connect-time SSRF validation, no pooled-connection
-    /// lifetime), or a <c>SocketsHttpHandler</c> whose <c>PooledConnectionLifetime</c> is never configured.
-    /// Handlers from <c>UrlSecurityValidator.CreateSafeSocketsHttpHandler</c> /
-    /// <c>CreateMetadataSafeSocketsHttpHandler</c>, and injected handlers (parameters, fields, other calls), are accepted.
-    /// </summary>
-    private static bool IsUnsafeHandler(IOperation arg)
+    private static bool IsUnsafeHandler(IOperation arg, HashSet<ILocalSymbol> visitedLocals)
     {
         var unwrapped = AnalyzerUtilities.UnwrapConversions(arg);
         if (unwrapped is ILocalReferenceOperation localReference)
         {
-            return LocalHoldsUnsafeHandler(localReference);
+            return LocalHoldsUnsafeHandler(localReference, visitedLocals);
         }
 
-        return IsUnsafeHandlerCreation(unwrapped, configuredLater: false);
+        return IsUnsafeHandlerCreation(
+            unwrapped,
+            hasPooledLifetimeLater: false,
+            hasUseProxyFalseLater: false,
+            hasAllowAutoRedirectFalseLater: false,
+            visitedLocals);
     }
 
-    private static bool IsUnsafeHandlerCreation(IOperation value, bool configuredLater)
+    private static bool IsUnsafeHandlerCreation(
+        IOperation value,
+        bool hasPooledLifetimeLater,
+        bool hasUseProxyFalseLater,
+        bool hasAllowAutoRedirectFalseLater,
+        HashSet<ILocalSymbol> visitedLocals)
     {
         if (value is not IObjectCreationOperation handlerCreation)
         {
             return false;
         }
 
-        return handlerCreation.Type?.ToDisplayString() switch
+        var displayName = handlerCreation.Type?.ToDisplayString();
+        if (displayName == "System.Net.Http.HttpClientHandler")
         {
-            "System.Net.Http.HttpClientHandler" => true,
-            "System.Net.Http.SocketsHttpHandler" => !configuredLater && !InitializerSetsPooledConnectionLifetime(handlerCreation),
-            _ => false
-        };
+            return true;
+        }
+
+        if (displayName == "System.Net.Http.SocketsHttpHandler")
+        {
+            var hasPooled = hasPooledLifetimeLater || InitializerSetsProperty(handlerCreation, "PooledConnectionLifetime");
+            var hasUseProxyFalse = hasUseProxyFalseLater || InitializerSetsBoolPropertyFalse(handlerCreation, "UseProxy");
+            var hasNoRedirects = hasAllowAutoRedirectFalseLater || InitializerSetsBoolPropertyFalse(handlerCreation, "AllowAutoRedirect");
+            return !hasPooled || !hasUseProxyFalse || !hasNoRedirects;
+        }
+
+        // Unwrap DelegatingHandler subclasses (either via constructor argument or InnerHandler object initializer).
+        if (DerivesFromDelegatingHandler(handlerCreation.Type))
+        {
+            if (handlerCreation.Initializer is not null)
+            {
+                foreach (var init in handlerCreation.Initializer.Initializers)
+                {
+                    if (init is ISimpleAssignmentOperation
+                        {
+                            Target: IPropertyReferenceOperation { Property.Name: "InnerHandler" },
+                            Value: { } innerValue
+                        } &&
+                        IsUnsafeHandler(innerValue, visitedLocals))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            foreach (var ctorArg in handlerCreation.Arguments)
+            {
+                if (DerivesFromHttpMessageHandler(ctorArg.Value.Type) &&
+                    IsUnsafeHandler(ctorArg.Value, visitedLocals))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
-    private static bool InitializerSetsPooledConnectionLifetime(IObjectCreationOperation creation)
-        => creation.Initializer?.Initializers.Any(IsPooledConnectionLifetimeAssignment) == true;
+    internal static bool InitializerSetsProperty(IObjectCreationOperation creation, string propertyName)
+        => creation.Initializer?.Initializers.Any(op =>
+            op is ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property.Name: var name } } &&
+            name == propertyName) == true;
 
-    private static bool IsPooledConnectionLifetimeAssignment(IOperation operation)
-        => operation is ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property.Name: "PooledConnectionLifetime" } };
+    internal static bool InitializerSetsBoolPropertyFalse(IObjectCreationOperation creation, string propertyName)
+        => creation.Initializer?.Initializers.Any(op =>
+            op is ISimpleAssignmentOperation
+            {
+                Target: IPropertyReferenceOperation { Property.Name: var name },
+                Value: { } assignedValue
+            } &&
+            name == propertyName &&
+            AnalyzerUtilities.UnwrapConversions(assignedValue).ConstantValue is { HasValue: true, Value: false }) == true;
 
-    private static bool LocalHoldsUnsafeHandler(ILocalReferenceOperation localReference)
+    private static bool DerivesFromDelegatingHandler(ITypeSymbol? type)
     {
+        for (var current = type; current is not null; current = current.BaseType)
+        {
+            if (current.ToDisplayString() == "System.Net.Http.DelegatingHandler")
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool DerivesFromHttpMessageHandler(ITypeSymbol? type)
+    {
+        for (var current = type; current is not null; current = current.BaseType)
+        {
+            if (current.ToDisplayString() == "System.Net.Http.HttpMessageHandler")
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool LocalHoldsUnsafeHandler(ILocalReferenceOperation localReference, HashSet<ILocalSymbol> visitedLocals)
+    {
+        var local = localReference.Local;
+        if (!visitedLocals.Add(local))
+        {
+            return false;
+        }
+
         var root = (IOperation)localReference;
         while (root.Parent is not null)
         {
             root = root.Parent;
         }
 
-        var local = localReference.Local;
         var assignedValues = new List<IOperation>();
-        var configuredLater = false;
+        var innerHandlerValues = new List<IOperation>();
+        var hasPooledLater = false;
+        var hasUseProxyFalseLater = false;
+        var hasNoRedirectsLater = false;
+
         foreach (var op in root.Descendants())
         {
             switch (op)
@@ -126,12 +213,40 @@ public sealed class NoDirectHttpClientWithoutSafeHandlerAnalyzer : DiagnosticAna
                     {
                         Target: IPropertyReferenceOperation { Property.Name: "PooledConnectionLifetime", Instance: ILocalReferenceOperation instance }
                     } when SymbolEqualityComparer.Default.Equals(instance.Local, local):
-                    // `handler.PooledConnectionLifetime = ...;` after construction configures pooling explicitly.
-                    configuredLater = true;
+                    hasPooledLater = true;
+                    break;
+                case ISimpleAssignmentOperation
+                    {
+                        Target: IPropertyReferenceOperation { Property.Name: "UseProxy", Instance: ILocalReferenceOperation instance },
+                        Value: { } assignedUseProxy
+                    } when SymbolEqualityComparer.Default.Equals(instance.Local, local) &&
+                           AnalyzerUtilities.UnwrapConversions(assignedUseProxy).ConstantValue is { HasValue: true, Value: false }:
+                    hasUseProxyFalseLater = true;
+                    break;
+                case ISimpleAssignmentOperation
+                    {
+                        Target: IPropertyReferenceOperation { Property.Name: "AllowAutoRedirect", Instance: ILocalReferenceOperation instance },
+                        Value: { } assignedRedirect
+                    } when SymbolEqualityComparer.Default.Equals(instance.Local, local) &&
+                           AnalyzerUtilities.UnwrapConversions(assignedRedirect).ConstantValue is { HasValue: true, Value: false }:
+                    hasNoRedirectsLater = true;
+                    break;
+                case ISimpleAssignmentOperation
+                    {
+                        Target: IPropertyReferenceOperation { Property.Name: "InnerHandler", Instance: ILocalReferenceOperation instance },
+                        Value: { } assignedInner
+                    } when SymbolEqualityComparer.Default.Equals(instance.Local, local):
+                    innerHandlerValues.Add(assignedInner);
                     break;
             }
         }
 
-        return assignedValues.Any(value => IsUnsafeHandlerCreation(value, configuredLater));
+        if (innerHandlerValues.Any(inner => IsUnsafeHandler(inner, visitedLocals)))
+        {
+            return true;
+        }
+
+        return assignedValues.Any(value =>
+            IsUnsafeHandlerCreation(value, hasPooledLater, hasUseProxyFalseLater, hasNoRedirectsLater, visitedLocals));
     }
 }

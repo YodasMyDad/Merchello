@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
@@ -249,9 +250,19 @@ public class DiscountService(
             }
         }
 
-        // Validate value (FreeShipping, BuyXGetY, Free value type, tiered discounts, and per-currency fixed pools do not require a positive top-level Value)
+        // Preserve backward compatibility for programmatic callers creating FreeShipping discounts
+        // without explicitly specifying ValueType (defaults to FixedAmount=0, Value=0).
+        if (parameters.Category == DiscountCategory.FreeShipping &&
+            parameters.ValueType == Accounting.Models.DiscountValueType.FixedAmount &&
+            parameters.Value == 0m &&
+            !(parameters.Tiers is { Count: > 0 } || parameters.CurrencyValues is { Count: > 0 }))
+        {
+            parameters.ValueType = Accounting.Models.DiscountValueType.Free;
+        }
+
+        // Validate value (BuyXGetY, Free value type, tiered discounts, and per-currency fixed pools do not require a positive top-level Value)
         var hasDynamicRewardValues = parameters.Tiers is { Count: > 0 } || parameters.CurrencyValues is { Count: > 0 };
-        var requiresPositiveValue = parameters.Category is DiscountCategory.AmountOffProducts or DiscountCategory.AmountOffOrder
+        var requiresPositiveValue = parameters.Category is DiscountCategory.AmountOffProducts or DiscountCategory.AmountOffOrder or DiscountCategory.FreeShipping
             && parameters.ValueType != Accounting.Models.DiscountValueType.Free
             && !hasDynamicRewardValues;
         if (requiresPositiveValue && parameters.Value <= 0)
@@ -267,11 +278,17 @@ public class DiscountService(
         }
 
         // Validate percentage doesn't exceed 100
-        if (parameters.Category is DiscountCategory.AmountOffProducts or DiscountCategory.AmountOffOrder &&
+        if (parameters.Category is DiscountCategory.AmountOffProducts or DiscountCategory.AmountOffOrder or DiscountCategory.FreeShipping &&
             parameters.ValueType == Accounting.Models.DiscountValueType.Percentage &&
             parameters.Value > 100)
         {
             result.AddErrorMessage("Percentage discount cannot exceed 100%.");
+            return result;
+        }
+
+        if (parameters.MaxDiscountAmount.HasValue && parameters.MaxDiscountAmount.Value <= 0)
+        {
+            result.AddErrorMessage("Maximum discount amount cap must be greater than zero.");
             return result;
         }
 
@@ -510,7 +527,7 @@ public class DiscountService(
         var hasDynamicRewardValues =
             (parameters.ClearTiers ? [] : parameters.Tiers ?? discount.Tiers).Count > 0 ||
             (parameters.ClearCurrencyValues ? [] : parameters.CurrencyValues ?? discount.CurrencyValues).Count > 0;
-        var requiresPositiveValue = discount.Category is DiscountCategory.AmountOffProducts or DiscountCategory.AmountOffOrder
+        var requiresPositiveValue = discount.Category is DiscountCategory.AmountOffProducts or DiscountCategory.AmountOffOrder or DiscountCategory.FreeShipping
             && effectiveValueType != Accounting.Models.DiscountValueType.Free
             && !hasDynamicRewardValues;
         if (parameters.Value.HasValue)
@@ -528,12 +545,18 @@ public class DiscountService(
             }
         }
 
-        if (discount.Category is DiscountCategory.AmountOffProducts or DiscountCategory.AmountOffOrder &&
+        if (discount.Category is DiscountCategory.AmountOffProducts or DiscountCategory.AmountOffOrder or DiscountCategory.FreeShipping &&
             (parameters.Value.HasValue || parameters.ValueType.HasValue) &&
             effectiveValueType == Accounting.Models.DiscountValueType.Percentage &&
             effectiveValue > 100)
         {
             result.AddErrorMessage("Percentage discount cannot exceed 100%.");
+            return result;
+        }
+
+        if (parameters.MaxDiscountAmount.HasValue && parameters.MaxDiscountAmount.Value <= 0)
+        {
+            result.AddErrorMessage("Maximum discount amount cap must be greater than zero.");
             return result;
         }
 
@@ -654,6 +677,24 @@ public class DiscountService(
             discount.PerOrderUsageLimit = parameters.PerOrderUsageLimit.Value;
         else if (parameters.ClearPerOrderUsageLimit)
             discount.PerOrderUsageLimit = null;
+
+        if (parameters.MaxDiscountAmount.HasValue)
+            discount.MaxDiscountAmount = parameters.MaxDiscountAmount.Value;
+        else if (parameters.ClearMaxDiscountAmount)
+            discount.MaxDiscountAmount = null;
+
+        if (parameters.FirstOrderOnly.HasValue)
+            discount.FirstOrderOnly = parameters.FirstOrderOnly.Value;
+
+        if (parameters.ClearAllowedChannels)
+            discount.SetAllowedChannels(null);
+        else if (parameters.AllowedChannels != null)
+            discount.SetAllowedChannels(parameters.AllowedChannels);
+
+        if (parameters.ClearAllowedMarketIds)
+            discount.SetAllowedMarketIds(null);
+        else if (parameters.AllowedMarketIds != null)
+            discount.SetAllowedMarketIds(parameters.AllowedMarketIds);
 
         if (parameters.RequirementType.HasValue)
         {
@@ -2256,11 +2297,16 @@ public class DiscountService(
         IReadOnlyCollection<Guid>? excludedInvoiceIds,
         ILogger logger,
         CancellationToken ct,
-        Guid? discountCouponCodeId = null)
+        Guid? discountCouponCodeId = null,
+        bool firstOrderOnly = false,
+        Guid? storeId = null,
+        Guid? basketId = null,
+        bool isDefaultStore = true,
+        string? shippingEmail = null)
     {
         var excludedIds = excludedInvoiceIds is { Count: > 0 } ? excludedInvoiceIds : null;
 
-        if (totalUsageLimit.HasValue || perCustomerLimit.HasValue)
+        if (totalUsageLimit.HasValue || perCustomerLimit.HasValue || firstOrderOnly)
         {
             var lockedRows = await AcquireDiscountRowLockAsync(db, discountId, ct);
             if (lockedRows == 0)
@@ -2306,11 +2352,17 @@ public class DiscountService(
             }
         }
 
-        // Check per-customer usage limit (enforced consistently across customer ID and billing email)
+        // Check per-customer usage limit (enforced consistently across customer ID, billing email, and shipping email).
+        // When FirstOrderOnly is enabled, cap active concurrent usages to at most 1 even if PerCustomerUsageLimit is null,
+        // preventing concurrent multi-basket unpaid checkouts from staging the same FirstOrderOnly discount multiple times.
         var effectiveCustomerId = customerId is { } cid && cid != Guid.Empty ? cid : (Guid?)null;
-        var trimmedEmail = billingEmail?.Trim();
+        var trimmedEmail = string.IsNullOrWhiteSpace(billingEmail) ? null : billingEmail.Trim();
+        var trimmedShippingEmail = string.IsNullOrWhiteSpace(shippingEmail) ? null : shippingEmail.Trim();
+        var effectivePerCustomerLimit = firstOrderOnly
+            ? Math.Min(perCustomerLimit ?? 1, 1)
+            : perCustomerLimit;
 
-        if (perCustomerLimit.HasValue)
+        if (effectivePerCustomerLimit.HasValue)
         {
             if (effectiveCustomerId.HasValue)
             {
@@ -2326,10 +2378,10 @@ public class DiscountService(
                 }
 
                 var customerCount = await customerQuery.CountAsync(ct);
-                if (customerCount >= perCustomerLimit.Value)
+                if (customerCount >= effectivePerCustomerLimit.Value)
                 {
                     logger.LogInformation("Customer {CustomerId} has reached usage limit of {Limit} for discount {DiscountId}",
-                        effectiveCustomerId.Value, perCustomerLimit.Value, discountId);
+                        effectiveCustomerId.Value, effectivePerCustomerLimit.Value, discountId);
                     return false;
                 }
 
@@ -2337,23 +2389,52 @@ public class DiscountService(
                 {
                     var emailCount = await CountUsageByEmailInContextAsync(
                         db, discountId, trimmedEmail.ToLowerInvariant(), excludeUnpaidBasketId: null, excludedIds, ct);
-                    if (emailCount >= perCustomerLimit.Value)
+                    if (emailCount >= effectivePerCustomerLimit.Value)
                     {
                         logger.LogInformation("Customer email has reached usage limit of {Limit} for discount {DiscountId}",
-                            perCustomerLimit.Value, discountId);
+                            effectivePerCustomerLimit.Value, discountId);
+                        return false;
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(trimmedShippingEmail) &&
+                    !string.Equals(trimmedShippingEmail, trimmedEmail, StringComparison.OrdinalIgnoreCase))
+                {
+                    var shippingEmailCount = await CountUsageByEmailInContextAsync(
+                        db, discountId, trimmedShippingEmail.ToLowerInvariant(), excludeUnpaidBasketId: null, excludedIds, ct);
+                    if (shippingEmailCount >= effectivePerCustomerLimit.Value)
+                    {
+                        logger.LogInformation("Customer shipping email has reached usage limit of {Limit} for discount {DiscountId}",
+                            effectivePerCustomerLimit.Value, discountId);
                         return false;
                     }
                 }
             }
-            else if (!string.IsNullOrWhiteSpace(trimmedEmail))
+            else if (!string.IsNullOrWhiteSpace(trimmedEmail) || !string.IsNullOrWhiteSpace(trimmedShippingEmail))
             {
-                var emailCount = await CountUsageByEmailInContextAsync(
-                    db, discountId, trimmedEmail.ToLowerInvariant(), excludeUnpaidBasketId: null, excludedIds, ct);
-                if (emailCount >= perCustomerLimit.Value)
+                if (!string.IsNullOrWhiteSpace(trimmedEmail))
                 {
-                    logger.LogInformation("Guest email has reached usage limit of {Limit} for discount {DiscountId}",
-                        perCustomerLimit.Value, discountId);
-                    return false;
+                    var emailCount = await CountUsageByEmailInContextAsync(
+                        db, discountId, trimmedEmail.ToLowerInvariant(), excludeUnpaidBasketId: null, excludedIds, ct);
+                    if (emailCount >= effectivePerCustomerLimit.Value)
+                    {
+                        logger.LogInformation("Guest email has reached usage limit of {Limit} for discount {DiscountId}",
+                            effectivePerCustomerLimit.Value, discountId);
+                        return false;
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(trimmedShippingEmail) &&
+                    !string.Equals(trimmedShippingEmail, trimmedEmail, StringComparison.OrdinalIgnoreCase))
+                {
+                    var shippingEmailCount = await CountUsageByEmailInContextAsync(
+                        db, discountId, trimmedShippingEmail.ToLowerInvariant(), excludeUnpaidBasketId: null, excludedIds, ct);
+                    if (shippingEmailCount >= effectivePerCustomerLimit.Value)
+                    {
+                        logger.LogInformation("Guest shipping email has reached usage limit of {Limit} for discount {DiscountId}",
+                            effectivePerCustomerLimit.Value, discountId);
+                        return false;
+                    }
                 }
             }
             else
@@ -2361,6 +2442,38 @@ public class DiscountService(
                 // Fail closed: cannot enforce per-customer usage limit without customer identity or email
                 logger.LogWarning(
                     "Cannot enforce per-customer usage limit for discount {DiscountId} on invoice {InvoiceId} without customer identity",
+                    discountId, invoiceId);
+                return false;
+            }
+        }
+
+        if (firstOrderOnly)
+        {
+            if (!effectiveCustomerId.HasValue &&
+                string.IsNullOrWhiteSpace(trimmedEmail) &&
+                string.IsNullOrWhiteSpace(trimmedShippingEmail))
+            {
+                logger.LogWarning(
+                    "Cannot enforce FirstOrderOnly for discount {DiscountId} on invoice {InvoiceId} without customer identity.",
+                    discountId, invoiceId);
+                return false;
+            }
+
+            var hasPriorOrder = await HasPriorOrdersInDbContextAsync(
+                db,
+                effectiveCustomerId,
+                trimmedEmail,
+                storeId,
+                excludeBasketId: basketId,
+                excludeInvoiceId: invoiceId,
+                excludedInvoiceIds: excludedIds,
+                ct,
+                isDefaultStore: isDefaultStore,
+                shippingEmail: trimmedShippingEmail);
+            if (hasPriorOrder)
+            {
+                logger.LogInformation(
+                    "Blocked FirstOrderOnly discount {DiscountId} on invoice {InvoiceId}: customer/email already has a prior order.",
                     discountId, invoiceId);
                 return false;
             }
@@ -2458,7 +2571,16 @@ public class DiscountService(
             from u in db.DiscountUsages.AsNoTracking()
             join i in db.Invoices.AsNoTracking() on u.InvoiceId equals i.Id
             where u.DiscountId == discountId && !i.IsDeleted && !i.IsCancelled
-            select new { u.CustomerId, InvoiceId = i.Id, InvoiceCustomerId = i.CustomerId, i.BasketId, i.BillingAddress };
+            select new
+            {
+                u.CustomerId,
+                InvoiceId = i.Id,
+                InvoiceCustomerId = i.CustomerId,
+                i.BasketId,
+                i.PurchaseOrder,
+                i.BillingAddress,
+                i.ShippingAddress
+            };
 
         if (excludedInvoiceIds is { Count: > 0 })
         {
@@ -2470,6 +2592,7 @@ public class DiscountService(
             var basketId = excludeUnpaidBasketId.Value;
             query = query.Where(x =>
                 !(x.BasketId == basketId &&
+                  string.IsNullOrWhiteSpace(x.PurchaseOrder) &&
                   !db.Payments.Any(p => p.InvoiceId == x.InvoiceId && p.PaymentSuccess && p.PaymentType == PaymentType.Payment)));
         }
 
@@ -2478,7 +2601,8 @@ public class DiscountService(
         return usages.Count(x =>
             (x.CustomerId.HasValue && customerIdSet.Contains(x.CustomerId.Value)) ||
             (x.InvoiceCustomerId != Guid.Empty && customerIdSet.Contains(x.InvoiceCustomerId)) ||
-            string.Equals(x.BillingAddress?.Email?.Trim(), normalizedEmail, StringComparison.OrdinalIgnoreCase));
+            string.Equals(x.BillingAddress?.Email?.Trim(), normalizedEmail, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(x.ShippingAddress?.Email?.Trim(), normalizedEmail, StringComparison.OrdinalIgnoreCase));
     }
 
     private static string? ValidateBuyXGetYConfig(CreateBuyXGetYParameters config)
@@ -2874,7 +2998,11 @@ public class DiscountService(
             }
             else if (redeemedOnly == false)
             {
-                query = query.Where(c => c.RedemptionCount == 0 && !c.IsRevoked);
+                var nowUtc = DateTime.UtcNow;
+                query = query.Where(c =>
+                    c.RedemptionCount < c.MaxRedemptions &&
+                    !c.IsRevoked &&
+                    (c.ExpiresAtUtc == null || c.ExpiresAtUtc >= nowUtc));
             }
 
             var totalCount = await query.CountAsync(ct);
@@ -2978,6 +3106,289 @@ public class DiscountService(
         scope.Complete();
 
         return updated > 0;
+    }
+
+    /// <inheritdoc />
+    public async IAsyncEnumerable<DiscountCouponCode> StreamBulkCouponCodesAsync(
+        Guid discountId,
+        string? batchName = null,
+        bool? redeemedOnly = null,
+        [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        const int chunkSize = 1000;
+        var normalizedBatch = string.IsNullOrWhiteSpace(batchName) ? null : batchName.Trim();
+        var nowUtc = DateTime.UtcNow;
+        string? lastCode = null;
+
+        while (!ct.IsCancellationRequested)
+        {
+            List<DiscountCouponCode> batch;
+            using (var scope = efCoreScopeProvider.CreateScope())
+            {
+                batch = await scope.ExecuteWithContextAsync(async db =>
+                {
+                    var query = db.DiscountCouponCodes
+                        .AsNoTracking()
+                        .ApplyStoreScope(storeContext, c => c.StoreId)
+                        .Where(c => c.DiscountId == discountId);
+
+                    if (normalizedBatch != null)
+                    {
+                        query = query.Where(c => c.BatchName == normalizedBatch);
+                    }
+
+                    if (redeemedOnly == true)
+                    {
+                        query = query.Where(c => c.RedemptionCount > 0);
+                    }
+                    else if (redeemedOnly == false)
+                    {
+                        query = query.Where(c =>
+                            c.RedemptionCount < c.MaxRedemptions &&
+                            !c.IsRevoked &&
+                            (c.ExpiresAtUtc == null || c.ExpiresAtUtc >= nowUtc));
+                    }
+
+                    if (lastCode != null)
+                    {
+                        query = query.Where(c => string.Compare(c.Code, lastCode) > 0);
+                    }
+
+                    return await query
+                        .OrderBy(c => c.Code)
+                        .Take(chunkSize)
+                        .ToListAsync(ct);
+                });
+                scope.Complete();
+            }
+
+            if (batch.Count == 0)
+            {
+                yield break;
+            }
+
+            foreach (var coupon in batch)
+            {
+                yield return coupon;
+            }
+
+            lastCode = batch[^1].Code;
+            if (batch.Count < chunkSize)
+            {
+                yield break;
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    public Task<bool> HasPriorOrdersAsync(
+        Guid? customerId,
+        string? email,
+        Guid? excludeBasketId = null,
+        CancellationToken ct = default) =>
+        HasPriorOrdersAsync(customerId, email, excludeBasketId, excludeInvoiceId: null, ct);
+
+    /// <inheritdoc />
+    public async Task<bool> HasPriorOrdersAsync(
+        Guid? customerId,
+        string? email,
+        Guid? excludeBasketId,
+        Guid? excludeInvoiceId,
+        CancellationToken ct = default)
+    {
+        var normalizedEmail = string.IsNullOrWhiteSpace(email) ? null : email.Trim().ToLowerInvariant();
+        var effectiveCustomerId = customerId is { } cid && cid != Guid.Empty ? cid : (Guid?)null;
+        if (!effectiveCustomerId.HasValue && normalizedEmail == null)
+        {
+            return false;
+        }
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var hasPrior = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var matchedCustomerIds = new HashSet<Guid>();
+            if (effectiveCustomerId.HasValue)
+            {
+                matchedCustomerIds.Add(effectiveCustomerId.Value);
+            }
+
+            if (normalizedEmail != null)
+            {
+                var idsByEmail = await db.Customers
+                    .AsNoTracking()
+                    .Where(c => c.Email.ToLower() == normalizedEmail)
+                    .Select(c => c.Id)
+                    .ToListAsync(ct);
+                foreach (var id in idsByEmail)
+                {
+                    matchedCustomerIds.Add(id);
+                }
+            }
+
+            var invoiceQuery = db.Invoices
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, i => i.StoreId)
+                .Where(i =>
+                    !i.IsDeleted &&
+                    !i.IsCancelled &&
+                    !(i.Orders != null && i.Orders.Any() && i.Orders.All(o => o.Status == OrderStatus.Cancelled)));
+
+            if (excludeInvoiceId.HasValue && excludeInvoiceId.Value != Guid.Empty)
+            {
+                var exclId = excludeInvoiceId.Value;
+                invoiceQuery = invoiceQuery.Where(i => i.Id != exclId);
+            }
+
+            // Exclude any abandoned/unpaid, payment-free checkout invoice (not just the current basket)
+            // so a shopper who previously abandoned checkout before paying is not falsely blocked from FirstOrderOnly.
+            // Confirmed Purchase Orders (non-empty PurchaseOrder) always count as prior orders even before invoice settlement.
+            invoiceQuery = invoiceQuery.Where(i =>
+                !(i.BasketId != null &&
+                  string.IsNullOrWhiteSpace(i.PurchaseOrder) &&
+                  !db.Payments.Any(p => p.InvoiceId == i.Id && p.PaymentSuccess && p.PaymentType == PaymentType.Payment)));
+
+            if (matchedCustomerIds.Count > 0 && normalizedEmail != null)
+            {
+                return await invoiceQuery.AnyAsync(i =>
+                    matchedCustomerIds.Contains(i.CustomerId) ||
+                    (i.BillingAddress.Email != null && i.BillingAddress.Email.ToLower() == normalizedEmail) ||
+                    (i.ShippingAddress.Email != null && i.ShippingAddress.Email.ToLower() == normalizedEmail), ct);
+            }
+
+            if (matchedCustomerIds.Count > 0)
+            {
+                return await invoiceQuery.AnyAsync(i => matchedCustomerIds.Contains(i.CustomerId), ct);
+            }
+
+            return await invoiceQuery.AnyAsync(i =>
+                (i.BillingAddress.Email != null && i.BillingAddress.Email.ToLower() == normalizedEmail) ||
+                (i.ShippingAddress.Email != null && i.ShippingAddress.Email.ToLower() == normalizedEmail), ct);
+        });
+        scope.Complete();
+        return hasPrior;
+    }
+
+    internal static async Task<bool> HasPriorOrdersInDbContextAsync(
+        MerchelloDbContext db,
+        Guid? customerId,
+        string? email,
+        Guid? storeId,
+        Guid? excludeBasketId,
+        Guid? excludeInvoiceId,
+        IReadOnlyCollection<Guid>? excludedInvoiceIds,
+        CancellationToken ct = default,
+        bool isDefaultStore = true,
+        string? shippingEmail = null)
+    {
+        var normalizedEmail1 = string.IsNullOrWhiteSpace(email) ? null : email.Trim().ToLowerInvariant();
+        var normalizedEmail2 = string.IsNullOrWhiteSpace(shippingEmail) ? null : shippingEmail.Trim().ToLowerInvariant();
+        if (normalizedEmail1 == null && normalizedEmail2 != null)
+        {
+            normalizedEmail1 = normalizedEmail2;
+            normalizedEmail2 = null;
+        }
+        else if (normalizedEmail1 != null &&
+                 normalizedEmail2 != null &&
+                 string.Equals(normalizedEmail1, normalizedEmail2, StringComparison.Ordinal))
+        {
+            normalizedEmail2 = null;
+        }
+
+        var effectiveCustomerId = customerId is { } cid && cid != Guid.Empty ? cid : (Guid?)null;
+        if (!effectiveCustomerId.HasValue && normalizedEmail1 == null)
+        {
+            return false;
+        }
+
+        var matchedCustomerIds = new HashSet<Guid>();
+        if (effectiveCustomerId.HasValue)
+        {
+            matchedCustomerIds.Add(effectiveCustomerId.Value);
+        }
+
+        if (normalizedEmail1 != null)
+        {
+            var idsByEmail = normalizedEmail2 != null
+                ? await db.Customers
+                    .AsNoTracking()
+                    .Where(c => c.Email.ToLower() == normalizedEmail1 || c.Email.ToLower() == normalizedEmail2)
+                    .Select(c => c.Id)
+                    .ToListAsync(ct)
+                : await db.Customers
+                    .AsNoTracking()
+                    .Where(c => c.Email.ToLower() == normalizedEmail1)
+                    .Select(c => c.Id)
+                    .ToListAsync(ct);
+            foreach (var id in idsByEmail)
+            {
+                matchedCustomerIds.Add(id);
+            }
+        }
+
+        var invoiceQuery = db.Invoices
+            .AsNoTracking()
+            .Where(i =>
+                !i.IsDeleted &&
+                !i.IsCancelled &&
+                !(i.Orders != null && i.Orders.Any() && i.Orders.All(o => o.Status == OrderStatus.Cancelled)));
+
+        if (storeId.HasValue && storeId.Value != Guid.Empty)
+        {
+            var sid = storeId.Value;
+            invoiceQuery = isDefaultStore
+                ? invoiceQuery.Where(i => i.StoreId == sid || i.StoreId == null)
+                : invoiceQuery.Where(i => i.StoreId == sid);
+        }
+
+        if (excludeInvoiceId.HasValue && excludeInvoiceId.Value != Guid.Empty)
+        {
+            var exclId = excludeInvoiceId.Value;
+            invoiceQuery = invoiceQuery.Where(i => i.Id != exclId);
+        }
+
+        if (excludedInvoiceIds is { Count: > 0 })
+        {
+            invoiceQuery = invoiceQuery.Where(i => !excludedInvoiceIds.Contains(i.Id));
+        }
+
+        // Exclude any abandoned/unpaid, payment-free checkout invoice (not just the current basket),
+        // while keeping confirmed Purchase Orders (non-empty PurchaseOrder) counted as prior orders.
+        invoiceQuery = invoiceQuery.Where(i =>
+            !(i.BasketId != null &&
+              string.IsNullOrWhiteSpace(i.PurchaseOrder) &&
+              !db.Payments.Any(p => p.InvoiceId == i.Id && p.PaymentSuccess && p.PaymentType == PaymentType.Payment)));
+
+        if (matchedCustomerIds.Count > 0 && normalizedEmail1 != null)
+        {
+            if (normalizedEmail2 != null)
+            {
+                return await invoiceQuery.AnyAsync(i =>
+                    matchedCustomerIds.Contains(i.CustomerId) ||
+                    (i.BillingAddress.Email != null && (i.BillingAddress.Email.ToLower() == normalizedEmail1 || i.BillingAddress.Email.ToLower() == normalizedEmail2)) ||
+                    (i.ShippingAddress.Email != null && (i.ShippingAddress.Email.ToLower() == normalizedEmail1 || i.ShippingAddress.Email.ToLower() == normalizedEmail2)), ct);
+            }
+
+            return await invoiceQuery.AnyAsync(i =>
+                matchedCustomerIds.Contains(i.CustomerId) ||
+                (i.BillingAddress.Email != null && i.BillingAddress.Email.ToLower() == normalizedEmail1) ||
+                (i.ShippingAddress.Email != null && i.ShippingAddress.Email.ToLower() == normalizedEmail1), ct);
+        }
+
+        if (matchedCustomerIds.Count > 0)
+        {
+            return await invoiceQuery.AnyAsync(i => matchedCustomerIds.Contains(i.CustomerId), ct);
+        }
+
+        if (normalizedEmail2 != null)
+        {
+            return await invoiceQuery.AnyAsync(i =>
+                (i.BillingAddress.Email != null && (i.BillingAddress.Email.ToLower() == normalizedEmail1 || i.BillingAddress.Email.ToLower() == normalizedEmail2)) ||
+                (i.ShippingAddress.Email != null && (i.ShippingAddress.Email.ToLower() == normalizedEmail1 || i.ShippingAddress.Email.ToLower() == normalizedEmail2)), ct);
+        }
+
+        return await invoiceQuery.AnyAsync(i =>
+            (i.BillingAddress.Email != null && i.BillingAddress.Email.ToLower() == normalizedEmail1) ||
+            (i.ShippingAddress.Email != null && i.ShippingAddress.Email.ToLower() == normalizedEmail1), ct);
     }
 
     #endregion

@@ -652,6 +652,93 @@ public class BraintreePaymentProvider(
             return PaymentResult.Failed("Payment method nonce is required.");
         }
 
+        // $0 upfront free trial: vault and verify the payment method without running a $0 sale transaction
+        if (request.Amount == 0m && request.SavePaymentMethod)
+        {
+            if (!request.CustomerId.HasValue || string.IsNullOrWhiteSpace(request.CustomerEmail))
+            {
+                return PaymentResult.Failed("A verified customer account is required to save a payment method for a free trial.");
+            }
+
+            try
+            {
+                var vaultCustomerId = await GetOrCreateBraintreeCustomerAsync(
+                    request.CustomerId.Value,
+                    request.CustomerEmail,
+                    request.CustomerName,
+                    cancellationToken);
+
+                var pmResult = await _gateway.PaymentMethod.CreateAsync(new PaymentMethodRequest
+                {
+                    CustomerId = vaultCustomerId,
+                    PaymentMethodNonce = request.PaymentMethodToken,
+                    Options = new PaymentMethodOptionsRequest
+                    {
+                        VerifyCard = true
+                    }
+                });
+
+                if (!pmResult.IsSuccess() || pmResult.Target == null)
+                {
+                    return PaymentResult.Failed(
+                        FormatBraintreeErrors(pmResult.Errors, pmResult.Message ?? "Failed to verify and vault payment method."));
+                }
+
+                VaultConfirmResult vaultDetails;
+                if (pmResult.Target is CreditCard card)
+                {
+                    vaultDetails = new VaultConfirmResult
+                    {
+                        Success = true,
+                        ProviderMethodId = card.Token,
+                        ProviderCustomerId = vaultCustomerId,
+                        MethodType = SavedPaymentMethodType.Card,
+                        CardBrand = card.CardType.ToString(),
+                        Last4 = card.LastFour,
+                        ExpiryMonth = int.TryParse(card.ExpirationMonth, NumberStyles.Integer, CultureInfo.InvariantCulture, out var m) ? m : (int?)null,
+                        ExpiryYear = int.TryParse(card.ExpirationYear, NumberStyles.Integer, CultureInfo.InvariantCulture, out var y) ? y : (int?)null,
+                        DisplayLabel = $"{card.CardType} ending in {card.LastFour}"
+                    };
+                }
+                else if (pmResult.Target is PayPalAccount pp)
+                {
+                    vaultDetails = new VaultConfirmResult
+                    {
+                        Success = true,
+                        ProviderMethodId = pp.Token,
+                        ProviderCustomerId = vaultCustomerId,
+                        MethodType = SavedPaymentMethodType.PayPal,
+                        DisplayLabel = $"PayPal - {pp.Email ?? "account"}"
+                    };
+                }
+                else
+                {
+                    vaultDetails = new VaultConfirmResult
+                    {
+                        Success = true,
+                        ProviderMethodId = pmResult.Target.Token,
+                        ProviderCustomerId = vaultCustomerId,
+                        MethodType = SavedPaymentMethodType.Other,
+                        DisplayLabel = "Saved payment method"
+                    };
+                }
+
+                return new PaymentResult
+                {
+                    Success = true,
+                    TransactionId = $"bt_vault_{pmResult.Target.Token}",
+                    Amount = 0m,
+                    Status = PaymentResultStatus.Completed,
+                    VaultedMethodDetails = vaultDetails
+                };
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Braintree $0 trial vaulting failed for invoice {InvoiceId}", request.InvoiceId);
+                return PaymentResult.Failed("Failed to verify and save payment method.");
+            }
+        }
+
         if (request.Amount is not > 0m)
         {
             return PaymentResult.Failed("Amount must be greater than zero.");
@@ -1446,6 +1533,7 @@ public class BraintreePaymentProvider(
                 "subscription_went_active" => WebhookEventType.SubscriptionResumed,
                 "subscription_canceled" => WebhookEventType.SubscriptionCancelled,
                 "subscription_expired" => WebhookEventType.SubscriptionEnded,
+                "subscription_trial_ended" => WebhookEventType.SubscriptionTrialEnding,
                 "refund_failed" => WebhookEventType.Unknown,
                 _ => WebhookEventType.Unknown
             };
@@ -1512,7 +1600,8 @@ public class BraintreePaymentProvider(
 
             Merchello.Core.Subscriptions.Models.SubscriptionWebhookData? subData = null;
             if (merchelloEventType is WebhookEventType.SubscriptionRenewed or WebhookEventType.SubscriptionPaymentFailed or
-                WebhookEventType.SubscriptionCancelled or WebhookEventType.SubscriptionEnded or WebhookEventType.SubscriptionResumed)
+                WebhookEventType.SubscriptionCancelled or WebhookEventType.SubscriptionEnded or WebhookEventType.SubscriptionResumed or
+                WebhookEventType.SubscriptionTrialEnding)
             {
                 var subEl = doc.Descendants("subscription").FirstOrDefault();
                 var subId = subEl?.Element("id")?.Value ?? transactionId;
@@ -1614,6 +1703,9 @@ public class BraintreePaymentProvider(
             case WebhookKind.SUBSCRIPTION_EXPIRED:
                 return HandleBraintreeSubscriptionNotification(notification, WebhookEventType.SubscriptionEnded);
 
+            case WebhookKind.SUBSCRIPTION_TRIAL_ENDED:
+                return HandleBraintreeSubscriptionNotification(notification, WebhookEventType.SubscriptionTrialEnding);
+
             default:
                 // Acknowledge but don't process unknown events
                 var unknownId = $"bt_{DateTime.UtcNow:yyyyMMddHHmmss}";
@@ -1653,8 +1745,15 @@ public class BraintreePaymentProvider(
             return WebhookProcessingResult.Successful(WebhookEventType.Unknown, transactionId: fallbackId, eventId: BuildNotificationEventId(notification, fallbackId));
         }
 
-        var latestTx = sub.Transactions?.FirstOrDefault();
+        var latestTx = sub.Transactions?
+            .OrderByDescending(t => t.CreatedAt)
+            .FirstOrDefault();
         var txId = latestTx?.Id ?? sub.Id;
+        var failureReason = eventType == WebhookEventType.SubscriptionPaymentFailed
+            ? (!string.IsNullOrWhiteSpace(latestTx?.ProcessorResponseText)
+                ? latestTx.ProcessorResponseText
+                : latestTx?.GatewayRejectionReason.ToString())
+            : null;
         var subData = new Merchello.Core.Subscriptions.Models.SubscriptionWebhookData
         {
             ProviderSubscriptionId = sub.Id,
@@ -1665,7 +1764,9 @@ public class BraintreePaymentProvider(
             CurrencyCode = latestTx?.CurrencyIsoCode,
             CurrentPeriodStartUtc = sub.BillingPeriodStartDate,
             CurrentPeriodEndUtc = sub.BillingPeriodEndDate,
-            NextBillingDateUtc = sub.NextBillingDate
+            NextBillingDateUtc = sub.NextBillingDate,
+            TrialEndsAtUtc = sub.HasTrialPeriod == true ? sub.FirstBillingDate : null,
+            FailureReason = failureReason
         };
 
         return WebhookProcessingResult.Successful(
@@ -1674,7 +1775,8 @@ public class BraintreePaymentProvider(
             subscriptionData: subData,
             amount: subData.Amount,
             eventId: BuildNotificationEventId(notification, txId),
-            currencyCode: latestTx?.CurrencyIsoCode);
+            currencyCode: latestTx?.CurrencyIsoCode,
+            reason: failureReason);
     }
 
     private WebhookProcessingResult HandleTransactionSettled(WebhookNotification notification)
@@ -3026,7 +3128,9 @@ public class BraintreePaymentProvider(
         SupportsQuantityChange = true,
         SupportsCustomerPortal = false,
         SupportsTrialPeriods = true,
-        SupportsCancelAtPeriodEnd = false
+        SupportsCancelAtPeriodEnd = false,
+        SupportsSkipNextBilling = false,
+        SupportsPaymentMethodChange = true
     };
 
     public async Task<ProviderSubscriptionResult> CreateSubscriptionAsync(
@@ -3152,7 +3256,9 @@ public class BraintreePaymentProvider(
             var effectiveQty = Math.Max(1, quantity);
             var matchedCurrency = _merchantAccountIdsByCurrency
                 .FirstOrDefault(kvp => string.Equals(kvp.Value, existing.MerchantAccountId, StringComparison.OrdinalIgnoreCase))
-                .Key ?? "USD";
+                .Key
+                ?? existing.Transactions?.OrderByDescending(t => t.CreatedAt).FirstOrDefault()?.CurrencyIsoCode
+                ?? "USD";
             var updatedTotalPrice = currencyService != null
                 ? currencyService.Round(unitAmount.Value * effectiveQty, matchedCurrency)
                 : Math.Round(unitAmount.Value * effectiveQty, 2, MidpointRounding.AwayFromZero);
@@ -3165,6 +3271,37 @@ public class BraintreePaymentProvider(
                     providerSubscriptionId,
                     MapBraintreeSubscriptionStatus(res.Target))
                 : ProviderSubscriptionResult.Failed(FormatBraintreeErrors(res.Errors, res.Message ?? "Braintree subscription update failed."));
+        }
+        catch (Exception ex)
+        {
+            return ProviderSubscriptionResult.Failed(ex.Message);
+        }
+    }
+
+    public async Task<ProviderSubscriptionResult> UpdateSubscriptionPaymentMethodAsync(
+        string providerSubscriptionId,
+        string providerPaymentMethodId,
+        CancellationToken ct = default)
+    {
+        if (_gateway == null) return ProviderSubscriptionResult.Failed("Braintree is not configured.");
+        if (string.IsNullOrWhiteSpace(providerPaymentMethodId))
+        {
+            return ProviderSubscriptionResult.Failed("Provider payment method token is required.");
+        }
+
+        try
+        {
+            var res = await _gateway.Subscription.UpdateAsync(
+                providerSubscriptionId,
+                new global::Braintree.SubscriptionRequest
+                {
+                    PaymentMethodToken = providerPaymentMethodId.Trim()
+                });
+            return res.IsSuccess()
+                ? ProviderSubscriptionResult.Succeeded(
+                    providerSubscriptionId,
+                    MapBraintreeSubscriptionStatus(res.Target))
+                : ProviderSubscriptionResult.Failed(FormatBraintreeErrors(res.Errors, res.Message ?? "Braintree payment method update failed."));
         }
         catch (Exception ex)
         {

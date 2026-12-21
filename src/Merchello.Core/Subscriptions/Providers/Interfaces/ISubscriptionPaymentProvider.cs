@@ -59,4 +59,22 @@ public interface ISubscriptionPaymentProvider
         string returnUrl,
         CancellationToken ct = default) =>
         Task.FromResult(ProviderPortalSessionResult.Failed("This payment provider does not offer a hosted billing portal."));
+
+    /// <summary>
+    /// Advances/defers the next billing charge to <paramref name="nextBillingDateUtc"/> to skip one delivery cycle.
+    /// </summary>
+    Task<ProviderSubscriptionResult> SkipNextBillingAsync(
+        string providerSubscriptionId,
+        DateTime nextBillingDateUtc,
+        CancellationToken ct = default) =>
+        Task.FromResult(ProviderSubscriptionResult.Failed("This payment provider does not support skipping the next billing cycle."));
+
+    /// <summary>
+    /// Switches the default vaulted payment method used for future renewals of an active subscription.
+    /// </summary>
+    Task<ProviderSubscriptionResult> UpdateSubscriptionPaymentMethodAsync(
+        string providerSubscriptionId,
+        string providerPaymentMethodId,
+        CancellationToken ct = default) =>
+        Task.FromResult(ProviderSubscriptionResult.Failed("This payment provider does not support switching payment methods in-app."));
 }

@@ -67,6 +67,14 @@ public class InvoiceFactory(ICurrencyService currencyService)
             Tax = basket.Tax,
             Total = basket.Total,
             DueDate = dueDate,
+            UtmSource = basket.UtmSource,
+            UtmMedium = basket.UtmMedium,
+            UtmCampaign = basket.UtmCampaign,
+            UtmTerm = basket.UtmTerm,
+            UtmContent = basket.UtmContent,
+            ClickId = basket.ClickId,
+            ReferringSite = basket.ReferringSite,
+            LandingPage = basket.LandingPage,
             Source = source ?? new InvoiceSource
             {
                 Type = Constants.InvoiceSources.Web,

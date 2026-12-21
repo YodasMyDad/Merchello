@@ -16,13 +16,17 @@
 
     string T(string key, string fallback) =>
         localizedStrings.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val) ? val : fallback;
+
+    var localizedMessage = !string.IsNullOrWhiteSpace(Model.MessageKey)
+        ? T(Model.MessageKey, Model.Message)
+        : Model.Message;
 }
 
-<div class="w-full max-w-lg mx-auto my-12 rounded-xl border border-gray-200 bg-white p-8 shadow-sm text-center">
+<div class="w-full max-w-lg mx-auto my-12 rounded-xl border border-gray-200 bg-surface p-8 shadow-sm text-center">
     @if (!Model.IsProcessed)
     {
         <h1 class="font-heading text-xl font-semibold text-gray-900">@T("checkout.recoveryUnsubscribeHeading", "Unsubscribe from basket reminders")</h1>
-        <p class="mt-2 text-sm text-gray-600">@Model.Message</p>
+        <p class="mt-2 text-sm text-gray-600">@localizedMessage</p>
         <form method="post" action="@($"{Model.CheckoutBaseUrl.TrimEnd('/')}/recovery/unsubscribe")" class="mt-6 space-y-3">
             <input type="hidden" name="token" value="@Model.Token" />
             <button type="submit" class="checkout-button-primary w-full sm:w-auto px-6 py-2.5 text-sm font-medium">
@@ -39,7 +43,7 @@
         </div>
         <h1 class="font-heading text-xl font-semibold text-gray-900">@T("checkout.recoveryUnsubscribedHeading", "You're unsubscribed")</h1>
         <p class="mt-2 text-sm text-gray-600">
-            @Model.Message
+            @localizedMessage
             @if (!string.IsNullOrWhiteSpace(Model.MaskedEmail))
             {
                 <span class="block mt-1 font-medium text-gray-800">(@Model.MaskedEmail)</span>
@@ -59,7 +63,7 @@
             </svg>
         </div>
         <h1 class="font-heading text-xl font-semibold text-gray-900">@T("checkout.recoveryUnsubscribeFailedHeading", "Unable to unsubscribe")</h1>
-        <p class="mt-2 text-sm text-gray-600">@Model.Message</p>
+        <p class="mt-2 text-sm text-gray-600">@localizedMessage</p>
         <div class="mt-6">
             <a href="@Model.StoreHomeUrl" class="checkout-button-secondary inline-flex items-center justify-center px-5 py-2.5 text-sm font-medium">
                 @T("checkout.returnToStore", "Return to store")

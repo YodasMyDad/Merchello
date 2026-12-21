@@ -344,6 +344,7 @@ public sealed class EnsureMerchelloPermissionsHandler(
             group.Permissions.Add(permission);
         }
 
+        using var _ = MerchelloUserGroupPrivilegeGuardHandler.BeginTrustedStartupScope();
         var updateAttempt = await userGroupService.UpdateAsync(
             group,
             Umbraco.Cms.Core.Constants.Security.SuperUserKey);

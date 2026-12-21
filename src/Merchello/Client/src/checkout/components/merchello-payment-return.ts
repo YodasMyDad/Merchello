@@ -1,6 +1,11 @@
 import { html, type TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import { checkoutApi, resolveCheckoutBaseUrl, resolveStoreHomeUrl } from "../api/checkout-api.js";
+import {
+  checkoutApi,
+  resolveCheckoutBaseUrl,
+  resolveCheckoutRedirectUrl,
+  resolveStoreHomeUrl,
+} from "../api/checkout-api.js";
 import { safeRedirect } from "../utils/security.js";
 import { LightDomElement } from "./light-dom-element.js";
 
@@ -89,7 +94,10 @@ export class MerchelloPaymentReturnElement extends LightDomElement {
       if (result.success && result.paymentId) {
         if (result.invoiceId) {
           this._status = "success";
-          const target = result.redirectUrl || `${resolveCheckoutBaseUrl()}/confirmation/${result.invoiceId}`;
+          const target = resolveCheckoutRedirectUrl(
+            result.redirectUrl,
+            `${resolveCheckoutBaseUrl()}/confirmation/${result.invoiceId}`,
+          );
           this._redirectTimer = window.setTimeout(() => {
             safeRedirect(target);
           }, 1200);
@@ -138,7 +146,7 @@ export class MerchelloPaymentReturnElement extends LightDomElement {
           ? html`
               <div class="space-y-4" role="status">
                 <div class="mx-auto w-16 h-16 flex items-center justify-center">
-                  <svg class="animate-spin h-12 w-12 text-accent" viewBox="0 0 24 24">
+                  <svg class="animate-spin h-12 w-12 text-accent" viewBox="0 0 24 24" aria-hidden="true">
                     <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"></circle>
                     <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
                   </svg>
@@ -192,19 +200,19 @@ export class MerchelloPaymentReturnElement extends LightDomElement {
                             "This may take a few moments. Please don't close this page.",
                           )}
                     </p>
-                    <div class="pt-4 flex flex-wrap items-center justify-center gap-3">
+                    <div class="pt-4 flex flex-col-reverse sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-center gap-3">
                       <button
                         type="button"
                         @click=${() => this._onManualRetry()}
                         ?disabled=${this._isChecking}
-                        class="checkout-button-primary px-6 py-2.5 text-sm"
+                        class="checkout-button-primary"
                       >
                         ${this._isChecking
                           ? this._t("checkout.checking", "Checking...")
                           : this._t("checkout.checkStatus", "Check status")}
                       </button>
                       ${this._status === "timed_out"
-                        ? html`<a href="${resolveStoreHomeUrl()}" class="checkout-button-secondary px-6 py-2.5 text-sm">${this._t("checkout.returnToStore", "Return to store")}</a>`
+                        ? html`<a href="${resolveStoreHomeUrl()}" class="checkout-button-secondary">${this._t("checkout.returnToStore", "Return to store")}</a>`
                         : ""}
                     </div>
                   </div>
@@ -220,11 +228,11 @@ export class MerchelloPaymentReturnElement extends LightDomElement {
                       ${this._t("checkout.paymentFailed", "Payment Failed")}
                     </h1>
                     <p class="text-gray-600">${this._message}</p>
-                    <div class="pt-4 flex flex-wrap items-center justify-center gap-3">
-                      <a href="${resolveCheckoutBaseUrl()}/payment" class="checkout-button-primary px-6 py-2.5 text-sm">
+                    <div class="pt-4 flex flex-col-reverse sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-center gap-3">
+                      <a href="${resolveCheckoutBaseUrl()}/payment" class="checkout-button-primary">
                         ${this._t("checkout.tryAgain", "Try again")}
                       </a>
-                      <a href="${resolveStoreHomeUrl()}" class="checkout-button-secondary px-6 py-2.5 text-sm">
+                      <a href="${resolveStoreHomeUrl()}" class="checkout-button-secondary">
                         ${this._t("checkout.returnToStore", "Return to store")}
                       </a>
                     </div>

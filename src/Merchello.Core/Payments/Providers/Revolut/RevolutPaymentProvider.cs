@@ -42,7 +42,10 @@ public class RevolutPaymentProvider(
 
     private static readonly Lazy<HttpClient> FallbackHttpClient = new(() => new HttpClient(new SocketsHttpHandler
     {
-        PooledConnectionLifetime = TimeSpan.FromMinutes(15)
+        PooledConnectionLifetime = TimeSpan.FromMinutes(15),
+        UseProxy = false,
+        Proxy = null,
+        AllowAutoRedirect = false
     })
     {
         Timeout = TimeSpan.FromSeconds(30)

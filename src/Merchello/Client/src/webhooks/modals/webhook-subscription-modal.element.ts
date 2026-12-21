@@ -1164,7 +1164,7 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
                         </uui-label>
                         <uui-checkbox
                           id="webhook-active"
-                          ?checked=${this._isActive}
+                          .checked=${this._isActive}
                           @change=${(e: Event) => (this._isActive = (e.target as HTMLInputElement).checked)}
                           label=${localizeTerm(
                             this,
@@ -1209,7 +1209,10 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
     modalLayoutStyles,
     css`
     :host {
+      --merchello-modal-min-width: 0;
       display: block;
+      min-width: 0;
+      width: 100%;
     }
 
     #main {

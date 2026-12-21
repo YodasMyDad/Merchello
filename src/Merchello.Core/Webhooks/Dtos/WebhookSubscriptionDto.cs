@@ -20,6 +20,10 @@ public class WebhookSubscriptionDto
     public DateTime? LastTriggeredUtc { get; set; }
     public DateTime? LastSuccessUtc { get; set; }
     public string? LastErrorMessage { get; set; }
+    public int ConsecutiveFailures { get; set; }
+    public DateTime? AutoDisabledAtUtc { get; set; }
+    public string? AutoDisabledReason { get; set; }
+    public bool IsAutoDisabled { get; set; }
     public DateTime DateCreated { get; set; }
 
     /// <summary>

@@ -88,6 +88,7 @@ public class EnsureAdminSectionAccessHandler(
 
                     if (updated)
                     {
+                        using var _ = MerchelloUserGroupPrivilegeGuardHandler.BeginTrustedStartupScope();
                         var updateAttempt = await userGroupService.UpdateAsync(
                             adminGroup,
                             Umbraco.Cms.Core.Constants.Security.SuperUserKey);

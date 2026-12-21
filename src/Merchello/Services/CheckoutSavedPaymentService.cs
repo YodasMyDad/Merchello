@@ -2,6 +2,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Checkout.Services;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Customers.Services.Interfaces;
@@ -44,18 +45,6 @@ public class CheckoutSavedPaymentService(
     ICheckoutDiscountService? checkoutDiscountService = null,
     IHttpContextAccessor? httpContextAccessor = null) : ICheckoutSavedPaymentService
 {
-    private static readonly SemaphoreSlim[] SavedCheckoutBasketLocks =
-        Enumerable.Range(0, 256).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
-
-    private static readonly SemaphoreSlim[] SavedCheckoutInvoiceLocks =
-        Enumerable.Range(0, 256).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
-
-    private static SemaphoreSlim GetSavedCheckoutBasketLock(Guid basketId) =>
-        SavedCheckoutBasketLocks[(basketId.GetHashCode() & int.MaxValue) % SavedCheckoutBasketLocks.Length];
-
-    private static SemaphoreSlim GetSavedCheckoutInvoiceLock(Guid invoiceId) =>
-        SavedCheckoutInvoiceLocks[(invoiceId.GetHashCode() & int.MaxValue) % SavedCheckoutInvoiceLocks.Length];
-
     /// <inheritdoc />
     public async Task<CheckoutApiResult> GetPaymentOptionsAsync(CancellationToken cancellationToken = default)
     {
@@ -66,6 +55,20 @@ public class CheckoutSavedPaymentService(
         var currentBasket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken);
         var hasSubscriptions = guardService.BasketHasSubscriptionProducts(currentBasket);
 
+        HashSet<string>? eligibleSubscriptionProviders = null;
+        if (hasSubscriptions)
+        {
+            eligibleSubscriptionProviders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var provider in providers)
+            {
+                if (guardService.ProviderSupportsSubscriptions(provider) &&
+                    await guardService.ValidateSubscriptionProviderForProductsAsync(provider, currentBasket, invoice: null, cancellationToken) == null)
+                {
+                    eligibleSubscriptionProviders.Add(provider.Metadata.Alias);
+                }
+            }
+        }
+
         var filteredMethods = methods.Where(m =>
         {
             if (!hasSubscriptions)
@@ -73,9 +76,7 @@ public class CheckoutSavedPaymentService(
                 return true;
             }
 
-            var provider = providers.FirstOrDefault(p =>
-                p.Metadata.Alias.Equals(m.ProviderAlias, StringComparison.OrdinalIgnoreCase));
-            return provider != null && guardService.ProviderSupportsSubscriptions(provider);
+            return eligibleSubscriptionProviders!.Contains(m.ProviderAlias);
         }).ToList();
 
         foreach (var method in filteredMethods.Where(m => m.IconMediaKey.HasValue))
@@ -83,10 +84,14 @@ public class CheckoutSavedPaymentService(
             method.IconMediaUrl = guardService.ResolveMediaUrl(method.IconMediaKey!.Value);
         }
 
-        result.Providers = filteredMethods;
-        result.CanSavePaymentMethods = filteredMethods.Any(m => m.SupportsVaulting);
+        var isGuestOnly = await guardService.IsGuestOnlyCheckoutAsync(
+            currentBasket,
+            cancellationToken: cancellationToken);
 
-        var member = await memberManager.GetCurrentMemberAsync();
+        result.Providers = filteredMethods;
+        result.CanSavePaymentMethods = !isGuestOnly && filteredMethods.Any(m => m.SupportsVaulting);
+
+        var member = isGuestOnly ? null : await memberManager.GetCurrentMemberAsync();
         if (member != null)
         {
             var customer = await customerService.GetByMemberKeyAsync(member.Key, cancellationToken);
@@ -107,7 +112,7 @@ public class CheckoutSavedPaymentService(
                         continue;
                     }
 
-                    if (hasSubscriptions && !guardService.ProviderSupportsSubscriptions(provider))
+                    if (hasSubscriptions && !eligibleSubscriptionProviders!.Contains(provider.Metadata.Alias))
                     {
                         continue;
                     }
@@ -208,32 +213,21 @@ public class CheckoutSavedPaymentService(
         // Resolve the storefront method alias matching this saved payment method type (e.g. "cards")
         var resolvedSavedMethodAlias = ResolveSavedMethodAlias(savedProvider, savedMethod.MethodType);
 
-        // Serialize saved-payment invoice creation/charging per basket when InvoiceId is omitted so
-        // concurrent or timeout-retry requests on the same basket cannot mint a second invoice & double-charge.
-        SemaphoreSlim? heldBasketLock = null;
-        if ((!request.InvoiceId.HasValue || request.InvoiceId.Value == Guid.Empty) &&
-            currentBasket != null &&
-            currentBasket.Id != Guid.Empty)
-        {
-            heldBasketLock = GetSavedCheckoutBasketLock(currentBasket.Id);
-            await heldBasketLock.WaitAsync(cancellationToken);
-        }
-
-        try
-        {
-            return await ProcessSavedPaymentCoreAsync(
+        // Serialize saved-payment invoice lookup, creation, and charging per basket using the shared
+        // BasketCheckoutLocks so concurrent or cross-flow checkout requests cannot mint duplicate invoices
+        // or supersede an active invoice mid-charge.
+        var lockBasketId = currentBasket?.Id ?? Guid.Empty;
+        return await BasketCheckoutLocks.ExecuteLockedAsync(
+            lockBasketId,
+            () => ProcessSavedPaymentCoreAsync(
                 request,
                 customer,
                 savedMethod,
                 savedProvider,
                 resolvedSavedMethodAlias,
                 currentBasket,
-                cancellationToken);
-        }
-        finally
-        {
-            heldBasketLock?.Release();
-        }
+                cancellationToken),
+            cancellationToken);
     }
 
     private async Task<CheckoutApiResult> ProcessSavedPaymentCoreAsync(
@@ -258,6 +252,16 @@ public class CheckoutSavedPaymentService(
                 {
                     Success = false,
                     ErrorMessage = "Invoice not found."
+                });
+            }
+
+            if (await guardService.IsGuestOnlyCheckoutAsync(currentBasket, invoice, cancellationToken: cancellationToken))
+            {
+                return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    InvoiceId = invoice.Id,
+                    ErrorMessage = "Saved payment methods are not available for guest-only checkout."
                 });
             }
 
@@ -307,6 +311,20 @@ public class CheckoutSavedPaymentService(
                     });
                 }
             }
+
+            var savedJurisdictionParityError = CheckoutInvoicePricingParityHelper.ValidateBasketInvoiceJurisdictionAndTotalsParity(
+                invoice,
+                currentBasket,
+                session);
+            if (savedJurisdictionParityError != null)
+            {
+                return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    InvoiceId = invoice.Id,
+                    ErrorMessage = savedJurisdictionParityError
+                });
+            }
         }
         else
         {
@@ -316,6 +334,15 @@ public class CheckoutSavedPaymentService(
                 {
                     Success = false,
                     ErrorMessage = "No items in basket."
+                });
+            }
+
+            if (await guardService.IsGuestOnlyCheckoutAsync(currentBasket, cancellationToken: cancellationToken))
+            {
+                return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    ErrorMessage = "Saved payment methods are not available for guest-only checkout."
                 });
             }
 
@@ -399,7 +426,7 @@ public class CheckoutSavedPaymentService(
                 });
             }
 
-            var sessionValidation = guardService.ValidateCheckoutSession(session);
+            var sessionValidation = await guardService.ValidateCheckoutSessionAsync(session, cancellationToken);
             if (!sessionValidation.IsValid)
             {
                 return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
@@ -541,14 +568,28 @@ public class CheckoutSavedPaymentService(
 
         var isSavedSubscriptionOrder = guardService.BasketHasSubscriptionProducts(currentBasket) ||
                                        guardService.InvoiceHasSubscriptionProducts(invoice);
-        if (isSavedSubscriptionOrder && !guardService.ProviderSupportsSubscriptions(savedProvider))
+        if (isSavedSubscriptionOrder)
         {
-            return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+            if (!guardService.ProviderSupportsSubscriptions(savedProvider))
             {
-                Success = false,
-                InvoiceId = invoiceId,
-                ErrorMessage = "The selected saved payment method does not support recurring subscriptions. Please choose a supported payment method."
-            });
+                return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    InvoiceId = invoiceId,
+                    ErrorMessage = "The selected saved payment method does not support recurring subscriptions. Please choose a supported payment method."
+                });
+            }
+
+            var savedSubProviderError = await guardService.ValidateSubscriptionProviderForProductsAsync(savedProvider, currentBasket, invoice, cancellationToken);
+            if (savedSubProviderError != null)
+            {
+                return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    InvoiceId = invoiceId,
+                    ErrorMessage = savedSubProviderError
+                });
+            }
         }
 
         var savedConsentError = await guardService.ValidateSubscriptionAndConsentRequirementsAsync(
@@ -610,6 +651,7 @@ public class CheckoutSavedPaymentService(
                 invoice,
                 session,
                 redeemedGiftCards,
+                customer.Id,
                 cancellationToken);
             if (!gcOutcome.Success)
             {
@@ -629,25 +671,8 @@ public class CheckoutSavedPaymentService(
             }
 
             savedChargeAmount = gcOutcome.RemainingBalanceDue;
-            if (savedChargeAmount <= 0m)
+            if (savedChargeAmount <= 0m && !isSavedSubscriptionOrder)
             {
-                if (isSavedSubscriptionOrder)
-                {
-                    await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
-                        giftCardService,
-                        paymentService,
-                        logger,
-                        invoiceId,
-                        redeemedGiftCards,
-                        CancellationToken.None);
-                    return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
-                    {
-                        Success = false,
-                        InvoiceId = invoiceId,
-                        ErrorMessage = "Subscription orders require a payment method on file for recurring billing."
-                    });
-                }
-
                 await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoiceId, CancellationToken.None);
                 guardService.SetConfirmationToken(invoiceId);
                 guardService.ClearBasketCookieAndSession();
@@ -662,6 +687,8 @@ public class CheckoutSavedPaymentService(
                     HasPostPurchaseOffers = false
                 });
             }
+            // When isSavedSubscriptionOrder && savedChargeAmount <= 0m, fall through to the
+            // $0 vaulted-method settlement block below using the customer's selected savedMethod.
         }
         else
         {
@@ -685,13 +712,138 @@ public class CheckoutSavedPaymentService(
         var fallbackTransactionId = "saved_" + Convert.ToHexString(fallbackHashBytes)[..16].ToLowerInvariant();
         var paymentRecordDescription = $"Saved payment for Invoice #{invoice.InvoiceNumber}";
 
-        var savedInvoiceLock = GetSavedCheckoutInvoiceLock(invoiceId);
-        await savedInvoiceLock.WaitAsync(cancellationToken);
-        CrudResult<Payment> recordResult;
-        string transactionId;
+        CrudResult<Payment> recordResult = null!;
+        string transactionId = string.Empty;
         var primaryPaymentCommitted = false;
+        var earlyLockedResult = await InvoicePaymentLocks.ExecuteLockedAsync<CheckoutApiResult?>(invoiceId, async () =>
+        {
         try
         {
+            // $0 upfront balance on a subscription order (free trial, 100%-off promo, or gift-card-covered upfront charges)
+            // with an existing saved payment method: record a $0 settled payment referencing the vaulted method
+            // without sending a $0 charge to the gateway.
+            if (savedChargeAmount <= 0m)
+            {
+                if (!isSavedSubscriptionOrder ||
+                    !guardService.IsEligibleForZeroBalanceSubscriptionVaultCheckout(
+                        currentBasket,
+                        invoice,
+                        hasVaultedPaymentMethod: true,
+                        remainingBalanceDue: savedChargeAmount))
+                {
+                    if (giftCardService != null && redeemedGiftCards.Count > 0)
+                    {
+                        await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                            giftCardService,
+                            paymentService,
+                            logger,
+                            invoiceId,
+                            redeemedGiftCards,
+                            CancellationToken.None);
+                    }
+
+                    return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                    {
+                        Success = false,
+                        InvoiceId = invoiceId,
+                        ErrorMessage = "Zero-total orders must be completed via the zero-total checkout flow, or require a saved payment method for recurring billing."
+                    });
+                }
+
+                var freshInvoice = await invoiceService.GetInvoiceAsync(invoiceId, cancellationToken);
+                if (freshInvoice == null)
+                {
+                    if (giftCardService != null && redeemedGiftCards.Count > 0)
+                    {
+                        await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                            giftCardService,
+                            paymentService,
+                            logger,
+                            invoiceId,
+                            redeemedGiftCards,
+                            CancellationToken.None);
+                    }
+
+                    return CheckoutApiResult.NotFound(new ProcessPaymentResultDto
+                    {
+                        Success = false,
+                        ErrorMessage = "Invoice not found."
+                    });
+                }
+
+                var lockPayableError = guardService.ValidateInvoicePayable(freshInvoice);
+                if (lockPayableError != null)
+                {
+                    if (giftCardService != null && redeemedGiftCards.Count > 0)
+                    {
+                        await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                            giftCardService,
+                            paymentService,
+                            logger,
+                            invoiceId,
+                            redeemedGiftCards,
+                            CancellationToken.None);
+                    }
+
+                    return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                    {
+                        Success = false,
+                        InvoiceId = invoiceId,
+                        ErrorMessage = lockPayableError
+                    });
+                }
+
+                transactionId = $"trial_{fallbackTransactionId}";
+                recordResult = await paymentService.RecordPaymentAsync(
+                    new RecordPaymentParameters
+                    {
+                        InvoiceId = invoiceId,
+                        ProviderAlias = savedMethod.ProviderAlias,
+                        MethodDisplayName = savedMethod.DisplayLabel,
+                        TransactionId = transactionId,
+                        IdempotencyKey = effectiveIdempotencyKey,
+                        Amount = 0m,
+                        Description = $"$0 subscription checkout (payment method on file: {savedMethod.DisplayLabel})",
+                        CaptureStatus = PaymentCaptureStatus.Captured,
+                        PaymentResult = new PaymentResult
+                        {
+                            Success = true,
+                            TransactionId = transactionId,
+                            Amount = 0m,
+                            Status = PaymentResultStatus.Completed,
+                            VaultedMethodDetails = new VaultConfirmResult
+                            {
+                                Success = true,
+                                ProviderMethodId = savedMethod.ProviderMethodId,
+                                ProviderCustomerId = savedMethod.ProviderCustomerId,
+                                MethodType = savedMethod.MethodType,
+                                CardBrand = savedMethod.CardBrand,
+                                Last4 = savedMethod.Last4,
+                                ExpiryMonth = savedMethod.ExpiryMonth,
+                                ExpiryYear = savedMethod.ExpiryYear,
+                                DisplayLabel = savedMethod.DisplayLabel
+                            }
+                        }
+                    },
+                    CancellationToken.None);
+
+                if (recordResult.Success && recordResult.ResultObject != null)
+                {
+                    primaryPaymentCommitted = true;
+                }
+                else if (giftCardService != null && redeemedGiftCards.Count > 0)
+                {
+                    await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                        giftCardService,
+                        paymentService,
+                        logger,
+                        invoiceId,
+                        redeemedGiftCards,
+                        CancellationToken.None);
+                }
+            }
+            else
+            {
             CrudResult<Payment>? recordedInsideLock = null;
             var chargeResult = await savedPaymentMethodService.ChargeAsync(
                 new ChargeSavedMethodParameters
@@ -847,6 +999,7 @@ public class CheckoutSavedPaymentService(
             {
                 primaryPaymentCommitted = true;
             }
+            }
         }
         catch
         {
@@ -863,9 +1016,12 @@ public class CheckoutSavedPaymentService(
 
             throw;
         }
-        finally
+        return null;
+        }, cancellationToken);
+
+        if (earlyLockedResult != null)
         {
-            savedInvoiceLock.Release();
+            return earlyLockedResult;
         }
 
         if (!recordResult.Success || recordResult.ResultObject == null)

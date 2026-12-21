@@ -37,6 +37,11 @@ public class DocumentTemplate
     /// </summary>
     public string? TemplateContent { get; set; }
 
+    /// <summary>
+    /// Optional structured PDF branding, paper size, bank details, header/footer, and column visibility settings.
+    /// </summary>
+    public DocumentTemplatePdfSettings? PdfSettings { get; set; }
+
     public DocumentOutputFormat OutputFormat { get; set; } = DocumentOutputFormat.Pdf;
 
     public bool IsDefault { get; set; }

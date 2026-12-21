@@ -44,6 +44,18 @@ public class PaymentProviderSetting : ProviderConfiguration
     }
 
     /// <summary>
+    /// True when persisted configuration ciphertext could not be decrypted with the current Data Protection keys.
+    /// </summary>
+    [NotMapped]
+    public bool HasUnreadableConfiguration { get; set; }
+
+    /// <summary>
+    /// When true, updates to an existing setting preserve the persisted configuration ciphertext untouched.
+    /// </summary>
+    [NotMapped]
+    public bool PreserveExistingConfiguration { get; set; }
+
+    /// <summary>
     /// Serialized payment method settings for this provider.
     /// </summary>
     public string? MethodSettingsJson { get; set; }

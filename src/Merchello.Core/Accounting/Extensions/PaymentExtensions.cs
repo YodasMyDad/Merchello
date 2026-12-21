@@ -25,4 +25,36 @@ public static class PaymentExtensions
             .Sum(r => Math.Abs(r.Amount)) ?? 0;
         return Math.Max(0m, payment.Amount - existingRefunds);
     }
+
+    /// <summary>
+    /// Gets the total refunded amount for a payment (excluding lost chargebacks).
+    /// </summary>
+    public static decimal GetRefundedAmount(this Payment payment)
+    {
+        if (payment.PaymentType != PaymentType.Payment || !payment.PaymentSuccess)
+        {
+            return 0m;
+        }
+
+        return payment.Refunds?
+            .Where(r => r.PaymentSuccess &&
+                        r.PaymentType is PaymentType.Refund or PaymentType.PartialRefund)
+            .Sum(r => Math.Abs(r.Amount)) ?? 0m;
+    }
+
+    /// <summary>
+    /// Gets the total lost chargeback amount for a payment (excluding merchant refunds).
+    /// </summary>
+    public static decimal GetChargedBackAmount(this Payment payment)
+    {
+        if (payment.PaymentType != PaymentType.Payment || !payment.PaymentSuccess)
+        {
+            return 0m;
+        }
+
+        return payment.Refunds?
+            .Where(r => r.PaymentSuccess &&
+                        r.PaymentType == PaymentType.Chargeback)
+            .Sum(r => Math.Abs(r.Amount)) ?? 0m;
+    }
 }

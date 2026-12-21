@@ -4,7 +4,8 @@ import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
-import { formatNumber } from "@shared/utils/formatting.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
+import { formatDateTime, formatNumber } from "@shared/utils/formatting.js";
 import { MERCHELLO_DATA_SYNC_STUDIO_CONTEXT } from "@product-import-export/contexts/product-import-export-workspace.context.js";
 import {
   DataSyncDirection,
@@ -35,7 +36,12 @@ export class MerchelloDataSyncHistoryViewElement extends UmbElementMixin(LitElem
 
   @state() private _expandedRunId: string | null = null;
   @state() private _issues: DataSyncIssueDto[] = [];
+  @state() private _issuesPage = 1;
+  @state() private _issuesTotalItems = 0;
+  @state() private _issuesHasNextPage = false;
   @state() private _isLoadingIssues = false;
+  @state() private _isLoadingMoreIssues = false;
+  @state() private _issuesErrorMessage: string | null = null;
   @state() private _severityFilter = "all";
   @state() private _busyRunId: string | null = null;
   @state() private _confirmRevertRunId: string | null = null;
@@ -52,6 +58,12 @@ export class MerchelloDataSyncHistoryViewElement extends UmbElementMixin(LitElem
     this._runs = [];
     this._expandedRunId = null;
     this._issues = [];
+    this._issuesPage = 1;
+    this._issuesTotalItems = 0;
+    this._issuesHasNextPage = false;
+    this._isLoadingIssues = false;
+    this._isLoadingMoreIssues = false;
+    this._issuesErrorMessage = null;
     this._confirmRevertRunId = null;
     this._busyRunId = null;
     this._errorMessage = null;
@@ -143,23 +155,56 @@ export class MerchelloDataSyncHistoryViewElement extends UmbElementMixin(LitElem
     if (this._expandedRunId === runId) {
       this._expandedRunId = null;
       this._issues = [];
+      this._issuesPage = 1;
+      this._issuesTotalItems = 0;
+      this._issuesHasNextPage = false;
+      this._issuesErrorMessage = null;
       return;
     }
 
     this._expandedRunId = runId;
     this._severityFilter = "all";
-    await this._loadIssues(runId);
+    await this._loadIssues(runId, false);
   }
 
-  private async _loadIssues(runId: string): Promise<void> {
+  private async _loadIssues(runId: string, append = false): Promise<void> {
     const generation = this.#loadGeneration;
-    this._isLoadingIssues = true;
+    const targetPage = append ? this._issuesPage + 1 : 1;
+
+    if (append) {
+      this._isLoadingMoreIssues = true;
+    } else {
+      this._isLoadingIssues = true;
+      this._issues = [];
+      this._issuesPage = 1;
+      this._issuesTotalItems = 0;
+      this._issuesHasNextPage = false;
+    }
+    this._issuesErrorMessage = null;
+
     const severity =
       this._severityFilter === "all" ? undefined : (Number(this._severityFilter) as DataSyncIssueSeverity);
-    const { data } = await MerchelloApi.getDataSyncRunIssues(runId, { severity, page: 1, pageSize: 100 });
-    if (!this.#isConnected || generation !== this.#loadGeneration) return;
-    this._issues = data?.items ?? [];
+    const { data, error } = await MerchelloApi.getDataSyncRunIssues(runId, {
+      severity,
+      page: targetPage,
+      pageSize: 100,
+    });
+    if (!this.#isConnected || generation !== this.#loadGeneration || this._expandedRunId !== runId) return;
+
     this._isLoadingIssues = false;
+    this._isLoadingMoreIssues = false;
+
+    if (error || !data) {
+      this._issuesErrorMessage =
+        error?.message ?? localizeTerm(this, "merchelloImportExport_failedToLoadRunIssues", "Failed to load run issues.");
+      return;
+    }
+
+    const loadedItems = data.items ?? [];
+    this._issues = append ? [...this._issues, ...loadedItems] : loadedItems;
+    this._issuesPage = targetPage;
+    this._issuesTotalItems = data.totalItems ?? this._issues.length;
+    this._issuesHasNextPage = Boolean(data.hasNextPage) || this._issues.length < this._issuesTotalItems;
   }
 
   private async _downloadArtifact(run: DataSyncRunDto, kind: "export" | "errors" | "redirects"): Promise<void> {
@@ -234,11 +279,7 @@ export class MerchelloDataSyncHistoryViewElement extends UmbElementMixin(LitElem
 
   private _formatDate(iso: string | null): string {
     if (!iso) return "—";
-    try {
-      return new Date(iso).toLocaleString();
-    } catch {
-      return iso;
-    }
+    return formatDateTime(iso);
   }
 
   override render() {
@@ -581,43 +622,90 @@ export class MerchelloDataSyncHistoryViewElement extends UmbElementMixin(LitElem
 
         ${this._isLoadingIssues
           ? html`<uui-loader></uui-loader>`
-          : this._issues.length === 0
-            ? html`<p class="muted">
-                ${localizeTerm(this, "merchelloImportExport_noIssuesLogged", "No issues logged for this run.")}
-              </p>`
-            : html`
-                <div class="issue-table-wrap">
-                  <uui-table class="clean-table">
-                    <uui-table-head>
-                      <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnSeverity", "Severity")}</uui-table-head-cell>
-                      <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnRow", "Row")}</uui-table-head-cell>
-                      <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnRecord", "Record")}</uui-table-head-cell>
-                      <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnField", "Field")}</uui-table-head-cell>
-                      <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnMessage", "Message")}</uui-table-head-cell>
-                    </uui-table-head>
-                    ${this._issues.map(
-                      (issue) => html`
-                        <uui-table-row>
-                          <uui-table-cell>
-                            <span class="status-badge status-${issue.severityCssClass}">
-                              ${localizeStatusLabel(this, issue.severityLabel, issue.severityCssClass)}
-                            </span>
-                          </uui-table-cell>
-                          <uui-table-cell>${issue.rowNumber ?? "—"}</uui-table-cell>
-                          <uui-table-cell>${issue.entityKey ?? "—"}</uui-table-cell>
-                          <uui-table-cell>${issue.field ?? "—"}</uui-table-cell>
-                          <uui-table-cell>${issue.message}</uui-table-cell>
-                        </uui-table-row>
+          : this._issuesErrorMessage
+            ? html`<div class="alert-danger" role="alert">${this._issuesErrorMessage}</div>`
+            : this._issues.length === 0
+              ? html`<p class="muted">
+                  ${localizeTerm(this, "merchelloImportExport_noIssuesLogged", "No issues logged for this run.")}
+                </p>`
+              : html`
+                  <div class="table-container">
+                    <uui-table class="merchello-table">
+                      <uui-table-head>
+                        <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnSeverity", "Severity")}</uui-table-head-cell>
+                        <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnRow", "Row")}</uui-table-head-cell>
+                        <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnRecord", "Record")}</uui-table-head-cell>
+                        <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnField", "Field")}</uui-table-head-cell>
+                        <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnMessage", "Message")}</uui-table-head-cell>
+                      </uui-table-head>
+                      ${this._issues.map(
+                        (issue) => html`
+                          <uui-table-row>
+                            <uui-table-cell>
+                              <span class="status-badge status-${issue.severityCssClass}">
+                                ${localizeStatusLabel(this, issue.severityLabel, issue.severityCssClass)}
+                              </span>
+                            </uui-table-cell>
+                            <uui-table-cell>${issue.rowNumber ?? "—"}</uui-table-cell>
+                            <uui-table-cell>${issue.entityKey ?? "—"}</uui-table-cell>
+                            <uui-table-cell>${issue.field ?? "—"}</uui-table-cell>
+                            <uui-table-cell>${issue.message}</uui-table-cell>
+                          </uui-table-row>
+                        `
+                      )}
+                    </uui-table>
+                  </div>
+                  ${this._issuesHasNextPage || this._issuesTotalItems > this._issues.length || this._issues.length >= 100
+                    ? html`
+                        <div class="issues-truncation-bar">
+                          <span class="muted">
+                            ${this._issuesTotalItems > this._issues.length
+                              ? localizeTerm(
+                                  this,
+                                  "merchelloImportExport_issuesShowingOfTotal",
+                                  "Showing %0% of %1% issues.",
+                                  formatNumber(this._issues.length, 0),
+                                  formatNumber(this._issuesTotalItems, 0),
+                                )
+                              : localizeTerm(
+                                  this,
+                                  "merchelloImportExport_issuesShowingCount",
+                                  "Showing %0% issues.",
+                                  formatNumber(this._issues.length, 0),
+                                )}
+                            ${run.hasErrorReport && (this._issuesHasNextPage || this._issues.length >= 100)
+                              ? html` ${localizeTerm(
+                                  this,
+                                  "merchelloImportExport_downloadFullErrorCsvHint",
+                                  "Download Error CSV for the complete list.",
+                                )}`
+                              : nothing}
+                          </span>
+                          ${this._issuesHasNextPage
+                            ? html`
+                                <uui-button
+                                  label=${localizeTerm(this, "merchelloImportExport_loadMoreIssuesAria", "Load more run issues")}
+                                  look="secondary"
+                                  compact
+                                  ?disabled=${this._isLoadingMoreIssues}
+                                  @click=${() => this._loadIssues(run.id, true)}>
+                                  ${this._isLoadingMoreIssues
+                                    ? localizeTerm(this, "merchelloCommon_loading", "Loading...")
+                                    : localizeTerm(this, "merchelloImportExport_loadMoreIssuesButton", "Load more issues")}
+                                </uui-button>
+                              `
+                            : nothing}
+                        </div>
                       `
-                    )}
-                  </uui-table>
-                </div>
-              `}
+                    : nothing}
+                `}
       </div>
     `;
   }
 
-  static override readonly styles = css`
+  static override readonly styles = [
+    merchelloTableStyles,
+    css`
     :host {
       display: block;
     }
@@ -746,27 +834,13 @@ export class MerchelloDataSyncHistoryViewElement extends UmbElementMixin(LitElem
       gap: var(--uui-size-space-2);
     }
 
-    .issue-table-wrap {
-      overflow-x: auto;
-    }
-
-    .clean-table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: var(--uui-type-small-size);
-      background: var(--uui-color-surface);
-    }
-
-    .clean-table th,
-    .clean-table td {
-      padding: 8px 10px;
-      text-align: start;
-      border-bottom: 1px solid var(--uui-color-border);
-    }
-
-    .clean-table th {
-      font-weight: 600;
-      background: var(--uui-color-surface-alt);
+    .issues-truncation-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--uui-size-space-3);
+      flex-wrap: wrap;
+      padding-top: var(--uui-size-space-2);
     }
 
     .status-badge {
@@ -783,7 +857,7 @@ export class MerchelloDataSyncHistoryViewElement extends UmbElementMixin(LitElem
     }
 
     .status-warning {
-      background: #8a6500;
+      background: var(--merchello-color-warning-status-background, #8a6500);
       color: #ffffff;
     }
 
@@ -805,7 +879,7 @@ export class MerchelloDataSyncHistoryViewElement extends UmbElementMixin(LitElem
     .warn-pill {
       padding: 1px 8px;
       border-radius: 10px;
-      background: #8a6500;
+      background: var(--merchello-color-warning-status-background, #8a6500);
       color: #ffffff;
       font-weight: 600;
     }
@@ -830,7 +904,8 @@ export class MerchelloDataSyncHistoryViewElement extends UmbElementMixin(LitElem
       gap: var(--uui-size-space-3);
       margin-top: var(--uui-size-space-4);
     }
-  `;
+  `,
+  ];
 }
 
 export default MerchelloDataSyncHistoryViewElement;

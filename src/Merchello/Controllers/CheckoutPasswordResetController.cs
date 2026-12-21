@@ -39,7 +39,7 @@ public class CheckoutPasswordResetController(
         [FromQuery] string? token,
         CancellationToken ct)
     {
-        if (merchelloSettings?.Value.EnableCheckout == false)
+        if (merchelloSettings?.Value.EnableCheckout == false || !MatchesActiveStorePrefix())
         {
             return NotFound();
         }
@@ -49,6 +49,8 @@ public class CheckoutPasswordResetController(
             Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0";
             Response.Headers["Pragma"] = "no-cache";
             Response.Headers["Expires"] = "0";
+            Response.Headers["Referrer-Policy"] = "no-referrer";
+            Response.Headers["X-Robots-Tag"] = "noindex, nofollow";
         }
 
         var culture = !string.IsNullOrWhiteSpace(CultureInfo.CurrentUICulture.Name)
@@ -111,5 +113,29 @@ public class CheckoutPasswordResetController(
         }
 
         return View("Checkout/ResetPassword", viewModel);
+    }
+
+    private bool MatchesActiveStorePrefix()
+    {
+        var routeValues = RouteData?.Values;
+        var storePrefix = routeValues != null && routeValues.TryGetValue("storePrefix", out var p) ? p?.ToString() : null;
+        var storePrefix1 = routeValues != null && routeValues.TryGetValue("storePrefix1", out var p1) ? p1?.ToString() : null;
+        var storePrefix2 = routeValues != null && routeValues.TryGetValue("storePrefix2", out var p2) ? p2?.ToString() : null;
+
+        var rawPrefix = !string.IsNullOrEmpty(storePrefix1) && !string.IsNullOrEmpty(storePrefix2)
+            ? $"/{storePrefix1}/{storePrefix2}"
+            : !string.IsNullOrEmpty(storePrefix)
+                ? $"/{storePrefix}"
+                : string.Empty;
+
+        var routePrefix = StoreRoutingHelper.NormalizePathPrefix(rawPrefix);
+        if (string.IsNullOrEmpty(routePrefix))
+        {
+            return true;
+        }
+
+        var stashedPrefix = StoreRoutingHelper.GetStashedPathPrefix(HttpContext);
+        return !string.IsNullOrEmpty(stashedPrefix) &&
+               string.Equals(routePrefix, stashedPrefix, StringComparison.OrdinalIgnoreCase);
     }
 }

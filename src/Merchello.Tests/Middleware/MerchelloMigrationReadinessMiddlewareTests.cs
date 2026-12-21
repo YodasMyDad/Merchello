@@ -1,5 +1,7 @@
 using System.Runtime.CompilerServices;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Seo.Services.Interfaces;
+using Merchello.Core.Seo.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Services;
 using Merchello.Factories;
@@ -193,6 +195,39 @@ public class MerchelloMigrationReadinessMiddlewareTests
 
         var requestBuilder = new Mock<IPublishedRequestBuilder>();
         requestBuilder.SetupGet(r => r.AbsolutePathDecoded).Returns("/some-product");
+
+        var found = await finder.TryFindContent(requestBuilder.Object);
+        found.ShouldBeFalse();
+    }
+    [Fact]
+    public async Task UrlRedirectContentFinder_WhenMerchelloTablesDoNotExistYet_ReturnsFalseInsteadOfThrowing500()
+    {
+        var redirectService = new Mock<IUrlRedirectService>();
+        redirectService
+            .Setup(x => x.ResolveRedirectAsync(It.IsAny<ResolveUrlRedirectParameters>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new SqliteException("SQLite Error 1: 'no such table: merchelloUrlRedirects'.", 1));
+
+        var multiStoreService = new Mock<IMerchelloMultiStoreService>();
+        multiStoreService
+            .Setup(x => x.ResolveStoreAsync(
+                It.IsAny<string?>(),
+                It.IsAny<Guid?>(),
+                It.IsAny<string?>(),
+                It.IsAny<string?>(),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new SqliteException("SQLite Error 1: 'no such table: merchelloStores'.", 1));
+
+        var services = new ServiceCollection();
+        services.AddSingleton(redirectService.Object);
+        services.AddSingleton(multiStoreService.Object);
+        using var provider = services.BuildServiceProvider();
+
+        var finder = new UrlRedirectContentFinder(
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            new Mock<ILogger<UrlRedirectContentFinder>>().Object);
+
+        var requestBuilder = new Mock<IPublishedRequestBuilder>();
+        requestBuilder.SetupGet(r => r.AbsolutePathDecoded).Returns("/old-path");
 
         var found = await finder.TryFindContent(requestBuilder.Object);
         found.ShouldBeFalse();

@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
@@ -11,7 +12,11 @@ using Merchello.Core.Settings.Services;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Shipping.Models;
+using Merchello.Core.Shipping.Services.Interfaces;
+using Merchello.Core.Subscriptions.Extensions;
 using Merchello.Core.Subscriptions.Factories;
 using Merchello.Core.Subscriptions.Models;
 using Merchello.Core.Subscriptions.Services.Interfaces;
@@ -41,7 +46,8 @@ public class SubscriptionCheckoutHandler(
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IStoreContext? storeContext = null,
     IMerchelloMultiStoreService? multiStoreService = null,
-    IPaymentService? paymentService = null)
+    IPaymentService? paymentService = null,
+    IShippingCostResolver? shippingCostResolver = null)
     : INotificationAsyncHandler<PaymentCreatedNotification>,
       INotificationAsyncHandler<PaymentCapturedNotification>
 {
@@ -72,7 +78,7 @@ public class SubscriptionCheckoutHandler(
         }
 
         var rawProviderAlias = payment.PaymentProviderAlias?.Trim().ToLowerInvariant();
-        if (rawProviderAlias is Constants.PaymentProviders.Aliases.GiftCard or Constants.PaymentProviders.Aliases.Zero)
+        if (rawProviderAlias == Constants.PaymentProviders.Aliases.Zero)
         {
             return;
         }
@@ -154,12 +160,12 @@ public class SubscriptionCheckoutHandler(
             return;
         }
 
-        var subscriptionLines = (invoice.Orders ?? [])
-            .SelectMany(o => o.LineItems ?? [])
-            .Where(li => li.ProductId.HasValue && IsSubscriptionLineItem(li))
+        var subscriptionLineEntries = (invoice.Orders ?? [])
+            .SelectMany(o => (o.LineItems ?? []).Select(li => (Order: o, Line: li)))
+            .Where(x => x.Line.ProductId.HasValue && IsSubscriptionLineItem(x.Line))
             .ToList();
 
-        if (subscriptionLines.Count == 0)
+        if (subscriptionLineEntries.Count == 0)
         {
             return;
         }
@@ -169,7 +175,8 @@ public class SubscriptionCheckoutHandler(
 
         var enableCrossBorderDynamicVat = false;
         var homeCountry = Constants.FallbackCountryCode;
-        if (invoice.PricesIncludeTax && storeSettingsService != null)
+        string? websiteUrl = null;
+        if (storeSettingsService != null)
         {
             try
             {
@@ -178,6 +185,7 @@ public class SubscriptionCheckoutHandler(
                 homeCountry = !string.IsNullOrWhiteSpace(runtime.Merchello.HomeTaxCountryCode)
                     ? runtime.Merchello.HomeTaxCountryCode
                     : (runtime.Merchello.DefaultShippingCountry ?? Constants.FallbackCountryCode);
+                websiteUrl = runtime.Merchello.Store.WebsiteUrl;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -185,11 +193,23 @@ public class SubscriptionCheckoutHandler(
             }
         }
 
+        string? subscriptionReturnUrl = null;
+        if (!string.IsNullOrWhiteSpace(websiteUrl))
+        {
+            var candidateUrl = StoreUrlHelper.BuildOriginRootUrl(websiteUrl, "/account?tab=subscriptions");
+            if (Uri.TryCreate(candidateUrl, UriKind.Absolute, out var parsedUri) &&
+                (parsedUri.Scheme == Uri.UriSchemeHttps || parsedUri.Scheme == Uri.UriSchemeHttp))
+            {
+                subscriptionReturnUrl = parsedUri.AbsoluteUri;
+            }
+        }
+
         var isTaxExempt = IsInvoiceTaxExempt(invoice);
         Dictionary<Guid, decimal>? homeTaxRatesByGroup = null;
         if (invoice.PricesIncludeTax && (isTaxExempt || enableCrossBorderDynamicVat) && taxService != null)
         {
-            var groupIds = subscriptionLines
+            var groupIds = subscriptionLineEntries
+                .Select(x => x.Line)
                 .Where(li => li.IsTaxable && li.TaxGroupId.HasValue && li.TaxGroupId.Value != Guid.Empty)
                 .Select(li => li.TaxGroupId!.Value)
                 .Distinct()
@@ -204,16 +224,48 @@ public class SubscriptionCheckoutHandler(
             }
         }
 
-        var effectiveProviderAlias = !string.IsNullOrWhiteSpace(rawProviderAlias)
-            ? rawProviderAlias
-            : Constants.PaymentProviders.Aliases.Manual;
+        // When a GiftCard payment settles an invoice to Paid, look for an already-captured vaulted primary
+        // payment (e.g. $0 Stripe/PayPal/Braintree vault payment) on invoice.Payments so subscriptions are
+        // provisioned with the vaulted provider instead of skipped. Pure gift-card-only invoices still skip.
+        string effectiveProviderAlias;
+        Payment vaultSourcePayment = payment;
+        if (rawProviderAlias == Constants.PaymentProviders.Aliases.GiftCard)
+        {
+            var vaultedPrimaryPayment = (invoice.Payments ?? [])
+                .Where(p => p.PaymentSuccess &&
+                            p.PaymentType == PaymentType.Payment &&
+                            p.CaptureStatus == PaymentCaptureStatus.Captured &&
+                            !string.IsNullOrWhiteSpace(p.PaymentProviderAlias) &&
+                            p.PaymentProviderAlias.Trim().ToLowerInvariant() is not (Constants.PaymentProviders.Aliases.GiftCard or Constants.PaymentProviders.Aliases.Zero))
+                .OrderByDescending(p => p.PaymentResult?.VaultedMethodDetails is { Success: true })
+                .ThenByDescending(p => p.PaymentProviderAlias!.Trim().ToLowerInvariant() is "stripe" or "paypal" or "braintree")
+                .ThenByDescending(p => p.DateCreated)
+                .FirstOrDefault();
+
+            if (vaultedPrimaryPayment == null)
+            {
+                logger.LogDebug(
+                    "Skipping subscription provisioning for gift-card-settled invoice {InvoiceId}: no captured vaulted primary payment found.",
+                    invoiceId);
+                return;
+            }
+
+            effectiveProviderAlias = vaultedPrimaryPayment.PaymentProviderAlias!.Trim().ToLowerInvariant();
+            vaultSourcePayment = vaultedPrimaryPayment;
+        }
+        else
+        {
+            effectiveProviderAlias = !string.IsNullOrWhiteSpace(rawProviderAlias)
+                ? rawProviderAlias
+                : Constants.PaymentProviders.Aliases.Manual;
+        }
 
         // Prefer the newly vaulted payment method from this checkout payment (if present)
         // so a new card entered at checkout is never overridden by an older default saved card.
         Guid? savedMethodId = null;
         string? providerCustomerId = null;
         string? providerPaymentMethodId = null;
-        if (payment.PaymentResult?.VaultedMethodDetails is { Success: true } vaultedDetails &&
+        if (vaultSourcePayment.PaymentResult?.VaultedMethodDetails is { Success: true } vaultedDetails &&
             !string.IsNullOrWhiteSpace(vaultedDetails.ProviderMethodId))
         {
             providerPaymentMethodId = vaultedDetails.ProviderMethodId;
@@ -251,7 +303,7 @@ public class SubscriptionCheckoutHandler(
             }
         }
 
-        foreach (var line in subscriptionLines)
+        foreach (var (owningOrder, line) in subscriptionLineEntries)
         {
             if (provisionedLineItemIds.Contains(line.Id))
             {
@@ -289,8 +341,31 @@ public class SubscriptionCheckoutHandler(
                 trialDays = parsedTrial;
             }
 
+            var sellingPlanId = line.GetSellingPlanId();
+            var lineProviderPlanKey = effectiveProviderAlias switch
+            {
+                "stripe" => Constants.ExtendedDataKeys.SubscriptionStripePriceId,
+                "paypal" => Constants.ExtendedDataKeys.SubscriptionPayPalPlanId,
+                "braintree" => Constants.ExtendedDataKeys.SubscriptionBraintreePlanId,
+                _ => null
+            };
+            string? lineProviderPlanId = null;
+            if (lineProviderPlanKey != null &&
+                line.ExtendedData.TryGetValue(lineProviderPlanKey, out var rawPlanOverride))
+            {
+                var strOverride = rawPlanOverride.UnwrapJsonElement()?.ToString()?.Trim();
+                if (!string.IsNullOrWhiteSpace(strOverride))
+                {
+                    lineProviderPlanId = strOverride;
+                }
+            }
+
+            var isDigitalLine = line.ExtendedData.TryGetValue("IsDigital", out var rawDigital) &&
+                                rawDigital.UnwrapJsonElement() is true or "true" or "True";
+
             // Defer the gateway's first recurring charge when Period 1 was already paid on the initial invoice
             // (also preserving any configured trial days on top of the paid first period so customers are never double-billed).
+            // For $0 upfront free trials (line.Amount == 0m), firstBillingDateUtc stays null so the gateway runs a real Trialing period.
             DateTime? firstBillingDateUtc = null;
             if (line.Amount > 0m)
             {
@@ -303,9 +378,36 @@ public class SubscriptionCheckoutHandler(
                     : nextPeriod;
             }
 
-            var recurringUnitAmount = line.Amount;
+            // For $0 upfront free trials, resolve the post-trial recurring unit amount from ExtendedData
+            // (converted to invoice presentment currency at invoice creation) instead of line.Amount ($0).
+            var baseRecurringUnitAmount = line.Amount > 0m
+                ? line.Amount
+                : (line.GetSubscriptionRecurringPresentmentUnitAmount()
+                   ?? line.GetSubscriptionRecurringUnitAmount()
+                   ?? line.OriginalAmount
+                   ?? 0m);
+
+            var effectiveLineTaxRate = line.TaxRate;
+            if (line.IsTaxable &&
+                !isTaxExempt &&
+                line.Amount == 0m &&
+                effectiveLineTaxRate <= 0m &&
+                line.TaxGroupId.HasValue &&
+                taxService != null &&
+                !string.IsNullOrWhiteSpace(invoice.ShippingAddress?.CountryCode))
+            {
+                // External tax providers (Stripe Tax, Avalara, TaxJar) return 0% tax on $0 upfront trial lines;
+                // fall back to catalog destination tax rate so future recurring charges collect accurate tax.
+                effectiveLineTaxRate = await taxService.GetApplicableRateAsync(
+                    line.TaxGroupId.Value,
+                    invoice.ShippingAddress.CountryCode,
+                    invoice.ShippingAddress.CountyState?.RegionCode,
+                    ct);
+            }
+
+            var recurringUnitAmount = baseRecurringUnitAmount;
             var taxIncludedInRenewalAmount = false;
-            if (line.IsTaxable && line.Amount > 0m)
+            if (line.IsTaxable && baseRecurringUnitAmount > 0m)
             {
                 if (invoice.PricesIncludeTax)
                 {
@@ -314,14 +416,14 @@ public class SubscriptionCheckoutHandler(
                                            homeTaxRatesByGroup.TryGetValue(line.TaxGroupId.Value, out var resolvedHomeRate) &&
                                            resolvedHomeRate > 0m
                         ? resolvedHomeRate
-                        : (line.TaxRate > 0m ? line.TaxRate : 0m);
+                        : (effectiveLineTaxRate > 0m ? effectiveLineTaxRate : 0m);
 
                     if (isTaxExempt)
                     {
                         // Gross-priced store + tax-exempt buyer: strip embedded HOME VAT (not destination line.TaxRate)
                         if (embeddedHomeRate > 0m)
                         {
-                            var netUnitAmount = line.Amount / (1m + (embeddedHomeRate / 100m));
+                            var netUnitAmount = baseRecurringUnitAmount / (1m + (embeddedHomeRate / 100m));
                             recurringUnitAmount = RoundCurrency(netUnitAmount, invoice.CurrencyCode);
                         }
                     }
@@ -329,11 +431,11 @@ public class SubscriptionCheckoutHandler(
                     {
                         // Gross-priced store + cross-border dynamic VAT: strip home VAT then reapply destination VAT
                         var baseNet = embeddedHomeRate > 0m
-                            ? line.Amount / (1m + (embeddedHomeRate / 100m))
-                            : line.Amount;
-                        if (line.TaxRate > 0m)
+                            ? baseRecurringUnitAmount / (1m + (embeddedHomeRate / 100m))
+                            : baseRecurringUnitAmount;
+                        if (effectiveLineTaxRate > 0m)
                         {
-                            recurringUnitAmount = RoundCurrency(baseNet * (1m + (line.TaxRate / 100m)), invoice.CurrencyCode);
+                            recurringUnitAmount = RoundCurrency(baseNet * (1m + (effectiveLineTaxRate / 100m)), invoice.CurrencyCode);
                             taxIncludedInRenewalAmount = true;
                         }
                         else
@@ -342,26 +444,32 @@ public class SubscriptionCheckoutHandler(
                             taxIncludedInRenewalAmount = false;
                         }
                     }
-                    else if (line.TaxRate > 0m)
+                    else if (effectiveLineTaxRate > 0m)
                     {
                         // Standard gross-priced store: catalog unit price already embeds VAT
                         taxIncludedInRenewalAmount = true;
                     }
                 }
-                else if (!isTaxExempt && line.TaxRate > 0m)
+                else if (!isTaxExempt && effectiveLineTaxRate > 0m)
                 {
                     // Net-priced store: provision net + destination tax so recurring charges collect VAT/sales tax
-                    var grossUnitAmount = line.Amount * (1m + (line.TaxRate / 100m));
+                    var grossUnitAmount = baseRecurringUnitAmount * (1m + (effectiveLineTaxRate / 100m));
                     recurringUnitAmount = RoundCurrency(grossUnitAmount, invoice.CurrencyCode);
                     taxIncludedInRenewalAmount = true;
                 }
             }
 
+            var initialShippingCost = !isDigitalLine
+                ? await ResolveInitialSubscriptionShippingCostAsync(invoice, owningOrder, line, ct)
+                : null;
+
             var created = await subscriptionService.CreateSubscriptionAsync(new CreateSubscriptionParameters
             {
                 CustomerId = invoice.CustomerId,
                 ProductId = line.ProductId!.Value,
+                SellingPlanId = sellingPlanId,
                 PlanName = line.Name,
+                ProviderPlanId = lineProviderPlanId,
                 PaymentProviderAlias = effectiveProviderAlias,
                 CurrencyCode = invoice.CurrencyCode,
                 UnitAmount = recurringUnitAmount,
@@ -376,7 +484,16 @@ public class SubscriptionCheckoutHandler(
                 SavedPaymentMethodId = savedMethodId,
                 ProviderCustomerId = providerCustomerId,
                 ProviderPaymentMethodId = providerPaymentMethodId,
-                TaxIncludedInRenewalAmount = taxIncludedInRenewalAmount
+                ReturnUrl = subscriptionReturnUrl,
+                CancelUrl = subscriptionReturnUrl,
+                TaxIncludedInRenewalAmount = taxIncludedInRenewalAmount,
+                WarehouseId = owningOrder.WarehouseId != Guid.Empty ? owningOrder.WarehouseId : null,
+                ShippingOptionId = owningOrder.ShippingOptionId != Guid.Empty ? owningOrder.ShippingOptionId : null,
+                ShippingProviderKey = owningOrder.ShippingProviderKey,
+                ShippingServiceCode = owningOrder.ShippingServiceCode,
+                ShippingServiceName = owningOrder.ShippingServiceName,
+                ShippingAddress = !isDigitalLine ? CloneAddress(invoice.ShippingAddress) : null,
+                InitialShippingCost = initialShippingCost
             }, ct);
 
             if (created.Success)
@@ -478,6 +595,121 @@ public class SubscriptionCheckoutHandler(
             _ => false
         };
     }
+
+    private static Address? CloneAddress(Address? source)
+    {
+        if (source == null ||
+            (string.IsNullOrWhiteSpace(source.AddressOne) &&
+             string.IsNullOrWhiteSpace(source.TownCity) &&
+             string.IsNullOrWhiteSpace(source.CountryCode)))
+        {
+            return null;
+        }
+
+        return new Address
+        {
+            Name = source.Name,
+            Company = source.Company,
+            AddressOne = source.AddressOne,
+            AddressTwo = source.AddressTwo,
+            TownCity = source.TownCity,
+            CountyState = source.CountyState != null
+                ? new CountyState { Name = source.CountyState.Name, RegionCode = source.CountyState.RegionCode }
+                : new CountyState(),
+            Country = source.Country,
+            CountryCode = source.CountryCode,
+            PostalCode = source.PostalCode,
+            Email = source.Email,
+            Phone = source.Phone
+        };
+    }
+
+    private async Task<decimal?> ResolveInitialSubscriptionShippingCostAsync(
+        Invoice invoice,
+        Order owningOrder,
+        LineItem subscriptionLine,
+        CancellationToken ct)
+    {
+        var physicalLineCount = (owningOrder.LineItems ?? [])
+            .Count(li => li.LineItemType is LineItemType.Product or LineItemType.Custom && !IsDigitalLineItem(li));
+
+        if (physicalLineCount <= 1)
+        {
+            return owningOrder.ShippingCost > 0m ? owningOrder.ShippingCost : null;
+        }
+
+        // Multi-item order: never duplicate combined multi-item shipping onto a single subscription line;
+        // re-quote single-item flat-rate shipping for the subscription line's own weight/destination instead.
+        if (shippingCostResolver == null ||
+            owningOrder.ShippingOptionId == Guid.Empty ||
+            !subscriptionLine.ProductId.HasValue ||
+            string.IsNullOrWhiteSpace(invoice.ShippingAddress?.CountryCode))
+        {
+            return null;
+        }
+
+        ShippingOption? shippingOption;
+        Products.Models.Product? product;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            var data = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var opt = await db.ShippingOptions
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(so => so.Id == owningOrder.ShippingOptionId && so.IsEnabled, ct);
+                var prod = await db.Products
+                    .AsNoTracking()
+                    .Include(p => p.ProductRoot)
+                    .FirstOrDefaultAsync(p => p.Id == subscriptionLine.ProductId.Value, ct);
+                return (Option: opt, Product: prod);
+            });
+            scope.Complete();
+            shippingOption = data.Option;
+            product = data.Product;
+        }
+
+        if (shippingOption == null ||
+            (!string.IsNullOrWhiteSpace(shippingOption.ProviderKey) &&
+             !string.Equals(shippingOption.ProviderKey, "flat-rate", StringComparison.OrdinalIgnoreCase)))
+        {
+            return null;
+        }
+
+        var effectivePackages = product?.PackageConfigurations is { Count: > 0 } variantPackages
+            ? variantPackages
+            : product?.ProductRoot?.DefaultPackageConfigurations;
+        var unitWeightKg = effectivePackages?.Sum(p => Math.Max(0m, p.Weight)) ?? 0m;
+        decimal? totalWeightKg = unitWeightKg > 0m ? unitWeightKg * Math.Max(1, subscriptionLine.Quantity) : null;
+
+        var singleItemStoreCost = shippingCostResolver.GetTotalShippingCost(
+            shippingOption,
+            invoice.ShippingAddress.CountryCode!,
+            invoice.ShippingAddress.CountyState?.RegionCode,
+            weightKg: totalWeightKg,
+            postalCode: invoice.ShippingAddress.PostalCode);
+
+        if (singleItemStoreCost is not > 0m)
+        {
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode) ||
+            string.Equals(invoice.CurrencyCode, invoice.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase))
+        {
+            return RoundCurrency(singleItemStoreCost.Value, invoice.CurrencyCode);
+        }
+
+        if (invoice.PricingExchangeRate is > 0m)
+        {
+            return RoundCurrency(singleItemStoreCost.Value / invoice.PricingExchangeRate.Value, invoice.CurrencyCode);
+        }
+
+        return null;
+    }
+
+    private static bool IsDigitalLineItem(LineItem lineItem) =>
+        lineItem.ExtendedData.TryGetValue("IsDigital", out var rawDigital) &&
+        rawDigital.UnwrapJsonElement() is true or "true" or "True";
 
     private static bool IsSubscriptionLineItem(LineItem lineItem)
     {

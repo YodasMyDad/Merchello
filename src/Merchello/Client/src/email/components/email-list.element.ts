@@ -15,12 +15,17 @@ import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagin
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getStoreSettings, isSimpleMode, subscribeStoreSettings } from "@api/store-settings.js";
 import { formatRelativeDate } from "@shared/utils/formatting.js";
-import { navigateToEmailCreate, navigateToEmailDetail } from "@shared/utils/navigation.js";
+import {
+  getStoreSettingsTabHref,
+  navigateToEmailCreate,
+  navigateToEmailDetail,
+} from "@shared/utils/navigation.js";
 import "@shared/components/pagination.element.js";
 import "@shared/components/merchello-empty-state.element.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 type EnabledFilterValue = "all" | "enabled" | "disabled";
@@ -636,6 +641,11 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
     );
     const addEmailLabel = localizeTerm(this, "merchelloEmail_addEmail", "Add Email");
     const allTabLabel = localizeTerm(this, "merchelloCommon_all", "All");
+    const storeEmailThemeLabel = localizeTerm(
+      this,
+      "merchelloEmail_storeEmailTheme",
+      "Store Email Theme",
+    );
 
     return html`
       <div class="filters">
@@ -688,9 +698,16 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
             </uui-select>
           </div>
 
-          ${canWriteSettings
-            ? html`
-                <div class="header-actions">
+          <div class="header-actions">
+            <uui-button
+              look="outline"
+              href=${getStoreSettingsTabHref("email")}
+              label=${storeEmailThemeLabel}>
+              <uui-icon name="icon-palette"></uui-icon>
+              ${storeEmailThemeLabel}
+            </uui-button>
+            ${canWriteSettings
+              ? html`
                   <uui-button
                     look="secondary"
                     label=${createStarterLabel}
@@ -707,9 +724,9 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
                     @click=${this._handleCreateEmail}>
                     ${addEmailLabel}
                   </uui-button>
-                </div>
-              `
-            : nothing}
+                `
+              : nothing}
+          </div>
         </div>
 
         ${this._categories.length > 0
@@ -776,7 +793,15 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
               : nothing}
           </div>
         </uui-table-cell>
-        <uui-table-cell>${email.templatePath}</uui-table-cell>
+        <uui-table-cell>
+          ${email.useCustomCopy && !email.templatePath
+            ? html`<uui-tag look="secondary" color="default">${localizeTerm(
+                this,
+                "merchelloEmail_customCopyTag",
+                "Custom Copy",
+              )}</uui-tag>`
+            : email.templatePath}
+        </uui-table-cell>
         <uui-table-cell class="center">
           <uui-toggle
             .checked=${email.enabled}
@@ -811,7 +836,7 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
               : nothing}
           </div>
         </uui-table-cell>
-        <uui-table-cell>${email.lastSentUtc ? formatRelativeDate(email.lastSentUtc) : "-"}</uui-table-cell>
+        <uui-table-cell class="last-sent-cell">${email.lastSentUtc ? formatRelativeDate(email.lastSentUtc) : "-"}</uui-table-cell>
         <uui-table-cell>
           <div class="actions-cell">
             <uui-button
@@ -905,6 +930,7 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
 
   static override readonly styles = [
     collectionLayoutStyles,
+    merchelloTableStyles,
     css`
       :host {
         display: block;
@@ -954,19 +980,26 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
         flex-wrap: wrap;
       }
 
-      .table-container {
+      .emails-container {
+        min-width: 0;
+        max-width: 100%;
+      }
+
+      .tabs {
+        max-width: 100%;
         overflow-x: auto;
-        background: var(--uui-color-surface);
-        border: 1px solid var(--uui-color-border);
-        border-radius: var(--uui-border-radius);
       }
 
       .emails-table {
         width: 100%;
       }
 
-      uui-table-head-cell,
-      uui-table-cell {
+      uui-table-head-cell {
+        white-space: nowrap;
+      }
+
+      uui-table-cell.center,
+      .last-sent-cell {
         white-space: nowrap;
       }
 
@@ -997,6 +1030,9 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
         display: flex;
         flex-direction: column;
         gap: var(--uui-size-space-1);
+        min-width: 180px;
+        max-width: 340px;
+        white-space: normal;
       }
 
       .email-name {
@@ -1007,12 +1043,15 @@ export class MerchelloEmailListElement extends UmbElementMixin(LitElement) {
       .email-description {
         font-size: var(--uui-type-small-size);
         color: var(--uui-color-text-alt);
+        line-height: 1.35;
       }
 
       .topic-info {
         display: flex;
         flex-direction: column;
         gap: var(--uui-size-space-1);
+        min-width: 140px;
+        white-space: normal;
       }
 
       .topic-name {

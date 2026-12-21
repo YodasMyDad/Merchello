@@ -90,6 +90,7 @@ public class PostAuditSplitTenderRedemptionTests : IClassFixture<ServiceTestFixt
             invoice,
             session,
             tracker,
+            authenticatedCustomerId: null,
             requestAborted.Token);
 
         outcome.Success.ShouldBeFalse();

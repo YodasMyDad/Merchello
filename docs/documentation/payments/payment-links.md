@@ -8,15 +8,15 @@ Collect unpaid invoices (phone orders, B2B Purchase Orders, custom quotes) with 
 
 ## Payment Links
 
-Generate shareable hosted pay URLs from **Merchello → Orders → [Order]**:
+Generate shareable hosted pay URLs from **Merchello → Sales → Orders → [Order]**:
 
-1. Pick an enabled provider with `SupportsPaymentLinks = true`; creates a link for remaining `BalanceDue` (rejected if paid or zero).
-2. Any prior active link on that invoice is automatically deactivated at the provider before creating the new one.
-3. Metadata stores on `Invoice.ExtendedData`: `PaymentLink:Url`, `PaymentLink:ProviderId`, `PaymentLink:ProviderAlias`, `PaymentLink:ProviderDisplayName`, `PaymentLink:CreatedAt`, `PaymentLink:CreatedBy`.
-4. When paid on the provider's hosted page, the webhook reconciles the payment and marks the invoice **Paid**.
+1. Pick an enabled provider with `SupportsPaymentLinks = true`; creates a link for remaining `BalanceDue` (rejected if `Paid`, `Refunded`, `ChargedBack`, `Authorized` with full coverage, cancelled, or `BalanceDue <= 0`).
+2. Any prior active link on that invoice is automatically deactivated at the provider after the replacement link is persisted.
+3. Metadata stores on `Invoice.ExtendedData`: `PaymentLink:Url`, `PaymentLink:ProviderId`, `PaymentLink:ProviderAlias`, `PaymentLink:ProviderDisplayName`, `PaymentLink:CreatedAt`, `PaymentLink:CreatedBy`, `PaymentLink:Amount`, and `PaymentLink:Currency`.
+4. When paid on the provider's hosted page, the webhook reconciles the payment, marks the invoice **Paid**, and `PaymentLinkLifecycleHandler` automatically deactivates the link at the provider.
 
 !!! warning "Webhooks are required for reconciliation"
-    Customers pay on the provider's hosted page without returning to your storefront. Ensure `https://your-site.com/umbraco/merchello/webhooks/payments/{providerAlias}` is live over HTTPS with a valid signing secret, or paid links stay **Unpaid** until reconciled manually. Test safely in **Merchello → Providers → Payments → [Provider] → Test → Payment Links / Webhooks**.
+    Customers pay on the provider's hosted page without returning to your storefront. Ensure `https://your-site.com/umbraco/merchello/webhooks/payments/{providerAlias}` is live over HTTPS with a valid signing secret, or paid links stay **Unpaid** until reconciled manually. Test safely in **Merchello → Configuration → Providers → Payments → [Provider] → Test → Payment Links / Webhooks**.
 
 ### Supported Providers (All 17 Providers)
 
@@ -36,7 +36,7 @@ Admin-only via [`PaymentLinksApiController`](https://github.com/YodasMyDad/Merch
 | Endpoint | Purpose |
 |----------|---------|
 | `POST /umbraco/api/v1/payment-links` | Create link (`{ invoiceId, providerAlias }`) → `PaymentLinkInfoDto` |
-| `GET /umbraco/api/v1/invoices/{invoiceId}/payment-link` | Current link info (`hasActiveLink`, `isPaid`, `paymentUrl`) |
+| `GET /umbraco/api/v1/invoices/{invoiceId}/payment-link` | Current link info (`hasActiveLink`, `paymentUrl`, `amount`, `currencyCode`, `isAmountStale`, `isPaid`, `isCancelled`, `isRefunded`, `isChargedBack`) |
 | `POST /umbraco/api/v1/invoices/{invoiceId}/payment-link/deactivate` | Deactivate at provider and clear `ExtendedData` |
 | `GET /umbraco/api/v1/payment-links/providers` | List enabled providers supporting payment links |
 
@@ -49,9 +49,9 @@ Admin-only via [`PaymentLinksApiController`](https://github.com/YodasMyDad/Merch
 | **Due Soon** | Within `ReminderDaysBeforeDue` before `DueDate` (once) | `InvoiceReminderNotification` (`Invoice`, `DaysUntilDue`) | `invoice.reminder` |
 | **Overdue** | Past `DueDate`, every `OverdueReminderIntervalDays` up to `MaxOverdueReminders` | `InvoiceOverdueNotification` (`Invoice`, `DaysOverdue`, `ReminderNumber`) | `invoice.overdue` |
 
-### Settings &amp; Deduplication
+### Settings & Deduplication
 
-Configured in **Merchello → Store Settings → Store** via `IMerchelloStoreSettingsService` ([`InvoiceReminderSettings.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/InvoiceReminderSettings.cs); `Merchello:Invoices:Reminders` in `appsettings.json` is pre-DB bootstrap only):
+Configured in **Merchello → Configuration → Store Settings → Store & Operations → Store & Currency** via `IMerchelloStoreSettingsService` ([`InvoiceReminderSettings.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/InvoiceReminderSettings.cs); `Merchello:Invoices:Reminders` in `appsettings.json` is pre-DB bootstrap only):
 
 - `ReminderDaysBeforeDue`: **`7`** · `OverdueReminderIntervalDays`: **`7`** (min `1`) · `MaxOverdueReminders`: **`3`** · `CheckIntervalHours`: **`24`** (min `1`)
 - Deduplicated via `Invoice.ExtendedData`: `InvoiceReminder:LastSent` (ISO-8601 UTC), `InvoiceReminder:OverdueCount`, `InvoiceReminder:LastOverdueSent`.
@@ -60,4 +60,4 @@ Configure **`invoice.reminder`** / **`invoice.overdue`** templates in Email Buil
 
 ## Next Steps
 
-- [Built-in Payment Providers](payment-providers.md) · [Manual Orders](../orders/manual-orders.md) · [Draft Orders &amp; Quotes](../orders/draft-orders-and-quotes.md) · [Email System](../email/email-overview.md) · [Notification System](../notifications/notification-system.md) · [Background Jobs](../background-jobs/background-jobs.md)
+- [Built-in Payment Providers](payment-providers.md) · [Manual Orders](../orders/manual-orders.md) · [Draft Orders & Quotes](../orders/draft-orders-and-quotes.md) · [Email System](../email/email-overview.md) · [Notification System](../notifications/notification-system.md) · [Background Jobs](../background-jobs/background-jobs.md)

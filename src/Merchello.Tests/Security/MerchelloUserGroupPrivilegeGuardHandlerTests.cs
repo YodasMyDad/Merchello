@@ -1,8 +1,10 @@
+using System.Security.Claims;
 using Merchello.Composers;
 using Merchello.Core;
 using Merchello.Core.Authorization;
 using Merchello.Core.Authorization.Models;
 using Merchello.Core.Authorization.Services;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -12,6 +14,7 @@ using Umbraco.Cms.Core.Models.Membership;
 using Umbraco.Cms.Core.Models.Membership.Permissions;
 using Umbraco.Cms.Core.Notifications;
 using Umbraco.Cms.Core.Security;
+using Umbraco.Cms.Core.Security.Authorization;
 using Umbraco.Cms.Core.Services;
 using Xunit;
 
@@ -197,5 +200,174 @@ public class MerchelloUserGroupPrivilegeGuardHandlerTests
         await handler.HandleAsync(notification, CancellationToken.None);
 
         notification.Cancel.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task S02_04_HandleAsync_WhenBackOfficeSecurityCurrentUserIsNull_FallsBackToAuthorizationHelperAndBlocksNonAdmin()
+    {
+        var actor = CreateUser("support-lead", [MerchelloPermissions.Orders.Read]);
+        var saving = CreateSavingGroup(Guid.NewGuid(), hasIdentity: false, [MerchelloPermissions.Settings.Write]);
+
+        var security = new Mock<IBackOfficeSecurity>();
+        security.SetupGet(s => s.CurrentUser).Returns((IUser?)null);
+        var accessor = new Mock<IBackOfficeSecurityAccessor>();
+        accessor.SetupGet(a => a.BackOfficeSecurity).Returns(security.Object);
+
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "delegate-manager")], "OpenIddict"));
+        var httpContext = new DefaultHttpContext { User = principal };
+        var httpContextAccessor = new Mock<IHttpContextAccessor>();
+        httpContextAccessor.SetupGet(a => a.HttpContext).Returns(httpContext);
+
+        IUser? resolvedUser = actor;
+        var authHelper = new Mock<IAuthorizationHelper>();
+        authHelper.Setup(h => h.TryGetUmbracoUser(principal, out resolvedUser)).Returns(true);
+
+        var monitor = new Mock<IOptionsMonitor<MerchelloAuthorizationOptions>>();
+        monitor.SetupGet(m => m.CurrentValue).Returns(new MerchelloAuthorizationOptions());
+        var evaluator = new MerchelloPermissionEvaluator(monitor.Object);
+
+        var handler = new MerchelloUserGroupPrivilegeGuardHandler(
+            accessor.Object,
+            evaluator,
+            Mock.Of<IUserGroupService>(),
+            Mock.Of<ILogger<MerchelloUserGroupPrivilegeGuardHandler>>(),
+            httpContextAccessor.Object,
+            authHelper.Object);
+
+        var notification = new UserGroupSavingNotification(saving, new EventMessages());
+        await handler.HandleAsync(notification, CancellationToken.None);
+
+        notification.Cancel.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task S02_04_HandleAsync_WhenAuthenticatedHttpRequestCannotResolveBackOfficeUser_FailsClosed()
+    {
+        var saving = CreateSavingGroup(Guid.NewGuid(), hasIdentity: false, [MerchelloPermissions.Settings.Write]);
+
+        var security = new Mock<IBackOfficeSecurity>();
+        security.SetupGet(s => s.CurrentUser).Returns((IUser?)null);
+        var accessor = new Mock<IBackOfficeSecurityAccessor>();
+        accessor.SetupGet(a => a.BackOfficeSecurity).Returns(security.Object);
+
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "orphan-bearer")], "OpenIddict"));
+        var httpContext = new DefaultHttpContext { User = principal };
+        var httpContextAccessor = new Mock<IHttpContextAccessor>();
+        httpContextAccessor.SetupGet(a => a.HttpContext).Returns(httpContext);
+
+        IUser? unresolvedUser = null;
+        var authHelper = new Mock<IAuthorizationHelper>();
+        authHelper.Setup(h => h.TryGetUmbracoUser(principal, out unresolvedUser)).Returns(false);
+
+        var monitor = new Mock<IOptionsMonitor<MerchelloAuthorizationOptions>>();
+        monitor.SetupGet(m => m.CurrentValue).Returns(new MerchelloAuthorizationOptions());
+        var evaluator = new MerchelloPermissionEvaluator(monitor.Object);
+
+        var handler = new MerchelloUserGroupPrivilegeGuardHandler(
+            accessor.Object,
+            evaluator,
+            Mock.Of<IUserGroupService>(),
+            Mock.Of<ILogger<MerchelloUserGroupPrivilegeGuardHandler>>(),
+            httpContextAccessor.Object,
+            authHelper.Object);
+
+        var notification = new UserGroupSavingNotification(saving, new EventMessages());
+        await handler.HandleAsync(notification, CancellationToken.None);
+
+        notification.Cancel.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task S02_04_HandleAsync_WhenUnauthenticatedHttpRequestTouchesMerchelloPermissions_FailsClosed()
+    {
+        var saving = CreateSavingGroup(Guid.NewGuid(), hasIdentity: false, [MerchelloPermissions.Orders.Read]);
+
+        var security = new Mock<IBackOfficeSecurity>();
+        security.SetupGet(s => s.CurrentUser).Returns((IUser?)null);
+        var accessor = new Mock<IBackOfficeSecurityAccessor>();
+        accessor.SetupGet(a => a.BackOfficeSecurity).Returns(security.Object);
+
+        var httpContext = new DefaultHttpContext();
+        var httpContextAccessor = new Mock<IHttpContextAccessor>();
+        httpContextAccessor.SetupGet(a => a.HttpContext).Returns(httpContext);
+
+        var monitor = new Mock<IOptionsMonitor<MerchelloAuthorizationOptions>>();
+        monitor.SetupGet(m => m.CurrentValue).Returns(new MerchelloAuthorizationOptions());
+        var evaluator = new MerchelloPermissionEvaluator(monitor.Object);
+
+        var handler = new MerchelloUserGroupPrivilegeGuardHandler(
+            accessor.Object,
+            evaluator,
+            Mock.Of<IUserGroupService>(),
+            Mock.Of<ILogger<MerchelloUserGroupPrivilegeGuardHandler>>(),
+            httpContextAccessor.Object,
+            Mock.Of<IAuthorizationHelper>());
+
+        var notification = new UserGroupSavingNotification(saving, new EventMessages());
+        await handler.HandleAsync(notification, CancellationToken.None);
+
+        notification.Cancel.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task S02_04_HandleAsync_WhenNoHttpContextAndCurrentUserIsNull_AllowsSystemStartupOperation()
+    {
+        var saving = CreateSavingGroup(Guid.NewGuid(), hasIdentity: false, [MerchelloPermissions.Orders.Read]);
+        var handler = CreateHandler(currentUser: null);
+        var notification = new UserGroupSavingNotification(saving, new EventMessages());
+
+        await handler.HandleAsync(notification, CancellationToken.None);
+
+        notification.Cancel.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task HandleAsync_WhenUnauthenticatedHttpRequestRunsInsideTrustedStartupScope_AllowsAndRestoresFailClosedAfterDispose()
+    {
+        var saving = CreateSavingGroup(Guid.NewGuid(), hasIdentity: true, MerchelloPermissions.All);
+
+        var security = new Mock<IBackOfficeSecurity>();
+        security.SetupGet(s => s.CurrentUser).Returns((IUser?)null);
+        var accessor = new Mock<IBackOfficeSecurityAccessor>();
+        accessor.SetupGet(a => a.BackOfficeSecurity).Returns(security.Object);
+
+        var httpContext = new DefaultHttpContext();
+        httpContext.Request.Method = "POST";
+        httpContext.Request.Path = "/umbraco/management/api/v1/install/setup";
+        var httpContextAccessor = new Mock<IHttpContextAccessor>();
+        httpContextAccessor.SetupGet(a => a.HttpContext).Returns(httpContext);
+
+        var monitor = new Mock<IOptionsMonitor<MerchelloAuthorizationOptions>>();
+        monitor.SetupGet(m => m.CurrentValue).Returns(new MerchelloAuthorizationOptions());
+        var evaluator = new MerchelloPermissionEvaluator(monitor.Object);
+
+        var handler = new MerchelloUserGroupPrivilegeGuardHandler(
+            accessor.Object,
+            evaluator,
+            Mock.Of<IUserGroupService>(),
+            Mock.Of<ILogger<MerchelloUserGroupPrivilegeGuardHandler>>(),
+            httpContextAccessor.Object,
+            Mock.Of<IAuthorizationHelper>());
+
+        // Inside nested trusted startup scopes (e.g., interactive Umbraco installer in-process restart),
+        // EnsureAdminSectionAccessHandler / EnsureMerchelloPermissionsHandler must be allowed to seed Administrators.
+        using (MerchelloUserGroupPrivilegeGuardHandler.BeginTrustedStartupScope())
+        {
+            using (MerchelloUserGroupPrivilegeGuardHandler.BeginTrustedStartupScope())
+            {
+                var nestedNotification = new UserGroupSavingNotification(saving, new EventMessages());
+                await handler.HandleAsync(nestedNotification, CancellationToken.None);
+                nestedNotification.Cancel.ShouldBeFalse();
+            }
+
+            var outerNotification = new UserGroupSavingNotification(saving, new EventMessages());
+            await handler.HandleAsync(outerNotification, CancellationToken.None);
+            outerNotification.Cancel.ShouldBeFalse();
+        }
+
+        // Immediately after the trusted scope exits, unauthenticated HTTP saves touching Merchello permissions fail closed.
+        var outsideNotification = new UserGroupSavingNotification(saving, new EventMessages());
+        await handler.HandleAsync(outsideNotification, CancellationToken.None);
+        outsideNotification.Cancel.ShouldBeTrue();
     }
 }

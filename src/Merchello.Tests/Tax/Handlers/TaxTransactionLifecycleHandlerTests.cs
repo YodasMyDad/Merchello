@@ -4,7 +4,9 @@ using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Discounts.Models;
 using Merchello.Core.Locality.Models;
+using Merchello.Core.Notifications.Aggregate;
 using Merchello.Core.Notifications.Invoice;
+using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
@@ -872,6 +874,155 @@ public class TaxTransactionLifecycleHandlerTests : IClassFixture<ServiceTestFixt
         committed.LineItems[0].UnitPrice.ShouldBe(83.33m);
         committed.LineItems[0].Discount.ShouldBe(0m);
         committed.LineItems[0].TaxAmount.ShouldBe(0m);
+    }
+
+    [Fact]
+    public async Task XB_03_PaymentCreated_WhenOrderIsOnHold_DefersCommitUntilHoldReleasedWithFinalTotals()
+    {
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var taxGroup = dataBuilder.CreateTaxGroup("US Tax 10%", 10m);
+        var warehouse = dataBuilder.CreateWarehouse("US WH", "US");
+        var shippingOption = dataBuilder.CreateShippingOption("Standard", warehouse, fixedCost: 0m);
+        var customer = dataBuilder.CreateCustomer("hold-tax@example.com");
+        var invoice = dataBuilder.CreateInvoice(customerEmail: customer.Email, total: 110m, customer: customer);
+        invoice.CurrencyCode = "USD";
+        invoice.SubTotal = 100m;
+        invoice.AdjustedSubTotal = 100m;
+        invoice.Tax = 10m;
+        invoice.Total = 110m;
+        invoice.ShippingAddress = new Address { AddressOne = "1 Main St", TownCity = "Austin", PostalCode = "78701", CountryCode = "US" };
+        invoice.ExtendedData[Constants.ExtendedDataKeys.TaxProviderAlias] = "stripe-tax";
+        invoice.ExtendedData[Constants.ExtendedDataKeys.TaxProviderTransactionId] = "taxcalc_initial_01";
+
+        var order = dataBuilder.CreateOrder(invoice, warehouse, shippingOption, OrderStatus.OnHold);
+        order.ShippingCost = 0m;
+        var root = dataBuilder.CreateProductRoot("Base Widget", taxGroup);
+        var product = dataBuilder.CreateProduct("Base Widget", root, price: 100m);
+        dataBuilder.CreateLineItem(order, product, quantity: 1, amount: 100m, taxRate: 10m);
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var lifecycleProvider = new StubLifecycleTaxProvider("stripe-tax", recordedTxId: "tax_final_01");
+        var paymentServiceMock = new Mock<IPaymentService>();
+        paymentServiceMock
+            .Setup(x => x.GetInvoicePaymentStatusAsync(invoice.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(InvoicePaymentStatus.Paid);
+
+        var handler = new TaxTransactionLifecycleHandler(
+            _invoiceService,
+            paymentServiceMock.Object,
+            CreateProviderManagerMock(lifecycleProvider).Object,
+            _scopeProvider,
+            _currencyService,
+            NullLogger<TaxTransactionLifecycleHandler>.Instance);
+
+        // 1. PaymentCreated while order is OnHold MUST defer commit.
+        var initialPayment = new Payment
+        {
+            Id = Guid.NewGuid(),
+            InvoiceId = invoice.Id,
+            Amount = 110m,
+            PaymentSuccess = true,
+            PaymentType = PaymentType.Payment
+        };
+        await handler.HandleAsync(new PaymentCreatedNotification(initialPayment), CancellationToken.None);
+        lifecycleProvider.CommitRequests.ShouldBeEmpty();
+
+        // 2. Post-purchase upsell updates invoice totals and releases order from OnHold -> ReadyToFulfill.
+        await using (var updateDb = _fixture.CreateDbContext())
+        {
+            var persistedInvoice = await updateDb.Invoices
+                .Include(i => i.Orders!)
+                .ThenInclude(o => o.LineItems)
+                .SingleAsync(i => i.Id == invoice.Id);
+            var persistedOrder = persistedInvoice.Orders!.Single();
+            persistedOrder.Status = OrderStatus.ReadyToFulfill;
+            persistedInvoice.SubTotal = 150m;
+            persistedInvoice.AdjustedSubTotal = 150m;
+            persistedInvoice.Tax = 15m;
+            persistedInvoice.Total = 165m;
+            var ext = new Dictionary<string, object>(persistedInvoice.ExtendedData)
+            {
+                [Constants.ExtendedDataKeys.TaxProviderTransactionId] = "taxcalc_post_upsell_02",
+                [TaxLifecycleExtendedDataKeys.ProviderTotalTax] = 15m,
+                [TaxLifecycleExtendedDataKeys.ProviderCoveredTotal] = 165m
+            };
+            persistedInvoice.ExtendedData = ext;
+            await updateDb.SaveChangesAsync();
+        }
+
+        // 3. Releasing OnHold commits the final post-upsell transaction ONCE (and replay is idempotent).
+        order.Status = OrderStatus.ReadyToFulfill;
+        await handler.HandleAsync(new OrderStatusChangedNotification(order, OrderStatus.OnHold, OrderStatus.ReadyToFulfill), CancellationToken.None);
+        await handler.HandleAsync(new OrderStatusChangedNotification(order, OrderStatus.OnHold, OrderStatus.ReadyToFulfill), CancellationToken.None);
+
+        lifecycleProvider.CommitRequests.ShouldHaveSingleItem();
+        lifecycleProvider.CommitRequests[0].TransactionId.ShouldBe("taxcalc_post_upsell_02");
+        lifecycleProvider.CommitRequests[0].TotalTax.ShouldBe(15m);
+    }
+
+    [Fact]
+    public async Task XB_03_InvoiceAggregateChanged_WhenCommittedInvoiceEdited_VoidsPriorAndRecommitsUpdatedTransaction()
+    {
+        var invoice = await SeedInvoiceAsync(
+            "stripe-tax",
+            initialTxId: "taxcalc_initial_edit",
+            recordedTxId: "tax_recorded_orig",
+            total: 110m,
+            tax: 10m);
+
+        await using (var updateDb = _fixture.CreateDbContext())
+        {
+            var persisted = await updateDb.Invoices.SingleAsync(i => i.Id == invoice.Id);
+            persisted.SubTotal = 150m;
+            persisted.AdjustedSubTotal = 150m;
+            persisted.Tax = 15m;
+            persisted.Total = 165m;
+            var ext = new Dictionary<string, object>(persisted.ExtendedData)
+            {
+                [Constants.ExtendedDataKeys.TaxProviderCommittedAtUtc] = DateTime.UtcNow.AddMinutes(-5).ToString("O"),
+                [Constants.ExtendedDataKeys.TaxProviderTransactionId] = "taxcalc_amended_edit",
+                [TaxLifecycleExtendedDataKeys.ProviderTotalTax] = 15m,
+                [TaxLifecycleExtendedDataKeys.ProviderCoveredTotal] = 165m
+            };
+            persisted.ExtendedData = ext;
+            await updateDb.SaveChangesAsync();
+        }
+
+        var lifecycleProvider = new StubLifecycleTaxProvider("stripe-tax", recordedTxId: "tax_recorded_amended");
+        var handler = new TaxTransactionLifecycleHandler(
+            _invoiceService,
+            Mock.Of<IPaymentService>(),
+            CreateProviderManagerMock(lifecycleProvider).Object,
+            _scopeProvider,
+            _currencyService,
+            NullLogger<TaxTransactionLifecycleHandler>.Instance);
+
+        var reloaded = (await _invoiceService.GetInvoiceAsync(invoice.Id))!;
+        await handler.HandleAsync(
+            new InvoiceAggregateChangedNotification(reloaded, AggregateChangeType.Updated, AggregateChangeSource.Invoice, reloaded),
+            CancellationToken.None);
+
+        // Idempotent replay with unchanged fingerprint should not void/commit again
+        var reloadedAfter = (await _invoiceService.GetInvoiceAsync(invoice.Id))!;
+        await handler.HandleAsync(
+            new InvoiceAggregateChangedNotification(reloadedAfter, AggregateChangeType.Updated, AggregateChangeSource.Invoice, reloadedAfter),
+            CancellationToken.None);
+
+        lifecycleProvider.VoidRequests.ShouldHaveSingleItem();
+        lifecycleProvider.VoidRequests[0].TransactionId.ShouldBe("tax_recorded_orig");
+        lifecycleProvider.VoidRequests[0].ReferenceSuffix.ShouldBe("rev-1");
+
+        lifecycleProvider.CommitRequests.ShouldHaveSingleItem();
+        lifecycleProvider.CommitRequests[0].TransactionId.ShouldBe("taxcalc_amended_edit");
+        lifecycleProvider.CommitRequests[0].TotalTax.ShouldBe(15m);
+        lifecycleProvider.CommitRequests[0].ExtendedData.ShouldNotBeNull();
+        lifecycleProvider.CommitRequests[0].ExtendedData![TaxLifecycleExtendedDataKeys.AmendmentSequence].ShouldBe("1");
+
+        await using var verifyDb = _fixture.CreateDbContext();
+        var verified = await verifyDb.Invoices.SingleAsync(i => i.Id == invoice.Id);
+        verified.ExtendedData[Constants.ExtendedDataKeys.TaxProviderRecordedTransactionId]
+            .UnwrapJsonElement()!.ToString().ShouldBe("tax_recorded_amended");
     }
 
     private static Mock<ITaxProviderManager> CreateProviderManagerMock(StubLifecycleTaxProvider provider)

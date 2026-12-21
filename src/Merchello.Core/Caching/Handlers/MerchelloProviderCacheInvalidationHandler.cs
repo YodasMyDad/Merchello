@@ -1,4 +1,6 @@
 using Merchello.Core.Caching.Refreshers;
+using Merchello.Core.Caching.Services;
+using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Protocols.Webhooks.Interfaces;
 using Merchello.Core.Search.Providers;
 using Merchello.Core.Search.Providers.Interfaces;
@@ -18,7 +20,8 @@ namespace Merchello.Core.Caching.Handlers;
 public sealed class MerchelloProviderCacheInvalidationHandler(
     ISearchProviderManager? searchProviderManager = null,
     ILogger<MerchelloProviderCacheInvalidationHandler>? logger = null,
-    ISigningKeyStore? signingKeyStore = null)
+    ISigningKeyStore? signingKeyStore = null,
+    ICacheService? cacheService = null)
     : INotificationHandler<MerchelloCacheRefresherNotification>
 {
     public void Handle(MerchelloCacheRefresherNotification notification)
@@ -26,6 +29,12 @@ public sealed class MerchelloProviderCacheInvalidationHandler(
         if (notification.MessageObject is not MerchelloCachePayload[] payloads || payloads.Length == 0)
         {
             return;
+        }
+
+        // Synchronize process-local CacheService tag tracking and evict remote-only tagged keys on subscriber nodes (S01-03).
+        if (cacheService is CacheService concreteCacheService)
+        {
+            concreteCacheService.ClearLocalTrackingForDistributedPayloads(payloads);
         }
 
         // Clear process-local store runtime settings snapshots on distributed invalidation across nodes (S01-08 / S02-10).

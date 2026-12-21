@@ -10,6 +10,8 @@ public class MerchelloProductReviewsViewModel
 
     public int PageSize { get; set; } = 10;
 
+    public string? Sort { get; set; }
+
     public string? StoreKey { get; set; }
 
     public string? Culture { get; set; }

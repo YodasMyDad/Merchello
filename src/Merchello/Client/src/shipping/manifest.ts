@@ -1,5 +1,9 @@
 
-import { MERCHELLO_SHIPPING_ENTITY_TYPE } from "@tree/types/tree.types.js";
+import { MERCHELLO_PROVIDER_SHIPPING_WORKSPACE_ALIAS } from "@providers/types/provider-category.types.js";
+import {
+  MERCHELLO_PROVIDER_SHIPPING_ENTITY_TYPE,
+  MERCHELLO_SHIPPING_ENTITY_TYPE,
+} from "@tree/types/tree.types.js";
 
 export const manifests: Array<UmbExtensionManifest> = [
   // Simple Mode Shipping workspace (when clicking "Shipping" in tree in Simple Mode)
@@ -14,13 +18,28 @@ export const manifests: Array<UmbExtensionManifest> = [
     },
   },
 
-  // Workspace view for shipping providers (under Providers workspace)
+  // Child workspace for shipping providers (under Providers subtree)
+  {
+    type: "workspace",
+    kind: "routable",
+    alias: MERCHELLO_PROVIDER_SHIPPING_WORKSPACE_ALIAS,
+    name: "Merchello Shipping Providers Workspace",
+    api: () =>
+      import("@providers/contexts/provider-category-workspaces.js").then((m) => ({
+        api: m.MerchelloShippingProvidersWorkspaceContext,
+      })),
+    meta: {
+      entityType: MERCHELLO_PROVIDER_SHIPPING_ENTITY_TYPE,
+    },
+  },
+
+  // Workspace view for shipping providers
   {
     type: "workspaceView",
     alias: "Merchello.Providers.ShippingProviders.View",
     name: "Shipping Providers View",
     js: () => import("@shipping/components/shipping-providers-list.element.js"),
-    weight: 90,
+    weight: 100,
     meta: {
       label: "#merchello_shipping",
       pathname: "shipping",
@@ -29,7 +48,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     conditions: [
       {
         alias: "Umb.Condition.WorkspaceAlias",
-        match: "Merchello.Providers.Workspace",
+        match: MERCHELLO_PROVIDER_SHIPPING_WORKSPACE_ALIAS,
       },
     ],
   },

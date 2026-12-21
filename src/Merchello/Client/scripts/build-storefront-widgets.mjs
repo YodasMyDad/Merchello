@@ -20,6 +20,7 @@ const widgets = [
   { entry: "src/storefront-widgets/star-rating.element.ts", fileName: "star-rating.js" },
   { entry: "src/storefront-widgets/product-reviews.element.ts", fileName: "product-reviews.js" },
   { entry: "src/storefront-widgets/reviews-carousel.element.ts", fileName: "reviews-carousel.js" },
+  { entry: "src/storefront-widgets/back-in-stock.element.ts", fileName: "back-in-stock.js" },
 ];
 
 for (const widget of widgets) {

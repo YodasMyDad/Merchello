@@ -219,6 +219,12 @@ public sealed class MerchelloAutomateAuthorizer(
                 : AutomationAuthorizationResult.Fail("Unable to resolve default Merchello store for authorization.");
         }
 
+        if (!store.IsActive)
+        {
+            return AutomationAuthorizationResult.Fail(
+                $"Merchello store '{store.DisplayName}' ({store.StoreKey}) is inactive.");
+        }
+
         if (!evaluator.HasStoreAccess(serviceAccount, store))
         {
             return AutomationAuthorizationResult.Fail(

@@ -1,11 +1,11 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using Merchello.ArchitectureAnalyzers.Diagnostics;
 using Merchello.ArchitectureAnalyzers.Utilities;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -75,6 +75,28 @@ public sealed class RequireWriteScopeForEfCoreMutationsAnalyzer : DiagnosticAnal
         "LongCount",
         "AsAsyncEnumerable");
 
+    private sealed class MethodDbSummary
+    {
+        public bool DirectMutates { get; set; }
+        public bool DirectReads { get; set; }
+        public bool DirectEnsuresFirst { get; set; }
+        public List<IMethodSymbol> CalledDbHelpers { get; } = [];
+    }
+
+    private sealed class ExecuteSiteRecord(
+        Location location,
+        string displayName,
+        IInvocationOperation invocation,
+        IOperation? inlineBody,
+        IMethodSymbol? methodRefTarget)
+    {
+        public Location Location { get; } = location;
+        public string DisplayName { get; } = displayName;
+        public IInvocationOperation Invocation { get; } = invocation;
+        public IOperation? InlineBody { get; } = inlineBody;
+        public IMethodSymbol? MethodRefTarget { get; } = methodRefTarget;
+    }
+
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics
         => [DiagnosticDescriptors.RequireWriteScopeForEfCoreMutations];
 
@@ -82,250 +104,333 @@ public sealed class RequireWriteScopeForEfCoreMutationsAnalyzer : DiagnosticAnal
     {
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.EnableConcurrentExecution();
-        context.RegisterOperationAction(AnalyzeInvocation, OperationKind.Invocation);
+        context.RegisterCompilationStartAction(OnCompilationStart);
     }
 
-    private static void AnalyzeInvocation(OperationAnalysisContext context)
+    private static void OnCompilationStart(CompilationStartAnalysisContext context)
     {
         if (AnalyzerUtilities.IsTestAssembly(context.Compilation))
         {
             return;
         }
 
-        if (context.ContainingSymbol.ContainingType?.Name == "MerchelloEfCoreScopeExtensions")
+        var compilationAssembly = context.Compilation.Assembly;
+        var methodSummaries = new ConcurrentDictionary<IMethodSymbol, MethodDbSummary>(SymbolEqualityComparer.Default);
+        var executeSites = new ConcurrentBag<ExecuteSiteRecord>();
+
+        context.RegisterOperationBlockAction(blockContext =>
         {
-            return;
+            if (blockContext.OwningSymbol is not IMethodSymbol owningMethod)
+            {
+                return;
+            }
+
+            var originalOwning = owningMethod.OriginalDefinition;
+
+            // Summarize any method (or local function) in this compilation that receives a DbContext so cross-file,
+            // partial-class, and static/extension helper methods are resolved without Compilation.GetSemanticModel().
+            if (owningMethod.Parameters.Any(p => IsDbContextType(p.Type)))
+            {
+                var summary = BuildBodySummary(blockContext.OperationBlocks, compilationAssembly);
+                methodSummaries[originalOwning] = summary;
+            }
+
+            foreach (var root in blockContext.OperationBlocks)
+            {
+                foreach (var op in root.DescendantsAndSelf())
+                {
+                    if (op is ILocalFunctionOperation { Body: { } localBody } localFn)
+                    {
+                        var localSummary = BuildBodySummary([localBody], compilationAssembly);
+                        if (localFn.Symbol.OriginalDefinition is IMethodSymbol localOriginal)
+                        {
+                            methodSummaries[localOriginal] = localSummary;
+                        }
+                    }
+                    else if (op is IInvocationOperation invocation &&
+                             owningMethod.ContainingType?.Name != "MerchelloEfCoreScopeExtensions" &&
+                             IsEfCoreExecuteWithContextInvocation(invocation))
+                    {
+                        var (inlineBody, methodRefTarget) = TryResolveCallbackTarget(invocation);
+                        if (inlineBody is null && methodRefTarget is null)
+                        {
+                            continue;
+                        }
+
+                        var displayName = owningMethod.ContainingType is not null
+                            ? $"{owningMethod.ContainingType.Name}.{owningMethod.Name}"
+                            : owningMethod.Name;
+
+                        executeSites.Add(new ExecuteSiteRecord(
+                            invocation.Syntax.GetLocation(),
+                            displayName,
+                            invocation,
+                            inlineBody,
+                            methodRefTarget?.OriginalDefinition));
+                    }
+                }
+            }
+        });
+
+        context.RegisterCompilationEndAction(endContext =>
+        {
+            var resolvedCache = new Dictionary<IMethodSymbol, (bool Mutates, bool Reads, bool EnsuresFirst)>(SymbolEqualityComparer.Default);
+
+            foreach (var site in executeSites)
+            {
+                if (site.MethodRefTarget is not null)
+                {
+                    var effects = ResolveMethodEffects(site.MethodRefTarget, methodSummaries, resolvedCache, []);
+                    if (effects.Mutates && !effects.EnsuresFirst)
+                    {
+                        endContext.ReportDiagnostic(Diagnostic.Create(
+                            DiagnosticDescriptors.RequireWriteScopeForEfCoreMutations,
+                            site.Location,
+                            site.DisplayName));
+                    }
+
+                    continue;
+                }
+
+                if (site.InlineBody is null)
+                {
+                    continue;
+                }
+
+                var mutations = new List<IInvocationOperation>();
+                var ensureCalls = new List<IInvocationOperation>();
+                var dbReads = new List<IInvocationOperation>();
+
+                foreach (var operation in site.InlineBody.DescendantsAndSelf())
+                {
+                    if (operation is not IInvocationOperation inv)
+                    {
+                        continue;
+                    }
+
+                    if (IsEnsureSqliteWriteLockInvocation(inv))
+                    {
+                        ensureCalls.Add(inv);
+                        continue;
+                    }
+
+                    if (IsDirectMutationInvocation(inv))
+                    {
+                        mutations.Add(inv);
+                        continue;
+                    }
+
+                    if (IsDbReadInvocation(inv))
+                    {
+                        dbReads.Add(inv);
+                        continue;
+                    }
+
+                    var target = (inv.TargetMethod.ReducedFrom ?? inv.TargetMethod).OriginalDefinition;
+                    if (IsInspectableHelperCall(inv, target, compilationAssembly))
+                    {
+                        var helperEffects = ResolveMethodEffects(target, methodSummaries, resolvedCache, []);
+                        if (helperEffects.EnsuresFirst)
+                        {
+                            ensureCalls.Add(inv);
+                        }
+
+                        if (helperEffects.Mutates)
+                        {
+                            mutations.Add(inv);
+                        }
+                        else if (helperEffects.Reads)
+                        {
+                            dbReads.Add(inv);
+                        }
+                    }
+                }
+
+                if (mutations.Count == 0)
+                {
+                    continue;
+                }
+
+                if (IsProperlyPromotedBeforeAllReadsAndMutations(mutations, ensureCalls, dbReads))
+                {
+                    continue;
+                }
+
+                endContext.ReportDiagnostic(Diagnostic.Create(
+                    DiagnosticDescriptors.RequireWriteScopeForEfCoreMutations,
+                    site.Location,
+                    site.DisplayName));
+            }
+        });
+    }
+
+    private static (bool Mutates, bool Reads, bool EnsuresFirst) ResolveMethodEffects(
+        IMethodSymbol method,
+        ConcurrentDictionary<IMethodSymbol, MethodDbSummary> summaries,
+        Dictionary<IMethodSymbol, (bool Mutates, bool Reads, bool EnsuresFirst)> cache,
+        HashSet<IMethodSymbol> activeStack)
+    {
+        if (cache.TryGetValue(method, out var cached))
+        {
+            return cached;
         }
 
-        if (context.Operation is not IInvocationOperation invocation)
+        if (!summaries.TryGetValue(method, out var summary) || !activeStack.Add(method))
         {
-            return;
+            return (false, false, false);
         }
 
-        var targetMethod = invocation.TargetMethod.ReducedFrom ?? invocation.TargetMethod;
-        if (targetMethod.Name is not ("ExecuteWithContextAsync" or "ExecuteWithContext"))
+        var mutates = summary.DirectMutates;
+        var reads = summary.DirectReads;
+        var ensuresFirst = summary.DirectEnsuresFirst;
+
+        foreach (var callee in summary.CalledDbHelpers)
         {
-            return;
+            var sub = ResolveMethodEffects(callee, summaries, cache, activeStack);
+            mutates |= sub.Mutates;
+            reads |= sub.Reads;
+            if (!summary.DirectReads && !summary.DirectMutates && sub.EnsuresFirst)
+            {
+                ensuresFirst = true;
+            }
         }
 
-        var scopeType = invocation.Instance?.Type ?? targetMethod.ContainingType;
-        if (!NoMultipleExecuteWithContextOnSameScopeAnalyzer.IsEfCoreScopeType(scopeType))
-        {
-            return;
-        }
+        activeStack.Remove(method);
+        var result = (mutates, reads, ensuresFirst);
+        cache[method] = result;
+        return result;
+    }
 
-        var semanticModel = invocation.SemanticModel;
-        var callbackBody = TryResolveCallbackBody(invocation, semanticModel, context.CancellationToken);
-        if (callbackBody is null)
-        {
-            return;
-        }
-
-        var containingType = context.ContainingSymbol.ContainingType;
+    private static MethodDbSummary BuildBodySummary(IEnumerable<IOperation> roots, IAssemblySymbol compilationAssembly)
+    {
+        var summary = new MethodDbSummary();
         var mutations = new List<IInvocationOperation>();
         var ensureCalls = new List<IInvocationOperation>();
         var dbReads = new List<IInvocationOperation>();
 
-        CollectBodyOperations(
-            callbackBody,
-            containingType,
-            semanticModel,
-            mutations,
-            ensureCalls,
-            dbReads,
-            context.CancellationToken);
-
-        if (mutations.Count == 0)
+        foreach (var root in roots)
         {
-            return;
+            foreach (var operation in root.DescendantsAndSelf())
+            {
+                if (operation is not IInvocationOperation inv)
+                {
+                    continue;
+                }
+
+                if (IsEnsureSqliteWriteLockInvocation(inv))
+                {
+                    ensureCalls.Add(inv);
+                    continue;
+                }
+
+                if (IsDirectMutationInvocation(inv))
+                {
+                    mutations.Add(inv);
+                    continue;
+                }
+
+                if (IsDbReadInvocation(inv))
+                {
+                    dbReads.Add(inv);
+                    continue;
+                }
+
+                var target = (inv.TargetMethod.ReducedFrom ?? inv.TargetMethod).OriginalDefinition;
+                if (IsInspectableHelperCall(inv, target, compilationAssembly))
+                {
+                    summary.CalledDbHelpers.Add(target);
+                }
+            }
         }
 
-        if (IsProperlyPromotedBeforeAllReadsAndMutations(mutations, ensureCalls, dbReads))
-        {
-            return;
-        }
-
-        var displayName = context.ContainingSymbol is IMethodSymbol methodSymbol && methodSymbol.ContainingType is not null
-            ? $"{methodSymbol.ContainingType.Name}.{methodSymbol.Name}"
-            : context.ContainingSymbol.Name;
-
-        context.ReportDiagnostic(Diagnostic.Create(
-            DiagnosticDescriptors.RequireWriteScopeForEfCoreMutations,
-            invocation.Syntax.GetLocation(),
-            displayName));
+        summary.DirectMutates = mutations.Count > 0;
+        summary.DirectReads = dbReads.Count > 0;
+        summary.DirectEnsuresFirst = ensureCalls.Count > 0 &&
+                                     IsProperlyPromotedBeforeAllReadsAndMutations(
+                                         mutations.Count > 0 ? mutations : ensureCalls,
+                                         ensureCalls,
+                                         dbReads);
+        return summary;
     }
 
-    private static IOperation? TryResolveCallbackBody(
-        IInvocationOperation invocation,
-        SemanticModel? semanticModel,
-        System.Threading.CancellationToken cancellationToken)
+    private static bool IsEfCoreExecuteWithContextInvocation(IInvocationOperation invocation)
+    {
+        var targetMethod = invocation.TargetMethod.ReducedFrom ?? invocation.TargetMethod;
+        if (targetMethod.Name is not ("ExecuteWithContextAsync" or "ExecuteWithContext"))
+        {
+            return false;
+        }
+
+        var scopeType = invocation.Instance?.Type ?? targetMethod.ContainingType;
+        return NoMultipleExecuteWithContextOnSameScopeAnalyzer.IsEfCoreScopeType(scopeType);
+    }
+
+    private static (IOperation? InlineBody, IMethodSymbol? MethodRef) TryResolveCallbackTarget(IInvocationOperation invocation)
     {
         foreach (var argument in invocation.Arguments)
         {
-            var value = AnalyzerUtilities.UnwrapConversions(argument.Value);
-            if (value is IDelegateCreationOperation delegateCreation)
+            var resolved = TryResolveDelegateOperation(argument.Value, invocation);
+            if (resolved.InlineBody is not null || resolved.MethodRef is not null)
             {
-                value = AnalyzerUtilities.UnwrapConversions(delegateCreation.Target);
-            }
-
-            if (value is IAnonymousFunctionOperation lambda)
-            {
-                return lambda.Body;
-            }
-
-            if (value is IMethodReferenceOperation methodRef)
-            {
-                return TryGetMethodBodyOperation(methodRef.Method, semanticModel, cancellationToken);
+                return resolved;
             }
         }
 
-        return null;
+        return (null, null);
     }
 
-    private static void CollectBodyOperations(
-        IOperation rootBody,
-        INamedTypeSymbol? containingType,
-        SemanticModel? semanticModel,
-        List<IInvocationOperation> mutations,
-        List<IInvocationOperation> ensureCalls,
-        List<IInvocationOperation> dbReads,
-        System.Threading.CancellationToken cancellationToken)
+    private static (IOperation? InlineBody, IMethodSymbol? MethodRef) TryResolveDelegateOperation(
+        IOperation rawValue,
+        IOperation contextOp)
     {
-        var visitedHelpers = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
-
-        foreach (var operation in rootBody.DescendantsAndSelf())
+        var value = AnalyzerUtilities.UnwrapConversions(rawValue);
+        if (value is IDelegateCreationOperation delegateCreation)
         {
-            if (operation is not IInvocationOperation inv)
-            {
-                continue;
-            }
-
-            if (IsEnsureSqliteWriteLockInvocation(inv))
-            {
-                ensureCalls.Add(inv);
-                continue;
-            }
-
-            if (IsDirectMutationInvocation(inv))
-            {
-                mutations.Add(inv);
-                continue;
-            }
-
-            if (IsDbReadInvocation(inv))
-            {
-                dbReads.Add(inv);
-                continue;
-            }
-
-            // Follow local functions and private/internal helpers on the same type that receive a DbContext
-            var target = inv.TargetMethod.ReducedFrom ?? inv.TargetMethod;
-            if (IsInspectableHelperCall(inv, target, containingType))
-            {
-                var (helperMutates, helperReads, helperEnsuresFirst) = InspectHelperMethod(
-                    target,
-                    containingType,
-                    semanticModel,
-                    visitedHelpers,
-                    cancellationToken);
-
-                if (helperEnsuresFirst)
-                {
-                    ensureCalls.Add(inv);
-                }
-
-                if (helperMutates)
-                {
-                    mutations.Add(inv);
-                }
-                else if (helperReads)
-                {
-                    dbReads.Add(inv);
-                }
-            }
-        }
-    }
-
-    private static (bool Mutates, bool Reads, bool EnsuresFirst) InspectHelperMethod(
-        IMethodSymbol helperMethod,
-        INamedTypeSymbol? containingType,
-        SemanticModel? semanticModel,
-        HashSet<IMethodSymbol> visitedHelpers,
-        System.Threading.CancellationToken cancellationToken)
-    {
-        var original = helperMethod.OriginalDefinition;
-        if (!visitedHelpers.Add(original))
-        {
-            return (false, false, false);
+            value = AnalyzerUtilities.UnwrapConversions(delegateCreation.Target);
         }
 
-        var helperBody = TryGetMethodBodyOperation(original, semanticModel, cancellationToken);
-        if (helperBody is null)
+        if (value is IAnonymousFunctionOperation lambda)
         {
-            return (false, false, false);
+            return (lambda.Body, null);
         }
 
-        var helperMutations = new List<IInvocationOperation>();
-        var helperEnsures = new List<IInvocationOperation>();
-        var helperReads = new List<IInvocationOperation>();
-
-        foreach (var operation in helperBody.DescendantsAndSelf())
+        if (value is IMethodReferenceOperation methodRef)
         {
-            if (operation is not IInvocationOperation inv)
+            return (null, methodRef.Method);
+        }
+
+        if (value is ILocalReferenceOperation localRef)
+        {
+            var root = contextOp;
+            while (root.Parent is not null)
             {
-                continue;
+                root = root.Parent;
             }
 
-            if (IsEnsureSqliteWriteLockInvocation(inv))
+            foreach (var op in root.Descendants())
             {
-                helperEnsures.Add(inv);
-                continue;
-            }
-
-            if (IsDirectMutationInvocation(inv))
-            {
-                helperMutations.Add(inv);
-                continue;
-            }
-
-            if (IsDbReadInvocation(inv))
-            {
-                helperReads.Add(inv);
-                continue;
-            }
-
-            var nestedTarget = inv.TargetMethod.ReducedFrom ?? inv.TargetMethod;
-            if (IsInspectableHelperCall(inv, nestedTarget, containingType))
-            {
-                var nested = InspectHelperMethod(
-                    nestedTarget,
-                    containingType,
-                    semanticModel,
-                    visitedHelpers,
-                    cancellationToken);
-                if (nested.EnsuresFirst)
+                if (op is IVariableDeclaratorOperation { Initializer.Value: { } initVal } declarator &&
+                    SymbolEqualityComparer.Default.Equals(declarator.Symbol, localRef.Local))
                 {
-                    helperEnsures.Add(inv);
+                    var found = TryResolveDelegateOperation(initVal, contextOp);
+                    if (found.InlineBody is not null || found.MethodRef is not null)
+                    {
+                        return found;
+                    }
                 }
-
-                if (nested.Mutates)
+                else if (op is ISimpleAssignmentOperation { Target: ILocalReferenceOperation targetLocal } assignment &&
+                         SymbolEqualityComparer.Default.Equals(targetLocal.Local, localRef.Local))
                 {
-                    helperMutations.Add(inv);
-                }
-                else if (nested.Reads)
-                {
-                    helperReads.Add(inv);
+                    var found = TryResolveDelegateOperation(assignment.Value, contextOp);
+                    if (found.InlineBody is not null || found.MethodRef is not null)
+                    {
+                        return found;
+                    }
                 }
             }
         }
 
-        var ensuresFirst = helperEnsures.Count > 0 &&
-                           IsProperlyPromotedBeforeAllReadsAndMutations(
-                               helperMutations.Count > 0 ? helperMutations : helperEnsures,
-                               helperEnsures,
-                               helperReads);
-
-        return (helperMutations.Count > 0, helperReads.Count > 0, ensuresFirst);
+        return (null, null);
     }
 
     private static bool IsProperlyPromotedBeforeAllReadsAndMutations(
@@ -345,7 +450,6 @@ public sealed class RequireWriteScopeForEfCoreMutationsAnalyzer : DiagnosticAnal
             {
                 if (ReferenceEquals(ensure, mutation))
                 {
-                    // Helper method that itself promotes before its own reads and mutations.
                     if (!HasPriorNonExclusiveDbOperation(ensure, dbReads, mutations))
                     {
                         covered = true;
@@ -418,9 +522,6 @@ public sealed class RequireWriteScopeForEfCoreMutationsAnalyzer : DiagnosticAnal
 
     private static bool DominatesInSameOrEnclosingBlock(IOperation earlier, IOperation later)
     {
-        // Walk from `earlier` up to the nearest enclosing block. Every control-flow branch/loop
-        // that encloses `earlier` must also enclose `later`, otherwise `earlier` might be skipped
-        // on a path that reaches `later`.
         var laterAncestors = new HashSet<IOperation>();
         for (var current = later; current is not null; current = current.Parent)
         {
@@ -488,8 +589,6 @@ public sealed class RequireWriteScopeForEfCoreMutationsAnalyzer : DiagnosticAnal
             }
         }
 
-        // If we cannot inspect a string argument (for example a dynamic SQL variable), inspect whether
-        // any non-DbFacade/non-CancellationToken argument exists and treat non-PRAGMA/SELECT ExecuteSql* conservatively.
         return invocation.Arguments.Any(a =>
             a.Parameter?.Type.SpecialType == SpecialType.System_String ||
             a.Parameter?.Type.Name == "FormattableString");
@@ -561,7 +660,6 @@ public sealed class RequireWriteScopeForEfCoreMutationsAnalyzer : DiagnosticAnal
             return true;
         }
 
-        // Check receiver type for DbSet / IQueryable / DbContext
         var receiverType = invocation.Instance?.Type;
         if (receiverType is null && method.IsExtensionMethod && invocation.Arguments.Length > 0)
         {
@@ -605,20 +703,20 @@ public sealed class RequireWriteScopeForEfCoreMutationsAnalyzer : DiagnosticAnal
     private static bool IsInspectableHelperCall(
         IInvocationOperation invocation,
         IMethodSymbol target,
-        INamedTypeSymbol? containingType)
+        IAssemblySymbol compilationAssembly)
     {
         if (target.MethodKind == MethodKind.LocalFunction)
         {
             return true;
         }
 
-        if (containingType is null ||
-            !SymbolEqualityComparer.Default.Equals(target.ContainingType, containingType))
+        if (!SymbolEqualityComparer.Default.Equals(target.ContainingAssembly, compilationAssembly))
         {
             return false;
         }
 
-        return invocation.Arguments.Any(a => IsDbContextType(a.Value.Type));
+        return invocation.Arguments.Any(a => IsDbContextType(a.Value.Type)) ||
+               (invocation.Instance is not null && IsDbContextType(invocation.Instance.Type));
     }
 
     private static bool IsDbContextType(ITypeSymbol? type)
@@ -642,33 +740,5 @@ public sealed class RequireWriteScopeForEfCoreMutationsAnalyzer : DiagnosticAnal
         }
 
         return false;
-    }
-
-    private static IOperation? TryGetMethodBodyOperation(
-        IMethodSymbol method,
-        SemanticModel? semanticModel,
-        System.Threading.CancellationToken cancellationToken)
-    {
-        if (semanticModel is null)
-        {
-            return null;
-        }
-
-        foreach (var syntaxRef in method.DeclaringSyntaxReferences)
-        {
-            if (syntaxRef.SyntaxTree != semanticModel.SyntaxTree)
-            {
-                continue;
-            }
-
-            var syntax = syntaxRef.GetSyntax(cancellationToken);
-            var op = semanticModel.GetOperation(syntax, cancellationToken);
-            if (op is not null)
-            {
-                return op;
-            }
-        }
-
-        return null;
     }
 }

@@ -11,6 +11,14 @@ public class McpOptions
     /// </summary>
     public bool AllowEnable { get; set; } = true;
 
+    /// <summary>
+    /// Explicit host opt-in allowing in-process Backoffice AI Copilot (<c>Merchello.AI</c>) tools
+    /// to stage and execute write proposals even when external MCP HTTP endpoints are disabled for the store.
+    /// Defaults to <see langword="false"/> so Copilot write proposals follow the store's MCP enablement
+    /// and <c>AllowWriteProposals</c> policy unless explicitly enabled by the host.
+    /// </summary>
+    public bool AllowCopilotWriteProposals { get; set; }
+
     public int ProposalTtlMinutes { get; set; } = 15;
 
     public int AuthorizeRequestTtlMinutes { get; set; } = 5;

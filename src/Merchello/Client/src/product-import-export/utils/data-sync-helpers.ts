@@ -60,9 +60,21 @@ export function formatFileSize(bytes: number): string {
 
 export { triggerBlobDownload } from "@shared/utils/file-download.js";
 
+export const DATA_SYNC_ENTITY_ORDER: readonly DataSyncEntityType[] = [
+  DataSyncEntityType.Products,
+  DataSyncEntityType.Inventory,
+  DataSyncEntityType.Customers,
+  DataSyncEntityType.Orders,
+  DataSyncEntityType.Shipping,
+  DataSyncEntityType.Reviews,
+];
+
 export function getMigrationPipelineSteps(overview: DataSyncMigrationOverviewDto): MigrationStepStatus[] {
   const productsDone = overview.productRootCount > 0;
-  const inventoryDone = overview.warehouseCount > 0 && overview.variantCount > 0;
+  const inventoryDone =
+    overview.warehouseCount > 0 &&
+    overview.variantCount > 0 &&
+    overview.recentRuns.some((r) => r.entityType === DataSyncEntityType.Inventory);
   const customersDone = overview.customerCount > 0;
   const ordersDone = overview.totalInvoiceCount > 0;
   const shippingOptionCount = overview.shippingOptionCount ?? 0;
@@ -70,18 +82,16 @@ export function getMigrationPipelineSteps(overview: DataSyncMigrationOverviewDto
   const reviewCount = overview.reviewCount ?? 0;
   const reviewsDone = reviewCount > 0;
 
-  let nextEntity: DataSyncEntityType = DataSyncEntityType.Products;
-  if (productsDone && !customersDone) {
-    nextEntity = DataSyncEntityType.Customers;
-  } else if (productsDone && customersDone && !ordersDone) {
-    nextEntity = DataSyncEntityType.Orders;
-  } else if (productsDone && !inventoryDone) {
-    nextEntity = DataSyncEntityType.Inventory;
-  } else if (productsDone && customersDone && ordersDone && !shippingDone) {
-    nextEntity = DataSyncEntityType.Shipping;
-  } else if (productsDone && customersDone && ordersDone && shippingDone && !reviewsDone) {
-    nextEntity = DataSyncEntityType.Reviews;
-  }
+  // Strictly follow Steps 1 -> 6 using each step's own completion state
+  const stepCompletion: Array<{ entityType: DataSyncEntityType; isComplete: boolean }> = [
+    { entityType: DataSyncEntityType.Products, isComplete: productsDone },
+    { entityType: DataSyncEntityType.Inventory, isComplete: inventoryDone },
+    { entityType: DataSyncEntityType.Customers, isComplete: customersDone },
+    { entityType: DataSyncEntityType.Orders, isComplete: ordersDone },
+    { entityType: DataSyncEntityType.Shipping, isComplete: shippingDone },
+    { entityType: DataSyncEntityType.Reviews, isComplete: reviewsDone },
+  ];
+  const nextEntity = stepCompletion.find((step) => !step.isComplete)?.entityType ?? null;
 
   const productRootCountText = formatNumber(overview.productRootCount, 0);
   const variantCountText = formatNumber(overview.variantCount, 0);
@@ -142,7 +152,7 @@ export function getMigrationPipelineSteps(overview: DataSyncMigrationOverviewDto
       icon: "icon-store",
       currentCount: overview.warehouseCount,
       countLabel: warehouseCountLabel,
-      isComplete: inventoryDone && overview.recentRuns.some((r) => r.entityType === DataSyncEntityType.Inventory),
+      isComplete: inventoryDone,
       isRecommendedNext: nextEntity === DataSyncEntityType.Inventory,
     },
     {
@@ -241,6 +251,34 @@ export function getNextMigrationEntity(current: DataSyncEntityType): DataSyncEnt
     default:
       return null;
   }
+}
+
+export function getFirstPermittedImportEntity(
+  permissions: MerchelloPermissionsController,
+  candidates: readonly DataSyncEntityType[] = DATA_SYNC_ENTITY_ORDER,
+): DataSyncEntityType | null {
+  return candidates.find((entity) => canImportDataSyncEntity(permissions, entity)) ?? null;
+}
+
+export function getFirstPermittedExportEntity(
+  permissions: MerchelloPermissionsController,
+  candidates: readonly DataSyncEntityType[] = DATA_SYNC_ENTITY_ORDER,
+): DataSyncEntityType | null {
+  return candidates.find((entity) => canExportDataSyncEntity(permissions, entity)) ?? null;
+}
+
+export function getNextPermittedMigrationEntity(
+  current: DataSyncEntityType,
+  permissions: MerchelloPermissionsController,
+): DataSyncEntityType | null {
+  let candidate = getNextMigrationEntity(current);
+  while (candidate !== null) {
+    if (canImportDataSyncEntity(permissions, candidate)) {
+      return candidate;
+    }
+    candidate = getNextMigrationEntity(candidate);
+  }
+  return null;
 }
 
 export function canImportDataSyncEntity(

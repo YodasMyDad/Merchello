@@ -1,4 +1,5 @@
 using Merchello.Authorization.Services.Interfaces;
+using Merchello.Core.ApiKeys.Security;
 using Merchello.Core.Authorization.Dtos;
 using Merchello.Core.Authorization.Models;
 using Merchello.Core.Authorization.Services.Interfaces;
@@ -30,12 +31,17 @@ public sealed class MerchelloCurrentUserPermissionService(
 {
     public IUser? GetCurrentUser()
     {
+        var principal = httpContextAccessor?.HttpContext?.User;
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(principal))
+        {
+            return null;
+        }
+
         if (backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser is { } currentUser)
         {
             return currentUser;
         }
 
-        var principal = httpContextAccessor?.HttpContext?.User;
         if (authorizationHelper != null &&
             principal?.Identity?.IsAuthenticated == true &&
             authorizationHelper.TryGetUmbracoUser(principal, out var authUser))
@@ -48,6 +54,12 @@ public sealed class MerchelloCurrentUserPermissionService(
 
     public bool HasPermission(string permission)
     {
+        var principal = httpContextAccessor?.HttpContext?.User;
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(principal))
+        {
+            return CommerceApiKeyPrincipalHelper.HasPermission(principal, permission);
+        }
+
         var user = GetCurrentUser();
         if (!permissionEvaluator.HasSectionAccess(user))
         {
@@ -80,6 +92,18 @@ public sealed class MerchelloCurrentUserPermissionService(
 
     public bool HasAnyPermission(params string[] permissions)
     {
+        var principal = httpContextAccessor?.HttpContext?.User;
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(principal))
+        {
+            if (permissions.Length == 0)
+            {
+                return true;
+            }
+
+            var granted = CommerceApiKeyPrincipalHelper.GetPermissions(principal);
+            return permissions.Any(granted.Contains);
+        }
+
         var user = GetCurrentUser();
         if (!permissionEvaluator.HasSectionAccess(user))
         {
@@ -117,6 +141,18 @@ public sealed class MerchelloCurrentUserPermissionService(
 
     public bool HasAllPermissions(params string[] permissions)
     {
+        var principal = httpContextAccessor?.HttpContext?.User;
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(principal))
+        {
+            if (permissions.Length == 0)
+            {
+                return true;
+            }
+
+            var granted = CommerceApiKeyPrincipalHelper.GetPermissions(principal);
+            return permissions.All(granted.Contains);
+        }
+
         var user = GetCurrentUser();
         if (!permissionEvaluator.HasSectionAccess(user))
         {
@@ -157,13 +193,32 @@ public sealed class MerchelloCurrentUserPermissionService(
 
     public async Task<CurrentUserPermissionsDto> GetCurrentUserPermissionsAsync(CancellationToken ct = default)
     {
-        var user = GetCurrentUser();
         var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(ct);
         var storeCurrencyCode = !string.IsNullOrWhiteSpace(runtimeSettings.Merchello.StoreCurrencyCode)
             ? runtimeSettings.Merchello.StoreCurrencyCode
             : merchelloSettings.Value.StoreCurrencyCode;
         var storeCurrencySymbol = currencyService.GetCurrency(storeCurrencyCode).Symbol;
 
+        var principal = httpContextAccessor?.HttpContext?.User;
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(principal))
+        {
+            var granted = CommerceApiKeyPrincipalHelper.GetPermissions(principal);
+            return new CurrentUserPermissionsDto
+            {
+                HasSectionAccess = true,
+                IsAdmin = false,
+                EnforcementMode = MerchelloAuthorizationEnforcementMode.Enforce.ToString(),
+                Permissions = granted.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList(),
+                CanRefund = false,
+                IsRefundUnlimited = false,
+                MaxRefundAmount = null,
+                EnforceRefundCapPerInvoice = true,
+                StoreCurrencyCode = storeCurrencyCode,
+                StoreCurrencySymbol = storeCurrencySymbol
+            };
+        }
+
+        var user = GetCurrentUser();
         var hasSectionAccess = permissionEvaluator.HasSectionAccess(user);
         var effectivePermissions = permissionEvaluator.GetEffectivePermissions(user);
         var refundCap = permissionEvaluator.GetEffectiveRefundCap(user);

@@ -117,6 +117,26 @@ describe("csv utilities", () => {
       expect(result).toContain("'\t=1+1");
       expect(result).toContain(`"'\r=1+1"`);
     });
+
+    it("neutralizes spreadsheet formula injection with leading whitespace or newlines (S13-04)", () => {
+      const columns: CsvColumn<{ value: string }>[] = [
+        { header: "Value", accessor: (item) => item.value },
+      ];
+      const data = [
+        { value: " =SUM(A1:A2)" },
+        { value: "   +1+1" },
+        { value: "\u00A0@SUM(1,1)" },
+        { value: "\n=CMD|' /C calc'!A0" },
+        { value: "\r\n=1+1" },
+      ];
+
+      const result = generateCsv(data, columns);
+      expect(result).toContain("' =SUM(A1:A2)");
+      expect(result).toContain("'   +1+1");
+      expect(result).toContain("'\u00A0@SUM(1,1)");
+      expect(result).toContain(`"'\n=CMD|' /C calc'!A0"`);
+      expect(result).toContain(`"'\r\n=1+1"`);
+    });
   });
 
   describe("formatDateForCsv", () => {

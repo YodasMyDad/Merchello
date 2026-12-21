@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Ganss.Xss;
 using Merchello.Core.Upsells.Models;
 
 namespace Merchello.Extensions;
@@ -246,6 +247,96 @@ public static partial class CheckoutCssHelper
         if (style.BorderRadius.HasValue) parts.Add($"border-radius: {Math.Clamp(style.BorderRadius.Value, 0, 64)}px");
 
         return string.Join("; ", parts);
+    }
+
+    /// <summary>
+    /// Sanitizes merchant-authored policy rich-text HTML for safe rendering on standalone checkout policy pages.
+    /// Strips scripts, event handlers, iframes, styles, and unsafe URI schemes while preserving headings, lists,
+    /// links, blockquotes, and tables.
+    /// </summary>
+    public static string SanitizePolicyHtml(string? html)
+    {
+        if (string.IsNullOrWhiteSpace(html))
+        {
+            return string.Empty;
+        }
+
+        var sanitizer = new HtmlSanitizer();
+        sanitizer.AllowedTags.Clear();
+        foreach (var tag in new[]
+        {
+            "p", "br", "strong", "b", "em", "i", "u", "s", "del",
+            "h1", "h2", "h3", "h4", "h5", "h6",
+            "ul", "ol", "li", "blockquote", "a", "hr", "span", "div",
+            "table", "thead", "tbody", "tfoot", "tr", "th", "td", "caption",
+            "sup", "sub", "code", "pre"
+        })
+        {
+            sanitizer.AllowedTags.Add(tag);
+        }
+
+        sanitizer.AllowedAttributes.Clear();
+        foreach (var attr in new[] { "href", "title", "colspan", "rowspan", "target", "rel" })
+        {
+            sanitizer.AllowedAttributes.Add(attr);
+        }
+
+        sanitizer.AllowedCssProperties.Clear();
+        sanitizer.AllowedSchemes.Clear();
+        foreach (var scheme in new[] { "http", "https", "mailto", "tel" })
+        {
+            sanitizer.AllowedSchemes.Add(scheme);
+        }
+
+        sanitizer.PostProcessNode += (_, e) =>
+        {
+            if (e.Node is AngleSharp.Html.Dom.IHtmlAnchorElement anchor)
+            {
+                if (string.Equals(anchor.Target, "_blank", StringComparison.OrdinalIgnoreCase))
+                {
+                    anchor.SetAttribute("rel", "noopener noreferrer");
+                }
+                else if (!string.IsNullOrEmpty(anchor.Target) &&
+                         !string.Equals(anchor.Target, "_self", StringComparison.OrdinalIgnoreCase))
+                {
+                    anchor.RemoveAttribute("target");
+                }
+            }
+        };
+
+        return sanitizer.Sanitize(html);
+    }
+
+    /// <summary>
+    /// Validates a storefront policy link URL (relative path starting with single '/' or absolute http/https URI).
+    /// Rejects protocol-relative URLs ('//'), backslashes, control chars, and javascript:/data: schemes.
+    /// </summary>
+    public static string? SanitizePolicyUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return null;
+        }
+
+        var trimmed = url.Trim();
+        if (trimmed.Contains('\0') || trimmed.Contains('\r') || trimmed.Contains('\n') || trimmed.Contains('\\'))
+        {
+            return null;
+        }
+
+        if (trimmed.StartsWith("/", StringComparison.Ordinal))
+        {
+            return trimmed.StartsWith("//", StringComparison.Ordinal) ? null : trimmed;
+        }
+
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) &&
+            (uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+             uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
+        {
+            return uri.AbsoluteUri;
+        }
+
+        return null;
     }
 
     private static string? TrySanitizeOptionalColor(string? value)

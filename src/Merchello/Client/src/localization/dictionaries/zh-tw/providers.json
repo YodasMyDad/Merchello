@@ -35,7 +35,34 @@
     "providersDiscoveredHint": "系統會自動從已安裝的套件中偵測供應商。",
     "saved": "已儲存",
     "unexpectedError": "發生未預期的錯誤",
-    "unexpectedErrorOccurred": "發生未預期的錯誤。"
+    "unexpectedErrorOccurred": "發生未預期的錯誤。",
+    "hideNamed": "隱藏 %0%",
+    "restrictedAllStoresBody": "您的帳戶沒有存取全域服務提供者預設值的權限。請在下方選擇指派給您的其中一間商店，以檢視或設定該商店專屬的服務提供者覆寫設定。",
+    "showNamed": "顯示 %0%",
+    "storeOverrideSecretsHeadline": "建立商店覆寫設定",
+    "storeOverrideSecretsMessage": "繼承的全域密鑰永遠不會複製到商店覆寫設定中。儲存前請輸入此商店的憑證。",
+    "overviewHeadline": "提供者分類",
+    "overviewIntro": "在下方選擇提供者分類，或在左側邊欄展開「提供者」以設定整合、憑證與健康測試。",
+    "overviewPaymentsDesc": "連接付款閘道、快速結帳錢包、卡片儲存與結帳付款方式。",
+    "overviewShippingDesc": "設定 FedEx、UPS 等即時運費提供者或固定運費外掛。",
+    "overviewTaxDesc": "在內建手動稅率表或即時稅額計算提供者之間選擇。",
+    "overviewExchangeRatesDesc": "自動化多幣別匯率轉換，用於顯示價格與報表。",
+    "overviewAddressLookupDesc": "啟用結帳地址自動完成與郵遞區號驗證服務。",
+    "overviewFulfilmentDesc": "整合 3PL 倉庫、供應商出貨流程與自動出貨 Webhook。",
+    "overviewReviewsDesc": "選擇 Merchello 原生商品評論或與第三方評論平台同步。",
+    "overviewSearchDesc": "設定店面目錄搜尋後端、索引狀態與重建觸發器。",
+    "overviewActiveSingle": "已啟用：%0%",
+    "overviewEnabledList": "已啟用 %0% 項（%1%）",
+    "overviewEnabledListMore": "已啟用 %0% 項（%1% +%2%）",
+    "scopeGlobal": "全域",
+    "scopeStoreOverride": "商店覆寫",
+    "scopeInheritsGlobal": "繼承全域",
+    "categoryGlobalHeadline": "%0% — 全域",
+    "categoryStoreOverridesHeadline": "%0% — %1%（商店覆寫）",
+    "categoryGlobalDefaultsHeadline": "%0% — 全域預設",
+    "enterpriseModeRequiredHeadline": "需要企業模式",
+    "enterpriseModeRequiredBody": "出貨提供者僅於企業（多倉庫）商店模式下可用。請在商店設定切換為企業模式或選擇其他分類。",
+    "backToProviders": "所有提供者"
   },
   "merchelloPayments": {
     "loadingProviders": "正在載入金流供應商...",
@@ -421,6 +448,9 @@
     "requiresCredentials": "需要憑證",
     "noCredentialsRequired": "無需憑證",
     "connectionSuccess": "提供者連線成功",
-    "testInstructions": "執行測試以確認此提供者能順利連線並傳回地址建議。此操作不會儲存任何顧客資料。"
+    "testInstructions": "執行測試以確認此提供者能順利連線並傳回地址建議。此操作不會儲存任何顧客資料。",
+    "configureBeforeActivatingHeadline": "需要設定",
+    "configureBeforeActivatingMessage": "在結帳流程中啟用 %0% 之前，請先設定其憑證。",
+    "setupRequired": "需要設定"
   }
 }

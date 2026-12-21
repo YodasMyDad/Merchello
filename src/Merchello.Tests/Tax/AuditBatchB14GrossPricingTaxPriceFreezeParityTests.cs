@@ -14,6 +14,9 @@ using Merchello.Core.Checkout.Services;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Discounts.Models;
+using Merchello.Core.Discounts.Services.Interfaces;
+using Merchello.Core.Discounts.Services.Parameters;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Markets.Dtos;
@@ -560,7 +563,7 @@ public class AuditBatchB14GrossPricingTaxPriceFreezeParityTests : IClassFixture<
         var sliderVc = File.ReadAllText(Path.Combine(repoRoot, "src", "Merchello.Site", "Shared", "Components", "PriceRangeSlider", "PriceRangeSliderViewComponent.cs"));
 
         pdpView.ShouldNotContain("CalculateDisplayPrice");
-        pdpView.ShouldContain("GetDisplayPriceAsync");
+        pdpView.ShouldContain("ResolveDisplayPriceAsync");
         pdpView.ShouldContain("GetDisplayPriceAdjustment");
         categoryView.ShouldContain("GetCatalogPriceDisplayMultiplier");
         sliderVc.ShouldContain("GetCatalogPriceDisplayMultiplier");
@@ -609,6 +612,129 @@ public class AuditBatchB14GrossPricingTaxPriceFreezeParityTests : IClassFixture<
         display.Discount.ShouldBe(10.00m);
         display.Total.ShouldBe(90.00m);
         (display.SubTotal - display.Discount + display.Shipping).ShouldBe(display.Total);
+    }
+
+    [Theory]
+    [InlineData(true, 100.00, 0.00)]
+    [InlineData(false, 105.00, 5.00)]
+    public async Task XB_01_GrossShipping_TaxExemptMember_WithFreeShippingDiscount_ChargesExactNetAndIsIdempotent(
+        bool isFullFreeShipping,
+        decimal expectedTotal,
+        decimal expectedNetShipping)
+    {
+        var storeSettings = _fixture.GetService<IMerchelloStoreSettingsService>();
+        var runtime = await storeSettings.GetRuntimeSettingsAsync();
+        var prevPricesInc = runtime.Merchello.PricesIncludeTax;
+        var prevShipInc = runtime.Merchello.ShippingPricesIncludeTax;
+        var prevHomeCountry = runtime.Merchello.HomeTaxCountryCode;
+        var prevDefaultCountry = runtime.Merchello.DefaultShippingCountry;
+        var prevStoreCurrency = runtime.Merchello.StoreCurrencyCode;
+
+        try
+        {
+            runtime.Merchello.PricesIncludeTax = true;
+            runtime.Merchello.ShippingPricesIncludeTax = true;
+            runtime.Merchello.HomeTaxCountryCode = "GB";
+            runtime.Merchello.DefaultShippingCountry = "GB";
+            runtime.Merchello.StoreCurrencyCode = "GBP";
+
+            var checkoutService = _fixture.GetService<ICheckoutService>();
+            var checkoutDiscountService = _fixture.GetService<ICheckoutDiscountService>();
+            var discountService = _fixture.GetService<IDiscountService>();
+            var invoiceService = _fixture.GetService<IInvoiceService>();
+
+            var builder = _fixture.CreateDataBuilder();
+            var taxGroup = builder.CreateTaxGroup("UK VAT 20%", 20m);
+            var warehouse = builder.CreateWarehouse("UK WH", "GB");
+            builder.AddServiceRegion(warehouse, "GB");
+            var productType = builder.CreateProductType("Goods", "goods");
+            var root = builder.CreateProductRoot("B2B Saw", taxGroup, productType);
+            builder.AddWarehouseToProductRoot(root, warehouse);
+            var product = builder.CreateProduct("B2B Saw Pro", root, price: 120m);
+            builder.CreateProductWarehouse(product, warehouse, stock: 50);
+            builder.CreateShippingOption("UK Courier", warehouse, fixedCost: 12m);
+
+            var customer = builder.CreateCustomer("b2b-free-ship@exempt.co.uk", "B2B", "Buyer");
+            customer.TaxExempt = true;
+            customer.MemberKey = Guid.NewGuid();
+            await builder.SaveChangesAsync();
+
+            var createdDiscount = await discountService.CreateAsync(new CreateDiscountParameters
+            {
+                Name = isFullFreeShipping ? "100% Free Shipping" : "50% Off Shipping",
+                Category = DiscountCategory.FreeShipping,
+                Method = DiscountMethod.Automatic,
+                ValueType = isFullFreeShipping ? DiscountValueType.Free : DiscountValueType.Percentage,
+                Value = isFullFreeShipping ? 0m : 50m,
+                StartsAt = DateTime.UtcNow.AddDays(-1),
+                FreeShippingConfig = new CreateFreeShippingParameters
+                {
+                    CountryScope = FreeShippingCountryScope.AllCountries
+                }
+            });
+            createdDiscount.Success.ShouldBeTrue();
+
+            var basket = checkoutService.CreateBasket("GBP", "£");
+            basket.CustomerId = customer.Id;
+            basket.PricesIncludeTax = true;
+            var lineItem = checkoutService.CreateLineItem(product, 1);
+            await checkoutService.AddToBasketAsync(basket, lineItem, "GB");
+            await checkoutService.CalculateBasketAsync(new CalculateBasketParameters
+            {
+                Basket = basket,
+                CountryCode = "GB",
+                ShippingAmountOverride = 12m
+            });
+
+            // Pass 1 & Pass 2 must produce identical totals (no oscillation across refreshes).
+            var pass1 = await checkoutDiscountService.RefreshPromotionalDiscountsAsync(basket, "GB");
+            pass1.Success.ShouldBeTrue();
+            basket.Total.ShouldBe(expectedTotal);
+            basket.Tax.ShouldBe(0m);
+            var pass1ShippingDiscount = basket.LineItems.Where(li => li.IsShippingDiscount()).Sum(li => Math.Abs(li.Amount));
+            (basket.Shipping - pass1ShippingDiscount).ShouldBe(expectedNetShipping);
+
+            var pass2 = await checkoutDiscountService.RefreshPromotionalDiscountsAsync(basket, "GB");
+            pass2.Success.ShouldBeTrue();
+            basket.Total.ShouldBe(expectedTotal);
+            basket.Tax.ShouldBe(0m);
+            var pass2ShippingDiscount = basket.LineItems.Where(li => li.IsShippingDiscount()).Sum(li => Math.Abs(li.Amount));
+            (basket.Shipping - pass2ShippingDiscount).ShouldBe(expectedNetShipping);
+
+            Address CreateGbAddress() => new()
+            {
+                Name = "B2B Buyer",
+                Email = "b2b-free-ship@exempt.co.uk",
+                AddressOne = "1 Commerce Way",
+                TownCity = "Manchester",
+                PostalCode = "M1 1AA",
+                Country = "United Kingdom",
+                CountryCode = "GB"
+            };
+
+            var session = new CheckoutSession
+            {
+                BasketId = basket.Id,
+                BillingAddress = CreateGbAddress(),
+                ShippingAddress = CreateGbAddress(),
+                ShippingSameAsBilling = true
+            };
+
+            var invoiceResult = await invoiceService.CreateOrderFromBasketAsync(basket, session);
+            invoiceResult.Success.ShouldBeTrue(string.Join("; ", invoiceResult.Messages.Select(m => m.Message)));
+            var invoice = invoiceResult.ResultObject!;
+
+            invoice.Total.ShouldBe(expectedTotal);
+            invoice.Tax.ShouldBe(0m);
+        }
+        finally
+        {
+            runtime.Merchello.PricesIncludeTax = prevPricesInc;
+            runtime.Merchello.ShippingPricesIncludeTax = prevShipInc;
+            runtime.Merchello.HomeTaxCountryCode = prevHomeCountry;
+            runtime.Merchello.DefaultShippingCountry = prevDefaultCountry;
+            runtime.Merchello.StoreCurrencyCode = prevStoreCurrency;
+        }
     }
 
     private static string FindRepoRoot()

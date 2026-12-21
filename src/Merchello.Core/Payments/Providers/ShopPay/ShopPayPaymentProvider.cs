@@ -102,6 +102,58 @@ public partial class ShopPayPaymentProvider(
         }
         """;
 
+    private const string OrderRefundLookupQuery = """
+        query GetShopPayOrderForRefund($id: ID!) {
+          order(id: $id) {
+            id
+            currencyCode
+            transactions(first: 10) {
+              id
+              kind
+              status
+              gateway
+              amountSet {
+                presentmentMoney {
+                  amount
+                  currencyCode
+                }
+                shopMoney {
+                  amount
+                  currencyCode
+                }
+              }
+            }
+          }
+        }
+        """;
+
+    private const string OrderSearchForRefundQuery = """
+        query FindShopPayOrderForRefund($query: String!) {
+          orders(first: 1, query: $query) {
+            nodes {
+              id
+              currencyCode
+              transactions(first: 10) {
+                id
+                kind
+                status
+                gateway
+                amountSet {
+                  presentmentMoney {
+                    amount
+                    currencyCode
+                  }
+                  shopMoney {
+                    amount
+                    currencyCode
+                  }
+                }
+              }
+            }
+          }
+        }
+        """;
+
     private const string OrderReconciliationQuery = """
         query GetShopPayOrderForReconciliation($id: ID!) {
           order(id: $id) {
@@ -651,50 +703,142 @@ public partial class ShopPayPaymentProvider(
         try
         {
             var adminUrl = BuildAdminGraphQlUrl(config);
+            var trimmedTxId = request.TransactionId.Trim();
 
-            // 1. Look up receipt and Shopify order via Admin GraphQL
-            var receiptQuery = new ShopPayGraphQlRequest
+            string? orderId = null;
+            string? orderCurrency = null;
+            string? parentTransactionId = null;
+            string? parentGateway = null;
+            decimal? parentAmount = null;
+
+            var isDirectOrderId = trimmedTxId.StartsWith("gid://shopify/Order/", StringComparison.OrdinalIgnoreCase) ||
+                                  trimmedTxId.All(char.IsAsciiDigit);
+
+            if (isDirectOrderId)
             {
-                Query = ReceiptLookupQuery,
-                Variables = new Dictionary<string, object?>
+                var orderQuery = new ShopPayGraphQlRequest
                 {
-                    ["token"] = request.TransactionId.Trim()
+                    Query = OrderRefundLookupQuery,
+                    Variables = new Dictionary<string, object?>
+                    {
+                        ["id"] = NormalizeShopifyGid(trimmedTxId, "Order")
+                    }
+                };
+
+                var (orderOk, orderDoc, orderError, orderErrorCode) = await SendGraphQlAsync(
+                    endpointUrl: adminUrl,
+                    accessTokenHeaderName: "X-Shopify-Access-Token",
+                    accessToken: config.AdminAccessToken,
+                    graphQlRequest: orderQuery,
+                    idempotencyKey: null,
+                    cancellationToken: cancellationToken);
+
+                if (!orderOk || orderDoc is null)
+                {
+                    return RefundResult.Failure(orderError ?? "Failed to look up Shop Pay order.", orderErrorCode);
                 }
-            };
 
-            var (receiptOk, receiptDoc, receiptError, receiptErrorCode) = await SendGraphQlAsync(
-                endpointUrl: adminUrl,
-                accessTokenHeaderName: "X-Shopify-Access-Token",
-                accessToken: config.AdminAccessToken,
-                graphQlRequest: receiptQuery,
-                idempotencyKey: null,
-                cancellationToken: cancellationToken);
+                using (orderDoc)
+                {
+                    if (!TryGetObjectProperty(orderDoc.RootElement, "data", out var dataElement) ||
+                        !TryGetObjectProperty(dataElement, "order", out var orderElement))
+                    {
+                        return RefundResult.Failure(
+                            $"No Shopify order found for Shop Pay order ID '{request.TransactionId}'.");
+                    }
 
-            if (!receiptOk || receiptDoc is null)
-            {
-                return RefundResult.Failure(receiptError ?? "Failed to look up Shop Pay receipt.", receiptErrorCode);
+                    orderId = GetStringProperty(orderElement, "id");
+                    orderCurrency = GetStringProperty(orderElement, "currencyCode");
+                    (parentTransactionId, parentGateway, parentAmount, var parentCurrency) = ExtractParentTransaction(orderElement);
+                    orderCurrency ??= parentCurrency;
+                }
             }
-
-            string? orderId;
-            string? orderCurrency;
-            string? parentTransactionId;
-            string? parentGateway;
-            decimal? parentAmount;
-
-            using (receiptDoc)
+            else
             {
-                if (!TryGetObjectProperty(receiptDoc.RootElement, "data", out var dataElement) ||
-                    !TryGetObjectProperty(dataElement, "shopPayPaymentRequestReceipt", out var receiptElement) ||
-                    !TryGetObjectProperty(receiptElement, "order", out var orderElement))
+                // 1. Look up receipt and Shopify order via Admin GraphQL
+                var receiptQuery = new ShopPayGraphQlRequest
                 {
-                    return RefundResult.Failure(
-                        $"No Shopify order found for Shop Pay receipt '{request.TransactionId}'.");
+                    Query = ReceiptLookupQuery,
+                    Variables = new Dictionary<string, object?>
+                    {
+                        ["token"] = trimmedTxId
+                    }
+                };
+
+                var (receiptOk, receiptDoc, receiptError, receiptErrorCode) = await SendGraphQlAsync(
+                    endpointUrl: adminUrl,
+                    accessTokenHeaderName: "X-Shopify-Access-Token",
+                    accessToken: config.AdminAccessToken,
+                    graphQlRequest: receiptQuery,
+                    idempotencyKey: null,
+                    cancellationToken: cancellationToken);
+
+                if (!receiptOk || receiptDoc is null)
+                {
+                    return RefundResult.Failure(receiptError ?? "Failed to look up Shop Pay receipt.", receiptErrorCode);
                 }
 
-                orderId = GetStringProperty(orderElement, "id");
-                orderCurrency = GetStringProperty(orderElement, "currencyCode");
-                (parentTransactionId, parentGateway, parentAmount, var parentCurrency) = ExtractParentTransaction(orderElement);
-                orderCurrency ??= parentCurrency;
+                using (receiptDoc)
+                {
+                    if (TryGetObjectProperty(receiptDoc.RootElement, "data", out var dataElement) &&
+                        TryGetObjectProperty(dataElement, "shopPayPaymentRequestReceipt", out var receiptElement) &&
+                        TryGetObjectProperty(receiptElement, "order", out var orderElement))
+                    {
+                        orderId = GetStringProperty(orderElement, "id");
+                        orderCurrency = GetStringProperty(orderElement, "currencyCode");
+                        (parentTransactionId, parentGateway, parentAmount, var parentCurrency) = ExtractParentTransaction(orderElement);
+                        orderCurrency ??= parentCurrency;
+                    }
+                }
+
+                // 2. Fallback for async-settled (PROCESSING -> orders/paid webhook) payments whose
+                // TransactionId is a checkout_token or source_identifier rather than a receipt token.
+                if (string.IsNullOrWhiteSpace(orderId))
+                {
+                    var safeTerm = EscapeShopifySearchValue(trimmedTxId);
+                    var searchQuery = new ShopPayGraphQlRequest
+                    {
+                        Query = OrderSearchForRefundQuery,
+                        Variables = new Dictionary<string, object?>
+                        {
+                            ["query"] = $"checkout_token:{safeTerm} OR source_identifier:{safeTerm}"
+                        }
+                    };
+
+                    var (searchOk, searchDoc, _, _) = await SendGraphQlAsync(
+                        endpointUrl: adminUrl,
+                        accessTokenHeaderName: "X-Shopify-Access-Token",
+                        accessToken: config.AdminAccessToken,
+                        graphQlRequest: searchQuery,
+                        idempotencyKey: null,
+                        cancellationToken: cancellationToken);
+
+                    if (searchOk && searchDoc is not null)
+                    {
+                        using (searchDoc)
+                        {
+                            if (TryGetObjectProperty(searchDoc.RootElement, "data", out var searchData) &&
+                                TryGetObjectProperty(searchData, "orders", out var ordersElement) &&
+                                ordersElement.TryGetProperty("nodes", out var nodesElement) &&
+                                nodesElement.ValueKind == JsonValueKind.Array &&
+                                nodesElement.GetArrayLength() > 0 &&
+                                nodesElement[0].ValueKind == JsonValueKind.Object)
+                            {
+                                var matchedOrder = nodesElement[0];
+                                orderId = GetStringProperty(matchedOrder, "id");
+                                orderCurrency = GetStringProperty(matchedOrder, "currencyCode");
+                                (parentTransactionId, parentGateway, parentAmount, var parentCurrency) = ExtractParentTransaction(matchedOrder);
+                                orderCurrency ??= parentCurrency;
+                            }
+                        }
+                    }
+
+                    if (string.IsNullOrWhiteSpace(orderId))
+                    {
+                        return RefundResult.Failure(
+                            $"No Shopify order found for Shop Pay receipt '{request.TransactionId}'.");
+                    }
+                }
             }
 
             if (string.IsNullOrWhiteSpace(orderId))
@@ -1499,6 +1643,14 @@ public partial class ShopPayPaymentProvider(
         }
 
         return (total, hasAny, currency);
+    }
+
+    private static string EscapeShopifySearchValue(string value)
+    {
+        var sanitized = value
+            .Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("\"", "\\\"", StringComparison.Ordinal);
+        return $"\"{sanitized}\"";
     }
 
     private static string NormalizeShopifyGid(string rawId, string resourceType)

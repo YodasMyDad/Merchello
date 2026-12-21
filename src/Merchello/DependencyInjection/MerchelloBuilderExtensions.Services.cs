@@ -11,7 +11,12 @@ using Merchello.Core.AddressLookup.Providers;
 using Merchello.Core.AddressLookup.Providers.Interfaces;
 using Merchello.Core.AddressLookup.Services;
 using Merchello.Core.AddressLookup.Services.Interfaces;
+using Merchello.Core.ApiKeys.Factories;
+using Merchello.Core.ApiKeys.Services;
+using Merchello.Core.ApiKeys.Services.Interfaces;
 using Merchello.Core.Auditing.Factories;
+using Merchello.Core.Auditing.Services;
+using Merchello.Core.Auditing.Services.Interfaces;
 using Merchello.Core.Authorization.Services;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Caching.Refreshers;
@@ -102,6 +107,12 @@ using Merchello.Core.Protocols.Webhooks;
 using Merchello.Core.Protocols.Webhooks.Interfaces;
 using Merchello.Core.Reporting.Services;
 using Merchello.Core.Reporting.Services.Interfaces;
+using Merchello.Core.Returns.Factories;
+using Merchello.Core.Returns.Services;
+using Merchello.Core.Returns.Services.Interfaces;
+using Merchello.Core.Seo.Factories;
+using Merchello.Core.Seo.Services;
+using Merchello.Core.Seo.Services.Interfaces;
 using Merchello.Core.Settings.Factories;
 using Merchello.Core.Settings.Services;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -180,6 +191,8 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddSingleton<IMerchelloPermissionEvaluator, MerchelloPermissionEvaluator>();
         builder.Services.AddScoped<IRefundAuthorizationService, RefundAuthorizationService>();
         builder.Services.AddScoped<IMerchelloCurrentUserPermissionService, MerchelloCurrentUserPermissionService>();
+        builder.Services.AddSingleton<CommerceApiKeyFactory>();
+        builder.Services.AddScoped<ICommerceApiKeyService, CommerceApiKeyService>();
 
         // =====================================================
         // Factories (Singletons - stateless object creators)
@@ -204,16 +217,20 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddSingleton<ProductFilterGroupFactory>();
         builder.Services.AddSingleton<ProductFilterFactory>();
         builder.Services.AddSingleton<ProductOptionFactory>();
+        builder.Services.AddSingleton<ProductTagFactory>();
         builder.Services.AddSingleton<InventoryMovementFactory>();
         builder.Services.AddSingleton<ProductFeedFactory>();
         builder.Services.AddSingleton<ProductSyncRunFactory>();
         builder.Services.AddSingleton<ProductSyncIssueFactory>();
+        builder.Services.AddSingleton<UrlRedirectFactory>();
+        builder.Services.AddSingleton<ProductUrlHistoryFactory>();
 
-        // Customers
+        // Customers & Compliance Auditing
         builder.Services.AddSingleton<CustomerFactory>();
         builder.Services.AddSingleton<CustomerAddressFactory>();
         builder.Services.AddSingleton<CustomerSegmentFactory>();
         builder.Services.AddSingleton<AuditTrailEntryFactory>();
+        builder.Services.AddSingleton<IAuditChangeDetector, AuditChangeDetector>();
 
         // DataSync (Store Migration & Import Studio)
         builder.Services.AddSingleton<DataSyncSessionFactory>();
@@ -229,6 +246,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddSingleton<DiscountFactory>();
         builder.Services.AddSingleton<GiftCardFactory>();
         builder.Services.AddSingleton<DraftOrderFactory>();
+        builder.Services.AddSingleton<ReturnFactory>();
 
         // Upsells
         builder.Services.AddSingleton<UpsellFactory>();
@@ -253,20 +271,25 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<IPriceFreezerService, PriceFreezerService>();
         builder.Services.AddScoped<IBasketCleanupService, BasketCleanupService>();
         builder.Services.AddScoped<IOrderConfirmationService, OrderConfirmationService>();
+        builder.Services.AddScoped<IOrderStatusLookupService, OrderStatusLookupService>();
         builder.Services.AddScoped<ICheckoutProtocolStateService, CheckoutProtocolStateService>();
         builder.Services.AddScoped<ICheckoutService, CheckoutService>();
         builder.Services.AddScoped(sp => new Lazy<ICheckoutService>(() => sp.GetRequiredService<ICheckoutService>()));
         builder.Services.AddScoped<ICheckoutDiscountService, CheckoutDiscountService>();
         builder.Services.AddScoped(sp => new Lazy<ICheckoutDiscountService>(() => sp.GetRequiredService<ICheckoutDiscountService>()));
+        builder.Services.AddScoped<IPendingDiscountCodeService, PendingDiscountCodeService>();
+        builder.Services.AddScoped<IOrderAttributionService, OrderAttributionService>();
         builder.Services.AddScoped<ICheckoutSessionService, CheckoutSessionService>();
         builder.Services.AddScoped<ICheckoutValidator, CheckoutValidator>();
         builder.Services.AddScoped<IInvoiceService, InvoiceService>();
         builder.Services.TryAddSingleton<IInvoiceNumberGenerator, SequentialInvoiceNumberGenerator>();
         builder.Services.AddScoped<ICustomOrderStatusService, CustomOrderStatusService>();
         builder.Services.AddScoped<IDocumentTemplateService, DocumentTemplateService>();
+        builder.Services.AddScoped<IDocumentHtmlToPdfRenderer, DocumentHtmlToPdfRenderer>();
         builder.Services.AddScoped<IOrderDocumentRenderer, PdfOrderDocumentRenderer>();
         builder.Services.AddScoped<IOrderExportRenderer, DefaultOrderExportRenderer>();
         builder.Services.AddScoped<IInvoiceEditService, InvoiceEditService>();
+        builder.Services.AddScoped<IOrderOpsService, OrderOpsService>();
         builder.Services.AddScoped<IInvoiceReminderService, InvoiceReminderService>();
         builder.Services.AddScoped<IUnpaidInvoiceExpirationService, UnpaidInvoiceExpirationService>();
         builder.Services.AddScoped<ILineItemService, LineItemService>();
@@ -278,6 +301,7 @@ internal static partial class MerchelloBuilderExtensions
 
         // Customers
         builder.Services.AddScoped<ICustomerService, CustomerService>();
+        builder.Services.AddScoped<ICustomerProfileService, CustomerProfileService>();
         builder.Services.AddScoped<ICustomerAddressService, CustomerAddressService>();
         builder.Services.AddScoped<ICustomerAccountService, CustomerAccountService>();
         builder.Services.AddScoped<ICustomerSegmentService, CustomerSegmentService>();
@@ -308,14 +332,20 @@ internal static partial class MerchelloBuilderExtensions
 
         // Products & Inventory
         builder.Services.AddScoped<IProductService, ProductService>();
+        builder.Services.AddScoped<IProductCatalogOpsService, ProductCatalogOpsService>();
         builder.Services.AddScoped<IProductFilterService, ProductFilterService>();
         builder.Services.AddScoped<IProductTypeService, ProductTypeService>();
         builder.Services.AddScoped<IProductCollectionService, ProductCollectionService>();
+        builder.Services.AddScoped<ISmartCollectionService, SmartCollectionService>();
+        builder.Services.AddScoped<IUrlRedirectService, UrlRedirectService>();
+        builder.Services.AddScoped<IProductSitemapService, ProductSitemapService>();
         builder.Services.AddScoped<IGoogleShoppingCategoryService, GoogleShoppingCategoryService>();
         builder.Services.AddScoped<IInventoryService, InventoryService>();
+        builder.Services.AddScoped<IBackorderPromotionService, BackorderPromotionService>();
         builder.Services.AddScoped<IProductFeedService, ProductFeedService>();
         builder.Services.AddScoped<IGoogleProductFeedGenerator, GoogleProductFeedGenerator>();
         builder.Services.AddScoped<IOpenAiProductFeedGenerator, OpenAiProductFeedGenerator>();
+        builder.Services.AddScoped<ISocialProductFeedGenerator, SocialProductFeedGenerator>();
         builder.Services.AddScoped<IGooglePromotionFeedGenerator, GooglePromotionFeedGenerator>();
         builder.Services.AddScoped<IProductFeedResolverRegistry, ProductFeedResolverRegistry>();
         builder.Services.AddScoped<IProductFeedMediaUrlResolver, ProductFeedMediaUrlResolver>();
@@ -416,6 +446,11 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<Core.Reviews.Services.Interfaces.IReviewService, Core.Reviews.Services.ReviewService>();
         builder.Services.AddScoped<Core.Customers.Services.Interfaces.IDsarExportContributor, Core.Reviews.Services.ReviewsDsarExportContributor>();
 
+        // Back-in-Stock Waitlist
+        builder.Services.AddSingleton<Core.BackInStock.Factories.BackInStockSubscriptionFactory>();
+        builder.Services.AddSingleton<Core.BackInStock.Services.Interfaces.IBackInStockNotificationTrigger, Core.BackInStock.Services.BackInStockNotificationTrigger>();
+        builder.Services.AddScoped<Core.BackInStock.Services.Interfaces.IBackInStockService, Core.BackInStock.Services.BackInStockService>();
+
         // Warehouses & Suppliers
         builder.Services.AddScoped<IWarehouseService, WarehouseService>();
         builder.Services.AddScoped<ISupplierService, SupplierService>();
@@ -436,7 +471,9 @@ internal static partial class MerchelloBuilderExtensions
 
         // Subscriptions, Bundles, Product Adapters, Custom Uploads, Search & Headless Catalog (P5)
         builder.Services.AddSingleton<Core.Subscriptions.Factories.SubscriptionFactory>();
+        builder.Services.AddSingleton<Core.Subscriptions.Factories.SellingPlanFactory>();
         builder.Services.AddScoped<Core.Subscriptions.Services.Interfaces.ISubscriptionService, Core.Subscriptions.Services.SubscriptionService>();
+        builder.Services.AddScoped<Core.Subscriptions.Services.Interfaces.ISellingPlanService, Core.Subscriptions.Services.SellingPlanService>();
         builder.Services.AddScoped<Core.Customers.Services.Interfaces.IDsarExportContributor, Core.Subscriptions.Services.SubscriptionInvoiceDsarExportContributor>();
         builder.Services.AddSingleton<Core.Products.Factories.ProductBundleFactory>();
         builder.Services.AddScoped<Core.Products.Services.Interfaces.IProductBundleService, Core.Products.Services.ProductBundleService>();
@@ -445,6 +482,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<Core.Checkout.Services.Interfaces.ICustomLineItemFileService, Core.Checkout.Services.CustomLineItemFileService>();
         builder.Services.AddSingleton<Core.Search.Providers.Interfaces.ISearchProviderManager, Core.Search.Providers.SearchProviderManager>();
         builder.Services.AddScoped<Core.Search.Services.Interfaces.IProductSearchService, Core.Search.Services.ProductSearchService>();
+        builder.Services.AddScoped<Core.Search.Services.Interfaces.IBackofficeGlobalSearchService, Core.Search.Services.BackofficeGlobalSearchService>();
         builder.Services.AddScoped<Core.Storefront.Services.Interfaces.IStorefrontCatalogService, Core.Storefront.Services.StorefrontCatalogService>();
 
         // Exchange Rates
@@ -453,9 +491,16 @@ internal static partial class MerchelloBuilderExtensions
 
         // Reporting
         builder.Services.AddScoped<IReportingService, ReportingService>();
+        builder.Services.AddScoped<IFinancialReportingService, FinancialReportingService>();
+        builder.Services.AddScoped<IReportExportService, ReportExportService>();
 
-        // Health Checks
+        // Returns (RMA)
+        builder.Services.AddScoped<IReturnService, ReturnService>();
+
+        // Health Checks & Compliance Audit Trail
         builder.Services.AddScoped<IHealthCheckService, HealthCheckService>();
+        builder.Services.AddScoped<IAuditUserContext, AuditUserContext>();
+        builder.Services.AddScoped<IAuditTrailService, AuditTrailService>();
 
         // Webhooks
         builder.Services.AddSingleton<IWebhookTopicRegistry, WebhookTopicRegistry>();
@@ -468,6 +513,8 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddSingleton<ICompiledEmailTemplateProvider, RazorCompiledEmailTemplateProvider>();
         builder.Services.AddSingleton<IEmailTemplateDiscoveryService, EmailTemplateDiscoveryService>();
         builder.Services.AddSingleton<IMjmlCompiler, MjmlCompiler>();
+        builder.Services.AddSingleton<IEmailContentSanitizer, EmailContentSanitizer>();
+        builder.Services.AddScoped<ICustomEmailCopyRenderer, CustomEmailCopyRenderer>();
         builder.Services.AddScoped<IEmailAttachmentResolver, EmailAttachmentResolver>();
         builder.Services.AddSingleton<IEmailAttachmentStorageService, EmailAttachmentStorageService>();
         builder.Services.AddScoped<IEmailConfigurationService, EmailConfigurationService>();
@@ -541,6 +588,7 @@ internal static partial class MerchelloBuilderExtensions
         // =====================================================
 
         builder.Services.AddScoped<ICheckoutMemberService, CheckoutMemberService>();
+        builder.Services.AddScoped<ICustomerAccountActivationService, CustomerAccountActivationService>();
         builder.Services.AddScoped<ICheckoutDtoMapper, CheckoutDtoMapper>();
         builder.Services.AddScoped<IStorefrontDtoMapper, StorefrontDtoMapper>();
         builder.Services.AddScoped<ICheckoutPaymentGuardService, CheckoutPaymentGuardService>();
@@ -552,6 +600,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<IOrdersRequestMapper, OrdersRequestMapper>();
         builder.Services.AddScoped<IDocumentRazorViewRenderer, DocumentRazorViewRenderer>();
         builder.Services.AddScoped<IMediaUrlResolver, MediaUrlResolver>();
+        builder.Services.AddScoped<IMediaContentResolver, UmbracoMediaContentResolver>();
         builder.Services.AddScoped<IStoreConfigSyncService, StoreConfigSyncService>();
 
         // Front-End Rendering

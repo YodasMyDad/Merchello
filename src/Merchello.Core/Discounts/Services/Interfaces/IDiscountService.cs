@@ -234,4 +234,44 @@ public interface IDiscountService
         Guid invoiceId,
         CancellationToken ct = default) =>
         Task.FromResult(false);
+
+    /// <summary>
+    /// Streams bulk coupon codes belonging to a discount in bounded keyset chunks without loading all rows into memory.
+    /// </summary>
+    IAsyncEnumerable<DiscountCouponCode> StreamBulkCouponCodesAsync(
+        Guid discountId,
+        string? batchName = null,
+        bool? redeemedOnly = null,
+        CancellationToken ct = default) =>
+        EmptyCouponCodeStreamAsync();
+
+    private static async IAsyncEnumerable<DiscountCouponCode> EmptyCouponCodeStreamAsync()
+    {
+        await Task.CompletedTask;
+        yield break;
+    }
+
+    /// <summary>
+    /// Checks whether the customer or email address has any prior non-deleted, non-cancelled orders in the active store
+    /// (excluding unpaid retry invoices belonging to <paramref name="excludeBasketId"/>).
+    /// Used to enforce <see cref="Discount.FirstOrderOnly"/>.
+    /// </summary>
+    Task<bool> HasPriorOrdersAsync(
+        Guid? customerId,
+        string? email,
+        Guid? excludeBasketId = null,
+        CancellationToken ct = default) =>
+        Task.FromResult(false);
+
+    /// <summary>
+    /// Checks whether the customer or email address has any prior non-deleted, non-cancelled orders in the active store,
+    /// also excluding <paramref name="excludeInvoiceId"/> when re-evaluating an existing invoice.
+    /// </summary>
+    Task<bool> HasPriorOrdersAsync(
+        Guid? customerId,
+        string? email,
+        Guid? excludeBasketId,
+        Guid? excludeInvoiceId,
+        CancellationToken ct = default) =>
+        HasPriorOrdersAsync(customerId, email, excludeBasketId, ct);
 }

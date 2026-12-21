@@ -10,6 +10,7 @@ import type {
   ProductListParams,
   ProductTypeDto,
   ProductCollectionDto,
+  ProductTagDto,
   ProductColumnKey,
 } from "@products/types/product.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
@@ -17,6 +18,8 @@ import { getStoreSettings } from "@api/store-settings.js";
 import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagination.types.js";
 import type { SelectOption } from "@shared/types/index.js";
 import { MERCHELLO_CREATE_PRODUCT_MODAL } from "@products/modals/create-product-modal.token.js";
+import { MERCHELLO_CLONE_PRODUCT_MODAL } from "@products/modals/product-clone-modal.token.js";
+import { MERCHELLO_BULK_EDIT_PRODUCTS_MODAL } from "@products/modals/product-bulk-edit-modal.token.js";
 import { navigateToProductDetail } from "@shared/utils/navigation.js";
 import "@shared/components/pagination.element.js";
 import "@shared/components/merchello-empty-state.element.js";
@@ -50,6 +53,9 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
   @state() private _pendingSearchTerm: string = "";
   @state() private _productTypeId: string = "";
   @state() private _collectionId: string = "";
+  @state() private _vendorFilter: string = "";
+  @state() private _tagFilter: string = "";
+  @state() private _statusFilter: string = "all";
   @state() private _availability: string = "all";
   @state() private _stockStatus: string = "all";
   @state() private _sortBy: ProductSortBy = "name";
@@ -57,12 +63,17 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
   #permissions = new MerchelloPermissionsController(this);
   @state() private _productTypes: ProductTypeDto[] = [];
   @state() private _collections: ProductCollectionDto[] = [];
+  @state() private _vendors: string[] = [];
+  @state() private _tags: ProductTagDto[] = [];
 
   private _searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   #loadRequestId = 0;
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #isConnected = false;
+  #selectedProductMetadata = new Map<string, ProductListItemDto>();
+
+  private static readonly MAX_BULK_EDIT_PRODUCTS = 200;
 
   constructor() {
     super();
@@ -75,10 +86,19 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
   }
 
   #handleStoreChanged = (): void => {
-    this._selectedProducts = new Set();
+    this._clearSelection();
+    this._productTypeId = "";
+    this._collectionId = "";
+    this._vendorFilter = "";
+    this._tagFilter = "";
     this._page = 1;
     void this._initializeAndLoad();
   };
+
+  private _clearSelection(): void {
+    this._selectedProducts = new Set();
+    this.#selectedProductMetadata.clear();
+  }
 
   override connectedCallback(): void {
     super.connectedCallback();
@@ -94,6 +114,9 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
     const search = params.get("search") ?? "";
     const type = params.get("type") ?? "";
     const collection = params.get("collection") ?? "";
+    const vendor = params.get("vendor") ?? "";
+    const tag = params.get("tag") ?? "";
+    const status = params.get("status") ?? "all";
     const availability = params.get("availability") ?? "all";
     const stock = params.get("stock") ?? "all";
     const sortBy = params.get("sortBy");
@@ -104,10 +127,21 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
     this._pendingSearchTerm = search;
     this._productTypeId = type;
     this._collectionId = collection;
+    this._vendorFilter = vendor;
+    this._tagFilter = tag;
+    this._statusFilter = ["all", "active", "draft", "archived"].includes(status) ? status : "all";
     this._availability = ["all", "available", "unavailable"].includes(availability) ? availability : "all";
     this._stockStatus = ["all", "in-stock", "low-stock", "out-of-stock"].includes(stock) ? stock : "all";
-    this._sortBy = sortBy === "price" ? "price" : "name";
-    this._sortDir = sortDir === "desc" ? "desc" : "asc";
+    this._sortBy =
+      sortBy === "price" || sortBy === "datecreated" || sortBy === "dateupdated" || sortBy === "popularity"
+        ? sortBy
+        : "name";
+    this._sortDir =
+      this._sortBy === "datecreated" || this._sortBy === "dateupdated" || this._sortBy === "popularity"
+        ? "desc"
+        : sortDir === "desc"
+          ? "desc"
+          : "asc";
     this._page = Number.isFinite(page) && page >= 1 ? page : 1;
   }
 
@@ -125,6 +159,9 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
     setOrDelete("search", this._searchTerm.trim());
     setOrDelete("type", this._productTypeId);
     setOrDelete("collection", this._collectionId);
+    setOrDelete("vendor", this._vendorFilter);
+    setOrDelete("tag", this._tagFilter);
+    setOrDelete("status", this._statusFilter, "all");
     setOrDelete("availability", this._availability, "all");
     setOrDelete("stock", this._stockStatus, "all");
     setOrDelete("sortBy", this._sortBy, "name");
@@ -154,14 +191,18 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
   }
 
   private async _loadFilterOptions(): Promise<void> {
-    const [typesResult, collectionsResult] = await Promise.all([
+    const [typesResult, collectionsResult, vendorsResult, tagsResult] = await Promise.all([
       MerchelloApi.getProductTypes(),
       MerchelloApi.getProductCollections(),
+      MerchelloApi.getProductVendors(undefined, 100),
+      MerchelloApi.getProductTags(undefined, 100),
     ]);
 
     if (!this.#isConnected) return;
     if (typesResult.data) this._productTypes = typesResult.data;
     if (collectionsResult.data) this._collections = collectionsResult.data;
+    if (vendorsResult.data) this._vendors = vendorsResult.data;
+    if (tagsResult.data) this._tags = tagsResult.data;
   }
 
   private async _loadProducts(): Promise<void> {
@@ -180,6 +221,9 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
     if (this._searchTerm.trim()) params.search = this._searchTerm.trim();
     if (this._productTypeId) params.productTypeId = this._productTypeId;
     if (this._collectionId) params.collectionId = this._collectionId;
+    if (this._vendorFilter) params.vendor = this._vendorFilter;
+    if (this._tagFilter) params.tag = this._tagFilter;
+    if (this._statusFilter !== "all") params.status = this._statusFilter as ProductListParams["status"];
     if (this._availability !== "all") params.availability = this._availability as ProductListParams["availability"];
     if (this._stockStatus !== "all") params.stockStatus = this._stockStatus as ProductListParams["stockStatus"];
 
@@ -197,10 +241,12 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
       this._products = data.items;
       this._totalItems = data.totalItems;
       this._totalPages = data.totalPages;
-      const visibleIds = new Set(data.items.map((item) => item.id));
-      this._selectedProducts = new Set(
-        Array.from(this._selectedProducts).filter((id) => visibleIds.has(id)),
-      );
+      // Preserve cross-page selection and refresh metadata for any selected items visible on this page
+      for (const item of data.items) {
+        if (this._selectedProducts.has(item.id)) {
+          this.#selectedProductMetadata.set(item.id, item);
+        }
+      }
     }
 
     this._isLoading = false;
@@ -235,6 +281,24 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
     this._loadProducts();
   }
 
+  private _handleSortSelectChange(e: Event): void {
+    const value = (e.target as HTMLSelectElement).value;
+    const [rawBy, rawDir] = value.split(":");
+    this._sortBy =
+      rawBy === "price" || rawBy === "datecreated" || rawBy === "dateupdated" || rawBy === "popularity"
+        ? rawBy
+        : "name";
+    this._sortDir = rawDir === "desc" ? "desc" : "asc";
+    this._page = 1;
+    this._loadProducts();
+  }
+
+  private _handleStatusFilterChange(e: Event): void {
+    this._statusFilter = (e.target as HTMLSelectElement).value;
+    this._page = 1;
+    this._loadProducts();
+  }
+
   private _handleProductTypeChange(e: Event): void {
     this._productTypeId = (e.target as HTMLSelectElement).value;
     this._page = 1;
@@ -243,6 +307,18 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
 
   private _handleCollectionChange(e: Event): void {
     this._collectionId = (e.target as HTMLSelectElement).value;
+    this._page = 1;
+    this._loadProducts();
+  }
+
+  private _handleVendorChange(e: Event): void {
+    this._vendorFilter = (e.target as HTMLSelectElement).value;
+    this._page = 1;
+    this._loadProducts();
+  }
+
+  private _handleTagChange(e: Event): void {
+    this._tagFilter = (e.target as HTMLSelectElement).value;
     this._page = 1;
     this._loadProducts();
   }
@@ -274,7 +350,22 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
   }
 
   private _handleSelectionChange(e: CustomEvent<ProductSelectionChangeEventDetail>): void {
-    this._selectedProducts = new Set(e.detail.selectedIds);
+    const nextSelected = new Set(e.detail.selectedIds);
+    const productsById = new Map(this._products.map((p) => [p.id, p]));
+
+    for (const id of nextSelected) {
+      const product = productsById.get(id);
+      if (product) {
+        this.#selectedProductMetadata.set(id, product);
+      }
+    }
+    for (const cachedId of Array.from(this.#selectedProductMetadata.keys())) {
+      if (!nextSelected.has(cachedId)) {
+        this.#selectedProductMetadata.delete(cachedId);
+      }
+    }
+
+    this._selectedProducts = nextSelected;
     this.requestUpdate();
   }
 
@@ -290,6 +381,9 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
       this._searchTerm.trim() ||
       this._productTypeId ||
       this._collectionId ||
+      this._vendorFilter ||
+      this._tagFilter ||
+      this._statusFilter !== "all" ||
       this._availability !== "all" ||
       this._stockStatus !== "all"
     );
@@ -304,10 +398,13 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
     this._searchTerm = "";
     this._productTypeId = "";
     this._collectionId = "";
+    this._vendorFilter = "";
+    this._tagFilter = "";
+    this._statusFilter = "all";
     this._availability = "all";
     this._stockStatus = "all";
     this._page = 1;
-    this._selectedProducts = new Set();
+    this._clearSelection();
     this._loadProducts();
   }
 
@@ -347,7 +444,16 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
 
     const selectedIds = Array.from(this._selectedProducts);
     const selectedProductsById = new Map(this._products.map((product) => [product.id, product]));
-    const productRootIds = selectedIds.map((id) => selectedProductsById.get(id)?.productRootId ?? id);
+    const productRootIds = Array.from(
+      new Set(
+        selectedIds.map(
+          (id) =>
+            this.#selectedProductMetadata.get(id)?.productRootId ??
+            selectedProductsById.get(id)?.productRootId ??
+            id,
+        ),
+      ),
+    );
 
     let successCount = 0;
     let errorCount = 0;
@@ -408,7 +514,7 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
       });
     }
 
-    this._selectedProducts = new Set();
+    this._clearSelection();
     await this._loadProducts();
   }
 
@@ -423,7 +529,181 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
     }
   }
 
-  private _tableColumns: ProductColumnKey[] = ["select", "rootName", "productType", "sku", "price", "purchaseable", "variants"];
+  private _getSelectedProductRootIds(): string[] {
+    const selectedById = new Map(this._products.map((p) => [p.id, p]));
+    return Array.from(
+      new Set(
+        Array.from(this._selectedProducts)
+          .map(
+            (id) =>
+              this.#selectedProductMetadata.get(id)?.productRootId ??
+              selectedById.get(id)?.productRootId ??
+              id,
+          )
+          .filter((id): id is string => !!id),
+      ),
+    );
+  }
+
+  private async _handleBulkEditSelected(): Promise<void> {
+    const productRootIds = this._getSelectedProductRootIds();
+    if (productRootIds.length === 0) return;
+
+    if (productRootIds.length > MerchelloProductsListElement.MAX_BULK_EDIT_PRODUCTS) {
+      this.#notificationContext?.peek("warning", {
+        data: {
+          headline: localizeTerm(this, "merchelloProducts_bulkEditLimitHeadline", "Selection exceeds bulk edit limit"),
+          message: localizeTerm(
+            this,
+            "merchelloProducts_bulkEditLimitMessage",
+            "Bulk edit supports up to %0% products at once. You currently have %1% selected.",
+            MerchelloProductsListElement.MAX_BULK_EDIT_PRODUCTS,
+            productRootIds.length,
+          ),
+        },
+      });
+      return;
+    }
+
+    const modal = this.#modalManager?.open(this, MERCHELLO_BULK_EDIT_PRODUCTS_MODAL, {
+      data: { productRootIds },
+    });
+
+    const value = await modal?.onSubmit().catch(() => undefined);
+    if (!this.#isConnected || !value?.isSaved || !value.result) return;
+
+    const summary = value.result;
+    const hasWarnings = summary.errors.length > 0 || summary.skippedCount > 0;
+    this.#notificationContext?.peek(hasWarnings ? "warning" : "positive", {
+      data: {
+        headline: localizeTerm(this, "merchelloProducts_bulkEditCompleteHeadline", "Bulk edit complete"),
+        message: hasWarnings
+          ? localizeTerm(
+              this,
+              "merchelloProducts_bulkEditCompleteWithSkippedMessage",
+              "Updated %0% product(s) (%1% variant(s)). Skipped %2% product(s).",
+              summary.processedRootCount,
+              summary.updatedVariantCount,
+              summary.skippedCount,
+            )
+          : localizeTerm(
+              this,
+              "merchelloProducts_bulkEditCompleteMessage",
+              "Updated %0% product(s) (%1% variant(s)).",
+              summary.processedRootCount,
+              summary.updatedVariantCount,
+            ),
+      },
+    });
+
+    this._clearSelection();
+    await Promise.all([this._loadFilterOptions(), this._loadProducts()]);
+  }
+
+  private async _handleCloneSelected(): Promise<void> {
+    if (this._selectedProducts.size !== 1) return;
+    const selectedId = Array.from(this._selectedProducts)[0];
+    const selectedProduct =
+      this.#selectedProductMetadata.get(selectedId) ??
+      this._products.find((p) => p.id === selectedId);
+    if (!selectedProduct) return;
+
+    const modal = this.#modalManager?.open(this, MERCHELLO_CLONE_PRODUCT_MODAL, {
+      data: {
+        productRootId: selectedProduct.productRootId || selectedProduct.id,
+        productName: selectedProduct.rootName,
+        isDigitalProduct: selectedProduct.isDigitalProduct,
+      },
+    });
+
+    const value = await modal?.onSubmit().catch(() => undefined);
+    if (!this.#isConnected || !value?.isCloned || !value.clonedProductId) return;
+
+    this.#notificationContext?.peek("positive", {
+      data: {
+        headline: localizeTerm(this, "merchelloProducts_productClonedHeadline", "Product cloned"),
+        message: localizeTerm(
+          this,
+          "merchelloProducts_productClonedMessage",
+          "Created draft copy '%0%'.",
+          value.clonedProductName ?? "",
+        ),
+      },
+    });
+
+    navigateToProductDetail(value.clonedProductId);
+  }
+
+  private _tableColumns: ProductColumnKey[] = ["select", "rootName", "productType", "sku", "price", "status", "purchaseable", "variants"];
+
+  private _getStatusFilterOptions(): SelectOption[] {
+    return [
+      {
+        name: localizeTerm(this, "merchelloProducts_allStatuses", "All Statuses"),
+        value: "all",
+        selected: this._statusFilter === "all",
+      },
+      {
+        name: localizeTerm(this, "merchelloStatus_active", "Active"),
+        value: "active",
+        selected: this._statusFilter === "active",
+      },
+      {
+        name: localizeTerm(this, "merchelloStatus_draft", "Draft"),
+        value: "draft",
+        selected: this._statusFilter === "draft",
+      },
+      {
+        name: localizeTerm(this, "merchelloStatus_archived", "Archived"),
+        value: "archived",
+        selected: this._statusFilter === "archived",
+      },
+    ];
+  }
+
+  private _getSortOptions(): SelectOption[] {
+    const currentKey =
+      this._sortBy === "datecreated" || this._sortBy === "dateupdated" || this._sortBy === "popularity"
+        ? `${this._sortBy}:desc`
+        : `${this._sortBy}:${this._sortDir}`;
+    return [
+      {
+        name: localizeTerm(this, "merchelloProducts_sortNameAsc", "Name (A–Z)"),
+        value: "name:asc",
+        selected: currentKey === "name:asc",
+      },
+      {
+        name: localizeTerm(this, "merchelloProducts_sortNameDesc", "Name (Z–A)"),
+        value: "name:desc",
+        selected: currentKey === "name:desc",
+      },
+      {
+        name: localizeTerm(this, "merchelloProducts_sortPriceAsc", "Price (Low–High)"),
+        value: "price:asc",
+        selected: currentKey === "price:asc",
+      },
+      {
+        name: localizeTerm(this, "merchelloProducts_sortPriceDesc", "Price (High–Low)"),
+        value: "price:desc",
+        selected: currentKey === "price:desc",
+      },
+      {
+        name: localizeTerm(this, "merchelloProducts_sortNewest", "Newest"),
+        value: "datecreated:desc",
+        selected: currentKey === "datecreated:desc",
+      },
+      {
+        name: localizeTerm(this, "merchelloProducts_sortRecentlyUpdated", "Recently Updated"),
+        value: "dateupdated:desc",
+        selected: currentKey === "dateupdated:desc",
+      },
+      {
+        name: localizeTerm(this, "merchelloProducts_sortPopularity", "Most Popular"),
+        value: "popularity:desc",
+        selected: currentKey === "popularity:desc",
+      },
+    ];
+  }
 
   private _getProductTypeOptions(): SelectOption[] {
     return [
@@ -440,6 +720,52 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
         selected: this._collectionId === "",
       },
       ...this._collections.map((c) => ({ name: c.name, value: c.id, selected: this._collectionId === c.id })),
+    ];
+  }
+
+  private _getVendorOptions(): SelectOption[] {
+    const hasActiveVendor =
+      this._vendorFilter !== "" &&
+      this._vendors.some((v) => v.toLowerCase() === this._vendorFilter.toLowerCase());
+    const extraVendor: SelectOption[] =
+      this._vendorFilter && !hasActiveVendor
+        ? [{ name: this._vendorFilter, value: this._vendorFilter, selected: true }]
+        : [];
+    return [
+      {
+        name: localizeTerm(this, "merchelloProducts_allVendors", "All Vendors"),
+        value: "",
+        selected: this._vendorFilter === "",
+      },
+      ...extraVendor,
+      ...this._vendors.map((v) => ({
+        name: v,
+        value: v,
+        selected: this._vendorFilter.toLowerCase() === v.toLowerCase(),
+      })),
+    ];
+  }
+
+  private _getTagOptions(): SelectOption[] {
+    const hasActiveTag =
+      this._tagFilter !== "" &&
+      this._tags.some((t) => t.name.toLowerCase() === this._tagFilter.toLowerCase());
+    const extraTag: SelectOption[] =
+      this._tagFilter && !hasActiveTag
+        ? [{ name: this._tagFilter, value: this._tagFilter, selected: true }]
+        : [];
+    return [
+      {
+        name: localizeTerm(this, "merchelloProducts_allTags", "All Tags"),
+        value: "",
+        selected: this._tagFilter === "",
+      },
+      ...extraTag,
+      ...this._tags.map((t) => ({
+        name: `${t.name} (${t.productCount})`,
+        value: t.name,
+        selected: this._tagFilter.toLowerCase() === t.name.toLowerCase(),
+      })),
     ];
   }
 
@@ -539,8 +865,10 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderProductsTable(): unknown {
-    const canDeleteCatalog = this.#permissions.has(MERCHELLO_PERMISSIONS.catalogDelete);
-    const columns = canDeleteCatalog
+    const canSelectRows =
+      this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite) ||
+      this.#permissions.has(MERCHELLO_PERMISSIONS.catalogDelete);
+    const columns = canSelectRows
       ? this._tableColumns
       : this._tableColumns.filter((column) => column !== "select");
 
@@ -548,8 +876,8 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
       <merchello-product-table
         .products=${this._products}
         .columns=${columns}
-        .selectable=${canDeleteCatalog}
-        .selectedIds=${canDeleteCatalog ? Array.from(this._selectedProducts) : []}
+        .selectable=${canSelectRows}
+        .selectedIds=${canSelectRows ? Array.from(this._selectedProducts) : []}
         .sortable=${true}
         .sortBy=${this._sortBy}
         .sortDir=${this._sortDir}
@@ -598,33 +926,15 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
                     : ""}
                 </uui-input>
               </div>
-              <div class="filter-dropdowns">
+              <div class="primary-filters">
                 <uui-select
-                  label=${localizeTerm(this, "merchelloProducts_productType", "Product Type")}
-                  .options=${this._getProductTypeOptions()}
-                  @change=${this._handleProductTypeChange}></uui-select>
+                  label=${localizeTerm(this, "merchelloCommon_status", "Status")}
+                  .options=${this._getStatusFilterOptions()}
+                  @change=${this._handleStatusFilterChange}></uui-select>
                 <uui-select
-                  label=${localizeTerm(this, "merchelloProducts_collection", "Collection")}
-                  .options=${this._getCollectionOptions()}
-                  @change=${this._handleCollectionChange}></uui-select>
-                <uui-select
-                  label=${localizeTerm(this, "merchelloProducts_availability", "Availability")}
-                  .options=${this._getAvailabilityOptions()}
-                  @change=${this._handleAvailabilityChange}></uui-select>
-                <uui-select
-                  label=${localizeTerm(this, "merchelloProducts_stockStatus", "Stock Status")}
-                  .options=${this._getStockStatusOptions()}
-                  @change=${this._handleStockStatusChange}></uui-select>
-                ${this._hasActiveFilters()
-                  ? html`
-                      <uui-button
-                        look="secondary"
-                        label=${localizeTerm(this, "merchelloProducts_resetFilters", "Reset filters")}
-                        @click=${this._handleResetFilters}>
-                        ${localizeTerm(this, "merchelloCommon_reset", "Reset")}
-                      </uui-button>
-                    `
-                  : ""}
+                  label=${localizeTerm(this, "merchelloProducts_sortBy", "Sort By")}
+                  .options=${this._getSortOptions()}
+                  @change=${this._handleSortSelectChange}></uui-select>
               </div>
               <div class="header-actions">
                 <merchello-bulk-actions-slot
@@ -632,10 +942,58 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
                   .selectedIds=${Array.from(this._selectedProducts)}
                   .storeId=${getActiveStoreId() ?? null}
                   @merchello-bulk-action=${() => {
-                    this._selectedProducts = new Set();
+                    this._clearSelection();
                     void this._loadProducts();
                   }}
                 ></merchello-bulk-actions-slot>
+                ${this._selectedProducts.size > 0
+                  ? html`
+                      <div class="selection-summary">
+                        <span class="selection-count">
+                          ${localizeTerm(this, "merchelloCommon_itemsSelected", "%0% selected", this._selectedProducts.size)}
+                        </span>
+                        ${this._selectedProducts.size > MerchelloProductsListElement.MAX_BULK_EDIT_PRODUCTS
+                          ? html`
+                              <span class="selection-limit-note">
+                                ${localizeTerm(
+                                  this,
+                                  "merchelloProducts_bulkEditLimitBadge",
+                                  "Max %0% per bulk edit",
+                                  MerchelloProductsListElement.MAX_BULK_EDIT_PRODUCTS,
+                                )}
+                              </span>
+                            `
+                          : nothing}
+                        <uui-button
+                          look="default"
+                          compact
+                          label=${localizeTerm(this, "merchelloProducts_clearSelection", "Clear selection")}
+                          @click=${this._clearSelection}>
+                          ${localizeTerm(this, "merchelloProducts_clearSelection", "Clear selection")}
+                        </uui-button>
+                      </div>
+                    `
+                  : nothing}
+                ${this._selectedProducts.size > 0 && this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)
+                  ? html`
+                      <uui-button
+                        look="secondary"
+                        label=${localizeTerm(this, "merchelloProducts_bulkEditCount", "Bulk Edit (%0%)", this._selectedProducts.size)}
+                        @click=${this._handleBulkEditSelected}>
+                        ${localizeTerm(this, "merchelloProducts_bulkEditCount", "Bulk Edit (%0%)", this._selectedProducts.size)}
+                      </uui-button>
+                    `
+                  : nothing}
+                ${this._selectedProducts.size === 1 && this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)
+                  ? html`
+                      <uui-button
+                        look="secondary"
+                        label=${localizeTerm(this, "merchelloProducts_clone", "Clone")}
+                        @click=${this._handleCloneSelected}>
+                        ${localizeTerm(this, "merchelloProducts_clone", "Clone")}
+                      </uui-button>
+                    `
+                  : nothing}
                 ${this._selectedProducts.size > 0 && this.#permissions.has(MERCHELLO_PERMISSIONS.catalogDelete)
                   ? html`
                       <uui-button
@@ -661,6 +1019,48 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
                   : nothing}
               </div>
             </div>
+            <div class="filters-row">
+              <div class="filter-dropdowns">
+                <uui-select
+                  label=${localizeTerm(this, "merchelloProducts_productType", "Product Type")}
+                  .options=${this._getProductTypeOptions()}
+                  @change=${this._handleProductTypeChange}></uui-select>
+                <uui-select
+                  label=${localizeTerm(this, "merchelloProducts_collection", "Collection")}
+                  .options=${this._getCollectionOptions()}
+                  @change=${this._handleCollectionChange}></uui-select>
+                ${this._vendors.length > 0 || this._vendorFilter
+                  ? html`<uui-select
+                      label=${localizeTerm(this, "merchelloProducts_vendor", "Vendor")}
+                      .options=${this._getVendorOptions()}
+                      @change=${this._handleVendorChange}></uui-select>`
+                  : nothing}
+                ${this._tags.length > 0 || this._tagFilter
+                  ? html`<uui-select
+                      label=${localizeTerm(this, "merchelloProducts_tags", "Tags")}
+                      .options=${this._getTagOptions()}
+                      @change=${this._handleTagChange}></uui-select>`
+                  : nothing}
+                <uui-select
+                  label=${localizeTerm(this, "merchelloProducts_availability", "Availability")}
+                  .options=${this._getAvailabilityOptions()}
+                  @change=${this._handleAvailabilityChange}></uui-select>
+                <uui-select
+                  label=${localizeTerm(this, "merchelloProducts_stockStatus", "Stock Status")}
+                  .options=${this._getStockStatusOptions()}
+                  @change=${this._handleStockStatusChange}></uui-select>
+                ${this._hasActiveFilters()
+                  ? html`
+                      <uui-button
+                        look="secondary"
+                        label=${localizeTerm(this, "merchelloProducts_resetFilters", "Reset filters")}
+                        @click=${this._handleResetFilters}>
+                        ${localizeTerm(this, "merchelloCommon_reset", "Reset")}
+                      </uui-button>
+                    `
+                  : nothing}
+              </div>
+            </div>
           </div>
           ${this._renderProductsContent()}
         </div>
@@ -672,10 +1072,20 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
     collectionLayoutStyles,
     css`
     :host { display: block; height: 100%; background: var(--uui-color-background); }
-    .search-box { flex: 1 1 200px; min-width: 190px; max-width: 280px; }
+    .search-box { flex: 1 1 240px; min-width: 220px; max-width: 400px; }
     .search-box uui-icon[slot="prepend"] { margin-inline-start: 2px; color: var(--uui-color-text-alt); }
-    .filter-dropdowns { display: flex; gap: var(--uui-size-space-2); flex-wrap: wrap; }
-    .filter-dropdowns uui-select { min-width: 120px; }
+    .primary-filters { display: flex; gap: var(--uui-size-space-2); align-items: center; flex-wrap: wrap; }
+    .primary-filters uui-select { min-width: 140px; }
+    .filters-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: var(--uui-size-space-2);
+      padding-top: var(--uui-size-space-2);
+      border-top: 1px solid var(--uui-color-divider, var(--uui-color-border));
+    }
+    .filter-dropdowns { display: flex; gap: var(--uui-size-space-2); flex-wrap: wrap; align-items: center; }
+    .filter-dropdowns uui-select { min-width: 130px; }
     .filter-dropdowns uui-button { align-self: stretch; }
     .loading { display: flex; justify-content: center; padding: var(--uui-size-space-6); }
     .error-banner {
@@ -689,6 +1099,28 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
       border-radius: var(--uui-border-radius);
     }
     .error-banner span { flex: 1; }
+    .selection-summary {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      padding: 2px var(--uui-size-space-2);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface-alt);
+      border: 1px solid var(--uui-color-border);
+      font-size: var(--uui-type-small-size);
+    }
+    .selection-count {
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+    .selection-limit-note {
+      padding: 2px 6px;
+      border-radius: var(--uui-border-radius);
+      background: var(--merchello-color-warning-status-background, #8a6500);
+      color: #fff;
+      font-size: 0.75rem;
+      font-weight: 600;
+    }
     merchello-pagination { padding: var(--uui-size-space-3); border-top: 1px solid var(--uui-color-border); }
   `,
   ];

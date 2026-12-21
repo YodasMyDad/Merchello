@@ -34,7 +34,7 @@ public class SegmentCriteriaEvaluatorTests
 
         // Assert
         fields.ShouldNotBeEmpty();
-        fields.Count.ShouldBe(10);
+        fields.Count.ShouldBe(24);
         fields.ShouldContain(f => f.Field == SegmentCriteriaField.OrderCount);
         fields.ShouldContain(f => f.Field == SegmentCriteriaField.TotalSpend);
         fields.ShouldContain(f => f.Field == SegmentCriteriaField.AverageOrderValue);
@@ -43,8 +43,22 @@ public class SegmentCriteriaEvaluatorTests
         fields.ShouldContain(f => f.Field == SegmentCriteriaField.DaysSinceLastOrder);
         fields.ShouldContain(f => f.Field == SegmentCriteriaField.DateCreated);
         fields.ShouldContain(f => f.Field == SegmentCriteriaField.Email);
-        fields.ShouldContain(f => f.Field == SegmentCriteriaField.Country);
-        fields.ShouldContain(f => f.Field == SegmentCriteriaField.Tag);
+        fields.ShouldContain(f => f.Field == SegmentCriteriaField.Country && f.IsDeprecated);
+        fields.ShouldContain(f => f.Field == SegmentCriteriaField.CountryCode && f.InputHint == "country");
+        fields.ShouldContain(f => f.Field == SegmentCriteriaField.Tag && f.InputHint == "tag");
+        fields.ShouldContain(f => f.Field == SegmentCriteriaField.AcceptsMarketing && f.ValueType == CriteriaValueType.Boolean);
+        fields.ShouldContain(f => f.Field == SegmentCriteriaField.TaxExempt && f.ValueType == CriteriaValueType.Boolean);
+        fields.ShouldContain(f => f.Field == SegmentCriteriaField.HasAccountTerms && f.ValueType == CriteriaValueType.Boolean);
+        fields.ShouldContain(f => f.Field == SegmentCriteriaField.IsFlagged && f.ValueType == CriteriaValueType.Boolean);
+        fields.ShouldContain(f => f.Field == SegmentCriteriaField.IsRegisteredMember && f.ValueType == CriteriaValueType.Boolean);
+        fields.ShouldContain(f => f.Field == SegmentCriteriaField.PreferredCulture && f.InputHint == "culture");
+        fields.ShouldContain(f => f.Field == SegmentCriteriaField.HasActiveSubscription && f.ValueType == CriteriaValueType.Boolean);
+        fields.ShouldContain(f => f.Field == SegmentCriteriaField.HasAbandonedCheckout && f.ValueType == CriteriaValueType.Boolean);
+        fields.ShouldContain(f => f.Field == SegmentCriteriaField.PurchasedProduct && f.InputHint == "product");
+        fields.ShouldContain(f => f.Field == SegmentCriteriaField.PurchasedSku && f.InputHint == "sku");
+        fields.ShouldContain(f => f.Field == SegmentCriteriaField.PurchasedCollection && f.InputHint == "collection");
+        fields.ShouldContain(f => f.Field == SegmentCriteriaField.OrderCurrency && f.InputHint == "currency");
+        fields.ShouldContain(f => f.Field == SegmentCriteriaField.OrderChannel && f.InputHint == "channel");
     }
 
     [Fact]

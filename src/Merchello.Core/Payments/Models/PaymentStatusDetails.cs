@@ -42,7 +42,12 @@ public record PaymentStatusDetails
     public decimal TotalRefunded { get; init; }
 
     /// <summary>
-    /// Net payment amount (TotalPaid - TotalRefunded).
+    /// Total amount reversed due to lost chargebacks (sum of Chargeback transactions).
+    /// </summary>
+    public decimal TotalChargedBack { get; init; }
+
+    /// <summary>
+    /// Net payment amount (TotalPaid - TotalRefunded - TotalChargedBack).
     /// </summary>
     public decimal NetPayment { get; init; }
 
@@ -60,6 +65,11 @@ public record PaymentStatusDetails
     /// Total amount refunded in store currency.
     /// </summary>
     public decimal? TotalRefundedInStoreCurrency { get; init; }
+
+    /// <summary>
+    /// Total amount reversed due to lost chargebacks in store currency.
+    /// </summary>
+    public decimal? TotalChargedBackInStoreCurrency { get; init; }
 
     /// <summary>
     /// Net payment amount in store currency.
@@ -124,6 +134,7 @@ public record PaymentStatusDetails
         InvoicePaymentStatus.PartiallyPaid => "Partially Paid",
         InvoicePaymentStatus.PartiallyRefunded => "Partially Refunded",
         InvoicePaymentStatus.Refunded => "Refunded",
+        InvoicePaymentStatus.ChargedBack => Constants.StatusLabels.Payment.ChargedBack,
         InvoicePaymentStatus.Authorized => "Authorized",
         InvoicePaymentStatus.AwaitingPayment => "Awaiting Payment",
         _ => "Unpaid"

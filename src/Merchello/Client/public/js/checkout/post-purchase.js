@@ -17,8 +17,52 @@
     const SAFE_COLOR_REGEX = /^(?:#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})|rgba?\(\s*\d{1,3}(?:%|\b)(?:\s*,\s*|\s+)\d{1,3}(?:%|\b)(?:\s*,\s*|\s+)\d{1,3}(?:%|\b)(?:\s*(?:,|\/)\s*(?:0|1|0?\.\d+|\d{1,3}%))?\s*\)|hsla?\(\s*\d{1,3}(?:deg|rad|grad|turn)?(?:\s*,\s*|\s+)\d{1,3}%(?:\s*,\s*|\s+)\d{1,3}%(?:\s*(?:,|\/)\s*(?:0|1|0?\.\d+|\d{1,3}%))?\s*\)|transparent|[a-zA-Z]{3,24})$/;
     const ALLOWED_BORDER_STYLES = new Set(['none', 'solid', 'dashed', 'dotted', 'double']);
 
+    const localizedStrings = (() => {
+        const scriptId = root.dataset.localizationScriptId || 'post-purchase-localization';
+        const scriptEl = document.getElementById(scriptId);
+        if (!scriptEl || !scriptEl.textContent) return {};
+        try {
+            const parsed = JSON.parse(scriptEl.textContent);
+            return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+        } catch {
+            return {};
+        }
+    })();
+
+    function t(key, fallback, ...args) {
+        const raw = localizedStrings[key];
+        let text = typeof raw === 'string' && raw.trim().length > 0 ? raw : fallback;
+        for (let i = 0; i < args.length; i++) {
+            text = text.split(`{${i}}`).join(String(args[i]));
+        }
+        return text;
+    }
+
+    function createSelectChevronIcon() {
+        const svgNs = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(svgNs, 'svg');
+        svg.setAttribute('class', 'checkout-select-chevron');
+        svg.setAttribute('viewBox', '0 0 20 20');
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('aria-hidden', 'true');
+        const path = document.createElementNS(svgNs, 'path');
+        path.setAttribute('stroke-linecap', 'round');
+        path.setAttribute('stroke-linejoin', 'round');
+        path.setAttribute('stroke-width', '1.75');
+        path.setAttribute('d', 'M6 8l4 4 4-4');
+        svg.appendChild(path);
+        return svg;
+    }
+
     function buildHeaders(extra) {
         const headers = Object.assign({}, extra || {});
+        const hasCsrfHeader = Object.keys(headers).some(
+            (key) => key.toLowerCase() === 'x-requested-with' || key.toLowerCase() === 'x-merchello-csrf'
+        );
+        if (!hasCsrfHeader) {
+            headers['X-Requested-With'] = 'fetch';
+        }
         const storeKey = (window.MerchelloPayment && window.MerchelloPayment.storeKey)
             || document.querySelector('meta[name="merchello-store"]')?.getAttribute('content')
             || '';
@@ -139,8 +183,8 @@
 
             if (!response.ok) {
                 showMessageOnly(
-                    'No post-purchase offers available.',
-                    'We will take you to your order confirmation.');
+                    t('checkout.postPurchaseNoOffers', 'No post-purchase offers available.'),
+                    t('checkout.postPurchaseRedirectNotice', 'We will take you to your order confirmation.'));
                 emitEvent('checkout:post_purchase_error', {
                     invoice_id: invoiceId,
                     error_type: 'not_found'
@@ -152,8 +196,8 @@
             const data = await safeReadJson(response);
             if (!data) {
                 showMessageOnly(
-                    'Unable to load offers.',
-                    'We will take you to your order confirmation.');
+                    t('checkout.postPurchaseLoadError', 'Unable to load offers.'),
+                    t('checkout.postPurchaseRedirectNotice', 'We will take you to your order confirmation.'));
                 emitEvent('checkout:post_purchase_error', {
                     invoice_id: invoiceId,
                     error_type: 'invalid_response'
@@ -165,8 +209,8 @@
             const rawRemaining = Math.max(0, Number(data.timeRemainingSeconds || 0));
             if (data.windowExpired || rawRemaining <= 0) {
                 showMessageOnly(
-                    'Your post-purchase window has expired.',
-                    'We will take you to your order confirmation.');
+                    t('checkout.postPurchaseExpired', 'Your post-purchase window has expired.'),
+                    t('checkout.postPurchaseRedirectNotice', 'We will take you to your order confirmation.'));
                 await skipAndRedirect('expired');
                 return;
             }
@@ -192,8 +236,8 @@
         } catch (error) {
             console.error('Failed to load post-purchase upsells:', error);
             showMessageOnly(
-                'Unable to load offers.',
-                'We will take you to your order confirmation.');
+                t('checkout.postPurchaseLoadError', 'Unable to load offers.'),
+                t('checkout.postPurchaseRedirectNotice', 'We will take you to your order confirmation.'));
             emitEvent('checkout:post_purchase_error', {
                 invoice_id: invoiceId,
                 error_type: 'network_error'
@@ -206,20 +250,20 @@
         if (!cardEl) return;
 
         if (!savedMethod) {
-            cardEl.textContent = 'Saved payment method not available.';
+            cardEl.textContent = t('checkout.postPurchaseSavedMethodUnavailable', 'Saved payment method not available.');
             return;
         }
 
-        const brand = savedMethod.cardBrand || 'Card';
-        const last4 = savedMethod.last4 ? `ending ${savedMethod.last4}` : '';
-        const expiry = savedMethod.expiryFormatted ? `exp ${savedMethod.expiryFormatted}` : '';
+        const brand = savedMethod.cardBrand || t('checkout.postPurchaseCardFallback', 'Card');
+        const last4 = savedMethod.last4 ? t('checkout.postPurchaseCardEnding', 'ending {0}', savedMethod.last4) : '';
+        const expiry = savedMethod.expiryFormatted ? t('checkout.postPurchaseCardExp', 'exp {0}', savedMethod.expiryFormatted) : '';
         const label = savedMethod.displayLabel || [brand, last4].filter(Boolean).join(' ');
         const details = [label, expiry].filter(Boolean).join(' ');
 
         if (savedMethod.isExpired) {
-            cardEl.textContent = `Saved payment method ${details} is expired.`;
+            cardEl.textContent = t('checkout.postPurchaseMethodExpired', 'Saved payment method {0} is expired.', details);
         } else {
-            cardEl.textContent = `We will charge ${details}.`;
+            cardEl.textContent = t('checkout.postPurchaseWillCharge', 'We will charge {0}.', details);
         }
     }
 
@@ -266,14 +310,14 @@
         if (!timerEl) return;
 
         if (seconds <= 0) {
-            timerEl.textContent = 'Redirecting to confirmation...';
+            timerEl.textContent = t('checkout.redirectingToConfirmation', 'Redirecting to your order confirmation...');
             return;
         }
 
         const minutes = Math.floor(seconds / 60);
         const remainder = seconds % 60;
         const formatted = `${minutes}:${remainder.toString().padStart(2, '0')}`;
-        timerEl.textContent = `Auto-redirects in ${formatted}`;
+        timerEl.textContent = t('checkout.postPurchaseAutoRedirectsIn', 'Auto-redirects in {0}', formatted);
     }
 
     function renderSuggestions(suggestions) {
@@ -283,8 +327,8 @@
 
         if (suggestions.length === 0) {
             showMessageOnly(
-                'No post-purchase offers available.',
-                'We will take you to your order confirmation.');
+                t('checkout.postPurchaseNoOffers', 'No post-purchase offers available.'),
+                t('checkout.postPurchaseRedirectNotice', 'We will take you to your order confirmation.'));
             void skipAndRedirect('empty');
             return;
         }
@@ -299,7 +343,7 @@
 
             const heading = document.createElement('h2');
             heading.className = 'font-heading text-xl font-semibold text-gray-900';
-            heading.textContent = suggestion.heading || 'Recommended';
+            heading.textContent = suggestion.heading || t('checkout.recommendedForYou', 'Recommended for you');
             applyElementStyle(heading, getElementStyle(surfaceStyle, 'heading'));
             groupEl.appendChild(heading);
 
@@ -314,7 +358,7 @@
             if (!suggestion.products || suggestion.products.length === 0) {
                 const info = document.createElement('div');
                 info.className = 'bg-blue-50 border border-blue-200 rounded-lg p-4 text-blue-800';
-                info.textContent = 'This offer does not include specific products.';
+                info.textContent = t('checkout.postPurchaseNoSpecificProducts', 'This offer does not include specific products.');
                 applyElementStyle(info, getElementStyle(surfaceStyle, 'productCard'));
                 groupEl.appendChild(info);
                 contentEl.appendChild(groupEl);
@@ -351,15 +395,16 @@
 
     function createProductCard(product, upsellRuleId, surfaceStyle) {
         const card = document.createElement('div');
-        card.className = 'border border-gray-200 rounded-lg p-4 bg-white flex flex-col gap-3 transition-all hover:bg-gray-50';
+        card.className = 'border border-gray-200 rounded-lg p-4 bg-surface flex flex-col gap-3 transition-all hover:bg-gray-50';
         applyElementStyle(card, getElementStyle(surfaceStyle, 'productCard'));
 
+        const productFallbackName = t('checkout.postPurchaseProductFallback', 'Product');
         const image = document.createElement('div');
         image.className = 'w-full h-32 bg-gray-100 rounded-md overflow-hidden';
         if (product.imageUrl) {
             const img = document.createElement('img');
             img.src = product.imageUrl;
-            img.alt = product.name || 'Product';
+            img.alt = product.name || productFallbackName;
             img.className = 'w-full h-full object-cover';
             image.appendChild(img);
         }
@@ -367,7 +412,7 @@
 
         const title = document.createElement('h3');
         title.className = 'font-medium text-gray-900';
-        title.textContent = product.name || 'Product';
+        title.textContent = product.name || productFallbackName;
         applyElementStyle(title, getElementStyle(surfaceStyle, 'productName'));
         card.appendChild(title);
 
@@ -379,11 +424,11 @@
         }
 
         if (product.onSale) {
-            meta.appendChild(createPill('On sale', 'bg-amber-100 text-amber-700', surfaceStyle));
+            meta.appendChild(createPill(t('checkout.saleBadge', 'Sale'), 'bg-amber-100 text-amber-700', surfaceStyle));
         }
 
         if (product.priceIncludesTax) {
-            meta.appendChild(createPill('Tax included', 'bg-green-100 text-green-700', surfaceStyle));
+            meta.appendChild(createPill(t('checkout.taxIncluded', 'Including tax'), 'bg-green-100 text-green-700', surfaceStyle));
         }
 
         if (meta.children.length > 0) {
@@ -419,11 +464,11 @@
         const taxNote = document.createElement('p');
         taxNote.className = 'text-xs text-gray-500';
         if (product.priceIncludesTax && product.formattedTaxAmount) {
-            taxNote.textContent = `Includes ${product.formattedTaxAmount} tax`;
+            taxNote.textContent = t('checkout.postPurchaseIncludesTaxAmount', 'Includes {0} tax', product.formattedTaxAmount);
         } else if (!product.priceIncludesTax && product.formattedTaxAmount) {
-            taxNote.textContent = `Plus ${product.formattedTaxAmount} tax`;
+            taxNote.textContent = t('checkout.postPurchasePlusTaxAmount', 'Plus {0} tax', product.formattedTaxAmount);
         } else if (!product.priceIncludesTax) {
-            taxNote.textContent = 'Plus applicable tax & shipping';
+            taxNote.textContent = t('checkout.postPurchasePlusApplicableTax', 'Plus applicable tax & shipping');
         }
         if (taxNote.textContent) {
             card.appendChild(taxNote);
@@ -449,7 +494,9 @@
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'checkout-button-primary w-full';
-        button.textContent = product.availableForPurchase ? 'Add to order' : 'Unavailable';
+        button.textContent = product.availableForPurchase
+            ? t('checkout.addToOrder', 'Add to order')
+            : t('checkout.unavailable', 'Unavailable');
         button.disabled = !product.availableForPurchase;
         applyElementStyle(button, getElementStyle(surfaceStyle, 'button'));
 
@@ -467,7 +514,7 @@
             breakdownEl.replaceChildren();
             const loadingLine = document.createElement('p');
             loadingLine.className = 'text-gray-500';
-            loadingLine.textContent = 'Calculating total...';
+            loadingLine.textContent = t('checkout.postPurchaseCalculatingTotal', 'Calculating total...');
             breakdownEl.appendChild(loadingLine);
 
             const preview = await postJson(
@@ -488,7 +535,7 @@
             renderPreviewBreakdown(breakdownEl, preview.data);
 
             if (!preview.data.isAvailable) {
-                setStatus(status, preview.data.unavailableReason || 'Unable to add this item.', 'error', statusStyle);
+                setStatus(status, preview.data.unavailableReason || t('checkout.postPurchaseUnableToAdd', 'Unable to add this item.'), 'error', statusStyle);
             } else if (button.dataset.added !== 'true') {
                 setStatus(status, '', 'info', statusStyle);
             }
@@ -497,14 +544,16 @@
         };
 
         if (product.hasVariants && Array.isArray(product.variants) && product.variants.length > 0) {
+            const selectWrapper = document.createElement('div');
+            selectWrapper.className = 'checkout-select';
             const select = document.createElement('select');
             variantSelect = select;
             select.className = 'checkout-input-compact';
-            select.setAttribute('aria-label', `Select option for ${product.name || 'product'}`);
+            select.setAttribute('aria-label', t('checkout.selectOptionFor', 'Select option for {0}', product.name || productFallbackName));
             applyElementStyle(select, getElementStyle(surfaceStyle, 'variantSelector'));
             const placeholder = document.createElement('option');
             placeholder.value = '';
-            placeholder.textContent = 'Select option';
+            placeholder.textContent = t('checkout.selectOption', 'Select option');
             select.appendChild(placeholder);
 
             product.variants.forEach((variant) => {
@@ -512,7 +561,7 @@
                 option.value = variant.productId;
                 option.disabled = variant.availableForPurchase === false;
                 const priceSuffix = variant.formattedPrice ? ` - ${variant.formattedPrice}` : '';
-                const stockSuffix = variant.availableForPurchase === false ? ' (Out of stock)' : '';
+                const stockSuffix = variant.availableForPurchase === false ? ` (${t('checkout.outOfStock', 'Out of stock')})` : '';
                 option.textContent = `${variant.name}${priceSuffix}${stockSuffix}`;
                 select.appendChild(option);
             });
@@ -537,7 +586,9 @@
                 void refreshPreview(selectedVariantId);
             });
 
-            card.appendChild(select);
+            selectWrapper.appendChild(select);
+            selectWrapper.appendChild(createSelectChevronIcon());
+            card.appendChild(selectWrapper);
         }
 
         card.appendChild(status);
@@ -593,26 +644,26 @@
         };
 
         if (previewData.formattedSubTotal) {
-            addRow('Item', previewData.formattedSubTotal);
+            addRow(t('checkout.postPurchaseItemLabel', 'Item'), previewData.formattedSubTotal);
         }
 
         if (Number(previewData.discountDelta || 0) > 0 && previewData.formattedDiscountDelta) {
-            addRow('Discount', `-${previewData.formattedDiscountDelta}`);
+            addRow(t('checkout.discount', 'Discount'), `-${previewData.formattedDiscountDelta}`);
         }
 
         const shippingDelta = Number(previewData.shippingDelta || 0);
         if (shippingDelta > 0 && previewData.formattedShippingDelta) {
-            addRow('Shipping', `+${previewData.formattedShippingDelta}`);
+            addRow(t('checkout.shipping', 'Shipping'), `+${previewData.formattedShippingDelta}`);
         } else {
-            addRow('Shipping', 'No extra shipping');
+            addRow(t('checkout.shipping', 'Shipping'), t('checkout.postPurchaseNoExtraShipping', 'No extra shipping'));
         }
 
         if (!previewData.priceIncludesTax && Number(previewData.taxAmount || 0) > 0 && previewData.formattedTaxAmount) {
-            addRow('Tax', previewData.formattedTaxAmount);
+            addRow(t('checkout.tax', 'Tax'), previewData.formattedTaxAmount);
         }
 
         if (previewData.formattedTotal) {
-            addRow('Total to charge', previewData.formattedTotal, true);
+            addRow(t('checkout.postPurchaseTotalToCharge', 'Total to charge'), previewData.formattedTotal, true);
         }
     }
 
@@ -621,26 +672,26 @@
 
         if (!product.availableForPurchase) {
             button.disabled = true;
-            button.textContent = 'Unavailable';
+            button.textContent = t('checkout.unavailable', 'Unavailable');
             return;
         }
 
         if (product.hasVariants && !selectedVariantId) {
             button.disabled = true;
-            button.textContent = 'Select option';
+            button.textContent = t('checkout.selectOption', 'Select option');
             return;
         }
 
         if (previewData && previewData.isAvailable === false) {
             button.disabled = true;
-            button.textContent = 'Unavailable';
+            button.textContent = t('checkout.unavailable', 'Unavailable');
             return;
         }
 
         button.disabled = false;
         button.textContent = previewData?.formattedTotal
-            ? `Add to order — ${previewData.formattedTotal}`
-            : 'Add to order';
+            ? t('checkout.postPurchaseAddWithTotal', 'Add to order — {0}', previewData.formattedTotal)
+            : t('checkout.addToOrder', 'Add to order');
     }
 
     async function handleAdd(
@@ -659,7 +710,7 @@
         }
 
         if (!savedMethod || savedMethod.isExpired) {
-            setStatus(statusEl, 'Saved payment method unavailable.', 'error', statusStyle);
+            setStatus(statusEl, t('checkout.postPurchaseSavedMethodUnavailable', 'Saved payment method not available.'), 'error', statusStyle);
             emitEvent('checkout:post_purchase_error', {
                 invoice_id: invoiceId,
                 error_type: 'saved_method_unavailable'
@@ -669,7 +720,7 @@
 
         const productId = selectedVariantId || product.productId;
         if (!productId) {
-            setStatus(statusEl, 'Select an option to continue.', 'error', statusStyle);
+            setStatus(statusEl, t('checkout.postPurchaseSelectOptionRequired', 'Select an option to continue.'), 'error', statusStyle);
             emitEvent('checkout:post_purchase_error', {
                 invoice_id: invoiceId,
                 error_type: 'variant_required',
@@ -689,8 +740,8 @@
         button.disabled = true;
         skipButton.disabled = true;
         if (variantSelect) variantSelect.disabled = true;
-        button.textContent = 'Adding...';
-        setStatus(statusEl, 'Confirming total...', 'info', statusStyle);
+        button.textContent = t('checkout.adding', 'Adding...');
+        setStatus(statusEl, t('checkout.postPurchaseConfirmingTotal', 'Confirming total...'), 'info', statusStyle);
 
         let wasAdded = false;
         let previewData = getCachedPreview ? getCachedPreview() : null;
@@ -701,7 +752,7 @@
                     { productId, quantity: 1 });
 
                 if (!preview.ok || !preview.data || !preview.data.isAvailable) {
-                    const reason = preview.data?.unavailableReason || preview.error || 'Unable to add item.';
+                    const reason = preview.data?.unavailableReason || preview.error || t('checkout.postPurchaseUnableToAdd', 'Unable to add this item.');
                     setStatus(statusEl, reason, 'error', statusStyle);
                     emitEvent('checkout:post_purchase_error', {
                         invoice_id: invoiceId,
@@ -715,14 +766,20 @@
                 previewData = preview.data;
                 renderPreviewBreakdown(breakdownEl, previewData);
             } else if (!previewData.isAvailable) {
-                const reason = previewData.unavailableReason || 'Unable to add item.';
+                const reason = previewData.unavailableReason || t('checkout.postPurchaseUnableToAdd', 'Unable to add this item.');
                 setStatus(statusEl, reason, 'error', statusStyle);
                 toggleButtonState(button, product, selectedVariantId, previewData);
                 return;
             }
 
             const amountLabel = previewData.formattedTotal || previewData.formattedSubTotal || '';
-            setStatus(statusEl, amountLabel ? `Charging ${amountLabel}...` : 'Charging...', 'info', statusStyle);
+            setStatus(
+                statusEl,
+                amountLabel
+                    ? t('checkout.postPurchaseChargingAmount', 'Charging {0}...', amountLabel)
+                    : t('checkout.postPurchaseCharging', 'Charging...'),
+                'info',
+                statusStyle);
 
             // Omit client-generated random idempotencyKey so the server uses its deterministic key
             // pp:{InvoiceId}:{RuleId}:{ProductId}:{Quantity}, protecting retries/double-clicks from double charges.
@@ -736,7 +793,7 @@
                 });
 
             if (!addResult.ok || !addResult.data) {
-                const message = addResult.error || 'Payment failed.';
+                const message = addResult.error || t('checkout.paymentFailedMessage', 'Payment failed.');
                 setStatus(statusEl, message, 'error', statusStyle);
                 emitEvent('checkout:post_purchase_error', {
                     invoice_id: invoiceId,
@@ -750,9 +807,9 @@
 
             wasAdded = true;
             button.dataset.added = 'true';
-            const charged = addResult.data.formattedAmountCharged || amountLabel || 'added';
-            setStatus(statusEl, `Added (${charged}). Taking you to your order confirmation...`, 'success', statusStyle);
-            button.textContent = 'Added';
+            const charged = addResult.data.formattedAmountCharged || amountLabel || t('checkout.added', 'Added');
+            setStatus(statusEl, t('checkout.postPurchaseAddedRedirect', 'Added ({0}). Taking you to your order confirmation...', charged), 'success', statusStyle);
+            button.textContent = t('checkout.added', 'Added');
             contentEl.querySelectorAll('button').forEach((btn) => {
                 btn.disabled = true;
             });
@@ -930,21 +987,59 @@
 
             const data = await safeReadJson(response);
             if (!response.ok) {
-                const errorMessage = typeof data === 'string'
-                    ? data
-                    : data?.errorMessage || data?.message || data?.error || 'Request failed.';
+                const errorMessage = extractErrorMessage(
+                    data,
+                    t('checkout.postPurchaseRequestFailed', 'Request failed.')
+                );
                 return { ok: false, error: errorMessage, data };
             }
 
             return { ok: true, data };
         } catch (error) {
-            return { ok: false, error: error?.message || 'Request failed.' };
+            return { ok: false, error: error?.message || t('checkout.postPurchaseRequestFailed', 'Request failed.') };
         }
     }
 
+    function extractErrorMessage(data, fallback) {
+        if (typeof data === 'string') {
+            const trimmed = data.trim();
+            return trimmed || fallback;
+        }
+        if (data && typeof data === 'object') {
+            if (typeof data.errorMessage === 'string' && data.errorMessage.trim()) {
+                return data.errorMessage.trim();
+            }
+            if (typeof data.detail === 'string' && data.detail.trim()) {
+                return data.detail.trim();
+            }
+            if (data.errors && typeof data.errors === 'object') {
+                for (const value of Object.values(data.errors)) {
+                    if (Array.isArray(value)) {
+                        const first = value.find((entry) => typeof entry === 'string' && entry.trim());
+                        if (first) {
+                            return first.trim();
+                        }
+                    } else if (typeof value === 'string' && value.trim()) {
+                        return value.trim();
+                    }
+                }
+            }
+            if (typeof data.message === 'string' && data.message.trim()) {
+                return data.message.trim();
+            }
+            if (typeof data.error === 'string' && data.error.trim()) {
+                return data.error.trim();
+            }
+            if (typeof data.title === 'string' && data.title.trim()) {
+                return data.title.trim();
+            }
+        }
+        return fallback;
+    }
+
     async function safeReadJson(response) {
-        const contentType = response.headers.get('content-type') || '';
-        if (!contentType.includes('application/json')) {
+        const contentType = (response.headers.get('content-type') || '').toLowerCase();
+        if (!contentType.includes('application/json') && !contentType.includes('+json')) {
             const text = await response.text();
             return text || null;
         }

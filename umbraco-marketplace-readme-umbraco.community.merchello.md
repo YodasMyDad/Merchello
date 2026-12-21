@@ -1,6 +1,6 @@
 # Merchello
 
-**Enterprise open-source ecommerce for Umbraco v17 LTS (`net10.0`), v18 (`net10.0`) & v19 (`net11.0`).** Umbraco's most complete MIT-licensed ecommerce platform — featuring Multi-Store & Multi-Language commerce, Markets & Fixed Per-Currency Price Lists, Tax-Inclusive (Gross) & Net VAT math, Multi-Gateway Subscriptions (Stripe, PayPal, Braintree), Component-Inventory Product Bundles, Gift Cards, Draft Orders, Drop-In Storefront Web Components, a built-in OAuth 2.1 MCP server, UCP agentic checkout, native Umbraco.AI & Umbraco Automate companions, and agency DevOps (`uSync`, `Deploy`, `Testing`).
+**Enterprise open-source ecommerce for Umbraco v17 LTS (`net10.0`), v18 (`net10.0`) & v19 (`net11.0`).** Umbraco's most complete MIT-licensed ecommerce platform — featuring Multi-Store & Multi-Language commerce (28 languages + RTL), Markets & Fixed Per-Currency Price Lists, Tax-Inclusive (Gross) & Net VAT math, 17 payment gateways, Subscriptions & Selling Plans, Bundles, Gift Cards, Returns & RMA, Native Product Reviews (+ 4 review providers), Draft Orders, 30 Drop-In Storefront Widgets, a built-in OAuth 2.1 MCP server, UCP agentic checkout, native Umbraco.AI, Umbraco Automate & Umbraco Search companions, and agency DevOps (`uSync`, `Deploy`, `Testing`).
 
 ## Full Documentation & Upgrade Guide
 
@@ -50,6 +50,7 @@ dotnet add package Umbraco.Community.Merchello --version 2.*
 # Optional companion packages (match 2.*, 3.*, or 4.*)
 dotnet add package Umbraco.Community.Merchello.AI --version 2.*
 dotnet add package Umbraco.Community.Merchello.Automate --version 2.*
+dotnet add package Umbraco.Community.Merchello.Search --version 2.*
 dotnet add package Umbraco.Community.Merchello.uSync --version 2.*
 dotnet add package Umbraco.Community.Merchello.Deploy --version 2.*
 dotnet add package Umbraco.Community.Merchello.Testing --version 2.*
@@ -89,8 +90,8 @@ On first login, open **Merchello** to run the **Setup Wizard** (store identity, 
 ### Checkout, Drop-In Widgets & Headless Storefront
 
 - **Integrated zero-CDN checkout:** self-hosted Light-DOM Lit + TypeScript single-page checkout covering `$0` free orders, split-tender Gift Cards, mixed Subscriptions + one-off carts, payment fees, addresses, shipping, discounts, express wallets, localization, and Razor slot customization
-- **Drop-in Storefront Web Components:** `<merchello-mini-cart>` (`/App_Plugins/Merchello/js/storefront/mini-cart.js`) and `<merchello-account-portal>` (`/App_Plugins/Merchello/js/storefront/account-portal.js` + `/api/merchello/account/*`) for self-service orders, reorder, subscriptions, addresses, downloads, and gift cards
-- **Headless Catalog API & Pluggable Search:** cached `/api/merchello/storefront/catalog/*` endpoints powered by `ISearchProvider` (built-in **Lucene BM25** & **Database** providers), `merchello-storefront` OpenAPI spec across 13 public controllers, Content Delivery API pickers, and configurable cross-origin cookies (`Merchello:Cookies`)
+- **30 Drop-in Storefront Widgets (13 Web Components + 17 Razor ViewComponents / 8 TagHelpers):** zero-CDN Light/Shadow-DOM Web Components (`widgets.js` + 13 standalone bundles under `/App_Plugins/Merchello/js/storefront/`, including `<merchello-mini-cart>`, `<merchello-account-portal>` [8 tabs incl. Returns & Subscriptions], `<merchello-add-to-cart>`, `<merchello-product-grid>`, `<merchello-product-search>`, `<merchello-country-switcher>`, `<merchello-product-availability>`, `<merchello-back-in-stock>`, `<merchello-gift-card-balance>`, `<merchello-upsells>`, `<merchello-star-rating>`, `<merchello-product-reviews>`, `<merchello-reviews-carousel>`) plus 17 customizable Razor ViewComponents & 8 TagHelpers (including `<merchello-review-schema />` JSON-LD)
+- **Headless Catalog API & Pluggable Search:** cached `/api/merchello/storefront/catalog/*` endpoints powered by `ISearchProvider` (built-in **Lucene BM25** & **Database** providers, plus optional **`Umbraco.Community.Merchello.Search`**), `merchello-storefront` OpenAPI spec across **15** public controllers, Content Delivery API pickers, and configurable cross-origin cookies (`Merchello:Cookies`)
 - **Post-purchase upsells & abandoned cart recovery:** rules engine with one-click add-to-order via saved payment method, automatic abandonment detection, and recovery sequences
 - **Virtual & localized product routing:** root-level and localized URLs (`/{slug}`, `/de/produkte/{slug}`) with automatic `hreflang` and zero CMS content-node bloat
 
@@ -120,10 +121,10 @@ On first login, open **Merchello** to run the **Setup Wizard** (store identity, 
 
 ### Products, Operations & Agency DevOps
 
-- **Catalog & Bundles:** Variants, add-ons, **Product Bundles** (`PrePacked` & `ExplodeComponents`), Publishing Lifecycle (`Draft`/`Active`/`Archived` + scheduling), Personalization Inputs & server-only `ProtectedExtendedData`, external `IProductAdapter` & `IProductPricingResolver`, and **Digital Products** (HMAC-signed downloads)
-- **Orders & Documents:** **Draft Orders & B2B Quotes**, **Custom Order Sub-Statuses**, and **Print/Export Templates** (PDF Invoices, Packing Slips with bundle explosion, Pick Lists, CSV/XML exports)
-- **Agency DevOps & Extensibility:** Zero-PII/zero-secret **Config Sync** (**Merchello → Store Settings → Config Sync**, `Umbraco.Community.Merchello.uSync`, `Umbraco.Community.Merchello.Deploy`), **`Umbraco.Community.Merchello.Testing`** fluent builders, and 4 formal Backoffice UI Extension Manifests (`merchelloAnalyticsWidget`, `merchelloOrderLineAction`, `merchelloOrderProperty`, `merchelloBulkAction`)
-- **Product Feeds & DataSync:** Google Shopping (XML, Merchant Promotions, Auto Discounts) and OpenAI ChatGPT Shopping (JSONL, JSON, CSV, TSV, Gzip) feeds with 18 built-in value resolvers, plus unified CSV/Shopify import & export (`IImportSourceAdapter`)
+- **Catalog, Bundles & Reviews:** Variants, add-ons, first-class Vendors & Tags, Product Cloning & Bulk Edit, **Rich & Automated Smart Collections**, **Backorders & Pre-Orders**, **Back-in-Stock Waitlist**, **Scheduled Price Sales**, **Product Bundles** (`PrePacked` & `ExplodeComponents`), **Pluggable Product Reviews & Ratings** (built-in native reviews with photo uploads, verified buyer invitations, moderation & JSON-LD `AggregateRating`, plus **Trustpilot**, **REVIEWS.io** & **Feefo** providers), Publishing Lifecycle (`Draft`/`Active`/`Archived` + scheduling), Personalization Inputs & server-only `ProtectedExtendedData`, **Virtual Product XML Sitemap & Explicit 301/302 URL Redirects**, external `IProductAdapter` & `IProductPricingResolver`, and **Digital Products** (HMAC-signed downloads)
+- **Orders, Returns & Documents:** **Order Ops Cockpit** (tags, archiving, bulk actions, partial-shipment editing, duplicate to draft, email resend, checkout notes/gift mode, UTM order attribution), **Returns, Exchanges & Item-Level Refunds (RMA)**, **Click & Collect (Local Pickup)** (Simple Mode & Multi-Warehouse), **Draft Orders & B2B Quotes**, **Custom Order Sub-Statuses**, and **Branded PDF/CSV/XML Document Templates & No-Code Email Copy Customizer**
+- **Agency DevOps & Extensibility:** Zero-PII/zero-secret **Config Sync** (**Merchello → Configuration & Developer → Store Settings → Integrations & Sync → Config Sync**, `Umbraco.Community.Merchello.uSync`, `Umbraco.Community.Merchello.Deploy`), **Scoped M2M Admin API Keys (`mk_live_*`)**, **`Umbraco.Community.Merchello.Testing`** fluent builders, and 4 formal Backoffice UI Extension Manifests (`merchelloAnalyticsWidget`, `merchelloOrderLineAction`, `merchelloOrderProperty`, `merchelloBulkAction`)
+- **Product Feeds & DataSync:** Google Shopping (XML, Merchant Promotions, Auto Discounts), OpenAI ChatGPT Shopping (JSONL, JSON, CSV, TSV, Gzip), and **Meta / TikTok / Pinterest** social catalog feeds with 18 built-in value resolvers, plus unified 6-entity CSV/Shopify/Reviews import & export (`IImportSourceAdapter`, 5 built-in adapters) with migrated Customer Account Activation
 
 ### Customers, Discounts & Suppliers
 
@@ -138,7 +139,7 @@ Expose your store to AI agents via [UCP](https://ucp.dev/) `v2026-08-25` (co-dev
 
 ### Built-In MCP Server & Guarded AI Setup
 
-Connect **Claude.ai**, **ChatGPT**, **Claude Desktop**, **Cursor**, or **Claude Code** directly to `/merchello/mcp` via Streamable HTTP with **OAuth 2.1 + PKCE (`S256`) + Dynamic Client Registration (RFC 7591)** and **Scoped API Keys** (configured under **Merchello → Store Settings → AI & MCP**, off by default with an `appsettings.json` kill-switch):
+Connect **Claude.ai**, **ChatGPT**, **Claude Desktop**, **Cursor**, or **Claude Code** directly to `/merchello/mcp` via Streamable HTTP with **OAuth 2.1 + PKCE (`S256`) + Dynamic Client Registration (RFC 7591)** and **Scoped API Keys** (configured under **Merchello → Configuration & Developer → Store Settings → Integrations & Sync → AI & MCP**, off by default with an `appsettings.json` kill-switch):
 
 - **91 tools, 9 `merchello://store/*` resources, 5 resource templates, and 11 guided prompts** (`setup_new_store`, `import_catalog`, `setup_payment_provider`, `setup_shipping_and_tax`, `go_live_checklist`, `daily_store_briefing`, `catalog_health_audit`, `promotion_planner`, and more)
 - **10-layer write guardrails:** MCP exposes only read + `stage_*` tools (zero direct deletes, refunds, GDPR erasures, RBAC edits, or auto-commits); staged proposals open Backoffice diff modals requiring typed confirmation, `SnapshotHash` optimistic concurrency, atomic CAS execution, and live Umbraco RBAC intersection
@@ -147,30 +148,23 @@ Connect **Claude.ai**, **ChatGPT**, **Claude Desktop**, **Cursor**, or **Claude 
 
 ### Umbraco.AI Integration
 
-Install [`Umbraco.Community.Merchello.AI`](https://www.nuget.org/packages/Umbraco.Community.Merchello.AI) for native [Umbraco.AI](https://github.com/umbraco/Umbraco.AI) support: 6 entity adapters, **25 permission-gated Copilot tools across 7 scopes** (22 read-only tools + 3 guarded Backoffice staging tools for store setup, DataSync import, and zero-secret provider handoff), and `MerchelloKnowledgeSet`. Core Merchello carries zero runtime dependency on `Umbraco.AI`.
+Install [`Umbraco.Community.Merchello.AI`](https://www.nuget.org/packages/Umbraco.Community.Merchello.AI) for native [Umbraco.AI](https://github.com/umbraco/Umbraco.AI) support: 8 entity adapters, **28 permission-gated Copilot tools across 7 scopes** (25 read-only tools + 3 guarded Backoffice staging tools for store setup, DataSync import, and zero-secret provider handoff), and `MerchelloKnowledgeSet`. Core Merchello carries zero runtime dependency on `Umbraco.AI`.
 
 ### Umbraco Automate Integration
 
-Install [`Umbraco.Community.Merchello.Automate`](https://www.nuget.org/packages/Umbraco.Community.Merchello.Automate) for native [Umbraco Automate](https://docs.umbraco.com/umbraco-automate) workflows: **36 store-aware event triggers**, **30 store-scoped actions**, 5 zero-dependency Backoffice pickers, strict Umbraco RBAC + store-currency refund-cap guardrails (`AllowFinancialMutations = false` by default), and loop protection. Core Merchello carries zero runtime dependency on `Umbraco.Automate` ([Automation docs](https://YodasMyDad.github.io/Merchello/automation/)).
+Install [`Umbraco.Community.Merchello.Automate`](https://www.nuget.org/packages/Umbraco.Community.Merchello.Automate) for native [Umbraco Automate](https://docs.umbraco.com/umbraco-automate) workflows: **45 store-aware event triggers**, **32 store-scoped actions**, 22 zero-dependency Backoffice pickers, strict Umbraco RBAC + store-currency refund-cap guardrails (`AllowFinancialMutations = false` by default), and loop protection. Core Merchello carries zero runtime dependency on `Umbraco.Automate` ([Automation docs](https://YodasMyDad.github.io/Merchello/automation/)).
 
 ### Backoffice & Operations
 
-- **Store Modes & Setup Wizard:** streamlined **Simple Mode** (single warehouse) and **Advanced Mode** (multi-warehouse, suppliers, 3PL)
-- **Reporting & Emails:** sales breakdown, best sellers, gross profit, dashboard KPIs, CSV export, MJML email templates with token replacement, and automated overdue invoice reminders
-- **Granular RBAC & Refund Caps:** **18** native Umbraco User Group permission verbs (`Merchello.*`), store-currency Refund Caps (`MerchelloRefundCap`), zero-breaking-change upgrade backfill, and privilege-escalation guard
-- **Webhooks & Health Checks:** **56** HMAC-signed outbound webhook topics with retry queue and SSRF protection (including multi-store, gift cards, draft orders, subscriptions, custom order statuses, `customer.merged`, and zero-PII `customer.erased`), plus **6** built-in health checks
+- **Store Modes & Setup Wizard:** streamlined **Simple Mode** (single warehouse + Click & Collect) and **Advanced Mode** (multi-warehouse, suppliers, 3PL), plus Umbraco Backoffice Global Search across Products, Orders, Customers, Discounts, and Draft Orders
+- **Reporting & Emails:** 7-tab financial, tax liability, SKU margin, **12-dimension** sales (including UTM & referrer attribution), FX reconciliation, inventory valuation, and cohort LTV analytics with streaming CSV/XLSX exports, no-code MJML email copy & branding customizer, and automated overdue invoice reminders
+- **Granular RBAC, Refund Caps & Compliance Audit Trail:** **20** native Umbraco User Group permission verbs (`Merchello.*`), store-currency Refund Caps (`MerchelloRefundCap`), zero-breaking-change upgrade backfill, privilege-escalation guard, and domain-wide multi-store **Compliance Audit Trail** with CSV/JSON/PDF export
+- **Webhooks & Health Checks:** **73** HMAC-signed outbound webhook topics with auto-disable circuit breaker, retry queue, and SSRF protection (including multi-store, returns/RMA, reviews, payments, gift cards, draft orders, subscriptions, custom order statuses, `customer.merged`, and zero-PII `customer.erased`), plus **6** built-in health checks
 - **Security, Clustering & Sources:** endpoint rate limiting, scheduling-node guards for clustered background jobs, automatic stale anonymous basket cleanup, Data Protection encryption at rest, and order source tracking (web, backoffice, API, POS, draft, UCP)
 
 ### Pluggable Architecture
 
-Auto-discovered via `ExtensionManager` across **17** plugin interfaces: `IPaymentProvider`, `IShippingProvider`, `ITaxProvider`, `IFulfilmentProvider`, `IExchangeRateProvider`, `IAddressLookupProvider`, `IOrderGroupingStrategy`, `IEmailAttachment`, `IProductFeedValueResolver`, `IHealthCheck`, `IMerchelloAction`, `ICommerceProtocolAdapter`, `IImportSourceAdapter`, `IDiscountRuleProvider`, `IPriceAdjuster`, `IAmountAdjuster`, and `ISearchProvider`.
-
-### Roadmap
-
-Database schema is reserved for these upcoming features:
-
-- **Returns / RMA:** return requests and returns management
-- **General audit trail:** cross-entity administrative activity logging and timeline tracking
+Auto-discovered via `ExtensionManager` across **18** plugin interfaces: `IPaymentProvider`, `IShippingProvider`, `ITaxProvider`, `IFulfilmentProvider`, `IExchangeRateProvider`, `IAddressLookupProvider` (including built-in Google Places & getAddress.io), `IOrderGroupingStrategy`, `IEmailAttachment`, `IProductFeedValueResolver`, `IHealthCheck`, `IMerchelloAction`, `ICommerceProtocolAdapter`, `IImportSourceAdapter` (5 built-in adapters incl. Reviews CSV), `IDiscountRuleProvider`, `IPriceAdjuster`, `IAmountAdjuster`, `ISearchProvider` (built-in Lucene BM25, Database, plus optional `Umbraco.Community.Merchello.Search`), and **`IReviewProvider`** (built-in Native Merchello Reviews, Trustpilot, REVIEWS.io & Feefo).
 
 ## License
 

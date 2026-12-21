@@ -24,7 +24,8 @@ public class MerchelloUpsellsViewComponent(
         bool includeScript = false,
         string? cssClass = null,
         string? viewName = null,
-        string? storePrefix = null)
+        string? storePrefix = null,
+        string? culture = null)
     {
         var normalizedLocation = productId.HasValue
             ? "product"
@@ -42,6 +43,8 @@ public class MerchelloUpsellsViewComponent(
             IncludeScript = includeScript,
             CssClass = cssClass
         };
+
+        ViewData["Culture"] = ResolveCulture(culture);
 
         return View(ResolveWidgetViewPath("Upsells", viewName), model);
     }

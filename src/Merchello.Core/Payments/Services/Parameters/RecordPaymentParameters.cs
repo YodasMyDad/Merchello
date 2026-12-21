@@ -121,4 +121,12 @@ public class RecordPaymentParameters
     /// cancelled invoices.
     /// </summary>
     public bool AllowRecordOnExpiredInvoice { get; init; }
+
+    /// <summary>
+    /// When true, persists the payment durably without immediately publishing <c>PaymentCreatedNotification</c>.
+    /// Callers (such as post-purchase upsell processing) must subsequently invoke
+    /// <see cref="Interfaces.IPaymentService.PublishPaymentCreatedNotificationAsync"/> once dependent
+    /// invoice edits have completed so downstream consumers see accurate post-edit invoice totals.
+    /// </summary>
+    public bool DeferCreatedNotification { get; init; }
 }

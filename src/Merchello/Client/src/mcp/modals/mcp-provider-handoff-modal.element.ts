@@ -12,6 +12,7 @@ import type {
   McpProviderHandoffModalValue,
 } from "@mcp/modals/mcp-provider-handoff-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { localizeTerm, lookupLocalizedTerm } from "@localization/utils/localize.js";
 
 interface ParsedHandoffMetadata {
@@ -69,7 +70,8 @@ function extractSavedSettingId(resultJson: string | null | undefined): string | 
   if (!resultJson) return null;
   try {
     const parsed = JSON.parse(resultJson) as Record<string, unknown>;
-    const candidate = parsed.settingId ?? parsed.configurationId ?? parsed.id;
+    const candidate =
+      parsed.providerSettingId ?? parsed.settingId ?? parsed.configurationId ?? parsed.id;
     return typeof candidate === "string" && candidate.trim() ? candidate.trim() : null;
   } catch {
     return null;
@@ -285,9 +287,13 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
     this._paymentTestError = null;
     this._paymentTestResult = null;
 
-    const { data, error } = await MerchelloApi.testPaymentProvider(this._savedSettingId, {
-      amount: 10,
-    });
+    const targetStoreOverride =
+      this._proposal?.storeId?.trim() || this._proposal?.storeKey?.trim() || undefined;
+    const { data, error } = await MerchelloApi.testPaymentProvider(
+      this._savedSettingId,
+      { amount: 10 },
+      targetStoreOverride,
+    );
 
     if (!this.#isConnected) return;
     this._isTestingPayment = false;
@@ -353,6 +359,15 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
                 <div class="error-banner" role="alert">
                   <uui-icon name="icon-alert"></uui-icon>
                   <span>${this._errorMessage}</span>
+                </div>
+              `
+            : nothing}
+
+          ${proposal?.storeDisplayName
+            ? html`
+                <div class="target-store-banner" data-testid="handoff-target-store">
+                  <uui-icon name="icon-store"></uui-icon>
+                  <span>${proposal.storeDisplayName}</span>
                 </div>
               `
             : nothing}
@@ -465,20 +480,22 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
 
                   ${nonSensitiveEntries.length > 0
                     ? html`
-                        <uui-table>
-                          <uui-table-head>
-                            <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colSetting", "Setting")}</uui-table-head-cell>
-                            <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_value", "Value")}</uui-table-head-cell>
-                          </uui-table-head>
-                          ${nonSensitiveEntries.map(
-                            ([key, value]) => html`
-                              <uui-table-row>
-                                <uui-table-cell><code>${key}</code></uui-table-cell>
-                                <uui-table-cell>${value}</uui-table-cell>
-                              </uui-table-row>
-                            `,
-                          )}
-                        </uui-table>
+                        <div class="table-container">
+                          <uui-table>
+                            <uui-table-head>
+                              <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colSetting", "Setting")}</uui-table-head-cell>
+                              <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_value", "Value")}</uui-table-head-cell>
+                            </uui-table-head>
+                            ${nonSensitiveEntries.map(
+                              ([key, value]) => html`
+                                <uui-table-row>
+                                  <uui-table-cell><code>${key}</code></uui-table-cell>
+                                  <uui-table-cell>${value}</uui-table-cell>
+                                </uui-table-row>
+                              `,
+                            )}
+                          </uui-table>
+                        </div>
                       `
                     : html`<p class="hint">${localizeTerm(
                         this,
@@ -653,6 +670,7 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
 
   static override readonly styles = [
     modalLayoutStyles,
+    merchelloTableStyles,
     css`
       .loading-center {
         display: flex;

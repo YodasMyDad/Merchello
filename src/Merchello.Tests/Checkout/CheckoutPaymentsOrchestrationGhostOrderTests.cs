@@ -490,6 +490,163 @@ public class CheckoutPaymentsOrchestrationGhostOrderTests : IClassFixture<Servic
             _logger);
     }
 
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task UpdatePaymentSessionVaultAsync_UpdatesTheSessionInvoiceAndOnlySavesForSignedInMembers(
+        bool isSignedIn,
+        bool expectedSavePaymentMethod)
+    {
+        var vaultUpdateProvider = ConfigureVaultUpdateProvider();
+        PaymentSessionVaultUpdateRequest? providerRequest = null;
+        vaultUpdateProvider
+            .Setup(x => x.UpdatePaymentSessionVaultAsync(It.IsAny<PaymentSessionVaultUpdateRequest>(), It.IsAny<CancellationToken>()))
+            .Callback((PaymentSessionVaultUpdateRequest r, CancellationToken _) => providerRequest = r)
+            .ReturnsAsync(PaymentSessionVaultUpdateResult.Succeeded());
+
+        var (basket, session) = await CreateCheckoutReadyBasketAsync();
+        await PersistBasketAndSessionAsync(basket, session);
+
+        var initiated = await CreateService().InitiatePaymentAsync(new InitiatePaymentDto
+        {
+            ProviderAlias = "vault-update",
+            MethodAlias = "card",
+            ReturnUrl = "https://example.test/checkout/return",
+            CancelUrl = "https://example.test/checkout/cancel"
+        });
+        var invoiceId = initiated.Payload.ShouldBeOfType<PaymentSessionResultDto>().InvoiceId.ShouldNotBeNull();
+
+        var memberManagerMock = new Mock<IMemberManager>();
+        if (isSignedIn)
+        {
+            memberManagerMock
+                .Setup(x => x.GetCurrentMemberAsync())
+                .ReturnsAsync(MemberIdentityUser.CreateNew(
+                    "vault.member@example.com",
+                    "vault.member@example.com",
+                    "Vault Member",
+                    true,
+                    "member",
+                    Guid.NewGuid()));
+        }
+
+        var result = await CreateService(memberManagerMock.Object).UpdatePaymentSessionVaultAsync(new UpdatePaymentSessionVaultDto
+        {
+            ProviderAlias = "vault-update",
+            MethodAlias = "card",
+            SessionId = "pi_session_1",
+            SavePaymentMethod = true
+        });
+
+        result.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        var payload = result.Payload.ShouldBeOfType<UpdatePaymentSessionVaultResultDto>();
+        payload.Success.ShouldBeTrue();
+        payload.SavePaymentMethod.ShouldBe(expectedSavePaymentMethod);
+
+        // The invoice comes from the server-side checkout session, never from the request.
+        providerRequest.ShouldNotBeNull();
+        providerRequest.InvoiceId.ShouldBe(invoiceId);
+        providerRequest.SessionId.ShouldBe("pi_session_1");
+        providerRequest.SavePaymentMethod.ShouldBe(expectedSavePaymentMethod);
+    }
+
+    [Fact]
+    public async Task UpdatePaymentSessionVaultAsync_RejectsWhenThereIsNoSessionInvoiceOrTheProviderCannotUpdateInPlace()
+    {
+        var vaultUpdateProvider = ConfigureVaultUpdateProvider();
+        ConfigureManualProviderForPaymentSession();
+        var service = CreateService();
+
+        var (basket, session) = await CreateCheckoutReadyBasketAsync();
+        await PersistBasketAndSessionAsync(basket, session);
+
+        // No payment session has been created yet, so there is no invoice to update.
+        var beforeSession = await service.UpdatePaymentSessionVaultAsync(new UpdatePaymentSessionVaultDto
+        {
+            ProviderAlias = "vault-update",
+            MethodAlias = "card",
+            SessionId = "pi_session_1",
+            SavePaymentMethod = true
+        });
+        beforeSession.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
+        beforeSession.Payload.ShouldBeOfType<UpdatePaymentSessionVaultResultDto>().Success.ShouldBeFalse();
+
+        var initiated = await service.InitiatePaymentAsync(new InitiatePaymentDto
+        {
+            ProviderAlias = "manual",
+            MethodAlias = "manual",
+            ReturnUrl = "https://example.test/checkout/return",
+            CancelUrl = "https://example.test/checkout/cancel"
+        });
+        initiated.StatusCode.ShouldBe(StatusCodes.Status200OK);
+
+        // A provider without IPaymentSessionVaultUpdateProvider keeps the "create a new session" path.
+        var unsupported = await service.UpdatePaymentSessionVaultAsync(new UpdatePaymentSessionVaultDto
+        {
+            ProviderAlias = "manual",
+            MethodAlias = "manual",
+            SessionId = "session-1",
+            SavePaymentMethod = true
+        });
+        unsupported.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
+        unsupported.Payload.ShouldBeOfType<UpdatePaymentSessionVaultResultDto>().Success.ShouldBeFalse();
+
+        var missingSessionId = await service.UpdatePaymentSessionVaultAsync(new UpdatePaymentSessionVaultDto
+        {
+            ProviderAlias = "vault-update",
+            MethodAlias = "card",
+            SessionId = " ",
+            SavePaymentMethod = true
+        });
+        missingSessionId.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
+
+        vaultUpdateProvider.Verify(
+            x => x.UpdatePaymentSessionVaultAsync(It.IsAny<PaymentSessionVaultUpdateRequest>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    private Mock<IPaymentSessionVaultUpdateProvider> ConfigureVaultUpdateProvider()
+    {
+        var provider = new Mock<IPaymentProvider>();
+        var vaultUpdateProvider = provider.As<IPaymentSessionVaultUpdateProvider>();
+        provider.SetupGet(x => x.Metadata).Returns(new PaymentProviderMetadata
+        {
+            Alias = "vault-update",
+            DisplayName = "Vault Update Provider",
+            SupportsVaultedPayments = true
+        });
+        provider.Setup(x => x.GetAvailablePaymentMethods())
+            .Returns([
+                new PaymentMethodDefinition
+                {
+                    Alias = "card",
+                    DisplayName = "Card",
+                    IntegrationType = PaymentIntegrationType.HostedFields
+                }
+            ]);
+        provider.Setup(x => x.CreatePaymentSessionAsync(It.IsAny<PaymentRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PaymentSessionResult.HostedFields(
+                providerAlias: "vault-update",
+                methodAlias: "card",
+                adapterUrl: "/adapter/card.js",
+                jsSdkUrl: "https://example.test/sdk.js",
+                sessionId: "pi_session_1"));
+
+        var setting = new PaymentProviderSetting
+        {
+            ProviderAlias = "vault-update",
+            DisplayName = "Vault Update Provider",
+            IsEnabled = true,
+            IsVaultingEnabled = true
+        };
+
+        _fixture.PaymentProviderManagerMock
+            .Setup(x => x.GetProviderAsync("vault-update", It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredPaymentProvider(provider.Object, setting));
+
+        return vaultUpdateProvider;
+    }
+
     private void ConfigureManualProviderForPaymentSession()
     {
         var provider = new Mock<IPaymentProvider>();

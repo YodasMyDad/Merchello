@@ -19,7 +19,8 @@ public class DocumentTemplateFactory
         string? templateContent = null,
         bool isDefault = false,
         bool isEnabled = true,
-        int sortOrder = 0)
+        int sortOrder = 0,
+        DocumentTemplatePdfSettings? pdfSettings = null)
     {
         var now = DateTime.UtcNow;
         return new DocumentTemplate
@@ -33,6 +34,7 @@ public class DocumentTemplateFactory
             OutputFormat = outputFormat,
             ViewPath = string.IsNullOrWhiteSpace(viewPath) ? null : viewPath.Trim(),
             TemplateContent = string.IsNullOrWhiteSpace(templateContent) ? null : templateContent,
+            PdfSettings = pdfSettings,
             IsDefault = isDefault,
             IsEnabled = isEnabled,
             SortOrder = sortOrder,

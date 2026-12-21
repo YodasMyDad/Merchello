@@ -18,6 +18,9 @@ Public JSON APIs for server-rendered and headless storefronts: baskets, location
 | `MerchBasketId` | `HttpOnly` guest basket cookie (30-day sliding expiry); automatically merged on sign-in. Suffixed with `_{storeKey}` (e.g. `MerchBasketId_uk`) on non-default stores in multi-store setups. |
 | `Merchello.ShippingCountry` / `ShippingRegion` | ISO alpha-2 country and optional region code (drives tax display, warehouse eligibility, default currency). Suffixed with `_{storeKey}` on non-default stores. |
 | `Merchello.Currency` | Explicit display currency override (stored basket amounts always stay in **store currency**; display amounts calculate on-the-fly). Suffixed with `_{storeKey}` on non-default stores. |
+| `Merchello.PendingDiscount` | Captures a shareable discount link code (`/discount/{code}` or `?discount=`) so it auto-applies as soon as an eligible item enters the basket (cleared once applied; suffixed with `_{storeKey}` on non-default stores). |
+| `Merchello.Attribution` | First/last-touch UTM and referrer attribution persisted through checkout onto the created invoice (suffixed with `_{storeKey}` on non-default stores). |
+| `Merchello.ReviewPhotoPreview` | `HttpOnly` (`SameSite=Lax`, 30-min, scoped to `/api/merchello/storefront/reviews/photos`, max 10 tokens) cookie allowing a reviewer to preview their own uploaded, not-yet-submitted review photos before moderation approval. |
 | `X-Merchello-Store` / `?storeId=` / `Accept-Language` | Multi-store routing (`storeKey` or store `Guid`) supported across **all** `/api/merchello/storefront/*`, `/api/merchello/checkout/*`, and `/api/merchello/account/*` endpoints (returns `404` for unknown/archived stores), plus culture negotiation via `Accept-Language`. |
 | `X-Merchello-Api-Key` | Optional store-level API key when configured for `/api/merchello/storefront/catalog/*`. |
 
@@ -40,21 +43,21 @@ Public JSON APIs for server-rendered and headless storefronts: baskets, location
 
 | Method | Route | Request / Query | Response (`200` unless noted) |
 | --- | --- | --- | --- |
-| `GET` | `/context` | — | Single-call bootstrap: `{ store: { id, storeKey, displayName, storeCurrencyCode, storeCurrencySymbol, pathPrefix }, country: { code, name }, regionCode, regionName, currency: { currencyCode, currencySymbol, decimalPlaces }, displayPricesIncTax, isLoggedIn, memberEmail, culture, marketId, basket: BasketCountDto }` |
+| `GET` | `/context` | — | Single-call bootstrap: `{ store: { id, storeKey, displayName, storeCurrencyCode, storeCurrencySymbol, pathPrefix }, country: { code, name }, regionCode, regionName, currency: { currencyCode, currencySymbol, decimalPlaces }, displayPricesIncTax, isLoggedIn, memberEmail, culture, marketId, pendingDiscountCode, basket: BasketCountDto }` |
 | `GET` | `/localization` | `?culture=` *(optional; defaults to request culture)* | `{ culture, direction ("ltr" \| "rtl"), isRtl, strings }` — resolves Umbraco Dictionary `Merchello.*` overrides + built-in 28-language bundles |
-| `POST` | `/basket/add` | `{ productId, quantity, addons?: [{ optionId, valueId }], customProperties?: { [key]: value } }` *(pass variant `Product.Id`, not `ProductRoot.Id`; auto-applies active [Google Auto Discount](../product-feeds/product-feeds-overview.md) cookie)* | `BasketOperationResultDto`: `{ success, message, itemCount, total, formattedTotal, displayTotal, formattedDisplayTotal, displayCurrencyCode, displayCurrencySymbol }` (`400` if missing/out of stock/invalid add-ons) |
-| `POST` | `/custom-uploads` | Multipart `file` (`<= 25 MiB`) + `?productId=&optionId=` *(rate-limited 10/min &amp; 50/hr per IP)* | `CustomFileUploadResult`: `{ success, errorMessage, opaqueToken, originalFileName, verifiedContentType, sizeBytes }` — attach `opaqueToken` in `customProperties` on `/basket/add` |
-| `GET` | `/basket` | `?includeAvailability=false&countryCode=&regionCode=` | `StorefrontBasketDto`: `items[]` (`id`, `sku`, `name`, `productRootName`, `selectedOptions[]`, `quantity`, `unitPrice`, `lineTotal`, `displayUnitPrice`, `displayLineTotal`, `formattedDisplayLineTotal`, `taxRate`, `isTaxable`, `lineItemType`, `dependentLineItemSku`, `parentLineItemId`), store totals (`subTotal`, `discount`, `tax`, `shipping`, `total`, `isTaxEstimated`, `currencySymbol`), display totals (`displaySubTotal`, `displayDiscount`, `displayTax`, `displayShipping`, `displayTotal`, `formattedDisplayTotal`, `displayCurrencyCode`, `displayCurrencySymbol`, `exchangeRate`, `displayPricesIncTax`), `itemCount`, `isEmpty`, `allItemsAvailable`, `itemAvailability` |
+| `POST` | `/basket/add` | `{ productId, quantity, addons?: [{ optionId, valueId }], customProperties?: { [key]: value }, sellingPlanId?: Guid }` *(pass variant `Product.Id`, not `ProductRoot.Id`; `quantity` must be `1`–`10,000` [`Constants.Basket.MaxLineItemQuantity`]; fresh-basket creation limited to **60 req/min/IP** [`429`]; auto-applies active [Google Auto Discount](../product-feeds/product-feeds-overview.md) and pending discount link cookies)* | `BasketOperationResultDto`: `{ success, message, itemCount, total, formattedTotal, displayTotal, formattedDisplayTotal, displayCurrencyCode, displayCurrencySymbol, pendingDiscountCode }` (`400` if missing/out of stock/invalid add-ons/draft-locked) |
+| `POST` | `/custom-uploads` | Multipart `file` (`<= 25 MiB`, streaming validation) + `?productId=&optionId=` *(enforces `StorefrontCsrfValidator` — send `X-Requested-With: fetch` or `X-Merchello-Csrf: 1`; enforces published lifecycle, multi-store catalog scope, non-variant `FileUpload` option, ASP.NET `"downloads"` rate-limit policy + `10/min` & `50/hr` per IP)* | `CustomFileUploadResult`: `{ success, errorMessage, opaqueToken, originalFileName, verifiedContentType, sizeBytes }` (structured JSON on `200`, `400`, `403`, and `429`) — attach `opaqueToken` in `customProperties` on `/basket/add` |
+| `GET` | `/basket` | `?includeAvailability=false&countryCode=&regionCode=` | `StorefrontBasketDto`: `items[]` (`id`, `sku`, `name`, `productRootName`, `selectedOptions[]`, `customProperties`, `quantity`, `unitPrice`, `lineTotal`, `displayUnitPrice`, `displayLineTotal`, `formattedDisplayLineTotal`, `taxRate`, `isTaxable`, `lineItemType`, `dependentLineItemSku`, `parentLineItemId`), `appliedDiscounts[]` (`id`, `name`, `code`, `amount`, `formattedAmount`, `isAutomatic`), store totals (`subTotal`, `discount`, `tax`, `shipping`, `total`, `isTaxEstimated`, `currencySymbol`), display totals (`displaySubTotal`, `displayDiscount`, `displayTax`, `displayShipping`, `displayTotal`, `formattedDisplayTotal`, `displayCurrencyCode`, `displayCurrencySymbol`, `exchangeRate`, `displayPricesIncTax`), `pendingDiscountCode`, `itemCount`, `isEmpty`, `allItemsAvailable`, `itemAvailability` |
 | `GET` | `/basket/count` | — | `BasketCountDto`: `{ itemCount, total, formattedTotal, displayTotal, formattedDisplayTotal, displayCurrencyCode, displayCurrencySymbol }` |
-| `POST` | `/basket/update` | `{ lineItemId, quantity }` (`<= 0` removes row) | `BasketOperationResultDto` |
+| `POST` | `/basket/update` | `{ lineItemId, quantity }` (`<= 0` removes row; max `10,000`) | `BasketOperationResultDto` |
 | `DELETE` | `/basket/{lineItemId}` | `lineItemId` (Guid) | `BasketOperationResultDto` — **prefer over `quantity: 0`** because it also cleans up linked add-on and product-discount line items |
-| `POST` | `/basket/clear` | — | `BasketOperationResultDto` (`itemCount: 0`, `total: 0`) |
+| `POST` | `/basket/clear` | — *(enforces `StorefrontCsrfValidator` — send `X-Requested-With: XMLHttpRequest` or `X-Merchello-Csrf: 1`)* | `BasketOperationResultDto` (`itemCount: 0`, `total: 0`; `403` without trusted CSRF header/origin) |
 | `GET` | `/basket/availability` | `?countryCode=&regionCode=` | `BasketAvailabilityDto`: `{ allItemsAvailable, items: [{ lineItemId, productId, canShipToLocation, hasStock, message }] }` |
 | `GET` | `/basket/estimated-shipping` | `?countryCode=&regionCode=` | `EstimatedShippingDto`: `{ success, estimatedShipping, formattedEstimatedShipping, displayEstimatedShipping, formattedDisplayEstimatedShipping, displayTotal, formattedDisplayTotal, displayTax, formattedDisplayTax, displayPricesIncTax, groupCount, message }` (+ `taxInclusiveDisplay*` & `taxIncludedMessage` when inc-tax). Soft errors (empty basket/no location) return `200` with `success: false`. |
 | `GET` | `/shipping/countries` | — | `ShippingCountriesDto`: `{ countries: CountryDto[], current, currentRegionCode, currentRegionName, currency }` (derived from active warehouse service regions) |
 | `GET` | `/shipping/country` | — | `CountryDto`: `{ code, name }` |
 | `POST` | `/shipping/country` | `{ countryCode, regionCode? }` | `SetCountryResultDto`: `{ countryCode, countryName, currencyCode, currencySymbol }` (`400` if invalid or no FX rate) |
-| `GET` | `/shipping/countries/{countryCode}/regions` | `countryCode` (ISO alpha-2) | `RegionDto[]`: `[{ countryCode, regionCode, name }]` |
+| `GET` | `/shipping/countries/{countryCode}/regions` | `countryCode` (ISO alpha-2; rate-limited to **120 req/min/IP**) | `RegionDto[]`: `[{ countryCode, regionCode, name }]` |
 | `GET` | `/currency` | — | `StorefrontCurrencyDto`: `{ currencyCode, currencySymbol, decimalPlaces }` |
 | `POST` | `/currency` | `{ currencyCode }` | `StorefrontCurrencyDto` (updates cookie & `Basket.Currency`; `400` if invalid/no FX rate) |
 | `GET` | `/products/{productId}/availability` | `?countryCode=&regionCode=&quantity=1` | `ProductAvailabilityDto`: `{ canShipToLocation, hasStock, availableStock, message, showStockLevels }` (`404` if missing) |
@@ -111,18 +114,47 @@ async function estimateShipping(countryCode = '', regionCode = '') {
 
 ## Headless Catalog & Search (`/api/merchello/storefront/catalog`)
 
-Powered by `StorefrontCatalogApiController` for SPA / Next.js / Nuxt / Astro / mobile storefronts. Honors `X-Merchello-Store`, `Accept-Language` (or `?culture=`), Market pricing (`?currency=`, `?country=`), published lifecycle visibility, and optional store-level `X-Merchello-Api-Key` (`401` if required and invalid).
+Powered by `StorefrontCatalogApiController` for SPA / Next.js / Nuxt / Astro / mobile storefronts. Honors `X-Merchello-Store`, `Accept-Language` (or `?culture=`), Market pricing (`?currency=`, `?country=`), published lifecycle visibility, optional store-level `X-Merchello-Api-Key` (`401` if required and invalid), and a shared **120 req/min/IP** rate limit across all 9 endpoints (`429` with `Retry-After`, key `storefront-catalog:{ip}`).
 
 | Method | Route | Key Query Parameters | Response |
 | --- | --- | --- | --- |
-| `GET` | `/products` | `page` (`1`), `pageSize` (`24`), `q`, `collectionId`, `productTypeId`, `productTypeAlias`, `filterIds[]`, `minPrice`, `maxPrice`, `inStockOnly`, `sortBy` (`name-asc`), `culture`, `currency`, `country` | `CatalogProductPageDto` |
-| `GET` | `/products/{*slugOrId}` | `culture`, `currency`, `country` | `CatalogProductDetailDto` (`404` if unpublished/missing) |
-| `GET` | `/collections` | — | `CatalogCollectionDto[]` |
-| `GET` | `/collections/{slug}/products` | `page`, `pageSize`, `q`, `minPrice`, `maxPrice`, `inStockOnly`, `sortBy`, `culture`, `currency`, `country` | `CatalogProductPageDto` (`404` if collection missing) |
+| `GET` | `/products` | `page` (`1`), `pageSize` (`24`), `q`, `collectionId`, `productTypeId`, `productTypeAlias`, `filterIds[]`, `minPrice`, `maxPrice`, `inStockOnly`, `sortBy` (`name-asc`), `culture`, `currency`, `country` | `CatalogProductPageDto` (`items[]` include `minPrice`, `maxPrice`, `compareAtPrice`, `formattedCompareAtPrice`, `onSale`, `discountPercentage`) |
+| `GET` | `/products/{*slugOrId}` | `culture`, `currency`, `country` | `CatalogProductDetailDto` (`404` if unpublished/missing; includes default-variant `priceTiers[]`, plus per-variant `priceTiers[]` and `bundleComponents[]`) |
+| `GET` | `/collections` | `culture` | `CatalogCollectionDto[]` (includes `slug`, `description`, `imageUrl`, `pageTitle`, `metaDescription`, `noIndex`, `defaultSortOrder`, `collectionType`, `productCount`) |
+| `GET` | `/collections/{slug}` | `culture` | `CatalogCollectionDto` (`404` if collection missing; accepts slug or GUID) |
+| `GET` | `/collections/{slug}/products` | `page`, `pageSize`, `q`, `productTypeId`, `productTypeAlias`, `minPrice`, `maxPrice`, `inStockOnly`, `sortBy` *(omit to honor collection `DefaultSortOrder`; supports `featured`, `bestselling`, `name-asc`, `name-desc`, `price-asc`, `price-desc`, `newest`, `oldest`)*, `culture`, `currency`, `country` | `CatalogProductPageDto` (`404` if collection missing) |
 | `GET` | `/product-types` | — | `CatalogProductTypeDto[]` |
-| `GET` | `/filters` | — | `CatalogFilterGroupDto[]` |
+| `GET` | `/filters` | `culture` | `CatalogFilterGroupDto[]` |
 | `GET` | `/search` | `q`, `page`, `pageSize`, `collectionId`, `productTypeId`, `filterIds[]`, `minPrice`, `maxPrice`, `inStockOnly`, `sortBy` (`relevance`), `culture`, `currency`, `country` | `CatalogSearchResultDto` (routed through active `ISearchProvider`) |
 | `GET` | `/search/suggest` | `q`, `maxResults` (`8`), `culture` | `string[]` autocomplete suggestions |
+
+---
+
+## Product Reviews (`/api/merchello/storefront/reviews`)
+
+Powered by `StorefrontReviewsApiController` for product ratings, verified buyer reviews, customer review photo uploads, and helpfulness voting (see [Product Reviews](../products/product-reviews.md)).
+
+| Method | Route | Parameters / Request | Response / Limits |
+| --- | --- | --- | --- |
+| `GET` | `/products/{productRootId}/summary` | `productRootId` (Guid) | `ReviewSummaryDto` (average rating, total approved count, 1–5 star distribution) |
+| `GET` | `/products/{productRootId}` | `?rating=&verifiedOnly=&withPhotosOnly=&sortBy=&page=1&pageSize=10` | `ProductReviewPageDto` (paginated approved reviews; defaults `sortBy` to Store Settings → **Product Reviews** `DefaultSort`) |
+| `GET` | `/store` | `?count=6&minRating=4` | `StoreReviewCarouselDto` (top-rated approved reviews across the active store for carousels/social proof) |
+| `POST` | `/` | `CreateProductReviewDto`: `{ productRootId, productId?, authorName, authorEmail?, reviewerLocation?, variantSummary?, rating, title?, body, photoTokens?, invitationToken?, website? }` *(hidden `website` honeypot must remain empty)* | `201 Created` `ProductReviewDto` (`400` on validation failure). Rate limit: **3 req/min** & **12 req/hr** per IP (`429`). |
+| `POST` | `/photos` | Multipart `file` (`<= 21 MiB`, `22,020,096` bytes) + optional `?invitationToken=` (or `X-Merchello-Review-Invitation-Token` header / `invitationToken` form field when guest uploads are restricted). **Enforces `StorefrontCsrfValidator`** (`X-Requested-With` / `X-Merchello-Csrf` + trusted origin). | `200 OK` `ReviewPhotoUploadResultDto`: `{ token, url, fileName, contentType, sizeBytes }`. Sets `Merchello.ReviewPhotoPreview` cookie for pre-submit preview. Rate limit: **12 req/min** & **60 req/hr** per IP (`400`/`401`/`403`/`429`). |
+| `GET` | `/photos/{token}` | `token` (opaque photo token) | Streams image bytes (`X-Content-Type-Options: nosniff`). Approved photos return `Cache-Control: public, max-age=31536000, immutable`; unreferenced uploads require the uploader's `Merchello.ReviewPhotoPreview` cookie or an authenticated Backoffice user (`Cache-Control: private, no-store`; `404` otherwise). |
+| `POST` | `/{reviewId}/vote` | `ReviewVoteDto`: `{ isHelpful }` | `ReviewVoteResultDto` (deduplicated per authenticated customer or IP). Rate limit: **60 req/min/IP** (`400`/`429`). |
+
+---
+
+## Back-in-Stock Waitlist (`/api/merchello/storefront/back-in-stock`)
+
+Powered by `StorefrontBackInStockApiController` for out-of-stock "Notify Me" signups and one-click token unsubscribes.
+
+| Method | Route | Parameters / Request | Response / Limits |
+| --- | --- | --- | --- |
+| `GET` | `/product/{productId}/status` | `productId` (variant Guid) | `BackInStockProductStatusDto`: `{ productId, isWaitlistEnabled, canSubscribe, isInStock }` |
+| `POST` | `/subscribe` | `SubscribeBackInStockDto`: `{ productId, email, culture?, website? }` *(hidden `website` honeypot triggers silent `200` without persisting)* | `BackInStockSubscribeResultDto`: `{ success, isWaitlistEnabled, alreadySubscribed, message }` (returns a uniform `200` response to prevent subscriber enumeration; `400` on validation error). Rate limit: **10 req/min** & **40 req/hr** per IP (`429`). |
+| `POST` | `/unsubscribe` | `UnsubscribeBackInStockDto`: `{ token }` | `{ success, message }` (`400` if invalid/expired token). Rate limit: **20 req/min/IP** (`429`). |
 
 ---
 
@@ -138,7 +170,10 @@ Powered by `StorefrontCatalogApiController` for SPA / Next.js / Nuxt / Astro / m
 
 ## Saved Payment Methods (`/api/merchello/storefront/payment-methods`)
 
-All endpoints (including `/providers`) require Umbraco member authentication (`401` if unauthenticated). Customers can only access their own methods (`404` otherwise).
+All endpoints (including `/providers`) require Umbraco member authentication (`401` if unauthenticated). Customers can only access their own methods within the active store's provider scope (`404` otherwise).
+
+!!! note "CSRF protection (`StorefrontCsrfValidator`) on mutating calls"
+    Every `POST`/`DELETE` to `/api/merchello/storefront/payment-methods/*` (`/setup`, `/confirm`, `/{id}/set-default`, `DELETE /{id}`), as well as `/api/merchello/storefront/basket/clear`, `/api/merchello/storefront/custom-uploads`, `/api/merchello/storefront/reviews/photos`, `/api/merchello/account/*` mutations, and the 9 CSRF-protected [Checkout API](checkout-api.md) endpoints, enforces `StorefrontCsrfValidator`: headless callers must send `X-Requested-With: XMLHttpRequest` (or `fetch`) or `X-Merchello-Csrf: 1` from a trusted `Origin`/`Referer` (the API host, the store's **Website URL** origin, or an origin allowed by your CORS policy with `.AllowCredentials()`), otherwise the endpoint returns `403`. Built-in checkout adapters and storefront widgets add this header automatically.
 
 | Method | Route | Request | Response |
 | --- | --- | --- | --- |
@@ -153,18 +188,19 @@ All endpoints (including `/providers`) require Umbraco member authentication (`4
 
 ## Customer Account Portal (`/api/merchello/account`)
 
-Self-service endpoints backing the drop-in `<merchello-account-portal>` widget and custom SPA account portals (`CustomerAccountApiController`). All endpoints require Umbraco member authentication (`401` JSON when unauthenticated) and enforce strict customer ownership.
+Self-service endpoints (**35** actions) backing the drop-in `<merchello-account-portal>` widget and custom SPA account portals (`CustomerAccountApiController`). All endpoints require Umbraco member authentication (`401` JSON when unauthenticated) and enforce strict customer ownership.
 
-!!! note "CSRF protection on mutating calls"
-    Every `POST`/`PUT`/`DELETE` to `/api/merchello/account/*` must send `X-Requested-With: XMLHttpRequest` or `X-Merchello-Csrf: 1` (the drop-in widget does this for you), otherwise it returns `403`. A browser `Origin`/`Referer` must be the API host itself, the store's **Website URL** origin, or an origin your CORS policy allows **with credentials** (`.WithOrigins(...)` + `.AllowCredentials()`; `AllowAnyOrigin()` is never trusted). Split-origin SPAs must also allow the custom header in the CORS policy (`.AllowAnyHeader()` or `.WithHeaders("Content-Type", "X-Requested-With")`).
+!!! note "CSRF protection (`StorefrontCsrfValidator`) on mutating calls"
+    Every `POST`/`PUT`/`DELETE` to `/api/merchello/account/*` enforces `StorefrontCsrfValidator` and must send `X-Requested-With: XMLHttpRequest` or `X-Merchello-Csrf: 1` (the drop-in widget does this for you), otherwise it returns `403`. A browser `Origin`/`Referer` must be the API host itself, the store's **Website URL** origin, or an origin your CORS policy allows **with credentials** (`.WithOrigins(...)` + `.AllowCredentials()`; `AllowAnyOrigin()` is never trusted). Split-origin SPAs must also allow the custom header in the CORS policy (`.AllowAnyHeader()` or `.WithHeaders("Content-Type", "X-Requested-With")`). Mutations are also dual-rate-limited per IP (`60/min`) and per customer/action.
 
 | Area | Method & Route | Purpose |
 | --- | --- | --- |
-| **Profile** | `GET /profile`, `PUT /profile` | Read or update customer profile (`UpdateCustomerProfileDto`) |
-| **Orders** | `GET /orders`, `GET /orders/{id}`, `POST /orders/{id}/reorder` | Paginated order history, invoice/order detail, and one-click reorder into basket |
-| **Addresses** | `GET /addresses`, `GET /addresses/{id}`, `POST /addresses`, `PUT /addresses/{id}`, `POST /addresses/{id}/set-default`, `DELETE /addresses/{id}` | Saved address book CRUD (`CreateCustomerAddressDto`, `UpdateCustomerAddressDto`) and default toggle |
-| **Gift Cards, Downloads & Cards** | `GET /gift-cards`, `GET /downloads`, `GET /payment-methods` | List customer's gift cards/balances, digital downloads, and vaulted payment methods |
-| **Subscriptions** | `GET /subscriptions`, `GET /subscriptions/{id}`, `POST /subscriptions/{id}/cancel`, `POST /subscriptions/{id}/pause`, `POST /subscriptions/{id}/resume`, `POST /subscriptions/{id}/portal` | Inspect recurring subscriptions, self-service cancel/pause/resume, and open provider billing portal sessions |
+| **Profile & Auth (5)** | `GET /profile`, `PUT /profile`, `POST /profile/resend-marketing-confirmation`, `POST /change-password`, `POST /sign-out` | Read or update customer profile (`UpdateCustomerProfileDto`), resend double-opt-in marketing confirmation email (`5/5min`), change signed-in member password (`ChangePasswordRequestDto`, `5/15min`), and sign out (pruning account store credit and clearing storefront basket/confirmation cookies) |
+| **Orders (4)** | `GET /orders`, `GET /orders/{id}`, `GET /orders/{invoiceId}/invoice-pdf`, `POST /orders/{id}/reorder` | Paginated order history, invoice/order detail, customer-scoped PDF invoice download (`application/pdf`, `Cache-Control: private, no-store`, `20/min`), and one-click reorder into basket (`15/min`) |
+| **Addresses (6)** | `GET /addresses`, `GET /addresses/{id}`, `POST /addresses`, `PUT /addresses/{id}`, `POST /addresses/{id}/set-default`, `DELETE /addresses/{id}` | Saved address book CRUD (`CreateCustomerAddressDto`, `UpdateCustomerAddressDto`) and default toggle |
+| **Gift Cards, Downloads & Cards (3)** | `GET /gift-cards`, `GET /downloads`, `GET /payment-methods` | List customer's gift cards/store credit balances, digital downloads, and vaulted payment methods |
+| **Subscriptions (10)** | `GET /subscriptions`, `GET /subscriptions/{id}`, `POST /subscriptions/{id}/cancel`, `POST /subscriptions/{id}/pause`, `POST /subscriptions/{id}/resume`, `POST /subscriptions/{id}/portal`, `PUT /subscriptions/{id}/shipping-address`, `POST /subscriptions/{id}/skip`, `PUT /subscriptions/{id}/quantity`, `PUT /subscriptions/{id}/payment-method` | Inspect recurring subscriptions; self-service cancel, pause, resume, skip next delivery, update shipping address, adjust quantity, switch vaulted payment method, and open provider billing portal sessions |
+| **Returns / RMA (7)** | `GET /returns`, `GET /returns/{id}`, `GET /return-reasons`, `GET /orders/{invoiceId}/return-eligibility`, `POST /orders/{invoiceId}/returns`, `POST /returns/{id}/tracking`, `POST /returns/{id}/cancel` | List customer returns (`X-Total-Count` / `X-Has-More` headers), view RMA detail & return address, fetch active return reasons, inspect per-line return eligibility, submit return requests (`201 Created`, `10/5min`), attach return shipment tracking (`15/5min`), and cancel pending/approved RMAs (`10/5min`) |
 
 ---
 
@@ -186,6 +222,25 @@ for (const d of downloads) {
   if (!d.isExpired && !d.isDownloadLimitReached) renderDownloadLink(d.downloadUrl, d.fileName, d.downloadCount, d.maxDownloads);
 }
 ```
+
+---
+
+## Public Storefront HTML, Feed & Sitemap Controllers
+
+In addition to the JSON APIs above, Merchello exposes public storefront routes (all multi-store prefix aware via optional `/{storePrefix}` or `/{storePrefix1}/{storePrefix2}` segments unless under `/api/merchello/feeds`):
+
+| Controller | Route(s) | Purpose |
+| --- | --- | --- |
+| `ProductFeedsPublicController` | `GET /api/merchello/feeds/{slug}.{xml\|jsonl\|json\|csv\|tsv}` (`+.gz`), `/feeds/{slug}/promotions.xml`, `/feeds/auto-discount/active` | Public Google Shopping, OpenAI, Meta, TikTok, and Pinterest product feeds, promotions feed, and active Google Auto Discount state |
+| `ProductSitemapController` | `GET`/`HEAD /sitemap-products.xml`, `/sitemap-products-{page}.xml` | Multi-store XML product sitemaps (supports paginated index/chunks) |
+| `MerchelloProductController` / `MerchelloCheckoutController` | Product detail slugs, `/checkout/*` | Virtual product page rendering and hosted checkout pages |
+| `OrderStatusController` | `GET`/`POST /checkout/order-lookup`, `GET /checkout/order-status/{token}` | Hosted guest order lookup form and signed persistent order-status receipt page |
+| `CheckoutPoliciesController` | `GET /checkout/refund-policy`, `GET /checkout/shipping-policy` | Hosted storefront legal policy pages backed by Store Settings → **Policies & Legal** |
+| `CheckoutPasswordResetController` / `CheckoutRecoveryUnsubscribeController` | `GET /checkout/reset-password`, `GET`/`POST /checkout/recovery/unsubscribe` | Hosted member password reset and abandoned-checkout recovery unsubscribe flows |
+| `CustomerAccountActivationController` / `CustomerMarketingConsentController` | `GET`/`POST /account/activate`, `GET`/`POST /marketing/confirm` | Guest-to-member account activation invitations and double-opt-in marketing confirmation |
+| `DiscountLinkController` | `GET /discount/{code}` | Shareable discount URL that sets `Merchello.PendingDiscount` and redirects cleanly |
+| `ReviewSubmissionController` | `GET /reviews/submit/{token}`, `GET`/`POST /reviews/unsubscribe` | Signed post-purchase review invitation form and review-email unsubscribe flow |
+| `BackInStockUnsubscribeController` | `GET`/`POST /waitlist/unsubscribe` | One-click waitlist unsubscribe landing page |
 
 ---
 

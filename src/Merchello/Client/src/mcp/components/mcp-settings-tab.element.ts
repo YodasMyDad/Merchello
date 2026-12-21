@@ -15,6 +15,8 @@ import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notificatio
 import { MerchelloApi } from "@api/merchello-api.js";
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { formatDateTime, formatNumber } from "@shared/utils/formatting.js";
+import { getApiKeysListHref } from "@shared/utils/navigation.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 import { MERCHELLO_MCP_API_KEY_MODAL } from "@mcp/modals/mcp-api-key-modal.token.js";
 import { MERCHELLO_MCP_PROPOSAL_REVIEW_MODAL } from "@mcp/modals/mcp-proposal-review-modal.token.js";
@@ -58,15 +60,22 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
   @state() private _isRunningSelfTest = false;
   @state() private _selfTestResult: McpSelfTestResultDto | null = null;
   @state() private _selfTestError: string | null = null;
+  @state() private _dailyQuotaDraft: string | null = null;
+  @state() private _dailyQuotaError: string | null = null;
+  @state() private _rateLimitDraft: string | null = null;
+  @state() private _rateLimitError: string | null = null;
 
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #isConnected = false;
+  #loadRequestId = 0;
+  #lastConfigRef?: StoreConfigurationMcpDto;
 
   #onStoreChanged = (): void => {
     if (!this.#isConnected) return;
     this._selfTestResult = null;
     this._selfTestError = null;
+    this.resetDraftValidation();
     void this.refreshData();
   };
 
@@ -93,7 +102,37 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
     this.#isConnected = false;
   }
 
+  public get hasValidationErrors(): boolean {
+    return Boolean(this._dailyQuotaError || this._rateLimitError);
+  }
+
+  public resetDraftValidation(): void {
+    const hadErrors = this.hasValidationErrors;
+    this._dailyQuotaDraft = null;
+    this._dailyQuotaError = null;
+    this._rateLimitDraft = null;
+    this._rateLimitError = null;
+    if (hadErrors) {
+      this._emitValidationChange();
+    }
+  }
+
+  protected override willUpdate(changedProperties: Map<string, unknown>): void {
+    super.willUpdate(changedProperties);
+    if (changedProperties.has("mcpConfig") && this.mcpConfig !== this.#lastConfigRef) {
+      this.#lastConfigRef = this.mcpConfig;
+      // Clear stale draft values when mcpConfig is externally reloaded/reset
+      if (!this._dailyQuotaError) {
+        this._dailyQuotaDraft = null;
+      }
+      if (!this._rateLimitError) {
+        this._rateLimitDraft = null;
+      }
+    }
+  }
+
   public async refreshData(): Promise<void> {
+    const requestId = ++this.#loadRequestId;
     this._isLoading = true;
     this._loadError = null;
 
@@ -104,7 +143,7 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
       MerchelloApi.getMcpProposals({ page: 1, pageSize: 25 }),
     ]);
 
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || requestId !== this.#loadRequestId) return;
     this._isLoading = false;
 
     if (overviewRes.error) {
@@ -120,11 +159,82 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
     this._proposals = proposalsRes.data?.items ?? [];
   }
 
+  private _emitValidationChange(): void {
+    this.dispatchEvent(
+      new CustomEvent<{ isValid: boolean }>("mcp-validation-change", {
+        detail: { isValid: !this.hasValidationErrors },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+  }
+
+  private _handleDailyQuotaInput(e: Event): void {
+    const raw = (e.target as HTMLInputElement).value;
+    this._dailyQuotaDraft = raw;
+    const trimmed = raw.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      this._dailyQuotaError = localizeTerm(
+        this,
+        "merchelloMcp_dailyQuotaRangeError",
+        "Enter a whole number between 10 and 100,000.",
+      );
+      this._emitValidationChange();
+      return;
+    }
+
+    const parsed = Number.parseInt(trimmed, 10);
+    if (!Number.isFinite(parsed) || parsed < 10 || parsed > 100000) {
+      this._dailyQuotaError = localizeTerm(
+        this,
+        "merchelloMcp_dailyQuotaRangeError",
+        "Enter a whole number between 10 and 100,000.",
+      );
+      this._emitValidationChange();
+      return;
+    }
+
+    this._dailyQuotaError = null;
+    this._emitValidationChange();
+    this._emitConfigChange({ dailyToolCallQuota: parsed });
+  }
+
+  private _handleRateLimitInput(e: Event): void {
+    const raw = (e.target as HTMLInputElement).value;
+    this._rateLimitDraft = raw;
+    const trimmed = raw.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      this._rateLimitError = localizeTerm(
+        this,
+        "merchelloMcp_rateLimitRangeError",
+        "Enter a whole number between 1 and 600.",
+      );
+      this._emitValidationChange();
+      return;
+    }
+
+    const parsed = Number.parseInt(trimmed, 10);
+    if (!Number.isFinite(parsed) || parsed < 1 || parsed > 600) {
+      this._rateLimitError = localizeTerm(
+        this,
+        "merchelloMcp_rateLimitRangeError",
+        "Enter a whole number between 1 and 600.",
+      );
+      this._emitValidationChange();
+      return;
+    }
+
+    this._rateLimitError = null;
+    this._emitValidationChange();
+    this._emitConfigChange({ defaultRateLimitPerMinute: parsed });
+  }
+
   private _emitConfigChange(patch: Partial<StoreConfigurationMcpDto>): void {
     const next: StoreConfigurationMcpDto = {
       ...(this.mcpConfig ?? DEFAULT_MCP_CONFIG),
       ...patch,
     };
+    this.#lastConfigRef = next;
     this.mcpConfig = next;
     this.dispatchEvent(
       new CustomEvent<StoreConfigurationMcpDto>("mcp-config-change", {
@@ -305,7 +415,8 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
   }
 
   private async _handleReviewProposal(proposal: McpProposalListItemDto): Promise<void> {
-    if (!this.#modalManager) return;
+    const isPending = proposal.status === "Pending" && !proposal.isExpired;
+    if (!this.#modalManager || (isPending && !this.canWriteSettings)) return;
 
     if (proposal.mode === "ProviderSecretHandoff") {
       const modalContext = this.#modalManager.open(this, MERCHELLO_MCP_PROVIDER_HANDOFF_MODAL, {
@@ -336,6 +447,7 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
   }
 
   private async _handleCancelProposal(proposal: McpProposalListItemDto): Promise<void> {
+    if (!this.canWriteSettings) return;
     if (this.#modalManager) {
       const confirmModal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
         data: {
@@ -643,6 +755,23 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
           `
         : nothing}
 
+      <div class="info-callout" role="note">
+        <uui-icon name="icon-info"></uui-icon>
+        <div class="info-callout-body">
+          <strong>${localizeTerm(this, "merchelloMcp_apiKeyDistinctionTitle", "MCP AI Agent Keys vs M2M Admin API Keys")}</strong>
+          <p>
+            ${localizeTerm(
+              this,
+              "merchelloMcp_apiKeyDistinctionBody",
+              "Keys and OAuth grants managed here authorise AI assistants (Claude, ChatGPT, Cursor, VS Code) to read store context and stage reviewable proposals over /merchello/mcp. For server-to-server REST API automation (ERP, headless jobs, webhooks), manage M2M keys in",
+            )}
+            <a class="inline-nav-link" href=${getApiKeysListHref()}>
+              ${localizeTerm(this, "merchelloMcp_m2mApiKeysLink", "Merchello > API Keys")}
+            </a>.
+          </p>
+        </div>
+      </div>
+
       <uui-box headline=${localizeTerm(this, "merchelloMcp_builtInMcpServerHeadline", "Built-In MCP Server")}>
         <umb-property-layout
           label=${enableMcpServerLabel}
@@ -718,15 +847,14 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
               type="number"
               min="10"
               max="100000"
-              .value=${String(config.dailyToolCallQuota ?? 2000)}
+              .value=${this._dailyQuotaDraft ?? String(config.dailyToolCallQuota ?? 2000)}
+              ?error=${Boolean(this._dailyQuotaError)}
               ?disabled=${!this.canWriteSettings}
-              @input=${(e: Event) => {
-                const parsed = Number.parseInt((e.target as HTMLInputElement).value, 10);
-                if (Number.isFinite(parsed) && parsed > 0) {
-                  this._emitConfigChange({ dailyToolCallQuota: parsed });
-                }
-              }}>
+              @input=${this._handleDailyQuotaInput}>
             </uui-input>
+            ${this._dailyQuotaError
+              ? html`<div class="field-error" role="alert">${this._dailyQuotaError}</div>`
+              : nothing}
           </div>
         </umb-property-layout>
 
@@ -743,15 +871,14 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
               type="number"
               min="1"
               max="600"
-              .value=${String(config.defaultRateLimitPerMinute ?? 60)}
+              .value=${this._rateLimitDraft ?? String(config.defaultRateLimitPerMinute ?? 60)}
+              ?error=${Boolean(this._rateLimitError)}
               ?disabled=${!this.canWriteSettings}
-              @input=${(e: Event) => {
-                const parsed = Number.parseInt((e.target as HTMLInputElement).value, 10);
-                if (Number.isFinite(parsed) && parsed > 0) {
-                  this._emitConfigChange({ defaultRateLimitPerMinute: parsed });
-                }
-              }}>
+              @input=${this._handleRateLimitInput}>
             </uui-input>
+            ${this._rateLimitError
+              ? html`<div class="field-error" role="alert">${this._rateLimitError}</div>`
+              : nothing}
           </div>
         </umb-property-layout>
 
@@ -884,44 +1011,46 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
               "No OAuth AI apps connected yet. Paste your MCP Server URL into Claude.ai or ChatGPT to authorise a connection.",
             )}</p>`
           : html`
-              <uui-table>
-                <uui-table-head>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colApplication", "Application")}</uui-table-head-cell>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colScopes", "Scopes")}</uui-table-head-cell>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colAuthorisedBy", "Authorised By")}</uui-table-head-cell>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colLastUsed", "Last Used")}</uui-table-head-cell>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
-                </uui-table-head>
-                ${activeGrants.map(
-                  (grant) => html`
-                    <uui-table-row>
-                      <uui-table-cell><strong>${grant.clientName}</strong></uui-table-cell>
-                      <uui-table-cell>
-                        <div class="scope-chips">
-                          ${grant.scopes.map((s) => html`<span class="scope-chip">${s}</span>`)}
-                        </div>
-                      </uui-table-cell>
-                      <uui-table-cell>${grant.userName}</uui-table-cell>
-                      <uui-table-cell>${grant.lastUsedAtUtc ? formatDateTime(grant.lastUsedAtUtc) : localizeTerm(this, "merchelloCommon_never", "Never")}</uui-table-cell>
-                      <uui-table-cell>
-                        ${this.canWriteSettings
-                          ? html`
-                              <uui-button
-                                look="secondary"
-                                color="danger"
-                                compact
-                                label=${localizeTerm(this, "merchelloMcp_disconnectNamedAria", "Disconnect %0%", grant.clientName)}
-                                data-testid="disconnect-grant-${grant.id}"
-                                @click=${() => void this._handleDisconnectGrant(grant)}>
-                                ${localizeTerm(this, "merchelloMcp_disconnectButton", "Disconnect")}
-                              </uui-button>
-                            `
-                          : nothing}
-                      </uui-table-cell>
-                    </uui-table-row>
-                  `,
-                )}
-              </uui-table>
+              <div class="table-container">
+                <uui-table>
+                  <uui-table-head>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colApplication", "Application")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colScopes", "Scopes")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colAuthorisedBy", "Authorised By")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colLastUsed", "Last Used")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
+                  </uui-table-head>
+                  ${activeGrants.map(
+                    (grant) => html`
+                      <uui-table-row>
+                        <uui-table-cell><strong>${grant.clientName}</strong></uui-table-cell>
+                        <uui-table-cell>
+                          <div class="scope-chips">
+                            ${grant.scopes.map((s) => html`<span class="scope-chip">${s}</span>`)}
+                          </div>
+                        </uui-table-cell>
+                        <uui-table-cell>${grant.userName}</uui-table-cell>
+                        <uui-table-cell>${grant.lastUsedAtUtc ? formatDateTime(grant.lastUsedAtUtc) : localizeTerm(this, "merchelloCommon_never", "Never")}</uui-table-cell>
+                        <uui-table-cell>
+                          ${this.canWriteSettings
+                            ? html`
+                                <uui-button
+                                  look="secondary"
+                                  color="danger"
+                                  compact
+                                  label=${localizeTerm(this, "merchelloMcp_disconnectNamedAria", "Disconnect %0%", grant.clientName)}
+                                  data-testid="disconnect-grant-${grant.id}"
+                                  @click=${() => void this._handleDisconnectGrant(grant)}>
+                                  ${localizeTerm(this, "merchelloMcp_disconnectButton", "Disconnect")}
+                                </uui-button>
+                              `
+                            : nothing}
+                        </uui-table-cell>
+                      </uui-table-row>
+                    `,
+                  )}
+                </uui-table>
+              </div>
             `}
       </uui-box>
 
@@ -955,45 +1084,47 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
               "No active MCP API keys. Create a scoped key for local CLI, CI, or IDE integrations.",
             )}</p>`
           : html`
-              <uui-table>
-                <uui-table-head>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_name", "Name")}</uui-table-head-cell>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colPrefix", "Prefix")}</uui-table-head-cell>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colScopes", "Scopes")}</uui-table-head-cell>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_expires", "Expires")}</uui-table-head-cell>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colLastUsed", "Last Used")}</uui-table-head-cell>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
-                </uui-table-head>
-                ${activeKeys.map(
-                  (key) => html`
-                    <uui-table-row>
-                      <uui-table-cell><strong>${key.name}</strong></uui-table-cell>
-                      <uui-table-cell><code>${key.keyPrefix}...</code></uui-table-cell>
-                      <uui-table-cell>
-                        <div class="scope-chips">
-                          ${key.scopes.map((s) => html`<span class="scope-chip">${s}</span>`)}
-                        </div>
-                      </uui-table-cell>
-                      <uui-table-cell>${key.expiresAtUtc ? formatDateTime(key.expiresAtUtc) : localizeTerm(this, "merchelloMcp_noExpiry", "No expiry")}</uui-table-cell>
-                      <uui-table-cell>${key.lastUsedAtUtc ? formatDateTime(key.lastUsedAtUtc) : localizeTerm(this, "merchelloCommon_never", "Never")}</uui-table-cell>
-                      <uui-table-cell>
-                        ${this.canWriteSettings
-                          ? html`
-                              <uui-button
-                                look="secondary"
-                                color="danger"
-                                compact
-                                label=${localizeTerm(this, "merchelloMcp_revokeNamedAria", "Revoke %0%", key.name)}
-                                @click=${() => void this._handleRevokeApiKey(key)}>
-                                ${localizeTerm(this, "merchelloMcp_revokeButton", "Revoke")}
-                              </uui-button>
-                            `
-                          : nothing}
-                      </uui-table-cell>
-                    </uui-table-row>
-                  `,
-                )}
-              </uui-table>
+              <div class="table-container">
+                <uui-table>
+                  <uui-table-head>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_name", "Name")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colPrefix", "Prefix")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colScopes", "Scopes")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_expires", "Expires")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colLastUsed", "Last Used")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
+                  </uui-table-head>
+                  ${activeKeys.map(
+                    (key) => html`
+                      <uui-table-row>
+                        <uui-table-cell><strong>${key.name}</strong></uui-table-cell>
+                        <uui-table-cell><code>${key.keyPrefix}...</code></uui-table-cell>
+                        <uui-table-cell>
+                          <div class="scope-chips">
+                            ${key.scopes.map((s) => html`<span class="scope-chip">${s}</span>`)}
+                          </div>
+                        </uui-table-cell>
+                        <uui-table-cell>${key.expiresAtUtc ? formatDateTime(key.expiresAtUtc) : localizeTerm(this, "merchelloMcp_noExpiry", "No expiry")}</uui-table-cell>
+                        <uui-table-cell>${key.lastUsedAtUtc ? formatDateTime(key.lastUsedAtUtc) : localizeTerm(this, "merchelloCommon_never", "Never")}</uui-table-cell>
+                        <uui-table-cell>
+                          ${this.canWriteSettings
+                            ? html`
+                                <uui-button
+                                  look="secondary"
+                                  color="danger"
+                                  compact
+                                  label=${localizeTerm(this, "merchelloMcp_revokeNamedAria", "Revoke %0%", key.name)}
+                                  @click=${() => void this._handleRevokeApiKey(key)}>
+                                  ${localizeTerm(this, "merchelloMcp_revokeButton", "Revoke")}
+                                </uui-button>
+                              `
+                            : nothing}
+                        </uui-table-cell>
+                      </uui-table-row>
+                    `,
+                  )}
+                </uui-table>
+              </div>
             `}
       </uui-box>
 
@@ -1015,68 +1146,109 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
               "No staged AI proposals yet. When an AI assistant proposes store setup, settings, catalogue, or provider changes, they appear here for review.",
             )}</p>`
           : html`
-              <uui-table>
-                <uui-table-head>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colProposal", "Proposal")}</uui-table-head-cell>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colAction", "Action")}</uui-table-head-cell>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_expires", "Expires")}</uui-table-head-cell>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
-                </uui-table-head>
-                ${this._proposals.map((proposal) => {
-                  const isPending = proposal.status === "Pending" && !proposal.isExpired;
-                  return html`
-                    <uui-table-row>
-                      <uui-table-cell>
-                        <div class="proposal-title">${proposal.title}</div>
-                        <div class="proposal-sub">${proposal.summary}</div>
-                      </uui-table-cell>
-                      <uui-table-cell><code>${proposal.actionKind}</code></uui-table-cell>
-                      <uui-table-cell>${this._renderProposalStatusBadge(proposal)}</uui-table-cell>
-                      <uui-table-cell>${formatDateTime(proposal.expiresAtUtc)}</uui-table-cell>
-                      <uui-table-cell>
-                        <div class="row-actions">
-                          <uui-button
-                            look=${isPending ? "primary" : "secondary"}
-                            color=${isPending ? "positive" : "default"}
-                            compact
-                            label=${isPending
-                              ? localizeTerm(this, "merchelloMcp_reviewAndApplyNamedAria", "Review and apply %0%", proposal.title)
-                              : localizeTerm(this, "merchelloMcp_viewNamedAria", "View %0%", proposal.title)}
-                            @click=${() => void this._handleReviewProposal(proposal)}>
+              <div class="table-container">
+                <uui-table>
+                  <uui-table-head>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colProposal", "Proposal")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colAction", "Action")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_expires", "Expires")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
+                  </uui-table-head>
+                  ${this._proposals.map((proposal) => {
+                    const isPending = proposal.status === "Pending" && !proposal.isExpired;
+                    const canMutatePending = isPending && this.canWriteSettings;
+                    return html`
+                      <uui-table-row>
+                        <uui-table-cell>
+                          <div class="proposal-title">${proposal.title}</div>
+                          <div class="proposal-sub">${proposal.summary}</div>
+                        </uui-table-cell>
+                        <uui-table-cell><code>${proposal.actionKind}</code></uui-table-cell>
+                        <uui-table-cell>${this._renderProposalStatusBadge(proposal)}</uui-table-cell>
+                        <uui-table-cell>${formatDateTime(proposal.expiresAtUtc)}</uui-table-cell>
+                        <uui-table-cell>
+                          <div class="row-actions">
+                            <uui-button
+                              look=${canMutatePending ? "primary" : "secondary"}
+                              color=${canMutatePending ? "positive" : "default"}
+                              compact
+                              ?disabled=${isPending && !this.canWriteSettings}
+                              label=${isPending
+                                ? localizeTerm(this, "merchelloMcp_reviewAndApplyNamedAria", "Review and apply %0%", proposal.title)
+                                : localizeTerm(this, "merchelloMcp_viewNamedAria", "View %0%", proposal.title)}
+                              @click=${() => void this._handleReviewProposal(proposal)}>
+                              ${isPending
+                                ? proposal.mode === "ProviderSecretHandoff"
+                                  ? localizeTerm(this, "merchelloMcp_enterKeysAndSave", "Enter Keys & Save")
+                                  : localizeTerm(this, "merchelloMcp_reviewAndApply", "Review & Apply")
+                                : localizeTerm(this, "merchelloCommon_view", "View")}
+                            </uui-button>
                             ${isPending
-                              ? proposal.mode === "ProviderSecretHandoff"
-                                ? localizeTerm(this, "merchelloMcp_enterKeysAndSave", "Enter Keys & Save")
-                                : localizeTerm(this, "merchelloMcp_reviewAndApply", "Review & Apply")
-                              : localizeTerm(this, "merchelloCommon_view", "View")}
-                          </uui-button>
-                          ${isPending
-                            ? html`
-                                <uui-button
-                                  look="secondary"
-                                  color="danger"
-                                  compact
-                                  label=${localizeTerm(this, "merchelloMcp_cancelNamedAria", "Cancel %0%", proposal.title)}
-                                  @click=${() => void this._handleCancelProposal(proposal)}>
-                                  ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
-                                </uui-button>
-                              `
-                            : nothing}
-                        </div>
-                      </uui-table-cell>
-                    </uui-table-row>
-                  `;
-                })}
-              </uui-table>
+                              ? html`
+                                  <uui-button
+                                    look="secondary"
+                                    color="danger"
+                                    compact
+                                    ?disabled=${!this.canWriteSettings}
+                                    label=${localizeTerm(this, "merchelloMcp_cancelNamedAria", "Cancel %0%", proposal.title)}
+                                    @click=${() => void this._handleCancelProposal(proposal)}>
+                                    ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+                                  </uui-button>
+                                `
+                              : nothing}
+                          </div>
+                        </uui-table-cell>
+                      </uui-table-row>
+                    `;
+                  })}
+                </uui-table>
+              </div>
             `}
       </uui-box>
     `;
   }
 
-  static override readonly styles = css`
+  static override readonly styles = [
+    merchelloTableStyles,
+    css`
     :host {
       display: grid;
       gap: var(--uui-size-space-4);
+    }
+
+    .info-callout {
+      display: flex;
+      align-items: flex-start;
+      gap: var(--uui-size-space-3);
+      padding: var(--uui-size-space-3) var(--uui-size-space-4);
+      border-radius: var(--uui-border-radius);
+      border: 1px solid var(--uui-color-border);
+      background: var(--uui-color-surface-alt);
+      font-size: var(--uui-type-small-size);
+    }
+
+    .info-callout uui-icon {
+      flex-shrink: 0;
+      margin-top: 2px;
+      color: var(--uui-color-interactive);
+    }
+
+    .info-callout-body p {
+      margin: var(--uui-size-space-1) 0 0;
+      color: var(--uui-color-text-alt);
+    }
+
+    .inline-nav-link {
+      color: var(--uui-color-interactive);
+      font-weight: 600;
+      text-decoration: underline;
+    }
+
+    .field-error {
+      margin-top: var(--uui-size-space-1);
+      color: var(--uui-color-danger-standalone);
+      font-size: var(--uui-type-small-size);
     }
 
     .loading-center {
@@ -1290,7 +1462,8 @@ export class MerchelloMcpSettingsTabElement extends UmbElementMixin(LitElement) 
       gap: var(--uui-size-space-2);
       flex-wrap: wrap;
     }
-  `;
+  `,
+  ];
 }
 
 export default MerchelloMcpSettingsTabElement;

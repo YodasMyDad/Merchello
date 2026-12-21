@@ -35,7 +35,34 @@
     "providersDiscoveredHint": "I provider vengono rilevati automaticamente dai pacchetti installati.",
     "saved": "Salvato",
     "unexpectedError": "Errore imprevisto",
-    "unexpectedErrorOccurred": "Si è verificato un errore imprevisto."
+    "unexpectedErrorOccurred": "Si è verificato un errore imprevisto.",
+    "hideNamed": "Nascondi %0%",
+    "restrictedAllStoresBody": "Il tuo account non ha accesso alle impostazioni globali predefinite dei provider. Seleziona uno dei negozi a te assegnati qui sotto per visualizzare o configurare sovrascritture specifiche per negozio.",
+    "showNamed": "Mostra %0%",
+    "storeOverrideSecretsHeadline": "Creazione di una sovrascrittura negozio",
+    "storeOverrideSecretsMessage": "I segreti globali ereditati non vengono mai copiati nelle sovrascritture di negozio. Inserisci le credenziali per questo negozio prima di salvare.",
+    "overviewHeadline": "Categorie di provider",
+    "overviewIntro": "Seleziona una categoria qui sotto o espandi Provider nella barra laterale per configurare integrazioni, credenziali e test.",
+    "overviewPaymentsDesc": "Collega gateway di pagamento, wallet express, salvataggio carte e metodi di pagamento al checkout.",
+    "overviewShippingDesc": "Configura provider di tariffe corriere in tempo reale come FedEx, UPS o plugin a tariffa fissa.",
+    "overviewTaxDesc": "Scegli tra tabelle fiscali manuali integrate o provider di calcolo fiscale in tempo reale.",
+    "overviewExchangeRatesDesc": "Automatizza i tassi di cambio multivaluta per prezzi esposti e reportistica.",
+    "overviewAddressLookupDesc": "Abilita il completamento automatico degli indirizzi e la convalida CAP al checkout.",
+    "overviewFulfilmentDesc": "Integra magazzini 3PL, flussi di evasione fornitori e webhook automatici di spedizione.",
+    "overviewReviewsDesc": "Usa le recensioni prodotto native di Merchello o sincronizza piattaforme esterne.",
+    "overviewSearchDesc": "Configura motori di ricerca del catalogo, stato indicizzazione e ricostruzione indice.",
+    "overviewActiveSingle": "Attivo: %0%",
+    "overviewEnabledList": "%0% attivi (%1%)",
+    "overviewEnabledListMore": "%0% attivi (%1% +%2%)",
+    "scopeGlobal": "Globale",
+    "scopeStoreOverride": "Override negozio",
+    "scopeInheritsGlobal": "Eredita globale",
+    "categoryGlobalHeadline": "%0% — Globale",
+    "categoryStoreOverridesHeadline": "%0% — %1% (Override negozio)",
+    "categoryGlobalDefaultsHeadline": "%0% — Predefiniti globali",
+    "enterpriseModeRequiredHeadline": "Modalità Enterprise richiesta",
+    "enterpriseModeRequiredBody": "I provider di evasione sono disponibili in modalità Enterprise (multi-magazzino). Passa alla modalità Enterprise nelle Impostazioni negozio o scegli un'altra categoria.",
+    "backToProviders": "Tutti i provider"
   },
   "merchelloPayments": {
     "loadingProviders": "Caricamento dei provider di pagamento...",
@@ -421,6 +448,9 @@
     "requiresCredentials": "Richiede credenziali",
     "noCredentialsRequired": "Nessuna credenziale richiesta",
     "connectionSuccess": "Connessione al provider riuscita",
-    "testInstructions": "Esegui un test per verificare che questo provider possa connettersi e restituire suggerimenti di indirizzi. Questa operazione non memorizza alcun dato del cliente."
+    "testInstructions": "Esegui un test per verificare che questo provider possa connettersi e restituire suggerimenti di indirizzi. Questa operazione non memorizza alcun dato del cliente.",
+    "configureBeforeActivatingHeadline": "Configurazione richiesta",
+    "configureBeforeActivatingMessage": "Configura le credenziali per %0% prima di attivarlo nel checkout.",
+    "setupRequired": "Configurazione richiesta"
   }
 }

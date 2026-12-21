@@ -10,7 +10,8 @@ export interface CsvColumn<T> {
   accessor: (item: T) => string | number | null | undefined;
 }
 
-const CSV_FORMULA_PREFIX_REGEX = /^[=+\-@\t\r]/;
+const CSV_CONTROL_PREFIX_REGEX = /^[\t\r\n]/;
+const CSV_FORMULA_TRIGGER_REGEX = /^[=+\-@]/;
 
 /**
  * Escape a value for CSV format.
@@ -25,8 +26,12 @@ function escapeValue(value: string | number | null | undefined): string {
 
   let stringValue = String(value);
 
-  // Neutralize formula injection in spreadsheet applications (Excel, Sheets, Calc)
-  if (CSV_FORMULA_PREFIX_REGEX.test(stringValue)) {
+  // Neutralize formula injection in spreadsheet applications (Excel, Sheets, Calc),
+  // including leading control characters (\t, \r, \n) and leading whitespace before =, +, -, @
+  if (
+    CSV_CONTROL_PREFIX_REGEX.test(stringValue) ||
+    CSV_FORMULA_TRIGGER_REGEX.test(stringValue.trimStart())
+  ) {
     stringValue = `'${stringValue}`;
   }
 

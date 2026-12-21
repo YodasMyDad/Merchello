@@ -7,9 +7,12 @@ import {
   getNextMigrationEntity,
 } from "@product-import-export/utils/data-sync-helpers.js";
 import {
+  DataSyncDirection,
   DataSyncEntityType,
+  DataSyncRunStatus,
   type DataSyncColumnMappingDto,
   type DataSyncMigrationOverviewDto,
+  type DataSyncRunDto,
   type DataSyncTargetFieldDto,
 } from "@product-import-export/types/data-sync.types.js";
 
@@ -33,8 +36,8 @@ describe("data-sync-helpers", () => {
     expect(getNextMigrationEntity(DataSyncEntityType.Reviews)).toBeNull();
   });
 
-  it("computes migration pipeline recommendations based on current store state", () => {
-    const overview: DataSyncMigrationOverviewDto = {
+  it("computes migration pipeline recommendations strictly in Steps 1 to 6 order", () => {
+    const baseOverview: DataSyncMigrationOverviewDto = {
       productRootCount: 7,
       variantCount: 60,
       warehouseCount: 1,
@@ -42,10 +45,11 @@ describe("data-sync-helpers", () => {
       reviewCount: 0,
       customerCount: 0,
       customerAddressCount: 0,
+      pendingActivationCustomerCount: 0,
       totalInvoiceCount: 0,
       importedInvoiceCount: 0,
       storeCurrencyCode: "USD",
-      invoiceNumberPrefix: "JITS-",
+      invoiceNumberPrefix: "ORD-",
       isSimpleMode: true,
       defaultWarehouseId: null,
       activeRun: null,
@@ -53,15 +57,77 @@ describe("data-sync-helpers", () => {
       adapters: [],
     };
 
-    const steps = getMigrationPipelineSteps(overview);
-    expect(steps).toHaveLength(6);
-    expect(steps[0].isComplete).toBe(true);
-    expect(steps[2].entityType).toBe(DataSyncEntityType.Customers);
-    expect(steps[2].isRecommendedNext).toBe(true);
-    expect(steps[4].entityType).toBe(DataSyncEntityType.Shipping);
-    expect(steps[4].isComplete).toBe(false);
-    expect(steps[5].entityType).toBe(DataSyncEntityType.Reviews);
-    expect(steps[5].isComplete).toBe(false);
+    // Products done, Inventory not yet imported -> Step 2 (Inventory) is Recommended Next
+    const stepsAfterProducts = getMigrationPipelineSteps(baseOverview);
+    expect(stepsAfterProducts).toHaveLength(6);
+    expect(stepsAfterProducts[0].isComplete).toBe(true);
+    expect(stepsAfterProducts[1].entityType).toBe(DataSyncEntityType.Inventory);
+    expect(stepsAfterProducts[1].isComplete).toBe(false);
+    expect(stepsAfterProducts[1].isRecommendedNext).toBe(true);
+    expect(stepsAfterProducts[2].isRecommendedNext).toBe(false);
+    expect(stepsAfterProducts[4].entityType).toBe(DataSyncEntityType.Shipping);
+    expect(stepsAfterProducts[4].isComplete).toBe(false);
+    expect(stepsAfterProducts[5].entityType).toBe(DataSyncEntityType.Reviews);
+    expect(stepsAfterProducts[5].isComplete).toBe(false);
+
+    // Once Inventory run exists -> Step 3 (Customers) becomes Recommended Next
+    const inventoryRun = {
+      id: "run-inv-1",
+      sessionId: null,
+      direction: DataSyncDirection.Import,
+      directionLabel: "Import",
+      entityType: DataSyncEntityType.Inventory,
+      entityTypeLabel: "Inventory",
+      sourceAdapterAlias: "shopify-csv",
+      status: DataSyncRunStatus.Completed,
+      statusLabel: "Completed",
+      statusCssClass: "positive",
+      currentStage: 5,
+      stageMessage: null,
+      totalItems: 60,
+      itemsProcessed: 60,
+      itemsCreated: 0,
+      itemsUpdated: 60,
+      itemsSkipped: 0,
+      itemsFailed: 0,
+      warningCount: 0,
+      errorCount: 0,
+      progressPercent: 100,
+      requestedByUserName: null,
+      inputFileName: null,
+      outputFileName: null,
+      canCancel: false,
+      canRevert: false,
+      hasExportArtifact: false,
+      hasErrorReport: false,
+      hasRedirectMap: false,
+      startedAtUtc: null,
+      completedAtUtc: null,
+      revertedAtUtc: null,
+      dateCreatedUtc: "2026-01-01T00:00:00Z",
+      errorMessage: null,
+      summary: null,
+    } satisfies DataSyncRunDto;
+
+    const stepsAfterInventory = getMigrationPipelineSteps({
+      ...baseOverview,
+      recentRuns: [inventoryRun],
+    });
+    expect(stepsAfterInventory[1].isComplete).toBe(true);
+    expect(stepsAfterInventory[2].entityType).toBe(DataSyncEntityType.Customers);
+    expect(stepsAfterInventory[2].isRecommendedNext).toBe(true);
+
+    // When all 6 steps are complete -> no step is marked Recommended Next
+    const allCompleteSteps = getMigrationPipelineSteps({
+      ...baseOverview,
+      recentRuns: [inventoryRun],
+      customerCount: 10,
+      totalInvoiceCount: 5,
+      shippingOptionCount: 2,
+      reviewCount: 4,
+    });
+    expect(allCompleteSteps.every((s) => s.isComplete)).toBe(true);
+    expect(allCompleteSteps.some((s) => s.isRecommendedNext)).toBe(false);
   });
 
   it("computes column mapping stats including missing required fields", () => {
