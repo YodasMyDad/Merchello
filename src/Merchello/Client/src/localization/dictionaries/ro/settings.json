@@ -851,7 +851,12 @@
     "overviewUcpOn": "UCP activat",
     "overviewUcpOff": "UCP dezactivat",
     "overviewMcpOn": "MCP activat",
-    "overviewMcpOff": "MCP dezactivat"
+    "overviewMcpOff": "MCP dezactivat",
+    "expressCheckoutLayoutAuto": "Automat (lățime completă pentru 1 buton, 2 coloane pentru mai multe)",
+    "expressCheckoutLayoutDescription": "Controlează modul în care sunt aranjate butoanele de plată rapidă (Apple Pay, Google Pay, PayPal, Link) pe pagina de finalizare.",
+    "expressCheckoutLayoutLabel": "Aspect plată rapidă",
+    "expressCheckoutLayoutSingleColumn": "O singură coloană (suprapuse pe toată lățimea)",
+    "expressCheckoutLayoutTwoColumns": "Două coloane (lățime completă pentru 1 buton)"
   },
   "merchelloEmail": {
     "addCustomEmail": "Adaugă e-mail personalizat",

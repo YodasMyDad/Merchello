@@ -1,8 +1,19 @@
 import { html, nothing, type TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import type { CheckoutEngine } from "../engine/checkout-engine.js";
-import type { ExpressCheckoutConfigDto, ExpressCheckoutMethodDto } from "../types/checkout.types.js";
+import type {
+  ExpressCheckoutConfigDto,
+  ExpressCheckoutLayout,
+  ExpressCheckoutMethodDto,
+} from "../types/checkout.types.js";
 import type { ExpressHostApi, IMerchelloExpressAdapter } from "../types/payment-adapter.types.js";
+import {
+  getEffectiveExpressWrapperCount,
+  isExpressWrapperVisible,
+  normalizeExpressCheckoutLayout,
+  resolveExpressContainerUsesTwoColumns,
+  shouldSpanOddLastExpressWrapper,
+} from "../utils/express-layout.js";
 import { loadScript } from "../utils/script-loader.js";
 import { LightDomElement } from "./light-dom-element.js";
 
@@ -16,6 +27,9 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
 
   @state()
   private _hasRenderedButtons = false;
+
+  @state()
+  private _visibleWrapperCount = 0;
 
   @state()
   private _error: string | null = null;
@@ -36,16 +50,17 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
   private _renderRequestId = 0;
   private _lastAmount: number | null = null;
   private _lastCurrency: string | null = null;
+  private _lastLayout: ExpressCheckoutLayout | null = null;
   private _lastIsBlocked = false;
   private _reRenderTimer: number | null = null;
   private _unsubscribe: (() => void) | null = null;
+  private _wrapperObserver: MutationObserver | null = null;
+  private _isMounting = false;
+  private _isSyncingLayout = false;
 
   public override connectedCallback(): void {
     super.connectedCallback();
-    window.MerchelloExpressConfig = window.MerchelloExpressConfig || {
-      buttonHeight: 44,
-      borderRadius: 8,
-    };
+    this._syncWindowExpressConfig(this._resolveExpressLayout());
     window.MerchelloExpressAdapters = window.MerchelloExpressAdapters || {};
 
     if (this.engine) {
@@ -59,6 +74,8 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
 
   public override disconnectedCallback(): void {
     super.disconnectedCallback();
+    this._renderRequestId++;
+    this._isMounting = false;
     this._unsubscribe?.();
     this._unsubscribe = null;
     if (this._reRenderTimer !== null) {
@@ -66,7 +83,30 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
       this._reRenderTimer = null;
     }
     this._cancelDeferredInit();
+    this._disconnectWrapperObserver();
     void this._teardownAdapters();
+  }
+
+  private _resolveExpressLayout(): ExpressCheckoutLayout {
+    const configured = this.engine?.state?.expressConfig?.layout;
+    if (typeof configured === "string" && configured.trim().length > 0) {
+      return normalizeExpressCheckoutLayout(configured);
+    }
+    return normalizeExpressCheckoutLayout(window.MerchelloExpressConfig?.layout);
+  }
+
+  private _syncWindowExpressConfig(layout: ExpressCheckoutLayout): void {
+    window.MerchelloExpressConfig = {
+      buttonHeight: 44,
+      borderRadius: 8,
+      ...window.MerchelloExpressConfig,
+      layout,
+    };
+  }
+
+  private _disconnectWrapperObserver(): void {
+    this._wrapperObserver?.disconnect();
+    this._wrapperObserver = null;
   }
 
   private _isScrolledAboveViewport(): boolean {
@@ -135,13 +175,17 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
     if (isBlocked) {
       this._cancelDeferredInit();
       if (!this._lastIsBlocked) {
+        this._renderRequestId++;
+        this._isMounting = false;
         this._lastIsBlocked = true;
         this._hasRenderedButtons = false;
+        this._visibleWrapperCount = 0;
         this._isLoading = false;
         if (this._reRenderTimer !== null) {
           window.clearTimeout(this._reRenderTimer);
           this._reRenderTimer = null;
         }
+        this._disconnectWrapperObserver();
         void this._teardownAdapters();
       }
       this.requestUpdate();
@@ -156,9 +200,11 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
       return;
     }
 
+    const nextLayout = this._resolveExpressLayout();
     const amountChanged = this._lastAmount !== null && config!.amount !== this._lastAmount;
     const currencyChanged = this._lastCurrency !== null && config!.currency !== this._lastCurrency;
-    if (becameUnblocked || amountChanged || currencyChanged) {
+    const layoutChanged = this._lastLayout !== null && nextLayout !== this._lastLayout;
+    if (becameUnblocked || amountChanged || currencyChanged || layoutChanged) {
       if (this._reRenderTimer !== null) {
         window.clearTimeout(this._reRenderTimer);
       }
@@ -177,16 +223,27 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
 
     // Digital products require customer account; subscriptions, zero-total/GC-covered orders, or unaccepted required terms block express wallets
     if (this._isBlockedByState() || !config) {
+      this._renderRequestId++;
+      this._isMounting = false;
       this._lastIsBlocked = true;
       this._isLoading = false;
       this._hasRenderedButtons = false;
+      this._visibleWrapperCount = 0;
+      this._disconnectWrapperObserver();
       await this._teardownAdapters();
       return;
     }
 
+    const resolvedLayout = this._resolveExpressLayout();
     this._lastIsBlocked = false;
     this._lastAmount = config.amount;
     this._lastCurrency = config.currency;
+    this._lastLayout = resolvedLayout;
+    this._syncWindowExpressConfig(resolvedLayout);
+
+    if (!this._hasRenderedButtons) {
+      this._isLoading = true;
+    }
 
     const requestId = ++this._renderRequestId;
     await this.updateComplete;
@@ -204,10 +261,22 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
     }
 
     try {
+      this._disconnectWrapperObserver();
       await this._teardownAdapters();
       if (requestId !== this._renderRequestId) return;
 
+      this._isMounting = true;
       container.replaceChildren();
+
+      if (typeof MutationObserver !== "undefined") {
+        this._wrapperObserver = new MutationObserver(() => {
+          if (this._isMounting || this._isSyncingLayout) {
+            return;
+          }
+          this._syncVisibleLayout();
+        });
+        this._wrapperObserver.observe(container, { childList: true });
+      }
 
       const urlsToLoad = new Set<string>();
       for (const method of config.methods) {
@@ -221,16 +290,19 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
 
       const host = this._expressHost ?? this.engine.createExpressHost();
       this._expressHost = host;
+      const effectiveConfig: ExpressCheckoutConfigDto = {
+        ...config,
+        layout: resolvedLayout,
+      };
 
-      let mountedAny = false;
       for (const method of config.methods) {
         if (requestId !== this._renderRequestId) return;
-        const mounted = await this._mountMethod(method, config, container, host);
-        if (mounted) mountedAny = true;
+        await this._mountMethod(method, effectiveConfig, container, host);
       }
 
       if (requestId === this._renderRequestId) {
-        this._hasRenderedButtons = mountedAny;
+        this._isMounting = false;
+        this._syncVisibleLayout(container);
         this._error = host.error;
       }
     } catch {
@@ -239,6 +311,7 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
       }
     } finally {
       if (requestId === this._renderRequestId) {
+        this._isMounting = false;
         container.style.minHeight = "";
         this._isLoading = false;
       }
@@ -259,7 +332,14 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
     const wrapper = document.createElement("div");
     wrapper.id = `express-${method.providerAlias}-${method.methodAlias}-container`;
     wrapper.className = "express-button-wrapper min-w-0";
+    wrapper.dataset.providerAlias = method.providerAlias;
+    wrapper.dataset.methodAlias = method.methodAlias;
     container.appendChild(wrapper);
+
+    this._wrapperObserver?.observe(wrapper, {
+      attributes: true,
+      attributeFilter: ["style", "hidden", "class"],
+    });
 
     try {
       if (adapter.config?.supportsStandard) {
@@ -272,11 +352,69 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
       } else {
         await adapter.render(wrapper, method, config, host);
       }
-      return wrapper.style.display !== "none";
+      return isExpressWrapperVisible(wrapper);
     } catch (error) {
       console.warn(`[MerchelloExpressCheckout] Failed to render ${method.methodAlias}:`, error);
       wrapper.style.display = "none";
       return false;
+    }
+  }
+
+  private _syncVisibleLayout(targetContainer?: HTMLElement | null): void {
+    const container = targetContainer ?? this.querySelector<HTMLElement>("#express-buttons-container");
+    if (!container || this._isSyncingLayout) {
+      return;
+    }
+
+    this._isSyncingLayout = true;
+    try {
+      const wrappers = Array.from(container.children).filter(
+        (child): child is HTMLElement =>
+          child instanceof HTMLElement && child.classList.contains("express-button-wrapper"),
+      );
+      const visibleWrappers = wrappers.filter((wrapper) => isExpressWrapperVisible(wrapper));
+      const visibleCount = visibleWrappers.length;
+      const configuredLayout = this._resolveExpressLayout();
+      const useTwoColumns = resolveExpressContainerUsesTwoColumns(configuredLayout, visibleCount);
+      const spanOddLast = shouldSpanOddLastExpressWrapper(configuredLayout, visibleCount);
+      const lastVisibleWrapper = spanOddLast ? visibleWrappers[visibleCount - 1] : null;
+
+      container.classList.toggle("sm:grid-cols-2", useTwoColumns);
+      container.dataset.expressLayout = configuredLayout;
+      container.dataset.visibleCount = String(visibleCount);
+
+      for (const wrapper of wrappers) {
+        const shouldSpanFull = wrapper === lastVisibleWrapper;
+        if (wrapper.classList.contains("sm:col-span-2") !== shouldSpanFull) {
+          wrapper.classList.toggle("sm:col-span-2", shouldSpanFull);
+        }
+      }
+
+      const visibleStripeWrapper = visibleWrappers.find(
+        (wrapper) => (wrapper.dataset.providerAlias ?? "").toLowerCase() === "stripe",
+      );
+      if (visibleStripeWrapper) {
+        const hasOtherVisibleProviders = visibleWrappers.some(
+          (wrapper) => (wrapper.dataset.providerAlias ?? "").toLowerCase() !== "stripe",
+        );
+        const stripeAdapter =
+          this._resolveAdapter({
+            providerAlias: visibleStripeWrapper.dataset.providerAlias ?? "stripe",
+            methodAlias: visibleStripeWrapper.dataset.methodAlias ?? "",
+            displayName: "",
+            methodType: "",
+          }) ?? window.MerchelloExpressAdapters?.["stripe"];
+        stripeAdapter?.updateLayout?.({
+          layout: configuredLayout,
+          hasOtherActiveProviders: hasOtherVisibleProviders,
+        });
+      }
+
+      this._visibleWrapperCount = visibleCount;
+      this._hasRenderedButtons = visibleCount > 0;
+    } finally {
+      this._wrapperObserver?.takeRecords();
+      this._isSyncingLayout = false;
     }
   }
 
@@ -367,6 +505,12 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
       `;
     }
 
+    const configuredLayout = this._resolveExpressLayout();
+    const expectedWrapperCount = getEffectiveExpressWrapperCount(methods);
+    const skeletonUsesTwoColumns = resolveExpressContainerUsesTwoColumns(configuredLayout, expectedWrapperCount);
+    const skeletonBarCount = Math.min(2, Math.max(1, expectedWrapperCount));
+    const effectiveWrapperCount = this._isLoading ? expectedWrapperCount : this._visibleWrapperCount;
+    const containerUsesTwoColumns = resolveExpressContainerUsesTwoColumns(configuredLayout, effectiveWrapperCount);
     const showSection = this._isLoading || this._hasRenderedButtons || Boolean(this._error);
     const isLocked = this.engine.isBusy;
 
@@ -378,9 +522,13 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
 
         ${this._isLoading
           ? html`
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3" aria-hidden="true">
+              <div
+                class="grid grid-cols-1 ${skeletonUsesTwoColumns ? "sm:grid-cols-2" : ""} gap-3"
+                data-express-skeleton
+                aria-hidden="true"
+              >
                 <div class="h-12 checkout-skeleton rounded-lg"></div>
-                ${methods.length > 1 ? html`<div class="h-12 checkout-skeleton rounded-lg"></div>` : nothing}
+                ${skeletonBarCount > 1 ? html`<div class="h-12 checkout-skeleton rounded-lg"></div>` : nothing}
               </div>
             `
           : nothing}
@@ -388,7 +536,9 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
         <div class="relative">
           <div
             id="express-buttons-container"
-            class="grid grid-cols-1 sm:grid-cols-2 gap-3 ${this._isLoading ? "checkout-sdk-host--initializing" : ""} ${isLocked ? "pointer-events-none opacity-50" : ""}"
+            data-express-layout=${configuredLayout}
+            data-visible-count=${String(this._visibleWrapperCount)}
+            class="grid grid-cols-1 ${containerUsesTwoColumns ? "sm:grid-cols-2" : ""} gap-3 ${this._isLoading ? "checkout-sdk-host--initializing" : ""} ${isLocked ? "pointer-events-none opacity-50" : ""}"
             aria-disabled=${isLocked ? "true" : "false"}
             ?inert=${isLocked}
           ></div>

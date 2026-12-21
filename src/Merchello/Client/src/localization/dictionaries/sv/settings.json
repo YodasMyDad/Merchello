@@ -851,7 +851,12 @@
     "overviewUcpOn": "UCP aktiverad",
     "overviewUcpOff": "UCP inaktiverad",
     "overviewMcpOn": "MCP aktiverad",
-    "overviewMcpOff": "MCP inaktiverad"
+    "overviewMcpOff": "MCP inaktiverad",
+    "expressCheckoutLayoutAuto": "Automatisk (full bredd för 1 knapp, 2 kolumner för flera)",
+    "expressCheckoutLayoutDescription": "Styr hur snabbkassaknappar (Apple Pay, Google Pay, PayPal, Link) placeras på kassasidan.",
+    "expressCheckoutLayoutLabel": "Layout för snabbkassa",
+    "expressCheckoutLayoutSingleColumn": "En kolumn (staplade i full bredd)",
+    "expressCheckoutLayoutTwoColumns": "Två kolumner (full bredd när 1 knapp visas)"
   },
   "merchelloEmail": {
     "addCustomEmail": "Lägg till anpassat e-postmeddelande",

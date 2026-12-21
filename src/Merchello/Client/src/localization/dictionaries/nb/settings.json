@@ -851,7 +851,12 @@
     "overviewUcpOn": "UCP aktivert",
     "overviewUcpOff": "UCP deaktivert",
     "overviewMcpOn": "MCP aktivert",
-    "overviewMcpOff": "MCP deaktivert"
+    "overviewMcpOff": "MCP deaktivert",
+    "expressCheckoutLayoutAuto": "Automatisk (full bredde for 1 knapp, 2 kolonner for flere)",
+    "expressCheckoutLayoutDescription": "Styr hvordan hurtigbetalingsknapper (Apple Pay, Google Pay, PayPal, Link) plasseres på betalingssiden.",
+    "expressCheckoutLayoutLabel": "Oppsett for hurtigbetaling",
+    "expressCheckoutLayoutSingleColumn": "Én kolonne (stablet i full bredde)",
+    "expressCheckoutLayoutTwoColumns": "To kolonner (utvides til full bredde for 1 knapp)"
   },
   "merchelloEmail": {
     "addCustomEmail": "Legg til egendefinert e-post",

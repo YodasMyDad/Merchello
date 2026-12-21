@@ -245,6 +245,7 @@ public class UpdateStoreSettingsProposalHandler(
             PatchNullableString(checkoutEl, "headerBackgroundColor", "Checkout", target.Checkout.HeaderBackgroundColor, v => target.Checkout.HeaderBackgroundColor = v, changes);
             PatchString(checkoutEl, "logoPosition", "Checkout", target.Checkout.LogoPosition, v => target.Checkout.LogoPosition = v, changes);
             PatchInt(checkoutEl, "logoMaxWidth", "Checkout", target.Checkout.LogoMaxWidth, 40, 1000, v => target.Checkout.LogoMaxWidth = v, changes, errors);
+            PatchString(checkoutEl, "expressCheckoutLayout", "Checkout", target.Checkout.ExpressCheckoutLayout, v => target.Checkout.ExpressCheckoutLayout = v, changes);
             PatchString(checkoutEl, "primaryColor", "Checkout", target.Checkout.PrimaryColor, v => target.Checkout.PrimaryColor = v, changes);
             PatchString(checkoutEl, "accentColor", "Checkout", target.Checkout.AccentColor, v => target.Checkout.AccentColor = v, changes);
             PatchString(checkoutEl, "backgroundColor", "Checkout", target.Checkout.BackgroundColor, v => target.Checkout.BackgroundColor = v, changes);

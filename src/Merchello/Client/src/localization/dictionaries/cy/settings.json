@@ -851,7 +851,12 @@
     "overviewUcpOn": "UCP wedi'i alluogi",
     "overviewUcpOff": "UCP wedi'i analluogi",
     "overviewMcpOn": "MCP wedi'i alluogi",
-    "overviewMcpOff": "MCP wedi'i analluogi"
+    "overviewMcpOff": "MCP wedi'i analluogi",
+    "expressCheckoutLayoutAuto": "Awtomatig (lled llawn ar gyfer 1 botwm, 2 golofn ar gyfer sawl un)",
+    "expressCheckoutLayoutDescription": "Rheolwch sut mae botymau waled talu cyflym (Apple Pay, Google Pay, PayPal, Link) yn cael eu trefnu ar y dudalen dalu.",
+    "expressCheckoutLayoutLabel": "Cynllun Talu Cyflym",
+    "expressCheckoutLayoutSingleColumn": "Un Golofn (wedi'u pentyrru ar led llawn)",
+    "expressCheckoutLayoutTwoColumns": "Dwy Golofn (yn ymestyn i led llawn ar gyfer 1 botwm)"
   },
   "merchelloEmail": {
     "addCustomEmail": "Ychwanegu E-bost Cyfaddas",

@@ -191,6 +191,7 @@ public class MerchelloStoreSettingsService(
         checkout.HeaderBackgroundColor = checkoutSection.HeaderBackgroundColor;
         checkout.LogoPosition = checkoutSection.LogoPosition;
         checkout.LogoMaxWidth = checkoutSection.LogoMaxWidth;
+        checkout.ExpressCheckoutLayout = checkoutSection.ExpressCheckoutLayout;
         checkout.PrimaryColor = checkoutSection.PrimaryColor;
         checkout.AccentColor = checkoutSection.AccentColor;
         checkout.BackgroundColor = checkoutSection.BackgroundColor;
@@ -1198,6 +1199,7 @@ public class MerchelloStoreSettingsService(
                 HeaderBackgroundColor = checkout.HeaderBackgroundColor,
                 LogoPosition = checkout.LogoPosition.ToString(),
                 LogoMaxWidth = checkout.LogoMaxWidth,
+                ExpressCheckoutLayout = checkout.ExpressCheckoutLayout.ToString(),
                 PrimaryColor = checkout.PrimaryColor,
                 AccentColor = checkout.AccentColor,
                 BackgroundColor = checkout.BackgroundColor,
@@ -1632,6 +1634,13 @@ public class MerchelloStoreSettingsService(
         var checkout = configuration.Checkout;
         if (checkout != null)
         {
+            if (!string.IsNullOrWhiteSpace(checkout.ExpressCheckoutLayout) &&
+                (!Enum.TryParse<ExpressCheckoutLayout>(checkout.ExpressCheckoutLayout, true, out var parsedExpressLayout) ||
+                 !Enum.IsDefined(parsedExpressLayout)))
+            {
+                result.AddErrorMessage("Invalid Express Checkout Layout value.");
+            }
+
             if (!string.IsNullOrWhiteSpace(checkout.GuestCheckoutPolicy) &&
                 !Enum.TryParse<GuestCheckoutPolicy>(checkout.GuestCheckoutPolicy, true, out _))
             {
@@ -2105,6 +2114,7 @@ public class MerchelloStoreSettingsService(
             HeaderBackgroundColor = NullIfWhiteSpace(checkout.HeaderBackgroundColor),
             LogoPosition = ParseLogoPosition(checkout.LogoPosition),
             LogoMaxWidth = Math.Max(1, checkout.LogoMaxWidth),
+            ExpressCheckoutLayout = ParseExpressCheckoutLayout(checkout.ExpressCheckoutLayout),
             PrimaryColor = string.IsNullOrWhiteSpace(checkout.PrimaryColor) ? "#000000" : checkout.PrimaryColor,
             AccentColor = string.IsNullOrWhiteSpace(checkout.AccentColor) ? "#0066FF" : checkout.AccentColor,
             BackgroundColor = string.IsNullOrWhiteSpace(checkout.BackgroundColor) ? "#FFFFFF" : checkout.BackgroundColor,
@@ -2252,6 +2262,13 @@ public class MerchelloStoreSettingsService(
             : LogoPosition.Left;
     }
 
+    private static ExpressCheckoutLayout ParseExpressCheckoutLayout(string? value)
+    {
+        return Enum.TryParse<ExpressCheckoutLayout>(value, true, out var parsed) && Enum.IsDefined(parsed)
+            ? parsed
+            : ExpressCheckoutLayout.Auto;
+    }
+
     private static GuestCheckoutPolicy ParseGuestCheckoutPolicy(string? value)
     {
         return Enum.TryParse<GuestCheckoutPolicy>(value, true, out var parsed)
@@ -2351,6 +2368,7 @@ public class MerchelloStoreSettingsService(
             HeaderBackgroundColor = source.HeaderBackgroundColor,
             LogoPosition = source.LogoPosition,
             LogoMaxWidth = source.LogoMaxWidth,
+            ExpressCheckoutLayout = source.ExpressCheckoutLayout,
             PrimaryColor = source.PrimaryColor,
             AccentColor = source.AccentColor,
             BackgroundColor = source.BackgroundColor,
@@ -2876,6 +2894,7 @@ public class MerchelloStoreSettingsService(
             HeaderBackgroundColor = NullIfWhiteSpace(baseCheckout.HeaderBackgroundColor),
             LogoPosition = baseCheckout.LogoPosition,
             LogoMaxWidth = Math.Max(1, baseCheckout.LogoMaxWidth),
+            ExpressCheckoutLayout = baseCheckout.ExpressCheckoutLayout,
             PrimaryColor = string.IsNullOrWhiteSpace(baseCheckout.PrimaryColor) ? "#000000" : baseCheckout.PrimaryColor,
             AccentColor = string.IsNullOrWhiteSpace(baseCheckout.AccentColor) ? "#0066FF" : baseCheckout.AccentColor,
             BackgroundColor = string.IsNullOrWhiteSpace(baseCheckout.BackgroundColor) ? "#FFFFFF" : baseCheckout.BackgroundColor,

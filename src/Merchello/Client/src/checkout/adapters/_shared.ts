@@ -33,6 +33,7 @@ export {
 export interface StripeSdkElement {
   on(event: string, handler: (evt: Record<string, unknown>) => void): void;
   mount(selectorOrElement: string | HTMLElement): void;
+  update?(options: Record<string, unknown>): void;
   destroy(): void;
 }
 

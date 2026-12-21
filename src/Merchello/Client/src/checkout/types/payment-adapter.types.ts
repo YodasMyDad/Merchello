@@ -1,6 +1,7 @@
 import type {
   AddressDto,
   ExpressCheckoutConfigDto,
+  ExpressCheckoutLayout,
   ExpressCheckoutMethodDto,
   ExpressQuoteRequestDto,
   ExpressQuoteResponseDto,
@@ -151,6 +152,11 @@ export interface ExpressHostApi {
   setError?(message: string | null): void;
 }
 
+export interface ExpressAdapterLayoutUpdate {
+  layout: ExpressCheckoutLayout;
+  hasOtherActiveProviders: boolean;
+}
+
 export interface IMerchelloExpressAdapter {
   config?: PaymentAdapterConfig;
   render(
@@ -159,6 +165,7 @@ export interface IMerchelloExpressAdapter {
     configOrContext: ExpressCheckoutConfigDto | Record<string, unknown>,
     checkout?: ExpressHostApi,
   ): Promise<void> | void;
+  updateLayout?(options: ExpressAdapterLayoutUpdate): void;
   teardown?(methodAlias?: string): Promise<void> | void;
   teardownAll?(): Promise<void> | void;
 }
@@ -254,6 +261,7 @@ declare global {
     MerchelloExpressConfig?: {
       buttonHeight: number;
       borderRadius: number;
+      layout?: ExpressCheckoutLayout | string;
     };
     merchelloCheckoutData?: Record<string, unknown>;
     merchelloStore?: {

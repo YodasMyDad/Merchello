@@ -851,7 +851,12 @@
     "overviewUcpOn": "UCP מופעל",
     "overviewUcpOff": "UCP מושבת",
     "overviewMcpOn": "MCP מופעל",
-    "overviewMcpOff": "MCP מושבת"
+    "overviewMcpOff": "MCP מושבת",
+    "expressCheckoutLayoutAuto": "אוטומטי (רוחב מלא לכפתור אחד, 2 עמודות למספר כפתורים)",
+    "expressCheckoutLayoutDescription": "שלוט בסידור כפתורי הארנקים לתשלום מהיר (Apple Pay, Google Pay, PayPal, Link) בעמוד התשלום.",
+    "expressCheckoutLayoutLabel": "פריסת תשלום מהיר",
+    "expressCheckoutLayoutSingleColumn": "עמודה אחת (נערם ברוחב מלא)",
+    "expressCheckoutLayoutTwoColumns": "שתי עמודות (מתרחב לרוחב מלא עבור כפתור אחד)"
   },
   "merchelloEmail": {
     "addCustomEmail": "הוספת דוא\"ל מותאם אישית",

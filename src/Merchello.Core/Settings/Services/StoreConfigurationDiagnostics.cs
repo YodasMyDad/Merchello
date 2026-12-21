@@ -21,6 +21,7 @@ internal static class StoreConfigurationDiagnostics
         "Merchello:Checkout:HeaderBackgroundColor",
         "Merchello:Checkout:LogoPosition",
         "Merchello:Checkout:LogoMaxWidth",
+        "Merchello:Checkout:ExpressCheckoutLayout",
         "Merchello:Checkout:PrimaryColor",
         "Merchello:Checkout:AccentColor",
         "Merchello:Checkout:BackgroundColor",

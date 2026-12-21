@@ -1346,6 +1346,12 @@ public partial class StoreConfigSyncService(
                 isValid = false;
             }
 
+            if (!Enum.IsDefined(checkout.ExpressCheckoutLayout))
+            {
+                crud.AddErrorMessage("Invalid express checkout layout.");
+                isValid = false;
+            }
+
             if (!Enum.IsDefined(checkout.GuestCheckoutPolicy))
             {
                 crud.AddErrorMessage("Invalid guest checkout policy.");
@@ -1985,6 +1991,7 @@ public partial class StoreConfigSyncService(
             HeaderBackgroundColor = string.IsNullOrWhiteSpace(checkout.HeaderBackgroundColor) ? null : checkout.HeaderBackgroundColor.Trim(),
             LogoPosition = Enum.IsDefined(checkout.LogoPosition) ? checkout.LogoPosition : LogoPosition.Left,
             LogoMaxWidth = Math.Clamp(checkout.LogoMaxWidth > 0 ? checkout.LogoMaxWidth : 200, 1, 1000),
+            ExpressCheckoutLayout = Enum.IsDefined(checkout.ExpressCheckoutLayout) ? checkout.ExpressCheckoutLayout : ExpressCheckoutLayout.Auto,
             PrimaryColor = string.IsNullOrWhiteSpace(checkout.PrimaryColor) ? "#000000" : checkout.PrimaryColor.Trim(),
             AccentColor = string.IsNullOrWhiteSpace(checkout.AccentColor) ? "#0066FF" : checkout.AccentColor.Trim(),
             BackgroundColor = string.IsNullOrWhiteSpace(checkout.BackgroundColor) ? "#FFFFFF" : checkout.BackgroundColor.Trim(),

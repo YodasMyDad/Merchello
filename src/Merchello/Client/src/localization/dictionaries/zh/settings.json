@@ -851,7 +851,12 @@
     "overviewUcpOn": "UCP 已启用",
     "overviewUcpOff": "UCP 已禁用",
     "overviewMcpOn": "MCP 已启用",
-    "overviewMcpOff": "MCP 已禁用"
+    "overviewMcpOff": "MCP 已禁用",
+    "expressCheckoutLayoutAuto": "自动（1个按钮全宽，多个按钮两列）",
+    "expressCheckoutLayoutDescription": "控制结账页面上快捷结账钱包按钮（Apple Pay、Google Pay、PayPal、Link）的排列方式。",
+    "expressCheckoutLayoutLabel": "快捷结账布局",
+    "expressCheckoutLayoutSingleColumn": "单列（全宽纵向排列）",
+    "expressCheckoutLayoutTwoColumns": "两列（仅1个按钮时自动全宽）"
   },
   "merchelloEmail": {
     "addCustomEmail": "添加自定义邮件",
