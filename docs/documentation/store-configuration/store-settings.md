@@ -78,7 +78,7 @@ Every merchant setting shares a **single canonical default** across DB, backoffi
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
   <span class="merch-shot__dots"><span></span><span></span><span></span></span>
-  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root (UK Flagship)</span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-settings-general/edit/general/view/store</span>
   <span class="merch-shot__zoom-hint">Click to zoom</span>
 </div>
 

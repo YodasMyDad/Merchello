@@ -44,7 +44,7 @@ Launch one flagship store or twenty localized regional brands on the same Umbrac
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
   <span class="merch-shot__dots"><span></span><span></span><span></span></span>
-  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-providers</span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-provider-payments/edit/payments</span>
   <span class="merch-shot__zoom-hint">Click to zoom</span>
 </div>
 
@@ -104,7 +104,7 @@ Storing 50,000 SKUs and variant combinations as Umbraco Document nodes slows dow
 - **Native `Umbraco.AI` & `Umbraco.Automate` Companions:** 28 permission-gated Copilot tools, 8 entity adapters, 45 store-aware workflow triggers, 32 actions, and 22 Backoffice pickers.
 - **Native `Umbraco.Community.Merchello.Search`:** Plug directly into `Umbraco.Cms.Search.Core` for Examine, Elasticsearch, Typesense, Algolia, or `Umbraco.AI.Search` alongside built-in Database and Lucene BM25 search.
 - **Built-In OAuth 2.1 MCP Server (`2025-11-25`, 91 tools) & UCP:** Connect Claude, ChatGPT, VS Code, or Cursor safely via diff-previewed Backoffice proposals where secrets never touch an LLM.
-- **Agency DevOps Ready:** Deterministic zero-PII/zero-secret config sync via `Umbraco.Community.Merchello.uSync`, `Umbraco.Community.Merchello.Deploy`, and **Store Settings → Config Sync**, plus `Umbraco.Community.Merchello.Testing` fluent builders.
+- **Agency DevOps Ready:** Deterministic zero-PII/zero-secret config sync via `Umbraco.Community.Merchello.uSync`, `Umbraco.Community.Merchello.Deploy`, and **Developer → Config Sync**, plus `Umbraco.Community.Merchello.Testing` fluent builders.
 
 ## Platform Comparison at a Glance
 

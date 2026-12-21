@@ -15,13 +15,13 @@ description: Implement SearchProviderBase / ISearchProvider to integrate Algolia
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
   <span class="merch-shot__dots"><span></span><span></span><span></span></span>
-  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-providers/edit/providers/view/search</span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-provider-search/edit/search</span>
   <span class="merch-shot__zoom-hint">Click to zoom</span>
 </div>
 
 ![Pluggable Search Providers in Providers Workspace](../assets/screenshots/backoffice-search-providers.png){ loading=lazy }
 
-<figcaption><strong>System-Wide Pluggable Search:</strong> Any public <code>SearchProviderBase</code> / <code>ISearchProvider</code> implementation is auto-discovered and selectable under <strong>Merchello &rarr; Configuration &amp; Developer &rarr; Providers &rarr; Search</strong>.</figcaption>
+<figcaption><strong>System-Wide Pluggable Search:</strong> Any public <code>SearchProviderBase</code> / <code>ISearchProvider</code> implementation is auto-discovered and selectable under <strong>Merchello &rarr; Configuration &rarr; Providers &rarr; Search</strong>.</figcaption>
 </figure>
 
 ## `SearchProviderBase` & `ISearchProvider` Contract

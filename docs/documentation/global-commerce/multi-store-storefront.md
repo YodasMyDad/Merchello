@@ -223,7 +223,7 @@ Every store gets its own independent checkout experience across all three custom
 
 ### Layer 1: No-Code Per-Store Branding & Policies (Recommended First)
 
-Open **Merchello → Configuration → Stores** and click **Customize Checkout** on any store (or switch stores and open **Store Settings → Checkout & Branding → Checkout & Appearance** and **Store & Operations → Policies & Legal**):
+Open **Merchello → Configuration → Stores** and click **Customize Checkout** on any store (or switch stores and open **Store Settings → Checkout → Appearance / Flow & Recovery** and **General & Policies → Policies & Legal**):
 
 - Brand colors (`Primary`, `Accent`, `Background`, `Text`, `Error`), header background color/image (header text automatically picks high-contrast dark or light ink), logo image/width/alignment, heading & body fonts.
 - `BillingPhoneRequired`, custom analytics script URL (e.g. separate GA4 container per brand), confirmation redirect URL (e.g. `/uk/thank-you`), Order Terms checkbox, and Terms/Privacy modal content.

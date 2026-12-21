@@ -27,19 +27,19 @@ flowchart LR
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
   <span class="merch-shot__dots"><span></span><span></span><span></span></span>
-  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root?tab=order-statuses</span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-settings-orders/edit/orders/view/order-statuses</span>
   <span class="merch-shot__zoom-hint">Click to zoom</span>
 </div>
 
 ![Custom Order Sub-Statuses in Store Settings](../assets/screenshots/backoffice-custom-order-statuses.png){ loading=lazy }
 
-<figcaption><strong>Custom Order Sub-Statuses:</strong> Layer operational stages (like <em>Awaiting Quality Check</em>) onto core statuses without breaking fulfilment state machines.</figcaption>
+<figcaption><strong>Custom Order Sub-Statuses:</strong> Layer draggable operational stages (like <em>Awaiting Engraving</em> or <em>Quality Check</em>) onto core statuses without breaking fulfilment state machines.</figcaption>
 </figure>
 
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
   <span class="merch-shot__dots"><span></span><span></span><span></span></span>
-  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root?tab=document-templates</span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-settings-orders/edit/orders/view/document-templates</span>
   <span class="merch-shot__zoom-hint">Click to zoom</span>
 </div>
 
@@ -64,7 +64,7 @@ var pdf = await orderDocumentRenderer.RenderInvoicePdfAsync(
 // pdf.Content (byte[]), pdf.ContentType ("application/pdf"), pdf.FileName
 ```
 
-Use `IOrderExportRenderer` for batch CSV/XML/JSON exports. Configure invoice number templates (`INV-{YYYY}-{MM}-{SEQ:0000}`) in **Merchello → Configuration → Store Settings → Store & Operations → Store & Currency**, or replace `IInvoiceNumberGenerator` in DI for ERP-synchronized numbering.
+Use `IOrderExportRenderer` for batch CSV/XML/JSON exports. Configure invoice number templates (`INV-{YYYY}-{MM}-{SEQ:0000}`) in **Merchello → Configuration → Store Settings → General & Policies → Store & Currency**, or replace `IInvoiceNumberGenerator` in DI for ERP-synchronized numbering.
 
 ## PDF Generation (`IPdfService`)
 

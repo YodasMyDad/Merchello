@@ -312,7 +312,7 @@ Click any screenshot below to inspect it full-size.
       <figure class="merch-shot">
         <div class="merch-shot__chrome">
           <span class="merch-shot__dots"><span></span><span></span><span></span></span>
-          <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root?tab=mcp</span>
+          <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-settings-integrations/edit/integrations/view/mcp</span>
           <span class="merch-shot__zoom-hint">Click to zoom</span>
         </div>
         <img src="assets/screenshots/backoffice-mcp-settings.png" alt="Merchello Built-In MCP Server 2025-11-25 Diagnostics" loading="lazy" />
@@ -321,7 +321,7 @@ Click any screenshot below to inspect it full-size.
       <figure class="merch-shot">
         <div class="merch-shot__chrome">
           <span class="merch-shot__dots"><span></span><span></span><span></span></span>
-          <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root?tab=mcp&amp;mcpProposal=...</span>
+          <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-settings-integrations/edit/integrations/view/mcp?mcpProposal=...</span>
           <span class="merch-shot__zoom-hint">Click to zoom</span>
         </div>
         <img src="assets/screenshots/backoffice-mcp-proposal-diff.png" alt="Merchello Guarded AI Action Proposal Diff Review" loading="lazy" />

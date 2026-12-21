@@ -14,11 +14,11 @@ description: Pre-launch production checklist for Merchello stores covering curre
 ## 1. Store Configuration & Currency Lock
 
 - [ ] **Disable seed data:** Set `"Merchello:InstallSeedData": false` in production and confirm no sample products, customers, or test orders remain.
-- [ ] **Lock `StoreCurrencyCode`:** Confirm your ISO 4217 base currency in **Merchello → Store Settings → Store & Currency** — it locks permanently once the first invoice exists.
-- [ ] **Set `WebsiteUrl`:** Configure your canonical `https://` URL under **Store Settings → Store & Currency** (used for email links/logos, digital downloads, payment return URLs, and UCP discovery).
-- [ ] **Complete identity, policies & display flags:** Fill Store Name, Email, Phone, Address, Logo, Terms/Privacy URLs & modal content (**Store Settings → Policies & Legal**), and verify `DisplayPricesIncTax`, `PricesIncludeTax`, `ShowStockLevels`, `LowStockThreshold`, and Back-in-Stock Waitlist settings.
-- [ ] **Review Guest Checkout Policy & GDPR Double Opt-In:** Under **Store Settings → Checkout & Appearance**, verify `GuestCheckoutPolicy` (allow guest vs. require account) and `RequireMarketingDoubleOptIn` alongside checkout field toggles (phone, company, order notes, gift options).
-- [ ] **Configure Return Policy / RMA & Product Reviews:** Set return windows, auto-approval rules, and return reasons under **Store Settings → Returns & RMA**; configure your active review provider under **Providers → Reviews** (Merchello Native, Reviews.io, Trustpilot, or Feefo) and moderation/verified-buyer rules under **Store Settings → Product Reviews**.
+- [ ] **Lock `StoreCurrencyCode`:** Confirm your ISO 4217 base currency in **Merchello → Store Settings → General & Policies → Store & Currency** — it locks permanently once the first invoice exists.
+- [ ] **Set `WebsiteUrl`:** Configure your canonical `https://` URL under **Store Settings → General & Policies → Store & Currency** (used for email links/logos, digital downloads, payment return URLs, and UCP discovery).
+- [ ] **Complete identity, policies & display flags:** Fill Store Name, Email, Phone, Address, Logo, Terms/Privacy URLs & modal content (**Store Settings → General & Policies → Policies & Legal**), and verify `DisplayPricesIncTax`, `PricesIncludeTax`, `ShowStockLevels`, `LowStockThreshold`, and Back-in-Stock Waitlist settings.
+- [ ] **Review Guest Checkout Policy & GDPR Double Opt-In:** Under **Store Settings → Checkout → Flow & Recovery**, verify `GuestCheckoutPolicy` (allow guest vs. require account) and `RequireMarketingDoubleOptIn` alongside checkout field toggles (phone, company, order notes, gift options).
+- [ ] **Configure Return Policy / RMA & Product Reviews:** Set return windows, auto-approval rules, and return reasons under **Store Settings → Returns & Reviews → Returns & RMA**; configure your active review provider under **Providers → Reviews** (Merchello Native, Reviews.io, Trustpilot, or Feefo) and moderation/verified-buyer rules under **Store Settings → Returns & Reviews → Product Reviews**.
 - [ ] **Verify XML Sitemap & 301/302 Redirects:** Confirm product sitemaps and configure 301/302 URL redirects for any migrated legacy product or collection URLs ([Product SEO, Redirects & Sitemap](../products/product-seo.md)).
 - [ ] **Multi-store setups only:** Verify every store under **Merchello → Stores** has its production **Domains & Routing** (hostnames / path prefixes / Umbraco site roots), per-store `WebsiteUrl` & currency lock, per-store **User Group** access restrictions, and store-scoped webhook URLs (`/umbraco/merchello/webhooks/payments/{alias}/{storeKey}` and `/fulfilment/{key}/{storeKey}`) for any **Store Override** providers ([Multi-Store Guide](../global-commerce/multi-store.md)).
 
@@ -34,7 +34,7 @@ description: Pre-launch production checklist for Merchello stores covering curre
 - [ ] **Audit M2M Admin API Keys:** Remove any development keys, rotate staging secrets, and verify every production **M2M Admin API Key** is scoped to the minimum required permissions and stores.
 - [ ] **Verify Compliance Audit Trail:** Review `Merchello:AuditTrail` (`RetentionDays` defaults to `2555` / ~7 years for SOX/tax retention, `IncludeIpAddress`/`IncludeUserAgent`, and `SensitiveFields`; see [Compliance Audit Trail](../store-configuration/audit-trail.md)).
 - [ ] **Enforce HTTPS & check outbound URLs / webhook circuit breaker:** Outbound clients (webhooks, image imports, UCP) disable auto-redirects and block private/loopback IP ranges; confirm webhook endpoints use final `https://` URLs with no `301`/`302` hops, and review `Merchello:Webhooks:CircuitBreakerFailureThreshold` (default `10` consecutive failures before auto-disabling a dead subscription).
-- [ ] **Review Built-In MCP Server:** In **Store Settings → AI & MCP**, keep MCP disabled if unused (or set `"Merchello:Mcp:AllowEnable": false`), or verify production `PublicBaseUrl`, revoke dev tunnels/test grants, and restrict **Allow AI Write Proposals**.
+- [ ] **Review Built-In MCP Server:** In **Store Settings → Integrations → AI & MCP**, keep MCP disabled if unused (or set `"Merchello:Mcp:AllowEnable": false`), or verify production `PublicBaseUrl`, revoke dev tunnels/test grants, and restrict **Allow AI Write Proposals**.
 - [ ] **Headless / SPA deployments only:** Verify `EnableCheckout` / `EnableProductRendering`, **Website URL**, and either a same-origin proxy **or** explicit CORS (`AllowCredentials()` + `X-Requested-With`/`X-Merchello-Csrf` headers) + `"Merchello:Cookies": { "SameSite": "None" }` + `ConfigureApplicationCookie` over HTTPS ([Headless & SPA Guide](./headless-spa-guide.md)).
 
 ## 3. Payments
@@ -54,7 +54,7 @@ description: Pre-launch production checklist for Merchello stores covering curre
 
 ## 5. Email, Feeds, Recovery & Reminders
 
-- [ ] **Configure production SMTP / `IEmailSender`:** Set `DefaultFromAddress` and `DefaultFromName` in **Store Settings → Email Branding & Theme** and verify SPF/DKIM/DMARC DNS records.
+- [ ] **Configure production SMTP / `IEmailSender`:** Set `DefaultFromAddress` and `DefaultFromName` in **Store Settings → Email Branding** and verify SPF/DKIM/DMARC DNS records.
 - [ ] **Send test emails** from **Merchello → Emails** across active topics (order confirmation, shipping, refunds, digital downloads, return updates, review requests, back-in-stock alerts) to an external inbox.
 - [ ] **Verify Product Feeds (if enabled):** Confirm live feed URLs, currency/tax settings, and `Merchello:ProductFeeds:AutoRefreshEnabled` across active channels (**Google Shopping**, **OpenAI**, **Meta**, **TikTok**, and **Pinterest**; see [Product Feeds](../product-feeds/product-feeds-overview.md)).
 - [ ] **Confirm background schedules:** Review Abandoned Cart delays, Invoice Reminder schedules, and `Merchello:Checkout:UnpaidInvoiceExpirationHours` (`24h` default).

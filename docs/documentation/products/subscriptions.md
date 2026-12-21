@@ -9,17 +9,31 @@ description: Sell recurring plans, Subscribe & Save selling plans (One-Time vs S
   Sell recurring subscriptions, <strong>Subscribe &amp; Save</strong> selling plans (One-Time Purchase or recurring discounts across multiple delivery intervals), <strong>$0 upfront free trials</strong>, and <strong>mixed carts</strong> across <strong>Stripe Billing</strong>, <strong>PayPal Subscriptions</strong>, and <strong>Braintree Recurring Billing</strong> via Merchello's <code>ISubscriptionPaymentProvider</code> companion interface.
 </p>
 
+<div class="merch-gallery" markdown="1">
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
   <span class="merch-shot__dots"><span></span><span></span><span></span></span>
-  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-subscriptions</span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-subscriptions/edit/subscriptions?tab=selling-plans</span>
   <span class="merch-shot__zoom-hint">Click to zoom</span>
 </div>
 
-![Subscriptions Dashboard in Merchello Backoffice](../assets/screenshots/backoffice-subscriptions.png){ loading=lazy }
+![Subscriptions and Subscribe & Save Selling Plans in Merchello Backoffice](../assets/screenshots/backoffice-subscriptions.png){ loading=lazy }
 
-<figcaption><strong>Subscriptions Workspace:</strong> Monitor Active, Trialing, Past Due, Paused, Unpaid, Est. MRR, and Est. ARR metrics, filter by status or provider, inspect payment failure dunning details, sync state directly from gateways, edit seat quantities, follow linked renewal invoices, or pause/resume/cancel plans.</figcaption>
+<figcaption><strong>Subscriptions &amp; Selling Plans Workspace:</strong> Manage active subscribers and reusable <strong>Subscribe &amp; Save</strong> groups (One-Time or Subscribe vs. Subscription Only, recurring discounts, and <code>$0.00</code> upfront free trials) under <strong>Orders → Subscriptions</strong>.</figcaption>
 </figure>
+
+<figure class="merch-shot" markdown="1">
+<div class="merch-shot__chrome">
+  <span class="merch-shot__dots"><span></span><span></span><span></span></span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-products/edit/products/{id}</span>
+  <span class="merch-shot__zoom-hint">Click to zoom</span>
+</div>
+
+![Product Subscription Billing and Subscribe & Save Selling Plans Settings](../assets/screenshots/backoffice-product-subscriptions.png){ loading=lazy }
+
+<figcaption><strong>Product Subscription Settings:</strong> Configure fixed-cycle <strong>Recurring Subscription Billing</strong> (interval, count, free trial days, and optional gateway plan overrides) or attach reusable <strong>Subscribe &amp; Save Selling Plans</strong> right on the product's <strong>Details</strong> tab.</figcaption>
+</figure>
+</div>
 
 ## Recurring Billing & Renewal Lifecycle
 
@@ -44,8 +58,8 @@ flowchart LR
      - **PayPal** automatically creates a PayPal Catalog Product and Billing Plan on demand using deterministic `PayPal-Request-Id` idempotency keys, returning a safe `https://` `ApprovalRedirectUrl` surfaced on Order Confirmation, the Customer Account Portal, and Backoffice until the subscriber activates recurring billing.
      - **Braintree** requires a pre-created Plan ID in the Braintree Control Panel; checkout automatically guards and hides Braintree whenever a subscription product lacks `Braintree:PlanId`.
 3. Optionally create ready-to-enable **Subscription Emails** (`SubscriptionCreated`, `SubscriptionRenewed`, `SubscriptionPaymentFailed`, `SubscriptionTrialEnding`, `SubscriptionPaused`, `SubscriptionResumed`, `SubscriptionCancelled`, `SubscriptionEnded`) via **Merchello → Configuration → Emails** (**Create Starter Emails**).
-4. Optionally create reusable **Subscribe & Save Selling Plan Groups** under **Merchello → Sales → Subscriptions → Selling Plans** to let shoppers choose **One-Time Purchase** OR **Subscribe & Save** (percentage off, fixed amount off, fixed recurring price, or **$0 upfront free trial**) across multiple intervals (weekly, monthly, quarterly, yearly), then attach groups to any product via the **Subscribe & Save Selling Plans** panel on the Product **Details** tab (existing single-cadence `Sell as a recurring subscription product` products continue working seamlessly via fallback).
-5. Manage live subscribers under **Merchello → Sales → Subscriptions** (`Trialing`, `Active`, `PastDue`, `Paused`, `Cancelled`, `Ended`, `Unpaid`), including one-click **Sync** from the payment provider, **Skip Next Delivery**, editable **Renewal Shipping Address** with recalculated shipping estimates, dunning failure counters/reasons, and clickable renewal invoice links.
+4. Optionally create reusable **Subscribe & Save Selling Plan Groups** under **Merchello → Sales → Orders → Subscriptions → Selling Plans** to let shoppers choose **One-Time Purchase** OR **Subscribe & Save** (percentage off, fixed amount off, fixed recurring price, or **$0 upfront free trial**) across multiple intervals (weekly, monthly, quarterly, yearly), then attach groups to any product via the **Subscribe & Save Selling Plans** panel on the Product **Details** tab (existing single-cadence `Sell as a recurring subscription product` products continue working seamlessly via fallback).
+5. Manage live subscribers under **Merchello → Sales → Orders → Subscriptions** (`Trialing`, `Active`, `PastDue`, `Paused`, `Cancelled`, `Ended`, `Unpaid`), including one-click **Sync** from the payment provider, **Skip Next Delivery**, editable **Renewal Shipping Address** with recalculated shipping estimates, dunning failure counters/reasons, and clickable renewal invoice links.
 
 ## Subscribe & Save Selling Plans & $0 Upfront Free Trials
 

@@ -81,7 +81,7 @@ Seven standard return reasons are seeded automatically per store on startup (`En
 
 ## Backoffice Workflows
 
-- **Returns Workspace (`Merchello → Sales → Returns`):**
+- **Returns Workspace (`Merchello → Sales → Orders → Returns`):**
   - Clickable KPI summary bar (`Pending Review`, `In Transit`, `Awaiting Settlement`, `Total Settled`) powered by `GET /returns/stats`.
   - Filter by status tabs (`All`, `Requested`, `Approved`, `In Transit`, `Received`, `Completed`, `Rejected`, `Cancelled`) with live counts, resolution type filter, sortable columns (`RMA`, `Status`, `Requested`), search across RMA/invoice/tracking/customer, URL query-parameter sync, and a direct **Create Return** button with built-in searchable order picker.
 - **Order Detail Integration:** Every order detail page includes a **Returns (RMA)** panel listing linked RMAs and a **Create Return / Item Refund** action opening the item-level eligibility modal.

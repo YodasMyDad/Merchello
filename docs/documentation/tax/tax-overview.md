@@ -9,7 +9,7 @@ Merchello models product tax using **Tax Groups**, geographic **Tax Group Rates*
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
   <span class="merch-shot__dots"><span></span><span></span><span></span></span>
-  <span class="merch-shot__url">/umbraco/section/merchello/providers/tax</span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-provider-tax/edit/tax</span>
   <span class="merch-shot__zoom-hint">Click to zoom</span>
 </div>
 
@@ -54,12 +54,12 @@ Resolved rates cache for 5 minutes via `ICacheService` (`merchello:tax-rate:` / 
 
 ## Tax-Inclusive (Gross) vs. Tax-Exclusive (Net) Pricing
 
-Configure under **Merchello → Configuration → Store Settings → Store & Operations → Store & Currency** (with live Gross/Net calculator preview) or per `Market`:
+Configure under **Merchello → Configuration → Store Settings → General & Policies → Store & Currency** (with live Gross/Net calculator preview) or per `Market`:
 
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
   <span class="merch-shot__dots"><span></span><span></span><span></span></span>
-  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root (UK Flagship)</span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-settings-general/edit/general/view/store</span>
   <span class="merch-shot__zoom-hint">Click to zoom</span>
 </div>
 

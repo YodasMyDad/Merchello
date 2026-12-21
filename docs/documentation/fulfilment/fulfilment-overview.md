@@ -12,7 +12,7 @@ Merchello keeps **shipping** (customer-facing checkout rates) strictly separate 
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
   <span class="merch-shot__dots"><span></span><span></span><span></span></span>
-  <span class="merch-shot__url">/umbraco/section/merchello/providers/fulfilment</span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-provider-fulfilment/edit/fulfilment</span>
   <span class="merch-shot__zoom-hint">Click to zoom</span>
 </div>
 
