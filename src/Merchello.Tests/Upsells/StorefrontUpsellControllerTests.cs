@@ -39,8 +39,8 @@ public class StorefrontUpsellControllerTests
     public StorefrontUpsellControllerTests()
     {
         _richTextRendererMock
-            .Setup(x => x.Render(It.IsAny<string?>()))
-            .Returns<string?>(value => new HtmlEncodedString(value ?? string.Empty));
+            .Setup(x => x.RenderAsync(It.IsAny<string?>()))
+            .Returns<string?>(value => Task.FromResult<IHtmlEncodedString>(new HtmlEncodedString(value ?? string.Empty)));
 
         _upsellEngineMock
             .Setup(x => x.GetSuggestionsForLocationAsync(

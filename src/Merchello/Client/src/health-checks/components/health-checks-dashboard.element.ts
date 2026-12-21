@@ -12,6 +12,7 @@ import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { MERCHELLO_HEALTH_CHECK_DETAIL_MODAL } from "@health-checks/modals/health-check-detail-modal.token.js";
 import type {
   HealthCheckMetadataDto,
@@ -43,6 +44,17 @@ export class MerchelloHealthChecksDashboardElement extends UmbElementMixin(LitEl
   #notificationContext?: UmbNotificationContext;
   #isConnected = false;
   #runTokens: Map<string, number> = new Map();
+  #storeGeneration = 0;
+
+  #handleStoreChanged = (): void => {
+    this.#storeGeneration += 1;
+    for (const [alias, token] of this.#runTokens.entries()) {
+      this.#runTokens.set(alias, token + 1);
+    }
+    this._isRunningAll = false;
+    this._checks = this._checks.map((c) => ({ ...c, result: null, isRunning: false }));
+    void this._loadAvailableChecks();
+  };
 
   constructor() {
     super();
@@ -57,20 +69,23 @@ export class MerchelloHealthChecksDashboardElement extends UmbElementMixin(LitEl
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     void this._loadAvailableChecks();
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
   }
 
   private async _loadAvailableChecks(): Promise<void> {
+    const generation = this.#storeGeneration;
     this._isLoadingChecks = true;
     this._errorMessage = null;
 
     const { data, error } = await MerchelloApi.getHealthChecks();
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || this.#storeGeneration !== generation) return;
 
     this._isLoadingChecks = false;
 
@@ -88,6 +103,7 @@ export class MerchelloHealthChecksDashboardElement extends UmbElementMixin(LitEl
 
   private async _runAllChecks(): Promise<void> {
     if (this._isRunningAll || this._isLoadingChecks) return;
+    const generation = this.#storeGeneration;
     this._isRunningAll = true;
 
     // Mark all as running and assign per-check run tokens
@@ -101,7 +117,7 @@ export class MerchelloHealthChecksDashboardElement extends UmbElementMixin(LitEl
     // Run all checks in parallel, update each card as it completes
     const promises = checksSnapshot.map(async ({ alias, token }) => {
       const { data, error } = await MerchelloApi.runHealthCheck(alias);
-      if (!this.#isConnected || this.#runTokens.get(alias) !== token) return;
+      if (!this.#isConnected || this.#storeGeneration !== generation || this.#runTokens.get(alias) !== token) return;
 
       if (error) {
         const checkName = this._checks.find((c) => c.metadata.alias === alias)?.metadata.name ?? alias;
@@ -124,7 +140,7 @@ export class MerchelloHealthChecksDashboardElement extends UmbElementMixin(LitEl
     });
 
     await Promise.allSettled(promises);
-    if (this.#isConnected) {
+    if (this.#isConnected && this.#storeGeneration === generation) {
       this._isRunningAll = false;
     }
   }
@@ -133,6 +149,7 @@ export class MerchelloHealthChecksDashboardElement extends UmbElementMixin(LitEl
     const existing = this._checks.find((c) => c.metadata.alias === alias);
     if (!existing || existing.isRunning) return;
 
+    const generation = this.#storeGeneration;
     const token = (this.#runTokens.get(alias) ?? 0) + 1;
     this.#runTokens.set(alias, token);
 
@@ -141,7 +158,7 @@ export class MerchelloHealthChecksDashboardElement extends UmbElementMixin(LitEl
     );
 
     const { data, error } = await MerchelloApi.runHealthCheck(alias);
-    if (!this.#isConnected || this.#runTokens.get(alias) !== token) return;
+    if (!this.#isConnected || this.#storeGeneration !== generation || this.#runTokens.get(alias) !== token) return;
 
     if (error) {
       this.#notificationContext?.peek("danger", {

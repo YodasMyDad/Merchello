@@ -97,4 +97,16 @@ public interface ICheckoutMemberService
     /// </summary>
     Task<(IReadOnlyList<Guid> MemberGroupKeys, IReadOnlyList<string> MemberGroupNames)> GetCurrentMemberGroupsAsync(CancellationToken ct = default) =>
         Task.FromResult<(IReadOnlyList<Guid>, IReadOnlyList<string>)>(([], []));
+
+    /// <summary>
+    /// Changes the password for the currently signed-in member after verifying their current password.
+    /// </summary>
+    Task<ChangePasswordResultDto> ChangePasswordAsync(
+        ChangePasswordParameters parameters,
+        CancellationToken ct = default) =>
+        Task.FromResult(new ChangePasswordResultDto
+        {
+            Success = false,
+            ErrorMessage = "Password change is not supported."
+        });
 }

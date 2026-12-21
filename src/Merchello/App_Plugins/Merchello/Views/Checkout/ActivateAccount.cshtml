@@ -1,0 +1,228 @@
+@model Merchello.Models.AccountActivationViewModel
+@using System.Globalization
+@using System.Text.Encodings.Web
+@using System.Text.Json
+@using Merchello.Core.Checkout.Models
+@using Merchello.Core.Shared.Models
+@using Merchello.Extensions
+@using Merchello.Models
+@{
+    Layout = null;
+    var settings = Model.CheckoutSettings ?? new CheckoutSettings();
+    var store = Model.StoreSettings ?? new StoreSettings();
+
+    string T(string key, string fallback) =>
+        Model.LocalizedStrings.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val) ? val : fallback;
+
+    var localizedError = !string.IsNullOrWhiteSpace(Model.ErrorMessageKey)
+        ? T(Model.ErrorMessageKey, Model.ErrorMessage ?? T("checkout.accountActivationInvalid", "Invalid or expired activation link."))
+        : (Model.ErrorMessage ?? T("checkout.accountActivationInvalid", "Invalid or expired activation link."));
+
+    var jsonOptions = new JsonSerializerOptions
+    {
+        Encoder = JavaScriptEncoder.Default
+    };
+
+    var assetVersion = typeof(CheckoutViewModel).Assembly.GetName().Version?.ToString() ?? "1";
+    var headingFontFamily = CheckoutCssHelper.SanitizeFontFamily(settings.HeadingFontFamily);
+    var bodyFontFamily = CheckoutCssHelper.SanitizeFontFamily(settings.BodyFontFamily);
+
+    var primaryColor = CheckoutCssHelper.SanitizeColor(settings.PrimaryColor, "#000000");
+    var accentColor = CheckoutCssHelper.SanitizeColor(settings.AccentColor, "#0066FF");
+    var errorColor = CheckoutCssHelper.SanitizeColor(settings.ErrorColor, "#DC2626");
+    var backgroundColor = CheckoutCssHelper.SanitizeColor(settings.BackgroundColor, "#FFFFFF");
+    var textColor = CheckoutCssHelper.SanitizeColor(settings.TextColor, "#111827");
+    var headerBgColor = !string.IsNullOrWhiteSpace(settings.HeaderBackgroundColor)
+        ? CheckoutCssHelper.SanitizeColor(settings.HeaderBackgroundColor, "#FFFFFF")
+        : null;
+    var headerTextColor = CheckoutCssHelper.GetContrastingTextColor(headerBgColor ?? backgroundColor, textColor);
+    var headerBgImageUrl = CheckoutCssHelper.SanitizeBackgroundUrl(settings.HeaderBackgroundImageUrl);
+
+    var primaryContrastColor = CheckoutCssHelper.GetContrastingTextColor(primaryColor, "#FFFFFF");
+    var primaryRgb = CheckoutCssHelper.ToRgbTriplet(primaryColor, "0 0 0");
+    var accentRgb = CheckoutCssHelper.ToRgbTriplet(accentColor, "0 102 255");
+    var errorRgb = CheckoutCssHelper.ToRgbTriplet(errorColor, "220 38 38");
+
+    var htmlDir = "ltr";
+    if (!string.IsNullOrWhiteSpace(Model.Culture))
+    {
+        try
+        {
+            if (CultureInfo.GetCultureInfo(Model.Culture).TextInfo.IsRightToLeft)
+            {
+                htmlDir = "rtl";
+            }
+        }
+        catch (CultureNotFoundException)
+        {
+            // Keep default LTR
+        }
+    }
+
+    var storeContext = Context.RequestServices?.GetService(typeof(Merchello.Core.Settings.Services.Interfaces.IStoreContext))
+        as Merchello.Core.Settings.Services.Interfaces.IStoreContext;
+    var activeStoreKey = storeContext != null && !storeContext.IsDefaultStore && !string.IsNullOrWhiteSpace(storeContext.CurrentStoreKey)
+        ? storeContext.CurrentStoreKey
+        : null;
+}
+<!DOCTYPE html>
+<html lang="@(string.IsNullOrWhiteSpace(Model.Culture) ? "en" : Model.Culture)" dir="@htmlDir">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="robots" content="noindex, nofollow" />
+    @if (!string.IsNullOrWhiteSpace(activeStoreKey))
+    {
+        <meta name="merchello-store" content="@activeStoreKey" />
+    }
+    <title>@T("checkout.activateAccountTitle", "Activate Your Account") - @(!string.IsNullOrWhiteSpace(store.Name) ? store.Name : T("checkout.store", "Store"))</title>
+
+    <script>
+        window.MerchelloPayment = Object.assign(window.MerchelloPayment || {}, {
+            storeKey: @Html.Raw(JsonSerializer.Serialize(activeStoreKey, jsonOptions)),
+            checkoutBaseUrl: @Html.Raw(JsonSerializer.Serialize(Model.CheckoutBaseUrl, jsonOptions)),
+            storeHomeUrl: @Html.Raw(JsonSerializer.Serialize(Model.StoreHomeUrl, jsonOptions))
+        });
+        try {
+            var currentUrl = new URL(window.location.href);
+            if (currentUrl.searchParams.has("token")) {
+                currentUrl.searchParams.delete("token");
+                var cleanSearch = currentUrl.searchParams.toString();
+                window.history.replaceState(null, "", currentUrl.pathname + (cleanSearch ? "?" + cleanSearch : "") + currentUrl.hash);
+            }
+        } catch (_) { /* ignore restricted history contexts */ }
+    </script>
+
+    <!-- Self-hosted compiled TypeScript + Light-DOM Lit checkout app (zero external CDN) -->
+    <script type="module" src="/App_Plugins/Merchello/js/checkout/checkout-app.js?v=@assetVersion"></script>
+
+    <!-- Checkout styles -->
+    <link rel="stylesheet" href="/App_Plugins/Merchello/css/checkout.css?v=@assetVersion" />
+
+    <style>
+        :root {
+            --color-primary: @primaryColor;
+            --color-primary-rgb: @primaryRgb;
+            --color-primary-contrast: @primaryContrastColor;
+            --color-accent: @accentColor;
+            --color-accent-rgb: @accentRgb;
+            --color-error: @errorColor;
+            --color-error-rgb: @errorRgb;
+            --checkout-bg: @backgroundColor;
+            --checkout-text: @textColor;
+            --checkout-text-muted: color-mix(in srgb, @textColor 68%, @backgroundColor);
+            --checkout-surface: @backgroundColor;
+            --checkout-surface-subtle: color-mix(in srgb, @textColor 4%, @backgroundColor);
+            --checkout-border: color-mix(in srgb, @textColor 16%, @backgroundColor);
+            --checkout-header-bg: @(headerBgColor ?? backgroundColor);
+            --checkout-header-text: @headerTextColor;
+            --font-heading: @headingFontFamily, system-ui, sans-serif;
+            --font-body: @bodyFontFamily, system-ui, sans-serif;
+        }
+
+        body {
+            background-color: var(--checkout-bg);
+            color: var(--checkout-text);
+        }
+
+        .checkout-header {
+            background-color: var(--checkout-header-bg);
+            border-color: var(--checkout-border);
+            color: var(--checkout-header-text);
+            @if (!string.IsNullOrEmpty(headerBgImageUrl))
+            {
+                <text>background-image: url('@headerBgImageUrl');</text>
+                <text>background-size: cover;</text>
+                <text>background-position: center;</text>
+            }
+        }
+
+        .checkout-footer {
+            background-color: var(--checkout-surface-subtle);
+            border-color: var(--checkout-border);
+            color: var(--checkout-text-muted);
+        }
+    </style>
+</head>
+<body class="font-body antialiased min-h-screen flex flex-col">
+    <header class="checkout-header border-b">
+        <div class="max-w-md mx-auto px-4 py-4">
+            <div class="flex items-center justify-center">
+                @if (!string.IsNullOrEmpty(store.LogoUrl))
+                {
+                    <a href="@Model.StoreHomeUrl" class="block">
+                        <img src="@store.LogoUrl"
+                             alt="@(!string.IsNullOrWhiteSpace(store.Name) ? store.Name : T("checkout.store", "Store"))"
+                             style="max-width: @(settings.LogoMaxWidth)px;"
+                             class="h-auto" />
+                    </a>
+                }
+                else if (!string.IsNullOrEmpty(store.Name))
+                {
+                    <a href="@Model.StoreHomeUrl" class="font-heading text-xl font-semibold hover:opacity-80" style="color: var(--checkout-header-text);">
+                        @store.Name
+                    </a>
+                }
+            </div>
+        </div>
+    </header>
+
+    <main class="flex-1 py-12 px-4">
+        <div class="max-w-md mx-auto">
+            <h1 class="font-heading text-2xl font-semibold text-center mb-2">@T("checkout.activateAccountHeading", "Activate Your Account")</h1>
+
+            @if (!Model.TokenValid)
+            {
+                <div class="checkout-notice checkout-notice--error my-6" role="alert">
+                    <svg class="w-5 h-5 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                    </svg>
+                    <div>
+                        <p class="text-sm font-medium">@T("checkout.accountActivationUnableHeading", "Unable to activate account")</p>
+                        <p class="text-sm mt-1">@localizedError</p>
+                    </div>
+                </div>
+
+                <div class="text-center space-y-4">
+                    <a href="@Model.StoreHomeUrl" class="inline-block checkout-button-primary px-6 py-2.5 text-sm">
+                        @T("checkout.returnToStore", "Return to store")
+                    </a>
+                </div>
+            }
+            else
+            {
+                <p class="text-sm text-center mb-6" style="color: var(--checkout-text-muted);">
+                    @T("checkout.accountActivationSubtitle", "Choose a password to claim your account and access your order history.")
+                    @if (!string.IsNullOrWhiteSpace(Model.MaskedEmail))
+                    {
+                        <span class="block mt-1 font-medium" style="color: var(--checkout-text);">@Model.MaskedEmail</span>
+                    }
+                </p>
+
+                <script id="account-activation-localization" type="application/json">@Html.Raw(JsonSerializer.Serialize(Model.LocalizedStrings, jsonOptions))</script>
+                <merchello-account-activation
+                    token="@Model.Token"
+                    masked-email="@(Model.MaskedEmail ?? string.Empty)"
+                    action-url="@Model.ActivateActionUrl"
+                    account-url="@Model.AccountUrl"
+                    store-home-url="@Model.StoreHomeUrl"
+                    antiforgery-token="@Model.AntiForgeryToken"
+                    antiforgery-header-name="@Model.AntiForgeryHeaderName"
+                    data-script-id="account-activation-localization"
+                ></merchello-account-activation>
+            }
+        </div>
+    </main>
+
+    <footer class="checkout-footer border-t">
+        <div class="max-w-md mx-auto px-4 py-6 text-center">
+            @if (!string.IsNullOrEmpty(store.Name))
+            {
+                <p class="text-xs opacity-80">
+                    &copy; @DateTime.Now.Year @store.Name. @T("checkout.allRightsReserved", "All rights reserved.")
+                </p>
+            }
+        </div>
+    </footer>
+</body>
+</html>

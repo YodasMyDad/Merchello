@@ -65,6 +65,29 @@ public class EmailConfigurationDbMapping : IEntityTypeConfiguration<EmailConfigu
 
         builder.Property(x => x.AttachmentAliases).ToJsonConversion(2000);
 
+        builder.Property(x => x.UseCustomCopy)
+            .IsRequired()
+            .HasDefaultValue(false);
+
+        builder.Property(x => x.HeadingExpression)
+            .HasMaxLength(500);
+
+        builder.Property(x => x.BodyContent);
+
+        builder.Property(x => x.CtaLabelExpression)
+            .HasMaxLength(200);
+
+        builder.Property(x => x.CtaUrlExpression)
+            .HasMaxLength(1000);
+
+        builder.Property(x => x.FooterCopyExpression)
+            .HasMaxLength(2000);
+
+        builder.Property(x => x.IncludeOrderSummary)
+            .IsRequired()
+            .HasDefaultValue(true)
+            .ValueGeneratedNever();
+
         builder.HasIndex(x => x.Topic);
         builder.HasIndex(x => x.Enabled);
         builder.HasIndex(x => new { x.Topic, x.Enabled });

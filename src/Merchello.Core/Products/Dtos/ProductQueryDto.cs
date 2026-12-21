@@ -22,6 +22,12 @@ public class ProductQueryDto
 
     public string? StockStatus { get; set; }  // "all", "in-stock", "low-stock", "out-of-stock"
 
+    public string? Status { get; set; }       // "all", "draft", "active", "archived"
+
+    public string? Vendor { get; set; }
+
+    public string? Tag { get; set; }
+
     public string? SortBy { get; set; }
 
     public string? SortDir { get; set; }

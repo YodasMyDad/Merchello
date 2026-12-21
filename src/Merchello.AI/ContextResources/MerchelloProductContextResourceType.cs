@@ -89,7 +89,9 @@ public sealed class MerchelloProductContextResourceType(
                 .Take(40)
                 .Select(v =>
                 {
-                    var priceText = v.Price.ToString("0.00", CultureInfo.InvariantCulture);
+                    var sale = Core.Products.Extensions.ProductSalePricingExtensions.GetEffectiveSalePricing(
+                        v.Price, v.OnSale, v.PreviousPrice, v.SaleStartUtc, v.SaleEndUtc);
+                    var priceText = sale.EffectivePrice.ToString("0.00", CultureInfo.InvariantCulture);
                     var availability = v.CanPurchase ? "Purchasable" : "Unavailable";
                     var skuPart = string.IsNullOrWhiteSpace(v.Sku) ? string.Empty : $" [{v.Sku}]";
                     return $"{v.Name}{skuPart}: {currency} {priceText} ({availability})";

@@ -15,40 +15,49 @@ Three components work together to turn a URL into a rendered Razor view:
 3. **[MerchelloProductController](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/MerchelloProductController.cs):** Umbraco `RenderController` invoked automatically via route hijacking (`ContentType.Alias = "MerchelloProduct"`).
 
 ```text
-Request: /classic-cotton-tee/navy-large
+Request: /uk/products/classic-cotton-tee/navy-large   (or /classic-cotton-tee/navy-large)
   ↓
 Umbraco ContentFinderByUrl (ContentFinderByUrlNew on v17) → no content node found
   ↓
 ProductContentFinder:
-  1. Split path into at most 2 segments: ["classic-cotton-tee", "navy-large"]
-  2. Look up ProductRoot by RootUrl (IProductService.GetByRootUrlAsync)
-  3. 2 segments → match variant by Product.Url (case-insensitive); if missing, return false (404)
-     1 segment  → pick Product.Default == true, or first variant
-  4. Build optional IPublishedElement when ElementTypeAlias and stored properties exist
-  5. Wrap in MerchelloPublishedProduct and call request.SetPublishedContent(...)
+  1. Resolve active store via StoreRoutingHelper and strip any store path prefix (e.g. "/uk")
+  2. Match full path first (IProductService.GetByRootUrlAsync(path)) — supports both single-segment
+     ("classic-cotton-tee") and multi-segment ("products/classic-cotton-tee") RootUrls
+  3. If no match and path contains "/", split on the LAST slash into "{rootUrl}/{variantUrl}"
+     and look up IProductService.GetByRootUrlAsync(rootCandidate)
+  4. If still no match, fall back to ICatalogLocalizationService.ResolveProductRootIdByLocalizedUrlAsync():
+     optionally strips a leading configured language segment (e.g. "da/produkter/blaa-jakke"), then checks
+     full localized path followed by last-slash "{localizedRootUrl}/{variantUrl}"
+  5. Verify productRoot.IsCurrentlyPublished() (Draft / Archived / unscheduled products return false → 404)
+     and enforce multi-store catalog restriction (GetAllowedProductRootIdsAsync)
+  6. Resolve variant: if a variantUrl segment was matched, match Product.Url (case-insensitive) or return 404;
+     otherwise pick Product.Default == true or first variant
+  7. Build optional IPublishedElement, load culture translation + AlternateUrls, wrap in MerchelloPublishedProduct,
+     and call request.SetPublishedContent(...)
   ↓
 MerchelloProductController.Index() → resolves ~/Views/Products/{ViewAlias}.cshtml (or 404 if view missing)
 ```
 
-If no `ProductRoot` matches the first segment, or if a second segment does not match any variant, `ProductContentFinder` returns `false` and Umbraco falls through to normal 404 handling.
+If `ProductContentFinder` returns `false` (and neither `CheckoutContentFinder` nor Umbraco URL aliases match), Merchello's separate fallback **[`UrlRedirectContentFinder`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Routing/UrlRedirectContentFinder.cs)** checks merchant-activated or manual `301`/`302` redirects for the active store (preserving store path prefixes and query strings); if no redirect matches, Umbraco falls through to normal 404 handling. See [Product SEO, Redirects & Sitemap](product-seo.md) for URL change history flags, explicit redirect management, and `/sitemap-products.xml`.
 
-## Root-Level URLs vs. Custom Prefixes
+## Root-Level URLs, Multi-Segment Slugs & Custom Prefixes
 
 Because `ProductContentFinder` runs **after** Umbraco's URL content finder, **real Umbraco content nodes always win**:
 
 - Creating an Umbraco page at `/classic-cotton-tee` intentionally overrides the virtual product route (useful for custom campaign or editorial landing pages).
-- Out of the box, virtual product URLs live at the site root (`/{RootUrl}` and `/{RootUrl}/{VariantUrl}`).
+- `ProductRoot.RootUrl` supports both root-level slugs (`classic-cotton-tee`) and multi-segment paths (`shop/classic-cotton-tee` or `products/clothing/classic-cotton-tee`) out of the box, with variant URLs resolved by splitting on the final `/` (`/{RootUrl}/{VariantUrl}`).
 
-Need a URL prefix such as `/shop/{slug}` or `/products/{slug}`? You have two options:
+Need a global prefix automatically injected without storing it in each product's `RootUrl` (or want completely custom routing)? You have three options:
 
-1. **Custom `IContentFinder`:** Disable built-in routing (`"EnableProductRendering": false`), register your own `IContentFinder` that matches paths starting with `/shop/`, and reuse `IProductService.GetByRootUrlAsync()` + `MerchelloPublishedProduct`.
-2. **Headless / custom MVC routes:** Disable `"EnableProductRendering"` and expose your own ASP.NET Core controller or frontend framework route (Next.js, Nuxt, Astro, etc.) backed by `IProductService` or your own API endpoints.
+1. **Multi-segment `RootUrl` or Store path prefix:** Set `RootUrl` directly (e.g. `shop/classic-cotton-tee`), or bind a store path prefix under **Merchello → Stores → Domains & Routing**.
+2. **Custom `IContentFinder`:** Disable built-in routing (`"EnableProductRendering": false`), register your own `IContentFinder` that strips your chosen prefix, and reuse `IProductService.GetByRootUrlAsync()` + `MerchelloPublishedProduct`.
+3. **Headless / custom MVC routes:** Disable `"EnableProductRendering"` and expose your own ASP.NET Core controller or frontend framework route (Next.js, Nuxt, Astro, etc.) backed by `IProductService` or the Storefront Catalog API.
 
 ### Multi-Store Path Prefixes & Catalog Filtering
 
 In multi-store setups, `ProductContentFinder` automatically resolves the active store via `StoreRoutingHelper`:
 
-- **Store path prefixes work out of the box:** If a store is bound to `/uk` (via **Merchello > Stores > Domains & Routing** or an Umbraco site root domain), `/uk/{RootUrl}` and `/uk/{RootUrl}/{VariantUrl}` automatically strip `/uk` and route to the product in the `uk` store context—with zero custom `IContentFinder` code.
+- **Store path prefixes work out of the box:** If a store is bound to `/uk` (via **Merchello → Stores → Domains & Routing** or an Umbraco site root domain), `/uk/{RootUrl}` and `/uk/{RootUrl}/{VariantUrl}` automatically strip `/uk` and route to the product in the `uk` store context—with zero custom `IContentFinder` code.
 - **Restricted store catalogs return `404`:** If a store enables **Restrict catalog to assigned products** and a product is not in that store's allow-list, `ProductContentFinder` returns `false` so the product returns `404 Not Found` on that storefront. See [Multi-Store Storefront, Routing & Checkout](../global-commerce/multi-store-storefront.md).
 
 ## View Resolution
@@ -70,12 +79,13 @@ In multi-store setups, `ProductContentFinder` automatically resolves the active 
 
 ## Troubleshooting 404s on Product Pages
 
-If a product URL unexpectedly returns `404 Not Found`, check these four items in order:
+If a product URL unexpectedly returns `404 Not Found`, check these five items in order:
 
 1. **`EnableProductRendering` is enabled:** Confirm `Merchello:EnableProductRendering` is `true` (the default) in `appsettings.json`. If set to `false`, `ProductContentFinder` is not registered.
-2. **The Razor view file exists:** Verify `~/Views/Products/Default.cshtml` (or `~/Views/Products/{ViewAlias}.cshtml` if the product uses a custom `ViewAlias`) exists in your host project. Remember that a missing view returns `404`, not `500`.
-3. **The `RootUrl` (and variant `Url`) slug matches:** Check the product's **URL** field in the backoffice. Product URLs have at most two segments (`/{RootUrl}` or `/{RootUrl}/{VariantUrl}`); extra path prefixes like `/shop/classic-cotton-tee` will 404 unless you added a custom `IContentFinder`.
-4. **No Umbraco content node is overriding the slug (or store catalog restriction):** Check the Umbraco **Content** tree for a node using the same slug, and in multi-store setups verify the product is assigned under **Merchello > Stores > Manage > Catalog & Warehouses** if catalog restriction is enabled.
+2. **The product is currently published (`IsCurrentlyPublished()`):** Products in **Draft** or **Archived** status—or **Scheduled** products whose `PublishStartUtc` / `PublishEndUtc` window is not currently active—return `404 Not Found` on the storefront.
+3. **The Razor view file exists:** Verify `~/Views/Products/Default.cshtml` (or `~/Views/Products/{ViewAlias}.cshtml` if the product uses a custom `ViewAlias`) exists in your host project. Remember that a missing view returns `404`, not `500`.
+4. **The `RootUrl` (and variant `Url`) slug matches:** Check the product's **URL** field (and any localized URL translation) in the backoffice. While multi-segment `RootUrl`s such as `shop/classic-cotton-tee` are supported directly, the request path (after stripping any store or culture prefix) must match either `/{RootUrl}` or `/{RootUrl}/{VariantUrl}`.
+5. **No Umbraco content node is overriding the slug (or store catalog restriction):** Check the Umbraco **Content** tree for a node using the same slug, and in multi-store setups verify the product is assigned under **Merchello → Stores → Manage → Catalog & Warehouses** if catalog restriction is enabled.
 
 ## Disabling Virtual Product Routing
 

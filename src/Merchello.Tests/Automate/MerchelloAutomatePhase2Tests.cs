@@ -73,8 +73,8 @@ public class MerchelloAutomatePhase2Tests
             .Where(t => !t.IsAbstract && typeof(IAction).IsAssignableFrom(t))
             .ToList();
 
-        triggers.Count.ShouldBe(36);
-        actions.Count.ShouldBe(30);
+        triggers.Count.ShouldBe(45);
+        actions.Count.ShouldBe(32);
 
         var financialActions = actions
             .Where(a => a.GetCustomAttribute<MerchelloRequiredPermissionAttribute>()?.RequiresFinancialMutation == true)

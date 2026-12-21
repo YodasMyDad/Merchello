@@ -6,6 +6,11 @@ public class AuditTrailEntry
 {
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
 
+    /// <summary>
+    /// Optional store identifier this audit entry belongs to (null for legacy or global entries).
+    /// </summary>
+    public Guid? StoreId { get; set; }
+
     // What changed
     public string EntityType { get; set; } = string.Empty;
     public Guid EntityId { get; set; }

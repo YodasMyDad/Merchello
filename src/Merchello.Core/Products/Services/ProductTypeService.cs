@@ -15,7 +15,8 @@ public class ProductTypeService(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     ProductTypeFactory productTypeFactory,
     SlugHelper slugHelper,
-    ILogger<ProductTypeService> logger) : IProductTypeService
+    ILogger<ProductTypeService> logger,
+    ISmartCollectionService? smartCollectionService = null) : IProductTypeService
 {
     /// <summary>
     /// Creates a new ProductType with auto-generated slug alias
@@ -63,37 +64,67 @@ public class ProductTypeService(
     {
         var result = new CrudResult<ProductType>();
         ProductType? productType = null;
-        using var scope = efCoreScopeProvider.CreateScope();
+        List<Guid> affectedProductRootIds = [];
 
-        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            productType = await db.ProductTypes.FirstOrDefaultAsync(pt => pt.Id == id, cancellationToken);
-
-            if (productType == null)
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
-                result.AddErrorMessage("Product type not found");
-                return false;
-            }
+                productType = await db.ProductTypes.FirstOrDefaultAsync(pt => pt.Id == id, cancellationToken);
 
-            var newAlias = slugHelper.GenerateSlug(name);
+                if (productType == null)
+                {
+                    result.AddErrorMessage("Product type not found");
+                    return false;
+                }
 
-            var existingType = await db.ProductTypes
-                .FirstOrDefaultAsync(pt => pt.Alias == newAlias && pt.Id != id, cancellationToken);
+                var newAlias = slugHelper.GenerateSlug(name);
 
-            if (existingType != null)
+                var existingType = await db.ProductTypes
+                    .FirstOrDefaultAsync(pt => pt.Alias == newAlias && pt.Id != id, cancellationToken);
+
+                if (existingType != null)
+                {
+                    result.AddErrorMessage($"A product type with alias '{newAlias}' already exists");
+                    return false;
+                }
+
+                productType.Name = name;
+                productType.Alias = newAlias;
+
+                await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                if (result.Success && smartCollectionService != null)
+                {
+                    affectedProductRootIds = await db.RootProducts
+                        .AsNoTracking()
+                        .Where(pr => pr.ProductTypeId == id)
+                        .Select(pr => pr.Id)
+                        .ToListAsync(cancellationToken);
+                }
+
+                return result.Success;
+            });
+
+            scope.Complete();
+        }
+
+        if (result.Success && smartCollectionService != null && affectedProductRootIds.Count > 0)
+        {
+            try
             {
-                result.AddErrorMessage($"A product type with alias '{newAlias}' already exists");
-                return false;
+                await smartCollectionService.RefreshAutomatedCollectionsForProductsAsync(
+                    affectedProductRootIds,
+                    cancellationToken);
             }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning(
+                    ex,
+                    "Failed to refresh automated collections after updating ProductType {ProductTypeId}.",
+                    id);
+            }
+        }
 
-            productType.Name = name;
-            productType.Alias = newAlias;
-
-            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
-            return true;
-        });
-
-        scope.Complete();
         result.ResultObject = productType;
         return result;
     }

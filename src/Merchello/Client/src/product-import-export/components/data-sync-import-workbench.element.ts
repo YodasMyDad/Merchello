@@ -4,6 +4,7 @@ import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
 import type { TaxGroupDto } from "@tax/types/tax.types.js";
 import type { WarehouseListDto } from "@warehouses/types/warehouses.types.js";
@@ -34,7 +35,8 @@ import {
   computeMappingStats,
   formatFileSize,
   getEntityLabel,
-  getNextMigrationEntity,
+  getFirstPermittedImportEntity,
+  getNextPermittedMigrationEntity,
   triggerBlobDownload,
 } from "@product-import-export/utils/data-sync-helpers.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
@@ -84,6 +86,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
   #pollFailureCount = 0;
   #isConnected = false;
   #loadGeneration = 0;
+  #userSelectedEntity = false;
 
   #handleStoreChanged = (): void => {
     if (!this.#isConnected) return;
@@ -118,7 +121,9 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
 
       this.observe(ctx.selectedEntity, (entity) => {
         if (entity !== undefined && !this._session) {
-          this._entityType = entity;
+          this._entityType = this._canImport(entity)
+            ? entity
+            : (getFirstPermittedImportEntity(this.#permissions) ?? entity);
         }
       });
 
@@ -178,9 +183,25 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    this._ensurePermittedEntity();
     window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     this._loadReferenceData();
     void this._loadDeepLinkedSession();
+  }
+
+  protected override willUpdate(changedProperties: Map<PropertyKey, unknown>): void {
+    super.willUpdate(changedProperties);
+    this._ensurePermittedEntity();
+  }
+
+  private _ensurePermittedEntity(): void {
+    if (this._session || this.#userSelectedEntity || this._canImport(this._entityType)) {
+      return;
+    }
+    const firstPermitted = getFirstPermittedImportEntity(this.#permissions);
+    if (firstPermitted !== null) {
+      this._entityType = firstPermitted;
+    }
   }
 
   private async _loadDeepLinkedSession(): Promise<void> {
@@ -245,7 +266,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
   }
 
   private async _handleFileSelected(file: File | null): Promise<void> {
-    if (!file) return;
+    if (!file || !this._canImport(this._entityType)) return;
     this._isUploading = true;
     this._errorMessage = null;
 
@@ -288,12 +309,13 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
   private _handleDrop(event: DragEvent): void {
     event.preventDefault();
     this._isDragOver = false;
+    if (!this._canImport(this._entityType)) return;
     const file = event.dataTransfer?.files?.[0] ?? null;
     this._handleFileSelected(file);
   }
 
   private async _applyAutoFix(code: string): Promise<void> {
-    if (!this._session) return;
+    if (!this._session || !this._canImport(this._session.entityType)) return;
     this._isUpdatingSession = true;
     this._errorMessage = null;
 
@@ -324,7 +346,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     columnMappings?: DataSyncColumnMappingDto[];
     options?: DataSyncImportOptionsDto;
   }): Promise<void> {
-    if (!this._session) return;
+    if (!this._session || !this._canImport(patch.entityType ?? this._session.entityType)) return;
     this._isUpdatingSession = true;
     this._errorMessage = null;
 
@@ -380,7 +402,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
   }
 
   private async _savePreset(): Promise<void> {
-    if (!this._session || !this._presetName.trim()) return;
+    if (!this._session || !this._presetName.trim() || !this._canImport(this._session.entityType)) return;
     const { data, error } = await MerchelloApi.saveDataSyncPreset({
       name: this._presetName.trim(),
       entityType: this._session.entityType,
@@ -409,7 +431,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
 
   private async _applyPreset(presetId: string): Promise<void> {
     const preset = this._presets.find((p) => p.id === presetId);
-    if (!preset || !this._session) return;
+    if (!preset || !this._session || !this._canImport(this._session.entityType)) return;
     await this._updateSession({
       sourceAdapterAlias: preset.sourceAdapterAlias,
       columnMappings: preset.columnMappings,
@@ -450,7 +472,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
   }
 
   private async _savePendingCellEdits(): Promise<void> {
-    if (!this._session || this._pendingCellEdits.size === 0) return;
+    if (!this._session || this._pendingCellEdits.size === 0 || !this._canImport(this._session.entityType)) return;
     this._isUpdatingSession = true;
     const overrides = Array.from(this._pendingCellEdits.values());
     const { data, error } = await MerchelloApi.patchDataSyncCells(this._session.id, { overrides });
@@ -475,7 +497,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
   }
 
   private async _commitImport(): Promise<void> {
-    if (!this._session) return;
+    if (!this._session || !this._canImport(this._session.entityType)) return;
     this._isCommitting = true;
     this._errorMessage = null;
 
@@ -688,36 +710,44 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     const session = this._session;
     const health = session?.fileHealth;
 
+    const canImportSelected = this._canImport(this._entityType);
+
     const entitySelectOptions = [
       {
         name: localizeTerm(this, "merchelloImportExport_stepProductsTitle", "Products & Media"),
         value: String(DataSyncEntityType.Products),
         selected: this._entityType === DataSyncEntityType.Products,
+        disabled: !this._canImport(DataSyncEntityType.Products),
       },
       {
         name: localizeTerm(this, "merchelloImportExport_stepInventoryTitle", "Warehouse Inventory"),
         value: String(DataSyncEntityType.Inventory),
         selected: this._entityType === DataSyncEntityType.Inventory,
+        disabled: !this._canImport(DataSyncEntityType.Inventory),
       },
       {
         name: localizeTerm(this, "merchelloImportExport_stepCustomersTitle", "Customers & Addresses"),
         value: String(DataSyncEntityType.Customers),
         selected: this._entityType === DataSyncEntityType.Customers,
+        disabled: !this._canImport(DataSyncEntityType.Customers),
       },
       {
         name: localizeTerm(this, "merchelloImportExport_stepOrdersTitle", "Historical Orders"),
         value: String(DataSyncEntityType.Orders),
         selected: this._entityType === DataSyncEntityType.Orders,
+        disabled: !this._canImport(DataSyncEntityType.Orders),
       },
       {
         name: localizeTerm(this, "merchelloImportExport_stepShippingTitle", "Shipping Profiles & Rates"),
         value: String(DataSyncEntityType.Shipping),
         selected: this._entityType === DataSyncEntityType.Shipping,
+        disabled: !this._canImport(DataSyncEntityType.Shipping),
       },
       {
         name: localizeTerm(this, "merchelloImportExport_stepReviewsTitle", "Product Reviews"),
         value: String(DataSyncEntityType.Reviews),
         selected: this._entityType === DataSyncEntityType.Reviews,
+        disabled: !this._canImport(DataSyncEntityType.Reviews),
       },
     ];
 
@@ -740,6 +770,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
               .options=${entitySelectOptions}
               @change=${(e: Event) => {
                 const next = Number((e.target as HTMLSelectElement).value) as DataSyncEntityType;
+                this.#userSelectedEntity = true;
                 this._entityType = next;
                 if (this._session) {
                   this._updateSession({ entityType: next });
@@ -766,10 +797,13 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
         </div>
 
         <div
-          class="dropzone ${this._isDragOver ? "drag-over" : ""}"
+          class="dropzone ${this._isDragOver ? "drag-over" : ""} ${!canImportSelected ? "disabled" : ""}"
+          aria-disabled=${!canImportSelected ? "true" : "false"}
           @dragover=${(e: DragEvent) => {
             e.preventDefault();
-            this._isDragOver = true;
+            if (canImportSelected) {
+              this._isDragOver = true;
+            }
           }}
           @dragleave=${() => {
             this._isDragOver = false;
@@ -780,6 +814,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
             type="file"
             accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values"
             hidden
+            ?disabled=${!canImportSelected}
             @change=${(e: Event) => {
               const input = e.target as HTMLInputElement;
               this._handleFileSelected(input.files?.[0] ?? null);
@@ -794,20 +829,27 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                 )}
               </p>`
             : html`
-                <uui-icon name="icon-page-up" class="drop-icon"></uui-icon>
+                <uui-icon name=${canImportSelected ? "icon-page-up" : "icon-lock"} class="drop-icon"></uui-icon>
                 <p><strong>${localizeTerm(this, "merchelloImportExport_dropzoneTitle", "Drag & drop your CSV or TSV file here")}</strong></p>
                 <p class="muted">
-                  ${localizeTerm(
-                    this,
-                    "merchelloImportExport_dropzoneHint",
-                    "Supports Shopify 2025/2026 exports, Merchello Extended CSV, or any spreadsheet up to 50 MB.",
-                  )}
+                  ${canImportSelected
+                    ? localizeTerm(
+                        this,
+                        "merchelloImportExport_dropzoneHint",
+                        "Supports Shopify 2025/2026 exports, Merchello Extended CSV, or any spreadsheet up to 50 MB.",
+                      )
+                    : localizeTerm(
+                        this,
+                        "merchelloImportExport_importPermissionRequired",
+                        "You do not have permission to import %0%.",
+                        getEntityLabel(this._entityType),
+                      )}
                 </p>
                 <uui-button
                   label=${localizeTerm(this, "merchelloImportExport_chooseCsvFileAria", "Choose CSV file")}
                   look="primary"
                   color="positive"
-                  ?disabled=${!this._canImport(this._entityType)}
+                  ?disabled=${!canImportSelected}
                   @click=${() => this._fileInput?.click()}>
                   ${localizeTerm(this, "merchelloImportExport_chooseFileButton", "Choose file")}
                 </uui-button>
@@ -877,7 +919,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                                     label=${s.title}
                                     look="primary"
                                     compact
-                                    ?disabled=${this._isUpdatingSession}
+                                    ?disabled=${this._isUpdatingSession || !this._canImport(session.entityType)}
                                     @click=${() => this._applyAutoFix(s.code)}>
                                     ${localizeTerm(this, "merchelloImportExport_fixCountButton", "Fix (%0%)", formatNumber(s.affectedCount, 0))}
                                   </uui-button>
@@ -910,6 +952,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
   private _renderStep2Mapping() {
     if (!this._session) return nothing;
     const session = this._session;
+    const canImportSession = this._canImport(session.entityType);
     const stats = computeMappingStats(session.columnMappings, session.targetFields);
 
     // Group target fields for clean <optgroup> dropdowns
@@ -944,6 +987,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                   <select
                     class="native-select"
                     aria-label=${localizeTerm(this, "merchelloImportExport_loadPresetAria", "Load saved mapping preset")}
+                    ?disabled=${this._isUpdatingSession || !canImportSession}
                     @change=${(e: Event) => {
                       const val = (e.target as HTMLSelectElement).value;
                       if (val) this._applyPreset(val);
@@ -957,6 +1001,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
               label=${localizeTerm(this, "merchelloImportExport_newPresetNameAria", "New preset name")}
               placeholder=${localizeTerm(this, "merchelloImportExport_presetNamePlaceholder", "Preset name...")}
               .value=${this._presetName}
+              ?disabled=${!canImportSession}
               @input=${(e: Event) => {
                 this._presetName = (e.target as HTMLInputElement).value;
               }}>
@@ -964,7 +1009,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
             <uui-button
               label=${localizeTerm(this, "merchelloImportExport_savePresetAria", "Save current mapping preset")}
               look="secondary"
-              ?disabled=${!this._presetName.trim()}
+              ?disabled=${!this._presetName.trim() || !canImportSession}
               @click=${this._savePreset}>
               ${localizeTerm(this, "merchelloImportExport_savePresetButton", "Save preset")}
             </uui-button>
@@ -984,8 +1029,8 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
             `
           : nothing}
 
-        <div class="table-wrap">
-          <uui-table class="clean-table">
+        <div class="table-container">
+          <uui-table class="merchello-table">
             <uui-table-head>
               <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnCsvHeader", "CSV Column Header")}</uui-table-head-cell>
               <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnSampleValues", "Sample Values")}</uui-table-head-cell>
@@ -1017,7 +1062,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                       class="native-select"
                       aria-label=${localizeTerm(this, "merchelloImportExport_targetFieldForAria", "Target field for %0%", m.sourceHeader)}
                       .value=${m.targetField ?? ""}
-                      ?disabled=${this._isUpdatingSession}
+                      ?disabled=${this._isUpdatingSession || !canImportSession}
                       @change=${(e: Event) =>
                         this._handleMappingChange(m.sourceHeader, (e.target as HTMLSelectElement).value)}>
                       <option value="">${localizeTerm(this, "merchelloImportExport_ignoreColumnOption", "-- Ignore column --")}</option>
@@ -1065,6 +1110,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
   private _renderStep3ReviewAndRepair() {
     if (!this._session) return nothing;
     const session = this._session;
+    const canImportSession = this._canImport(session.entityType);
     const validation = session.validation;
 
     const filterLabels: Record<"all" | "errors" | "warnings" | "valid", string> = {
@@ -1130,7 +1176,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                                     label=${g.autoFixLabel || localizeTerm(this, "merchelloImportExport_applyAutoFixAria", "Apply auto-fix")}
                                     look="primary"
                                     compact
-                                    ?disabled=${this._isUpdatingSession}
+                                    ?disabled=${this._isUpdatingSession || !canImportSession}
                                     @click=${() => this._applyAutoFix(g.autoFixCode!)}>
                                     ${g.autoFixLabel || localizeTerm(this, "merchelloImportExport_autoFixButton", "Auto-fix")}
                                   </uui-button>
@@ -1196,7 +1242,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                     label=${localizeTerm(this, "merchelloImportExport_saveCellEditsAria", "Save cell edits and re-validate")}
                     look="primary"
                     color="positive"
-                    ?disabled=${this._isUpdatingSession}
+                    ?disabled=${this._isUpdatingSession || !canImportSession}
                     @click=${this._savePendingCellEdits}>
                     ${this._pendingCellEdits.size === 1
                       ? localizeTerm(this, "merchelloImportExport_saveEditsSingular", "Save %0% Edit & Re-Validate", this._pendingCellEdits.size)
@@ -1217,43 +1263,40 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                 ${localizeTerm(this, "merchelloImportExport_noRowsMatchFilter", "No rows match the current filter.")}
               </p>`
             : html`
-                <div class="table-wrap grid-scroll">
-                  <table class="clean-table grid-table">
-                    <thead>
-                      <tr>
-                        <th class="sticky-col">${localizeTerm(this, "merchelloImportExport_columnRow", "Row")}</th>
-                        ${this._gridPage.columns.map((col) => html`<th>${col}</th>`)}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      ${this._gridPage.items.map(
-                        (row) => html`
-                          <tr class="row-${row.status}">
-                            <td class="row-num-cell sticky-col">${row.rowNumber}</td>
-                            ${this._gridPage!.columns.map((col) => {
-                              const editKey = `${row.rowNumber}::${col}`;
-                              const pending = this._pendingCellEdits.get(editKey);
-                              const cellValue = pending ? (pending.value ?? "") : (row.values[col] ?? "");
-                              const cellIssues = row.cellIssues[col] ?? [];
-                              const hasErr = cellIssues.some((i) => i.severityCssClass === "danger");
-                              const hasWarn = cellIssues.some((i) => i.severityCssClass === "warning");
-                              const tooltip = cellIssues.map((i) => i.message).join(" | ");
-                              return html`
-                                <td class="grid-cell ${hasErr ? "cell-err" : hasWarn ? "cell-warn" : ""}" title=${tooltip}>
-                                  <input
-                                    class="cell-input"
-                                    aria-label=${localizeTerm(this, "merchelloImportExport_rowCellAria", "Row %0% %1%", row.rowNumber, col)}
-                                    .value=${cellValue}
-                                    @input=${(e: Event) =>
-                                      this._handleCellInput(row.rowNumber, col, (e.target as HTMLInputElement).value)} />
-                                </td>
-                              `;
-                            })}
-                          </tr>
-                        `
-                      )}
-                    </tbody>
-                  </table>
+                <div class="table-container grid-scroll">
+                  <uui-table class="merchello-table grid-table">
+                    <uui-table-head>
+                      <uui-table-head-cell class="sticky-col">${localizeTerm(this, "merchelloImportExport_columnRow", "Row")}</uui-table-head-cell>
+                      ${this._gridPage.columns.map((col) => html`<uui-table-head-cell>${col}</uui-table-head-cell>`)}
+                    </uui-table-head>
+                    ${this._gridPage.items.map(
+                      (row) => html`
+                        <uui-table-row class="row-${row.status}">
+                          <uui-table-cell class="row-num-cell sticky-col">${row.rowNumber}</uui-table-cell>
+                          ${this._gridPage!.columns.map((col) => {
+                            const editKey = `${row.rowNumber}::${col}`;
+                            const pending = this._pendingCellEdits.get(editKey);
+                            const cellValue = pending ? (pending.value ?? "") : (row.values[col] ?? "");
+                            const cellIssues = row.cellIssues[col] ?? [];
+                            const hasErr = cellIssues.some((i) => i.severityCssClass === "danger");
+                            const hasWarn = cellIssues.some((i) => i.severityCssClass === "warning");
+                            const tooltip = cellIssues.map((i) => i.message).join(" | ");
+                            return html`
+                              <uui-table-cell class="grid-cell ${hasErr ? "cell-err" : hasWarn ? "cell-warn" : ""}" title=${tooltip}>
+                                <input
+                                  class="cell-input"
+                                  aria-label=${localizeTerm(this, "merchelloImportExport_rowCellAria", "Row %0% %1%", row.rowNumber, col)}
+                                  .value=${cellValue}
+                                  ?disabled=${!canImportSession}
+                                  @input=${(e: Event) =>
+                                    this._handleCellInput(row.rowNumber, col, (e.target as HTMLInputElement).value)} />
+                              </uui-table-cell>
+                            `;
+                          })}
+                        </uui-table-row>
+                      `
+                    )}
+                  </uui-table>
                 </div>
 
                 ${this._gridPage.totalPages > 1
@@ -1651,8 +1694,8 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                     label=${localizeTerm(this, "merchelloImportExport_invoicePrefixOverrideAria", "Invoice number prefix override")}
                     placeholder=${localizeTerm(
                       this,
-                      "merchelloImportExport_invoicePrefixOverridePlaceholder",
-                      "Leave blank to preserve exact source numbers (e.g. JITS-1001)",
+                      "merchelloImportExport_invoicePrefixPlaceholder",
+                      "Leave blank to preserve exact source numbers (e.g. ORD-1001)",
                     )}
                     .value=${opts.invoiceNumberPrefixOverride ?? ""}
                     @change=${(e: Event) =>
@@ -1909,8 +1952,8 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
               ${preview.sampleUrlPreviews.length > 0
                 ? html`
                     <h4>${localizeTerm(this, "merchelloImportExport_urlPreviewHeading", "Product URL Preservation Preview")}</h4>
-                    <div class="table-wrap">
-                      <uui-table class="clean-table">
+                    <div class="table-container">
+                      <uui-table class="merchello-table">
                         <uui-table-head>
                           <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnHandle", "Handle")}</uui-table-head-cell>
                           <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnSourceUrl", "Source Shopify URL")}</uui-table-head-cell>
@@ -1943,8 +1986,8 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
               ${preview.samplePricePreviews.length > 0 && session.options.taxPriceMode === DataSyncTaxPriceMode.GrossIncludingTax
                 ? html`
                     <h4>${localizeTerm(this, "merchelloImportExport_priceConversionHeading", "Gross -> Net Price Conversion Preview")}</h4>
-                    <div class="table-wrap">
-                      <uui-table class="clean-table">
+                    <div class="table-container">
+                      <uui-table class="merchello-table">
                         <uui-table-head>
                           <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_sku", "SKU")}</uui-table-head-cell>
                           <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnCsvPriceGross", "CSV Price (Gross)")}</uui-table-head-cell>
@@ -2006,7 +2049,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     if (!run) return nothing;
 
     const isRunning = run.status === DataSyncRunStatus.Queued || run.status === DataSyncRunStatus.Running;
-    const nextEntity = getNextMigrationEntity(run.entityType);
+    const nextEntity = getNextPermittedMigrationEntity(run.entityType, this.#permissions);
 
     return html`
       <uui-box headline=${localizeTerm(this, "merchelloImportExport_step5Headline", "Step 5: Live Import Execution & Verification")}>
@@ -2155,7 +2198,9 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     `;
   }
 
-  static override readonly styles = css`
+  static override readonly styles = [
+    merchelloTableStyles,
+    css`
     :host {
       display: block;
     }
@@ -2271,6 +2316,11 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
       background: var(--uui-color-surface);
     }
 
+    .dropzone.disabled {
+      opacity: 0.65;
+      cursor: not-allowed;
+    }
+
     .drop-icon {
       font-size: 2rem;
       color: var(--uui-color-interactive);
@@ -2384,32 +2434,13 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
       white-space: nowrap;
     }
 
-    .table-wrap {
-      overflow-x: auto;
-    }
-
-    .clean-table {
-      width: 100%;
-      border-collapse: collapse;
+    .grid-table {
       font-size: var(--uui-type-small-size);
+      --uui-table-cell-padding: 6px 8px;
     }
 
-    .clean-table th,
-    .clean-table td {
-      padding: 8px 10px;
-      text-align: start;
-      border-bottom: 1px solid var(--uui-color-border);
-      vertical-align: middle;
-    }
-
-    .clean-table th {
-      background: var(--uui-color-surface-alt);
-      font-weight: 600;
-      white-space: nowrap;
-    }
-
-    .grid-cell {
-      padding: 4px !important;
+    uui-table-cell.grid-cell {
+      padding: 4px;
       min-width: 130px;
     }
 
@@ -2485,7 +2516,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     .warn-banner {
       padding: var(--uui-size-space-3);
       border-radius: var(--uui-border-radius);
-      background: #8a6500;
+      background: var(--merchello-color-warning-status-background, #8a6500);
       color: #ffffff;
       margin: var(--uui-size-space-3) 0;
       font-size: var(--uui-type-small-size);
@@ -2539,7 +2570,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     }
 
     .progress-bar-fill.warning {
-      background: #8a6500;
+      background: var(--merchello-color-warning-status-background, #8a6500);
     }
 
     .progress-bar-fill.danger {
@@ -2603,10 +2634,15 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
 
     .sticky-col {
       position: sticky;
-      left: 0;
+      inset-inline-start: 0;
       z-index: 2;
       background: var(--uui-color-surface);
       border-inline-end: 1px solid var(--uui-color-border);
+    }
+
+    uui-table-head-cell.sticky-col {
+      background: var(--uui-color-surface-alt);
+      z-index: 3;
     }
 
     .step-footer {
@@ -2647,7 +2683,8 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
       gap: var(--uui-size-space-3);
       padding: var(--uui-size-space-4);
     }
-  `;
+  `,
+  ];
 }
 
 export default MerchelloDataSyncImportWorkbenchElement;

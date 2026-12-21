@@ -26,6 +26,11 @@ public class SimulateWebhookDto
     public decimal Amount { get; set; } = 100m;
 
     /// <summary>
+    /// Optional dispute outcome for simulated dispute resolution webhooks (e.g., "lost", "won").
+    /// </summary>
+    public string? DisputeOutcome { get; set; }
+
+    /// <summary>
     /// Optional custom payload JSON (for advanced testing).
     /// If provided, this overrides the generated payload.
     /// </summary>

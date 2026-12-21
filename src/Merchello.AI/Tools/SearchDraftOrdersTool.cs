@@ -65,17 +65,17 @@ public sealed class SearchDraftOrdersTool(
             statusFilter = parsed;
         }
 
+        var canReadCustomerPii = authorizer.HasPermission(MerchelloPermissions.Customers.Read);
         var draftOrderService = scope.ServiceProvider.GetRequiredService<IDraftOrderService>();
         var result = await draftOrderService.QueryAsync(new DraftOrderQueryParameters
         {
             Search = args.Search,
+            CanSearchCustomerEmail = canReadCustomerPii,
             Status = statusFilter,
             CustomerId = args.CustomerId,
             Page = Math.Max(1, args.Page),
             PageSize = Math.Clamp(args.PageSize, 1, 50)
         }, cancellationToken);
-
-        var canReadCustomerPii = authorizer.HasPermission(MerchelloPermissions.Customers.Read);
 
         return new
         {

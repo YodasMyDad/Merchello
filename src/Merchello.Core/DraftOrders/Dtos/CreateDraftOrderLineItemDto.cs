@@ -22,5 +22,6 @@ public class CreateDraftOrderLineItemDto
     public bool IsTaxable { get; set; } = true;
     public Guid? TaxGroupId { get; set; }
     public decimal? TaxRate { get; set; }
+    public bool IsManualTaxRateOverride { get; set; }
     public LineItemType LineItemType { get; set; } = LineItemType.Product;
 }

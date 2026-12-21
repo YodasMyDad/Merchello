@@ -1,20 +1,196 @@
 @model Merchello.Site.Shared.Components.ProductAddonSelector.ProductAddonSelectorViewModel
 @using System.Globalization
+@using System.Text.Encodings.Web
+@using Merchello.Core.Products.Models
 @using Merchello.Site.Shared.Helpers
+@inject Merchello.Core.Shared.Services.Interfaces.ICurrencyService CurrencyService
 
 @{
-    var priceFormat = $"N{Model.DecimalPlaces}";
     var isMultiSelectJs = Model.IsMultiSelect ? "true" : "false";
     var errorId = $"addon-error-{Model.OptionId}";
     var selectId = $"addon-select-{Model.OptionId}";
+    var inputId = $"addon-input-{Model.OptionId}";
+    var helpId = $"addon-help-{Model.OptionId}";
+    var encodedOptionId = JavaScriptEncoder.Default.Encode(Model.OptionId);
+    var encodedPropertyKey = JavaScriptEncoder.Default.Encode(Model.PropertyKey);
+    var encodedInputId = JavaScriptEncoder.Default.Encode(inputId);
     var isSelectUi = Model.UiType != "checkbox" && Model.UiType != "colour" && Model.UiType != "image" && Model.UiType != "radiobutton";
     string FormatJsDecimal(decimal amount) => amount.ToString(CultureInfo.InvariantCulture);
     string FormatSignedPrice(decimal amount) => amount >= 0
-        ? $"+{Model.CurrencySymbol}{amount.ToString(priceFormat)}"
-        : $"-{Model.CurrencySymbol}{Math.Abs(amount).ToString(priceFormat)}";
+        ? $"+{CurrencyService.FormatWithSymbol(amount, Model.CurrencySymbol, Model.DecimalPlaces)}"
+        : CurrencyService.FormatWithSymbol(amount, Model.CurrencySymbol, Model.DecimalPlaces);
+    string FormatSwatchPriceLabel(decimal amount) => amount == 0 ? "" : $" ({FormatSignedPrice(amount)})";
+
+    string FormatMaxFileSize(long bytes)
+    {
+        if (bytes >= 1024 * 1024)
+        {
+            var mb = bytes / (1024d * 1024d);
+            return $"{mb.ToString("0.#", CultureInfo.InvariantCulture)} MB";
+        }
+        if (bytes >= 1024)
+        {
+            var kb = Math.Round(bytes / 1024d);
+            return $"{kb.ToString("0", CultureInfo.InvariantCulture)} KB";
+        }
+        return $"{bytes} B";
+    }
 }
 
-@if (isSelectUi)
+@if (Model.InputType != OptionInputType.Select)
+{
+    var defaultAllowedExtensions = new[] { ".png", ".jpg", ".jpeg", ".webp", ".pdf", ".txt" };
+    const long defaultMaxFileSizeBytes = 5L * 1024 * 1024;
+    const long hardMaxFileSizeBytes = 25L * 1024 * 1024;
+    var normalizedExtensions = Model.AllowedFileExtensions
+        .Where(e => !string.IsNullOrWhiteSpace(e))
+        .Select(e => e.Trim().StartsWith('.') ? e.Trim().ToLowerInvariant() : "." + e.Trim().ToLowerInvariant())
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+    var effectiveExtensions = normalizedExtensions.Count > 0 ? normalizedExtensions : [.. defaultAllowedExtensions];
+    var effectiveMaxFileSizeBytes = Model.MaxFileSizeBytes is > 0
+        ? Math.Min(Model.MaxFileSizeBytes.Value, hardMaxFileSizeBytes)
+        : defaultMaxFileSizeBytes;
+    var acceptAttribute = string.Join(",", effectiveExtensions);
+    var hasFileHint = Model.InputType == OptionInputType.FileUpload;
+    var hasLengthHint = (Model.InputType is OptionInputType.Text or OptionInputType.TextArea) && Model.MaxLength is > 0;
+    var hasHelpText = hasFileHint || hasLengthHint;
+    var errorAndHelpDescribedBy = hasHelpText ? $"{errorId} {helpId}" : errorId;
+
+    <div id="addon-group-@Model.OptionId" class="addon-group addon-custom-input">
+        <label class="option-label" for="@inputId">
+            @Model.Name
+            @if (Model.IsRequired)
+            {
+                <span class="required-mark" aria-hidden="true">*</span>
+                <span class="visually-hidden">(required)</span>
+            }
+        </label>
+
+        @if (Model.InputType == OptionInputType.Text)
+        {
+            <input type="text"
+                   id="@inputId"
+                   class="form-control"
+                   maxlength="@(Model.MaxLength is > 0 ? Model.MaxLength : null)"
+                   pattern="@(!string.IsNullOrWhiteSpace(Model.ValidationRegex) ? Model.ValidationRegex : null)"
+                   aria-required="@(Model.IsRequired ? "true" : "false")"
+                   :aria-invalid="Boolean(getAddonValidationError('@encodedOptionId'))"
+                   :aria-describedby="getAddonValidationError('@encodedOptionId') ? '@errorAndHelpDescribedBy' : @(hasHelpText ? $"'{helpId}'" : "null")"
+                   :value="getCustomProperty('@encodedPropertyKey')"
+                   @@input="setCustomProperty('@encodedOptionId', '@encodedPropertyKey', $event.target.value)" />
+            @if (hasLengthHint)
+            {
+                <div id="@helpId" class="addon-help-text addon-char-counter">
+                    <span>Up to @Model.MaxLength characters.</span>
+                    <span class="addon-char-count"
+                          x-text="(getCustomProperty('@encodedPropertyKey') || '').length + ' / @Model.MaxLength'">0 / @Model.MaxLength</span>
+                </div>
+            }
+        }
+        else if (Model.InputType == OptionInputType.TextArea)
+        {
+            <textarea id="@inputId"
+                      class="form-control"
+                      rows="3"
+                      maxlength="@(Model.MaxLength is > 0 ? Model.MaxLength : null)"
+                      aria-required="@(Model.IsRequired ? "true" : "false")"
+                      :aria-invalid="Boolean(getAddonValidationError('@encodedOptionId'))"
+                      :aria-describedby="getAddonValidationError('@encodedOptionId') ? '@errorAndHelpDescribedBy' : @(hasHelpText ? $"'{helpId}'" : "null")"
+                      :value="getCustomProperty('@encodedPropertyKey')"
+                      @@input="setCustomProperty('@encodedOptionId', '@encodedPropertyKey', $event.target.value)"></textarea>
+            @if (hasLengthHint)
+            {
+                <div id="@helpId" class="addon-help-text addon-char-counter">
+                    <span>Up to @Model.MaxLength characters.</span>
+                    <span class="addon-char-count"
+                          x-text="(getCustomProperty('@encodedPropertyKey') || '').length + ' / @Model.MaxLength'">0 / @Model.MaxLength</span>
+                </div>
+            }
+        }
+        else if (Model.InputType == OptionInputType.Date)
+        {
+            <input type="date"
+                   id="@inputId"
+                   class="form-control"
+                   aria-required="@(Model.IsRequired ? "true" : "false")"
+                   :aria-invalid="Boolean(getAddonValidationError('@encodedOptionId'))"
+                   :aria-describedby="getAddonValidationError('@encodedOptionId') ? '@errorId' : null"
+                   :value="getCustomProperty('@encodedPropertyKey')"
+                   @@input="setCustomProperty('@encodedOptionId', '@encodedPropertyKey', $event.target.value)"
+                   @@change="setCustomProperty('@encodedOptionId', '@encodedPropertyKey', $event.target.value)" />
+        }
+        else if (Model.InputType == OptionInputType.Number)
+        {
+            <input type="number"
+                   step="any"
+                   inputmode="decimal"
+                   id="@inputId"
+                   class="form-control"
+                   aria-required="@(Model.IsRequired ? "true" : "false")"
+                   :aria-invalid="Boolean(getAddonValidationError('@encodedOptionId'))"
+                   :aria-describedby="getAddonValidationError('@encodedOptionId') ? '@errorId' : null"
+                   :value="getCustomProperty('@encodedPropertyKey')"
+                   @@input="setCustomProperty('@encodedOptionId', '@encodedPropertyKey', $event.target.value)" />
+        }
+        else if (Model.InputType == OptionInputType.FileUpload)
+        {
+            <div class="addon-file-upload">
+                <input type="file"
+                       id="@inputId"
+                       class="form-control"
+                       accept="@acceptAttribute"
+                       aria-required="@(Model.IsRequired ? "true" : "false")"
+                       :disabled="isUploadingCustomFile('@encodedOptionId')"
+                       :aria-invalid="Boolean(getAddonValidationError('@encodedOptionId'))"
+                       :aria-describedby="getAddonValidationError('@encodedOptionId') ? '@errorAndHelpDescribedBy' : '@helpId'"
+                       @@change="uploadCustomFile('@encodedOptionId', '@encodedPropertyKey', $event)" />
+
+                <div class="addon-upload-status" x-show="isUploadingCustomFile('@encodedOptionId')" x-cloak role="status">
+                    <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+                    <span>Uploading file&hellip;</span>
+                </div>
+
+                <div class="addon-uploaded-file" x-show="getUploadedFileName('@encodedOptionId')" x-cloak>
+                    <div class="addon-uploaded-file-meta">
+                        <img class="addon-uploaded-file-thumb"
+                             x-show="getUploadedFilePreviewUrl('@encodedOptionId')"
+                             :src="getUploadedFilePreviewUrl('@encodedOptionId')"
+                             alt=""
+                             aria-hidden="true" />
+                        <div class="addon-uploaded-file-text">
+                            <span class="addon-uploaded-file-name" x-text="getUploadedFileName('@encodedOptionId')"></span>
+                            <span class="addon-uploaded-file-size"
+                                  x-show="getUploadedFileSize('@encodedOptionId')"
+                                  x-text="getUploadedFileSize('@encodedOptionId')"></span>
+                        </div>
+                    </div>
+                    <button type="button"
+                            class="addon-uploaded-file-remove"
+                            @@click="clearCustomFile('@encodedOptionId', '@encodedPropertyKey', '@encodedInputId')"
+                            aria-label="Remove uploaded file for @Model.Name">
+                        Remove
+                    </button>
+                </div>
+
+                <div id="@helpId" class="addon-help-text">
+                    <span>Accepted: @string.Join(", ", effectiveExtensions)</span>
+                    <span> &middot; </span>
+                    <span>Max size: @FormatMaxFileSize(effectiveMaxFileSizeBytes)</span>
+                </div>
+            </div>
+        }
+
+        <div id="@errorId"
+             class="addon-validation-error"
+             x-show="getAddonValidationError('@encodedOptionId')"
+             x-text="getAddonValidationError('@encodedOptionId')"
+             x-cloak
+             role="alert">
+        </div>
+    </div>
+}
+else if (isSelectUi)
 {
     <div id="addon-group-@Model.OptionId" class="addon-group">
         <label class="option-label" for="@selectId">
@@ -99,7 +275,7 @@ else
                     <div class="swiper-wrapper">
                         @foreach (var value in Model.Values)
                         {
-                            var priceLabel = value.GetPriceLabel(Model.CurrencySymbol, Model.DecimalPlaces);
+                            var priceLabel = FormatSwatchPriceLabel(value.DisplayPriceAdjustment);
                             <div class="swiper-slide" style="width: auto;">
                                 <button type="button"
                                         class="color-swatch"
@@ -123,7 +299,7 @@ else
                 <div class="color-swatch-grid">
                     @foreach (var value in Model.Values)
                     {
-                        var priceLabel = value.GetPriceLabel(Model.CurrencySymbol, Model.DecimalPlaces);
+                        var priceLabel = FormatSwatchPriceLabel(value.DisplayPriceAdjustment);
                         <button type="button"
                                 class="color-swatch"
                                 :class="{ 'selected': isAddonSelected('@Model.OptionId', '@value.Id') }"
@@ -146,7 +322,7 @@ else
                     <div class="swiper-wrapper">
                         @foreach (var value in Model.Values)
                         {
-                            var priceLabel = value.GetPriceLabel(Model.CurrencySymbol, Model.DecimalPlaces);
+                            var priceLabel = FormatSwatchPriceLabel(value.DisplayPriceAdjustment);
                             <div class="swiper-slide" style="width: auto;">
                                 <button type="button"
                                         class="image-swatch"
@@ -176,7 +352,7 @@ else
                 <div class="image-swatch-grid">
                     @foreach (var value in Model.Values)
                     {
-                        var priceLabel = value.GetPriceLabel(Model.CurrencySymbol, Model.DecimalPlaces);
+                        var priceLabel = FormatSwatchPriceLabel(value.DisplayPriceAdjustment);
                         <button type="button"
                                 class="image-swatch"
                                 :class="{ 'selected': isAddonSelected('@Model.OptionId', '@value.Id') }"

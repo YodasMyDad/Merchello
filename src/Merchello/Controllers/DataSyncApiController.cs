@@ -379,7 +379,7 @@ public class DataSyncApiController(
             cancellationToken);
 
         // When querying across all entity types, filter out runs belonging to domains the user cannot read.
-        if (!entityType.HasValue && currentUserPermissionService != null)
+        if (!entityType.HasValue)
         {
             runs.Items = runs.Items.Where(r => CanReadEntityType(r.EntityType)).ToList();
         }
@@ -531,7 +531,7 @@ public class DataSyncApiController(
         }
 
         var presets = await dataSyncService.GetMappingPresetsAsync(entityType, cancellationToken);
-        if (!entityType.HasValue && currentUserPermissionService != null)
+        if (!entityType.HasValue)
         {
             presets = presets.Where(p => CanReadEntityType(p.EntityType)).ToList();
         }
@@ -688,7 +688,7 @@ public class DataSyncApiController(
     private (string? UserId, string? UserName) GetCurrentUser()
     {
         var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
-        return (currentUser?.Key.ToString(), currentUser?.Name ?? currentUser?.Username);
+        return (currentUser?.Key.ToString(), currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name);
     }
 
     private IActionResult MapCrudResult<T>(CrudResult<T> result)

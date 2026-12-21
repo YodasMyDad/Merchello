@@ -70,6 +70,14 @@ public interface ICheckoutSessionService
     Task SetInvoiceIdAsync(Guid basketId, Guid invoiceId, CancellationToken ct = default);
 
     /// <summary>
+    /// Clears any unpaid checkout invoice ID bound to the checkout session (for example after
+    /// a tax/shipping jurisdiction or billing email change invalidates the previous invoice).
+    /// Default interface implementation preserves backward compatibility for existing mocks.
+    /// </summary>
+    Task ClearInvoiceIdAsync(Guid basketId, CancellationToken ct = default) =>
+        SetInvoiceIdAsync(basketId, Guid.Empty, ct);
+
+    /// <summary>
     /// Records that a customer removed an auto-added upsell product, preventing re-addition.
     /// </summary>
     Task TrackRemovedAutoAddAsync(Guid basketId, RemovedAutoAddRecord record, CancellationToken ct = default);
@@ -101,5 +109,28 @@ public interface ICheckoutSessionService
         Guid basketId,
         string? orderId,
         string? providerAlias,
+        CancellationToken ct = default) => Task.CompletedTask;
+
+    /// <summary>
+    /// Persists customer order note, delivery instructions, and gift options in the checkout session.
+    /// Default interface implementation preserves backward compatibility for existing mocks.
+    /// </summary>
+    Task SaveOrderNotesAsync(
+        Guid basketId,
+        string? customerNote,
+        string? deliveryInstructions,
+        bool isGift,
+        string? giftMessage,
+        CancellationToken ct = default) => Task.CompletedTask;
+
+    /// <summary>
+    /// Persists the checkout fulfillment mode ("ship" or "pickup") and optional pickup warehouse ID.
+    /// Default interface implementation preserves backward compatibility for existing mocks.
+    /// </summary>
+    Task SaveFulfillmentModeAsync(
+        Guid basketId,
+        string fulfillmentMode,
+        Guid? pickupWarehouseId,
+        Address? effectiveShippingAddress = null,
         CancellationToken ct = default) => Task.CompletedTask;
 }

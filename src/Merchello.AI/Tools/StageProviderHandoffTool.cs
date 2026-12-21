@@ -6,6 +6,7 @@ using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Proposals;
 using Merchello.Core.Mcp.Services.Interfaces;
 using Merchello.Core.Mcp.Tools.Stage;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models.Enums;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -61,6 +62,16 @@ public sealed class StageProviderHandoffTool(
             scope.ServiceProvider,
             resolvedStore);
 
+        var storeContext = scope.ServiceProvider.GetService<IStoreContext>();
+        var targetsGlobalProvider = storeContext == null ||
+                                    storeContext.IsDefaultStore ||
+                                    storeContext.IsAllStoresScope ||
+                                    storeContext.CurrentStoreId == Guid.Empty;
+        if (targetsGlobalProvider && !await authorizer.CanMutateGlobalResourceAsync(cancellationToken))
+        {
+            return MerchelloAIToolResults.Unauthorized("Global provider management (Administrator or access to all active stores)");
+        }
+
         var proposalService = scope.ServiceProvider.GetRequiredService<IMcpProposalService>();
         var (userKey, userName) = authorizer.GetCurrentUser();
         var req = scope.ServiceProvider.GetService<IHttpContextAccessor>()?.HttpContext?.Request;
@@ -72,7 +83,8 @@ public sealed class StageProviderHandoffTool(
             CredentialId = userKey?.ToString("D") ?? "copilot",
             UserKey = userKey,
             UserName = userName ?? "Umbraco.AI Copilot",
-            BaseUrl = baseUrl
+            BaseUrl = baseUrl,
+            CurrentUser = authorizer.GetCurrentBackOfficeUser()
         };
 
         var payloadElement = JsonSerializer.SerializeToElement(args, JsonOptions);

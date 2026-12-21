@@ -33,6 +33,7 @@ public static class OrderStatusExtensions
     {
         OrderStatus.Cancelled => "cancelled",
         OrderStatus.FulfilmentFailed => "danger",
+        OrderStatus.AwaitingStock => "awaiting",
         OrderStatus.Shipped or OrderStatus.Completed => "shipped",
         _ => "unfulfilled"
     };

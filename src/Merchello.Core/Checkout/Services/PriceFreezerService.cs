@@ -10,6 +10,10 @@ using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Subscriptions.Extensions;
+using Merchello.Core.Subscriptions.Helpers;
+using Merchello.Core.Subscriptions.Models;
+using Merchello.Core.Accounting.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
@@ -25,7 +29,8 @@ public class PriceFreezerService(
     IExchangeRateCache? exchangeRateCache = null,
     ICurrencyService? currencyService = null,
     ICustomerSegmentService? customerSegmentService = null,
-    ICheckoutMemberService? checkoutMemberService = null) : IPriceFreezerService
+    ICheckoutMemberService? checkoutMemberService = null,
+    ITaxService? taxService = null) : IPriceFreezerService
 {
     /// <inheritdoc />
     public void FreezePrice(LineItem lineItem, decimal unitPrice, DateTime? utcNow = null)
@@ -90,11 +95,17 @@ public class PriceFreezerService(
                     await db.Products
                         .AsNoTracking()
                         .Where(p => productIds.Contains(p.Id))
-                        .Select(p => new { p.Id, p.Price, p.PreviousPrice })
+                        .Select(p => new { p.Id, p.Price, p.OnSale, p.PreviousPrice, p.SaleStartUtc, p.SaleEndUtc })
                         .ToListAsync(cancellationToken));
                 scope.Complete();
 
-                livePrices = rows.ToDictionary(p => p.Id, p => (p.Price, p.PreviousPrice));
+                var nowUtc = DateTime.UtcNow;
+                livePrices = rows.ToDictionary(p => p.Id, p =>
+                {
+                    var sale = Products.Extensions.ProductSalePricingExtensions.GetEffectiveSalePricing(
+                        p.Price, p.OnSale, p.PreviousPrice, p.SaleStartUtc, p.SaleEndUtc, nowUtc);
+                    return (sale.EffectivePrice, sale.CompareAtPrice);
+                });
             }
         }
 
@@ -123,6 +134,11 @@ public class PriceFreezerService(
         }
 
         var storePricesIncludeTax = runtime?.Merchello.PricesIncludeTax ?? parameters.Basket.PricesIncludeTax;
+        var homeTaxCountryCode = !string.IsNullOrWhiteSpace(runtime?.Merchello.HomeTaxCountryCode)
+            ? runtime.Merchello.HomeTaxCountryCode
+            : (runtime?.Merchello.DefaultShippingCountry ?? Constants.FallbackCountryCode);
+        var destinationCountryCode = parameters.Basket.ShippingAddress?.CountryCode;
+        var destinationRegionCode = parameters.Basket.ShippingAddress?.CountyState?.RegionCode;
         var resolvedResults = new List<ResolvedProductPrice>();
 
         foreach (var item in itemsToThaw)
@@ -131,6 +147,8 @@ public class PriceFreezerService(
             {
                 item.Amount = live.Price;
 
+                decimal? resolvedPresentmentToStoreRate = null;
+                var targetPricesIncludeTax = storePricesIncludeTax;
                 if (priceResolutionService != null)
                 {
                     var resolved = await priceResolutionService.ResolveProductPriceAsync(new PriceResolutionRequest
@@ -150,6 +168,7 @@ public class PriceFreezerService(
                     }, cancellationToken);
 
                     resolvedResults.Add(resolved);
+                    targetPricesIncludeTax = resolved.PricesIncludeTax;
 
                     if (resolved.IsFixedPresentmentOverride &&
                         string.Equals(resolved.CurrencyCode, targetCurrency, StringComparison.OrdinalIgnoreCase))
@@ -160,6 +179,7 @@ public class PriceFreezerService(
                             item.PriceListId = resolved.PriceListId;
                             item.ExtendedData[Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency] = targetCurrency;
                             item.Amount = resolved.UnitPrice;
+                            resolvedPresentmentToStoreRate = 1m;
                         }
                         else if (exchangeRateCache != null)
                         {
@@ -173,6 +193,7 @@ public class PriceFreezerService(
                                 item.Amount = currencyService != null
                                     ? currencyService.Round(converted, storeCurrency)
                                     : Math.Round(converted, 2, MidpointRounding.AwayFromZero);
+                                resolvedPresentmentToStoreRate = presentmentToStore.Value;
                             }
                             else
                             {
@@ -196,6 +217,20 @@ public class PriceFreezerService(
                         item.ExtendedData.Remove(Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency);
                     }
                 }
+
+                // Re-apply Selling Plan discounts & $0 upfront free trials after thawing base catalog/PriceList prices
+                // so expired price freezes never overcharge Subscribe & Save or $0 trial shoppers full retail upfront.
+                await ReapplySellingPlanPricingAfterThawAsync(
+                    item,
+                    storeCurrency,
+                    targetCurrency,
+                    resolvedPresentmentToStoreRate,
+                    storePricesIncludeTax,
+                    targetPricesIncludeTax,
+                    homeTaxCountryCode,
+                    destinationCountryCode,
+                    destinationRegionCode,
+                    cancellationToken);
             }
 
             item.FrozenUnitPrice = null;
@@ -213,5 +248,132 @@ public class PriceFreezerService(
         }
 
         return itemsToThaw.Count;
+    }
+
+    private async Task ReapplySellingPlanPricingAfterThawAsync(
+        LineItem lineItem,
+        string storeCurrency,
+        string targetCurrency,
+        decimal? presentmentToStoreRate,
+        bool storePricesIncludeTax,
+        bool targetPricesIncludeTax,
+        string? homeTaxCountryCode,
+        string? destinationCountryCode,
+        string? destinationRegionCode,
+        CancellationToken ct)
+    {
+        if (!lineItem.IsSubscriptionLine())
+        {
+            return;
+        }
+
+        var (discountType, discountValue) = lineItem.GetSellingPlanDiscount();
+        var isZeroUpfront = lineItem.IsZeroUpfrontTrialLine();
+        var hasSellingPlan = lineItem.GetSellingPlanId().HasValue;
+        if (!hasSellingPlan && !isZeroUpfront && discountType == SellingPlanDiscountType.None)
+        {
+            return;
+        }
+
+        decimal destinationTaxRate = 0m;
+        decimal homeTaxRate = 0m;
+        if (storePricesIncludeTax != targetPricesIncludeTax &&
+            discountType is SellingPlanDiscountType.FixedAmount or SellingPlanDiscountType.FixedPrice)
+        {
+            var taxGroupId = lineItem.TaxGroupId is { } tgId && tgId != Guid.Empty ? (Guid?)tgId : null;
+            if (!storePricesIncludeTax && targetPricesIncludeTax)
+            {
+                destinationTaxRate = taxService != null && taxGroupId.HasValue && !string.IsNullOrWhiteSpace(destinationCountryCode)
+                    ? await taxService.GetApplicableRateAsync(taxGroupId.Value, destinationCountryCode, destinationRegionCode, ct)
+                    : lineItem.TaxRate;
+            }
+            else if (storePricesIncludeTax && !targetPricesIncludeTax)
+            {
+                homeTaxRate = taxService != null && taxGroupId.HasValue && !string.IsNullOrWhiteSpace(homeTaxCountryCode)
+                    ? await taxService.GetApplicableRateAsync(taxGroupId.Value, homeTaxCountryCode, null, ct)
+                    : lineItem.TaxRate;
+            }
+        }
+
+        var storeTaxAdjustedRate = SellingPlanPricingHelper.ComputeTaxAdjustedExchangeRate(
+            baseExchangeRateFromStore: 1m,
+            storePricesIncludeTax,
+            targetPricesIncludeTax,
+            destinationTaxRate,
+            homeTaxRate);
+
+        var trialDays = lineItem.GetSubscriptionTrialDays();
+        var baseStoreUnitPrice = lineItem.Amount;
+        var (upfrontStore, recurringStore, _) = SellingPlanPricingHelper.ComputePrices(
+            baseStoreUnitPrice,
+            discountType,
+            discountValue,
+            trialDays,
+            isZeroUpfront,
+            storeCurrency,
+            currencyService,
+            exchangeRateFromStore: storeTaxAdjustedRate);
+
+        if (upfrontStore < baseStoreUnitPrice)
+        {
+            lineItem.OriginalAmount = baseStoreUnitPrice;
+        }
+
+        lineItem.ExtendedData[Constants.ExtendedDataKeys.SubscriptionRecurringUnitAmount] = recurringStore;
+        lineItem.Amount = upfrontStore;
+
+        if (lineItem.PresentmentUnitPriceOverride.HasValue)
+        {
+            var storeToPresentment = 1m;
+            var fxUnavailable = false;
+            if (!string.Equals(storeCurrency, targetCurrency, StringComparison.OrdinalIgnoreCase))
+            {
+                var rate = presentmentToStoreRate ?? (exchangeRateCache != null
+                    ? await exchangeRateCache.GetRateAsync(targetCurrency, storeCurrency, ct)
+                    : null);
+                if (rate is > 0m)
+                {
+                    storeToPresentment = 1m / rate.Value;
+                }
+                else if (discountType is SellingPlanDiscountType.FixedAmount or SellingPlanDiscountType.FixedPrice)
+                {
+                    fxUnavailable = true;
+                }
+            }
+
+            if (fxUnavailable)
+            {
+                lineItem.PresentmentUnitPriceOverride = null;
+                lineItem.PriceListId = null;
+                lineItem.ExtendedData.Remove(Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency);
+                lineItem.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionRecurringPresentmentUnitAmount);
+            }
+            else
+            {
+                var presentmentTaxAdjustedRate = SellingPlanPricingHelper.ComputeTaxAdjustedExchangeRate(
+                    baseExchangeRateFromStore: storeToPresentment,
+                    storePricesIncludeTax,
+                    targetPricesIncludeTax,
+                    destinationTaxRate,
+                    homeTaxRate);
+
+                var (upfrontPresentment, recurringPresentment, _) = SellingPlanPricingHelper.ComputePrices(
+                    lineItem.PresentmentUnitPriceOverride.Value,
+                    discountType,
+                    discountValue,
+                    trialDays,
+                    isZeroUpfront,
+                    targetCurrency,
+                    currencyService,
+                    exchangeRateFromStore: presentmentTaxAdjustedRate);
+
+                lineItem.ExtendedData[Constants.ExtendedDataKeys.SubscriptionRecurringPresentmentUnitAmount] = recurringPresentment;
+                lineItem.PresentmentUnitPriceOverride = upfrontPresentment;
+            }
+        }
+        else
+        {
+            lineItem.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionRecurringPresentmentUnitAmount);
+        }
     }
 }

@@ -3,6 +3,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Widgets.Models;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ViewEngines;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Merchello.Widgets.ViewComponents;
 
@@ -13,9 +14,10 @@ namespace Merchello.Widgets.ViewComponents;
 [ViewComponent(Name = "MerchelloProductAvailability")]
 public class MerchelloProductAvailabilityViewComponent(
     ICompositeViewEngine? viewEngine = null,
-    IStoreContext? storeContext = null) : MerchelloWidgetViewComponentBase(viewEngine, storeContext)
+    IStoreContext? storeContext = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : MerchelloWidgetViewComponentBase(viewEngine, storeContext)
 {
-    public IViewComponentResult Invoke(
+    public async Task<IViewComponentResult> InvokeAsync(
         Guid? productId = null,
         Product? product = null,
         int quantity = 1,
@@ -24,8 +26,21 @@ public class MerchelloProductAvailabilityViewComponent(
         string? storeKey = null,
         bool includeScript = false,
         string? cssClass = null,
-        string? viewName = null)
+        string? viewName = null,
+        string? culture = null,
+        int? lowStockThreshold = null)
     {
+        var resolvedThreshold = lowStockThreshold;
+        if (!resolvedThreshold.HasValue)
+        {
+            var settingsSvc = storeSettingsService ?? HttpContext?.RequestServices?.GetService<IMerchelloStoreSettingsService>();
+            if (settingsSvc != null)
+            {
+                var runtime = await settingsSvc.GetRuntimeSettingsAsync(RequestAborted);
+                resolvedThreshold = runtime.Merchello.LowStockThreshold;
+            }
+        }
+
         var model = new MerchelloProductAvailabilityViewModel
         {
             ProductId = productId ?? product?.Id ?? Guid.Empty,
@@ -36,6 +51,9 @@ public class MerchelloProductAvailabilityViewComponent(
             IncludeScript = includeScript,
             CssClass = cssClass
         };
+
+        ViewData["Culture"] = ResolveCulture(culture);
+        ViewData["LowStockThreshold"] = resolvedThreshold is > 0 ? resolvedThreshold.Value : 5;
 
         return View(ResolveWidgetViewPath("ProductAvailability", viewName), model);
     }

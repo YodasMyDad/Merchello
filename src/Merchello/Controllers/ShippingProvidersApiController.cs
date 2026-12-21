@@ -41,6 +41,23 @@ public class ShippingProvidersApiController(
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
 
+    private async Task<IActionResult?> EnsureGlobalMutationAllowedAsync(CancellationToken cancellationToken)
+    {
+        if (!GlobalResourceAuthorizationHelper.RequiresGlobalMutationAuthorization(storeContext))
+        {
+            return null;
+        }
+
+        var canMutateGlobal = await GlobalResourceAuthorizationHelper.CanMutateGlobalResourceAsync(
+            permissionEvaluator,
+            backOfficeSecurityAccessor,
+            multiStoreService,
+            authorizationHelper,
+            User,
+            cancellationToken);
+        return canMutateGlobal ? null : Forbid();
+    }
+
     private async Task<IActionResult?> EnsureProviderScopeAllowedAsync(
         Guid? existingProviderStoreId,
         CancellationToken cancellationToken)
@@ -156,11 +173,17 @@ public class ShippingProvidersApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<ShippingProviderConfigurationDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> CreateProviderConfiguration(
         [FromBody] CreateShippingProviderDto request,
         CancellationToken cancellationToken = default)
     {
+        if (await EnsureGlobalMutationAllowedAsync(cancellationToken) is { } forbidden)
+        {
+            return forbidden;
+        }
+
         var provider = await providerManager.GetProviderAsync(request.ProviderKey, requireEnabled: false, cancellationToken);
         if (provider == null)
         {
@@ -205,12 +228,18 @@ public class ShippingProvidersApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<ShippingProviderConfigurationDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateProviderConfiguration(
         Guid id,
         [FromBody] UpdateShippingProviderDto request,
         CancellationToken cancellationToken = default)
     {
+        if (await EnsureGlobalMutationAllowedAsync(cancellationToken) is { } forbidden)
+        {
+            return forbidden;
+        }
+
         var providers = await providerManager.GetProvidersAsync(cancellationToken);
         var provider = providers.FirstOrDefault(p => p.Configuration?.Id == id);
 
@@ -293,9 +322,15 @@ public class ShippingProvidersApiController(
     [HttpDelete("shipping-providers/{id:guid}")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteProviderConfiguration(Guid id, CancellationToken cancellationToken = default)
     {
+        if (await EnsureGlobalMutationAllowedAsync(cancellationToken) is { } forbidden)
+        {
+            return forbidden;
+        }
+
         var success = await providerManager.DeleteConfigurationAsync(id, cancellationToken);
         if (!success)
         {
@@ -311,12 +346,18 @@ public class ShippingProvidersApiController(
     [HttpPut("shipping-providers/{id:guid}/toggle")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<ShippingProviderConfigurationDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> ToggleProvider(
         Guid id,
         [FromBody] ToggleShippingProviderDto request,
         CancellationToken cancellationToken = default)
     {
+        if (await EnsureGlobalMutationAllowedAsync(cancellationToken) is { } forbidden)
+        {
+            return forbidden;
+        }
+
         var providersBefore = await providerManager.GetProvidersAsync(cancellationToken);
         var providerKey = providersBefore.FirstOrDefault(p => p.Configuration?.Id == id)?.Metadata.Key;
 
@@ -345,10 +386,16 @@ public class ShippingProvidersApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> ReorderProviders(
         [FromBody] ReorderShippingProvidersDto request,
         CancellationToken cancellationToken = default)
     {
+        if (await EnsureGlobalMutationAllowedAsync(cancellationToken) is { } forbidden)
+        {
+            return forbidden;
+        }
+
         if (request.OrderedIds == null || request.OrderedIds.Count == 0)
         {
             return BadRequest("OrderedIds is required.");
@@ -641,7 +688,7 @@ public class ShippingProvidersApiController(
         };
     }
 
-    private static async Task<ShippingProviderConfigurationDto> MapToConfigurationDtoAsync(
+    private async Task<ShippingProviderConfigurationDto> MapToConfigurationDtoAsync(
         ShippingProviderConfiguration configuration,
         RegisteredShippingProvider? provider,
         CancellationToken cancellationToken)
@@ -662,12 +709,18 @@ public class ShippingProvidersApiController(
             }
         }
 
+        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        var isStoreOverride = targetStoreId.HasValue && configuration.StoreId == targetStoreId.Value;
+        var inheritsGlobal = targetStoreId.HasValue && !configuration.StoreId.HasValue;
+
         return new ShippingProviderConfigurationDto
         {
             Id = configuration.Id,
             ProviderKey = configuration.ProviderKey,
             DisplayName = configuration.DisplayName ?? provider?.Metadata.DisplayName ?? configuration.ProviderKey,
             IsEnabled = configuration.IsEnabled,
+            IsStoreOverride = isStoreOverride,
+            InheritsGlobal = inheritsGlobal,
             Configuration = config,
             SortOrder = configuration.SortOrder,
             DateCreated = configuration.CreateDate,

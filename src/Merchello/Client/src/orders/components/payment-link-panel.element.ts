@@ -22,6 +22,8 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
   @property({ type: String }) currencySymbol: string = "";
   @property({ type: Number }) balanceDue: number = 0;
   @property({ type: Boolean }) isCancelled: boolean = false;
+  @property({ type: Boolean }) isChargedBack: boolean = false;
+  @property({ type: Boolean }) isRefunded: boolean = false;
   @property({ type: Number }) refreshTrigger: number = 0;
 
   @state() private _providers: PaymentLinkProviderDto[] = [];
@@ -81,6 +83,8 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
       this.invoiceId &&
       ((changedProperties.has("balanceDue") && changedProperties.get("balanceDue") !== undefined) ||
         (changedProperties.has("isCancelled") && changedProperties.get("isCancelled") !== undefined) ||
+        (changedProperties.has("isChargedBack") && changedProperties.get("isChargedBack") !== undefined) ||
+        (changedProperties.has("isRefunded") && changedProperties.get("isRefunded") !== undefined) ||
         (changedProperties.has("refreshTrigger") && changedProperties.get("refreshTrigger") !== undefined))
     ) {
       void this._loadData();
@@ -438,6 +442,9 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
   }
 
   private _renderPaidStatus(): unknown {
+    const isChargedBack = this.isChargedBack || Boolean(this._linkInfo?.isChargedBack);
+    const isRefunded = this.isRefunded || Boolean(this._linkInfo?.isRefunded);
+
     if (this.isCancelled || this._linkInfo?.isCancelled) {
       return html`
         <div class="no-providers">
@@ -447,6 +454,36 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
               this,
               "merchelloOrders_paymentLinkUnavailableCancelled",
               "Payment links are unavailable for cancelled invoices.",
+            )}
+          </span>
+        </div>
+      `;
+    }
+
+    if (isChargedBack) {
+      return html`
+        <div class="charged-back-notice" role="status">
+          <uui-icon name="icon-alert"></uui-icon>
+          <span>
+            ${localizeTerm(
+              this,
+              "merchelloOrders_paymentLinkUnavailableChargedBack",
+              "Payment links are unavailable for charged-back invoices.",
+            )}
+          </span>
+        </div>
+      `;
+    }
+
+    if (isRefunded) {
+      return html`
+        <div class="no-providers" role="status">
+          <uui-icon name="icon-info"></uui-icon>
+          <span>
+            ${localizeTerm(
+              this,
+              "merchelloOrders_paymentLinkUnavailableRefunded",
+              "Payment links are unavailable for refunded invoices.",
             )}
           </span>
         </div>
@@ -473,12 +510,16 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
     if (!this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)) {
       return nothing;
     }
-    // Don't show generator if active link exists, invoice is paid/settled, or invoice is cancelled
+    const isChargedBack = this.isChargedBack || Boolean(this._linkInfo?.isChargedBack);
+    const isRefunded = this.isRefunded || Boolean(this._linkInfo?.isRefunded);
+    // Don't show generator if active link exists, invoice is paid/settled, charged back, refunded, or cancelled
     if (
       this._linkInfo?.hasActiveLink ||
       this._linkInfo?.isPaid ||
       this._linkInfo?.isCancelled ||
       this.isCancelled ||
+      isChargedBack ||
+      isRefunded ||
       this.balanceDue <= 0
     ) {
       return nothing;
@@ -550,11 +591,20 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
       ? this._linkInfo.currencyCode
       : this.currencyCode;
 
+    const isChargedBack = this.isChargedBack || Boolean(this._linkInfo?.isChargedBack);
+    const isRefunded = this.isRefunded || Boolean(this._linkInfo?.isRefunded);
+
     return html`
       <div class="payment-link-panel">
         <div class="panel-header-row">
           <h3>${localizeTerm(this, "merchelloOrders_paymentLink", "Payment Link")}</h3>
-          ${displayCurrency && displayAmount > 0 && !this._linkInfo?.isPaid && !this.isCancelled && !this._linkInfo?.isCancelled
+          ${displayCurrency &&
+            displayAmount > 0 &&
+            !this._linkInfo?.isPaid &&
+            !this.isCancelled &&
+            !this._linkInfo?.isCancelled &&
+            !isChargedBack &&
+            !isRefunded
             ? html`<span class="link-amount-badge">
                 ${localizeTerm(
                   this,
@@ -757,6 +807,24 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
       background: var(--uui-color-positive-standalone);
       color: var(--uui-color-positive-contrast);
       border-radius: var(--uui-border-radius);
+    }
+
+    .charged-back-notice {
+      display: flex;
+      align-items: flex-start;
+      gap: var(--uui-size-space-2);
+      padding: var(--uui-size-space-3);
+      background: color-mix(in srgb, var(--uui-color-danger) 10%, var(--uui-color-surface));
+      color: var(--uui-color-text);
+      border: 1px solid var(--uui-color-danger);
+      border-inline-start: 4px solid var(--uui-color-danger);
+      border-radius: var(--uui-border-radius);
+      font-size: 0.875rem;
+    }
+
+    .charged-back-notice uui-icon {
+      color: var(--uui-color-danger);
+      flex-shrink: 0;
     }
   `;
 }

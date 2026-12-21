@@ -128,5 +128,35 @@ public class StorefrontCatalogApiControllerMediaTests
         captured.ShouldNotBeNull();
         captured.ProductTypeId.ShouldBe(typeId);
         captured.ProductTypeAlias.ShouldBe("hoodies");
+        captured.SortBy.ShouldBe("default");
+    }
+
+    [Fact]
+    public async Task GetCollection_ReturnsRichMetadataAndSanitizesUnsafeImageUrl()
+    {
+        var catalogMock = new Mock<IStorefrontCatalogService>();
+        catalogMock
+            .Setup(s => s.IsAuthorizedRequestAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        catalogMock
+            .Setup(s => s.GetCollectionAsync("summer-sale", It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CatalogCollectionDto
+            {
+                Id = Guid.NewGuid(),
+                Name = "Summer Sale",
+                Slug = "summer-sale",
+                Description = "Warm weather picks",
+                ImageUrl = "javascript:alert(1)",
+                ProductCount = 4
+            });
+
+        var controller = CreateController(catalogMock);
+
+        var result = await controller.GetCollection("summer-sale");
+        var ok = result.ShouldBeOfType<OkObjectResult>();
+        var dto = ok.Value.ShouldBeOfType<CatalogCollectionDto>();
+        dto.Slug.ShouldBe("summer-sale");
+        dto.Description.ShouldBe("Warm weather picks");
+        dto.ImageUrl.ShouldBeNull();
     }
 }

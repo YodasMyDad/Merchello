@@ -21,6 +21,11 @@ public class RecordWebhookRefundParameters
     public string? OriginalTransactionId { get; init; }
 
     /// <summary>
+    /// Optional ordered fallback original payment transaction IDs (e.g., Stripe <c>ch_*</c> or legacy renewal <c>in_*</c>).
+    /// </summary>
+    public IReadOnlyList<string>? FallbackOriginalTransactionIds { get; init; }
+
+    /// <summary>
     /// Invoice ID if present in webhook metadata (fallback lookup when transaction IDs differ).
     /// </summary>
     public Guid? InvoiceId { get; init; }

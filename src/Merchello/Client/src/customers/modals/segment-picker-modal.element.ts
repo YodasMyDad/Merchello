@@ -5,6 +5,7 @@ import type { SegmentPickerModalData, SegmentPickerModalValue } from "@customers
 import { MerchelloApi } from "@api/merchello-api.js";
 import type { CustomerSegmentListItemDto } from "@customers/types/segment.types.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-segment-picker-modal")
@@ -192,25 +193,27 @@ export class MerchelloSegmentPickerModalElement extends UmbModalBaseElement<
     }
 
     return html`
-      <uui-table class="segments-table">
-        <uui-table-head>
-          <uui-table-head-cell class="selection-cell">
-            ${this._isMultiSelect
-              ? html`
-                  <uui-checkbox
-                    aria-label=${localizeTerm(this, "merchelloCustomers_selectAllSegments", "Select all segments")}
-                    .checked=${this._isAllVisibleSelected}
-                    .indeterminate=${this._isPartiallySelected}
-                    @change=${() => this._toggleSelectAll()}>
-                  </uui-checkbox>
-                `
-              : nothing}
-          </uui-table-head-cell>
-          <uui-table-head-cell>${localizeTerm(this, "merchelloCustomers_segment", "Segment")}</uui-table-head-cell>
-          <uui-table-head-cell class="center">${localizeTerm(this, "merchelloCustomers_members", "Members")}</uui-table-head-cell>
-        </uui-table-head>
-        ${this._segments.map((segment) => this._renderSegmentRow(segment))}
-      </uui-table>
+      <div class="table-container">
+        <uui-table class="segments-table">
+          <uui-table-head>
+            <uui-table-head-cell class="selection-cell">
+              ${this._isMultiSelect
+                ? html`
+                    <uui-checkbox
+                      aria-label=${localizeTerm(this, "merchelloCustomers_selectAllSegments", "Select all segments")}
+                      .checked=${this._isAllVisibleSelected}
+                      .indeterminate=${this._isPartiallySelected}
+                      @change=${() => this._toggleSelectAll()}>
+                    </uui-checkbox>
+                  `
+                : nothing}
+            </uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloCustomers_segment", "Segment")}</uui-table-head-cell>
+            <uui-table-head-cell class="center">${localizeTerm(this, "merchelloCustomers_members", "Members")}</uui-table-head-cell>
+          </uui-table-head>
+          ${this._segments.map((segment) => this._renderSegmentRow(segment))}
+        </uui-table>
+      </div>
     `;
   }
 
@@ -262,6 +265,7 @@ export class MerchelloSegmentPickerModalElement extends UmbModalBaseElement<
 
   static override readonly styles = [
     modalLayoutStyles,
+    merchelloTableStyles,
     css`
     :host {
       display: block;

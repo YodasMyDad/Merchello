@@ -3,6 +3,8 @@ import { customElement, property, state } from "@umbraco-cms/backoffice/external
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { isSimpleMode, subscribeStoreSettings } from "@api/store-settings.js";
 import type { VariantWarehouseStockDto } from "@products/types/product.types.js";
+import { badgeStyles } from "@shared/styles/badge.styles.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 export interface StockSettingsChangeDetail {
@@ -10,6 +12,14 @@ export interface StockSettingsChangeDetail {
   stock?: number;
   reorderPoint?: number | null;
   trackStock?: boolean;
+  allowBackorder?: boolean;
+  backorderLimit?: number | null;
+  clearBackorderLimit?: boolean;
+}
+
+export interface StockValidationChangeDetail {
+  isValid: boolean;
+  errors: Record<string, string>;
 }
 
 /**
@@ -28,6 +38,8 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
   @property({ type: Number }) totalReservedStock: number = 0;
 
   @state() private _isSimpleMode = isSimpleMode();
+  @state() private _backorderLimitDrafts: Record<string, string> = {};
+  @state() private _backorderLimitErrors: Record<string, string> = {};
   #unsubscribeStoreSettings?: () => void;
 
   override connectedCallback(): void {
@@ -67,8 +79,97 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
     }
   }
 
+  public get hasValidationErrors(): boolean {
+    return Object.keys(this._backorderLimitErrors).length > 0;
+  }
+
+  private _emitValidationChange(errors: Record<string, string>): void {
+    this.dispatchEvent(
+      new CustomEvent<StockValidationChangeDetail>("stock-validation-change", {
+        detail: {
+          isValid: Object.keys(errors).length === 0,
+          errors: { ...errors },
+        },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+  }
+
   private _handleTrackStockChange(warehouseId: string, trackStock: boolean): void {
+    if (!trackStock && (this._backorderLimitDrafts[warehouseId] !== undefined || this._backorderLimitErrors[warehouseId])) {
+      const nextDrafts = { ...this._backorderLimitDrafts };
+      const nextErrors = { ...this._backorderLimitErrors };
+      delete nextDrafts[warehouseId];
+      delete nextErrors[warehouseId];
+      this._backorderLimitDrafts = nextDrafts;
+      this._backorderLimitErrors = nextErrors;
+      this._emitValidationChange(nextErrors);
+    }
     this._emitChange({ warehouseId, trackStock });
+  }
+
+  private _handleAllowBackorderChange(warehouseId: string, allowBackorder: boolean): void {
+    if (!allowBackorder) {
+      const nextDrafts = { ...this._backorderLimitDrafts };
+      const nextErrors = { ...this._backorderLimitErrors };
+      delete nextDrafts[warehouseId];
+      delete nextErrors[warehouseId];
+      this._backorderLimitDrafts = nextDrafts;
+      this._backorderLimitErrors = nextErrors;
+      this._emitValidationChange(nextErrors);
+    }
+    this._emitChange({ warehouseId, allowBackorder });
+  }
+
+  private _handleBackorderLimitChange(warehouseId: string, value: string): void {
+    const trimmed = value.trim();
+    const nextDrafts = { ...this._backorderLimitDrafts };
+    const nextErrors = { ...this._backorderLimitErrors };
+
+    if (trimmed === "") {
+      delete nextDrafts[warehouseId];
+      delete nextErrors[warehouseId];
+      this._backorderLimitDrafts = nextDrafts;
+      this._backorderLimitErrors = nextErrors;
+      this._emitValidationChange(nextErrors);
+      this._emitChange({ warehouseId, backorderLimit: null, clearBackorderLimit: true });
+      return;
+    }
+
+    if (!/^\d+$/.test(trimmed)) {
+      nextDrafts[warehouseId] = value;
+      nextErrors[warehouseId] = localizeTerm(
+        this,
+        "merchelloProducts_backorderLimitMinError",
+        "Enter a whole number of 1 or greater, or leave blank for unlimited.",
+      );
+      this._backorderLimitDrafts = nextDrafts;
+      this._backorderLimitErrors = nextErrors;
+      this._emitValidationChange(nextErrors);
+      return;
+    }
+
+    const parsed = Number.parseInt(trimmed, 10);
+    if (parsed < 1) {
+      nextDrafts[warehouseId] = value;
+      nextErrors[warehouseId] = localizeTerm(
+        this,
+        "merchelloProducts_backorderLimitMinError",
+        "Enter a whole number of 1 or greater, or leave blank for unlimited.",
+      );
+      this._backorderLimitDrafts = nextDrafts;
+      this._backorderLimitErrors = nextErrors;
+      this._emitValidationChange(nextErrors);
+      return;
+    }
+
+    delete nextDrafts[warehouseId];
+    delete nextErrors[warehouseId];
+    this._backorderLimitDrafts = nextDrafts;
+    this._backorderLimitErrors = nextErrors;
+    this._emitValidationChange(nextErrors);
+    this._emitChange({ warehouseId, backorderLimit: parsed, clearBackorderLimit: false });
   }
 
   private _getLiveTotals(): { available: number; reserved: number; hasTracked: boolean } {
@@ -197,6 +298,72 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
                   </uui-input>
                 </div>
               </umb-property-layout>
+
+              <umb-property-layout
+                label=${localizeTerm(this, "merchelloProducts_allowBackorders", "Allow Backorders")}
+                description=${localizeTerm(
+                  this,
+                  "merchelloProducts_allowBackordersDescription",
+                  "Continue accepting orders when stock reaches 0. Backordered orders are queued as Awaiting Stock and automatically promoted in FIFO order upon restock.",
+                )}>
+                <div slot="editor" class="simple-stock-row">
+                  <uui-toggle
+                    label=${localizeTerm(this, "merchelloProducts_allowBackorders", "Allow Backorders")}
+                    .checked=${primary.allowBackorder ?? false}
+                    @change=${(e: Event) =>
+                      this._handleAllowBackorderChange(primary.warehouseId, (e.target as HTMLInputElement).checked)}>
+                    <uui-visually-hidden>
+                      ${localizeTerm(this, "merchelloProducts_allowBackorders", "Allow Backorders")}
+                    </uui-visually-hidden>
+                  </uui-toggle>
+                  ${(primary.backorderedQuantity ?? 0) > 0
+                    ? html`<span class="badge badge-warning">
+                        ${localizeTerm(
+                          this,
+                          "merchelloProducts_backorderedUnitsCount",
+                          "%0% backordered",
+                          primary.backorderedQuantity ?? 0,
+                        )}
+                      </span>`
+                    : nothing}
+                </div>
+              </umb-property-layout>
+
+              ${primary.allowBackorder
+                ? html`
+                    <umb-property-layout
+                      label=${localizeTerm(this, "merchelloProducts_backorderLimit", "Backorder Limit")}
+                      description=${localizeTerm(
+                        this,
+                        "merchelloProducts_backorderLimitDescription",
+                        "Maximum units allowed beyond 0 stock. Leave blank for unlimited backorders.",
+                      )}>
+                      <div slot="editor" class="limit-editor">
+                        <uui-input
+                          label=${localizeTerm(this, "merchelloProducts_backorderLimit", "Backorder Limit")}
+                          type="number"
+                          min="1"
+                          step="1"
+                          class="stock-input"
+                          ?error=${Boolean(this._backorderLimitErrors[primary.warehouseId])}
+                          error-message=${this._backorderLimitErrors[primary.warehouseId] ?? ""}
+                          placeholder=${localizeTerm(this, "merchelloCommon_unlimited", "Unlimited")}
+                          .value=${this._backorderLimitDrafts[primary.warehouseId] ??
+                            (primary.backorderLimit != null ? String(primary.backorderLimit) : "")}
+                          @input=${(e: Event) =>
+                            this._handleBackorderLimitChange(primary.warehouseId, (e.target as HTMLInputElement).value)}
+                          @change=${(e: Event) =>
+                            this._handleBackorderLimitChange(primary.warehouseId, (e.target as HTMLInputElement).value)}>
+                        </uui-input>
+                        ${this._backorderLimitErrors[primary.warehouseId]
+                          ? html`<span class="field-error" role="alert">
+                              ${this._backorderLimitErrors[primary.warehouseId]}
+                            </span>`
+                          : nothing}
+                      </div>
+                    </umb-property-layout>
+                  `
+                : nothing}
             `
           : html`
               <p class="untracked-hint">
@@ -262,10 +429,10 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
                     <uui-table-head-cell>
                       ${localizeTerm(this, "merchelloProducts_columnOnHand", "On Hand")}
                     </uui-table-head-cell>
-                    <uui-table-head-cell>
+                    <uui-table-head-cell class="numeric-col">
                       ${localizeTerm(this, "merchelloProducts_columnReserved", "Reserved")}
                     </uui-table-head-cell>
-                    <uui-table-head-cell>
+                    <uui-table-head-cell class="numeric-col">
                       ${localizeTerm(this, "merchelloProducts_available", "Available")}
                     </uui-table-head-cell>
                     <uui-table-head-cell>
@@ -273,6 +440,12 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
                     </uui-table-head-cell>
                     <uui-table-head-cell>
                       ${localizeTerm(this, "merchelloProducts_trackStock", "Track Stock")}
+                    </uui-table-head-cell>
+                    <uui-table-head-cell>
+                      ${localizeTerm(this, "merchelloProducts_allowBackorders", "Allow Backorders")}
+                    </uui-table-head-cell>
+                    <uui-table-head-cell>
+                      ${localizeTerm(this, "merchelloProducts_backorderLimit", "Backorder Limit")}
                     </uui-table-head-cell>
                   </uui-table-head>
                   ${this.warehouseStock.map((ws) => {
@@ -303,10 +476,10 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
                             @change=${(e: Event) => this._handleStockChange(ws.warehouseId, (e.target as HTMLInputElement).value)}>
                           </uui-input>
                         </uui-table-cell>
-                        <uui-table-cell class="numeric-cell">
+                        <uui-table-cell class="numeric-col">
                           ${ws.trackStock ? ws.reservedStock : "-"}
                         </uui-table-cell>
-                        <uui-table-cell class="numeric-cell">
+                        <uui-table-cell class="numeric-col">
                           ${ws.trackStock
                             ? html`<strong>${available}</strong>`
                             : html`<span class="untracked-cell">
@@ -338,6 +511,71 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
                             <uui-visually-hidden>${trackStockLabel}</uui-visually-hidden>
                           </uui-toggle>
                         </uui-table-cell>
+                        <uui-table-cell>
+                          <div class="backorder-cell">
+                            <uui-toggle
+                              label=${localizeTerm(
+                                this,
+                                "merchelloProducts_allowBackorderForWarehouse",
+                                "Allow backorders for %0%",
+                                warehouseName,
+                              )}
+                              .checked=${ws.allowBackorder ?? false}
+                              ?disabled=${!ws.trackStock}
+                              @change=${(e: Event) =>
+                                this._handleAllowBackorderChange(ws.warehouseId, (e.target as HTMLInputElement).checked)}>
+                              <uui-visually-hidden>
+                                ${localizeTerm(
+                                  this,
+                                  "merchelloProducts_allowBackorderForWarehouse",
+                                  "Allow backorders for %0%",
+                                  warehouseName,
+                                )}
+                              </uui-visually-hidden>
+                            </uui-toggle>
+                            ${(ws.backorderedQuantity ?? 0) > 0
+                              ? html`<span class="backordered-pill">
+                                  ${localizeTerm(
+                                    this,
+                                    "merchelloProducts_backorderedUnitsCount",
+                                    "%0% backordered",
+                                    ws.backorderedQuantity ?? 0,
+                                  )}
+                                </span>`
+                              : nothing}
+                          </div>
+                        </uui-table-cell>
+                        <uui-table-cell>
+                          <div class="limit-editor">
+                            <uui-input
+                              label=${localizeTerm(
+                                this,
+                                "merchelloProducts_backorderLimitForWarehouse",
+                                "Backorder limit for %0%",
+                                warehouseName,
+                              )}
+                              type="number"
+                              min="1"
+                              step="1"
+                              class="stock-input"
+                              ?error=${Boolean(this._backorderLimitErrors[ws.warehouseId])}
+                              error-message=${this._backorderLimitErrors[ws.warehouseId] ?? ""}
+                              placeholder=${localizeTerm(this, "merchelloCommon_unlimited", "Unlimited")}
+                              .value=${this._backorderLimitDrafts[ws.warehouseId] ??
+                                (ws.backorderLimit != null ? String(ws.backorderLimit) : "")}
+                              ?disabled=${!ws.trackStock || !(ws.allowBackorder ?? false)}
+                              @input=${(e: Event) =>
+                                this._handleBackorderLimitChange(ws.warehouseId, (e.target as HTMLInputElement).value)}
+                              @change=${(e: Event) =>
+                                this._handleBackorderLimitChange(ws.warehouseId, (e.target as HTMLInputElement).value)}>
+                            </uui-input>
+                            ${this._backorderLimitErrors[ws.warehouseId]
+                              ? html`<span class="field-error" role="alert">
+                                  ${this._backorderLimitErrors[ws.warehouseId]}
+                                </span>`
+                              : nothing}
+                          </div>
+                        </uui-table-cell>
                       </uui-table-row>
                     `;
                   })}
@@ -368,6 +606,8 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
   }
 
   static override readonly styles = [
+    badgeStyles,
+    merchelloTableStyles,
     css`
       :host {
         display: contents;
@@ -428,16 +668,19 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
         font-size: var(--uui-type-small-size);
       }
 
-      .table-container {
-        overflow-x: auto;
-      }
-
       .stock-input {
         width: 120px;
       }
 
-      .numeric-cell {
-        font-variant-numeric: tabular-nums;
+      .limit-editor {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .field-error {
+        font-size: 0.75rem;
+        color: var(--uui-color-danger-standalone, #b91c1c);
       }
 
       .untracked-cell {
@@ -447,6 +690,18 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
 
       uui-table-cell uui-toggle {
         margin: 0;
+      }
+
+      .backorder-cell {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .backordered-pill {
+        font-size: 0.75rem;
+        font-weight: 600;
+        color: var(--merchello-color-warning-status-background, #8a6500);
       }
 
       .empty-state {

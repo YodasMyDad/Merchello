@@ -1,0 +1,46 @@
+@using Merchello.Core.Email.Models
+@using Merchello.Core.Notifications.Return
+@using Merchello.Email.Extensions
+@model EmailModel<ReturnRejectedNotification>
+@{
+    var ret = Model.Notification.Return;
+    var invoice = ret.Invoice;
+    var invoiceNumber = invoice?.InvoiceNumber ?? ret.InvoiceId.ToString("N")[..8].ToUpperInvariant();
+    var customerName = !string.IsNullOrWhiteSpace(invoice?.BillingAddress?.Name) ? invoice.BillingAddress.Name : "there";
+}
+
+@Html.Mjml().EmailStart(
+    $"Update on Return Request {ret.RmaNumber}",
+    $"Your return request for order #{invoiceNumber} could not be approved")
+
+@Html.Mjml().Header(Model.Store)
+
+<mj-section>
+  <mj-column>
+    @Html.Mjml().Heading("Return Request Update")
+    @Html.Mjml().Text($"Hi {customerName},")
+    <mj-text>
+      Unfortunately, we were unable to approve your return request <strong>@ret.RmaNumber</strong> for order <strong>#@invoiceNumber</strong>.
+    </mj-text>
+  </mj-column>
+</mj-section>
+
+@if (!string.IsNullOrWhiteSpace(Model.Notification.RejectionReason))
+{
+<mj-section padding="10px 20px">
+  <mj-column background-color="#f8f9fa" border-radius="6px" padding="16px">
+    <mj-text><strong>Reason:</strong> @Model.Notification.RejectionReason</mj-text>
+  </mj-column>
+</mj-section>
+}
+
+<mj-section>
+  <mj-column>
+    <mj-text>
+      If you have any questions, please reply to this email@if (!string.IsNullOrEmpty(Model.Store.Email)) { <text> or contact <a href="mailto:@Model.Store.Email">@Model.Store.Email</a></text> }.
+    </mj-text>
+  </mj-column>
+</mj-section>
+
+@Html.Mjml().Footer(Model.Store)
+@Html.Mjml().EmailEnd()

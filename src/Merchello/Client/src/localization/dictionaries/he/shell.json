@@ -59,7 +59,14 @@
     "estimatedAbbrev": "משוער",
     "calculatedAtCheckout": "יחושב בקופה",
     "addSelected": "הוספת הנבחרים",
-    "addSelectedCount": "הוספת הנבחרים (%0%)"
+    "addSelectedCount": "הוספת הנבחרים (%0%)",
+    "searchEntityProduct": "מוצר",
+    "searchEntityOrder": "הזמנה",
+    "searchEntityCustomer": "לקוח",
+    "searchEntityDiscount": "הנחה",
+    "searchEntityDraftOrder": "טיוטת הזמנה",
+    "searchFailedHeadline": "החיפוש נכשל",
+    "searchFailedMessage": "לא ניתן לחפש ב-Merchello כרגע."
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "טעינת סקירת החנות נכשלה.",
@@ -443,7 +450,10 @@
     "colWebhookUrl": "כתובת URL של Webhook לחנות",
     "storeOverride": "דריסת חנות",
     "inheritsGlobal": "יורש מגלובלי",
-    "copyWebhookUrl": "העתק כתובת URL של Webhook"
+    "copyWebhookUrl": "העתק כתובת URL של Webhook",
+    "discardInspectorUnsavedContent": "יש לך שינויים שלא נשמרו עבור %0%. המשך הפעולה יבטל אותם.",
+    "domainRowValidationError": "כל שיוך דומיין חייב לציין לפחות שם מארח, קידומת נתיב או שורש אתר Umbraco. הסר שורות ריקות או שורות הכוללות שפה בלבד לפני השמירה.",
+    "unnamedWarehouse": "מחסן ללא שם"
   },
   "merchelloHealthChecks": {
     "notChecked": "לא נבדק",

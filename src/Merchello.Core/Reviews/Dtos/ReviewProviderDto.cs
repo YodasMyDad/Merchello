@@ -28,5 +28,9 @@ public class ReviewProviderDto
 
     public bool IsConfigured { get; set; }
 
+    public bool IsStoreOverride { get; set; }
+
+    public bool InheritsGlobal { get; set; }
+
     public Dictionary<string, string>? Configuration { get; set; }
 }

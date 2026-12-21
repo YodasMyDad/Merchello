@@ -43,4 +43,10 @@ internal static class DiagnosticIds
     public const string NoDirectHttpClientWithoutSafeHandler = "MERCH039";
     public const string NoIsMultiStoreActiveSecurityGate = "MERCH040";
     public const string RequireWriteScopeForEfCoreMutations = "MERCH041";
+    public const string RequireGlobalResourceAuthOnGlobalMutations = "MERCH042";
+    public const string RequireSafeSocketsHttpHandlerProperties = "MERCH043";
+    public const string RequireConcurrencyTokenAutoRotation = "MERCH044";
+    public const string NoFailOpenControllerSecurityGuard = "MERCH045";
+    public const string RequireStorefrontCsrfOnMutatingAction = "MERCH046";
+    public const string RequireProvidersManageOnProviderTestEndpoints = "MERCH047";
 }

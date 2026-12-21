@@ -595,12 +595,9 @@ public class AddressLookupProviderManager(
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
-        _cacheLock.Wait();
-        try
-        {
-            DisposeProviders();
-        }
-        finally
+        DisposeProviders();
+
+        if (_cacheLock.Wait(0))
         {
             _cacheLock.Release();
             _cacheLock.Dispose();

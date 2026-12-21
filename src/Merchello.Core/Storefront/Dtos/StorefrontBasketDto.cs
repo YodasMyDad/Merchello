@@ -1,3 +1,5 @@
+using Merchello.Core.Checkout.Dtos;
+
 namespace Merchello.Core.Storefront.Dtos;
 
 /// <summary>
@@ -13,6 +15,11 @@ namespace Merchello.Core.Storefront.Dtos;
 public class StorefrontBasketDto
 {
     public List<StorefrontLineItemDto> Items { get; set; } = [];
+
+    /// <summary>
+    /// Applied discounts grouped by discount ID (promo codes and automatic discounts).
+    /// </summary>
+    public List<AppliedDiscountDto> AppliedDiscounts { get; set; } = [];
 
     // Store currency amounts (internal)
     public decimal SubTotal { get; set; }
@@ -61,5 +68,11 @@ public class StorefrontBasketDto
     // Availability (SSR) - keyed by line item ID string for JS compatibility
     public bool AllItemsAvailable { get; set; } = true;
     public Dictionary<string, BasketItemAvailabilityDto> ItemAvailability { get; set; } = [];
+
+    /// <summary>
+    /// Optional shareable discount code captured via <c>/discount/{code}</c> or <c>?discount=</c>
+    /// that is currently queued waiting for an eligible basket.
+    /// </summary>
+    public string? PendingDiscountCode { get; set; }
 }
 

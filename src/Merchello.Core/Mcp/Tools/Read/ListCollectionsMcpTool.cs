@@ -14,7 +14,7 @@ public class ListCollectionsMcpTool(IProductCollectionService productCollectionS
     public IReadOnlyList<string> RequiredPermissions => [MerchelloPermissions.Catalog.Read];
     public bool IsStageTool => false;
     public string InputSchemaJson => """{"type":"object","properties":{}}""";
-    public IReadOnlySet<string> UntrustedOutputKeys { get; } = new HashSet<string>(["name"], StringComparer.OrdinalIgnoreCase);
+    public IReadOnlySet<string> UntrustedOutputKeys { get; } = new HashSet<string>(["name", "description", "slug"], StringComparer.OrdinalIgnoreCase);
 
     public async Task<McpToolResult> ExecuteAsync(
         McpToolExecutionContext context,

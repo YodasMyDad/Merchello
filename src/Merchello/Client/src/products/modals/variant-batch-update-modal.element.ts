@@ -1,10 +1,11 @@
-import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
+import { html, css, nothing, live } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { MerchelloApi } from "@api/merchello-api.js";
 import type { ProductVariantDto, UpdateVariantDto } from "@products/types/product.types.js";
 import type { SelectOption } from "@shared/types/index.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
 import { isSimpleMode } from "@api/store-settings.js";
 import type {
@@ -715,7 +716,7 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
             <div class="field-card ${isSelected ? "selected" : ""}">
               <uui-checkbox
                 label=${field.label}
-                ?checked=${isSelected}
+                .checked=${live(isSelected)}
                 @change=${(event: Event) =>
                   this._toggleField(field.key, (event.target as HTMLInputElement).checked)}>
                 ${field.label}
@@ -1259,6 +1260,7 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
 
   static override readonly styles = [
     modalLayoutStyles,
+    merchelloTableStyles,
     css`
     :host {
       display: block;

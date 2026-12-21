@@ -59,6 +59,18 @@ public class CheckoutSession
     public bool AcceptsMarketing { get; set; }
 
     /// <summary>
+    /// Whether <see cref="AcceptsMarketing"/> reflects an explicit preference collected in this session
+    /// (true after standard checkout address save or explicit express checkout consent, false/null when
+    /// express checkout or recovery ran without presenting a marketing checkbox).
+    /// </summary>
+    public bool? HasExplicitMarketingPreference { get; set; }
+
+    /// <summary>
+    /// Optional audit source for marketing consent captured in this session (e.g., "checkout", "express_checkout").
+    /// </summary>
+    public string? MarketingConsentSource { get; set; }
+
+    /// <summary>
     /// When this checkout session was first created.
     /// Used with AbsoluteTimeoutMinutes to enforce maximum session lifetime.
     /// </summary>
@@ -114,6 +126,47 @@ public class CheckoutSession
     /// Payment provider alias associated with <see cref="ActiveExpressOrderId"/> (e.g., "paypal").
     /// </summary>
     public string? ActiveExpressOrderProvider { get; set; }
+
+    /// <summary>
+    /// Optional customer-provided order note captured during checkout.
+    /// </summary>
+    public string? CustomerNote { get; set; }
+
+    /// <summary>
+    /// Optional delivery instructions captured during checkout.
+    /// </summary>
+    public string? DeliveryInstructions { get; set; }
+
+    /// <summary>
+    /// Whether the customer marked this order as a gift.
+    /// </summary>
+    public bool IsGift { get; set; }
+
+    /// <summary>
+    /// Optional gift message captured during checkout.
+    /// </summary>
+    public string? GiftMessage { get; set; }
+
+    /// <summary>
+    /// Active fulfillment mode for checkout ("ship" or "pickup"). Defaults to "ship".
+    /// </summary>
+    public string FulfillmentMode { get; set; } = "ship";
+
+    /// <summary>
+    /// Selected pickup warehouse ID when <see cref="FulfillmentMode"/> is "pickup".
+    /// </summary>
+    public Guid? SelectedPickupWarehouseId { get; set; }
+
+    /// <summary>
+    /// Stashed shopper shipping address captured prior to entering "pickup" mode so toggling
+    /// Ship -&gt; Pickup -&gt; Ship restores the shopper's entered delivery address cleanly.
+    /// </summary>
+    public Address? StashedShippingAddress { get; set; }
+
+    /// <summary>
+    /// Stashed <see cref="ShippingSameAsBilling"/> flag captured prior to entering "pickup" mode.
+    /// </summary>
+    public bool? StashedShippingSameAsBilling { get; set; }
 
     /// <summary>
     /// Sums applied gift card amounts in the session, optionally excluding a specific card ID.

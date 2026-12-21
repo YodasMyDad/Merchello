@@ -27,6 +27,16 @@ public class UpdateCustomerDto
     public bool ClearTaxExemptionNumber { get; set; }
 
     /// <summary>
+    /// Optional preferred customer culture code (e.g., "en-GB", "da-DK"). Null = unchanged; empty string or ClearPreferredCulture clears it.
+    /// </summary>
+    public string? PreferredCulture { get; set; }
+
+    /// <summary>
+    /// When true, explicitly clears the PreferredCulture (sets to null).
+    /// </summary>
+    public bool ClearPreferredCulture { get; set; }
+
+    /// <summary>
     /// Optional Umbraco Member key to link to this customer.
     /// Pass null to clear the link, or omit to leave unchanged.
     /// </summary>
@@ -52,6 +62,11 @@ public class UpdateCustomerDto
     /// Whether the customer accepts marketing. Null = unchanged.
     /// </summary>
     public bool? AcceptsMarketing { get; set; }
+
+    /// <summary>
+    /// When true, explicitly cancels a pending marketing double-opt-in confirmation.
+    /// </summary>
+    public bool? CancelPendingMarketingConfirmation { get; set; }
 
     /// <summary>
     /// Whether this customer can order on account with payment terms. Null = unchanged.

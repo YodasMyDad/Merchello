@@ -23,6 +23,26 @@ public interface IStorefrontContextService
     void SetShippingCountry(string countryCode, string? regionCode = null);
 
     /// <summary>
+    /// Sets the customer's preferred shipping country and explicit currency (writes cookies).
+    /// </summary>
+    void SetShippingCountry(string countryCode, string? regionCode, string? currencyCodeOverride)
+    {
+        SetShippingCountry(countryCode, regionCode);
+        if (!string.IsNullOrWhiteSpace(currencyCodeOverride))
+        {
+            SetCurrency(currencyCodeOverride);
+        }
+    }
+
+    /// <summary>
+    /// Resolves the target currency for a shipping country (checking active Market currency first,
+    /// then country-to-currency mapping, validating against supported currencies and FX availability,
+    /// falling back to store currency when unavailable) without writing cookies.
+    /// </summary>
+    Task<StorefrontCurrency> ResolveCurrencyForCountryAsync(string countryCode, CancellationToken ct = default) =>
+        GetCurrencyAsync(ct);
+
+    /// <summary>
     /// Gets the current customer's currency from cookie, derived from country, or store default.
     /// </summary>
     Task<StorefrontCurrency> GetCurrencyAsync(CancellationToken ct = default);
@@ -58,6 +78,29 @@ public interface IStorefrontContextService
         CancellationToken ct = default);
 
     /// <summary>
+    /// Batch-resolves availability for multiple product variants at the current customer's location,
+    /// loading location, shipping provider capabilities, store warehouse scope, and stock settings once.
+    /// </summary>
+    async Task<Dictionary<Guid, ProductLocationAvailability>> GetProductsAvailabilityAsync(
+        IReadOnlyCollection<Product> products,
+        int quantity = 1,
+        CancellationToken ct = default)
+    {
+        var results = new Dictionary<Guid, ProductLocationAvailability>(products.Count);
+        foreach (var product in products)
+        {
+            if (product == null || results.ContainsKey(product.Id))
+            {
+                continue;
+            }
+
+            results[product.Id] = await GetProductAvailabilityAsync(product, quantity, ct);
+        }
+
+        return results;
+    }
+
+    /// <summary>
     /// Gets full availability info for a product at a specific location.
     /// </summary>
     Task<ProductLocationAvailability> GetProductAvailabilityForLocationAsync(
@@ -85,6 +128,16 @@ public interface IStorefrontContextService
     /// Use this for product display price calculations.
     /// </summary>
     Task<StorefrontDisplayContext> GetDisplayContextAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// Gets complete display context for an explicit destination country/region
+    /// (resolving shipping tax configuration and Market tax inclusivity for that destination).
+    /// </summary>
+    Task<StorefrontDisplayContext> GetDisplayContextForLocationAsync(
+        string countryCode,
+        string? regionCode = null,
+        CancellationToken ct = default) =>
+        GetDisplayContextAsync(ct);
 
     /// <summary>
     /// Gets availability info for all items in the current basket at a specific location.

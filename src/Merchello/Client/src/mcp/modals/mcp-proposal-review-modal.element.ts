@@ -9,6 +9,7 @@ import type {
   McpProposalReviewModalValue,
 } from "@mcp/modals/mcp-proposal-review-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-mcp-proposal-review-modal")
@@ -264,6 +265,9 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
                 <uui-box headline=${proposal.title}>
                   <div class="proposal-header-meta">
                     ${this._renderStatusBadge(proposal)}
+                    ${proposal.storeDisplayName
+                      ? html`<span class="meta-pill" data-testid="proposal-target-store">${proposal.storeDisplayName}</span>`
+                      : nothing}
                     <span class="meta-pill">${proposal.actionKind}</span>
                     <span class="meta-pill">${localizeTerm(
                       this,
@@ -312,26 +316,28 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
                         "No field-level diff entries provided.",
                       )}</p>`
                     : html`
-                        <uui-table>
-                          <uui-table-head>
-                            <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colEntity", "Entity")}</uui-table-head-cell>
-                            <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colField", "Field")}</uui-table-head-cell>
-                            <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colAction", "Action")}</uui-table-head-cell>
-                            <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colBefore", "Before")}</uui-table-head-cell>
-                            <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colAfter", "After")}</uui-table-head-cell>
-                          </uui-table-head>
-                          ${changes.map(
-                            (change) => html`
-                              <uui-table-row>
-                                <uui-table-cell>${change.entity}</uui-table-cell>
-                                <uui-table-cell><code>${change.field}</code></uui-table-cell>
-                                <uui-table-cell>${change.operation}</uui-table-cell>
-                                <uui-table-cell class="diff-old">${change.oldValue ?? "—"}</uui-table-cell>
-                                <uui-table-cell class="diff-new">${change.newValue ?? "—"}</uui-table-cell>
-                              </uui-table-row>
-                            `,
-                          )}
-                        </uui-table>
+                        <div class="table-container">
+                          <uui-table>
+                            <uui-table-head>
+                              <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colEntity", "Entity")}</uui-table-head-cell>
+                              <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colField", "Field")}</uui-table-head-cell>
+                              <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colAction", "Action")}</uui-table-head-cell>
+                              <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colBefore", "Before")}</uui-table-head-cell>
+                              <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colAfter", "After")}</uui-table-head-cell>
+                            </uui-table-head>
+                            ${changes.map(
+                              (change) => html`
+                                <uui-table-row>
+                                  <uui-table-cell>${change.entity}</uui-table-cell>
+                                  <uui-table-cell><code>${change.field}</code></uui-table-cell>
+                                  <uui-table-cell>${change.operation}</uui-table-cell>
+                                  <uui-table-cell class="diff-old">${change.oldValue ?? "—"}</uui-table-cell>
+                                  <uui-table-cell class="diff-new">${change.newValue ?? "—"}</uui-table-cell>
+                                </uui-table-row>
+                              `,
+                            )}
+                          </uui-table>
+                        </div>
                       `}
                 </uui-box>
 
@@ -411,6 +417,7 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
 
   static override readonly styles = [
     modalLayoutStyles,
+    merchelloTableStyles,
     css`
       .loading-center {
         display: flex;

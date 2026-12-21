@@ -177,7 +177,8 @@ public class OpenAiProductFeedGenerator(
                 batchSize,
                 cancellationToken,
                 run.AllowedProductRootIds,
-                run.AllowedWarehouseIds);
+                run.AllowedWarehouseIds,
+                run.RestrictedCatalogStoreId);
 
             if (batch.Count == 0)
             {
@@ -243,7 +244,9 @@ public class OpenAiProductFeedGenerator(
                 {
                     ProductId = product.Id,
                     ProductRootId = product.ProductRootId,
-                    ItemId = item.ItemId
+                    ItemId = item.ItemId,
+                    Name = item.Title,
+                    Sku = product.Sku
                 });
                 itemCount++;
             }
@@ -331,7 +334,14 @@ public class OpenAiProductFeedGenerator(
             record["image_url"] = item.ImageLink;
         }
 
-        record["availability"] = item.Availability;
+        record["availability"] = string.Equals(item.Availability, "preorder", StringComparison.OrdinalIgnoreCase)
+            ? "pre_order"
+            : item.Availability;
+        if (!string.IsNullOrWhiteSpace(item.AvailabilityDate))
+        {
+            record["availability_date"] = item.AvailabilityDate;
+        }
+
         record["price"] = item.RegularPriceFormatted;
 
         // Required Geo-Tagging Fields
@@ -514,7 +524,7 @@ public class OpenAiProductFeedGenerator(
                 var seen = new HashSet<string>(existing, StringComparer.OrdinalIgnoreCase);
                 foreach (var item in items)
                 {
-                    var absolute = ProductFeedCatalogPipeline.ToAbsoluteUrl(baseUrl, item);
+                    var absolute = ProductFeedCatalogPipeline.ToAbsoluteImageUrl(baseUrl, item);
                     if (!string.IsNullOrWhiteSpace(absolute) && seen.Add(absolute))
                     {
                         existing.Add(absolute);
@@ -559,6 +569,7 @@ public class OpenAiProductFeedGenerator(
             "seller_name",
             "image_url",
             "availability",
+            "availability_date",
             "price",
             // Geo 2 required
             "target_countries",
@@ -781,15 +792,25 @@ public class OpenAiProductFeedGenerator(
         }
 
         var first = value[0];
-        if (first is '=' or '@' or '\t' or '\r')
+        if (first is '=' or '@' or '\t' or '\r' or '\n')
         {
             return true;
         }
 
-        if (first is '+' or '-')
+        var trimmedStart = value.TrimStart();
+        if (trimmedStart.Length > 0)
         {
-            // Allow plain signed numbers (e.g. "-12.50") without breaking spreadsheet numeric columns
-            return !decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out _);
+            var trimmedFirst = trimmedStart[0];
+            if (trimmedFirst is '=' or '@')
+            {
+                return true;
+            }
+
+            if (trimmedFirst is '+' or '-')
+            {
+                // Allow plain signed numbers (e.g. "-12.50") without breaking spreadsheet numeric columns
+                return !decimal.TryParse(trimmedStart, NumberStyles.Number, CultureInfo.InvariantCulture, out _);
+            }
         }
 
         return false;

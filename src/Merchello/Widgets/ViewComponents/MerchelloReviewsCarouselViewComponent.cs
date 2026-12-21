@@ -23,7 +23,8 @@ public class MerchelloReviewsCarouselViewComponent(
         string? culture = null,
         bool includeScript = false,
         string? cssClass = null,
-        string? viewName = null)
+        string? viewName = null,
+        string? storePrefix = null)
     {
         var model = new MerchelloReviewsCarouselViewModel
         {
@@ -32,10 +33,12 @@ public class MerchelloReviewsCarouselViewComponent(
             MinRating = Math.Clamp(minRating, 1, 5),
             Heading = heading,
             StoreKey = ResolveStoreKey(storeKey),
-            Culture = culture,
+            Culture = ResolveCulture(culture),
             IncludeScript = includeScript,
             CssClass = cssClass
         };
+
+        ViewData["StorePrefix"] = ResolvePathPrefix(storePrefix);
 
         return View(ResolveWidgetViewPath("ReviewsCarousel", viewName), model);
     }

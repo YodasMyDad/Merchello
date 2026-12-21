@@ -17,13 +17,20 @@ Merchello ships **four built-in `ITaxProvider` implementations** (`manual`, `ava
 
 ## Setup, Activation & Architecture
 
-Manage providers under **Merchello > Providers > Tax** or via `/umbraco/api/v1/tax-providers` (`GET`, `GET /active`, `GET /{alias}/fields`, `PUT /{alias}/activate`, `PUT /{alias}/settings`, `POST /{alias}/test`):
+Manage providers under **Merchello → Configuration → Providers → Tax** or via `/umbraco/api/v1/tax-providers` (`GET`, `GET /active`, `GET /{alias}/fields`, `PUT /{alias}/activate`, `PUT /{alias}/settings`, `POST /{alias}/test`):
 
-1. **Configure Manual fallback rates first:** Create Tax Groups and baseline percentages under **Manual Tax Rates > Configure** so checkout degrades gracefully (`IsTaxEstimated = true`, `ProviderUnavailable`) instead of `0%` during external outages.
+1. **Configure Manual fallback rates first:** Create Tax Groups and baseline percentages under **Manual Tax Rates → Configure** so checkout degrades gracefully (`IsTaxEstimated = true`, `ProviderUnavailable`) instead of `0%` during external outages.
 2. **Enter sandbox/test credentials:** Click **Configure** on the target provider. Settings persist encrypted at rest via `IProviderSettingsProtector`; fields marked `IsSensitive = true` mask as `********` and preserve stored secrets when submitted empty/masked.
 3. **Map every Tax Group (`taxGroupMappings`):** Map each Merchello Tax Group to the provider's official tax code.
 4. **Test before switching traffic:** Click **Test** (`ValidateConfigurationAsync()`) to verify credentials, active company/registrations/nexus regions, and origin settings without affecting checkout.
-5. **Activate:** Click **Set Active** (deactivates the previously active provider; `TaxProviderManager.GetActiveProviderAsync()` auto-activates `manual` or the first discovered provider if none is active).
+5. **Activate:** Click **Set Active** (deactivates the previously active provider). If no provider is persisted as active yet, `TaxProviderManager.GetActiveProviderAsync()` auto-activates **only** the built-in `manual` provider—it **never** auto-activates a third-party tax provider if `manual` is unavailable.
+
+!!! danger "DataProtection Key Loss & Fail-Closed Protection"
+    If an active tax provider is persisted in the database (`TaxProviderManager.HasFailedActiveProviderAsync() == true`) but fails DataProtection decryption or `ConfigureAsync()` on load (for example, after migrating databases without preserving ASP.NET Core DataProtection keys):
+
+    - `TaxProviderManager` logs an error and returns `null` **without** overwriting your persisted active provider with `manual`.
+    - `TaxOrchestrationService` falls back to Manual estimated rates (`IsTaxEstimated = true`, `TaxEstimationReason = "ProviderUnavailable"`) during checkout browsing (`AllowEstimate = true`), and **fails closed** (`TaxOrchestrationResult.Failure`) on authoritative invoice creation and editing (`AllowEstimate = false`) so orders are never locked with unverified tax.
+    - Re-enter and save your provider credentials (or restore your DataProtection key ring) to resume authoritative tax calculations.
 
 !!! warning "Unmapped Tax Groups default to general tangible goods"
     Unmapped groups fall back to general tangible goods (`P0000000` in Avalara, `txcd_99999999` in Stripe Tax, general taxable in TaxJar). Always map reduced-rate, zero-rated, digital, or tax-exempt groups explicitly.

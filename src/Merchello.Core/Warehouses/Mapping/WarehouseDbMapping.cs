@@ -22,6 +22,10 @@ public class WarehouseDbMapping : IEntityTypeConfiguration<Warehouse>
         builder.Property(x => x.AutomationMethod).HasMaxLength(1000);
         builder.Property(x => x.ServiceRegionsJson);
         builder.Property(x => x.ProviderConfigsJson);
+        builder.Property(x => x.AllowLocalPickup).HasDefaultValue(false);
+        builder.Property(x => x.PickupInstructions).HasMaxLength(2000);
+        builder.Property(x => x.ExpectedReadyTimeLabel).HasMaxLength(200);
+        builder.Property(x => x.PickupOperatingHoursJson);
         builder.Property(x => x.FulfilmentProviderConfigurationId).IsRequired(false);
 
         // Unique constraint on warehouse code

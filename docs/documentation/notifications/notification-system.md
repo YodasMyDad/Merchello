@@ -1,5 +1,5 @@
 ---
-description: Merchello's priority-ordered notification pipeline, custom async and sync handler registration, cancelable before-events, shared state, lifecycle sequences, and full 196-notification catalog.
+description: Merchello's priority-ordered notification pipeline, custom async and sync handler registration, cancelable before-events, shared state, lifecycle sequences, and full 219-notification catalog.
 ---
 
 # Notification System & Handlers
@@ -88,18 +88,21 @@ public class MyNotificationComposer : IComposer
 | ---: | --- | --- |
 | `100–500` | Validation / pre-mutation | Custom validators (`CancelOperation`) & entity enrichment |
 | `1000` | Core business logic | Default priority, startup handlers |
-| `1500` | Post-payment core | `AbandonedCheckoutConversionHandler` (completes/converts abandoned carts on `PaymentCreated`, `PaymentCaptured` & PO `InvoiceSaved`), `DigitalProductPaymentHandler` (creates download links & auto-completes digital-only orders on `PaymentCreated`/`PaymentCaptured`), `DraftOrderCheckoutCompletionHandler` (marks draft converted & revokes token) |
+| `1500` | Post-payment & stock promotion | `AbandonedCheckoutConversionHandler` (completes/converts abandoned carts on `PaymentCreated`, `PaymentCaptured` & PO `InvoiceSaved`), `DigitalProductPaymentHandler` (creates download links & auto-completes digital-only orders on `PaymentCreated`/`PaymentCaptured`), `DraftOrderCheckoutCompletionHandler` (marks draft converted & revokes token), `BackorderPromotionHandler` (promotes `AwaitingStock` orders in FIFO order on `StockAdjusted`/`StockReleased`/`PaymentCreated`/`PaymentCaptured`) |
 | `1550` | Specialized fulfilment | `GiftCardPurchaseFulfilmentHandler` (idempotently issues/activates purchased `LineItemType.GiftCard` on Paid), `SubscriptionCheckoutHandler` (provisions recurring `Subscription` records) |
-| `1600` | Risk / disputes | `PaymentDisputeOrderHoldHandler` (puts unshipped orders `OnHold` on `PaymentDisputeOpened`) |
+| `1560` | Gift card clawback | `GiftCardRefundClawbackHandler` (cancels or suspends purchased gift cards when the purchasing invoice is refunded, cancelled, or enters a payment dispute) |
+| `1600` | Risk, disputes & smart collections | `PaymentDisputeOrderHoldHandler` (puts unshipped orders `OnHold` on `PaymentDisputeOpened`), `SmartCollectionSyncNotificationHandler` (refreshes automated Smart Collection memberships on `ProductCreated`/`Saved` and stock changes before Search `2150`) |
+| `1650` | SEO & URL history | `ProductUrlHistoryNotificationHandler` (records immutable URL change history without silent 301s and invalidates sitemap/redirect caches on `ProductCreated`/`Saved`/`Deleted`) |
 | `1700` | Post-purchase upsells | `PaymentPostPurchaseHandler` (opens post-purchase hold window before 3PL `1800`) |
-| `1800` | 3PL fulfilment | `FulfilmentOrderSubmissionHandler` (submits paid orders on `PaymentCreated`/`PaymentCaptured`), `FulfilmentCancellationHandler` (cancels at 3PL), `FulfilmentHoldReleaseHandler` (submits on `OnHold` → `ReadyToFulfill`) |
+| `1800` | 3PL fulfilment | `FulfilmentOrderSubmissionHandler` (submits paid non-pickup orders on `PaymentCreated`/`PaymentCaptured`), `FulfilmentCancellationHandler` (cancels at 3PL), `FulfilmentHoldReleaseHandler` (submits on `OnHold` → `ReadyToFulfill`) |
 | `1850` | Tax transaction sync | `TaxTransactionLifecycleHandler` (opt-in commit/record, void, and refund sync for `ITaxTransactionLifecycleProvider`s on `PaymentCreated`/`PaymentCaptured`/`InvoiceCancelled`/`PaymentRefunded`) |
 | `1900` | Post-fulfilment / links | `FulfilmentAutoShipmentHandler` (creates `Preparing` shipment), `PaymentLinkLifecycleHandler` (deactivates links on `InvoiceCancelled`/`PaymentCreated`/`PaymentCaptured`) |
-| `2000` | Audit & timeline | `InvoiceTimelineHandler`, `FulfilmentTimelineHandler` |
-| `2050` | Email enrichment | `UpsellEmailEnrichmentHandler` (populates `State["UpsellSuggestions"]` on `OrderCreated`, `InvoiceSaved`, `PaymentCreated`, `PaymentCaptured`) |
-| `2100` | Email dispatch | `EmailNotificationHandler` (**30** notifications across **34** email topics) |
+| `2000` | Audit & timeline | `InvoiceTimelineHandler`, `FulfilmentTimelineHandler`, `AuditTrailHandler` (domain-wide compliance audit trail) |
+| `2050` | Email enrichment | `UpsellEmailEnrichmentHandler` (populates `State["UpsellSuggestions"]`), `OrderStatusEmailEnrichmentHandler` (populates persistent HMAC-signed `OrderStatusUrl`) |
+| `2100` | Email dispatch | `EmailNotificationHandler` (**48** notifications across **55** email topics) |
 | `2150` | Search indexing | `SearchIndexNotificationHandler` (syncs active `ISearchProvider` on `ProductCreated`/`Saved`/`Deleted`) |
-| `2200` | Webhooks & analytics | `WebhookNotificationHandler` (**60** notifications across **56** webhook topics), `UpsellConversionHandler` |
+| `2175` | Review invitations | `ReviewInvitationTriggerHandler` (schedules deduplicated post-purchase review invitations on `OrderStatusChanged`, `ShipmentCreated`, `ShipmentStatusChanged`, and `PaymentCreated`) |
+| `2200` | Webhooks, analytics & waitlist | `WebhookNotificationHandler` (**75** notifications across **73** webhook topics), `UpsellConversionHandler`, `BackInStockTriggerHandler` (signals restock waitlist alerts on `StockAdjusted`/`StockReleased`) |
 | `2250` | Bridges & tracking | `AutoAddRemovalTracker` (tracks removed auto-add upsells), `MerchelloAutomateNotificationBridgeHandler` *(optional [`Umbraco.Community.Merchello.Automate`](../automation/index.md))* |
 | `2300` | Auto-add upsells | `AutoAddUpsellHandler` (auto-adds upsell items on `BasketItemAdded`) |
 | `3000` | Commerce protocols | `UcpOrderWebhookHandler` (ES256-signed UCP order/shipment webhooks) |
@@ -107,27 +110,29 @@ public class MyNotificationComposer : IComposer
 ### Key Lifecycle Sequences
 
 - **Checkout:** `CheckoutAddressesChanging`/`Changed` → `OrderGroupingModifying`/`OrderGrouping` → `ShippingSelectionChanging`/`Changed` → `DiscountCodeApplying`/`Applied` → `InvoiceSaving` → `OrderCreating` → `OrderSaving`
-- **Payment Confirmation:** `PaymentCreating` → `PaymentCreated` (handlers `1500` → `1550` → `1700` → `1800` → `1850` → `1900` → `2000` → `2050` → `2100` → `2200` → `2250`) → deferred `InvoiceSaved` & `OrderCreated`
+- **Payment Confirmation:** `PaymentCreating` → `PaymentCreated` (handlers `1500` → `1550` → `1700` → `1800` → `1850` → `1900` → `2000` → `2050` → `2100` → `2175` → `2200` → `2250`) → deferred `InvoiceSaved` & `OrderCreated`
 - **Fulfilment & Shipping:** `FulfilmentSubmitting`/`Submitted` (`1900` → `2000` → `2200`) → `ShipmentCreating`/`Created` → `ShipmentStatusChanging`/`Changed` → `OrderStatusChanging`/`Changed` / `OrderCustomStatusChanging`/`Changed`
-- **Refund & Cancellation:** `PaymentRefunding`/`Refunded` (`1850`/`2000`/`2100`/`2200`/`3000`) · `InvoiceCancelling`/`Cancelled` (releases stock, voids external tax transactions, cancels payment links, emails/webhooks)
+- **Refund & Cancellation:** `PaymentRefunding`/`Refunded` (`1560`/`1850`/`2000`/`2100`/`2200`/`3000`) · `InvoiceCancelling`/`Cancelled` (releases stock, claws back unspent purchased gift cards, voids external tax transactions, cancels payment links, emails/webhooks)
 
-## Available Notifications (196 Domain Classes)
+## Available Notifications (219 Domain Classes)
 
 Standard 6-event CRUD uses `Creating*`/`Created`, `Saving*`/`Saved`, `Deleting*`/`Deleted` (`*` = cancelable):
 
 | Domain | Notifications |
 | --- | --- |
-| **Full CRUD (6 each)** | `Product`, `Customer` (+ `CustomerPasswordResetRequested`, `CustomersMerging*`/`Merged`, `CustomerDataExporting*`/`Exported`, `CustomerErasing*`/`Erased`), `CustomerSegment`, `Discount` (+ `StatusChanging*`/`Changed`), `UpsellRule` (+ `StatusChanging*`/`Changed`), `Supplier`, `Warehouse`, `TaxGroup`, `ShippingTaxOverride`, `ShippingOption` |
+| **Full CRUD (6 each)** | `Product`, `Customer` (+ `CustomerPasswordResetRequested`, `CustomerAccountActivationRequested`, `CustomerAccountActivated`, `CustomerMarketingConfirmationRequested`, `CustomersMerging*`/`Merged`, `CustomerDataExporting*`/`Exported`, `CustomerErasing*`/`Erased`), `CustomerSegment`, `Discount` (+ `StatusChanging*`/`Changed`), `UpsellRule` (+ `StatusChanging*`/`Changed`), `Supplier`, `Warehouse`, `TaxGroup`, `ShippingTaxOverride`, `ShippingOption` |
 | **Invoices & Orders** | `Invoice` (`Saving*`/`Saved`, `Deleting*`/`Deleted`, `Cancelling*`/`Cancelled`, `Reminder`, `Overdue`, `InvoiceAggregateChanged`), `Order` (`Creating*`/`Created`, `Saving*`/`Saved`, `StatusChanging*`/`Changed`, `OrderCustomStatusChanging*`/`OrderCustomStatusChanged`), `OrderGroupingModifying*`/`OrderGrouping` |
+| **Returns / RMA (12)** | `ReturnRequesting*`/`Requested`, `ReturnApproving*`/`Approved`, `ReturnRejecting*`/`Rejected`, `ReturnReceiving*`/`Received`, `ReturnRefunding*`/`Refunded`, `ReturnStatusChanging*`/`Changed` |
+| **Reviews (6)** | `ReviewCreated`, `ReviewApproved`, `ReviewStatusChanged`, `ReviewReplied`, `ReviewDeleted`, `ReviewInvitationEmail` |
 | **Payments & Shipments** | `Payment` (`Creating*`/`Created`, `Capturing*`/`Captured`, `Voiding*`/`Voided`, `Refunding*`/`Refunded`, `Failed`, `DisputeOpened`, `DisputeResolved`), `SavedPaymentMethod` (`Creating*`/`Created`, `Deleting*`/`Deleted`), `Shipment` (`Creating*`/`Created`, `Saving*`/`Saved`, `StatusChanging*`/`Changed`) |
 | **Basket & Checkout** | `BasketCreated`, `BasketClearing*`/`Cleared`, `BasketItemAdding*`/`Added`, `BasketItemRemoving*`/`Removed`, `BasketItemQuantityChanging*`/`Changed`, `BasketCurrencyChanging*`/`Changed`, `CheckoutAddressesChanging*`/`Changed`, `ShippingSelectionChanging*`/`Changed`, `DiscountCodeApplying*`/`Applied`/`Removed`, `StockValidationFailedAtCheckout` |
 | **Abandoned Checkout** | `CheckoutAbandoned`, `CheckoutAbandonedFirst`, `CheckoutAbandonedReminder`, `CheckoutAbandonedFinal`, `CheckoutRecovered`, `CheckoutRecoveryConverted` |
 | **Gift Cards (13)** | `GiftCardCreating*`/`Created`, `GiftCardActivating*`/`Activated`, `GiftCardRedeeming*`/`Redeemed`, `GiftCardReloading*`/`Reloaded`, `GiftCardBalanceAdjusted`, `GiftCardSuspended`, `GiftCardCancelled`, `GiftCardExpiring`, `GiftCardExpired` |
 | **Draft Orders (4)** | `DraftOrderCreated`, `DraftOrderLinkSent`, `DraftOrderConverted`, `DraftOrderExpired` |
-| **Subscriptions (9)** | `SubscriptionCreating*`/`Created`, `SubscriptionCancelling*`/`Cancelled`, `SubscriptionRenewed`, `SubscriptionPaymentFailed`, `SubscriptionPaused`, `SubscriptionResumed`, `SubscriptionEnded` |
-| **Inventory (8)** | `StockReserving*`/`Reserved`, `StockReleasing*`/`Released`, `StockAllocating*`/`Allocated`, `StockAdjusted`, `LowStock` |
+| **Subscriptions (10)** | `SubscriptionCreating*`/`Created`, `SubscriptionCancelling*`/`Cancelled`, `SubscriptionRenewed`, `SubscriptionPaymentFailed`, `SubscriptionTrialEnding`, `SubscriptionPaused`, `SubscriptionResumed`, `SubscriptionEnded` |
+| **Inventory (9)** | `StockReserving*`/`Reserved`, `StockReleasing*`/`Released`, `StockAllocating*`/`Allocated`, `StockAdjusted`, `LowStock`, `BackInStock` |
 | **Fulfilment, Digital & FX** | `FulfilmentSubmitting*`/`Submitted`, `FulfilmentSubmissionAttemptFailed`, `FulfilmentSubmissionFailed`, `FulfilmentInventoryUpdated`, `FulfilmentProductSynced`, `SupplierOrder`, `DigitalProductDelivered`, `ExchangeRatesRefreshed`, `ExchangeRateFetchFailed` |
-| **Protocols (UCP) & Cache** | `AgentAuthenticating*`/`Authenticated`, `ProtocolCartCreating*`/`Created`/`Updating*`/`Updated`/`Canceled`, `ProtocolSessionCreating*`/`Created`/`Updating*`/`Updated`/`Completing*`/`Completed`, `ProtocolWebhookSending*`/`Sent`, `MerchelloCacheRefresherNotification` |
+| **Protocols (UCP) & Cache** | `AgentAuthenticating*`/`Authenticated`, `ProtocolCartCreating*`/`Created`/`Updating*`/`Updated`/`Canceled`, `ProtocolSessionCreating*`/`Created`/`Updating*`/`Updated`/`Completing*`/`Completed`, `ProtocolWebhookSending*`/`Sent`, `MerchelloCacheRefresherNotification` *(Umbraco cache refresher)* |
 
 Browse all discovered notifications (including custom subclasses in host/plugin assemblies and domains such as `ExchangeRates`) and both async & sync registered handlers live under **Merchello > Notifications** (`GET /umbraco/api/v1/notifications`) with quick filters (`Cancelable`, `Unhandled`, `Shared priority`, `External assemblies`) and priority search.
 

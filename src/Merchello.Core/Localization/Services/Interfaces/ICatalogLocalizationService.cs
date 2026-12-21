@@ -35,6 +35,25 @@ public interface ICatalogLocalizationService
         CancellationToken ct = default);
 
     Task<SimpleEntityTranslationDto?> GetCollectionTranslationAsync(Guid collectionId, string culture, CancellationToken ct = default);
+
+    async Task<Dictionary<Guid, SimpleEntityTranslationDto>> GetCollectionTranslationsAsync(
+        IEnumerable<Guid> collectionIds,
+        string culture,
+        CancellationToken ct = default)
+    {
+        var result = new Dictionary<Guid, SimpleEntityTranslationDto>();
+        foreach (var id in collectionIds.Distinct())
+        {
+            var translation = await GetCollectionTranslationAsync(id, culture, ct);
+            if (translation != null)
+            {
+                result[id] = translation;
+            }
+        }
+
+        return result;
+    }
+
     Task<CrudResult<SimpleEntityTranslationDto>> SaveCollectionTranslationAsync(SimpleEntityTranslationDto dto, CancellationToken ct = default);
 
     Task<SimpleEntityTranslationDto?> GetFilterTranslationAsync(Guid filterId, string culture, CancellationToken ct = default);

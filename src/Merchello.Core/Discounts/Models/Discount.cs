@@ -124,6 +124,16 @@ public class Discount
     /// </summary>
     public int? PerOrderUsageLimit { get; set; }
 
+    /// <summary>
+    /// Optional maximum discount amount cap per order/application in store currency. Null for unlimited.
+    /// </summary>
+    public decimal? MaxDiscountAmount { get; set; }
+
+    /// <summary>
+    /// When true, this discount is restricted to customers with no prior non-cancelled orders (checked by CustomerId and normalized email).
+    /// </summary>
+    public bool FirstOrderOnly { get; set; }
+
     // =====================================================
     // Minimum Requirements
     // =====================================================
@@ -226,6 +236,16 @@ public class Discount
     public string? TieredConfigJson { get; set; }
 
     /// <summary>
+    /// Serialized JSON array of allowed sales channels (e.g. "web", "ucp", "draft", "api", "pos"). Null/empty means all channels.
+    /// </summary>
+    public string? AllowedChannelsJson { get; set; }
+
+    /// <summary>
+    /// Serialized JSON array of allowed Market IDs. Null/empty means all markets.
+    /// </summary>
+    public string? AllowedMarketIdsJson { get; set; }
+
+    /// <summary>
     /// When true, individual unique coupon codes are stored in merchelloDiscountCouponCodes.
     /// </summary>
     public bool IsBulkCodePool { get; set; }
@@ -274,6 +294,16 @@ public class Discount
         string.IsNullOrEmpty(TieredConfigJson) ? [] :
         JsonSerializer.Deserialize<List<DiscountTier>>(TieredConfigJson) ?? [];
 
+    [NotMapped]
+    public List<string> AllowedChannels =>
+        string.IsNullOrEmpty(AllowedChannelsJson) ? [] :
+        JsonSerializer.Deserialize<List<string>>(AllowedChannelsJson) ?? [];
+
+    [NotMapped]
+    public List<Guid> AllowedMarketIds =>
+        string.IsNullOrEmpty(AllowedMarketIdsJson) ? [] :
+        JsonSerializer.Deserialize<List<Guid>>(AllowedMarketIdsJson) ?? [];
+
     // =====================================================
     // Setter Helpers
     // =====================================================
@@ -302,4 +332,23 @@ public class Discount
 
     public void SetTiers(List<DiscountTier>? tiers) =>
         TieredConfigJson = tiers is { Count: > 0 } ? JsonSerializer.Serialize(tiers) : null;
+
+    public void SetAllowedChannels(List<string>? channels)
+    {
+        var normalized = channels?
+            .Where(c => !string.IsNullOrWhiteSpace(c))
+            .Select(c => c.Trim().ToLowerInvariant())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        AllowedChannelsJson = normalized is { Count: > 0 } ? JsonSerializer.Serialize(normalized) : null;
+    }
+
+    public void SetAllowedMarketIds(List<Guid>? marketIds)
+    {
+        var normalized = marketIds?
+            .Where(id => id != Guid.Empty)
+            .Distinct()
+            .ToList();
+        AllowedMarketIdsJson = normalized is { Count: > 0 } ? JsonSerializer.Serialize(normalized) : null;
+    }
 }

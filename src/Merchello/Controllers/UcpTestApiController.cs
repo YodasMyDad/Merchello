@@ -21,7 +21,7 @@ public class UcpTestApiController(
     IPaymentProviderManager? paymentProviderManager = null) : MerchelloApiControllerBase
 {
     [HttpGet("ucp-test/diagnostics")]
-    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<UcpFlowDiagnosticsDto>(StatusCodes.Status200OK)]
     public async Task<IActionResult> GetDiagnostics(CancellationToken ct)
     {
@@ -123,18 +123,21 @@ public class UcpTestApiController(
             }
 
             // Live order creation via UCP Flow Tester requires Orders.Write in addition to ProvidersManage.
-            if (currentUserPermissionService != null &&
+            if (currentUserPermissionService == null ||
                 !currentUserPermissionService.HasPermission(MerchelloPermissions.Orders.Write))
             {
                 return Forbid();
             }
 
-            // Outside Development, non-dry-run completion is restricted to payment providers configured in test mode.
-            if (hostEnvironment != null && !hostEnvironment.IsDevelopment() && paymentProviderManager != null)
+            // Outside Development (or when host environment / provider manager cannot be verified),
+            // non-dry-run completion is restricted to payment providers configured in test mode.
+            if (hostEnvironment == null || !hostEnvironment.IsDevelopment())
             {
                 var handlerId = request.Request.PaymentHandlerId.Trim();
                 var providerAlias = handlerId.Split(':', 2)[0];
-                var provider = await paymentProviderManager.GetProviderAsync(providerAlias, requireEnabled: true, ct);
+                var provider = paymentProviderManager != null
+                    ? await paymentProviderManager.GetProviderAsync(providerAlias, requireEnabled: true, ct)
+                    : null;
                 if (provider?.Setting?.IsTestMode != true)
                 {
                     return BadRequest(new

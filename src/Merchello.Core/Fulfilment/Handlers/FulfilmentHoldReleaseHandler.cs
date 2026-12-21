@@ -23,7 +23,7 @@ public class FulfilmentHoldReleaseHandler(
 {
     public async Task HandleAsync(OrderStatusChangedNotification notification, CancellationToken ct)
     {
-        if (notification.OldStatus != OrderStatus.OnHold ||
+        if (notification.OldStatus is not (OrderStatus.OnHold or OrderStatus.AwaitingStock) ||
             notification.NewStatus != OrderStatus.ReadyToFulfill)
         {
             return;

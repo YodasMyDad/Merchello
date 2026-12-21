@@ -3,23 +3,23 @@ title: Custom Order Statuses, Print/Export Templates & PDF Generation
 description: Define custom fulfilment sub-statuses with email/webhook/Automate triggers, render PDF Invoices/Packing Slips/Pick Lists and CSV/XML exports, and build custom PDFsharp documents via IPdfService.
 ---
 
-# Custom Order Statuses, Document Templates &amp; PDF Generation
+# Custom Order Statuses, Document Templates & PDF Generation
 
-Merchello layers **Custom Order Sub-Statuses** cleanly alongside core `OrderStatus` values (zero breaking changes to order enums) and ships a **Document &amp; Export Template Engine** plus reusable **PDFsharp** (`IPdfService`) primitives—pure .NET with embedded **Liberation Sans** fonts and zero native binaries.
+Merchello layers **Custom Order Sub-Statuses** cleanly alongside core `OrderStatus` values (zero breaking changes to order enums) and ships a **Document & Export Template Engine** plus reusable **PDFsharp** (`IPdfService`) primitives—pure .NET with embedded **Liberation Sans** fonts and zero native binaries.
 
 ```mermaid
 flowchart LR
-    Order["Order in Backoffice\nCore Status: Processing"] --> Sub["Assign Custom Sub-Status\n(e.g., 'awaiting-engraving')"]
-    Sub --> Notify["OrderCustomStatusChangedNotification\nOptional Email Topic + Webhook Topic\n+ Umbraco Automate Trigger"]
-    Order --> Docs["Document Templates<br/>Store Settings &gt; Document Templates"]
-    Docs --> Print["IOrderDocumentRenderer\nPDF Invoice, Packing Slip (with Bundle Components), Pick List"]
-    Docs --> Export["IOrderExportRenderer\nCSV &amp; XML Batch Order Exports"]
+    Order["Order in Backoffice<br/>Core Status: Processing"] --> Sub["Assign Custom Sub-Status<br/>(e.g., 'awaiting-engraving')"]
+    Sub --> Notify["OrderCustomStatusChangedNotification<br/>Optional Email Topic + Webhook Topic<br/>+ Umbraco Automate Trigger"]
+    Order --> Docs["Document Templates<br/>Store Settings → Orders & Documents → Document Templates"]
+    Docs --> Print["IOrderDocumentRenderer<br/>PDF Invoice, Packing Slip (with Bundle Components), Pick List"]
+    Docs --> Export["IOrderExportRenderer<br/>CSV & XML Batch Order Exports"]
 ```
 
 ## Custom Order Sub-Statuses (`CustomOrderStatus`)
 
-1. Open **Merchello &rarr; Configuration &amp; Developer &rarr; Store Settings &rarr; Order Statuses** and click **+ Add Custom Status**.
-2. Configure **Name**, **Alias**, badge **Color**, and **Mapped Core Status** (`Pending`, `ReadyToFulfill`, `Processing`, `PartiallyShipped`, `Shipped`, `Completed`, `Cancelled`, `OnHold`).
+1. Open **Merchello → Configuration → Store Settings → Orders & Documents → Order Statuses** and click **+ Add Custom Status**.
+2. Configure **Name**, **Alias**, badge **Color**, and **Mapped Core Status** (all 10 `OrderStatus` values: `Pending`, `AwaitingStock`, `ReadyToFulfill`, `Processing`, `PartiallyShipped`, `Shipped`, `Completed`, `Cancelled`, `OnHold`, `FulfilmentFailed`).
 3. Optionally bind a **Trigger Email Topic** or **Trigger Webhook Topic** (`order.custom_status_changed` / `OrderCustomStatusChangedNotification`).
 4. Assign sub-statuses inline on Order Detail or automate them via the `Set Order Custom Status` action in **Umbraco Automate** ([Automation Triggers](../automation/triggers.md)).
 
@@ -49,11 +49,13 @@ flowchart LR
 </figure>
 </div>
 
-## Print &amp; Export Templates (`DocumentTemplate`)
+## Print & Export Templates (`DocumentTemplate`)
 
-1. Open **Merchello &rarr; Configuration &amp; Developer &rarr; Store Settings &rarr; Document Templates** to customize built-in templates or create **Print** (`PDF` / `HTML`) and **Export** (`CSV` / `XML`) templates bound to `Invoice` or `Order`.
-2. Download single documents from the **Order Detail** action menu, or batch-print/export selected orders from the Orders list.
-3. **Automatic bundle explosion:** Packing Slip and Pick List templates automatically expand `ExplodeComponents` Product Bundles into underlying component SKUs and pick quantities ([Product Bundles](../products/bundles.md)).
+1. Open **Merchello → Configuration → Store Settings → Orders & Documents → Document Templates** to customize built-in PDF templates (with one-click **Reset to Default**) or create custom **Print** (`PDF` / `HTML`) and **Export** (`CSV` / `XML` / `JSON`) templates bound to `Invoice`, `Order`, or `Shipment`. Optional custom `.cshtml` Razor views must reside under `~/Views/Merchello/Print/` (for print templates) or `~/Views/Merchello/Export/` (for export templates).
+2. **Structured PDF Customizer (`DocumentTemplate.PdfSettings`):** Every Print PDF template (including built-in **Invoice**, **Packing Slip**, and **Warehouse Pick List**) supports per-template **Paper Size** (`A4`, `US Letter`, `US Legal`), **Custom Document Title**, **Logo Override** (via Umbraco Media Picker, falling back to Store Logo), **Accent Colour**, **Tax / VAT Registration ID Override**, **Payment Status Stamp** toggle, **Custom Header Text**, **Bank / Wire Transfer Details**, **Custom Footer Text**, and individual **Column & Section Toggles** (`SKU`, `Quantity`, `Unit Price`, `Tax %`, `Line Total`, `Addresses`, `Order Metadata`, `Totals`).
+3. **Editable HTML-to-PDF Templates (`DocumentTemplate.TemplateContent`):** Leave `TemplateContent` blank to use the native structured PDF layout, or enter clean HTML with `{{token}}` placeholders (e.g., `{{invoice.invoiceNumber}}`, `{{store.name}}`) and native structured blocks (`{{block:addresses}}`, `{{block:lineItems}}`, `{{block:totals}}`, `{{block:bankDetails}}`, `{{block:orderMeta}}`, protected against second-order injection via per-render cryptographic nonces)—or load one-click **Invoice**, **Packing Slip**, or **Gift Receipt** starter presets. Custom HTML templates with `DocumentOutputFormat.Pdf` are sanitized and converted directly into multi-page PDFsharp PDFs (`IDocumentHtmlToPdfRenderer`, scoping Packing Slips per order with exploded bundle components and zero headless browser dependencies), while `DocumentOutputFormat.Html` continues returning `text/html; charset=utf-8` verbatim. For CSV exports, select from the canonical 18-column catalog (`GET /umbraco/api/v1/document-templates/csv-columns`, including `TrackingNumbers`) in `TemplateContent`.
+4. **Live Sample Preview:** Click **Preview** in the Document Templates table or inside the customizer modal (`POST /umbraco/api/v1/document-templates/preview`) to inspect rendered Print (`PDF` / `HTML`) or **CSV-only** Export output against sample order data (with an optional **Hide Prices** toggle for Print templates) before saving. (`XML` and `JSON` export templates are not supported by the live sample preview endpoint.)
+5. **Automatic bundle explosion & batch actions:** Download single documents from **Order Detail** or batch-print/export from the Orders list. Packing Slip and Pick List templates automatically expand `ExplodeComponents` Product Bundles into underlying component SKUs and pick quantities ([Product Bundles](../products/bundles.md)).
 
 ```csharp
 // Render a PDF invoice, packing slip, or batch print pack via IOrderDocumentRenderer
@@ -62,7 +64,7 @@ var pdf = await orderDocumentRenderer.RenderInvoicePdfAsync(
 // pdf.Content (byte[]), pdf.ContentType ("application/pdf"), pdf.FileName
 ```
 
-Use `IOrderExportRenderer` for batch CSV/XML exports. Configure invoice number templates (`INV-{YYYY}-{MM}-{SEQ:0000}`) in **Configuration &amp; Developer &rarr; Store Settings &rarr; Store**, or replace `IInvoiceNumberGenerator` in DI for ERP-synchronized numbering.
+Use `IOrderExportRenderer` for batch CSV/XML/JSON exports. Configure invoice number templates (`INV-{YYYY}-{MM}-{SEQ:0000}`) in **Merchello → Configuration → Store Settings → Store & Operations → Store & Currency**, or replace `IInvoiceNumberGenerator` in DI for ERP-synchronized numbering.
 
 ## PDF Generation (`IPdfService`)
 
@@ -75,16 +77,20 @@ PDF rendering is split into two layers:
 
 | Method | Signature / Behaviour |
 |--------|-----------------------|
-| `CreateDocument` | `CreateDocument(string title, PdfPageSize pageSize = PdfPageSize.A4)`: sets `PdfDocument` metadata (`Author = "Merchello"`). |
-| `AddPage` | `AddPage(PdfDocument document)`: adds an A4 page and returns `(PdfPage Page, XGraphics Graphics)`. |
-| `DrawHeader` | `DrawHeader(graphics, page, title, companyName, companyAddress?)`: title top-left, company/multi-line address top-right, divider line, returns next `Y`. |
-| `DrawTable` | `DrawTable(graphics, startY, columns, rows, leftMargin = 40)`: gray header (`0.9`), alternating row shading (`0.97`), cell alignment (`Left`/`Center`/`Right`), automatic word-wrapping (breaks on spaces, `-`, `_`, `/`, `.`), bottom border, returns `Y + 10`. |
-| `DrawFooter` | `DrawFooter(graphics, page, pageNumber, totalPages, generatedDate)`: `Page X of Y` centered and `Generated: dd MMM yyyy HH:mm` right-aligned. |
+| `CreateDocument` | `CreateDocument(string title, PdfPageSize pageSize = PdfPageSize.A4)`: sets `PdfDocument` metadata (`Author = "Merchello"`) and binds the default page size (`A4`, `Letter`, or `Legal`). |
+| `AddPage` | `AddPage(PdfDocument document)` / `AddPage(PdfDocument document, PdfPageSize pageSize)`: adds a page sized to `A4`, `Letter`, or `Legal` and returns `(PdfPage Page, XGraphics Graphics)`. |
+| `DrawHeader` | `DrawHeader(graphics, page, title, companyName, companyAddress?, branding?)`: title top-left, optional proportionally scaled store/template logo (`PdfHeaderBranding.LogoBytes`), colored status stamp pill (`PdfStatusStamp`), company/address + optional `VAT / Tax Reg` line top-right, divider line, returns next `Y`. |
+| `DrawTable` | `DrawTable(graphics, startY, columns, rows, leftMargin = 40)` / `DrawTable(..., string? accentColorHex)`: gray or accent-tinted header, alternating row shading (`0.97`), cell alignment (`Left`/`Center`/`Right`), automatic word-wrapping (breaks on spaces, `-`, `_`, `/`, `.`), bottom border, returns `Y + 10`. |
+| `DrawPaginatedTable` | `DrawPaginatedTable(document, page, graphics, startY, columns, rows, leftMargin, accentColorHex, footerReservedHeight, drawContinuationHeader, onPageAdded?)`: automatically paginates onto continuation pages before colliding with the reserved footer height, repeating the table header on each new page, and returns `(PdfPage Page, XGraphics Graphics, double NextY)`. |
+| `DrawFooter` | `DrawFooter(graphics, page, pageNumber, totalPages, generatedDate, footerNotes?)`: optional wrapped multi-line footer notes above a subtle divider, plus `Page X of Y` centered and `Generated: dd MMM yyyy HH:mm` right-aligned. |
+| `MeasureFooterHeight` | `MeasureFooterHeight(graphics, page, footerNotes?)`: measures the reserved vertical height (in points) needed at the bottom of a page for the footer and optional wrapped notes, including spacing above the divider. |
+| `MeasureWrappedTextHeight` | `MeasureWrappedTextHeight(graphics, text, maxWidth, font?, lineHeight = 14.0)`: measures the vertical height (in points) required to render word-wrapped multi-line text within `maxWidth`. |
+| `DrawWrappedText` | `DrawWrappedText(graphics, text, x, startY, maxWidth, font?, brush?, lineHeight = 14.0)`: draws word-wrapped multi-line text within `maxWidth` and returns the next `Y` position below the text. |
 | `DrawText` | `DrawText(graphics, text, x, y, font?, brush?)`: defaults to `Fonts.Body` and `XBrushes.Black`. |
 | `DrawLine` | `DrawLine(graphics, y, leftMargin, rightMargin, page, thickness = 0.5)`: light-gray horizontal rule. |
 | `SaveToBytes` | `SaveToBytes(PdfDocument document)`: serializes to `byte[]`. |
 
-### Embedded Fonts (`Liberation Sans`) &amp; Margins
+### Embedded Fonts (`Liberation Sans`) & Margins
 
 `PdfService` registers `EmbeddedFontResolver` in its static constructor (when `GlobalFontSettings.FontResolver` is unset) using embedded **Liberation Sans** (metrically compatible with Arial), guaranteeing identical output across Windows, macOS, Linux, and Docker without system fonts. Default `pdfService.Margins`: `40` pt on `Left`, `Right`, `Top`, `Bottom`.
 
@@ -133,10 +139,10 @@ public class PackingSlipService(IPdfService pdfService)
 
 | File | Description |
 |------|-------------|
-| `src/Merchello.Core/Shared/Services/PdfService.cs` / `Interfaces/IPdfService.cs` | `IPdfService` implementation &amp; contract |
+| `src/Merchello.Core/Shared/Services/PdfService.cs` / `Interfaces/IPdfService.cs` | `IPdfService` implementation & contract |
 | `src/Merchello.Core/Shared/Services/EmbeddedFontResolver.cs` | Embedded Liberation Sans font resolver |
 | `src/Merchello.Core/Shared/Services/Models/PdfFonts.cs` | Font set (`PdfMargins`, `PdfTableColumn`, `PdfTextAlignment`, `PdfPageSize` in same folder) |
-| `src/Merchello.Core/Accounting/Services/StatementService.cs` | Customer statement PDF &amp; outstanding balances |
+| `src/Merchello.Core/Accounting/Services/StatementService.cs` | Customer statement PDF & outstanding balances |
 
 ## Related Guides
 

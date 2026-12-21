@@ -23,6 +23,20 @@ public interface IEmailService
         CancellationToken ct = default) where TNotification : MerchelloNotification;
 
     /// <summary>
+    /// Queues an email for delivery with an optional literal recipient override (bypassing token expansion
+    /// and CC/BCC) and optional suppression of review-provider AFS BCC enrichment (for manual resends).
+    /// </summary>
+    Task<OutboundDelivery> QueueDeliveryAsync<TNotification>(
+        EmailConfiguration config,
+        TNotification notification,
+        Guid? entityId,
+        string? entityType,
+        string? toOverride,
+        bool suppressReviewAfs,
+        CancellationToken ct = default) where TNotification : MerchelloNotification
+        => QueueDeliveryAsync(config, notification, entityId, entityType, ct);
+
+    /// <summary>
     /// Attempts immediate delivery of a queued email within a short bounded timeout budget
     /// (falling back gracefully to background OutboundDeliveryJob retry on failure or timeout).
     /// </summary>

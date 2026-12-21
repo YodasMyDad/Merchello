@@ -31,4 +31,14 @@ public class UpdateShipmentStatusParameters
     /// Tracking URL (optional, typically set when transitioning to Shipped)
     /// </summary>
     public string? TrackingUrl { get; set; }
+
+    /// <summary>
+    /// Optional name of the person who collected a local pickup order (when transitioning to PickedUp).
+    /// </summary>
+    public string? PickedUpBy { get; set; }
+
+    /// <summary>
+    /// Staff username/display name who confirmed pickup handoff (when transitioning to PickedUp).
+    /// </summary>
+    public string? PickupConfirmedByUser { get; set; }
 }

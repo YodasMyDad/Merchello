@@ -8,6 +8,7 @@ public class DataSyncMigrationOverviewDto
     public int ShippingOptionCount { get; set; }
     public int CustomerCount { get; set; }
     public int CustomerAddressCount { get; set; }
+    public int PendingActivationCustomerCount { get; set; }
     public int TotalInvoiceCount { get; set; }
     public int ImportedInvoiceCount { get; set; }
     public int ReviewCount { get; set; }

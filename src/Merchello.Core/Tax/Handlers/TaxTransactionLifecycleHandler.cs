@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using Merchello.Core.Accounting.Extensions;
@@ -8,7 +9,9 @@ using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications;
+using Merchello.Core.Notifications.Aggregate;
 using Merchello.Core.Notifications.Invoice;
+using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
@@ -51,19 +54,70 @@ public class TaxTransactionLifecycleHandler(
     IMerchelloMultiStoreService? multiStoreService = null)
     : INotificationAsyncHandler<PaymentCreatedNotification>,
       INotificationAsyncHandler<PaymentCapturedNotification>,
+      INotificationAsyncHandler<OrderStatusChangedNotification>,
+      INotificationAsyncHandler<InvoiceAggregateChangedNotification>,
       INotificationAsyncHandler<InvoiceCancelledNotification>,
       INotificationAsyncHandler<PaymentRefundedNotification>
 {
+    private static readonly ConcurrentDictionary<Guid, InvoiceLockEntry> InvoiceLocks = new();
+    private static readonly Lock InvoiceLockTableGuard = new();
+
+    private sealed class InvoiceLockEntry
+    {
+        public SemaphoreSlim Semaphore { get; } = new(1, 1);
+        public int RefCount;
+    }
+
+    private sealed class InvoiceLockLease(Guid invoiceId, InvoiceLockEntry entry) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                ReleaseInvoiceLockReference(invoiceId, entry, releaseSemaphore: true);
+            }
+        }
+    }
+
     public Task HandleAsync(PaymentCreatedNotification notification, CancellationToken cancellationToken)
         => HandlePaymentSettledAsync(notification.Payment, cancellationToken);
 
     public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken cancellationToken)
         => HandlePaymentSettledAsync(notification.Payment, cancellationToken);
 
+    public async Task HandleAsync(OrderStatusChangedNotification notification, CancellationToken cancellationToken)
+    {
+        if (notification.OldStatus != OrderStatus.OnHold ||
+            notification.NewStatus is OrderStatus.OnHold or OrderStatus.Cancelled ||
+            notification.Order.InvoiceId == Guid.Empty)
+        {
+            return;
+        }
+
+        await CommitInvoiceIfEligibleAsync(notification.Order.InvoiceId, cancellationToken);
+    }
+
+    public async Task HandleAsync(InvoiceAggregateChangedNotification notification, CancellationToken cancellationToken)
+    {
+        if (notification.ChangeType != AggregateChangeType.Updated ||
+            notification.Source != AggregateChangeSource.Invoice ||
+            notification.Invoice == null ||
+            notification.Invoice.Id == Guid.Empty)
+        {
+            return;
+        }
+
+        await AmendCommittedInvoiceIfNeededAsync(notification.Invoice.Id, cancellationToken);
+    }
+
     public async Task HandleAsync(InvoiceCancelledNotification notification, CancellationToken cancellationToken)
     {
         try
         {
+            using var invoiceLock = await AcquireInvoiceLockAsync(notification.Invoice.Id, cancellationToken);
+
             var invoice = await invoiceService.GetInvoiceAsync(notification.Invoice.Id, cancellationToken)
                 ?? notification.Invoice;
 
@@ -116,13 +170,15 @@ public class TaxTransactionLifecycleHandler(
                 return;
             }
 
+            var currentRevision = GetExtendedDataInt(invoice, TaxLifecycleExtendedDataKeys.AmendmentSequence);
             var result = await lifecycleProvider.VoidTransactionAsync(
                 new TaxTransactionVoidRequest
                 {
                     InvoiceId = invoice.Id,
                     InvoiceNumber = invoice.InvoiceNumber,
                     TransactionId = transactionId,
-                    Reason = notification.Reason
+                    Reason = notification.Reason,
+                    ReferenceSuffix = currentRevision > 0 ? $"rev-{currentRevision}-cancel" : null
                 },
                 cancellationToken);
 
@@ -170,6 +226,8 @@ public class TaxTransactionLifecycleHandler(
                 return;
             }
 
+            using var invoiceLock = await AcquireInvoiceLockAsync(refundPayment.InvoiceId, cancellationToken);
+
             var invoice = await invoiceService.GetInvoiceAsync(refundPayment.InvoiceId, cancellationToken);
             if (invoice == null)
             {
@@ -213,7 +271,7 @@ public class TaxTransactionLifecycleHandler(
             var priorRefundPayments = payments
                 .Where(p => p.Id != refundPayment.Id &&
                             p.PaymentSuccess &&
-                            p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund)
+                            p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund or PaymentType.Chargeback)
                 .ToList();
             var priorRefundedTotal = currencyService.Round(
                 priorRefundPayments.Sum(p => Math.Abs(p.Amount)),
@@ -461,24 +519,44 @@ public class TaxTransactionLifecycleHandler(
             CancellationToken.None);
     }
 
-    private async Task HandlePaymentSettledAsync(Payment payment, CancellationToken cancellationToken)
+    private Task HandlePaymentSettledAsync(Payment payment, CancellationToken cancellationToken)
     {
         if (!payment.PaymentSuccess || payment.PaymentType != PaymentType.Payment)
         {
-            return;
+            return Task.CompletedTask;
         }
 
+        return CommitInvoiceIfEligibleAsync(payment.InvoiceId, cancellationToken, payment.Id);
+    }
+
+    private async Task CommitInvoiceIfEligibleAsync(
+        Guid invoiceId,
+        CancellationToken cancellationToken,
+        Guid? triggerPaymentId = null)
+    {
         try
         {
-            var paymentStatus = await paymentService.GetInvoicePaymentStatusAsync(payment.InvoiceId, cancellationToken);
+            using var invoiceLock = await AcquireInvoiceLockAsync(invoiceId, cancellationToken);
+
+            var paymentStatus = await paymentService.GetInvoicePaymentStatusAsync(invoiceId, cancellationToken);
             if (paymentStatus != InvoicePaymentStatus.Paid)
             {
                 return;
             }
 
-            var invoice = await invoiceService.GetInvoiceAsync(payment.InvoiceId, cancellationToken);
-            if (invoice == null)
+            var invoice = await invoiceService.GetInvoiceAsync(invoiceId, cancellationToken);
+            if (invoice == null || invoice.IsDeleted || invoice.IsCancelled)
             {
+                return;
+            }
+
+            // Defer external tax commit while any order is OnHold (e.g. active post-purchase upsell window
+            // or manual review hold) so the final post-upsell invoice is committed once when released.
+            if (invoice.Orders?.Any(o => o.Status == OrderStatus.OnHold) == true)
+            {
+                logger.LogDebug(
+                    "Deferring external tax commit for invoice {InvoiceId} while one or more orders remain OnHold.",
+                    invoice.Id);
                 return;
             }
 
@@ -514,13 +592,15 @@ public class TaxTransactionLifecycleHandler(
             var isTaxExempt = GetExtendedDataBool(invoice, Constants.ExtendedDataKeys.IsTaxExempt);
             var taxExemptionNumber = GetExtendedDataString(invoice, Constants.ExtendedDataKeys.TaxExemptionNumber);
             var extendedData = ExtractTaxProviderExtendedData(invoice);
+            var initialTransactionId = GetExtendedDataString(invoice, Constants.ExtendedDataKeys.TaxProviderTransactionId);
+            var fingerprint = BuildCommittedFingerprint(providerAlias, initialTransactionId, summary);
 
             var result = await lifecycleProvider.CommitTransactionAsync(
                 new TaxTransactionCommitRequest
                 {
                     InvoiceId = invoice.Id,
                     InvoiceNumber = invoice.InvoiceNumber,
-                    TransactionId = GetExtendedDataString(invoice, Constants.ExtendedDataKeys.TaxProviderTransactionId),
+                    TransactionId = initialTransactionId,
                     CurrencyCode = invoice.CurrencyCode,
                     TransactionDateUtc = invoice.DateCreated == default ? DateTime.UtcNow : invoice.DateCreated,
                     SubTotal = summary.NetSubTotal,
@@ -562,6 +642,8 @@ public class TaxTransactionLifecycleHandler(
                     {
                         data[Constants.ExtendedDataKeys.TaxProviderRecordedTransactionId] = result.TransactionId;
                     }
+                    data[TaxLifecycleExtendedDataKeys.CommittedFingerprint] = fingerprint;
+                    data.Remove(TaxLifecycleExtendedDataKeys.ReconciliationRequired);
                 },
                 CancellationToken.None);
         }
@@ -569,9 +651,199 @@ public class TaxTransactionLifecycleHandler(
         {
             logger.LogError(
                 ex,
-                "Error synchronizing tax transaction commit for paid invoice {InvoiceId} after payment {PaymentId}.",
-                payment.InvoiceId,
-                payment.Id);
+                "Error synchronizing tax transaction commit for paid invoice {InvoiceId} (trigger payment {PaymentId}).",
+                invoiceId,
+                triggerPaymentId);
+        }
+    }
+
+    private async Task AmendCommittedInvoiceIfNeededAsync(Guid invoiceId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var invoiceLock = await AcquireInvoiceLockAsync(invoiceId, cancellationToken);
+
+            var invoice = await invoiceService.GetInvoiceAsync(invoiceId, cancellationToken);
+            if (invoice == null || invoice.IsDeleted || invoice.IsCancelled)
+            {
+                return;
+            }
+
+            if (invoice.Orders?.Any(o => o.Status == OrderStatus.OnHold) == true)
+            {
+                return;
+            }
+
+            var providerAlias = GetExtendedDataString(invoice, Constants.ExtendedDataKeys.TaxProviderAlias);
+            if (string.IsNullOrWhiteSpace(providerAlias) ||
+                string.Equals(providerAlias, "manual", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(GetExtendedDataString(invoice, Constants.ExtendedDataKeys.TaxProviderCommittedAtUtc)) ||
+                !string.IsNullOrWhiteSpace(GetExtendedDataString(invoice, Constants.ExtendedDataKeys.TaxProviderVoidedAtUtc)))
+            {
+                return;
+            }
+
+            var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(invoice.StoreId, multiStoreService, cancellationToken);
+            using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+            var lifecycleProvider = await ResolveLifecycleProviderAsync(providerAlias, cancellationToken);
+            if (lifecycleProvider == null)
+            {
+                return;
+            }
+
+            var destinationAddress = ResolveEffectiveDestinationAddress(invoice);
+            if (destinationAddress == null)
+            {
+                return;
+            }
+
+            var shippingPricesIncludeTax = await ResolveShippingPricesIncludeTaxAsync(invoice, cancellationToken);
+            var summary = await BuildInvoiceTaxSummaryAsync(invoice, shippingPricesIncludeTax, cancellationToken);
+            var newTransactionId = GetExtendedDataString(invoice, Constants.ExtendedDataKeys.TaxProviderTransactionId);
+            var recordedTransactionId = GetExtendedDataString(invoice, Constants.ExtendedDataKeys.TaxProviderRecordedTransactionId);
+            var currentFingerprint = BuildCommittedFingerprint(providerAlias, newTransactionId, summary);
+            var previousFingerprint = GetExtendedDataString(invoice, TaxLifecycleExtendedDataKeys.CommittedFingerprint);
+
+            if (!string.IsNullOrWhiteSpace(previousFingerprint) &&
+                string.Equals(previousFingerprint, currentFingerprint, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            var recordedRefundIds = ParseRecordedRefundIds(invoice);
+            var payments = invoice.Payments?.ToList()
+                ?? (await paymentService.GetPaymentsForInvoiceAsync(invoice.Id, cancellationToken))?.ToList()
+                ?? [];
+            var (_, totalRefunded, _) = ResolvePaymentTotals(invoice, payments);
+            if (recordedRefundIds.Count > 0 || totalRefunded > 0m)
+            {
+                logger.LogWarning(
+                    "Committed invoice {InvoiceId} on tax provider '{ProviderAlias}' was edited after partial/full refund(s); manual tax reconciliation is required.",
+                    invoice.Id,
+                    providerAlias);
+                await PersistInvoiceExtendedDataAsync(
+                    invoice.Id,
+                    data => data[TaxLifecycleExtendedDataKeys.ReconciliationRequired] = true,
+                    CancellationToken.None);
+                return;
+            }
+
+            var originAddress = await ResolveOriginAddressAsync(invoice, cancellationToken);
+            var isTaxExempt = GetExtendedDataBool(invoice, Constants.ExtendedDataKeys.IsTaxExempt);
+            var taxExemptionNumber = GetExtendedDataString(invoice, Constants.ExtendedDataKeys.TaxExemptionNumber);
+            var extendedData = ExtractTaxProviderExtendedData(invoice);
+            var currentRevision = GetExtendedDataInt(invoice, TaxLifecycleExtendedDataKeys.AmendmentSequence);
+            var nextRevision = currentRevision + 1;
+
+            var requiresReplaceViaVoidAndRecommit =
+                !string.IsNullOrWhiteSpace(recordedTransactionId) &&
+                !string.IsNullOrWhiteSpace(newTransactionId) &&
+                !string.Equals(recordedTransactionId, newTransactionId, StringComparison.Ordinal);
+
+            if (requiresReplaceViaVoidAndRecommit)
+            {
+                var voidResult = await lifecycleProvider.VoidTransactionAsync(
+                    new TaxTransactionVoidRequest
+                    {
+                        InvoiceId = invoice.Id,
+                        InvoiceNumber = invoice.InvoiceNumber,
+                        TransactionId = recordedTransactionId!,
+                        Reason = "Invoice edited",
+                        ReferenceSuffix = $"rev-{nextRevision}"
+                    },
+                    cancellationToken);
+
+                if (!voidResult.Success)
+                {
+                    logger.LogWarning(
+                        "External tax provider '{ProviderAlias}' failed to void prior committed transaction '{RecordedTransactionId}' while amending edited invoice {InvoiceId}: {Error}",
+                        providerAlias,
+                        recordedTransactionId,
+                        invoice.Id,
+                        voidResult.ErrorMessage ?? "Unknown error");
+                    await PersistInvoiceExtendedDataAsync(
+                        invoice.Id,
+                        data => data[TaxLifecycleExtendedDataKeys.ReconciliationRequired] = true,
+                        CancellationToken.None);
+                    return;
+                }
+
+                extendedData = extendedData != null
+                    ? new Dictionary<string, string>(extendedData, StringComparer.OrdinalIgnoreCase)
+                    : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                extendedData[TaxLifecycleExtendedDataKeys.AmendmentSequence] = nextRevision.ToString(CultureInfo.InvariantCulture);
+            }
+
+            var commitResult = await lifecycleProvider.CommitTransactionAsync(
+                new TaxTransactionCommitRequest
+                {
+                    InvoiceId = invoice.Id,
+                    InvoiceNumber = invoice.InvoiceNumber,
+                    TransactionId = newTransactionId ?? recordedTransactionId,
+                    CurrencyCode = invoice.CurrencyCode,
+                    TransactionDateUtc = invoice.DateCreated == default ? DateTime.UtcNow : invoice.DateCreated,
+                    SubTotal = summary.NetSubTotal,
+                    ShippingAmount = summary.NetShipping,
+                    TotalTax = summary.ProviderTotalTax,
+                    ShippingAddress = destinationAddress,
+                    BillingAddress = invoice.BillingAddress,
+                    OriginAddress = originAddress,
+                    CustomerId = invoice.CustomerId == Guid.Empty ? null : invoice.CustomerId,
+                    CustomerEmail = invoice.BillingAddress?.Email,
+                    IsTaxExempt = isTaxExempt,
+                    TaxExemptionNumber = taxExemptionNumber,
+                    LineItems = summary.LineItems,
+                    ExtendedData = extendedData
+                },
+                cancellationToken);
+
+            if (!commitResult.Success)
+            {
+                logger.LogWarning(
+                    "External tax provider '{ProviderAlias}' failed to re-commit edited invoice {InvoiceId}: {Error}",
+                    providerAlias,
+                    invoice.Id,
+                    commitResult.ErrorMessage ?? "Unknown error");
+                await PersistInvoiceExtendedDataAsync(
+                    invoice.Id,
+                    data => data[TaxLifecycleExtendedDataKeys.ReconciliationRequired] = true,
+                    CancellationToken.None);
+                return;
+            }
+
+            if (commitResult.Skipped)
+            {
+                return;
+            }
+
+            await PersistInvoiceExtendedDataAsync(
+                invoice.Id,
+                data =>
+                {
+                    data[Constants.ExtendedDataKeys.TaxProviderCommittedAtUtc] = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+                    if (!string.IsNullOrWhiteSpace(commitResult.TransactionId))
+                    {
+                        data[Constants.ExtendedDataKeys.TaxProviderRecordedTransactionId] = commitResult.TransactionId;
+                    }
+                    if (requiresReplaceViaVoidAndRecommit)
+                    {
+                        data[TaxLifecycleExtendedDataKeys.AmendmentSequence] = nextRevision;
+                    }
+                    data[TaxLifecycleExtendedDataKeys.CommittedFingerprint] = currentFingerprint;
+                    data.Remove(TaxLifecycleExtendedDataKeys.ReconciliationRequired);
+                },
+                CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(
+                ex,
+                "Error synchronizing tax transaction amendment for edited invoice {InvoiceId}.",
+                invoiceId);
         }
     }
 
@@ -1423,6 +1695,78 @@ public class TaxTransactionLifecycleHandler(
             default:
                 return false;
         }
+    }
+
+    private static async Task<IDisposable> AcquireInvoiceLockAsync(Guid invoiceId, CancellationToken cancellationToken)
+    {
+        InvoiceLockEntry entry;
+        lock (InvoiceLockTableGuard)
+        {
+            entry = InvoiceLocks.GetOrAdd(invoiceId, _ => new InvoiceLockEntry());
+            entry.RefCount++;
+        }
+
+        try
+        {
+            await entry.Semaphore.WaitAsync(cancellationToken);
+            return new InvoiceLockLease(invoiceId, entry);
+        }
+        catch
+        {
+            ReleaseInvoiceLockReference(invoiceId, entry, releaseSemaphore: false);
+            throw;
+        }
+    }
+
+    private static void ReleaseInvoiceLockReference(Guid invoiceId, InvoiceLockEntry entry, bool releaseSemaphore)
+    {
+        var shouldDispose = false;
+        lock (InvoiceLockTableGuard)
+        {
+            if (releaseSemaphore)
+            {
+                entry.Semaphore.Release();
+            }
+
+            entry.RefCount--;
+            if (entry.RefCount == 0 && InvoiceLocks.TryGetValue(invoiceId, out var current) && ReferenceEquals(current, entry))
+            {
+                InvoiceLocks.TryRemove(invoiceId, out _);
+                shouldDispose = true;
+            }
+        }
+
+        if (shouldDispose)
+        {
+            entry.Semaphore.Dispose();
+        }
+    }
+
+    private static string BuildCommittedFingerprint(
+        string providerAlias,
+        string? transactionId,
+        InvoiceTaxSummary summary)
+    {
+        return FormattableString.Invariant(
+            $"{providerAlias.Trim().ToLowerInvariant()}|{transactionId ?? string.Empty}|{summary.NetSubTotal:F4}|{summary.NetShipping:F4}|{summary.ProviderTotalTax:F4}|{summary.LineItems.Count}");
+    }
+
+    private static int GetExtendedDataInt(Invoice invoice, string key)
+    {
+        if (invoice.ExtendedData == null || !invoice.ExtendedData.TryGetValue(key, out var raw))
+        {
+            return 0;
+        }
+
+        var unwrapped = raw?.UnwrapJsonElement();
+        return unwrapped switch
+        {
+            int i => i,
+            long l when l is >= int.MinValue and <= int.MaxValue => (int)l,
+            decimal d => (int)d,
+            string s when int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) => parsed,
+            _ => 0
+        };
     }
 
     private static HashSet<string> ParseRecordedRefundIds(Invoice invoice)

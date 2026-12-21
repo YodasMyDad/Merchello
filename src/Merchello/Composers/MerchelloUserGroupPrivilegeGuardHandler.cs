@@ -1,12 +1,15 @@
+using Merchello.Authorization;
 using Merchello.Core.Authorization;
 using Merchello.Core.Authorization.Models;
 using Merchello.Core.Authorization.Services;
 using Merchello.Core.Authorization.Services.Interfaces;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core.Events;
 using Umbraco.Cms.Core.Models.Membership;
 using Umbraco.Cms.Core.Notifications;
 using Umbraco.Cms.Core.Security;
+using Umbraco.Cms.Core.Security.Authorization;
 using Umbraco.Cms.Core.Services;
 
 namespace Merchello.Composers;
@@ -20,17 +23,73 @@ public sealed class MerchelloUserGroupPrivilegeGuardHandler(
     IBackOfficeSecurityAccessor backOfficeSecurityAccessor,
     IMerchelloPermissionEvaluator permissionEvaluator,
     IUserGroupService userGroupService,
-    ILogger<MerchelloUserGroupPrivilegeGuardHandler> logger)
+    ILogger<MerchelloUserGroupPrivilegeGuardHandler> logger,
+    IHttpContextAccessor? httpContextAccessor = null,
+    IAuthorizationHelper? authorizationHelper = null)
     : INotificationAsyncHandler<UserGroupSavingNotification>
 {
+    private static readonly AsyncLocal<int> TrustedStartupScopeDepth = new();
+
+    /// <summary>
+    /// Marks the current async execution flow as a trusted Merchello startup user-group update
+    /// (such as <see cref="EnsureAdminSectionAccessHandler"/> or <see cref="EnsureMerchelloPermissionsHandler"/>)
+    /// so in-process Umbraco installer restarts (where <see cref="HttpContext"/> belongs to the installer request
+    /// and no Backoffice user is signed in yet) are permitted without weakening fail-closed HTTP enforcement.
+    /// </summary>
+    internal static IDisposable BeginTrustedStartupScope()
+    {
+        TrustedStartupScopeDepth.Value++;
+        return new TrustedStartupScopeHandle();
+    }
+
     public async Task HandleAsync(UserGroupSavingNotification notification, CancellationToken cancellationToken)
     {
         try
         {
-            var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
-            if (currentUser == null || permissionEvaluator.IsAdministrator(currentUser))
+            var httpContext = httpContextAccessor?.HttpContext;
+            var httpUser = httpContext?.User;
+            var currentUser = GlobalResourceAuthorizationHelper.GetCurrentBackOfficeUser(
+                backOfficeSecurityAccessor,
+                authorizationHelper,
+                httpUser);
+
+            if (currentUser == null)
             {
-                // System/startup operations and Umbraco Administrators are exempt.
+                // System/startup operations either have no active HTTP request or run inside an explicit
+                // internal trusted startup scope (for example during Umbraco's interactive web installer
+                // in-process restart where HttpContext belongs to POST /umbraco/management/api/v1/install/setup).
+                if (httpContext == null || TrustedStartupScopeDepth.Value > 0)
+                {
+                    return;
+                }
+
+                // Any authenticated HTTP request (e.g. Management API / OpenIddict / M2M API key) whose
+                // Backoffice user cannot be resolved MUST fail closed; unauthenticated requests (e.g. Umbraco
+                // installer before first login) must still fail closed if any Merchello verbs/caps are touched.
+                var isAuthenticatedRequest = httpUser?.Identity?.IsAuthenticated == true;
+                var touchesMerchelloPrivileges = notification.SavedEntities.Any(g =>
+                    (g.Permissions?.Any(MerchelloPermissions.IsMerchelloPermission) ?? false) ||
+                    (g.GranularPermissions?.OfType<MerchelloRefundCapGranularPermission>().Any() ?? false));
+
+                if (isAuthenticatedRequest || touchesMerchelloPrivileges)
+                {
+                    logger.LogWarning(
+                        "Blocked UserGroupSavingNotification during HTTP request ({Method} {Path}) because the acting Backoffice user could not be resolved.",
+                        httpContext.Request?.Method,
+                        httpContext.Request?.Path.Value);
+
+                    notification.CancelOperation(new EventMessage(
+                        "Security",
+                        "Unable to resolve the acting Backoffice user to validate Merchello privilege boundaries. Save cancelled.",
+                        EventMessageType.Error));
+                }
+
+                return;
+            }
+
+            if (permissionEvaluator.IsAdministrator(currentUser))
+            {
+                // Umbraco Administrators are exempt.
                 return;
             }
 
@@ -200,4 +259,20 @@ public sealed class MerchelloUserGroupPrivilegeGuardHandler(
         left.MaxRefundAmount == right.MaxRefundAmount &&
         left.EnforcePerInvoiceCumulative == right.EnforcePerInvoiceCumulative &&
         string.Equals(left.CurrencyCode, right.CurrencyCode, StringComparison.OrdinalIgnoreCase);
+
+    private sealed class TrustedStartupScopeHandle : IDisposable
+    {
+        private bool _disposed;
+
+        public void Dispose()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            TrustedStartupScopeDepth.Value = Math.Max(0, TrustedStartupScopeDepth.Value - 1);
+        }
+    }
 }

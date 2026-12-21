@@ -17,6 +17,7 @@ import {
   isProtectedOrderProperty,
   sortExtensionManifests,
 } from "@extensions/types/extension.types.js";
+import { localizeTerm } from "@localization/utils/localize.js";
 
 /**
  * Renders registered `merchelloAnalyticsWidget` extensions on the Analytics dashboard,
@@ -259,8 +260,11 @@ export class MerchelloOrderLineActionsSlotElement extends UmbElementMixin(LitEle
     } catch (err) {
       this.#notificationContext?.peek("danger", {
         data: {
-          headline: `${manifest.meta.label} failed`,
-          message: err instanceof Error ? err.message : "Extension action threw an error.",
+          headline: localizeTerm(this, "merchelloCommon_extensionActionFailed", "%0% failed", manifest.meta.label),
+          message:
+            err instanceof Error
+              ? err.message
+              : localizeTerm(this, "merchelloCommon_extensionActionError", "Extension action threw an error."),
         },
       });
     }
@@ -347,7 +351,9 @@ export class MerchelloOrderPropertiesSlotElement extends UmbElementMixin(LitElem
     }
 
     return html`
-      <uui-box headline="Custom Order Properties" class="custom-properties-box">
+      <uui-box
+        headline=${localizeTerm(this, "merchelloOrders_customOrderProperties", "Custom Order Properties")}
+        class="custom-properties-box">
         ${this._manifests.map((m) => {
           const isProtected = isProtectedOrderProperty(m, this.protectedExtendedData);
           const isReadOnly = this.readonly || isProtected;
@@ -360,7 +366,9 @@ export class MerchelloOrderPropertiesSlotElement extends UmbElementMixin(LitElem
             <div class="prop-row" data-extension-alias=${m.alias}>
               <label class="prop-label">
                 <span>${m.meta.label}</span>
-                ${isProtected ? html`<uui-tag look="secondary">Protected (Read-Only)</uui-tag>` : nothing}
+                ${isProtected
+                  ? html`<uui-tag look="secondary">${localizeTerm(this, "merchelloOrders_protectedReadOnly", "Protected (Read-Only)")}</uui-tag>`
+                  : nothing}
               </label>
               ${m.meta.description ? html`<small class="prop-desc">${m.meta.description}</small>` : nothing}
               <uui-input
@@ -463,8 +471,11 @@ export class MerchelloBulkActionsSlotElement extends UmbElementMixin(LitElement)
     } catch (err) {
       this.#notificationContext?.peek("danger", {
         data: {
-          headline: `${manifest.meta.label} failed`,
-          message: err instanceof Error ? err.message : "Bulk extension action threw an error.",
+          headline: localizeTerm(this, "merchelloCommon_extensionActionFailed", "%0% failed", manifest.meta.label),
+          message:
+            err instanceof Error
+              ? err.message
+              : localizeTerm(this, "merchelloCommon_bulkExtensionActionError", "Bulk extension action threw an error."),
         },
       });
     }

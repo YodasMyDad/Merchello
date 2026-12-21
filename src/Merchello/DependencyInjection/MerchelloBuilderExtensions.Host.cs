@@ -1,14 +1,17 @@
 using System.Net;
 using System.Threading.RateLimiting;
+using Merchello.Authentication;
 using Merchello.Authorization;
 using Merchello.Authorization.Mapping;
 using Merchello.Composers;
+using Merchello.Core.ApiKeys.Security;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Extensions;
 using Merchello.Middleware;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -35,6 +38,11 @@ internal static partial class MerchelloBuilderExtensions
     {
         // Dedicated section & granular RBAC authorization policies for Merchello backoffice APIs and SignalR hubs
         builder.Services.TryAddSingleton<IMerchelloStartupState, MerchelloStartupState>();
+        builder.Services
+            .AddAuthentication()
+            .AddScheme<AuthenticationSchemeOptions, CommerceApiKeyAuthenticationHandler>(
+                CommerceApiKeyAuthenticationDefaults.AuthenticationScheme,
+                _ => { });
         builder.Services.AddSingleton<IAuthorizationHandler, MerchelloSectionAuthorizationHandler>();
         builder.Services.AddSingleton<IAuthorizationHandler, MerchelloPermissionAuthorizationHandler>();
         builder.Services.AddAuthorization(MerchelloAuthorizationPolicies.Register);
@@ -209,12 +217,15 @@ internal static partial class MerchelloBuilderExtensions
                     }
 
                     app.UseMiddleware<MerchelloMigrationReadinessMiddleware>();
+                    app.UseMiddleware<CommerceApiKeyMiddleware>();
                 },
                 postPipeline: app =>
                 {
                     app.UseRateLimiter();
                     app.UseMiddleware<MerchelloStoreContextMiddleware>();
+                    app.UseOrderAttribution();
                     app.UseGoogleAutoDiscount();
+                    app.UseDiscountLinks();
                     app.UseAgentAuthentication();
                 },
                 endpoints: app => app.UseEndpoints(endpoints => endpoints.MapMerchelloHubs()))));

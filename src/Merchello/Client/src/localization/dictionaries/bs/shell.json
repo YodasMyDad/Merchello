@@ -59,7 +59,14 @@
     "estimatedAbbrev": "proc.",
     "calculatedAtCheckout": "Izračunava se na naplati",
     "addSelected": "Dodaj odabrano",
-    "addSelectedCount": "Dodaj odabrano (%0%)"
+    "addSelectedCount": "Dodaj odabrano (%0%)",
+    "searchEntityProduct": "Proizvod",
+    "searchEntityOrder": "Narudžba",
+    "searchEntityCustomer": "Kupac",
+    "searchEntityDiscount": "Popust",
+    "searchEntityDraftOrder": "Nacrt narudžbe",
+    "searchFailedHeadline": "Pretraga nije uspjela",
+    "searchFailedMessage": "Trenutno nije moguće pretraživati Merchello."
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Učitavanje pregleda prodavnice nije uspjelo.",
@@ -443,7 +450,10 @@
     "colWebhookUrl": "Webhook URL prodavnice",
     "storeOverride": "Zamjena prodavnice",
     "inheritsGlobal": "Nasljeđuje globalno",
-    "copyWebhookUrl": "Kopiraj webhook URL"
+    "copyWebhookUrl": "Kopiraj webhook URL",
+    "discardInspectorUnsavedContent": "Imate nesačuvane izmjene za %0%. Ako nastavite, one će biti odbačene.",
+    "domainRowValidationError": "Svako povezivanje domene mora sadržavati barem naziv hosta, prefiks putanje ili korijensku Umbraco stranicu. Uklonite sve prazne redove ili redove sa samo odabranom kulturom prije čuvanja.",
+    "unnamedWarehouse": "Neimenovano skladište"
   },
   "merchelloHealthChecks": {
     "notChecked": "Nije provjereno",

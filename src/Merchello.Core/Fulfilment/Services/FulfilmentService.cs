@@ -15,6 +15,7 @@ using Merchello.Core.Notifications.Aggregate;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Shipment;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -68,6 +69,7 @@ public class FulfilmentService(
                     .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken);
 
                 if (foundOrder == null ||
+                    foundOrder.FulfillmentType == ShipmentType.LocalPickup ||
                     !string.IsNullOrEmpty(foundOrder.FulfilmentProviderReference) ||
                     IsSubmissionInProgress(foundOrder, staleCutoffUtc))
                 {
@@ -83,6 +85,15 @@ public class FulfilmentService(
         if (order == null)
         {
             result.AddErrorMessage($"Order {orderId} not found.");
+            return result;
+        }
+
+        // Guard: Click & Collect / Local Pickup orders are fulfilled in-store and MUST NEVER be dispatched to 3PL providers
+        if (order.FulfillmentType == ShipmentType.LocalPickup)
+        {
+            logger.LogDebug("Skipping 3PL fulfilment submission for Local Pickup order {OrderId}.", orderId);
+            result.AddErrorMessage($"Order {orderId} is a local pickup order and cannot be submitted to an external fulfilment provider.");
+            result.ResultObject = order;
             return result;
         }
 
@@ -172,6 +183,7 @@ public class FulfilmentService(
             {
                 var claimedRows = await db.Orders
                     .Where(o => o.Id == orderId
+                        && o.FulfillmentType != ShipmentType.LocalPickup
                         && o.Status != OrderStatus.Cancelled
                         && o.Status != OrderStatus.OnHold
                         && o.Status != OrderStatus.Shipped
@@ -228,7 +240,11 @@ public class FulfilmentService(
 
         if (unclaimableOrder != null)
         {
-            if (unclaimableOrder.Invoice?.IsCancelled == true || unclaimableOrder.Invoice?.IsDeleted == true)
+            if (unclaimableOrder.FulfillmentType == ShipmentType.LocalPickup)
+            {
+                result.AddErrorMessage($"Order {orderId} is a local pickup order and cannot be submitted to an external fulfilment provider.");
+            }
+            else if (unclaimableOrder.Invoice?.IsCancelled == true || unclaimableOrder.Invoice?.IsDeleted == true)
             {
                 result.AddErrorMessage($"Order {orderId} cannot be submitted to fulfilment because its invoice is cancelled.");
             }
@@ -507,6 +523,13 @@ public class FulfilmentService(
             return result;
         }
 
+        if (order.FulfillmentType == ShipmentType.LocalPickup)
+        {
+            result.AddErrorMessage($"Order {orderId} is a local pickup order and cannot be submitted to an external fulfilment provider.");
+            result.ResultObject = order;
+            return result;
+        }
+
         // Already has a provider reference - can't retry
         if (!string.IsNullOrEmpty(order.FulfilmentProviderReference))
         {
@@ -615,10 +638,16 @@ public class FulfilmentService(
         return result;
     }
 
+    private const string StatusAllocatedQuantitiesExtendedDataKey = "Fulfilment:StatusAllocatedQuantities";
+
     /// <inheritdoc />
     public async Task<CrudResult<Order>> ProcessStatusUpdateAsync(FulfilmentStatusUpdate update, CancellationToken cancellationToken = default)
     {
-        var resolvedOrderId = await ResolveOrderIdByProviderReferenceAsync(update.ProviderReference, cancellationToken);
+        var resolvedOrderId = await ResolveOrderIdByProviderReferenceAsync(
+            update.ProviderReference,
+            update.ProviderConfigurationId,
+            update.ProviderKey,
+            cancellationToken);
         if (!resolvedOrderId.HasValue)
         {
             var notFound = new CrudResult<Order>();
@@ -641,6 +670,7 @@ public class FulfilmentService(
 
         Order? order;
         OrderStatus oldStatus = default;
+        OrderStatus effectiveTargetStatus = update.MappedStatus;
         var transitionRejected = false;
         List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> pendingStockReleases = [];
         List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> pendingAllocationReversals = [];
@@ -658,25 +688,37 @@ public class FulfilmentService(
                     .AsSplitQuery()
                     .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken);
 
-                if (tracked == null)
+                if (tracked == null ||
+                    tracked.FulfillmentType == ShipmentType.LocalPickup ||
+                    string.IsNullOrEmpty(tracked.FulfilmentProviderReference))
                 {
                     return null;
                 }
 
                 oldStatus = tracked.Status;
-                if (oldStatus != update.MappedStatus && statusHandler != null)
+                effectiveTargetStatus = update.MappedStatus;
+
+                // If a Shipped status arrives while active shipments only cover part of the order
+                // (e.g. partial shipment processed right before status update in the same webhook),
+                // keep PartiallyShipped and avoid prematurely allocating the unshipped remainder.
+                if (effectiveTargetStatus == OrderStatus.Shipped && HasStrictlyPartialShipments(tracked))
                 {
-                    var canTransition = await statusHandler.CanTransitionAsync(tracked, update.MappedStatus, cancellationToken);
+                    effectiveTargetStatus = OrderStatus.PartiallyShipped;
+                }
+
+                if (oldStatus != effectiveTargetStatus && statusHandler != null)
+                {
+                    var canTransition = await statusHandler.CanTransitionAsync(tracked, effectiveTargetStatus, cancellationToken);
                     if (!canTransition)
                     {
                         transitionRejected = true;
                         return tracked;
                     }
 
-                    await statusHandler.OnStatusChangingAsync(tracked, oldStatus, update.MappedStatus, cancellationToken);
+                    await statusHandler.OnStatusChangingAsync(tracked, oldStatus, effectiveTargetStatus, cancellationToken);
                 }
 
-                tracked.Status = update.MappedStatus;
+                tracked.Status = effectiveTargetStatus;
                 tracked.DateUpdated = DateTime.UtcNow;
 
                 // Store provider status in extended data for reference
@@ -689,7 +731,7 @@ public class FulfilmentService(
                 }
 
                 // Update date fields and collect inventory adjustments based on status
-                switch (update.MappedStatus)
+                switch (effectiveTargetStatus)
                 {
                     case OrderStatus.Processing:
                         tracked.ProcessingStartedDate ??= DateTime.UtcNow;
@@ -701,6 +743,10 @@ public class FulfilmentService(
                             // Status-only polling transition to Shipped without shipment webhooks must allocate
                             // remaining unallocated physical reservations so ReservedStock is not permanently stranded.
                             await CollectUnshippedStockReleasesInternalAsync(db, tracked, pendingStatusAllocations, cancellationToken);
+                            if (pendingStatusAllocations.Count > 0)
+                            {
+                                RecordStatusAllocatedQuantities(tracked, pendingStatusAllocations);
+                            }
                         }
                         break;
                     case OrderStatus.Completed:
@@ -708,6 +754,10 @@ public class FulfilmentService(
                         if (oldStatus is not (OrderStatus.Shipped or OrderStatus.Completed))
                         {
                             await CollectUnshippedStockReleasesInternalAsync(db, tracked, pendingStatusAllocations, cancellationToken);
+                            if (pendingStatusAllocations.Count > 0)
+                            {
+                                RecordStatusAllocatedQuantities(tracked, pendingStatusAllocations);
+                            }
                         }
                         break;
                     case OrderStatus.Cancelled:
@@ -844,6 +894,7 @@ public class FulfilmentService(
         // Allocate remaining unshipped stock outside write scope on status-only Shipped/Completed transitions
         if (pendingStatusAllocations.Count > 0 && inventoryService != null)
         {
+            List<(Guid ProductId, int Quantity, Guid LineItemId)> failedStatusAllocations = [];
             foreach (var (productId, warehouseId, quantity, lineItemId) in pendingStatusAllocations)
             {
                 try
@@ -856,9 +907,10 @@ public class FulfilmentService(
 
                     if (!allocResult.ResultObject)
                     {
+                        failedStatusAllocations.Add((productId, quantity, lineItemId));
                         logger.LogWarning(
                             "Failed to allocate remaining stock for status-only {Status} fulfilment order {OrderId} line item {LineItemId}: {Error}",
-                            update.MappedStatus,
+                            effectiveTargetStatus,
                             order.Id,
                             lineItemId,
                             allocResult.Messages.FirstOrDefault()?.Message);
@@ -866,27 +918,33 @@ public class FulfilmentService(
                 }
                 catch (Exception ex)
                 {
+                    failedStatusAllocations.Add((productId, quantity, lineItemId));
                     logger.LogError(
                         ex,
                         "Error allocating remaining stock for status-only {Status} fulfilment order {OrderId} line item {LineItemId}",
-                        update.MappedStatus,
+                        effectiveTargetStatus,
                         order.Id,
                         lineItemId);
                 }
             }
+
+            if (failedStatusAllocations.Count > 0)
+            {
+                await RevertFailedStatusAllocationsAsync(order.Id, failedStatusAllocations, CancellationToken.None);
+            }
         }
 
-        if (oldStatus != update.MappedStatus && statusHandler != null)
+        if (oldStatus != effectiveTargetStatus && statusHandler != null)
         {
-            await statusHandler.OnStatusChangedAsync(order, oldStatus, update.MappedStatus, cancellationToken);
+            await statusHandler.OnStatusChangedAsync(order, oldStatus, effectiveTargetStatus, cancellationToken);
         }
 
         if (notificationPublisher != null)
         {
-            if (oldStatus != update.MappedStatus)
+            if (oldStatus != effectiveTargetStatus)
             {
                 await notificationPublisher.PublishAsync(
-                    new OrderStatusChangedNotification(order, oldStatus, update.MappedStatus),
+                    new OrderStatusChangedNotification(order, oldStatus, effectiveTargetStatus),
                     cancellationToken);
             }
 
@@ -903,7 +961,7 @@ public class FulfilmentService(
         }
 
         logger.LogInformation("Order {OrderId} status updated from {OldStatus} to {NewStatus} via provider update",
-            order.Id, oldStatus, update.MappedStatus);
+            order.Id, oldStatus, effectiveTargetStatus);
 
         result.ResultObject = order;
         return result;
@@ -912,7 +970,11 @@ public class FulfilmentService(
     /// <inheritdoc />
     public async Task<CrudResult<Shipment>> ProcessShipmentUpdateAsync(FulfilmentShipmentUpdate update, CancellationToken cancellationToken = default)
     {
-        var resolvedOrderId = await ResolveOrderIdByProviderReferenceAsync(update.ProviderReference, cancellationToken);
+        var resolvedOrderId = await ResolveOrderIdByProviderReferenceAsync(
+            update.ProviderReference,
+            update.ProviderConfigurationId,
+            update.ProviderKey,
+            cancellationToken);
         if (!resolvedOrderId.HasValue)
         {
             var notFound = new CrudResult<Shipment>();
@@ -973,7 +1035,9 @@ public class FulfilmentService(
                             .AsSplitQuery()
                             .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken);
 
-                        if (foundOrder == null)
+                        if (foundOrder == null ||
+                            foundOrder.FulfillmentType == ShipmentType.LocalPickup ||
+                            string.IsNullOrEmpty(foundOrder.FulfilmentProviderReference))
                         {
                             return ((Order?)null, (Shipment?)null);
                         }
@@ -1043,6 +1107,16 @@ public class FulfilmentService(
                                     priorWholeShippedByLineId.GetValueOrDefault(priorLine.Id) + priorLine.Quantity;
                             }
 
+                            var statusAllocatedQuantities = ReadStatusAllocatedQuantities(foundOrder);
+
+                            int ComputeNewAllocationDelta(Guid lineItemId, Guid productId, int priorQty, int shippedNow)
+                            {
+                                var statusAllocatedQty = statusAllocatedQuantities.GetValueOrDefault(
+                                    BuildStatusAllocatedKey(lineItemId, productId));
+                                var alreadyAllocated = Math.Max(priorQty, statusAllocatedQty);
+                                return Math.Max(0, (priorQty + shippedNow) - alreadyAllocated);
+                            }
+
                             // Assign line items to shipment
                             if (update.Items != null && update.Items.Count > 0)
                             {
@@ -1089,17 +1163,21 @@ public class FulfilmentService(
                                     if (!skuSharedWithBundleComponent && matchingLines.Count == 1)
                                     {
                                         var lineItem = matchingLines[0];
-                                        var unshipped = Math.Max(0, lineItem.Quantity - priorWholeShippedByLineId.GetValueOrDefault(lineItem.Id));
+                                        var priorQty = priorWholeShippedByLineId.GetValueOrDefault(lineItem.Id);
+                                        var unshipped = Math.Max(0, lineItem.Quantity - priorQty);
                                         var take = Math.Min(availableQty, unshipped);
                                         if (take > 0)
                                         {
                                             targetShipment.LineItems.Add(LineItemFactory.CreateShipmentTrackingLineItem(lineItem, take));
                                             if (lineItem.ProductId.HasValue && foundOrder.WarehouseId != Guid.Empty)
                                             {
-                                                allocations.Add((lineItem.ProductId.Value, foundOrder.WarehouseId, take, lineItem.Id));
+                                                var deltaToAllocate = ComputeNewAllocationDelta(lineItem.Id, lineItem.ProductId.Value, priorQty, take);
+                                                if (deltaToAllocate > 0)
+                                                {
+                                                    allocations.Add((lineItem.ProductId.Value, foundOrder.WarehouseId, deltaToAllocate, lineItem.Id));
+                                                }
                                             }
-                                            priorWholeShippedByLineId[lineItem.Id] =
-                                                priorWholeShippedByLineId.GetValueOrDefault(lineItem.Id) + take;
+                                            priorWholeShippedByLineId[lineItem.Id] = priorQty + take;
                                         }
                                         remainingBySku[skuKey] = Math.Max(0, availableQty - take);
                                         continue;
@@ -1112,7 +1190,8 @@ public class FulfilmentService(
                                             break;
                                         }
 
-                                        var unshipped = Math.Max(0, lineItem.Quantity - priorWholeShippedByLineId.GetValueOrDefault(lineItem.Id));
+                                        var priorQty = priorWholeShippedByLineId.GetValueOrDefault(lineItem.Id);
+                                        var unshipped = Math.Max(0, lineItem.Quantity - priorQty);
                                         var take = Math.Min(availableQty, unshipped);
                                         if (take <= 0)
                                         {
@@ -1122,11 +1201,14 @@ public class FulfilmentService(
                                         targetShipment.LineItems.Add(LineItemFactory.CreateShipmentTrackingLineItem(lineItem, take));
                                         if (lineItem.ProductId.HasValue && foundOrder.WarehouseId != Guid.Empty)
                                         {
-                                            allocations.Add((lineItem.ProductId.Value, foundOrder.WarehouseId, take, lineItem.Id));
+                                            var deltaToAllocate = ComputeNewAllocationDelta(lineItem.Id, lineItem.ProductId.Value, priorQty, take);
+                                            if (deltaToAllocate > 0)
+                                            {
+                                                allocations.Add((lineItem.ProductId.Value, foundOrder.WarehouseId, deltaToAllocate, lineItem.Id));
+                                            }
                                         }
 
-                                        priorWholeShippedByLineId[lineItem.Id] =
-                                            priorWholeShippedByLineId.GetValueOrDefault(lineItem.Id) + take;
+                                        priorWholeShippedByLineId[lineItem.Id] = priorQty + take;
                                         availableQty -= take;
                                     }
 
@@ -1189,7 +1271,11 @@ public class FulfilmentService(
 
                                             if (foundOrder.WarehouseId != Guid.Empty)
                                             {
-                                                allocations.Add((comp.ComponentId, foundOrder.WarehouseId, take, bundleLine.Id));
+                                                var deltaToAllocate = ComputeNewAllocationDelta(bundleLine.Id, comp.ComponentId, alreadyShippedCompQty, take);
+                                                if (deltaToAllocate > 0)
+                                                {
+                                                    allocations.Add((comp.ComponentId, foundOrder.WarehouseId, deltaToAllocate, bundleLine.Id));
+                                                }
                                             }
                                         }
 
@@ -1230,7 +1316,8 @@ public class FulfilmentService(
                                 // Full shipment fallback - cap every shippable item against remaining unshipped quantity
                                 foreach (var li in foundOrder.LineItems.Where(IsShippableLineItem))
                                 {
-                                    var remaining = Math.Max(0, li.Quantity - priorWholeShippedByLineId.GetValueOrDefault(li.Id));
+                                    var priorQty = priorWholeShippedByLineId.GetValueOrDefault(li.Id);
+                                    var remaining = Math.Max(0, li.Quantity - priorQty);
                                     if (remaining <= 0)
                                     {
                                         continue;
@@ -1239,10 +1326,13 @@ public class FulfilmentService(
                                     targetShipment.LineItems.Add(LineItemFactory.CreateShipmentTrackingLineItem(li, remaining));
                                     if (li.ProductId.HasValue && foundOrder.WarehouseId != Guid.Empty)
                                     {
-                                        allocations.Add((li.ProductId.Value, foundOrder.WarehouseId, remaining, li.Id));
+                                        var deltaToAllocate = ComputeNewAllocationDelta(li.Id, li.ProductId.Value, priorQty, remaining);
+                                        if (deltaToAllocate > 0)
+                                        {
+                                            allocations.Add((li.ProductId.Value, foundOrder.WarehouseId, deltaToAllocate, li.Id));
+                                        }
                                     }
-                                    priorWholeShippedByLineId[li.Id] =
-                                        priorWholeShippedByLineId.GetValueOrDefault(li.Id) + remaining;
+                                    priorWholeShippedByLineId[li.Id] = priorQty + remaining;
                                 }
                             }
 
@@ -1470,6 +1560,7 @@ public class FulfilmentService(
         using var scope = efCoreScopeProvider.CreateScope();
         var orders = await scope.ExecuteWithContextAsync(async db =>
             await db.Orders
+                .Where(o => o.FulfillmentType != ShipmentType.LocalPickup)
                 .Where(o => string.IsNullOrEmpty(o.FulfilmentProviderReference))
                 .Where(o => o.FulfilmentRetryCount < _settings.MaxRetryAttempts)
                 .Where(o => o.FulfilmentProviderConfigurationId != null)
@@ -1745,11 +1836,16 @@ public class FulfilmentService(
             ShippingAddress = shippingAddress,
             BillingAddress = invoice?.BillingAddress != null ? MapToFulfilmentAddress(invoice.BillingAddress) : null,
             CustomerEmail = invoice?.BillingAddress?.Email,
+            CustomerPhone = invoice?.ShippingAddress?.Phone ?? invoice?.BillingAddress?.Phone,
             ShippingServiceCode = shippingServiceCode,
             CurrencyCode = invoice?.CurrencyCode,
             StoreCurrencyCode = invoice?.StoreCurrencyCode,
             RequestedDeliveryDate = order.RequestedDeliveryDate,
             InternalNotes = order.InternalNotes,
+            CustomerNote = invoice?.CustomerNote,
+            DeliveryInstructions = invoice?.DeliveryInstructions,
+            IsGift = invoice?.IsGift ?? false,
+            GiftMessage = invoice?.IsGift == true ? invoice.GiftMessage : null,
             ExtendedData = extendedData
         };
     }
@@ -1871,12 +1967,19 @@ public class FulfilmentService(
                 var leafMeta = await db.Products
                     .AsNoTracking()
                     .Where(p => leafIds.Contains(p.Id))
-                    .Select(p => new { p.Id, p.Sku, p.Name, p.Price })
+                    .Select(p => new { p.Id, p.Sku, p.Name, p.Price, p.OnSale, p.PreviousPrice, p.SaleStartUtc, p.SaleEndUtc })
                     .ToDictionaryAsync(p => p.Id, cancellationToken);
 
+                var nowUtc = DateTime.UtcNow;
                 explodedBundles[bundleId] = leafQuantities
                     .Where(kvp => leafMeta.ContainsKey(kvp.Key))
-                    .Select(kvp => (kvp.Key, leafMeta[kvp.Key].Sku ?? "", leafMeta[kvp.Key].Name ?? "", kvp.Value, leafMeta[kvp.Key].Price))
+                    .Select(kvp =>
+                    {
+                        var meta = leafMeta[kvp.Key];
+                        var effectivePrice = ProductSalePricingExtensions.GetEffectiveSalePricing(
+                            meta.Price, meta.OnSale, meta.PreviousPrice, meta.SaleStartUtc, meta.SaleEndUtc, nowUtc).EffectivePrice;
+                        return (kvp.Key, meta.Sku ?? "", meta.Name ?? "", kvp.Value, effectivePrice);
+                    })
                     .ToList();
             }
         }
@@ -1956,6 +2059,8 @@ public class FulfilmentService(
 
     private async Task<Guid?> ResolveOrderIdByProviderReferenceAsync(
         string? providerReference,
+        Guid? providerConfigurationId,
+        string? providerKey,
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(providerReference))
@@ -1966,18 +2071,48 @@ public class FulfilmentService(
         using var scope = efCoreScopeProvider.CreateScope();
         var id = await scope.ExecuteWithContextAsync(async db =>
         {
-            var foundId = await db.Orders
+            HashSet<Guid>? allowedConfigIds = null;
+            if (providerConfigurationId.HasValue && providerConfigurationId.Value != Guid.Empty)
+            {
+                allowedConfigIds = [providerConfigurationId.Value];
+                if (!string.IsNullOrWhiteSpace(providerKey))
+                {
+                    // Allow matching a Global configuration of the same ProviderKey when a Store Override shadows Global
+                    var normalizedKey = providerKey.Trim();
+                    var globalConfigIds = await db.ProviderConfigurations
+                        .OfType<FulfilmentProviderConfiguration>()
+                        .AsNoTracking()
+                        .Where(c => c.StoreId == null && c.ProviderKey == normalizedKey)
+                        .Select(c => c.Id)
+                        .ToListAsync(cancellationToken);
+                    foreach (var globalId in globalConfigIds)
+                    {
+                        allowedConfigIds.Add(globalId);
+                    }
+                }
+            }
+
+            IQueryable<Order> baseQuery = db.Orders
                 .AsNoTracking()
                 .ApplyStoreScope(storeContext, o => o.StoreId)
+                .Where(o => o.FulfillmentType != ShipmentType.LocalPickup &&
+                            !string.IsNullOrEmpty(o.FulfilmentProviderReference));
+
+            if (allowedConfigIds != null)
+            {
+                baseQuery = baseQuery.Where(o =>
+                    o.FulfilmentProviderConfigurationId.HasValue &&
+                    allowedConfigIds.Contains(o.FulfilmentProviderConfigurationId.Value));
+            }
+
+            var foundId = await baseQuery
                 .Where(o => o.FulfilmentProviderReference == providerReference)
                 .Select(o => (Guid?)o.Id)
                 .FirstOrDefaultAsync(cancellationToken);
 
             if (!foundId.HasValue && Guid.TryParse(providerReference, out var parsedOrderId))
             {
-                foundId = await db.Orders
-                    .AsNoTracking()
-                    .ApplyStoreScope(storeContext, o => o.StoreId)
+                foundId = await baseQuery
                     .Where(o => o.Id == parsedOrderId)
                     .Select(o => (Guid?)o.Id)
                     .FirstOrDefaultAsync(cancellationToken);
@@ -1987,6 +2122,119 @@ public class FulfilmentService(
         });
         scope.Complete();
         return id;
+    }
+
+    private static bool HasStrictlyPartialShipments(Order order)
+    {
+        var activeShipments = (order.Shipments ?? [])
+            .Where(s => s.Status != ShipmentStatus.Cancelled)
+            .ToList();
+        if (activeShipments.Count == 0)
+        {
+            return false;
+        }
+
+        var totalOrdered = (order.LineItems ?? [])
+            .Where(IsShippableLineItem)
+            .Sum(li => li.Quantity);
+        if (totalOrdered <= 0)
+        {
+            return false;
+        }
+
+        var totalCoveredByActiveShipments = activeShipments
+            .SelectMany(s => s.LineItems ?? [])
+            .Where(IsShippableLineItem)
+            .Sum(li => li.Quantity);
+
+        return totalCoveredByActiveShipments > 0 && totalCoveredByActiveShipments < totalOrdered;
+    }
+
+    private static string BuildStatusAllocatedKey(Guid lineItemId, Guid productId) =>
+        $"{lineItemId:N}:{productId:N}";
+
+    private static Dictionary<string, int> ReadStatusAllocatedQuantities(Order order)
+    {
+        if (order.ExtendedData.TryGetValue(StatusAllocatedQuantitiesExtendedDataKey, out var raw))
+        {
+            var json = raw?.UnwrapJsonElement()?.ToString();
+            if (!string.IsNullOrWhiteSpace(json))
+            {
+                try
+                {
+                    return JsonSerializer.Deserialize<Dictionary<string, int>>(json) ?? new Dictionary<string, int>(StringComparer.Ordinal);
+                }
+                catch (JsonException)
+                {
+                    // Ignore malformed extended data
+                }
+            }
+        }
+
+        return new Dictionary<string, int>(StringComparer.Ordinal);
+    }
+
+    private static void RecordStatusAllocatedQuantities(
+        Order order,
+        IReadOnlyList<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> allocations)
+    {
+        var map = ReadStatusAllocatedQuantities(order);
+        foreach (var (productId, _, quantity, lineItemId) in allocations)
+        {
+            if (quantity <= 0)
+            {
+                continue;
+            }
+
+            var key = BuildStatusAllocatedKey(lineItemId, productId);
+            map[key] = map.GetValueOrDefault(key) + quantity;
+        }
+
+        order.ExtendedData[StatusAllocatedQuantitiesExtendedDataKey] = JsonSerializer.Serialize(map);
+    }
+
+    private async Task RevertFailedStatusAllocationsAsync(
+        Guid orderId,
+        IReadOnlyList<(Guid ProductId, int Quantity, Guid LineItemId)> failedAllocations,
+        CancellationToken cancellationToken)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        await scope.ExecuteWriteWithContextAsync(async db =>
+        {
+            var tracked = await db.Orders.FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken);
+            if (tracked == null)
+            {
+                return false;
+            }
+
+            var map = ReadStatusAllocatedQuantities(tracked);
+            foreach (var (productId, quantity, lineItemId) in failedAllocations)
+            {
+                var key = BuildStatusAllocatedKey(lineItemId, productId);
+                var updated = Math.Max(0, map.GetValueOrDefault(key) - quantity);
+                if (updated == 0)
+                {
+                    map.Remove(key);
+                }
+                else
+                {
+                    map[key] = updated;
+                }
+            }
+
+            if (map.Count == 0)
+            {
+                tracked.ExtendedData.Remove(StatusAllocatedQuantitiesExtendedDataKey);
+            }
+            else
+            {
+                tracked.ExtendedData[StatusAllocatedQuantitiesExtendedDataKey] = JsonSerializer.Serialize(map);
+            }
+
+            await db.SaveChangesAsync(cancellationToken);
+            return true;
+        });
+        scope.Complete();
     }
 
     private static void CollectShipmentAllocationsForReversal(
@@ -2159,6 +2407,8 @@ public class FulfilmentService(
             ? ReadPriorExplodedBundleComponentProgress(activeShipments, shippableLines, explodedBundles)
             : [];
 
+        var statusAllocated = ReadStatusAllocatedQuantities(order);
+
         foreach (var li in shippableLines)
         {
             if (!li.ProductId.HasValue || li.Quantity <= 0)
@@ -2172,7 +2422,10 @@ public class FulfilmentService(
             {
                 foreach (var comp in comps)
                 {
-                    var remainingCompQty = Math.Max(0, (li.Quantity * Math.Max(1, comp.QtyPerBundle)) - shippedComps.GetValueOrDefault(comp.ComponentId));
+                    var alreadyAllocatedComp = Math.Max(
+                        shippedComps.GetValueOrDefault(comp.ComponentId),
+                        statusAllocated.GetValueOrDefault(BuildStatusAllocatedKey(li.Id, comp.ComponentId)));
+                    var remainingCompQty = Math.Max(0, (li.Quantity * Math.Max(1, comp.QtyPerBundle)) - alreadyAllocatedComp);
                     if (remainingCompQty > 0)
                     {
                         releases.Add((comp.ComponentId, order.WarehouseId, remainingCompQty, li.Id));
@@ -2181,7 +2434,10 @@ public class FulfilmentService(
                 continue;
             }
 
-            var unshipped = Math.Max(0, li.Quantity - shippedByLineId.GetValueOrDefault(li.Id));
+            var alreadyAllocatedLine = Math.Max(
+                shippedByLineId.GetValueOrDefault(li.Id),
+                statusAllocated.GetValueOrDefault(BuildStatusAllocatedKey(li.Id, li.ProductId.Value)));
+            var unshipped = Math.Max(0, li.Quantity - alreadyAllocatedLine);
             if (unshipped > 0)
             {
                 releases.Add((li.ProductId.Value, order.WarehouseId, unshipped, li.Id));

@@ -1,6 +1,8 @@
 using System.Text.Json;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Email.Models;
+using Merchello.Core.Returns.Factories;
+using Merchello.Core.Returns.Models;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Shared.Extensions;
 
@@ -73,6 +75,7 @@ public class MerchelloStoreFactory
             store.InvoiceReminders = DeepCloneJson(cloneSource.InvoiceReminders);
             store.AbandonedCheckout = DeepCloneJson(cloneSource.AbandonedCheckout);
             store.Reviews = DeepCloneJson(cloneSource.Reviews);
+            store.Returns = DeepCloneJson(cloneSource.Returns);
         }
 
         return store;
@@ -204,6 +207,39 @@ public class MerchelloStoreFactory
             DateCreated = now,
             DateModified = now
         };
+    }
+
+    public ReturnReason CloneReturnReason(ReturnReason source, Guid targetStoreId)
+    {
+        return new ReturnReason
+        {
+            Id = GuidExtensions.NewSequentialGuid,
+            StoreId = targetStoreId,
+            Name = source.Name,
+            Description = source.Description,
+            RequiresCustomerComment = source.RequiresCustomerComment,
+            IsActive = source.IsActive,
+            SortOrder = source.SortOrder,
+            DateCreated = DateTime.UtcNow
+        };
+    }
+
+    public List<ReturnReason> CreateDefaultReturnReasons(Guid targetStoreId)
+    {
+        var now = DateTime.UtcNow;
+        return ReturnFactory.DefaultReasonDefinitions
+            .Select(d => new ReturnReason
+            {
+                Id = GuidExtensions.NewSequentialGuid,
+                StoreId = targetStoreId,
+                Name = d.Name,
+                Description = d.Description,
+                RequiresCustomerComment = d.RequiresComment,
+                IsActive = true,
+                SortOrder = d.SortOrder,
+                DateCreated = now
+            })
+            .ToList();
     }
 
     public static MerchelloStore CreateUnpersisted(

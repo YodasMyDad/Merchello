@@ -51,6 +51,16 @@
  */
 
 /**
+ * @typedef {Object} AppliedDiscountDto
+ * @property {string} id
+ * @property {string} name
+ * @property {string | null} [code]
+ * @property {number} amount
+ * @property {string} formattedAmount
+ * @property {boolean} isAutomatic
+ */
+
+/**
  * @typedef {Object} StorefrontLineItemDto
  * @property {string} id
  * @property {string} sku
@@ -75,6 +85,14 @@
  * @property {string} lineItemType
  * @property {string | null} dependentLineItemSku
  * @property {string | null} parentLineItemId
+ * @property {boolean} [isAutoAdded]
+ * @property {string | null} [autoAddedByUpsellRuleId]
+ * @property {Object.<string, string> | null} [customProperties]
+ * @property {boolean} [isSubscription]
+ * @property {string | null} [subscriptionBillingInterval]
+ * @property {number | null} [subscriptionBillingIntervalCount]
+ * @property {number | null} [subscriptionTrialDays]
+ * @property {string | null} [imageUrl]
  */
 
 /**
@@ -87,6 +105,7 @@
 /**
  * @typedef {Object} StorefrontBasketDto
  * @property {StorefrontLineItemDto[]} items
+ * @property {AppliedDiscountDto[]} appliedDiscounts
  * @property {number} subTotal
  * @property {number} discount
  * @property {number} tax
@@ -259,11 +278,16 @@ const MerchelloApi = {
      */
     async request(endpoint, options = {}) {
         try {
-            const url = endpoint.startsWith('http') ? endpoint : `${this.baseUrl}${endpoint}`;
+            const url = endpoint.startsWith('http') || endpoint.startsWith('/api/')
+                ? endpoint
+                : `${this.baseUrl}${endpoint}`;
             const storeKey = this.resolveActiveStoreKey();
+            const method = (options.method || 'GET').toUpperCase();
+            const isMutating = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS';
             const headers = {
                 'Content-Type': 'application/json',
                 ...(storeKey ? { 'X-Merchello-Store': storeKey } : {}),
+                ...(isMutating ? { 'X-Requested-With': 'fetch' } : {}),
                 ...options.headers
             };
             const response = await fetch(url, {
@@ -273,10 +297,13 @@ const MerchelloApi = {
             });
 
             if (!response.ok) {
-                const errorData = await response.json().catch(() => ({}));
+                const errorData = await response.json().catch(() => null);
+                const message = typeof errorData === 'string'
+                    ? errorData
+                    : errorData?.errorMessage || errorData?.message || errorData?.error || `Request failed with status ${response.status}`;
                 return {
                     success: false,
-                    error: errorData.message || `Request failed with status ${response.status}`
+                    error: message
                 };
             }
 
@@ -328,17 +355,83 @@ const MerchelloApi = {
          * @param {string} params.productId - Product (variant) ID
          * @param {number} params.quantity - Quantity to add
          * @param {AddonSelectionDto[]} params.addons - Selected add-ons
+         * @param {Object.<string, string>} [params.customProperties] - Personalization properties
          * @returns {Promise<ApiResult<BasketOperationResultDto>>}
          */
         async add(params) {
+            const payload = {
+                productId: params.productId,
+                quantity: params.quantity || 1,
+                addons: params.addons || []
+            };
+            if (params.customProperties && Object.keys(params.customProperties).length > 0) {
+                payload.customProperties = params.customProperties;
+            }
+            if (params.sellingPlanId) {
+                payload.sellingPlanId = params.sellingPlanId;
+            }
             return MerchelloApi.request('/basket/add', {
                 method: 'POST',
-                body: JSON.stringify({
-                    productId: params.productId,
-                    quantity: params.quantity || 1,
-                    addons: params.addons || []
-                })
+                body: JSON.stringify(payload)
             });
+        },
+
+        /**
+         * Upload a customer personalization file for a FileUpload option.
+         * @param {File} file - Selected file to upload
+         * @param {string} productId - Product (variant) ID
+         * @param {string} [optionId] - Optional product option ID
+         * @returns {Promise<ApiResult<{success: boolean, opaqueToken?: string, originalFileName?: string, errorMessage?: string}>>}
+         */
+        async uploadCustomFile(file, productId, optionId = null) {
+            try {
+                const params = new URLSearchParams();
+                if (productId) params.append('productId', productId);
+                if (optionId) params.append('optionId', optionId);
+                const url = `${MerchelloApi.baseUrl}/custom-uploads?${params.toString()}`;
+                const formData = new FormData();
+                formData.append('file', file);
+
+                const storeKey = MerchelloApi.resolveActiveStoreKey();
+                const headers = {
+                    'X-Requested-With': 'fetch',
+                    ...(storeKey ? { 'X-Merchello-Store': storeKey } : {})
+                };
+                const response = await fetch(url, {
+                    method: 'POST',
+                    credentials: 'include',
+                    headers,
+                    body: formData
+                });
+
+                const rawText = await response.text().catch(() => '');
+                let data = null;
+                if (rawText) {
+                    try {
+                        data = JSON.parse(rawText);
+                    } catch {
+                        data = rawText;
+                    }
+                }
+                if (!response.ok || (data && typeof data === 'object' && data.success === false)) {
+                    const errorMessage = typeof data === 'string'
+                        ? data.trim() || `Upload failed with status ${response.status}`
+                        : data?.errorMessage || data?.error || data?.message || `Upload failed with status ${response.status}`;
+                    return {
+                        success: false,
+                        error: errorMessage,
+                        data: data && typeof data === 'object' ? data : undefined
+                    };
+                }
+
+                return { success: true, data: data && typeof data === 'object' ? data : {} };
+            } catch (error) {
+                console.error('Custom file upload error:', error);
+                return {
+                    success: false,
+                    error: error.message || 'An unexpected error occurred while uploading the file.'
+                };
+            }
         },
 
         /**
@@ -401,6 +494,29 @@ const MerchelloApi = {
             if (regionCode) params.append('regionCode', regionCode);
             const query = params.toString();
             return MerchelloApi.request(`/basket/estimated-shipping${query ? '?' + query : ''}`);
+        },
+
+        /**
+         * Apply a promotional discount code to the current basket
+         * @param {string} code - Discount code
+         * @returns {Promise<ApiResult<{success: boolean, message?: string, warnings?: string[], basket?: any}>>}
+         */
+        async applyDiscount(code) {
+            return MerchelloApi.request('/api/merchello/checkout/discount/apply', {
+                method: 'POST',
+                body: JSON.stringify({ code })
+            });
+        },
+
+        /**
+         * Remove a promotional discount from the current basket
+         * @param {string} discountId - Discount ID
+         * @returns {Promise<ApiResult<{success: boolean, message?: string, warnings?: string[], basket?: any}>>}
+         */
+        async removeDiscount(discountId) {
+            return MerchelloApi.request(`/api/merchello/checkout/discount/${encodeURIComponent(discountId)}`, {
+                method: 'DELETE'
+            });
         }
     },
 

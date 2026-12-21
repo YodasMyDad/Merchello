@@ -23,6 +23,9 @@ public class MerchelloProductReviewsTagHelper(IViewComponentHelper viewComponent
     [HtmlAttributeName("page-size")]
     public int PageSize { get; set; } = 10;
 
+    [HtmlAttributeName("sort")]
+    public string? Sort { get; set; }
+
     [HtmlAttributeName("store-key")]
     public string? StoreKey { get; set; }
 
@@ -57,6 +60,7 @@ public class MerchelloProductReviewsTagHelper(IViewComponentHelper viewComponent
             productId = ProductId,
             apiBase = ApiBase,
             pageSize = PageSize,
+            sort = Sort,
             storeKey = StoreKey,
             culture = Culture,
             includeScript = IncludeScript,

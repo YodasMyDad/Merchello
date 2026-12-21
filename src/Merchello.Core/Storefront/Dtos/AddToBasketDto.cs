@@ -27,4 +27,9 @@ public class AddToBasketDto
     /// Optional customer-supplied custom personalization properties (engraving, custom dates, upload tokens) (P5.3).
     /// </summary>
     public Dictionary<string, string>? CustomProperties { get; set; }
+
+    /// <summary>
+    /// Optional Subscribe &amp; Save selling plan ID selected by the shopper. Omit for a one-time purchase.
+    /// </summary>
+    public Guid? SellingPlanId { get; set; }
 }

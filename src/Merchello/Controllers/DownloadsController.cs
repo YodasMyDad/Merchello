@@ -239,7 +239,7 @@ public class DownloadsController(
 
         // Enforce store scope before ownership to prevent cross-store invoice existence oracles.
         var invoice = await invoiceService.GetInvoiceAsync(invoiceId, ct);
-        if (invoice == null || (storeContext != null && !invoice.StoreId.MatchesStoreScope(storeContext)))
+        if (invoice == null || (storeContext != null ? !invoice.StoreId.MatchesStoreScope(storeContext) : invoice.StoreId.HasValue))
         {
             return NotFound(new { error = "Invoice not found" });
         }

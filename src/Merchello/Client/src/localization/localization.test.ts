@@ -245,6 +245,7 @@ describe("Backoffice localization parity and runtime resolution", () => {
     expect(enUsFlat.get("merchello_fulfilment")).toBe("Fulfillment");
     expect(enFlat.get("merchelloStatus_cancelled")).toBe("Cancelled");
     expect(enUsFlat.get("merchelloStatus_cancelled")).toBe("Canceled");
+    expect(enFlat.get("actionCategories_merchelloReviews")).toBe("Reviews");
   });
 
   it("ensures every #key and {#key} referenced in manifest files resolves in en", () => {

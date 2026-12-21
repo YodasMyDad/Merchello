@@ -70,6 +70,27 @@ public class Warehouse
     public string? ProviderConfigsJson { get; set; }
 
     /// <summary>
+    /// Whether customers may choose Click &amp; Collect local pickup at this warehouse/store location.
+    /// Defaults to false for backward compatibility.
+    /// </summary>
+    public bool AllowLocalPickup { get; set; }
+
+    /// <summary>
+    /// Merchant instructions shown to customers at checkout, on order status pages, and in ready-for-pickup emails.
+    /// </summary>
+    public string? PickupInstructions { get; set; }
+
+    /// <summary>
+    /// Human-readable estimated preparation time label (e.g., "Usually ready in 2 hours").
+    /// </summary>
+    public string? ExpectedReadyTimeLabel { get; set; }
+
+    /// <summary>
+    /// JSON-serialized weekly Click &amp; Collect pickup operating hours (<see cref="WarehousePickupHoursEntry"/> list).
+    /// </summary>
+    public string? PickupOperatingHoursJson { get; set; }
+
+    /// <summary>
     /// A collection of ProductRootWarehouse objects representing the association
     /// between products and the warehouse for storage, including priority information.
     /// </summary>
@@ -115,6 +136,14 @@ public class Warehouse
 
     public void SetProviderConfigs(List<WarehouseProviderConfig>? configs) =>
         ProviderConfigsJson = configs is { Count: > 0 } ? JsonSerializer.Serialize(configs) : null;
+
+    [NotMapped]
+    public List<WarehousePickupHoursEntry> PickupOperatingHours =>
+        string.IsNullOrEmpty(PickupOperatingHoursJson) ? [] :
+        JsonSerializer.Deserialize<List<WarehousePickupHoursEntry>>(PickupOperatingHoursJson) ?? [];
+
+    public void SetPickupOperatingHours(List<WarehousePickupHoursEntry>? hours) =>
+        PickupOperatingHoursJson = hours is { Count: > 0 } ? JsonSerializer.Serialize(hours) : null;
 
     public bool CanServeRegion(string countryCode, string? regionCode = null)
     {

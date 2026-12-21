@@ -1,0 +1,184 @@
+@model Merchello.Models.CheckoutPolicyPageViewModel
+@using Merchello.Core.Checkout.Models
+@using Merchello.Core.Shared.Models
+@using Merchello.Extensions
+@using Merchello.Models
+@{
+    Layout = null;
+    var settings = Model.CheckoutSettings ?? new CheckoutSettings();
+    var store = Model.StoreSettings ?? new StoreSettings();
+
+    string T(string key, string fallback) =>
+        Model.LocalizedStrings.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val) ? val : fallback;
+
+    var pageTitle = T(Model.TitleLocalizationKey, Model.FallbackTitle);
+    var htmlDir = Model.IsRightToLeft ? "rtl" : "ltr";
+
+    var assetVersion = typeof(CheckoutViewModel).Assembly.GetName().Version?.ToString() ?? "1";
+    var headingFontFamily = CheckoutCssHelper.SanitizeFontFamily(settings.HeadingFontFamily);
+    var bodyFontFamily = CheckoutCssHelper.SanitizeFontFamily(settings.BodyFontFamily);
+
+    var primaryColor = CheckoutCssHelper.SanitizeColor(settings.PrimaryColor, "#000000");
+    var accentColor = CheckoutCssHelper.SanitizeColor(settings.AccentColor, "#0066FF");
+    var errorColor = CheckoutCssHelper.SanitizeColor(settings.ErrorColor, "#DC2626");
+    var backgroundColor = CheckoutCssHelper.SanitizeColor(settings.BackgroundColor, "#FFFFFF");
+    var textColor = CheckoutCssHelper.SanitizeColor(settings.TextColor, "#111827");
+    var headerBgColor = !string.IsNullOrWhiteSpace(settings.HeaderBackgroundColor)
+        ? CheckoutCssHelper.SanitizeColor(settings.HeaderBackgroundColor, "#FFFFFF")
+        : null;
+    var headerTextColor = CheckoutCssHelper.GetContrastingTextColor(headerBgColor ?? backgroundColor, textColor);
+    var headerBgImageUrl = CheckoutCssHelper.SanitizeBackgroundUrl(settings.HeaderBackgroundImageUrl);
+
+    var primaryContrastColor = CheckoutCssHelper.GetContrastingTextColor(primaryColor, "#FFFFFF");
+    var primaryRgb = CheckoutCssHelper.ToRgbTriplet(primaryColor, "0 0 0");
+    var accentRgb = CheckoutCssHelper.ToRgbTriplet(accentColor, "0 102 255");
+    var errorRgb = CheckoutCssHelper.ToRgbTriplet(errorColor, "220 38 38");
+
+    var checkoutBaseTrimmed = (Model.CheckoutBaseUrl ?? "/checkout").TrimEnd('/');
+    var termsHref = CheckoutCssHelper.SanitizePolicyUrl(store.TermsUrl);
+    var privacyHref = CheckoutCssHelper.SanitizePolicyUrl(store.PrivacyUrl);
+    var refundPolicyHref = CheckoutCssHelper.SanitizePolicyUrl(
+        string.Equals(store.RefundPolicyUrl, "/checkout/refund-policy", StringComparison.OrdinalIgnoreCase)
+            ? $"{checkoutBaseTrimmed}/refund-policy"
+            : store.RefundPolicyUrl);
+    var shippingPolicyHref = CheckoutCssHelper.SanitizePolicyUrl(
+        string.Equals(store.ShippingPolicyUrl, "/checkout/shipping-policy", StringComparison.OrdinalIgnoreCase)
+            ? $"{checkoutBaseTrimmed}/shipping-policy"
+            : store.ShippingPolicyUrl);
+    var sanitizedRenderedHtml = CheckoutCssHelper.SanitizePolicyHtml(Model.RenderedHtml);
+}
+<!DOCTYPE html>
+<html lang="@(string.IsNullOrWhiteSpace(Model.Culture) ? "en" : Model.Culture)" dir="@htmlDir">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>@pageTitle - @(store.Name ?? T("checkout.title", "Checkout"))</title>
+
+    <!-- Checkout styles -->
+    <link rel="stylesheet" href="/App_Plugins/Merchello/css/checkout.css?v=@assetVersion" />
+
+    <style>
+        :root {
+            --color-primary: @primaryColor;
+            --color-primary-rgb: @primaryRgb;
+            --color-primary-contrast: @primaryContrastColor;
+            --color-accent: @accentColor;
+            --color-accent-rgb: @accentRgb;
+            --color-error: @errorColor;
+            --color-error-rgb: @errorRgb;
+            --checkout-bg: @backgroundColor;
+            --checkout-text: @textColor;
+            --checkout-text-muted: color-mix(in srgb, @textColor 68%, @backgroundColor);
+            --checkout-surface: @backgroundColor;
+            --checkout-surface-subtle: color-mix(in srgb, @textColor 4%, @backgroundColor);
+            --checkout-border: color-mix(in srgb, @textColor 16%, @backgroundColor);
+            --checkout-header-bg: @(headerBgColor ?? backgroundColor);
+            --checkout-header-text: @headerTextColor;
+            --font-heading: @headingFontFamily, system-ui, sans-serif;
+            --font-body: @bodyFontFamily, system-ui, sans-serif;
+        }
+
+        body {
+            background-color: var(--checkout-bg);
+            color: var(--checkout-text);
+        }
+
+        .checkout-header {
+            background-color: var(--checkout-header-bg);
+            border-color: var(--checkout-border);
+            color: var(--checkout-header-text);
+            @if (!string.IsNullOrEmpty(headerBgImageUrl))
+            {
+                <text>background-image: url('@headerBgImageUrl');</text>
+                <text>background-size: cover;</text>
+                <text>background-position: center;</text>
+            }
+        }
+
+        .checkout-footer {
+            background-color: var(--checkout-surface-subtle);
+            border-color: var(--checkout-border);
+            color: var(--checkout-text-muted);
+        }
+    </style>
+</head>
+<body class="font-body antialiased min-h-screen flex flex-col">
+    <!-- Header -->
+    <header class="checkout-header border-b">
+        <div class="max-w-3xl mx-auto px-4 lg:px-8 py-4 flex items-center justify-between gap-4">
+            <div class="flex items-center">
+                @if (!string.IsNullOrEmpty(store.LogoUrl))
+                {
+                    <a href="@Model.StoreHomeUrl" class="block">
+                        <img src="@store.LogoUrl"
+                             alt="@(store.Name ?? T("checkout.store", "Store"))"
+                             style="max-width: @(settings.LogoMaxWidth)px;"
+                             class="h-auto" />
+                    </a>
+                }
+                else if (!string.IsNullOrEmpty(store.Name))
+                {
+                    <a href="@Model.StoreHomeUrl" class="font-heading text-xl font-semibold hover:opacity-80">
+                        @store.Name
+                    </a>
+                }
+            </div>
+            <a href="@Model.CheckoutBaseUrl" class="inline-flex items-center gap-1.5 text-sm font-medium hover:underline">
+                <svg class="w-4 h-4 rtl:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" />
+                </svg>
+                <span>@T("checkout.returnToCheckout", "Return to checkout")</span>
+            </a>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 py-10 px-4 lg:px-8">
+        <article class="max-w-3xl mx-auto">
+            <h1 class="font-heading text-2xl font-semibold mb-6">@pageTitle</h1>
+            <div class="checkout-prose">
+                @if (!string.IsNullOrWhiteSpace(sanitizedRenderedHtml))
+                {
+                    @Html.Raw(sanitizedRenderedHtml)
+                }
+                else if (!string.IsNullOrWhiteSpace(Model.FallbackPartialName))
+                {
+                    @await Html.PartialAsync(Model.FallbackPartialName)
+                }
+            </div>
+        </article>
+    </main>
+
+    <!-- Footer -->
+    <footer class="checkout-footer border-t">
+        <div class="max-w-3xl mx-auto px-4 lg:px-8 py-6">
+            <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 text-sm">
+                <div class="flex flex-wrap items-center gap-4">
+                    @if (!string.IsNullOrEmpty(termsHref))
+                    {
+                        <a href="@termsHref" class="hover:underline">@T("checkout.termsAndConditions", "Terms & Conditions")</a>
+                    }
+                    @if (!string.IsNullOrEmpty(privacyHref))
+                    {
+                        <a href="@privacyHref" class="hover:underline">@T("checkout.privacyPolicy", "Privacy Policy")</a>
+                    }
+                    @if (!string.IsNullOrEmpty(refundPolicyHref))
+                    {
+                        <a href="@refundPolicyHref" class="hover:underline">@T("checkout.refundPolicy", "Refund Policy")</a>
+                    }
+                    @if (!string.IsNullOrEmpty(shippingPolicyHref))
+                    {
+                        <a href="@shippingPolicyHref" class="hover:underline">@T("checkout.shippingPolicy", "Shipping Policy")</a>
+                    }
+                </div>
+                @if (!string.IsNullOrEmpty(store.Name))
+                {
+                    <p class="text-xs opacity-80">
+                        &copy; @DateTime.Now.Year @store.Name. @T("checkout.allRightsReserved", "All rights reserved.")
+                    </p>
+                }
+            </div>
+        </div>
+    </footer>
+</body>
+</html>

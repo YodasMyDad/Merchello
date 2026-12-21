@@ -36,6 +36,25 @@ public class WarehouseAndShippingSetupProposalHandler(
 
     public bool RequiresTypedConfirm => true;
 
+    public bool RequiresGlobalResourceAuthorization(JsonElement payload, IStoreContext? storeContext)
+    {
+        if (payload.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        // Suppliers are global cross-store entities (matching WarehousesApiController.CanMutateGlobalSuppliersAsync).
+        foreach (var prop in payload.EnumerateObject())
+        {
+            if (prop.Name.Equals("supplier", StringComparison.OrdinalIgnoreCase))
+            {
+                return prop.Value.ValueKind == JsonValueKind.Object;
+            }
+        }
+
+        return false;
+    }
+
     public string? BuildConfirmationPhrase(McpProposalPreview preview) => "APPLY SHIPPING";
 
     public async Task<CrudResult<McpStagedProposalData>> StageAsync(

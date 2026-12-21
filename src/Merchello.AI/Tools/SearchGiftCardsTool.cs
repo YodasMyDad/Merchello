@@ -71,6 +71,7 @@ public sealed class SearchGiftCardsTool(
         {
             Search = args.Search,
             ExcludeSensitiveCodeSearch = true,
+            CanSearchCustomerEmail = canReadCustomerPii,
             Status = statusFilter,
             CustomerId = args.CustomerId,
             Page = Math.Max(1, args.Page),
@@ -94,7 +95,7 @@ public sealed class SearchGiftCardsTool(
                 recipientEmail = canReadCustomerPii
                     ? MerchelloAIOutputSanitizer.RedactText(c.RecipientEmail)
                     : MerchelloAIOutputSanitizer.MaskEmail(c.RecipientEmail),
-                recipientName = MerchelloAIOutputSanitizer.WrapText(c.RecipientName),
+                recipientName = canReadCustomerPii ? MerchelloAIOutputSanitizer.WrapText(c.RecipientName) : null,
                 expirationDateUtc = c.ExpirationDate,
                 dateCreatedUtc = c.DateCreated
             }).ToList()

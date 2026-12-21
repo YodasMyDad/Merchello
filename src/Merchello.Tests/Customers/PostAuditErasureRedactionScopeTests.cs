@@ -78,10 +78,14 @@ public class PostAuditErasureRedactionScopeTests
             executed.PreviewJson.ShouldBeNull();
             executed.ResultJson.ShouldBeNull();
 
+            // S10-04: Pending proposals targeting an erased customer are cancelled and have their JSON cleared
+            // so street/phone PII cannot survive in PayloadJson and stale proposals cannot execute post-erasure.
             var pending = await db.McpActionProposals.AsNoTracking().SingleAsync(p => p.Id == pendingId);
-            pending.PayloadJson.ShouldNotBeNull();
-            pending.PayloadJson.ShouldNotContain(Email);
-            pending.PayloadJson.ShouldContain(customerId.ToString("D"));
+            pending.Status.ShouldBe(McpProposalStatus.Cancelled);
+            pending.ErrorCode.ShouldBe("gdpr_customer_erased");
+            pending.PayloadJson.ShouldBeNull();
+            pending.PreviewJson.ShouldBeNull();
+            pending.ResultJson.ShouldBeNull();
         }
     }
 

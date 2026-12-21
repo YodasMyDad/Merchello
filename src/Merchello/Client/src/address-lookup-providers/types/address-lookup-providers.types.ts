@@ -8,6 +8,9 @@ export interface AddressLookupProviderDto {
   setupInstructions?: string;
   supportedCountries?: string[];
   isActive: boolean;
+  isStoreOverride?: boolean;
+  inheritsGlobal?: boolean;
+  isConfigured?: boolean;
   configuration?: Record<string, string>;
 }
 

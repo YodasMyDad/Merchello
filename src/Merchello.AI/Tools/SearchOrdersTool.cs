@@ -106,11 +106,13 @@ public sealed class SearchOrdersTool(
 
         var page = Math.Max(1, args.Page);
         var pageSize = Math.Clamp(args.PageSize, 1, 50);
+        var canReadCustomerPii = authorizer.HasPermission(MerchelloPermissions.Customers.Read);
 
         var results = await invoiceService.QueryInvoices(
             new InvoiceQueryParameters
             {
                 Search = args.Search,
+                CanSearchCustomerEmail = canReadCustomerPii,
                 PaymentStatusFilter = paymentFilter,
                 FulfillmentStatusFilter = fulfillmentFilter,
                 CustomerId = args.CustomerId,
@@ -121,8 +123,6 @@ public sealed class SearchOrdersTool(
                 AmountPerPage = pageSize
             },
             cancellationToken);
-
-        var canReadCustomerPii = authorizer.HasPermission(MerchelloPermissions.Customers.Read);
 
         var items = results.Items.Select(invoice =>
         {
@@ -145,7 +145,9 @@ public sealed class SearchOrdersTool(
                 invoiceId = invoice.Id,
                 invoiceNumber = invoice.InvoiceNumber,
                 customerId = invoice.CustomerId,
-                customerName = MerchelloAIOutputSanitizer.WrapText(invoice.BillingAddress.Name ?? invoice.ShippingAddress.Name),
+                customerName = canReadCustomerPii
+                    ? MerchelloAIOutputSanitizer.WrapText(invoice.BillingAddress.Name ?? invoice.ShippingAddress.Name)
+                    : null,
                 customerEmail = MerchelloAIOutputSanitizer.FormatCustomerEmail(
                     invoice.BillingAddress.Email ?? invoice.ShippingAddress.Email,
                     canReadCustomerPii),

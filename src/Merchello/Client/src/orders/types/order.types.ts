@@ -11,6 +11,7 @@ export enum PaymentType {
   Payment = 0,
   Refund = 10,
   PartialRefund = 20,
+  Chargeback = 30,
 }
 
 /** Capture lifecycle status enum */
@@ -29,6 +30,7 @@ export enum InvoicePaymentStatus {
   Paid = 30,
   PartiallyRefunded = 40,
   Refunded = 50,
+  ChargedBack = 60,
 }
 
 /** Payment record DTO */
@@ -60,8 +62,12 @@ export interface PaymentDto {
   riskLevel?: string | null;
   /** Child refund payments (if any) */
   refunds?: PaymentDto[];
-  /** Calculated refundable amount (original amount minus existing refunds) */
+  /** Calculated refundable amount (original amount minus existing refunds and lost chargebacks) */
   refundableAmount: number;
+  /** Total amount already refunded on this payment (excludes lost chargebacks) */
+  refundedAmount?: number;
+  /** Total amount reversed via lost chargebacks on this payment (excludes merchant refunds) */
+  chargedBackAmount?: number;
   /** Whether the payment can be refunded via the original provider */
   canRefundViaProvider: boolean;
   /** Reason why provider refund is not available (when canRefundViaProvider is false) */
@@ -112,6 +118,8 @@ export interface PaymentStatusDto {
   hasActiveDispute?: boolean;
   totalRefunded: number;
   totalRefundedInStoreCurrency?: number | null;
+  totalChargedBack?: number;
+  totalChargedBackInStoreCurrency?: number | null;
   netPayment: number;
   netPaymentInStoreCurrency?: number | null;
   balanceDue: number;
@@ -308,6 +316,16 @@ export interface OrderListItemDto {
   customOrderStatusName?: string | null;
   /** Optional merchant-defined custom order sub-status color hex */
   customOrderStatusColorHex?: string | null;
+  /** Merchant tags assigned to this order/invoice */
+  tags?: string[];
+  /** Whether this order/invoice has been archived */
+  isArchived?: boolean;
+  /** UTC timestamp when this order/invoice was archived */
+  archivedAtUtc?: string | null;
+  /** Whether the customer marked this order as a gift */
+  isGift?: boolean;
+  /** Whether the customer attached an order note or delivery instructions */
+  hasCustomerNote?: boolean;
 }
 
 /** Invoice source tracking for analytics and auditing */
@@ -359,6 +377,9 @@ export interface OrderDetailDto {
   totalInStoreCurrency?: number | null;
   amountPaid: number;
   totalRefunded?: number;
+  totalChargedBack?: number;
+  totalChargedBackInStoreCurrency?: number | null;
+  hasActiveDispute?: boolean;
   balanceDue: number;
   amountPaidInStoreCurrency?: number | null;
   balanceDueInStoreCurrency?: number | null;
@@ -425,6 +446,40 @@ export interface OrderDetailDto {
   extendedData?: Record<string, unknown>;
   /** Server-only protected extended data keys rendered read-only in Backoffice */
   protectedExtendedData?: Record<string, string>;
+  /** Merchant tags assigned to this order/invoice */
+  tags?: string[];
+  /** Whether this order/invoice has been archived */
+  isArchived?: boolean;
+  /** UTC timestamp when this order/invoice was archived */
+  archivedAtUtc?: string | null;
+  /** Optional customer order note captured at checkout */
+  customerNote?: string | null;
+  /** Optional delivery instructions captured at checkout */
+  deliveryInstructions?: string | null;
+  /** Whether the customer marked this order as a gift */
+  isGift?: boolean;
+  /** Optional gift message captured at checkout */
+  giftMessage?: string | null;
+  /** Whether this invoice currently has editable unfulfilled orders/line items (backend source of truth) */
+  canEdit?: boolean;
+  /** Outbound email delivery log entries associated with this invoice */
+  emailDeliveries?: OrderEmailDeliveryDto[];
+  /** Marketing attribution UTM source */
+  utmSource?: string | null;
+  /** Marketing attribution UTM medium */
+  utmMedium?: string | null;
+  /** Marketing attribution UTM campaign */
+  utmCampaign?: string | null;
+  /** Marketing attribution UTM term */
+  utmTerm?: string | null;
+  /** Marketing attribution UTM content */
+  utmContent?: string | null;
+  /** Ad-platform click identifier (gclid, fbclid, ttclid, epik, etc.) */
+  clickId?: string | null;
+  /** External referring site URL */
+  referringSite?: string | null;
+  /** Storefront landing page path */
+  landingPage?: string | null;
 }
 
 export interface FulfillmentOrderDto {
@@ -438,6 +493,11 @@ export interface FulfillmentOrderDto {
   statusCssClass: string;
   lineItems: LineItemDto[];
   shipments: ShipmentDto[];
+  fulfillmentType?: ShipmentType;
+  isLocalPickup?: boolean;
+  pickupAddressSummary?: string | null;
+  pickupInstructions?: string | null;
+  expectedReadyTimeLabel?: string | null;
   deliveryMethod: string;
   shippingCost: number;
   /** Whether this individual order can still be manually fulfilled */
@@ -531,6 +591,34 @@ export enum DocumentOutputFormat {
   Json = 4,
 }
 
+export enum PdfPageSize {
+  A4 = 0,
+  Letter = 1,
+  Legal = 2,
+}
+
+export interface DocumentTemplatePdfSettingsDto {
+  paperSize: PdfPageSize;
+  showLogo: boolean;
+  logoMediaKey?: string | null;
+  documentTitle?: string | null;
+  customHeaderText?: string | null;
+  taxRegistrationNumber?: string | null;
+  showTaxRegistrationNumber: boolean;
+  showStatusStamp: boolean;
+  bankDetails?: string | null;
+  customFooterText?: string | null;
+  accentColorHex?: string | null;
+  showSkuColumn: boolean;
+  showQuantityColumn: boolean;
+  showUnitPriceColumn: boolean;
+  showLineTotalColumn: boolean;
+  showTaxColumn: boolean;
+  showAddresses: boolean;
+  showOrderMeta: boolean;
+  showTotals: boolean;
+}
+
 export interface DocumentTemplateDto {
   id: string;
   alias: string;
@@ -541,7 +629,9 @@ export interface DocumentTemplateDto {
   outputFormat: DocumentOutputFormat;
   viewPath?: string | null;
   templateContent?: string | null;
+  pdfSettings?: DocumentTemplatePdfSettingsDto | null;
   isBuiltIn: boolean;
+  isCustomized?: boolean;
   isDefault: boolean;
   isEnabled: boolean;
   sortOrder: number;
@@ -558,12 +648,33 @@ export interface CreateDocumentTemplateDto {
   outputFormat: DocumentOutputFormat;
   viewPath?: string | null;
   templateContent?: string | null;
+  pdfSettings?: DocumentTemplatePdfSettingsDto | null;
   isDefault: boolean;
   isEnabled: boolean;
   sortOrder: number;
 }
 
 export type UpdateDocumentTemplateDto = CreateDocumentTemplateDto;
+
+export interface PreviewDocumentTemplateDto {
+  alias?: string | null;
+  name?: string | null;
+  templateType: DocumentTemplateType;
+  entityType: DocumentEntityType;
+  outputFormat: DocumentOutputFormat;
+  viewPath?: string | null;
+  templateContent?: string | null;
+  pdfSettings?: DocumentTemplatePdfSettingsDto | null;
+  hidePrices?: boolean;
+}
+
+export interface DocumentTemplateTokenDto {
+  token: string;
+  label: string;
+  category: string;
+  description: string;
+  isBlock: boolean;
+}
 
 export interface BatchPrintOrdersDto {
   invoiceIds: string[];
@@ -614,6 +725,8 @@ export interface LineItemDto {
 
 export interface ShipmentDto {
   id: string;
+  shipmentType?: ShipmentType;
+  isLocalPickup?: boolean;
   status: number;
   statusLabel: string;
   statusCssClass: string;
@@ -622,6 +735,10 @@ export interface ShipmentDto {
   carrier: string | null;
   shippedDate: string | null;
   actualDeliveryDate: string | null;
+  readyForPickupDate?: string | null;
+  pickedUpDate?: string | null;
+  pickedUpBy?: string | null;
+  pickupConfirmedByUser?: string | null;
 }
 
 export interface InvoiceNoteDto {
@@ -680,12 +797,134 @@ export interface OrderListParams {
   paymentStatus?: string;
   fulfillmentStatus?: string;
   cancellationStatus?: string;
+  archivedStatus?: "active" | "archived" | "all";
   dateFrom?: string;
   dateTo?: string;
+  customOrderStatusId?: string;
   channel?: string;
+  sourceType?: string;
+  warehouseId?: string;
+  paymentProvider?: string;
+  currency?: string;
+  tag?: string;
   search?: string;
   sortBy?: string;
   sortDir?: string;
+}
+
+// ============================================
+// Order Ops Cockpit Types (Tags, Archive, Bulk, Email, Duplicate)
+// ============================================
+
+export interface OrderEmailDeliveryDto {
+  id: string;
+  topic: string;
+  subject: string;
+  recipients: string;
+  status: string;
+  statusLabel: string;
+  statusCssClass: string;
+  errorMessage?: string | null;
+  dateCreated: string;
+  dateSent?: string | null;
+  attemptNumber: number;
+}
+
+export interface OrderFilterWarehouseOptionDto {
+  id: string;
+  name: string;
+}
+
+export interface OrderFilterCustomStatusOptionDto {
+  id: string;
+  alias: string;
+  name: string;
+  colorHex: string;
+}
+
+export interface OrderFilterProviderOptionDto {
+  alias: string;
+  displayName: string;
+}
+
+export interface OrderFilterOptionsDto {
+  channels: string[];
+  sourceTypes: string[];
+  currencies: string[];
+  tags: string[];
+  warehouses: OrderFilterWarehouseOptionDto[];
+  customOrderStatuses: OrderFilterCustomStatusOptionDto[];
+  paymentProviders: OrderFilterProviderOptionDto[];
+}
+
+export type ResendOrderEmailType = "orderConfirmation" | "invoice" | "shippingConfirmation";
+
+export interface ResendOrderEmailDto {
+  emailType: ResendOrderEmailType;
+  shipmentId?: string | null;
+  recipientEmail?: string | null;
+}
+
+export interface ResendOrderEmailResultDto {
+  topic: string;
+  queuedCount: number;
+  deliveredCount: number;
+  deliveries: OrderEmailDeliveryDto[];
+}
+
+export interface DuplicateOrderResultDto {
+  draftOrderId: string;
+  draftNumber: string;
+  lineItemCount: number;
+  warnings: string[];
+}
+
+export interface BulkOrderTagsDto {
+  invoiceIds: string[];
+  addTags: string[];
+  removeTags: string[];
+}
+
+export interface BulkOrderArchiveDto {
+  invoiceIds: string[];
+  isArchived: boolean;
+}
+
+export interface BulkOrderFulfillDto {
+  invoiceIds: string[];
+  carrier?: string | null;
+  markAsShipped?: boolean;
+}
+
+export interface BulkOrderCaptureDto {
+  invoiceIds: string[];
+}
+
+export interface BulkOrderCustomStatusDto {
+  invoiceIds: string[];
+  customOrderStatusId?: string | null;
+  syncMappedOrderStatus?: boolean;
+}
+
+export interface BulkOrderCancelDto {
+  invoiceIds: string[];
+  reason: string;
+}
+
+export interface BulkOrderActionItemResultDto {
+  invoiceId: string;
+  invoiceNumber?: string | null;
+  succeeded: boolean;
+  skipped: boolean;
+  message?: string | null;
+}
+
+export interface BulkOrderActionResultDto {
+  requestedCount: number;
+  succeededCount: number;
+  skippedCount: number;
+  failedCount: number;
+  items: BulkOrderActionItemResultDto[];
 }
 
 export enum OrderStatus {
@@ -708,6 +947,12 @@ export const MERCHELLO_ORDERS_ENTITY_TYPE = "merchello-orders";
 // Fulfillment Types
 // ============================================
 
+/** Shipment fulfillment type enum matching backend */
+export enum ShipmentType {
+  Parcel = 0,
+  LocalPickup = 10,
+}
+
 /** Request to create a new shipment */
 export interface CreateShipmentDto {
   /** Line items to include in shipment. Key: LineItemId, Value: Quantity */
@@ -718,8 +963,10 @@ export interface CreateShipmentDto {
   trackingNumber?: string;
   /** URL to track the shipment */
   trackingUrl?: string;
-  /** When true, immediately marks the created shipment as Shipped. */
+  /** When true, immediately marks the created shipment as Shipped (or ReadyForPickup for local pickup). */
   markAsShipped?: boolean;
+  /** When true on a local pickup order, immediately marks the created shipment as ReadyForPickup. */
+  markAsReadyForPickup?: boolean;
 }
 
 /** Request to update shipment tracking info */
@@ -735,7 +982,9 @@ export interface UpdateShipmentDto {
 export enum ShipmentStatus {
   Preparing = 0,
   Shipped = 10,
+  ReadyForPickup = 15,
   Delivered = 20,
+  PickedUp = 25,
   Cancelled = 30,
 }
 
@@ -745,6 +994,7 @@ export interface UpdateShipmentStatusDto {
   carrier?: string;
   trackingNumber?: string;
   trackingUrl?: string;
+  pickedUpBy?: string;
 }
 
 /** Result returned when explicitly releasing an order to Supplier Direct fulfilment. */
@@ -791,6 +1041,11 @@ export interface OrderFulfillmentDto {
   statusLabel?: string;
   statusCssClass?: string;
   isCancelled?: boolean;
+  fulfillmentType?: ShipmentType;
+  isLocalPickup?: boolean;
+  pickupAddressSummary?: string | null;
+  pickupInstructions?: string | null;
+  expectedReadyTimeLabel?: string | null;
   deliveryMethod: string;
   fulfilmentProviderKey?: string | null;
   fulfilmentProviderName?: string | null;
@@ -826,7 +1081,11 @@ export interface ShipmentDetailDto {
   invoiceNumber?: string | null;
   /** Current status of the shipment */
   status: ShipmentStatus;
-  /** Human-readable status label (e.g., "Preparing", "Shipped") */
+  /** Whether this shipment is a standard parcel or local pickup */
+  shipmentType?: ShipmentType;
+  /** True when this shipment is Click & Collect local pickup */
+  isLocalPickup?: boolean;
+  /** Human-readable status label (e.g., "Preparing", "Shipped", "Ready for Pickup", "Picked Up") */
   statusLabel: string;
   /** CSS class for status badge styling */
   statusCssClass: string;
@@ -837,11 +1096,19 @@ export interface ShipmentDetailDto {
   /** Date the shipment was handed to the carrier */
   shippedDate: string | null;
   actualDeliveryDate: string | null;
+  readyForPickupDate?: string | null;
+  pickedUpDate?: string | null;
+  pickedUpBy?: string | null;
+  pickupConfirmedByUser?: string | null;
   lineItems: ShipmentLineItemDto[];
-  /** Whether the shipment can be marked as shipped (status is Preparing) */
+  /** Whether the shipment can be marked as shipped (parcel shipment in Preparing status) */
   canMarkAsShipped: boolean;
-  /** Whether the shipment can be marked as delivered (status is Shipped) */
+  /** Whether the shipment can be marked as delivered (parcel shipment in Shipped status) */
   canMarkAsDelivered: boolean;
+  /** Whether a local pickup shipment can be marked ready for pickup */
+  canMarkAsReadyForPickup?: boolean;
+  /** Whether a local pickup shipment can be confirmed as picked up */
+  canMarkAsPickedUp?: boolean;
   /** Whether the shipment can be cancelled (not in terminal state) */
   canCancel: boolean;
 }
@@ -987,6 +1254,9 @@ export interface InvoiceForEditDto {
 export interface OrderForEditDto {
   id: string;
   status: string;
+  canEdit?: boolean;
+  hasShipments?: boolean;
+  cannotEditReason?: string | null;
   shippingCost: number;
   shippingMethodName: string | null;
   lineItems: LineItemForEditDto[];
@@ -1022,6 +1292,18 @@ export interface LineItemForEditDto {
   parentLineItemSku: string | null;
   /** Whether this line item represents an add-on (non-variant option value) */
   isAddon: boolean;
+  /** Number of units already shipped/delivered on non-cancelled shipments */
+  shippedQuantity?: number;
+  /** Number of unfulfilled units remaining on this line item */
+  unfulfilledQuantity?: number;
+  /** Minimum editable quantity (at least shippedQuantity when partially shipped, otherwise 1) */
+  minQuantity?: number;
+  /** Whether this line item can be edited */
+  canEdit?: boolean;
+  /** Whether this line item can be completely removed */
+  canRemove?: boolean;
+  /** Whether discounts can be added/removed on this line item */
+  canEditDiscount?: boolean;
 }
 
 /** Discount line item */

@@ -11,6 +11,8 @@ public class DsarShipmentDto
 
     public string Status { get; set; } = string.Empty;
 
+    public string ShipmentType { get; set; } = string.Empty;
+
     public string? Carrier { get; set; }
 
     public string? TrackingNumber { get; set; }
@@ -24,4 +26,10 @@ public class DsarShipmentDto
     public DateTime? ShippedDateUtc { get; set; }
 
     public DateTime? ActualDeliveryDateUtc { get; set; }
+
+    public DateTime? ReadyForPickupDateUtc { get; set; }
+
+    public DateTime? PickedUpDateUtc { get; set; }
+
+    public string? PickedUpBy { get; set; }
 }

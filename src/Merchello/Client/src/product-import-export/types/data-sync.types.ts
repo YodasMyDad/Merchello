@@ -365,6 +365,7 @@ export interface DataSyncMigrationOverviewDto {
   shippingOptionCount?: number;
   customerCount: number;
   customerAddressCount: number;
+  pendingActivationCustomerCount?: number;
   totalInvoiceCount: number;
   importedInvoiceCount: number;
   reviewCount?: number;

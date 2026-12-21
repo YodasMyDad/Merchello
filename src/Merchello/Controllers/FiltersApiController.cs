@@ -1,11 +1,15 @@
 using Asp.Versioning;
 using Merchello.Authorization;
+using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
+using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Umbraco.Cms.Core.Security;
+using Umbraco.Cms.Core.Security.Authorization;
 
 namespace Merchello.Controllers;
 
@@ -14,8 +18,21 @@ namespace Merchello.Controllers;
 /// </summary>
 [ApiVersion("1.0")]
 [ApiExplorerSettings(GroupName = "Merchello")]
-public class FiltersApiController(IProductFilterService productFilterService) : MerchelloApiControllerBase
+public class FiltersApiController(
+    IProductFilterService productFilterService,
+    IMerchelloPermissionEvaluator? permissionEvaluator = null,
+    IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null,
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IAuthorizationHelper? authorizationHelper = null) : MerchelloApiControllerBase
 {
+    private Task<bool> CanMutateGlobalFiltersAsync(CancellationToken ct) =>
+        GlobalResourceAuthorizationHelper.CanMutateGlobalResourceAsync(
+            permissionEvaluator,
+            backOfficeSecurityAccessor,
+            multiStoreService,
+            authorizationHelper,
+            User,
+            ct);
     /// <summary>
     /// Get all filter groups with their filters
     /// </summary>
@@ -66,8 +83,14 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<ProductFilterGroupDto>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> CreateFilterGroup([FromBody] CreateFilterGroupDto dto, CancellationToken ct)
     {
+        if (!await CanMutateGlobalFiltersAsync(ct))
+        {
+            return Forbid();
+        }
+
         var result = await productFilterService.CreateFilterGroup(dto.Name, ct);
         if (!result.Success)
         {
@@ -87,9 +110,15 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<ProductFilterGroupDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateFilterGroup(Guid id, [FromBody] UpdateFilterGroupDto dto, CancellationToken ct)
     {
+        if (!await CanMutateGlobalFiltersAsync(ct))
+        {
+            return Forbid();
+        }
+
         var result = await productFilterService.UpdateFilterGroup(id, dto.Name, dto.SortOrder, ct);
 
         if (!result.Success)
@@ -113,9 +142,15 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogDelete)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteFilterGroup(Guid id, CancellationToken ct)
     {
+        if (!await CanMutateGlobalFiltersAsync(ct))
+        {
+            return Forbid();
+        }
+
         var result = await productFilterService.DeleteFilterGroup(id, ct);
         if (!result.Success)
         {
@@ -137,8 +172,14 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> ReorderFilterGroups([FromBody] List<Guid> orderedIds, CancellationToken ct)
     {
+        if (!await CanMutateGlobalFiltersAsync(ct))
+        {
+            return Forbid();
+        }
+
         var result = await productFilterService.ReorderFilterGroups(orderedIds, ct);
         if (!result.Success)
         {
@@ -155,9 +196,15 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<ProductFilterDto>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> CreateFilter(Guid groupId, [FromBody] CreateFilterDto dto, CancellationToken ct)
     {
+        if (!await CanMutateGlobalFiltersAsync(ct))
+        {
+            return Forbid();
+        }
+
         var result = await productFilterService.CreateFilter(new CreateFilterParameters
         {
             FilterGroupId = groupId,
@@ -205,9 +252,15 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<ProductFilterDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateFilter(Guid id, [FromBody] UpdateFilterDto dto, CancellationToken ct)
     {
+        if (!await CanMutateGlobalFiltersAsync(ct))
+        {
+            return Forbid();
+        }
+
         var result = await productFilterService.UpdateFilter(new UpdateFilterParameters
         {
             FilterId = id,
@@ -237,9 +290,15 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogDelete)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteFilter(Guid id, CancellationToken ct)
     {
+        if (!await CanMutateGlobalFiltersAsync(ct))
+        {
+            return Forbid();
+        }
+
         var result = await productFilterService.DeleteFilter(id, ct);
         if (!result.Success)
         {
@@ -261,8 +320,14 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> ReorderFilters(Guid groupId, [FromBody] List<Guid> orderedIds, CancellationToken ct)
     {
+        if (!await CanMutateGlobalFiltersAsync(ct))
+        {
+            return Forbid();
+        }
+
         var result = await productFilterService.ReorderFilters(groupId, orderedIds, ct);
         if (!result.Success)
         {
@@ -307,6 +372,54 @@ public class FiltersApiController(IProductFilterService productFilterService) : 
         var productCounts = await productFilterService.GetProductCountsForFiltersAsync(
             filters.Select(f => f.Id), ct);
         return filters.Select(f => MapFilterToDto(f, productCounts)).ToList();
+    }
+
+    /// <summary>
+    /// Get aggregated filter assignments across all variants of a product root.
+    /// </summary>
+    [HttpGet("products/{productRootId:guid}/variant-filters")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
+    [ProducesResponseType<ProductRootFiltersSummaryDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetProductRootFilterSummary(Guid productRootId, CancellationToken ct)
+    {
+        var summary = await productFilterService.GetProductRootFilterSummaryAsync(productRootId, ct);
+        return summary == null ? NotFound() : Ok(summary);
+    }
+
+    /// <summary>
+    /// Batch-apply or remove filters across variants of a product root without clobbering untouched per-variant filters.
+    /// </summary>
+    [HttpPut("products/{productRootId:guid}/variant-filters")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
+    [ProducesResponseType<ProductRootFiltersSummaryDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> BatchUpdateProductRootFilters(
+        Guid productRootId,
+        [FromBody] BatchUpdateProductRootFiltersDto dto,
+        CancellationToken ct)
+    {
+        var result = await productFilterService.BatchUpdateProductRootFiltersAsync(
+            new BatchUpdateProductRootFiltersParameters
+            {
+                ProductRootId = productRootId,
+                AddFilterIds = dto.AddFilterIds ?? [],
+                RemoveFilterIds = dto.RemoveFilterIds ?? [],
+                VariantIds = dto.VariantIds
+            },
+            ct);
+
+        if (!result.Success)
+        {
+            var message = result.Messages.FirstOrDefault()?.Message ?? "Failed to update filters.";
+            return message.Contains("not found", StringComparison.OrdinalIgnoreCase)
+                ? NotFound(message)
+                : BadRequest(message);
+        }
+
+        var summary = await productFilterService.GetProductRootFilterSummaryAsync(productRootId, ct);
+        return Ok(summary);
     }
 
     private static ProductFilterGroupDto MapGroupToDto(

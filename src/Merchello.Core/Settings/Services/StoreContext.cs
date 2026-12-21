@@ -104,6 +104,7 @@ public sealed class StoreContext(IHttpContextAccessor? httpContextAccessor = nul
         if (AmbientScope.Value != null)
         {
             AmbientScope.Value = nextState;
+            return;
         }
 
         _requestState = nextState;
@@ -123,7 +124,6 @@ public sealed class StoreContext(IHttpContextAccessor? httpContextAccessor = nul
     public IDisposable BeginScope(Guid storeId, string? storeKey, bool isDefaultStore, bool isMultiStoreActive)
     {
         var previousAmbient = AmbientScope.Value;
-        var previousRequest = _requestState;
         var current = CurrentState;
         var normalizedKey = !string.IsNullOrWhiteSpace(storeKey)
             ? storeKey.Trim().ToLowerInvariant()
@@ -141,20 +141,17 @@ public sealed class StoreContext(IHttpContextAccessor? httpContextAccessor = nul
             AllowedIncludesDefault: false);
 
         AmbientScope.Value = nextState;
-        _requestState = nextState;
 
-        return new ScopeRestorer(this, previousAmbient, previousRequest);
+        return new ScopeRestorer(previousAmbient);
     }
 
     public IDisposable BeginAllStoresScope()
     {
         var previousAmbient = AmbientScope.Value;
-        var previousRequest = _requestState;
         var current = CurrentState;
         var nextState = current with { IsAllStoresScope = true };
         AmbientScope.Value = nextState;
-        _requestState = nextState;
-        return new ScopeRestorer(this, previousAmbient, previousRequest);
+        return new ScopeRestorer(previousAmbient);
     }
 
     public static StoreScopeFilter? TryGetAmbientScopeFilter(IHttpContextAccessor? httpContextAccessor = null)
@@ -201,10 +198,7 @@ public sealed class StoreContext(IHttpContextAccessor? httpContextAccessor = nul
         return id == Guid.Empty ? null : id;
     }
 
-    private sealed class ScopeRestorer(
-        StoreContext owner,
-        StoreContextState? previousAmbient,
-        StoreContextState? previousRequest) : IDisposable
+    private sealed class ScopeRestorer(StoreContextState? previousAmbient) : IDisposable
     {
         private bool _disposed;
 
@@ -217,7 +211,6 @@ public sealed class StoreContext(IHttpContextAccessor? httpContextAccessor = nul
 
             _disposed = true;
             AmbientScope.Value = previousAmbient;
-            owner._requestState = previousRequest;
         }
     }
 }

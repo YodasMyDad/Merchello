@@ -62,6 +62,9 @@ public class GenericCsvSourceAdapter : IImportSourceAdapter
         ["FinancialStatus"] = ["financialstatus", "paymentstatus", "paidstatus"],
         ["FulfillmentStatus"] = ["fulfillmentstatus", "shippingstatus", "deliverystatus"],
         ["Currency"] = ["currency", "currencycode", "iso"],
+        ["ExchangeRate"] = ["exchangerate", "fxrate", "pricingexchangerate", "conversionrate", "currencyrate"],
+        ["StoreCurrency"] = ["shopcurrency", "storecurrency", "basecurrency", "accountingcurrency"],
+        ["StoreTotal"] = ["shoptotal", "storetotal", "basetotal", "totalinstorecurrency"],
         ["Subtotal"] = ["subtotal", "itemsubtotal"],
         ["Shipping"] = ["shipping", "shippingcost", "shippingtotal", "freight"],
         ["Taxes"] = ["tax", "taxes", "taxtotal", "vat"],
@@ -76,6 +79,7 @@ public class GenericCsvSourceAdapter : IImportSourceAdapter
         ["LineitemPrice"] = ["lineitemprice", "unitprice", "itemprice", "price"],
         ["TrackingNumber"] = ["trackingnumber", "tracking", "trackingno", "awb"],
         ["TrackingCompany"] = ["carrier", "courier", "trackingcompany", "shippingcarrier"],
+        ["FulfillmentsJson"] = ["fulfillmentsjson", "shipmentsjson", "merchellofulfillmentsjson"],
 
         // Shipping
         ["OptionName"] = ["shippingoption", "optionname", "shippingmethod", "ratename", "methodname", "servicename"],

@@ -1,6 +1,7 @@
 using Asp.Versioning;
 using Merchello.Authorization;
 using Merchello.Authorization.Services.Interfaces;
+using Merchello.Core.ApiKeys.Security;
 using Merchello.Core.Mcp.Dtos;
 using Merchello.Core.Mcp.Protocol;
 using Merchello.Core.Mcp.Security;
@@ -32,6 +33,11 @@ public class McpAdminApiController(
     [ProducesResponseType<McpOverviewDto>(StatusCodes.Status200OK)]
     public async Task<IActionResult> GetOverview(CancellationToken ct = default)
     {
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(User))
+        {
+            return ForbidApiKeyAccess();
+        }
+
         var currentUser = currentUserPermissionService.GetCurrentUser();
         var overview = await overviewService.GetOverviewAsync(
             currentUser,
@@ -47,6 +53,11 @@ public class McpAdminApiController(
     [ProducesResponseType<McpSelfTestResultDto>(StatusCodes.Status200OK)]
     public async Task<IActionResult> RunSelfTest(CancellationToken ct = default)
     {
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(User))
+        {
+            return ForbidApiKeyAccess();
+        }
+
         var currentUser = currentUserPermissionService.GetCurrentUser();
         if (currentUser == null)
         {
@@ -69,6 +80,11 @@ public class McpAdminApiController(
     [ProducesResponseType<McpOAuthGrantListDto>(StatusCodes.Status200OK)]
     public async Task<IActionResult> ListGrants(CancellationToken ct = default)
     {
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(User))
+        {
+            return ForbidApiKeyAccess();
+        }
+
         var list = await oauthService.ListConnectedGrantsAsync(ct);
         return Ok(list);
     }
@@ -79,6 +95,11 @@ public class McpAdminApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> RevokeGrant(Guid id, CancellationToken ct = default)
     {
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(User))
+        {
+            return ForbidApiKeyAccess();
+        }
+
         var user = currentUserPermissionService.GetCurrentUser();
         if (user == null)
         {
@@ -104,6 +125,11 @@ public class McpAdminApiController(
     [ProducesResponseType<McpApiKeyListDto>(StatusCodes.Status200OK)]
     public async Task<IActionResult> ListApiKeys(CancellationToken ct = default)
     {
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(User))
+        {
+            return ForbidApiKeyAccess();
+        }
+
         var list = await apiKeyService.ListApiKeysAsync(ct);
         return Ok(list);
     }
@@ -116,6 +142,11 @@ public class McpAdminApiController(
         [FromBody] CreateMcpApiKeyDto request,
         CancellationToken ct = default)
     {
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(User))
+        {
+            return ForbidApiKeyAccess();
+        }
+
         var user = currentUserPermissionService.GetCurrentUser();
         if (user == null)
         {
@@ -145,6 +176,11 @@ public class McpAdminApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> RevokeApiKey(Guid id, CancellationToken ct = default)
     {
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(User))
+        {
+            return ForbidApiKeyAccess();
+        }
+
         var user = currentUserPermissionService.GetCurrentUser();
         if (user == null)
         {
@@ -172,6 +208,11 @@ public class McpAdminApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetAuthorizeRequest(Guid id, CancellationToken ct = default)
     {
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(User))
+        {
+            return ForbidApiKeyAccess();
+        }
+
         var user = currentUserPermissionService.GetCurrentUser();
         if (user == null)
         {
@@ -197,6 +238,11 @@ public class McpAdminApiController(
         [FromBody] ApproveMcpOAuthConsentDto? request,
         CancellationToken ct = default)
     {
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(User))
+        {
+            return ForbidApiKeyAccess();
+        }
+
         var user = currentUserPermissionService.GetCurrentUser();
         if (user == null)
         {
@@ -224,6 +270,11 @@ public class McpAdminApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DenyAuthorizeRequest(Guid id, CancellationToken ct = default)
     {
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(User))
+        {
+            return ForbidApiKeyAccess();
+        }
+
         var user = currentUserPermissionService.GetCurrentUser();
         if (user == null)
         {
@@ -238,4 +289,9 @@ public class McpAdminApiController(
 
         return Ok(result.ResultObject);
     }
+
+    private IActionResult ForbidApiKeyAccess() =>
+        StatusCode(
+            StatusCodes.Status403Forbidden,
+            new { error = "M2M Admin API keys cannot access MCP administration or consent endpoints. Use an Umbraco Backoffice user session." });
 }

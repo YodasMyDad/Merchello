@@ -34,13 +34,15 @@ public class PaymentProviderManager(
     private readonly ConcurrentDictionary<Guid, ProviderStoreScopeHelper.CacheSlot<RegisteredPaymentProvider>> _storeCaches = new();
     private readonly ConcurrentQueue<(ProviderStoreScopeHelper.CacheSlot<RegisteredPaymentProvider> Slot, DateTime RetiredAtUtc)> _retiredSlots = new();
     private long _cacheVersion;
-    private volatile bool _disposed;
+    private int _disposed;
+
+    private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
     /// <inheritdoc />
     public async Task<IReadOnlyCollection<RegisteredPaymentProvider>> GetAvailableProvidersAsync(
         CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
 
         var cacheKey = ProviderStoreScopeHelper.ResolveCacheKey(storeContext);
 
@@ -241,7 +243,11 @@ public class PaymentProviderManager(
 
         foreach (var setting in effectiveSettings)
         {
-            setting.Configuration = TryUnprotectSettingsJson(setting.Configuration, setting.ProviderAlias);
+            setting.Configuration = TryUnprotectSettingsJson(
+                setting.Configuration,
+                setting.ProviderAlias,
+                out var decryptionFailed);
+            setting.HasUnreadableConfiguration = decryptionFailed;
         }
 
         return effectiveSettings;
@@ -273,7 +279,11 @@ public class PaymentProviderManager(
             return null;
         }
 
-        setting.Configuration = TryUnprotectSettingsJson(setting.Configuration, setting.ProviderAlias);
+        setting.Configuration = TryUnprotectSettingsJson(
+            setting.Configuration,
+            setting.ProviderAlias,
+            out var decryptionFailed);
+        setting.HasUnreadableConfiguration = decryptionFailed;
         return setting;
     }
 
@@ -314,7 +324,11 @@ public class PaymentProviderManager(
             return result;
         }
 
-        var protectedConfiguration = ProtectSettingsJson(plaintextConfiguration);
+        var preserveExistingConfiguration = setting.PreserveExistingConfiguration ||
+                                            (setting.HasUnreadableConfiguration && plaintextConfiguration == null);
+        var protectedConfiguration = preserveExistingConfiguration
+            ? null
+            : ProtectSettingsJson(plaintextConfiguration);
         var ambientTargetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
         var targetStoreId = ambientTargetStoreId ?? setting.StoreId;
 
@@ -351,7 +365,10 @@ public class PaymentProviderManager(
                     existing.IsEnabled = setting.IsEnabled;
                     existing.IsTestMode = setting.IsTestMode;
                     existing.IsVaultingEnabled = setting.IsVaultingEnabled;
-                    existing.Configuration = protectedConfiguration;
+                    if (!preserveExistingConfiguration)
+                    {
+                        existing.Configuration = protectedConfiguration;
+                    }
                     existing.SortOrder = setting.SortOrder;
                     existing.DateUpdated = DateTime.UtcNow;
                     result.ResultObject = existing;
@@ -373,7 +390,9 @@ public class PaymentProviderManager(
                     }
 
                     setting.StoreId = targetStoreId;
-                    setting.Configuration = protectedConfiguration;
+                    setting.Configuration = preserveExistingConfiguration
+                        ? ProtectSettingsJson(plaintextConfiguration)
+                        : protectedConfiguration;
                     setting.DateCreated = DateTime.UtcNow;
                     setting.DateUpdated = DateTime.UtcNow;
                     db.ProviderConfigurations.Add(setting);
@@ -389,7 +408,19 @@ public class PaymentProviderManager(
         // Restore unprotected JSON on the detached return value so callers (e.g. controllers) can mask fields
         if (result.ResultObject != null)
         {
-            result.ResultObject.Configuration = plaintextConfiguration;
+            if (preserveExistingConfiguration)
+            {
+                result.ResultObject.Configuration = TryUnprotectSettingsJson(
+                    result.ResultObject.Configuration,
+                    result.ResultObject.ProviderAlias,
+                    out var resultDecryptionFailed);
+                result.ResultObject.HasUnreadableConfiguration = resultDecryptionFailed;
+            }
+            else
+            {
+                result.ResultObject.Configuration = plaintextConfiguration;
+                result.ResultObject.HasUnreadableConfiguration = false;
+            }
         }
 
         // Refresh cache so provider gets reconfigured
@@ -617,7 +648,7 @@ public class PaymentProviderManager(
     /// <inheritdoc />
     public void RefreshCache()
     {
-        if (_disposed)
+        if (IsDisposed)
         {
             return;
         }
@@ -631,7 +662,7 @@ public class PaymentProviderManager(
 
     private async Task RefreshCacheForStoreAsync(Guid? storeId, CancellationToken cancellationToken)
     {
-        if (_disposed)
+        if (IsDisposed)
         {
             return;
         }
@@ -640,14 +671,14 @@ public class PaymentProviderManager(
         {
             await _cacheLock.WaitAsync(cancellationToken);
         }
-        catch (ObjectDisposedException) when (_disposed)
+        catch (ObjectDisposedException) when (IsDisposed)
         {
             return;
         }
 
         try
         {
-            if (_disposed)
+            if (IsDisposed)
             {
                 return;
             }
@@ -847,14 +878,16 @@ public class PaymentProviderManager(
         }
     }
 
-    private string? TryUnprotectSettingsJson(string? settingsJson, string providerAlias)
+    private string? TryUnprotectSettingsJson(string? settingsJson, string providerAlias, out bool decryptionFailed)
     {
+        decryptionFailed = false;
         try
         {
             return UnprotectSettingsJson(settingsJson, providerAlias);
         }
         catch
         {
+            decryptionFailed = true;
             return null;
         }
     }
@@ -1917,22 +1950,19 @@ public class PaymentProviderManager(
     /// </summary>
     public async ValueTask DisposeAsync()
     {
-        if (_disposed) return;
-
-        await _cacheLock.WaitAsync();
-        try
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
-            if (_disposed) return;
-            _disposed = true;
-
-            DisposeProviders();
+            return;
         }
-        finally
+
+        DisposeProviders();
+
+        if (await _cacheLock.WaitAsync(0))
         {
             _cacheLock.Release();
+            _cacheLock.Dispose();
         }
 
-        _cacheLock.Dispose();
         GC.SuppressFinalize(this);
     }
 
@@ -1941,22 +1971,19 @@ public class PaymentProviderManager(
     /// </summary>
     public void Dispose()
     {
-        if (_disposed) return;
-
-        _cacheLock.Wait();
-        try
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
-            if (_disposed) return;
-            _disposed = true;
-
-            DisposeProviders();
+            return;
         }
-        finally
+
+        DisposeProviders();
+
+        if (_cacheLock.Wait(0))
         {
             _cacheLock.Release();
+            _cacheLock.Dispose();
         }
 
-        _cacheLock.Dispose();
         GC.SuppressFinalize(this);
     }
 }

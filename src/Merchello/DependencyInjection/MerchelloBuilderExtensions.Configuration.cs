@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting;
+using Merchello.Core.Auditing.Models;
 using Merchello.Core.Authorization.Models;
 using Merchello.Core.Caching.Models;
 using Merchello.Core.Checkout;
@@ -88,13 +89,7 @@ internal static partial class MerchelloBuilderExtensions
         // Protocol infrastructure settings (UCP, TLS, manifest caching)
         builder.Services.Configure<ProtocolSettings>(builder.Config.GetSection("Merchello:Protocols"));
         builder.Services.PostConfigure<ProtocolSettings>(options =>
-        {
-            var configuredAgents = builder.Config.GetSection("Merchello:Protocols:Ucp:AllowedAgents").Get<List<string>>();
-            if (configuredAgents is { Count: > 0 })
-            {
-                options.Ucp.AllowedAgents = configuredAgents;
-            }
-        });
+            ApplyConfiguredUcpAllowedAgents(builder.Config, options));
         // Fulfilment provider settings (retries, polling intervals)
         builder.Services.Configure<Core.Fulfilment.FulfilmentSettings>(builder.Config.GetSection("Merchello:Fulfilment"));
         builder.Services.PostConfigure<Core.Fulfilment.FulfilmentSettings>(options =>
@@ -107,6 +102,14 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.Configure<MerchelloAuthorizationOptions>(builder.Config.GetSection("Merchello:Authorization"));
         // Built-in MCP server infrastructure options & kill-switch
         builder.Services.Configure<McpOptions>(builder.Config.GetSection("Merchello:Mcp"));
+        // Domain-wide compliance audit trail retention, privacy, and redaction options
+        builder.Services.Configure<AuditTrailOptions>(builder.Config.GetSection("Merchello:AuditTrail"));
+        builder.Services.PostConfigure<AuditTrailOptions>(options =>
+        {
+            ReplaceArrayIfConfigured<string>(builder.Config, "Merchello:AuditTrail:SensitiveFields", v => options.SensitiveFields = v);
+            ReplaceArrayIfConfigured<AuditAction>(builder.Config, "Merchello:AuditTrail:ExcludedActions", v => options.ExcludedActions = v);
+            ReplaceArrayIfConfigured<string>(builder.Config, "Merchello:AuditTrail:ExcludedEntityTypes", v => options.ExcludedEntityTypes = v);
+        });
 
         return builder;
     }
@@ -167,6 +170,16 @@ internal static partial class MerchelloBuilderExtensions
         if (configured is { Length: > 0 })
         {
             apply(configured);
+        }
+    }
+
+    internal static void ApplyConfiguredUcpAllowedAgents(IConfiguration configuration, ProtocolSettings options)
+    {
+        var section = configuration.GetSection("Merchello:Protocols:Ucp:AllowedAgents");
+        if (section.Exists())
+        {
+            // Preserve explicit empty arrays ([]) as deny-all instead of falling back to wildcard ["*"].
+            options.Ucp.AllowedAgents = section.Get<List<string>>() ?? [];
         }
     }
 }

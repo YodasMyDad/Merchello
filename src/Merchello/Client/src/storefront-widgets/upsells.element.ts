@@ -300,7 +300,10 @@ export class MerchelloUpsellsElement extends LitElement {
         formattedTotal?: string;
       };
       if (!res.ok || data.success === false) {
-        this._addError = data.errorMessage || data.message || "Unable to add item to cart.";
+        this._addError =
+          data.errorMessage ||
+          data.message ||
+          this._t("widget.unableToAddToCart", "Unable to add item to cart.");
         return;
       }
 
@@ -329,7 +332,7 @@ export class MerchelloUpsellsElement extends LitElement {
         });
       }
     } catch {
-      this._addError = "Network error adding item to cart.";
+      this._addError = this._t("widget.networkErrorAddToCart", "Network error adding item to cart.");
     } finally {
       this._addingId = null;
     }
@@ -496,6 +499,11 @@ export class MerchelloUpsellsElement extends LitElement {
     .name { margin: 0; font-size: 0.9rem; line-height: 1.35; }
     .name a { color: inherit; text-decoration: none; }
     .name a:hover { text-decoration: underline; }
+    .name a:focus-visible,
+    .btn:focus-visible {
+      outline: 2px solid var(--merchello-accent, #111827);
+      outline-offset: 2px;
+    }
     .pricing { display: flex; align-items: baseline; gap: 6px; margin-bottom: auto; }
     .price { font-weight: 700; font-size: 0.9rem; }
     .compare { font-size: 0.8rem; color: var(--merchello-muted, #6b7280); text-decoration: line-through; }

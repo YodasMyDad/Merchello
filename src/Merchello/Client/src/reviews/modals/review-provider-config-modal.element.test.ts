@@ -103,7 +103,7 @@ describe("review-provider-config-modal (S13-01)", () => {
     expect(apiKeyInput!.value).toBe("");
     // Saved secret must not block form validation with required=true
     expect(apiKeyInput!.hasAttribute("required")).toBe(false);
-    expect(apiKeyInput!.getAttribute("placeholder")).toBe("••••••••");
+    expect(apiKeyInput!.getAttribute("placeholder")).toBe("Leave blank to keep existing secret");
 
     // 1. Submitting unchanged sends apiKey: "" (never "********")
     const form = el.shadowRoot?.querySelector<HTMLFormElement>("#review-provider-config-form");

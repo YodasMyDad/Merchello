@@ -8,6 +8,7 @@ using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Dtos;
 using Merchello.Core.Shipping.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
@@ -36,10 +37,23 @@ public class ProductsApiController(
     IProductBundleService? productBundleService = null,
     IMerchelloPermissionEvaluator? permissionEvaluator = null,
     IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null,
-    IAuthorizationHelper? authorizationHelper = null) : MerchelloApiControllerBase
+    IAuthorizationHelper? authorizationHelper = null,
+    IProductCatalogOpsService? productCatalogOpsService = null,
+    ISmartCollectionService? smartCollectionService = null,
+    IMediaUrlResolver? mediaUrlResolver = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : MerchelloApiControllerBase
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
+
+    private Task<bool> CanMutateGlobalCatalogAsync(CancellationToken ct) =>
+        GlobalResourceAuthorizationHelper.CanMutateGlobalResourceAsync(
+            permissionEvaluator,
+            backOfficeSecurityAccessor,
+            multiStoreService,
+            authorizationHelper,
+            User,
+            ct);
     #region Product Detail Endpoints
 
     /// <summary>
@@ -126,6 +140,124 @@ public class ProductsApiController(
         var result = await productService.DeleteProductRoot(id, ct);
         if (CrudError(result) is { } error) return error;
         return NoContent();
+    }
+
+    /// <summary>
+    /// Deep-clones a product root (options, variants, packages, warehouse links, collections, tags, filters, media)
+    /// into a new Draft product with unique SKUs and URL slugs.
+    /// </summary>
+    [HttpPost("products/{id:guid}/clone")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
+    [ProducesResponseType<ProductRootDetailDto>(StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> CloneProduct(Guid id, [FromBody] CloneProductDto? request, CancellationToken ct)
+    {
+        if (productCatalogOpsService == null)
+        {
+            return BadRequest("Product catalog operations service is unavailable.");
+        }
+
+        var cloneRequest = request ?? new CloneProductDto();
+        var result = await productCatalogOpsService.CloneProductAsync(
+            new CloneProductParameters
+            {
+                SourceProductRootId = id,
+                NewRootName = cloneRequest.NewRootName,
+                SkuSuffix = cloneRequest.SkuSuffix,
+                ZeroStock = cloneRequest.ZeroStock,
+                CopyMedia = cloneRequest.CopyMedia,
+                CopyCollections = cloneRequest.CopyCollections,
+                CopyTags = cloneRequest.CopyTags,
+                CopyFilters = cloneRequest.CopyFilters,
+                CopyPackages = cloneRequest.CopyPackages,
+                ActorName = ResolveActorName()
+            },
+            ct);
+
+        if (CrudErrors(result) is { } error) return error;
+
+        var detail = await productService.GetProductRootWithDetails(result.ResultObject!.Id, ct);
+        return CreatedAtAction(nameof(GetProductDetail), new { id = result.ResultObject!.Id }, detail);
+    }
+
+    private string? ResolveActorName()
+    {
+        var currentUser = backOfficeSecurityAccessor?.BackOfficeSecurity?.CurrentUser;
+        return currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name;
+    }
+
+    /// <summary>
+    /// Applies bulk changes (status, vendor, tax group, price/compare-at adjustments, tags, collections, warehouses)
+    /// across multiple products in a single operation.
+    /// </summary>
+    [HttpPost("products/bulk-edit")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
+    [ProducesResponseType<BulkEditProductsResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> BulkEditProducts([FromBody] BulkEditProductsDto request, CancellationToken ct)
+    {
+        if (productCatalogOpsService == null)
+        {
+            return BadRequest("Product catalog operations service is unavailable.");
+        }
+
+        var result = await productCatalogOpsService.BulkEditProductsAsync(
+            new BulkEditProductsParameters { Request = request },
+            ct);
+
+        if (CrudErrors(result) is { } error) return error;
+        return Ok(result.ResultObject);
+    }
+
+    /// <summary>
+    /// Returns product tags with usage counts for autocomplete and filtering.
+    /// </summary>
+    [HttpGet("products/tags")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
+    [ProducesResponseType<List<ProductTagDto>>(StatusCodes.Status200OK)]
+    public async Task<List<ProductTagDto>> GetProductTags(
+        [FromQuery] string? search = null,
+        [FromQuery] int limit = 50,
+        CancellationToken ct = default)
+    {
+        if (productCatalogOpsService == null)
+        {
+            return [];
+        }
+
+        return await productCatalogOpsService.GetTagsAsync(
+            new GetProductTagsParameters
+            {
+                Search = search,
+                Limit = Math.Clamp(limit, 1, 200)
+            },
+            ct);
+    }
+
+    /// <summary>
+    /// Returns distinct product vendors for autocomplete and filtering.
+    /// </summary>
+    [HttpGet("products/vendors")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
+    [ProducesResponseType<List<string>>(StatusCodes.Status200OK)]
+    public async Task<List<string>> GetProductVendors(
+        [FromQuery] string? search = null,
+        [FromQuery] int limit = 50,
+        CancellationToken ct = default)
+    {
+        if (productCatalogOpsService == null)
+        {
+            return [];
+        }
+
+        return await productCatalogOpsService.GetVendorsAsync(
+            new GetProductVendorsParameters
+            {
+                Search = search,
+                Limit = Math.Clamp(limit, 1, 200)
+            },
+            ct);
     }
 
     #endregion
@@ -353,8 +485,11 @@ public class ProductsApiController(
             AmountPerPage = pageSize,
             ProductTypeKey = query.ProductTypeId,
             Search = query.Search,
+            Vendor = query.Vendor,
+            Tag = query.Tag,
             AvailabilityFilter = MapAvailabilityFilter(query.Availability),
             StockStatusFilter = MapStockStatusFilter(query.StockStatus),
+            Status = MapStatusFilter(query.Status),
             LowStockThreshold = lowStockThreshold,
             OrderBy = MapOrderBy(query.SortBy, query.SortDir),
             // Restrict catalog-filter bypass strictly to verified Umbraco Administrators
@@ -454,6 +589,17 @@ public class ProductsApiController(
         };
     }
 
+    private static ProductStatus? MapStatusFilter(string? status)
+    {
+        return status?.Trim().ToLowerInvariant() switch
+        {
+            "draft" or "0" => ProductStatus.Draft,
+            "active" or "10" => ProductStatus.Active,
+            "archived" or "20" => ProductStatus.Archived,
+            _ => null
+        };
+    }
+
     [HttpGet("products/types")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
     [ProducesResponseType<List<ProductTypeDto>>(StatusCodes.Status200OK)]
@@ -467,8 +613,14 @@ public class ProductsApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<ProductTypeDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> CreateProductType([FromBody] CreateProductTypeDto request, CancellationToken ct)
     {
+        if (!await CanMutateGlobalCatalogAsync(ct))
+        {
+            return Forbid();
+        }
+
         var result = await productTypeService.CreateProductType(request.Name, ct);
         if (CrudError(result) is { } error) return error;
 
@@ -480,9 +632,15 @@ public class ProductsApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<ProductTypeDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateProductType(Guid id, [FromBody] UpdateProductTypeDto request, CancellationToken ct)
     {
+        if (!await CanMutateGlobalCatalogAsync(ct))
+        {
+            return Forbid();
+        }
+
         var result = await productTypeService.UpdateProductType(id, request.Name, ct);
         if (CrudError(result) is { } error) return error;
 
@@ -494,9 +652,15 @@ public class ProductsApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogDelete)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteProductType(Guid id, CancellationToken ct)
     {
+        if (!await CanMutateGlobalCatalogAsync(ct))
+        {
+            return Forbid();
+        }
+
         var result = await productTypeService.DeleteProductType(id, ct);
         if (CrudError(result) is { } error) return error;
 
@@ -510,73 +674,384 @@ public class ProductsApiController(
     [ProducesResponseType<List<ProductCollectionDto>>(StatusCodes.Status200OK)]
     public async Task<List<ProductCollectionDto>> GetProductCollections(CancellationToken ct)
     {
-        return await productCollectionService.GetProductCollectionsWithCounts(ct);
+        var collections = await productCollectionService.GetProductCollectionsWithCounts(ct);
+        ResolveCollectionImageUrls(collections);
+        return collections;
+    }
+
+    [HttpGet("products/collections/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
+    [ProducesResponseType<ProductCollectionDetailDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetProductCollectionDetail(Guid id, CancellationToken ct)
+    {
+        var detail = await productCollectionService.GetCollectionDetailAsync(id, ct);
+        if (detail == null)
+        {
+            return NotFound("Collection not found");
+        }
+
+        ResolveCollectionDetailImageUrl(detail);
+        return Ok(detail);
     }
 
     [HttpPost("products/collections")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
-    [ProducesResponseType<ProductCollectionDto>(StatusCodes.Status201Created)]
+    [ProducesResponseType<ProductCollectionDetailDto>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> CreateProductCollection([FromBody] CreateProductCollectionDto dto, CancellationToken ct)
     {
+        if (!await CanMutateGlobalCatalogAsync(ct))
+        {
+            return Forbid();
+        }
+
         if (string.IsNullOrWhiteSpace(dto.Name))
         {
             return BadRequest("Collection name is required");
         }
 
-        var result = await productCollectionService.CreateProductCollection(dto.Name.Trim(), ct);
+        var result = await productCollectionService.CreateCollectionAsync(
+            new CreateProductCollectionParameters
+            {
+                Name = dto.Name.Trim(),
+                Slug = dto.Slug,
+                Description = dto.Description,
+                ImageMediaKey = dto.ImageMediaKey,
+                PageTitle = dto.PageTitle,
+                MetaDescription = dto.MetaDescription,
+                NoIndex = dto.NoIndex,
+                DefaultSortOrder = dto.DefaultSortOrder ?? CollectionSortOrder.Featured,
+                CollectionType = dto.CollectionType ?? CollectionType.Manual,
+                RuleMatchMode = dto.RuleMatchMode ?? CollectionRuleMatchMode.All,
+                Rules = dto.Rules?.Select(r => r == null
+                    ? null!
+                    : new CollectionRule
+                    {
+                        Field = r.Field,
+                        Operator = r.Operator,
+                        Value = r.Value ?? string.Empty
+                    }).ToList()
+            },
+            ct);
         if (CrudError(result) is { } error) return error;
 
         var collection = result.ResultObject!;
-        return CreatedAtAction(
-            nameof(GetProductCollections),
-            new ProductCollectionDto
+        var detail = await productCollectionService.GetCollectionDetailAsync(collection.Id, ct)
+            ?? new ProductCollectionDetailDto
             {
                 Id = collection.Id,
                 Name = collection.Name ?? string.Empty,
-                ProductCount = 0
-            });
+                Slug = collection.Slug,
+                Description = collection.Description,
+                ImageMediaKey = collection.ImageMediaKey,
+                PageTitle = collection.PageTitle,
+                MetaDescription = collection.MetaDescription,
+                NoIndex = collection.NoIndex,
+                DefaultSortOrder = collection.DefaultSortOrder,
+                CollectionType = collection.CollectionType,
+                RuleMatchMode = collection.RuleMatchMode,
+                Rules = (collection.Rules ?? []).Select(r => new CollectionRuleDto
+                {
+                    Field = r.Field,
+                    Operator = r.Operator,
+                    Value = r.Value
+                }).ToList(),
+                ProductCount = 0,
+                LastEvaluatedAtUtc = collection.LastEvaluatedAtUtc,
+                DateCreatedUtc = collection.DateCreatedUtc,
+                DateUpdatedUtc = collection.DateUpdatedUtc
+            };
+
+        ResolveCollectionDetailImageUrl(detail);
+        return CreatedAtAction(
+            nameof(GetProductCollectionDetail),
+            new { id = detail.Id },
+            detail);
     }
 
     [HttpPut("products/collections/{id:guid}")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
-    [ProducesResponseType<ProductCollectionDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProductCollectionDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateProductCollection(Guid id, [FromBody] UpdateProductCollectionDto dto, CancellationToken ct)
     {
+        if (!await CanMutateGlobalCatalogAsync(ct))
+        {
+            return Forbid();
+        }
+
         if (string.IsNullOrWhiteSpace(dto.Name))
         {
             return BadRequest("Collection name is required");
         }
 
-        var result = await productCollectionService.UpdateProductCollection(id, dto.Name.Trim(), ct);
+        var result = await productCollectionService.UpdateCollectionAsync(
+            new UpdateProductCollectionParameters
+            {
+                Id = id,
+                Name = dto.Name.Trim(),
+                Slug = dto.Slug,
+                Description = dto.Description,
+                ImageMediaKey = dto.ImageMediaKey,
+                ClearImage = dto.ClearImage == true,
+                PageTitle = dto.PageTitle,
+                MetaDescription = dto.MetaDescription,
+                NoIndex = dto.NoIndex,
+                DefaultSortOrder = dto.DefaultSortOrder,
+                CollectionType = dto.CollectionType,
+                RuleMatchMode = dto.RuleMatchMode,
+                Rules = dto.Rules?.Select(r => r == null
+                    ? null!
+                    : new CollectionRule
+                    {
+                        Field = r.Field,
+                        Operator = r.Operator,
+                        Value = r.Value ?? string.Empty
+                    }).ToList()
+            },
+            ct);
         if (CrudError(result) is { } error) return error;
 
-        var collection = result.ResultObject!;
-        // Get the updated product count
-        var collections = await productCollectionService.GetProductCollectionsWithCounts(ct);
-        var updatedCollection = collections.FirstOrDefault(c => c.Id == id);
-
-        return Ok(new ProductCollectionDto
+        var detail = await productCollectionService.GetCollectionDetailAsync(id, ct);
+        if (detail == null)
         {
-            Id = collection.Id,
-            Name = collection.Name ?? string.Empty,
-            ProductCount = updatedCollection?.ProductCount ?? 0
-        });
+            return NotFound("Collection not found");
+        }
+
+        ResolveCollectionDetailImageUrl(detail);
+        return Ok(detail);
     }
 
     [HttpDelete("products/collections/{id:guid}")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogDelete)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteProductCollection(Guid id, CancellationToken ct)
     {
+        if (!await CanMutateGlobalCatalogAsync(ct))
+        {
+            return Forbid();
+        }
+
         var result = await productCollectionService.DeleteProductCollection(id, ct);
         if (CrudError(result) is { } error) return error;
 
         return NoContent();
+    }
+
+    [HttpGet("products/collections/{id:guid}/products")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
+    [ProducesResponseType<CollectionProductsPageDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetCollectionProducts(
+        Guid id,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 50,
+        [FromQuery] string? search = null,
+        [FromQuery] CollectionSortOrder? sortOrder = null,
+        CancellationToken ct = default)
+    {
+        var result = await productCollectionService.GetCollectionProductsAsync(
+            new CollectionProductsQueryParameters
+            {
+                CollectionId = id,
+                Page = page,
+                PageSize = pageSize,
+                Search = search,
+                SortOrder = sortOrder
+            },
+            ct);
+
+        if (result == null)
+        {
+            return NotFound("Collection not found");
+        }
+
+        ResolveCollectionProductImageUrls(result.Items);
+        return Ok(result);
+    }
+
+    [HttpPost("products/collections/{id:guid}/products")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
+    [ProducesResponseType<CollectionProductMutationResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> AddProductsToCollection(
+        Guid id,
+        [FromBody] AddCollectionProductsDto dto,
+        CancellationToken ct)
+    {
+        if (dto?.ProductRootIds is not { Count: > 0 })
+        {
+            return BadRequest("At least one product ID is required.");
+        }
+
+        var result = await productCollectionService.AddProductsToCollectionAsync(id, dto.ProductRootIds, ct);
+        if (CrudError(result) is { } error) return error;
+
+        return Ok(result.ResultObject);
+    }
+
+    [HttpDelete("products/collections/{id:guid}/products")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
+    [ProducesResponseType<CollectionProductMutationResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> RemoveProductsFromCollection(
+        Guid id,
+        [FromBody] RemoveCollectionProductsDto dto,
+        CancellationToken ct)
+    {
+        if (dto?.ProductRootIds is not { Count: > 0 })
+        {
+            return BadRequest("At least one product ID is required.");
+        }
+
+        var result = await productCollectionService.RemoveProductsFromCollectionAsync(id, dto.ProductRootIds, ct);
+        if (CrudError(result) is { } error) return error;
+
+        return Ok(result.ResultObject);
+    }
+
+    [HttpDelete("products/collections/{id:guid}/products/{productRootId:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
+    [ProducesResponseType<CollectionProductMutationResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> RemoveProductFromCollection(
+        Guid id,
+        Guid productRootId,
+        CancellationToken ct)
+    {
+        var result = await productCollectionService.RemoveProductsFromCollectionAsync(id, [productRootId], ct);
+        if (CrudError(result) is { } error) return error;
+
+        return Ok(result.ResultObject);
+    }
+
+    [HttpPut("products/collections/{id:guid}/products/reorder")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ReorderCollectionProducts(
+        Guid id,
+        [FromBody] ReorderCollectionProductsDto dto,
+        CancellationToken ct)
+    {
+        if (dto?.OrderedProductRootIds is not { Count: > 0 })
+        {
+            return BadRequest("Ordered product IDs are required.");
+        }
+
+        var result = await productCollectionService.ReorderCollectionProductsAsync(id, dto.OrderedProductRootIds, ct);
+        if (CrudError(result) is { } error) return error;
+
+        return NoContent();
+    }
+
+    [HttpPost("products/collections/preview-rules")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
+    [ProducesResponseType<SmartCollectionPreviewResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> PreviewSmartCollectionRules(
+        [FromBody] PreviewSmartCollectionRulesDto dto,
+        CancellationToken ct)
+    {
+        if (smartCollectionService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Smart collection service is not available.");
+        }
+
+        var rules = (dto?.Rules ?? [])
+            .Select(r => r == null
+                ? null!
+                : new CollectionRule
+                {
+                    Field = r.Field,
+                    Operator = r.Operator,
+                    Value = r.Value ?? string.Empty
+                })
+            .ToList();
+
+        var preview = await smartCollectionService.PreviewRulesAsync(
+            dto?.RuleMatchMode ?? CollectionRuleMatchMode.All,
+            rules,
+            dto?.MaxSampleItems ?? 20,
+            ct);
+
+        ResolveCollectionProductImageUrls(preview.SampleProducts);
+        return Ok(preview);
+    }
+
+    [HttpPost("products/collections/{id:guid}/refresh")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
+    [ProducesResponseType<SmartCollectionRefreshResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> RefreshSmartCollection(Guid id, CancellationToken ct)
+    {
+        if (!await CanMutateGlobalCatalogAsync(ct))
+        {
+            return Forbid();
+        }
+
+        if (smartCollectionService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Smart collection service is not available.");
+        }
+
+        var result = await smartCollectionService.RefreshCollectionAsync(id, ct);
+        if (CrudError(result) is { } error) return error;
+
+        return Ok(result.ResultObject);
+    }
+
+    private void ResolveCollectionImageUrls(IEnumerable<ProductCollectionDto> collections)
+    {
+        if (mediaUrlResolver == null)
+        {
+            return;
+        }
+
+        foreach (var collection in collections)
+        {
+            if (collection.ImageMediaKey.HasValue)
+            {
+                collection.ImageUrl = mediaUrlResolver.ResolveMediaUrl(collection.ImageMediaKey);
+            }
+        }
+    }
+
+    private void ResolveCollectionDetailImageUrl(ProductCollectionDetailDto detail)
+    {
+        if (mediaUrlResolver != null && detail.ImageMediaKey.HasValue)
+        {
+            detail.ImageUrl = mediaUrlResolver.ResolveMediaUrl(detail.ImageMediaKey);
+        }
+    }
+
+    private void ResolveCollectionProductImageUrls(IEnumerable<CollectionProductItemDto> items)
+    {
+        if (mediaUrlResolver == null)
+        {
+            return;
+        }
+
+        foreach (var item in items)
+        {
+            if (!string.IsNullOrWhiteSpace(item.ImageUrl))
+            {
+                item.ImageUrl = mediaUrlResolver.ResolveMediaUrl(item.ImageUrl) ?? item.ImageUrl;
+            }
+        }
     }
 
     #endregion

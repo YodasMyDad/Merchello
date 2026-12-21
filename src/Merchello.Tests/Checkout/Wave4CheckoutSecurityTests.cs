@@ -72,6 +72,7 @@ public class Wave4CheckoutSecurityTests
 
         var httpContext = new DefaultHttpContext();
         httpContext.Request.Scheme = "https";
+        httpContext.Request.Headers["X-Requested-With"] = "fetch";
         httpContext.Items["merchello:Basket"] = new Basket { Id = Guid.NewGuid() };
         controller.ControllerContext = new ControllerContext { HttpContext = httpContext };
 
@@ -162,15 +163,81 @@ public class Wave4CheckoutSecurityTests
             persistedBasketA!.CustomerId.ShouldBe(customerA.Id);
             persistedBasketA.LineItems.Select(li => li.Sku).ShouldBe(["ALICE-01"]);
 
-            // Act 3 - New HTTP request as guest (resolvedCustomerId == null) still retrieves basket by cookie
+            // Act 3 - S04-03: Unauthenticated caller (resolvedCustomerId == null) presenting a customer-owned
+            // MerchBasketId cookie MUST NOT load Customer A's basket or PII.
             httpContext.Items.Clear();
             httpContext.Request.Headers.Cookie = $"{Constants.Cookies.BasketId}={basketA.Id}";
+            var unauthenticatedOwnedBasket = await _checkoutService.GetBasket(new GetBasketParameters
+            {
+                CustomerId = null
+            });
+            unauthenticatedOwnedBasket.ShouldBeNull();
+
+            // Act 4 - Unauthenticated caller presenting a genuine guest basket (CustomerId == null, e.g. cloned
+            // guest recovery basket) still retrieves it by cookie.
+            var guestBasket = _checkoutService.CreateBasket("USD", "$");
+            guestBasket.CustomerId = null;
+            guestBasket.LineItems.Add(new Core.Accounting.Models.LineItem
+            {
+                Id = Guid.NewGuid(),
+                Name = "Guest Item",
+                Sku = "GUEST-01",
+                Quantity = 1,
+                Amount = 15m,
+                LineItemType = Core.Accounting.Models.LineItemType.Product
+            });
+            await _checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = guestBasket });
+
+            httpContext.Items.Clear();
+            httpContext.Request.Headers.Cookie = $"{Constants.Cookies.BasketId}={guestBasket.Id}";
             var guestRecoveryBasket = await _checkoutService.GetBasket(new GetBasketParameters
             {
                 CustomerId = null
             });
             guestRecoveryBasket.ShouldNotBeNull();
-            guestRecoveryBasket!.Id.ShouldBe(basketA.Id);
+            guestRecoveryBasket!.Id.ShouldBe(guestBasket.Id);
+        }
+        finally
+        {
+            httpContext.Items.Clear();
+            httpContext.Request.Headers.Remove("Cookie");
+        }
+    }
+
+    [Fact]
+    public async Task S04_03_GetBasket_UnauthenticatedCallerWithMemberOwnedTaxExemptBasketCookie_ReturnsNull()
+    {
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var memberCustomer = dataBuilder.CreateCustomer("vip-b2b@example.com", "VIP", "Buyer");
+        memberCustomer.MemberKey = Guid.NewGuid();
+        memberCustomer.TaxExempt = true;
+        memberCustomer.HasAccountTerms = true;
+        await dataBuilder.SaveChangesAsync();
+
+        var memberBasket = _checkoutService.CreateBasket("USD", "$");
+        memberBasket.CustomerId = memberCustomer.Id;
+        memberBasket.BillingAddress = dataBuilder.CreateTestAddress("vip-b2b@example.com", "GB", "VIP", "Buyer");
+        memberBasket.ShippingAddress = dataBuilder.CreateTestAddress("vip-b2b@example.com", "GB", "VIP", "Buyer");
+        memberBasket.LineItems.Add(new Core.Accounting.Models.LineItem
+        {
+            Id = Guid.NewGuid(),
+            Name = "VIP Wholesale Pack",
+            Sku = "VIP-01",
+            Quantity = 1,
+            Amount = 500m,
+            LineItemType = Core.Accounting.Models.LineItemType.Product
+        });
+        await _checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = memberBasket });
+
+        var httpContext = _fixture.MockHttpContext.HttpContext!;
+        try
+        {
+            httpContext.Items.Clear();
+            httpContext.Request.Headers.Cookie = $"{Constants.Cookies.BasketId}={memberBasket.Id}";
+
+            // Unauthenticated caller (GetCurrentMemberKeyAsync returns null) must NOT load member's basket
+            var loaded = await _checkoutService.GetBasket(new GetBasketParameters());
+            loaded.ShouldBeNull();
         }
         finally
         {

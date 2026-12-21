@@ -26,6 +26,12 @@ public interface IStorefrontCatalogService
     Task<List<CatalogCollectionDto>> GetCollectionsAsync(string? culture, CancellationToken ct = default) =>
         GetCollectionsAsync(ct);
 
+    Task<CatalogCollectionDto?> GetCollectionAsync(
+        string collectionSlugOrId,
+        string? culture = null,
+        CancellationToken ct = default) =>
+        Task.FromResult<CatalogCollectionDto?>(null);
+
     Task<CatalogProductPageDto?> GetCollectionProductsAsync(
         string collectionSlugOrId,
         CatalogQueryParameters parameters,

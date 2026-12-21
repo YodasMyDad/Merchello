@@ -2,12 +2,14 @@ using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Markets.Services.Interfaces;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Models;
 using Merchello.Core.Storefront.Services.Interfaces;
+using Merchello.Core.Subscriptions.Services.Interfaces;
 using Merchello.Services;
 using Merchello.Widgets.Models;
 using Microsoft.AspNetCore.Mvc;
@@ -38,7 +40,8 @@ public class MerchelloProductCardViewComponent(
     IPriceResolutionService? priceResolutionService = null,
     ICheckoutMemberService? checkoutMemberService = null,
     ICustomerSegmentService? customerSegmentService = null,
-    ICustomerService? customerService = null) : MerchelloWidgetViewComponentBase(viewEngine, storeContext)
+    ICustomerService? customerService = null,
+    ISellingPlanService? sellingPlanService = null) : MerchelloWidgetViewComponentBase(viewEngine, storeContext)
 {
     public async Task<IViewComponentResult> InvokeAsync(
         Product product,
@@ -126,9 +129,10 @@ public class MerchelloProductCardViewComponent(
 
         var variantCount = product.ProductRoot?.Products?.Count ?? 0;
         var productTypeName = product.ProductRoot?.ProductType?.Name;
+        ProductRoot? loadedRoot = null;
         if (showAddToCart && variantCount <= 1 && product.ProductRootId != Guid.Empty)
         {
-            var loadedRoot = await productService.GetProductRoot(
+            loadedRoot = await productService.GetProductRoot(
                 product.ProductRootId,
                 includeProducts: true,
                 cancellationToken: ct);
@@ -154,8 +158,15 @@ public class MerchelloProductCardViewComponent(
             product.Id);
 
         var normalizedHeadingTag = headingTag is "h2" or "h3" or "h4" ? headingTag : "h3";
-        var isOnSale = product.OnSale ||
+        var isOnSale = product.GetEffectiveSalePricing().IsOnSale ||
             (displayPrice.CompareAtAmount is decimal cmp && cmp > displayPrice.Amount);
+
+        var requiresSellingPlan = false;
+        if (sellingPlanService != null && product.ProductRootId != Guid.Empty)
+        {
+            var spInfo = await sellingPlanService.GetForProductRootAsync(product.ProductRootId, activeOnly: true, ct);
+            requiresSellingPlan = spInfo.RequiresSellingPlan;
+        }
 
         var model = new MerchelloProductCardViewModel
         {
@@ -165,7 +176,8 @@ public class MerchelloProductCardViewComponent(
             Sku = product.Sku,
             ProductTypeName = productTypeName,
             IsDigitalProduct = product.ProductRoot?.IsDigitalProduct ?? false,
-            IsSubscriptionProduct = product.ProductRoot?.IsSubscriptionProduct ?? false,
+            IsSubscriptionProduct = (product.ProductRoot?.IsSubscriptionProduct ?? false) || requiresSellingPlan,
+            RequiresSellingPlan = requiresSellingPlan,
             IsBundle = product.IsBundle,
             OnSale = isOnSale,
             CanPurchase = product.AvailableForPurchase && product.CanPurchase,
@@ -184,6 +196,20 @@ public class MerchelloProductCardViewComponent(
             CssClass = cssClass
         };
 
+        ViewData["HasRequiredOptions"] = HasRequiredOptions(product, loadedRoot);
+
         return View(ResolveWidgetViewPath("ProductCard", viewName), model);
+    }
+
+    public static bool HasRequiredOptions(Product product, ProductRoot? loadedRoot = null)
+    {
+        ArgumentNullException.ThrowIfNull(product);
+
+        var options = loadedRoot?.ProductOptions is { Count: > 0 }
+            ? loadedRoot.ProductOptions
+            : product.ProductRoot?.ProductOptions;
+
+        return options is { Count: > 0 } &&
+            options.Any(o => !o.IsVariant && (o.IsRequired || o.InputType != OptionInputType.Select));
     }
 }

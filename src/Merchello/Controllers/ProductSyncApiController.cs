@@ -75,7 +75,7 @@ public class ProductSyncApiController(
 
         var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
         var requestedByUserId = currentUser?.Key.ToString();
-        var requestedByUserName = currentUser?.Name ?? currentUser?.Username;
+        var requestedByUserName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name;
 
         await using var stream = file.OpenReadStream();
         try
@@ -127,7 +127,7 @@ public class ProductSyncApiController(
     {
         var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
         var requestedByUserId = currentUser?.Key.ToString();
-        var requestedByUserName = currentUser?.Name ?? currentUser?.Username;
+        var requestedByUserName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name;
 
         var result = await productSyncService.StartExportAsync(
             request ?? new StartProductExportDto(),

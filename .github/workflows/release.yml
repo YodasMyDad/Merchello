@@ -29,27 +29,65 @@ jobs:
       dotnet_version: ${{ steps.release.outputs.dotnet_version }}
 
     steps:
-      - name: Checkout repository
+      - name: Checkout trusted dispatch ref for validation
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.ref }}
-          fetch-depth: 0
+          fetch-depth: 1
 
-      - name: Validate version, branch parity, and tag
-        id: release
+      - name: Validate dispatch branch, target ref, and version
+        id: validate_ref
         shell: bash
         env:
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_REF: ${{ inputs.ref }}
+          DISPATCH_REF: ${{ github.ref }}
         run: |
           set -euo pipefail
           version="${INPUT_VERSION}"
           ref_name="${INPUT_REF}"
+          dispatch_ref="${DISPATCH_REF}"
 
-          # Fails closed: only main, v17/main, v18/main, and v19/main may release, each only its own major
-          # (a commit SHA, tag, or feature branch is rejected). Prints the .NET SDK channel for the release line.
+          # Require workflow_dispatch itself to originate from a protected release branch so
+          # validation scripts and workflow definitions come from trusted history.
+          case "${dispatch_ref}" in
+            refs/heads/main|refs/heads/v17/main|refs/heads/v18/main|refs/heads/v19/main)
+              ;;
+            *)
+              echo "ERROR: Release workflow must be dispatched from main, v17/main, v18/main, or v19/main (got '${dispatch_ref}')." >&2
+              exit 1
+              ;;
+          esac
+
+          # Fails closed using the trusted checkout's validator BEFORE checking out inputs.ref:
+          # only main, v17/main, v18/main, and v19/main may release, each only its own major.
           dotnet_version="$(bash scripts/ci/validate-release-ref.sh "${ref_name}" "${version}")"
 
+          if [[ "${ref_name}" == refs/heads/* ]]; then
+            checkout_ref="${ref_name}"
+          else
+            checkout_ref="refs/heads/${ref_name}"
+          fi
+
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "checkout_ref=${checkout_ref}" >> "$GITHUB_OUTPUT"
+          echo "dotnet_version=${dotnet_version}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout validated release branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ steps.validate_ref.outputs.checkout_ref }}
+          fetch-depth: 0
+
+      - name: Resolve release commit and verify tag
+        id: release
+        shell: bash
+        env:
+          VALIDATED_VERSION: ${{ steps.validate_ref.outputs.version }}
+          VALIDATED_DOTNET_VERSION: ${{ steps.validate_ref.outputs.dotnet_version }}
+        run: |
+          set -euo pipefail
+          version="${VALIDATED_VERSION}"
+          dotnet_version="${VALIDATED_DOTNET_VERSION}"
           tag="v${version}"
           git fetch --tags --force
 
@@ -73,6 +111,19 @@ jobs:
           echo "commit_sha=${head_commit}" >> "$GITHUB_OUTPUT"
           echo "dotnet_version=${dotnet_version}" >> "$GITHUB_OUTPUT"
 
+      - name: Verify Umbraco Marketplace parity and audit hygiene
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/ci/assert-marketplace-parity.sh
+          tracked="$(git ls-files -- ':(icase)audit-reports')"
+          if [[ -n "${tracked}" ]]; then
+            echo "ERROR: audit-reports/ must never be committed to this public repository. Tracked paths:" >&2
+            echo "${tracked}" >&2
+            exit 1
+          fi
+          echo "✓ Verified no tracked files under audit-reports/."
+
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -91,15 +142,41 @@ jobs:
         with:
           dotnet-version: ${{ steps.release.outputs.dotnet_version }}
 
-      - name: Restore, build, and test .NET solution
+      - name: Restore, build, verify migrations & vulnerabilities, and test .NET solution
+        shell: bash
+        env:
+          DOTNET_VERSION: ${{ steps.release.outputs.dotnet_version }}
         run: |
+          set -euo pipefail
           dotnet restore src/Merchello.sln
+          bash scripts/ci/assert-symbol-packages.sh
           dotnet build src/Merchello.sln -c Release --no-restore -warnaserror
+
+          ef_major="${DOTNET_VERSION%%.*}"
+          dotnet tool install --global dotnet-ef --version "${ef_major}.*"
+          export PATH="$PATH:$HOME/.dotnet/tools"
+          dotnet ef migrations has-pending-model-changes --no-build --configuration Release --project src/Merchello.Core.Sqlite --startup-project src/Merchello.Core.Sqlite
+          dotnet ef migrations has-pending-model-changes --no-build --configuration Release --project src/Merchello.Core.SqlServer --startup-project src/Merchello.Core.SqlServer
+
+          bash scripts/ci/assert-no-high-vulnerabilities.sh src/Merchello.sln
           dotnet test src/Merchello.Tests/Merchello.Tests.csproj -c Release --no-build
+
+  # Gate publishing behind the protected 'nuget-release' GitHub Deployment Environment (required reviewers /
+  # deployment branches). Kept as a dedicated approval job so NuGet Trusted Publishing (OIDC) continues to
+  # match policies configured without an explicit Environment claim; if NuGet.org's policy is updated to bind
+  # Environment=nuget-release, environment: nuget-release can also be attached directly to publish-nuget.
+  approve-release:
+    name: Approve Release
+    needs: [validate-and-test]
+    runs-on: ubuntu-latest
+    environment: nuget-release
+    steps:
+      - name: Release environment gate approved
+        run: echo "Release approved via nuget-release environment."
 
   publish-nuget:
     name: Pack & Publish Release
-    needs: [validate-and-test]
+    needs: [validate-and-test, approve-release]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -301,6 +378,7 @@ jobs:
             "Umbraco.Community.Merchello.Automate"
             "Umbraco.Community.Merchello.uSync"
             "Umbraco.Community.Merchello.Deploy"
+            "Umbraco.Community.Merchello.Search"
             "Umbraco.Community.Merchello.Testing"
             "Umbraco.Community.Merchello.StarterSite"
           )
@@ -327,6 +405,7 @@ jobs:
 
           merchello_nupkg="$(find src -type f -path "*/bin/Release/Umbraco.Community.Merchello.${VERSION}.nupkg" -print -quit)"
           bash scripts/ci/assert-no-sourcemaps.sh "${merchello_nupkg}"
+          bash scripts/ci/assert-package-frontend-assets.sh "${merchello_nupkg}"
 
       - name: Smoke-build StarterSite template against local packages
         shell: bash
@@ -386,6 +465,7 @@ jobs:
             "Umbraco.Community.Merchello.Automate"
             "Umbraco.Community.Merchello.uSync"
             "Umbraco.Community.Merchello.Deploy"
+            "Umbraco.Community.Merchello.Search"
             "Umbraco.Community.Merchello.StarterSite"
           )
 

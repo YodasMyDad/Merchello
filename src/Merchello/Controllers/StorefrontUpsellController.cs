@@ -190,7 +190,7 @@ public class StorefrontUpsellController(
     /// </summary>
     [HttpPost("events")]
     public async Task<IActionResult> RecordEvents(
-        [FromBody] RecordUpsellEventsDto? dto,
+        [FromBody] RecordUpsellEventsDto dto,
         CancellationToken ct)
     {
         if (dto?.Events == null || dto.Events.Count == 0)

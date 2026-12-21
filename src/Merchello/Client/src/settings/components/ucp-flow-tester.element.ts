@@ -35,6 +35,7 @@ import { MERCHELLO_PRODUCT_PICKER_MODAL } from "@shared/product-picker/product-p
 import type { ProductPickerSelection, SelectedAddon } from "@shared/product-picker/product-picker.types.js";
 import { formatCurrency, getCurrencyDecimalPlaces } from "@shared/utils/formatting.js";
 import { getCurrencyCode, getCurrencySymbol, getStoreSettings } from "@api/store-settings.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 type UcpFlowMode = "adapter" | "strict";
@@ -112,6 +113,8 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
 
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
+  #diagnosticsRequestId = 0;
+  #buyerCountryRequestId = 0;
 
   constructor() {
     super();
@@ -126,13 +129,15 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
   override connectedCallback(): void {
     super.connectedCallback();
     window.addEventListener("merchello:ucp-settings-saved", this.#onUcpSettingsSaved);
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#onStoreChanged);
     void this._hydrateDefaultBuyerCountry();
     void this._loadDiagnostics();
   }
 
   private async _hydrateDefaultBuyerCountry(): Promise<void> {
+    const requestId = ++this.#buyerCountryRequestId;
     const settings = await getStoreSettings();
-    if (!this.isConnected) return;
+    if (!this.isConnected || requestId !== this.#buyerCountryRequestId) return;
     const country = settings.defaultShippingCountry?.trim().toUpperCase();
     if (country && country.length === 2 && country !== this._buyerCountryCode) {
       this._buyerCountryCode = country;
@@ -141,26 +146,56 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
         this._buyerAdministrativeArea = "";
         this._buyerPostalCode = "SW1A 1AA";
         this._buyerPhone = "+442079460000";
+      } else if (country === "US") {
+        this._buyerLocality = "New York";
+        this._buyerAdministrativeArea = "NY";
+        this._buyerPostalCode = "10001";
+        this._buyerPhone = "+14155550100";
       }
     }
   }
 
   override disconnectedCallback(): void {
-    super.disconnectedCallback();
     window.removeEventListener("merchello:ucp-settings-saved", this.#onUcpSettingsSaved);
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#onStoreChanged);
+    super.disconnectedCallback();
   }
 
   #onUcpSettingsSaved = (): void => {
     void this._loadDiagnostics();
   };
 
+  #onStoreChanged = (): void => {
+    this._selectedProducts = [];
+    this._sessionId = null;
+    this._sessionStatus = null;
+    this._orderId = null;
+    this._fulfillmentGroups = [];
+    this._selectedFulfillmentOptionIds = {};
+    this._transcripts = [];
+    this._activeStep = null;
+    this._expandedStep = null;
+    this._realOrderConfirmed = false;
+    this._availablePaymentHandlerIds = [];
+    this._paymentHandlerId = "manual:manual";
+    this._paymentToken = "";
+    this._agentId = "";
+    this._diagnostics = null;
+    this._diagnosticsError = null;
+    void this._hydrateDefaultBuyerCountry();
+    void this._loadDiagnostics();
+  };
+
   // ─── Business Logic ───────────────────────────────────────────────────────
 
   private async _loadDiagnostics(): Promise<void> {
+    const requestId = ++this.#diagnosticsRequestId;
     this._isLoadingDiagnostics = true;
     this._diagnosticsError = null;
 
     const { data, error } = await MerchelloApi.getUcpFlowDiagnostics();
+    if (!this.isConnected || requestId !== this.#diagnosticsRequestId) return;
+
     if (error || !data) {
       this._diagnosticsError =
         error?.message ??
@@ -1451,7 +1486,7 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
             )}
           </span>
         </div>
-        <uui-toggle .label=${dryRunLabel} ?checked=${this._dryRun} @change=${this._handleDryRunChange}>
+        <uui-toggle .label=${dryRunLabel} .checked=${this._dryRun} @change=${this._handleDryRunChange}>
           <uui-visually-hidden>${dryRunLabel}</uui-visually-hidden>
         </uui-toggle>
       </div>
@@ -1469,7 +1504,7 @@ export class MerchelloUcpFlowTesterElement extends UmbElementMixin(LitElement) {
         <uui-toggle
           .label=${confirmRealOrderLabel}
           ?disabled=${this._dryRun}
-          ?checked=${this._realOrderConfirmed}
+          .checked=${this._realOrderConfirmed}
           @change=${this._handleRealOrderConfirmedChange}>
           <uui-visually-hidden>${confirmRealOrderLabel}</uui-visually-hidden>
         </uui-toggle>

@@ -56,6 +56,20 @@ public class ProductWarehouse
     public int ReservedStock { get; set; }
 
     /// <summary>
+    /// When true and <see cref="TrackStock"/> is true, orders may continue reserving stock
+    /// below zero (up to <see cref="BackorderLimit"/> when specified), routing backordered orders
+    /// to <c>OrderStatus.AwaitingStock</c>.
+    /// </summary>
+    public bool AllowBackorder { get; set; }
+
+    /// <summary>
+    /// Optional maximum number of backordered units permitted when <see cref="AllowBackorder"/> is true
+    /// (i.e. <c>Stock - ReservedStock</c> may go down to <c>-BackorderLimit</c>).
+    /// Null means unlimited backorders when <see cref="AllowBackorder"/> is true.
+    /// </summary>
+    public int? BackorderLimit { get; set; }
+
+    /// <summary>
     /// Concurrency token for optimistic locking.
     /// Prevents race conditions during concurrent stock updates.
     /// Auto-initialized with current timestamp for new records.

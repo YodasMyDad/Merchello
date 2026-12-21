@@ -5,6 +5,7 @@ import type {
   AddressLookupSuggestionDto,
   CheckoutBasketDto,
   CheckoutPaymentOptionsDto,
+  CheckoutShippingOptionDto,
   CheckoutStateDto,
   ExpressCheckoutConfigDto,
   ExpressQuoteRequestDto,
@@ -12,6 +13,7 @@ import type {
   GiftCardCheckoutResultDto,
   PaymentSessionResultDto,
   ProcessPaymentResultDto,
+  UpdatePaymentSessionVaultResultDto,
   RegionDto,
   SavedCustomerAddressDto,
   ShippingGroupDto,
@@ -62,6 +64,18 @@ export interface InitializeCheckoutResponse extends ApiResultBase {
   shippingAutoSelected?: boolean;
   currencyDecimalPlaces?: number;
   warnings?: string[];
+  fulfillmentMode?: "ship" | "pickup" | string;
+  hasPickupLocations?: boolean;
+  selectedPickupWarehouseId?: string | null;
+  pickupLocations?: CheckoutShippingOptionDto[];
+  shippingAddress?: Partial<AddressDto> | null;
+  shippingSameAsBilling?: boolean | null;
+  pendingDiscountCode?: string | null;
+}
+
+export interface SetFulfillmentModePayload {
+  fulfillmentMode: "ship" | "pickup";
+  pickupWarehouseId?: string | null;
 }
 
 export interface SaveAddressesPayload {
@@ -71,6 +85,7 @@ export interface SaveAddressesPayload {
   shippingSameAsBilling: boolean;
   acceptsMarketing?: boolean;
   password?: string | null;
+  isLocalPickup?: boolean;
 }
 
 export interface SaveAddressesResponse extends ApiResultBase {
@@ -94,6 +109,14 @@ export interface DiscountResponse extends ApiResultBase {
   basket?: CheckoutBasketDto;
   discountDelta?: number;
   warnings?: string[];
+}
+
+export interface ApplyPromoCodeResponse extends ApiResultBase {
+  appliedType?: "discount" | "gift_card" | null;
+  basket?: CheckoutBasketDto;
+  discountDelta?: number;
+  warnings?: string[];
+  giftCardResult?: GiftCardCheckoutResultDto;
 }
 
 export interface ValidatePasswordResponse {
@@ -156,6 +179,7 @@ export interface ExpressProcessPayload {
   providerData?: Record<string, unknown>;
   acceptedTerms?: boolean;
   acceptedRecurringBilling?: boolean;
+  acceptsMarketing?: boolean;
 }
 
 export interface ExpressProcessResponse {
@@ -258,6 +282,23 @@ export function resolveStoreHomeUrl(): string {
   return raw.startsWith("/") ? raw : "/";
 }
 
+export function resolveCheckoutRedirectUrl(url: string | null | undefined, fallbackUrl: string): string {
+  const candidate = url?.trim();
+  if (!candidate) {
+    return fallbackUrl;
+  }
+
+  const checkoutBase = resolveCheckoutBaseUrl();
+  if (checkoutBase !== "/checkout") {
+    const lower = candidate.toLowerCase();
+    if (lower === "/checkout" || lower.startsWith("/checkout/") || lower.startsWith("/checkout?")) {
+      return `${checkoutBase}${candidate.slice("/checkout".length)}`;
+    }
+  }
+
+  return candidate;
+}
+
 function mergeStoreHeader(existing?: HeadersInit): HeadersInit | undefined {
   const storeKey = resolveActiveStoreKey();
   if (!storeKey) {
@@ -338,6 +379,7 @@ async function fetchJson<T>(url: string, options: RequestInit = {}, timeoutMs = 
       ...options,
       headers: {
         "Content-Type": "application/json",
+        "X-Requested-With": "fetch",
         ...options.headers,
       },
     },
@@ -462,6 +504,17 @@ export class CheckoutApiClient {
     });
   }
 
+  public async setFulfillmentMode(
+    payload: SetFulfillmentModePayload,
+    signal?: AbortSignal,
+  ): Promise<InitializeCheckoutResponse> {
+    return fetchJson<InitializeCheckoutResponse>(`${CHECKOUT_BASE_URL}/fulfillment-mode`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+      signal,
+    });
+  }
+
   public async saveAddresses(
     payload: SaveAddressesPayload,
     signal?: AbortSignal,
@@ -504,6 +557,18 @@ export class CheckoutApiClient {
     return fetchJson<DiscountResponse>(`${CHECKOUT_BASE_URL}/discount/apply`, {
       method: "POST",
       body: JSON.stringify({ code }),
+      signal,
+    });
+  }
+
+  public async applyPromoCode(
+    code: string,
+    pin?: string | null,
+    signal?: AbortSignal,
+  ): Promise<ApplyPromoCodeResponse> {
+    return fetchJson<ApplyPromoCodeResponse>(`${CHECKOUT_BASE_URL}/promo-code/apply`, {
+      method: "POST",
+      body: JSON.stringify({ code, pin: pin || null }),
       signal,
     });
   }
@@ -614,6 +679,22 @@ export class CheckoutApiClient {
     );
   }
 
+  public async saveOrderNotes(
+    payload: {
+      customerNote?: string | null;
+      deliveryInstructions?: string | null;
+      isGift: boolean;
+      giftMessage?: string | null;
+    },
+    signal?: AbortSignal,
+  ): Promise<ApiResultBase> {
+    return fetchJson<ApiResultBase>(`${CHECKOUT_BASE_URL}/notes`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+      signal,
+    });
+  }
+
   public async getPaymentOptions(signal?: AbortSignal): Promise<CheckoutPaymentOptionsDto> {
     const result = await fetchJson<CheckoutPaymentOptionsDto & Partial<ApiResultBase>>(
       `${CHECKOUT_BASE_URL}/payment-options`,
@@ -634,6 +715,25 @@ export class CheckoutApiClient {
       body: JSON.stringify(payload),
       signal,
     });
+  }
+
+  /**
+   * Changes "save payment method" on the payment session that is already on screen (no new session).
+   * Short timeout: the request sits in the checkout's write queue, ahead of a Pay press.
+   */
+  public async updatePaymentSessionVault(
+    payload: { providerAlias: string; methodAlias?: string | null; sessionId: string; savePaymentMethod: boolean },
+    signal?: AbortSignal,
+  ): Promise<UpdatePaymentSessionVaultResultDto> {
+    return fetchJson<UpdatePaymentSessionVaultResultDto>(
+      `${CHECKOUT_BASE_URL}/payment-session/vault`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+        signal,
+      },
+      10000,
+    );
   }
 
   public async completeFreeOrder(
@@ -837,6 +937,24 @@ export class CheckoutApiClient {
         signal,
       },
     );
+  }
+
+  public async applyStoreCredit(
+    amount?: number | null,
+    signal?: AbortSignal,
+  ): Promise<GiftCardCheckoutResultDto> {
+    return fetchJson<GiftCardCheckoutResultDto>(`${CHECKOUT_BASE_URL}/gift-cards/apply-store-credit`, {
+      method: "POST",
+      body: JSON.stringify(amount != null ? { amount } : {}),
+      signal,
+    });
+  }
+
+  public async removeStoreCredit(signal?: AbortSignal): Promise<GiftCardCheckoutResultDto> {
+    return fetchJson<GiftCardCheckoutResultDto>(`${CHECKOUT_BASE_URL}/gift-cards/store-credit`, {
+      method: "DELETE",
+      signal,
+    });
   }
 
   public async getSavedAddresses(signal?: AbortSignal): Promise<SavedCustomerAddressDto[]> {

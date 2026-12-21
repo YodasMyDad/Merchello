@@ -18,6 +18,7 @@ export interface ProductAvailabilityState {
   availableStock: number;
   message?: string | null;
   showStockLevels: boolean;
+  lowStockThreshold?: number | null;
 }
 
 export class MerchelloProductAvailabilityElement extends LitElement {
@@ -29,6 +30,9 @@ export class MerchelloProductAvailabilityElement extends LitElement {
 
   @property({ type: Boolean, attribute: "show-stock-count", converter: booleanAttrConverter })
   public showStockCount = true;
+
+  @property({ type: Number, attribute: "low-stock-threshold" })
+  public lowStockThreshold = 5;
 
   @property({ type: String, attribute: "api-base" })
   public apiBase = "/api/merchello/storefront";
@@ -178,7 +182,16 @@ export class MerchelloProductAvailabilityElement extends LitElement {
     }
 
     const isAvailable = avail.canShipToLocation && avail.hasStock;
-    const isLow = isAvailable && avail.showStockLevels && avail.availableStock > 0 && avail.availableStock <= 5;
+    const resolvedThreshold =
+      typeof avail.lowStockThreshold === "number" &&
+      Number.isFinite(avail.lowStockThreshold) &&
+      avail.lowStockThreshold > 0
+        ? avail.lowStockThreshold
+        : Number.isFinite(this.lowStockThreshold) && this.lowStockThreshold > 0
+          ? this.lowStockThreshold
+          : 5;
+    const isLow =
+      isAvailable && avail.showStockLevels && avail.availableStock > 0 && avail.availableStock <= resolvedThreshold;
     const statusClass = !isAvailable ? "unavailable" : isLow ? "low" : "available";
 
     let text: string;
@@ -218,13 +231,29 @@ export class MerchelloProductAvailabilityElement extends LitElement {
       border: 1px solid transparent;
     }
     .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
-    .available { background: #ecfdf5; color: #065f46; border-color: #a7f3d0; }
-    .available .dot { background: #0f6d43; }
-    .low { background: #fef3c7; color: #8a4b08; border-color: #fcd34d; }
-    .low .dot { background: #d97706; }
-    .unavailable { background: #fef2f2; color: #991b1b; border-color: #fecaca; }
-    .unavailable .dot { background: #b91c1c; }
-    .loading { background: #f3f4f6; color: #4b5563; border-color: #e5e7eb; }
+    .available {
+      background: color-mix(in srgb, var(--merchello-success, #0f6d43) 12%, var(--merchello-bg, #ffffff));
+      color: var(--merchello-success, #065f46);
+      border-color: color-mix(in srgb, var(--merchello-success, #0f6d43) 35%, var(--merchello-border, #e5e7eb));
+    }
+    .available .dot { background: var(--merchello-success, #0f6d43); }
+    .low {
+      background: color-mix(in srgb, var(--merchello-warning, #d97706) 14%, var(--merchello-bg, #ffffff));
+      color: var(--merchello-warning-ink, var(--merchello-warning, #8a4b08));
+      border-color: color-mix(in srgb, var(--merchello-warning, #d97706) 40%, var(--merchello-border, #e5e7eb));
+    }
+    .low .dot { background: var(--merchello-warning, #d97706); }
+    .unavailable {
+      background: color-mix(in srgb, var(--merchello-danger, #b91c1c) 12%, var(--merchello-bg, #ffffff));
+      color: var(--merchello-danger, #991b1b);
+      border-color: color-mix(in srgb, var(--merchello-danger, #b91c1c) 35%, var(--merchello-border, #e5e7eb));
+    }
+    .unavailable .dot { background: var(--merchello-danger, #b91c1c); }
+    .loading {
+      background: var(--merchello-surface-subtle, #f3f4f6);
+      color: var(--merchello-muted, #4b5563);
+      border-color: var(--merchello-border, #e5e7eb);
+    }
   `;
 }
 

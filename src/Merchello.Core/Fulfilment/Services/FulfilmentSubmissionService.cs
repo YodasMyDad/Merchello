@@ -13,6 +13,7 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shipping.Models;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -50,6 +51,13 @@ public class FulfilmentSubmissionService(
 
         result.ResultObject = order;
 
+        // Click & Collect local pickup orders are fulfilled in-store and must never be submitted to a 3PL.
+        if (order.FulfillmentType == ShipmentType.LocalPickup)
+        {
+            result.AddWarningMessage("Local pickup orders are fulfilled in-store and are not submitted to external fulfilment providers.");
+            return result;
+        }
+
         // Idempotency: return success with warning so callers can treat it as a no-op.
         if (!string.IsNullOrWhiteSpace(order.FulfilmentProviderReference))
         {
@@ -58,7 +66,7 @@ public class FulfilmentSubmissionService(
         }
 
         if (order.Invoice?.IsCancelled == true ||
-            order.Status is OrderStatus.Cancelled or OrderStatus.OnHold or OrderStatus.Shipped or OrderStatus.Completed)
+            order.Status is OrderStatus.Cancelled or OrderStatus.OnHold or OrderStatus.AwaitingStock or OrderStatus.Shipped or OrderStatus.Completed)
         {
             var reason = order.Invoice?.IsCancelled == true
                 ? "Invoice is cancelled and cannot be submitted to fulfilment."
@@ -153,6 +161,12 @@ public class FulfilmentSubmissionService(
 
         result.ResultObject = order;
 
+        if (order.FulfillmentType == ShipmentType.LocalPickup)
+        {
+            result.AddErrorMessage("Local pickup orders are fulfilled in-store and cannot be submitted to external fulfilment providers.");
+            return result;
+        }
+
         if (!string.IsNullOrWhiteSpace(order.FulfilmentProviderReference))
         {
             result.AddWarningMessage("Order has already been submitted successfully.");
@@ -160,7 +174,7 @@ public class FulfilmentSubmissionService(
         }
 
         if (order.Invoice?.IsCancelled == true ||
-            order.Status is OrderStatus.Cancelled or OrderStatus.OnHold or OrderStatus.Shipped or OrderStatus.Completed)
+            order.Status is OrderStatus.Cancelled or OrderStatus.OnHold or OrderStatus.AwaitingStock or OrderStatus.Shipped or OrderStatus.Completed)
         {
             result.AddErrorMessage(order.Invoice?.IsCancelled == true
                 ? "Cannot retry fulfilment for a cancelled invoice."

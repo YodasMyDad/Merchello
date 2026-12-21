@@ -1,6 +1,7 @@
 using System.Globalization;
 using Merchello.Core;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -15,6 +16,17 @@ public class LineItemFactory(ICurrencyService currencyService)
     public LineItem CreateFromProduct(Product product, int quantity)
     {
         var taxRate = product.ProductRoot.TaxGroup?.TaxPercentage ?? 0m;
+        var extendedData = new Dictionary<string, object>();
+        if (product.IsPreOrder)
+        {
+            extendedData[Constants.ExtendedDataKeys.IsPreOrder] = true;
+        }
+        if (product.ExpectedReleaseDateUtc.HasValue)
+        {
+            extendedData[Constants.ExtendedDataKeys.ExpectedReleaseDateUtc] =
+                product.ExpectedReleaseDateUtc.Value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+        }
+
         return new LineItem
         {
             Id = GuidExtensions.NewSequentialGuid,
@@ -22,12 +34,13 @@ public class LineItemFactory(ICurrencyService currencyService)
             Name = product.Name,
             Sku = product.Sku,
             Quantity = quantity,
-            Amount = product.Price,
+            Amount = product.GetEffectiveSalePricing().EffectivePrice,
             Cost = product.CostOfGoods,
             LineItemType = LineItemType.Product,
             IsTaxable = product.ProductRoot.TaxGroupId != Guid.Empty,
             TaxRate = taxRate,
-            TaxGroupId = product.ProductRoot.TaxGroupId
+            TaxGroupId = product.ProductRoot.TaxGroupId,
+            ExtendedData = extendedData
         };
     }
 
@@ -393,6 +406,54 @@ public class LineItemFactory(ICurrencyService currencyService)
     }
 
     /// <summary>
+    /// Creates a product line item for a recurring subscription renewal order.
+    /// Uses <see cref="LineItemType.Product"/> so fulfilment, inventory, RMA returns, digital delivery,
+    /// and product analytics treat renewals identically to standard product orders.
+    /// </summary>
+    public static LineItem CreateSubscriptionRenewalLineItem(
+        Guid orderId,
+        Guid productId,
+        string name,
+        string sku,
+        decimal unitAmount,
+        decimal cost,
+        int quantity,
+        bool isTaxable,
+        decimal taxRate,
+        Guid? taxGroupId,
+        bool isDigitalProduct,
+        decimal? amountInStoreCurrency = null)
+    {
+        var extendedData = new Dictionary<string, object>
+        {
+            [Constants.ExtendedDataKeys.IsSubscription] = true
+        };
+
+        if (isDigitalProduct)
+        {
+            extendedData[Constants.ExtendedDataKeys.IsDigital] = true;
+        }
+
+        return new LineItem
+        {
+            Id = GuidExtensions.NewSequentialGuid,
+            OrderId = orderId,
+            ProductId = productId,
+            LineItemType = LineItemType.Product,
+            Name = name,
+            Sku = sku,
+            Amount = unitAmount,
+            AmountInStoreCurrency = amountInStoreCurrency,
+            Cost = cost,
+            Quantity = Math.Max(1, quantity),
+            IsTaxable = isTaxable,
+            TaxRate = taxRate,
+            TaxGroupId = taxGroupId,
+            ExtendedData = extendedData
+        };
+    }
+
+    /// <summary>
     /// Creates a virtual line item for invoice edit preview calculations.
     /// </summary>
     public static LineItem CreateVirtualForEditPreview(
@@ -482,7 +543,7 @@ public class LineItemFactory(ICurrencyService currencyService)
         decimal? unitPriceOverride = null,
         decimal? originalAmountOverride = null)
     {
-        var unitPrice = unitPriceOverride ?? product.Price;
+        var unitPrice = unitPriceOverride ?? product.GetEffectiveSalePricing().EffectivePrice;
         var originalAmount = originalAmountOverride ?? unitPrice;
 
         return new LineItem

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Merchello.Core.Mcp.Models;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 
 namespace Merchello.Core.Mcp.Proposals;
@@ -17,6 +18,19 @@ public interface IMcpProposalHandler
     IReadOnlyList<string> RequiredPermissions { get; }
 
     bool RequiresTypedConfirm { get; }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when staging or executing this proposal requires an Umbraco Administrator.
+    /// </summary>
+    bool RequiresAdministrator => false;
+
+    /// <summary>
+    /// Returns <see langword="true"/> when staging or executing this proposal with the supplied payload
+    /// mutates global cross-store resources (or shared Global <c>StoreId == null</c> provider rows) and
+    /// therefore requires global-resource authorization (Administrator, single-store install, or access
+    /// to all active stores).
+    /// </summary>
+    bool RequiresGlobalResourceAuthorization(JsonElement payload, IStoreContext? storeContext) => false;
 
     string? BuildConfirmationPhrase(McpProposalPreview preview);
 

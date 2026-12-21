@@ -1,3 +1,5 @@
+using Merchello.Core.Customers.Models;
+
 namespace Merchello.Core.Customers.Dtos;
 
 /// <summary>
@@ -15,7 +17,15 @@ public class DsarCustomerProfileDto
 
     public string? Phone { get; set; }
 
+    public string? PreferredCulture { get; set; }
+
     public bool AcceptsMarketing { get; set; }
+
+    public DateTime? AcceptsMarketingUpdatedAtUtc { get; set; }
+
+    public string? MarketingConsentSource { get; set; }
+
+    public MarketingOptInLevel MarketingOptInLevel { get; set; }
 
     public bool TaxExempt { get; set; }
 

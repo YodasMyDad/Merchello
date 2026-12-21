@@ -48,50 +48,67 @@ Default TTL is **300 seconds** (5 minutes). Domain-specific TTLs live in their o
 | Method / Payload | RuntimeCache Cleared on Every Node |
 | --- | --- |
 | `RemoveAsync(key)` / `ClearMerchelloCacheKey(key)` (`Key`) | Exact cache key |
-| `RemoveByTagAsync(tag)` (`Tag` + tracked `Keys`) | Tracked keys + regex `^{tag}` + mapped prefix via `MerchelloCacheRefresher.ResolvePrefixForTag(tag)` |
-| `ClearMerchelloCache(prefix)` (`Prefix`, e.g., `"exchange-rates"`, `"locality"`) | Regex `^merchello:{prefix}:` |
+| `RemoveByTagAsync(tag)` (`Tag` + tracked `Keys`) | Tracked keys + regex `^{tag}` + store-partitioned `^merchello:s:[0-9a-fA-F]{32}:{domain}` + mapped prefix via `MerchelloCacheRefresher.ResolvePrefixForTag(tag)` + cascading domain clears |
+| `ClearMerchelloCache(prefix)` (`Prefix`, e.g., `"exchange-rates"`, `"locality"`) | Both `^merchello:{prefix}:` **and** store-partitioned `^merchello:s:[0-9a-fA-F]{32}:{prefix}:` |
 | `ClearAllMerchelloCache()` (`ClearAll = true`) | Both `^merchello:` **and** `^shipping-quote:` |
 
-When a tag name differs from its cache key prefix, `MerchelloCacheRefresher.ResolvePrefixForTag(tag)` (called both locally in `CacheService.RemoveByTagAsync` and on remote nodes in `MerchelloCacheRefresher`) maps the tag to its real key prefix:
+When a tag is invalidated (locally via `CacheService.RemoveByTagAsync` or remotely via `MerchelloCacheRefresher`), `MerchelloCacheRefresher.ResolvePrefixForTag(tag)` maps all **17** tag patterns to their real key prefixes (and `ClearByTagPatterns` applies both global and store-partitioned `^merchello:s:[0-9a-fA-F]{32}:{domain}` regexes):
 
-- `merchello-exchange-rates` → `merchello:exchange-rates:`
-- `shipping-quotes` → `shipping-quote:` *(automatically invalidated by `ShippingProviderManager` whenever a shipping provider is saved, toggled, or deleted)*
-- `protocols` → `merchello:protocols:`
+- **Non-matching / short tags:** `merchello-exchange-rates` → `merchello:exchange-rates:`, `shipping-quotes` → `shipping-quote:` *(automatically invalidated by `ShippingProviderManager` whenever a shipping provider is saved, toggled, or deleted)*, `merchello:tax` → `merchello:tax-rate:`, `protocols` → `merchello:protocols:`, `protocol:{alias}` → `merchello:protocols:manifest:{alias}`, `locations` → `merchello:AvailableCountries`, `upsells` → `merchello:upsells:`
+- **Standard domain tags:** `merchello:stores`, `merchello:markets`, `merchello:price-lists`, `merchello:translations`, `merchello:catalog`, `merchello:search`, `merchello:reviews`, `merchello:redirects`, and `merchello:sitemap` → their matching `Constants.CacheKeys.*Prefix` (`merchello:{domain}:`)
+- **Store-partitioned tags:** `merchello:s:{storeId:N}` / `merchello:s:{storeId:N}:{domain}` → ensures trailing `:` prefix match
 
-## Verified Cache Keys, Multi-Store Partitioning &amp; Tags
+**Cascading tag invalidations (`MerchelloCacheRefresher.ClearByTagPatterns`):**
+
+- `merchello:stores` (`StoreDirectory`) also clears `merchello:s:*:catalog:allowed-products`, `merchello:s:*:warehouses:allowed-warehouses`, global + store-partitioned `sitemap:`, and `merchello:AvailableCountries:subset:`
+- `merchello:translations` also clears global + store-partitioned `sitemap:` and `catalog:`
+- `merchello:store-settings` also clears global + store-partitioned `sitemap:`
+- `shipping-quotes` also clears store-partitioned `merchello:s:*:shipping-quote:`
+- `locations` also clears store-partitioned `merchello:s:*:locations:`
+- Store-scoped tags (`merchello:s:{storeId:N}*`) also clear `merchello:AvailableCountries:subset:.*{storeId:N}`
+
+## Verified Cache Keys, Multi-Store Partitioning & Tags
 
 Canonical constants live in [`Constants.CacheKeys`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Constants.cs), [`Constants.CacheTags`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Constants.cs), and [`StoreCacheKeyHelper`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Caching/StoreCacheKeyHelper.cs):
 
 ### Multi-Store Cache Key Isolation (`StoreCacheKeyHelper`)
 
-All store-scoped caches partition keys and tags by `storeId` so multi-store configurations, markets, price lists, translations, catalog views, and search results never leak across stores:
+All store-scoped caches partition keys and tags by `storeId` so multi-store configurations, markets, price lists, translations, catalog views, reviews, redirects, sitemaps, and search results never leak across stores:
 
-- **Key:** `StoreCacheKeyHelper.BuildKey(storeId, domain, key)` &rarr; `merchello:s:{storeId:N}:{domain}:{key}`
-- **Domain tag:** `StoreCacheKeyHelper.BuildTag(storeId, domain)` &rarr; `merchello:s:{storeId:N}:{domain}`
-- **Store-wide tag:** `StoreCacheKeyHelper.BuildStoreTag(storeId)` &rarr; `merchello:s:{storeId:N}`
+- **Key:** `StoreCacheKeyHelper.BuildKey(storeId, domain, key)` → `merchello:s:{storeId:N}:{domain}:{key}`
+- **Domain tag:** `StoreCacheKeyHelper.BuildTag(storeId, domain)` → `merchello:s:{storeId:N}:{domain}`
+- **Store-wide tag:** `StoreCacheKeyHelper.BuildStoreTag(storeId)` → `merchello:s:{storeId:N}`
 
-### Search Provider Cache Invalidation Guard
+### Distributed Invalidation Handler (`MerchelloProviderCacheInvalidationHandler`)
 
-`MerchelloProviderCacheInvalidationHandler` (handling `MerchelloCacheRefresherNotification`) refreshes `SearchProviderManager` **only** when `ClearAll == true`, `Tag == "providers"`, or `Tag == "search-providers"` (`SearchProviderManager.SearchProvidersCacheTag`)—intentionally ignoring `Constants.CacheTags.Search` (`"merchello:search"`) so high-frequency catalog/search result invalidations never thrash the active search provider instance.
+[`MerchelloProviderCacheInvalidationHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Caching/Handlers/MerchelloProviderCacheInvalidationHandler.cs) subscribes to `MerchelloCacheRefresherNotification` and coordinates four node-local cache/provider updates across clustered instances:
 
-### Core Cache Keys &amp; Tags Table
+1. **Tag-tracking sync:** Calls `CacheService.ClearLocalTrackingForDistributedPayloads(payloads)` so subscriber nodes evict remote-only tagged keys and drop stale tag mappings.
+2. **Store runtime settings snapshot eviction:** Clears `MerchelloStoreSettingsService`'s process-local runtime snapshot cache on `ClearAll`, `merchello:store-settings`, `merchello:stores`, or any `merchello:s:*` store-partitioned tag.
+3. **Protocol signing key cache clear:** Calls `ISigningKeyStore.ClearCache()` on `ClearAll` or `"protocols"`.
+4. **Search provider refresh & incremental index sync:** Refreshes `SearchProviderManager` **only** when `ClearAll == true`, `Tag == "providers"`, or `Tag == "search-providers"` (`SearchProviderManager.SearchProvidersCacheTag`)—intentionally ignoring `Constants.CacheTags.Search` (`"merchello:search"`) so high-frequency catalog/search invalidations never tear down the active search provider—and dispatches remote incremental index/remove/rebuild sync payloads from other nodes off-thread via `ExecutionContext.SuppressFlow()` + `Task.Run(...)`.
+
+### Core Cache Keys & Tags Table
 
 | Prefix / Key | Tag | Purpose | Source |
 | --- | --- | --- | --- |
 | `merchello:exchange-rates:` | `merchello-exchange-rates` | Currency exchange rates *(prefix mapped via `ResolvePrefixForTag`)* | `Constants.CacheKeys` |
 | `shipping-quote:` | `shipping-quotes` | Dynamic carrier rate quotes *(prefix mapped via `ResolvePrefixForTag`)* | `Constants.CacheKeys` |
 | `merchello:locality:` / `merchello:locality:regions:` | `merchello:locality:` | Countries and regions | `Constants.CacheKeys` |
-| `merchello:tax-rate:` | `merchello:tax` | Tax rate lookups by country/region | `Constants.CacheKeys` |
+| `merchello:tax-rate:` | `merchello:tax` | Tax rate lookups by country/region *(prefix mapped via `ResolvePrefixForTag`)* | `Constants.CacheKeys` |
 | `merchello:store-settings:` | `merchello:store-settings` | Runtime store configuration *(30m TTL with negative caching)* | `Constants.CacheKeys` |
 | `merchello:stores:` | `merchello:stores` | Multi-store directory and domain routing lookups | `Constants.CacheKeys` |
 | `merchello:markets:` / `merchello:price-lists:` | `merchello:markets` / `merchello:price-lists` | Regional Markets and fixed per-currency Price Lists | `Constants.CacheKeys` |
 | `merchello:translations:` | `merchello:translations` | Catalog, shipping, and email translations | `Constants.CacheKeys` |
 | `merchello:catalog:` / `merchello:search:` | `merchello:catalog` / `merchello:search` | Headless catalog projections and search query responses | `Constants.CacheKeys` |
+| `merchello:reviews:` | `merchello:reviews` | Product review summaries, carousels, and storefront pages | `Constants.CacheKeys` |
+| `merchello:redirects:` | `merchello:redirects` | Active product URL 301/302 redirect lookup map | `Constants.CacheKeys` |
+| `merchello:sitemap:` | `merchello:sitemap` | Generated XML product sitemap pages and index | `Constants.CacheKeys` |
 | `merchello:products:google-shopping-taxonomy:` | `merchello:products:google-shopping-taxonomy` | Google Shopping taxonomy | `Constants.CacheKeys` |
-| `merchello:product-feeds:` | - | Rendered product feeds | `ProductFeedService` |
-| `merchello:protocols:manifest:` / `capabilities:` / `signing-keys` / `agent-profile:` | `protocols` | UCP manifests, capabilities, ES256 keys, agent profiles *(prefix mapped via `ResolvePrefixForTag`)* | `ProtocolCacheKeys` |
-| `merchello:google-auto-discount:public-key` | - | Google auto-discount signing key | `GoogleAutoDiscountService` |
-| `merchello:upsells:active` | `merchello:upsells` | Active upsell rules *(cached via `ICacheService`)* | `UpsellService` |
+| `merchello:product-feeds:{feedId}:*` / `merchello:product-feeds:auto-discount-merchant-ids` | `merchello:product-feeds:{feedId}` / `merchello:product-feeds:auto-discount-merchant-ids` | Rendered product/promotions feed files and Google Auto Discount merchant ID index | `ProductFeedService` |
+| `merchello:protocols:manifest:` / `capabilities:` / `signing-keys` / `agent-profile:` | `protocols` / `protocol:{alias}` | UCP manifests, capabilities, ES256 keys, agent profiles *(prefix mapped via `ResolvePrefixForTag`)* | `ProtocolCacheKeys` |
+| `merchello:google-auto-discount:public-keys` | `merchello:google-auto-discount` | Google Auto Discount PV2 signing public keys | `GoogleAutoDiscountService` |
+| `merchello:upsells:active` *(+ store-partitioned `merchello:s:{storeId:N}:upsells:active`)* | `upsells` | Active upsell rules *(prefix mapped via `ResolvePrefixForTag`)* | `UpsellService` |
 
 Other scoped storage conventions:
 - **Checkout session keys:** `MerchelloCheckout_` prefix (`Constants.CacheKeys.CheckoutSessionPrefix`) and `"Basket"` (`BasketSessionKey`).

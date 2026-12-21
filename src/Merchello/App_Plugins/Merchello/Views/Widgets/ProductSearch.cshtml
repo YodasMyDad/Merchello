@@ -1,4 +1,7 @@
 @model MerchelloProductSearchViewModel
+@{
+    var culture = ViewData["Culture"] as string ?? CultureInfo.CurrentUICulture.Name;
+}
 @if (Model.IncludeScript)
 {
     <script type="module" src="/App_Plugins/Merchello/js/storefront/product-search.js"></script>
@@ -7,6 +10,7 @@
                           api-base="@Model.ApiBase"
                           store-key="@Model.StoreKey"
                           store-prefix="@Model.StorePrefix"
+                          culture="@culture"
                           placeholder="@Model.Placeholder"
                           results-url="@Model.ResultsUrl"
                           max-results="@Model.MaxResults"

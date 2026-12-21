@@ -209,11 +209,19 @@ export interface ProductFeedRebuildResultDto {
   error: string | null;
 }
 
+export interface ProductFeedSampleProductDto {
+  id: string;
+  name: string;
+  sku?: string | null;
+  feedId: string;
+}
+
 export interface ProductFeedPreviewDto {
   productItemCount: number;
   promotionCount: number;
   warnings: string[];
   sampleProductIds: string[];
+  sampleProducts?: ProductFeedSampleProductDto[];
   error: string | null;
 }
 

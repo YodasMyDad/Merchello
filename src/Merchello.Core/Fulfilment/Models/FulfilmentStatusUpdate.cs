@@ -13,4 +13,6 @@ public record FulfilmentStatusUpdate
     public DateTime StatusDate { get; init; } = DateTime.UtcNow;
     public string? ErrorMessage { get; init; }
     public Dictionary<string, object> ExtendedData { get; init; } = [];
+    public Guid? ProviderConfigurationId { get; init; }
+    public string? ProviderKey { get; init; }
 }

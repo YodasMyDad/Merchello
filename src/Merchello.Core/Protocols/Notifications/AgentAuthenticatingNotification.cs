@@ -30,4 +30,7 @@ public class AgentAuthenticatingNotification : MerchelloCancelableNotification<H
     /// The agent identifier, if available from the request.
     /// </summary>
     public string? AgentId { get; }
+
+    /// <inheritdoc />
+    public override bool FailClosedOnHandlerError => true;
 }

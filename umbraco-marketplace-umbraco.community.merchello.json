@@ -18,12 +18,17 @@
   "RelatedPackages": [
     {
       "PackageId": "Umbraco.Community.Merchello.AI",
-      "Description": "Native Umbraco.AI companion package adding 6 entity adapters, 25 permission-gated Copilot tools across 7 scopes, multi-store filtering, and the Merchello commerce knowledge set.",
+      "Description": "Native Umbraco.AI companion package adding 8 entity adapters, 28 permission-gated Copilot tools across 7 scopes, multi-store filtering, and the Merchello commerce knowledge set.",
       "GroupTitle": "Companion Packages"
     },
     {
       "PackageId": "Umbraco.Community.Merchello.Automate",
-      "Description": "Native Umbraco Automate companion package adding 36 store-aware commerce triggers, 30 actions, 5 Backoffice pickers, and refund-cap guardrails.",
+      "Description": "Native Umbraco Automate companion package adding 45 store-aware commerce triggers, 32 actions, 22 Backoffice pickers, and refund-cap guardrails.",
+      "GroupTitle": "Companion Packages"
+    },
+    {
+      "PackageId": "Umbraco.Community.Merchello.Search",
+      "Description": "Native Umbraco Search (Umbraco.Cms.Search.Core) provider indexing products in store currency with multi-store isolation, localized variations, merchandising sorts, and incremental updates across Examine, Elasticsearch, Typesense, Algolia, and Umbraco.AI.Search.",
       "GroupTitle": "Companion Packages"
     },
     {

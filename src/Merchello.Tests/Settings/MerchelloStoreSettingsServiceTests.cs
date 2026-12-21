@@ -1,3 +1,4 @@
+using Merchello.Controllers;
 using Merchello.Core;
 using Merchello.Core.Accounting;
 using Merchello.Core.Accounting.Models;
@@ -18,14 +19,19 @@ using Merchello.Core.Settings.Services.Parameters;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Warehouses.Models;
+using Merchello.Models;
+using Merchello.Services;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using Shouldly;
 using Umbraco.Cms.Core.Scoping;
+using Umbraco.Cms.Core.Strings;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 using Xunit;
 
@@ -672,6 +678,75 @@ public class MerchelloStoreSettingsServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task CheckoutPolicies_FallbackUrlsAndStandaloneController_RenderDbContentAndRespectEnableCheckout()
+    {
+        var current = await _service.GetStoreConfigurationAsync(CancellationToken.None);
+
+        // 1. Empty TipTap markup does NOT activate fallback URLs
+        current.Policies.RefundPolicyUrl = null;
+        current.Policies.ShippingPolicyUrl = null;
+        current.Policies.RefundPolicyContent = """{"markup":"<p></p>","blocks":{}}""";
+        current.Policies.ShippingPolicyContent = null;
+        var saveEmpty = await _service.SaveStoreConfigurationAsync(current, CancellationToken.None);
+        saveEmpty.Success.ShouldBeTrue();
+
+        var emptyRuntime = await _service.GetRuntimeSettingsAsync(CancellationToken.None);
+        emptyRuntime.Merchello.Store.RefundPolicyUrl.ShouldBeNull();
+        emptyRuntime.Merchello.Store.ShippingPolicyUrl.ShouldBeNull();
+
+        // 2. Populated TipTap content with blank URLs resolves to built-in checkout policy routes
+        current.Policies.RefundPolicyContent = """{"markup":"<p>30-day refunds accepted.</p>","blocks":{}}""";
+        current.Policies.ShippingPolicyContent = """{"markup":"<p>Ships within 2 business days.</p>","blocks":{}}""";
+        var savePopulated = await _service.SaveStoreConfigurationAsync(current, CancellationToken.None);
+        savePopulated.Success.ShouldBeTrue();
+
+        var populatedRuntime = await _service.GetRuntimeSettingsAsync(CancellationToken.None);
+        populatedRuntime.Merchello.Store.RefundPolicyUrl.ShouldBe("/checkout/refund-policy");
+        populatedRuntime.Merchello.Store.ShippingPolicyUrl.ShouldBe("/checkout/shipping-policy");
+
+        // Backoffice DTO preserves blank custom URL fields (does not overwrite with built-in route)
+        var backofficeConfig = await _service.GetStoreConfigurationAsync(CancellationToken.None);
+        backofficeConfig.Policies.RefundPolicyUrl.ShouldBeNull();
+        backofficeConfig.Policies.ShippingPolicyUrl.ShouldBeNull();
+
+        // 3. CheckoutPoliciesController renders DB-backed rich text content
+        var richTextRendererMock = new Mock<IRichTextRenderer>();
+        richTextRendererMock
+            .Setup(r => r.RenderAsync(It.IsAny<string?>()))
+            .ReturnsAsync((string? json) => new HtmlEncodedString(
+                json?.Contains("30-day", StringComparison.Ordinal) == true
+                    ? "<p>30-day refunds accepted.</p>"
+                    : "<p>Ships within 2 business days.</p>"));
+
+        var controller = new CheckoutPoliciesController(
+            _service,
+            richTextRendererMock.Object,
+            NullLogger<CheckoutPoliciesController>.Instance,
+            Options.Create(new MerchelloSettings { EnableCheckout = true }));
+        controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() };
+
+        var refundResult = await controller.RefundPolicy(CancellationToken.None);
+        var refundView = refundResult.ShouldBeOfType<ViewResult>();
+        refundView.ViewName.ShouldBe("Checkout/PolicyPage");
+        var refundVm = refundView.Model.ShouldBeOfType<CheckoutPolicyPageViewModel>();
+        refundVm.RenderedHtml.ShouldBe("<p>30-day refunds accepted.</p>");
+
+        var shippingResult = await controller.ShippingPolicy(CancellationToken.None);
+        var shippingView = shippingResult.ShouldBeOfType<ViewResult>();
+        var shippingVm = shippingView.Model.ShouldBeOfType<CheckoutPolicyPageViewModel>();
+        shippingVm.RenderedHtml.ShouldBe("<p>Ships within 2 business days.</p>");
+
+        // 4. Disabled checkout returns 404 NotFound
+        var disabledController = new CheckoutPoliciesController(
+            _service,
+            richTextRendererMock.Object,
+            NullLogger<CheckoutPoliciesController>.Instance,
+            Options.Create(new MerchelloSettings { EnableCheckout = false }));
+        (await disabledController.RefundPolicy(CancellationToken.None)).ShouldBeOfType<NotFoundResult>();
+        (await disabledController.ShippingPolicy(CancellationToken.None)).ShouldBeOfType<NotFoundResult>();
+    }
+
+    [Fact]
     public async Task GetRuntimeSettingsAsync_WhenDatabaseLookupThrows_DoesNotCacheErrorFallbackSnapshot()
     {
         var storeKey = $"fallback-test-{Guid.NewGuid():N}";
@@ -761,6 +836,7 @@ public class MerchelloStoreSettingsServiceTests : IDisposable
             MerchelloStoreSettingsService.ClearRuntimeSnapshotCache(storeKey);
         }
     }
+
     public void Dispose()
     {
         _db.Dispose();

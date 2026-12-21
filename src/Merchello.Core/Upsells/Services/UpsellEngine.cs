@@ -699,8 +699,8 @@ public class UpsellEngine(
     {
         return sortBy switch
         {
-            UpsellSortBy.PriceLowToHigh => products.OrderBy(p => p.Price).ToList(),
-            UpsellSortBy.PriceHighToLow => products.OrderByDescending(p => p.Price).ToList(),
+            UpsellSortBy.PriceLowToHigh => products.OrderBy(p => p.GetEffectiveSalePricing().EffectivePrice).ToList(),
+            UpsellSortBy.PriceHighToLow => products.OrderByDescending(p => p.GetEffectiveSalePricing().EffectivePrice).ToList(),
             UpsellSortBy.Name => products.OrderBy(p => p.ProductRoot?.RootName ?? p.Name ?? string.Empty, StringComparer.OrdinalIgnoreCase).ToList(),
             UpsellSortBy.DateAdded => products.OrderByDescending(p => p.DateCreated).ToList(),
             UpsellSortBy.Random => products.OrderBy(_ => Random.Shared.Next()).ToList(),
@@ -805,7 +805,7 @@ public class UpsellEngine(
         string? regionCode,
         CancellationToken ct)
     {
-        var displayPrice = await ResolveUpsellProductDisplayPriceAsync(product, displayContext, ct);
+        var (displayPrice, hasPriceListOverride) = await ResolveUpsellProductDisplayPriceAsync(product, displayContext, ct);
         var formattedPrice = currencyService.FormatWithSymbol(
             displayPrice.Amount,
             displayPrice.CurrencySymbol,
@@ -849,7 +849,8 @@ public class UpsellEngine(
             TaxRate = displayPrice.TaxRate,
             TaxAmount = displayPrice.IncludesTax ? displayPrice.TaxAmount : null,
             FormattedTaxAmount = formattedTaxAmount,
-            OnSale = product.OnSale,
+            OnSale = (displayPrice.CompareAtAmount is decimal cmp && cmp > displayPrice.Amount) ||
+                     (!hasPriceListOverride && product.GetEffectiveSalePricing().IsOnSale),
             PreviousPrice = displayPrice.CompareAtAmount,
             FormattedPreviousPrice = formattedPreviousPrice,
             Url = url,
@@ -902,7 +903,7 @@ public class UpsellEngine(
         StorefrontDisplayContext displayContext,
         CancellationToken ct)
     {
-        var displayPrice = await ResolveUpsellProductDisplayPriceAsync(variant, displayContext, ct);
+        var (displayPrice, _) = await ResolveUpsellProductDisplayPriceAsync(variant, displayContext, ct);
         var formattedPrice = currencyService.FormatWithSymbol(
             displayPrice.Amount,
             displayPrice.CurrencySymbol,
@@ -919,21 +920,22 @@ public class UpsellEngine(
         };
     }
 
-    private async Task<ProductDisplayPrice> ResolveUpsellProductDisplayPriceAsync(
+    private async Task<(ProductDisplayPrice DisplayPrice, bool HasPriceListOverride)> ResolveUpsellProductDisplayPriceAsync(
         Product product,
         StorefrontDisplayContext displayContext,
         CancellationToken ct)
     {
         if (priceResolutionService == null)
         {
-            return await product.GetDisplayPriceAsync(displayContext, taxService, currencyService, ct);
+            return (await product.GetDisplayPriceAsync(displayContext, taxService, currencyService, ct), false);
         }
 
+        var effectiveSale = product.GetEffectiveSalePricing();
         var resolved = await priceResolutionService.ResolveProductPriceAsync(new PriceResolutionRequest
         {
             ProductId = product.Id,
-            BasePriceInStoreCurrency = product.Price,
-            CompareAtPriceInStoreCurrency = product.OnSale ? product.PreviousPrice : null,
+            BasePriceInStoreCurrency = effectiveSale.EffectivePrice,
+            CompareAtPriceInStoreCurrency = effectiveSale.CompareAtPrice,
             StoreCurrencyCode = displayContext.StoreCurrencyCode,
             TargetCurrencyCode = displayContext.CurrencyCode,
             Quantity = 1,
@@ -943,7 +945,7 @@ public class UpsellEngine(
 
         if (!resolved.IsFixedPresentmentOverride && !resolved.MarketId.HasValue && !resolved.PriceListId.HasValue)
         {
-            return await product.GetDisplayPriceAsync(displayContext, taxService, currencyService, ct);
+            return (await product.GetDisplayPriceAsync(displayContext, taxService, currencyService, ct), false);
         }
 
         decimal taxRate = 0m;
@@ -958,7 +960,10 @@ public class UpsellEngine(
         }
 
         var resolvedAmount = resolved.UnitPrice;
-        var resolvedCompareAt = product.OnSale ? resolved.CompareAtPrice : null;
+        var resolvedCompareAt = (resolved.CompareAtPrice is decimal resolvedCmp && resolvedCmp > resolved.UnitPrice) ||
+                                (!resolved.PriceListId.HasValue && effectiveSale.IsOnSale)
+            ? resolved.CompareAtPrice
+            : null;
         decimal finalAmount;
         decimal? finalCompareAt;
         decimal taxAmount;
@@ -989,7 +994,7 @@ public class UpsellEngine(
                 : 0m;
         }
 
-        return new ProductDisplayPrice(
+        return (new ProductDisplayPrice(
             Amount: finalAmount,
             CompareAtAmount: finalCompareAt,
             TaxAmount: taxAmount,
@@ -997,7 +1002,8 @@ public class UpsellEngine(
             IncludesTax: displayContext.DisplayPricesIncTax && taxRate > 0m,
             CurrencyCode: displayContext.CurrencyCode,
             CurrencySymbol: displayContext.CurrencySymbol,
-            DecimalPlaces: displayContext.DecimalPlaces);
+            DecimalPlaces: displayContext.DecimalPlaces),
+            resolved.PriceListId.HasValue);
     }
 
     private static List<string> BuildProductImages(Product product, bool useAbsoluteUrls, string? storeWebsiteUrl)

@@ -1,4 +1,5 @@
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Discounts.Models;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Shared.Helpers;
 
@@ -43,6 +44,11 @@ public class MerchelloSettings
     /// Controls order/line tax rounding behavior (Default = legacy Merchello 2.x per-line rounding).
     /// </summary>
     public OrderRoundingMode OrderRoundingMode { get; set; } = OrderRoundingMode.Default;
+
+    /// <summary>
+    /// Controls how conflicting non-combinable discounts are resolved on a basket (Priority vs BestDiscountWins).
+    /// </summary>
+    public DiscountSelectionMode DiscountSelectionMode { get; set; } = DiscountSelectionMode.Priority;
 
     /// <summary>
     /// Controls whether tax is resolved from destination or warehouse/store origin address.
@@ -232,6 +238,13 @@ public class MerchelloSettings
     /// Generate with: new Guid().ToString("N") + new Guid().ToString("N")
     /// </summary>
     public string DownloadTokenSecret { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Optional secret key for HMAC-signing persistent guest order status URLs (<c>/checkout/order-status/{token}</c>).
+    /// Must be at least 32 characters if configured. When omitted, Merchello automatically uses a persistent
+    /// store-scoped signing key stored in the database so order status links work across restarts and clusters.
+    /// </summary>
+    public string OrderStatusTokenSecret { get; set; } = string.Empty;
 
     /// <summary>
     /// Default number of days download links remain valid. 0 = never expires.

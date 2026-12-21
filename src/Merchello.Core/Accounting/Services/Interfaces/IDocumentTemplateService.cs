@@ -20,4 +20,10 @@ public interface IDocumentTemplateService
     Task<CrudResult<DocumentTemplate>> UpdateAsync(UpdateDocumentTemplateParameters parameters, CancellationToken ct = default);
 
     Task<CrudResult<bool>> DeleteAsync(Guid id, CancellationToken ct = default);
+
+    /// <summary>
+    /// Resets a customized built-in document template back to its factory defaults by removing the store override row.
+    /// </summary>
+    Task<CrudResult<DocumentTemplate>> ResetBuiltInAsync(string alias, CancellationToken ct = default) =>
+        Task.FromResult(new CrudResult<DocumentTemplate>());
 }

@@ -42,6 +42,15 @@ public class ProductWarehouseDbMapping : IEntityTypeConfiguration<ProductWarehou
             .IsRequired()
             .HasDefaultValue(0);
 
+        builder
+            .Property(pw => pw.AllowBackorder)
+            .IsRequired()
+            .HasDefaultValue(false);
+
+        builder
+            .Property(pw => pw.BackorderLimit)
+            .IsRequired(false);
+
         // Optional properties
         builder
             .Property(pw => pw.ReorderPoint)

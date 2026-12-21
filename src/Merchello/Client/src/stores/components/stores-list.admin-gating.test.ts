@@ -179,22 +179,54 @@ describe("C-07: stores list gates administrator-only store controls on isAdmin",
     document.body.innerHTML = "";
   });
 
-  it("hides Create Store and Archive for a non-admin Settings.Write user", async () => {
+  it("hides Create Store, Archive, and Reactivate for a non-admin Settings.Write user", async () => {
     grantSettingsWrite(false);
     const el = await mount();
 
     expect(buttonByLabel(el, `Manage ${ukStore.displayName}`)).not.toBeNull();
     expect(buttonByLabel(el, "Create Store")).toBeNull();
     expect(buttonByLabel(el, `Archive ${ukStore.displayName}`)).toBeNull();
+    expect(buttonByLabel(el, `Reactivate ${archivedStore.displayName}`)).toBeNull();
   });
 
-  it("shows Create Store and Archive for an administrator", async () => {
+  it("shows Create Store, Archive, and Reactivate for an administrator", async () => {
     grantSettingsWrite(true);
     const el = await mount();
 
     expect(buttonByLabel(el, "Create Store")).not.toBeNull();
     expect(buttonByLabel(el, `Archive ${ukStore.displayName}`)).not.toBeNull();
     expect(buttonByLabel(el, `Archive ${defaultStore.displayName}`)).toBeNull();
+    expect(buttonByLabel(el, `Reactivate ${archivedStore.displayName}`)).not.toBeNull();
+  });
+
+  it("gates Active storefront, Default store, and Allowed User Groups on isAdmin and omits allowedUserGroupKeys for non-admin saves", async () => {
+    const updateSpy = vi.spyOn(MerchelloApi, "updateStoreMetadata").mockResolvedValue({ data: ukStore });
+    vi.spyOn(MerchelloApi, "getStoreManagementOptions").mockResolvedValue({
+      data: {
+        userGroups: [{ key: "grp-1", alias: "editors", name: "Editors" }],
+        umbracoRoots: [],
+      },
+    });
+    grantSettingsWrite(false);
+    const el = await mount();
+    const access = el as unknown as StoresListDetailAccess & { _handleSaveMetadata(): Promise<void> };
+    await access._selectStore(ukStore.id);
+    await settle(el);
+
+    const activeToggle = el.shadowRoot!.querySelector('uui-toggle[label="Active storefront"]');
+    const defaultToggle = el.shadowRoot!.querySelector('uui-toggle[label="Default store"]');
+    const groupCheckbox = el.shadowRoot!.querySelector('uui-checkbox[label="Editors"]');
+    expect(activeToggle?.hasAttribute("disabled")).toBe(true);
+    expect(defaultToggle?.hasAttribute("disabled")).toBe(true);
+    expect(groupCheckbox?.hasAttribute("disabled")).toBe(true);
+
+    await access._handleSaveMetadata();
+    expect(updateSpy).toHaveBeenCalledWith(
+      ukStore.id,
+      expect.objectContaining({
+        allowedUserGroupKeys: undefined,
+      }),
+    );
   });
 
   it("makes domain bindings read-only for a non-admin Settings.Write user", async () => {

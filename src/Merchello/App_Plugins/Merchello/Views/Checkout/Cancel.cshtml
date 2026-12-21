@@ -24,11 +24,11 @@
     <!-- Action Buttons -->
     <div class="space-y-3 sm:space-y-0 sm:space-x-4 sm:flex sm:justify-center">
         <a href="@Model.CheckoutBaseUrl"
-           class="block sm:inline-block px-8 py-3 bg-accent text-white font-medium rounded-lg hover:opacity-90 transition-colors">
+           class="checkout-button-primary w-full sm:w-auto px-8">
             @T("checkout.tryAgain", "Try again")
         </a>
         <a href="@Model.StoreHomeUrl"
-           class="block sm:inline-block px-8 py-3 border border-gray-300 text-gray-700 font-medium rounded-lg hover:bg-gray-50 transition-colors">
+           class="checkout-button-secondary w-full sm:w-auto px-8">
             @T("checkout.continueShopping", "Continue shopping")
         </a>
     </div>

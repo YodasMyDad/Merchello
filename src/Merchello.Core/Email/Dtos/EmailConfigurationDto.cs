@@ -25,4 +25,9 @@ public class EmailConfigurationDto
     /// Attachment aliases enabled for this configuration.
     /// </summary>
     public List<string> AttachmentAliases { get; set; } = [];
+
+    /// <summary>
+    /// Whether this email uses merchant-edited Backoffice custom copy instead of its Razor view.
+    /// </summary>
+    public bool UseCustomCopy { get; set; }
 }

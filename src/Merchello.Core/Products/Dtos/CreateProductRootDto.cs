@@ -7,6 +7,9 @@ public class CreateProductRootDto
 {
     public string RootName { get; set; } = string.Empty;
     public string? GoogleShoppingFeedCategory { get; set; }
+    [System.ComponentModel.DataAnnotations.MaxLength(200)]
+    public string? Vendor { get; set; }
+    public List<string>? Tags { get; set; }
     public string? ShoppingFeedBrand { get; set; }
     public string? ShoppingFeedCondition { get; set; }
     public Guid TaxGroupId { get; set; }
@@ -73,4 +76,13 @@ public class CreateProductRootDto
 
     /// <summary>Optional subscription free trial days (P5.1).</summary>
     public int? SubscriptionTrialDays { get; set; }
+
+    /// <summary>Optional pre-configured Stripe Price ID (price_...) override for recurring billing.</summary>
+    public string? StripePriceId { get; set; }
+
+    /// <summary>Optional pre-configured PayPal Plan ID (P-...) override for recurring billing.</summary>
+    public string? PayPalPlanId { get; set; }
+
+    /// <summary>Optional pre-configured Braintree Plan ID for recurring billing.</summary>
+    public string? BraintreePlanId { get; set; }
 }

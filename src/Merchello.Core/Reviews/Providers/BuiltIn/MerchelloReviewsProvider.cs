@@ -133,6 +133,7 @@ public class MerchelloReviewsProvider(
     {
         var page = Math.Max(1, query.Page);
         var pageSize = Math.Clamp(query.PageSize, 1, 50);
+        var effectiveSort = Enum.IsDefined(query.SortBy) ? query.SortBy : ReviewSortOrder.MostRecent;
 
         using var scope = efCoreScopeProvider.CreateScope();
         var (items, total) = await scope.ExecuteWithContextAsync(async db =>
@@ -160,7 +161,7 @@ public class MerchelloReviewsProvider(
 
             var totalCount = await baseQuery.CountAsync(cancellationToken);
 
-            var ordered = query.SortBy switch
+            var ordered = effectiveSort switch
             {
                 ReviewSortOrder.HighestRated => baseQuery.OrderByDescending(r => r.Rating).ThenByDescending(r => r.DateReviewedUtc),
                 ReviewSortOrder.LowestRated => baseQuery.OrderBy(r => r.Rating).ThenByDescending(r => r.DateReviewedUtc),
@@ -178,7 +179,7 @@ public class MerchelloReviewsProvider(
         scope.Complete();
 
         var dtos = items.Select(MapToPublicDto).ToList();
-        return new ProductReviewPageDto(dtos, total, page, pageSize);
+        return new ProductReviewPageDto(dtos, total, page, pageSize, effectiveSort);
     }
 
     public override async Task<StoreReviewCarouselDto> GetStoreReviewsAsync(

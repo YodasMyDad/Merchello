@@ -11,6 +11,18 @@ End-to-end JSON API for custom and headless checkouts: state snapshots, basket t
 !!! warning "Money & multi-currency invariant"
     Never compute totals, tax, discounts, or FX client-side. Basket amounts stay in **store currency**; render DTO `display*` / `formattedDisplay*` fields and let the server compute the authoritative invoice charge.
 
+!!! note "CSRF protection (`StorefrontCsrfValidator`) on 9 checkout endpoints"
+    Because member authentication and checkout confirmation rely on cookies, the following **9** mutating endpoints under `/api/merchello/checkout` enforce `StorefrontCsrfValidator` and return **`403 Forbidden`** unless the caller sends `X-Requested-With: XMLHttpRequest` (or `fetch`) or `X-Merchello-Csrf: 1` from a trusted `Origin`/`Referer` (the API host, the store's **Website URL** origin, or an origin allowed by your CORS policy with `.AllowCredentials()`):
+
+    - `POST /sign-out`
+    - `POST /gift-cards/apply-store-credit` and `DELETE /gift-cards/store-credit`
+    - `POST /process-saved-payment`
+    - `POST /complete-free-order`
+    - `POST /payment-session/vault`
+    - `POST /post-purchase/{invoiceId}/preview`, `POST /post-purchase/{invoiceId}/add`, and `POST /post-purchase/{invoiceId}/skip`
+
+    Merchello's built-in checkout app and adapters attach this header automatically; custom/headless frontends must include it on those 9 routes.
+
 ## Cookies, Credentials & Headless Flow
 
 Send `Content-Type: application/json` on `POST` calls and `credentials: "include"` (`withCredentials: true`) on every request:
@@ -43,7 +55,8 @@ Send `Content-Type: application/json` on `POST` calls and `credentials: "include
 | `GET` | `/shipping/countries`, `/shipping/regions/{countryCode}` | `CountryDto[]` (`code`, `name`) / `RegionDto[]` (`countryCode`, `regionCode`, `name`) filtered by warehouse service regions. |
 | `GET` | `/billing/countries`, `/billing/regions/{countryCode}` | Unrestricted `CountryDto[]` / `RegionDto[]`. |
 | `GET` | `/saved-addresses` | `CustomerAddressDto[]` for signed-in member's customer (empty array for guests). |
-| `POST` | `/addresses` | `SaveAddressesRequestDto`: `{ email, billingAddress, shippingAddress, shippingSameAsBilling, acceptsMarketing, password? }` (`password` creates/links Umbraco member). Address fields: `name`, `company`, `addressOne`, `addressTwo`, `townCity`, `countyState`, `regionCode`, `postalCode`, `country`, `countryCode`, `phone` (required: `name`, `addressOne`, `townCity`, `countryCode`, `postalCode` unless destination is a postal-code-optional country such as `HK`/`IE`/`AE`, `regionCode`/`countyState` when the country defines regions, + billing `phone` if `BillingPhoneRequired`). `200` `{ success, message, basket }`; `400` `{ success: false, message, errors }`. *(Digital & subscription items require member auth; see [Checkout Flow](../checkout/checkout-flow.md).)* |
+| `POST` | `/addresses` | `SaveAddressesRequestDto`: `{ email, billingAddress, shippingAddress, shippingSameAsBilling, acceptsMarketing, isPartial?, isLocalPickup?, password? }` (`password` creates/links Umbraco member; `isLocalPickup` skips shopper shipping address requirements in Click & Collect pickup mode and auto-activates when the session is already in pickup mode; `isPartial` is used by `/capture-address`). Address fields: `name`, `company`, `addressOne`, `addressTwo`, `townCity`, `countyState`, `regionCode`, `postalCode`, `country`, `countryCode`, `phone` (required: `name`, `addressOne`, `townCity`, `countryCode`, `postalCode` unless destination is a postal-code-optional country such as `HK`/`IE`/`AE`, `regionCode`/`countyState` when the country defines regions, + billing `phone` if `BillingPhoneRequired`). `200` `{ success, message, basket, warnings }`; `400` `{ success: false, message, errors }`; `429` above `60/min/IP`. *(Digital & subscription items require member auth; see [Checkout Flow](../checkout/checkout-flow.md).)* |
+| `POST` | `/notes` | `SaveOrderNotesRequestDto`: `{ customerNote?, deliveryInstructions?, isGift, giftMessage? }`. Persists shopper notes and gift options on the active basket. Returns `200` `{ success, customerNote, deliveryInstructions, isGift, giftMessage }`, `400` if basket is empty/invalid, `429` above `60/min/IP`. |
 | `GET` | `/address-lookup/config` | `AddressLookupClientConfigDto` (`isEnabled`, `providerAlias`, `providerName`, `supportedCountries`, `minQueryLength`, `maxSuggestions`). |
 | `POST` | `/address-lookup/suggestions` | Req: `{ query, countryCode, limit, sessionId }` → `{ success, errorMessage, suggestions: [{ id, label, description }] }`. |
 | `POST` | `/address-lookup/resolve` | Req: `{ id, countryCode, sessionId }` → `{ success, errorMessage, address: { company, addressOne, addressTwo, townCity, countyState, regionCode, postalCode, country, countryCode } }`. |
@@ -54,9 +67,10 @@ Send `Content-Type: application/json` on `POST` calls and `credentials: "include
 
 | Method | Route | Contract & Notes |
 | --- | --- | --- |
-| `POST` | `/initialize` | Sets country/state, syncs currency, groups by warehouse, restores `previousShippingSelections`, optionally auto-selects shipping. Req (`InitializeCheckoutRequestDto`): `{ countryCode, stateCode?, autoSelectShipping, email?, previousShippingSelections? }`. Res (`InitializeCheckoutResponseDto`): `{ success, basket, shippingGroups: [{ groupId, groupName, warehouseId, lineItems, shippingOptions: [{ id, selectionKey, name, cost, formattedCost, providerKey, serviceCode, isFallbackRate }], selectedShippingOptionId, hasFallbackRates }], combinedShippingTotal, formattedCombinedShippingTotal, shippingAutoSelected, currencyDecimalPlaces }`. `400` missing country/empty basket; `422` unshippable (`basket.errors`). |
-| `GET` | `/shipping-groups` | `SelectShippingResponseDto` (`success`, `basket`, `shippingGroups`; `400` no basket, `422` grouping failure). |
-| `POST` | `/shipping` | `SelectShippingRequestDto`: `{ selections: { [groupId]: "so:{guid}" \| "dyn:{provider}:{serviceCode}" }, deliveryDates?: { [groupId]: "YYYY-MM-DD" } }`. Validates requested delivery dates against UTC `minDeliveryDate`/`maxDeliveryDate`/`NextDayCutOffTime` and allowed weekdays. Returns `200` updated `basket` & `shippingGroups`, `400` no basket, `422` invalid/missing selection or delivery date. |
+| `POST` | `/initialize` | Sets country/state, syncs currency, groups by warehouse, restores `previousShippingSelections`, optionally auto-selects shipping. Req (`InitializeCheckoutRequestDto`): `{ countryCode, stateCode?, autoSelectShipping, email?, previousShippingSelections? }`. Res (`InitializeCheckoutResponseDto`): `{ success, basket, shippingGroups: [{ groupId, groupName, warehouseId, lineItems, shippingOptions: [{ id, selectionKey, name, cost, formattedCost, providerKey, serviceCode, isFallbackRate }], selectedShippingOptionId, hasFallbackRates }], combinedShippingTotal, formattedCombinedShippingTotal, shippingAutoSelected, currencyDecimalPlaces, fulfillmentMode, hasPickupLocations, selectedPickupWarehouseId, pickupLocations }`. `400` missing country/empty basket; `422` unshippable (`basket.errors`); `429` above `60/min/IP`. |
+| `POST` | `/fulfillment-mode` | Switches checkout between parcel shipping (`"ship"`) and Click & Collect local pickup (`"pickup"`). Req (`SetFulfillmentModeRequestDto`): `{ fulfillmentMode: "ship" \| "pickup", pickupWarehouseId?: Guid }`. Syncs shipping-country cookie to the pickup warehouse jurisdiction or restored shipping address and recalculates tax/shipping. Returns `InitializeCheckoutResponseDto` (`400` if basket empty or draft-locked; `422` if unshippable/invalid pickup location; `429` above `60/min/IP`). |
+| `GET` | `/shipping-groups` | `SelectShippingResponseDto` (`success`, `basket`, `shippingGroups`; `400` no basket, `422` grouping failure, `429` above `60/min/IP`). |
+| `POST` | `/shipping` | `SelectShippingRequestDto`: `{ selections: { [groupId]: "so:{guid}" \| "dyn:{provider}:{serviceCode}" }, deliveryDates?: { [groupId]: "YYYY-MM-DD" } }`. Validates requested delivery dates against UTC `minDeliveryDate`/`maxDeliveryDate`/`NextDayCutOffTime` and allowed weekdays. Returns `200` updated `basket` & `shippingGroups`, `400` no basket, `422` invalid/missing selection or delivery date, `429` above `60/min/IP`. |
 
 ```javascript
 // Initialize & save shipping selections
@@ -80,13 +94,16 @@ await fetch('/api/merchello/checkout/shipping', {
 
 | Method | Route | Contract & Notes |
 | --- | --- | --- |
-| `POST` | `/discount/apply` | Req: `{ code }` → `ApplyDiscountResponseDto` (`success`, `message`, `basket`, `discountDelta` = display-currency change for analytics). `400` invalid/expired/unmet. |
+| `POST` | `/discount/apply` | Req: `{ code }` → `ApplyDiscountResponseDto` (`success`, `message`, `basket`, `discountDelta` = display-currency change for analytics). `400` invalid/expired/unmet; `429` above `15/min/IP` or `5/min/basket`. |
+| `POST` | `/promo-code/apply` | Unified single-input promo endpoint accepting either a promotional discount code or a gift card code (with optional `pin`), respecting `HideGiftCardInputWhenUnused` and draft-locked baskets. Req (`ApplyPromoCodeRequestDto`): `{ code, pin? }` → `ApplyPromoCodeResponseDto` (`success`, `appliedType` [`"discount"` \| `"giftCard"`], `message`, `basket`, `discountDelta`, `giftCardResult`, `warnings`). `429` above `15/min/IP` (plus `5/min/basket` for discounts or `10/min/IP` for gift cards). |
 | `DELETE` | `/discount/{discountId}` | Removes promotional discount `discountId` (Guid) → `ApplyDiscountResponseDto` (`400` on error). |
-| `GET` | `/gift-cards` | Applied split-tender gift cards (`GiftCardCheckoutResultDto`: `success`, `appliedGiftCards[]`, `giftCardTotal`, `formattedGiftCardTotal`, `remainingBalanceDue`, `formattedRemainingBalanceDue`, `isFullyCoveredByGiftCards`). Auto-prunes cards on currency change. |
+| `GET` | `/gift-cards` | Applied split-tender gift cards and authenticated member `availableStoreCredit` (`GiftCardCheckoutResultDto`: `success`, `appliedGiftCards[]`, `giftCardTotal`, `formattedGiftCardTotal`, `remainingBalanceDue`, `formattedRemainingBalanceDue`, `isFullyCoveredByGiftCards`, `availableStoreCredit`). Auto-prunes cards on currency change or member sign-out/switch. |
 | `POST` | `/gift-cards/check-balance` | Req (`CheckGiftCardBalanceDto`): `{ code, pin? }` → `CheckGiftCardBalanceResultDto` (`isValid`, `maskedCode`, `currentBalance`, `currencyCode`, `expirationDate`, `errorMessage`). |
 | `POST` | `/gift-cards/apply` | Req (`ApplyGiftCardDto`): `{ code, pin?, amount? }` → `GiftCardCheckoutResultDto` (`400` if empty basket, invalid, or buying gift cards with a gift card). If `isFullyCoveredByGiftCards`, finish via `POST /complete-free-order`. |
+| `POST` | `/gift-cards/apply-store-credit` | Member-only (`401` if guest, `403` without `StorefrontCsrfValidator` header/origin). 1-click FIFO application of the signed-in customer's active PIN-free `GiftCardType.StoreCredit` balance without exposing raw codes. Optional req (`ApplyStoreCreditDto`): `{ amount? }` → `GiftCardCheckoutResultDto` (`400` if empty basket, buying gift cards, or no store credit in checkout currency; `429` above `10/min/IP`). |
+| `DELETE` | `/gift-cards/store-credit` | Removes all account-applied store credit cards from the checkout session in 1 click (`403` without `StorefrontCsrfValidator` header/origin) → `GiftCardCheckoutResultDto`. |
 | `DELETE` | `/gift-cards/{giftCardId}` | Removes applied gift card `giftCardId` (Guid) → `GiftCardCheckoutResultDto`. |
-| `GET` | `/terms/{key}` | Letters-only key: `terms`/`privacy` render DB policy settings; others resolve `~/Views/Checkout/{Key}.cshtml` then `~/App_Plugins/Merchello/Views/Checkout/{Key}.cshtml` (internal flow views blocked). Res: `{ success, html }` or `{ success: false, message }`. |
+| `GET` | `/terms/{key}` | Accepts letters, digits, hyphens, and underscores (must include at least one letter). Resolves Store Settings → **Policies & Legal** rich text first for `terms`, `privacy`, `refund` / `refundpolicy` / `returnpolicy` / `returns`, and `shipping` / `shippingpolicy`; if unconfigured or for other keys, converts to PascalCase and resolves `~/Views/Checkout/{ViewName}.cshtml` then `~/App_Plugins/Merchello/Views/Checkout/{ViewName}.cshtml` (internal checkout flow views blocked). Res: `{ success, html }` or `{ success: false, message }`. |
 
 ---
 
@@ -98,7 +115,7 @@ await fetch('/api/merchello/checkout/shipping', {
 | `POST` | `/credit-check` | `{ email }` | PO credit limit → `{ hasCreditLimit, creditLimitExceeded }` (both `false` if anonymous or email ≠ member) |
 | `POST` | `/validate-password` | `{ password }` | Umbraco password policy → `{ isValid, errors[] }` |
 | `POST` | `/sign-in` | `{ email, password }` | Signs in member, links customer, merges guest basket → `SignInResultDto` |
-| `POST` | `/sign-out` | — | Signs out member, clears `Merchello.ConfirmationToken` → `{ success: true }` |
+| `POST` | `/sign-out` | — *(requires `StorefrontCsrfValidator` header/origin)* | Signs out member, prunes account store credit, clears `Merchello.ConfirmationToken` → `{ success: true }` (`403` on CSRF failure) |
 | `POST` | `/forgot-password` | `{ email, resetBaseUrl? }` | Always `200` (anti-enumeration) |
 | `POST` | `/validate-reset-token` | `{ email, token }` | `{ isValid, errorMessage }` |
 | `POST` | `/reset-password` | `{ email, token, newPassword }` | Completes reset (`400` if empty) → `ResetPasswordResultDto` |
@@ -118,15 +135,19 @@ await fetch('/api/merchello/checkout/shipping', {
 | `GET` | `/payment-options` | `CheckoutPaymentOptionsDto`: `providers`, `savedPaymentMethods`, `hasSavedPaymentMethods`, `canSavePaymentMethods`. |
 | `POST` | `/payment-method` | Saves selected method (`SelectPaymentMethodDto`) on session → `CheckoutBasketDto` (`400` if invalid). |
 | `POST` | `/pay` & `/{invoiceId}/pay` | Creates invoice from basket (`/pay`) or reuses unpaid invoice (`/{invoiceId}/pay`). Req (`InitiatePaymentDto`): `{ providerAlias, methodAlias, returnUrl, cancelUrl, savePaymentMethod }`. Res (`PaymentSessionResultDto`): `{ success, invoiceId, sessionId, integrationType, redirectUrl, clientToken, clientSecret, javaScriptSdkUrl, sdkConfiguration, adapterUrl, providerAlias, methodAlias, formFields }`. `400` includes `correlationId` & `unavailableItems`; `404` if invoice missing. |
+| `POST` | `/payment-session/vault` | Changes "save payment method" on the payment session already on screen, so a typed card is kept (`UpdatePaymentSessionVaultDto`: `{ providerAlias, methodAlias, sessionId, savePaymentMethod }`) → `UpdatePaymentSessionVaultResultDto` (`success`, `errorMessage`, `savePaymentMethod` as applied — `false` for guests or when vaulting is off). `400` when the provider cannot update a session in place (only Stripe PaymentIntent sessions can): call `/pay` again for a new session instead. `429` above 30 req / 1 min / IP. |
 | `POST` | `/process-payment` | `HostedFields`/tokenized completion (`ProcessPaymentDto`: `{ invoiceId, providerAlias, methodAlias, paymentMethodToken, formData, savePaymentMethod, setAsDefaultMethod }`) → `ProcessPaymentResultDto` (`success`, `invoiceId`, `paymentId`, `transactionId`, `redirectUrl`, `hasPostPurchaseOffers`, `paymentMethodSaved`). |
 | `POST` | `/process-direct-payment` | `DirectForm` completion (e.g., PO; `ProcessDirectPaymentDto`: `{ invoiceId?, providerAlias, methodAlias, formData }`) → `ProcessPaymentResultDto`. |
 | `POST` | `/process-saved-payment` | Member-only (`401`/`404`). `ProcessSavedPaymentMethodDto`: `{ invoiceId?, savedPaymentMethodId, idempotencyKey, confirmedPaymentIntentId? }` (omit `invoiceId` to auto-create/reuse unpaid invoice) → `ProcessPaymentResultDto`. If `status` is `"RequiresAction"`, complete the 3DS challenge using `actionRequired.clientSecret` (or `redirectUrl`) and resubmit with `confirmedPaymentIntentId`. |
 | `POST` | `/complete-free-order` | Completes checkout when net balance due is `0` (100% discount, free items, or full gift-card coverage; **subscription baskets are rejected** because recurring billing requires a subscription payment provider). Optional `CompleteZeroTotalCheckoutDto` → `ProcessPaymentResultDto` (`400` if balance > 0 or basket contains subscriptions). |
 | `GET` | `/return` & `/cancel` | Redirect callback (`PaymentReturnQueryDto`: `invoiceId`, `transactionId`, `sessionId`, `provider`) → `PaymentReturnResultDto` (`success`, `message`, `invoiceId`, `paymentId`, `redirectUrl`, `hasPostPurchaseOffers`). |
 | `GET` | `/confirmation/{invoiceId}` | `OrderConfirmationDto` (display totals, `currencyDecimalPlaces`, inc-tax fields, shipping groups, instant digital `downloads`, `confirmationUpsells`). `Cache-Control: no-store`. Authorized via `Merchello.ConfirmationToken` **or** matching member (`403` if a different member is signed in, even with cookie). Deletes `MerchBasketId` only when matching `invoice.BasketId`. `200`/`403`/`404`. |
+| `GET` | `/order-status/{token}` | Persistent HMAC-signed guest order-status receipt (`OrderStatusViewDto`) for headless storefronts — works after the 24-hour confirmation cookie expires without requiring a member session. Sets `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. `200`/`404`/`429` (`60/min/IP`). |
+| `POST` | `/order-lookup` | Guest order lookup by order number and email (`OrderLookupRequestDto`: `{ orderNumber, email }` → `OrderLookupResponseDto`: `{ found, orderStatusUrl, order, message }`). Returns identical non-found responses for unknown orders and mismatched emails (no existence oracle). Sets `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. `200`/`400`/`429` (`15/15min/IP` & `5/15min/IP+order`). |
 | `GET` | `/express-methods`, `/express-config` | Enabled express methods (`ExpressCheckoutMethodDto[]`) / SDK init config (`ExpressCheckoutConfigDto`). |
 | `POST` | `/express/quote`, `/express`, `/express-payment-intent` | Quote shipping on wallet address change (`ExpressQuoteRequestDto` → `ExpressQuoteResponseDto`); process express checkout (`ExpressCheckoutResponseDto` incl. `hasPostPurchaseOffers`); create pre-confirmation intent (optional SPA `returnUrl`/`cancelUrl`). |
-| `POST` | `/{providerAlias}/create-order`, `/{providerAlias}/capture-order`, `/paypal/patch-order`, `/worldpay/apple-pay-validate`, `/worldpay/3ds-return`, `/opayo/3ds-return` | Widget order create (`orderId` + `invoiceId`, optional `returnUrl`/`cancelUrl`) & capture (`invoiceId` optional, supports `idempotencyKey`, returns `hasPostPurchaseOffers`, `isPending`, `requiresAction`); session-bound server-side PayPal Express order amount/shipping patch; WorldPay Apple Pay mTLS merchant validation (allowlisted HTTPS Apple Pay hosts); 3DSv2 ACS iframe return relays for WorldPay and Opayo (`cres`). |
+| `POST` | `/{providerAlias}/create-order`, `/{providerAlias}/capture-order`, `/paypal/patch-order`, `/worldpay/apple-pay-validate` | Widget order create (`orderId` + `invoiceId`, optional `returnUrl`/`cancelUrl`) & capture (`invoiceId` optional, supports `idempotencyKey`, returns `hasPostPurchaseOffers`, `isPending`, `requiresAction`); session-bound server-side PayPal Express order amount/shipping patch; WorldPay Apple Pay mTLS merchant validation (allowlisted HTTPS Apple Pay hosts). |
+| `GET` / `POST` | `/worldpay/3ds-return`, `/opayo/3ds-return` | Internal 3DSv2 ACS iframe HTML return relays (`[ApiExplorerSettings(IgnoreApi = true)]`, `Produces("text/html")`) that accept ACS `GET` or `POST` callbacks (`cres`/`cRes`) and `postMessage` completion to same-origin and configured `Store.WebsiteUrl` origins. |
 | `POST` | `/log` | Batched client logs (`CheckoutLogBatchDto`: `level`, `message` ≤500 chars, `category`, `errorCode`, `checkoutStep`, `url`, `sessionId`, `timestamp`, `userAgent`). Always returns `204 No Content`. |
 
 ---
@@ -148,14 +169,20 @@ Requires valid `Merchello.ConfirmationToken` matching `invoiceId` (and matching 
 
 | Endpoint | Limit | Exceeded Status |
 | --- | --- | --- |
-| `POST /discount/apply` | 5 req / 1 min / basket | `429` (`ApplyDiscountResponseDto`) |
-| `POST /gift-cards/check-balance`, `/gift-cards/apply` | 10 req / 1 min / IP (each) | `429` |
+| `POST /addresses`, `/initialize`, `/fulfillment-mode`, `/shipping`, `/notes`, `GET /shipping-groups` | 60 req / 1 min / IP per bucket (`checkout-flow:{bucket}:{ip}`) | `429` |
+| `POST /discount/apply`, `/promo-code/apply` | 15 req / 1 min / IP (`discount-code-ip:{ip}`) & 5 req / 1 min / basket (plus `10/min/IP` gift-card bucket on `/promo-code/apply` fallback) | `429` |
+| `POST /gift-cards/check-balance`, `/gift-cards/apply`, `/gift-cards/apply-store-credit` | 10 req / 1 min / IP (shared `giftcard:{ip}` bucket) | `429` |
+| `GET /order-status/{token}` | 60 req / 1 min / IP (`order-status:{ip}`) | `429` |
+| `POST /order-lookup` | 15 req / 15 min / IP & 5 req / 15 min / IP+order | `429` (`OrderLookupResponseDto`) |
 | `POST /sign-in` | 30 req / 5 min / IP & 10 req / 5 min / IP+email (+ Umbraco lockout) | `429` (`SignInResultDto`) |
 | `POST /forgot-password` | 5 req / 15 min / IP | `200` (anti-enumeration) |
 | `POST /validate-reset-token`, `/reset-password` | 10 req / 1 min / IP | `429` |
+| `POST /capture-email`, `/capture-address` | 30 req / 1 min / IP (`checkout-capture:{ip}`) | `429` |
 | `POST /address-lookup/suggestions` / `/resolve` | 30 / 20 req / 1 min / IP | `429` |
 | `GET /recover/{token}`, `/validate`, `POST /recover/unsubscribe` | 10 req / 1 min / IP | `429` |
-| `POST /pay`, `/{invoiceId}/pay` | 10 sessions / 1 min / invoice | `400` / error |
+| `GET /draft/{token}`, `POST /draft/{token}/start` | 20 req / 1 min / IP per bucket (`draft-link:{bucket}:{ip}`) | `429` |
+| `POST /pay`, `/{invoiceId}/pay`, `/process-*`, `/complete-free-order`, `/payment-method`, `/payment-session/vault`, `/express*`, `GET /express-config`, `/{providerAlias}/create-order`, `/{providerAlias}/capture-order`, `/worldpay/apple-pay-validate`, `/paypal/patch-order` | 30 req / 1 min / IP per bucket (`checkout-pay:{bucket}:{ip}`); `/pay` & `/{invoiceId}/pay` also enforce 10 sessions / 1 min / invoice | `429` (`400` on per-invoice cap) |
+| `GET /post-purchase/{invoiceId}`, `POST /preview`, `/add`, `/skip` | Dual IP + per-invoice limits per 1 min: `get` 60/IP & 30/invoice, `preview` 60/IP & 20/invoice, `add` & `skip` 30/IP & 10/invoice | `429` |
 | `POST /log` | 20 req / 1 min / IP (≤25 entries, 32 KB) | `204` (silent) |
 
 ## Related Guides

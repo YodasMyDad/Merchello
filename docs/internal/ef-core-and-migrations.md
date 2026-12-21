@@ -65,6 +65,8 @@ Umbraco wraps SQLite connections with `SqliteAddPreferDeferredInterceptor` (`BEG
 - **Split queries & paging (`MERCH025`, `MERCH027`):** Use `.AsSplitQuery()` for multiple collection `.Include()`s; never paginate in memory after `.ToListAsync()`.
 - **No SQLite projection `Min()`/`Max()` or `ef_compare` decimal filters under wrapped connections (`MERCH010`):** Fails with `no such function: ef_min` / `no such function: ef_compare` (under MiniProfiler's `ProfiledDbConnection`). Select minimal columns, aggregate/filter in memory, patch DTOs (`ProductService.QueryProductsSummary()`, `GiftCardService.ProcessExpirationsAsync()`).
 - **`JsonElement` unwrapping:** Call `.UnwrapJsonElement()` on `Dictionary<string, object>` / `ExtendedData` entries before `Convert.*`/`.ToString()`.
+- **Concurrency-token auto-rotation (`MERCH044`):** Every entity mapped with `.IsConcurrencyToken()` MUST rotate automatically in `MerchelloDbContext.UpdateConcurrencyTokens()` (covering `Basket`, `ProtocolSession`, `ProductWarehouse`, `GiftCard`, `Return`, and `Shipment`; verified dynamically via `EfCoreAuditRegressionTests.S14_09_AllConcurrencyTokenEntities_AutoRotateTokenOnSaveChangesAsync`).
+- **Real SQLite WAL concurrency tests:** `ServiceTestFixture` uses `TestEfCoreScopeProviderProxy` (eager transaction on `CreateScope()`). For true concurrent read-before-write financial/inventory race tests, use `DeferredWalConcurrencyFixture` (file-backed WAL + `SqlitePreferDeferredTransactionsConnection` + independent pooled connections + barrier synchronization; see `FinancialRaceConditionTests`).
 
 ## 3. Background Jobs & SQLite Lock Handling (`HostedServiceRuntimeGate`)
 

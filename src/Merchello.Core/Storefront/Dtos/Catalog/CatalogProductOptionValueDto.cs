@@ -12,5 +12,8 @@ public class CatalogProductOptionValueDto
     public string? HexValue { get; set; }
     public Guid? MediaKey { get; set; }
     public decimal PriceAdjustment { get; set; }
+    public string? PriceAdjustmentCurrencyCode { get; set; }
+    public decimal? StoreCurrencyPriceAdjustment { get; set; }
+    public bool IsPriceAdjustmentFxUnavailable { get; set; }
     public string? SkuSuffix { get; set; }
 }

@@ -1186,6 +1186,9 @@ public class ProductSyncService(
             addonOptions = parsedAddons;
         }
 
+        var parsedImportTags = tags != null
+            ? tags.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList()
+            : null;
         var updateRootResult = await productService.UpdateProductRoot(
             productRootId,
             new UpdateProductRootDto
@@ -1194,6 +1197,8 @@ public class ProductSyncService(
                 RootUrl = handle,
                 Description = ToTipTapJson(bodyHtml),
                 RootImages = rootImages.Count > 0 ? rootImages : null,
+                Vendor = vendor,
+                Tags = parsedImportTags,
                 ShoppingFeedBrand = vendor,
                 ProductTypeId = productType.Id,
                 TaxGroupId = taxGroup.Id
@@ -1306,6 +1311,8 @@ public class ProductSyncService(
                     OnSale = isOnSale,
                     PreviousPrice = isOnSale ? compareAt : null,
                     ClearPreviousPrice = !isOnSale,
+                    ClearSaleStartUtc = true,
+                    ClearSaleEndUtc = true,
                     Images = variantImageByRowNumber.TryGetValue(row.RowNumber, out var imageKeys)
                         ? imageKeys
                         : null
@@ -1523,6 +1530,8 @@ public class ProductSyncService(
                         .AsNoTracking()
                         .Include(x => x.ProductType)
                         .Include(x => x.TaxGroup)
+                        .Include(x => x.ProductRootTags)
+                            .ThenInclude(prt => prt.ProductTag)
                         .Include(x => x.Products)
                         .AsSplitQuery();
 
@@ -1625,16 +1634,24 @@ public class ProductSyncService(
                         row[ShopifyCsvSchema.Handle] = handle;
                         row[ShopifyCsvSchema.Title] = root.RootName;
                         row[ShopifyCsvSchema.BodyHtml] = ExtractTipTapMarkup(root.Description);
-                        row[ShopifyCsvSchema.Vendor] = root.ShoppingFeedBrand ?? ReadExtendedString(root.ExtendedData, ShopifyVendorKey);
+                        var exportTags = root.ProductRootTags
+                            .Where(prt => prt.ProductTag != null && !string.IsNullOrWhiteSpace(prt.ProductTag.Name))
+                            .Select(prt => prt.ProductTag.Name)
+                            .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+                            .ToList();
+                        row[ShopifyCsvSchema.Vendor] = root.Vendor ?? root.ShoppingFeedBrand ?? ReadExtendedString(root.ExtendedData, ShopifyVendorKey);
                         row[ShopifyCsvSchema.ProductCategory] = ReadExtendedString(root.ExtendedData, ShopifyProductCategoryKey);
                         row[ShopifyCsvSchema.Type] = root.ProductType?.Name;
-                        row[ShopifyCsvSchema.Tags] = ReadExtendedString(root.ExtendedData, ShopifyTagsKey);
+                        row[ShopifyCsvSchema.Tags] = exportTags.Count > 0
+                            ? string.Join(", ", exportTags)
+                            : ReadExtendedString(root.ExtendedData, ShopifyTagsKey);
                         row[ShopifyCsvSchema.Published] = variant.AvailableForPurchase ? "TRUE" : "FALSE";
                         row[ShopifyCsvSchema.Status] = variant.AvailableForPurchase ? "active" : "draft";
                         row[ShopifyCsvSchema.VariantSku] = variant.Sku;
-                        row[ShopifyCsvSchema.VariantPrice] = FormatDecimal(variant.Price);
-                        row[ShopifyCsvSchema.VariantCompareAtPrice] = variant.OnSale && variant.PreviousPrice.HasValue
-                            ? FormatDecimal(variant.PreviousPrice.Value)
+                        var exportSale = variant.GetEffectiveSalePricing();
+                        row[ShopifyCsvSchema.VariantPrice] = FormatDecimal(exportSale.EffectivePrice);
+                        row[ShopifyCsvSchema.VariantCompareAtPrice] = exportSale.IsOnSale && exportSale.CompareAtPrice.HasValue
+                            ? FormatDecimal(exportSale.CompareAtPrice.Value)
                             : null;
                         row[ShopifyCsvSchema.VariantInventoryQty] = null;
                         row[ShopifyCsvSchema.VariantBarcode] = variant.Gtin;

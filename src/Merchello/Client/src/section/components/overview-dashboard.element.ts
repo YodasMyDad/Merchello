@@ -113,12 +113,16 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
       : ["invoiceNumber", "customer", "date", "paymentStatus", "fulfillmentStatus", "total"];
   }
 
+  private get _isShowingWizard(): boolean {
+    return this._showWizardOverride || Boolean(this._setupStatus && !this._setupStatus.setupCompleted);
+  }
+
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
     window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#onStoreChanged);
     this.#unsubscribeSettings = subscribeStoreSettings(() => {
-      if (!this.#isApplyingOwnSettings && this._setupStatus && !this._showWizardOverride) {
+      if (!this.#isApplyingOwnSettings && this._setupStatus && !this._isShowingWizard) {
         void this._refreshSetupStatusOnly();
       }
     });
@@ -271,9 +275,13 @@ export class MerchelloOverviewDashboardElement extends UmbElementMixin(LitElemen
   }
 
   private async _refreshSetupStatusOnly(): Promise<void> {
+    const wasSetupCompleted = this._setupStatus?.setupCompleted ?? false;
     const statusResult = await MerchelloApi.getSetupStatus();
     if (!this.#isConnected || !statusResult.data) return;
     this._setupStatus = statusResult.data;
+    if (!wasSetupCompleted && statusResult.data.setupCompleted) {
+      await this._loadDashboardMetrics();
+    }
   }
 
   private async _loadDashboardMetrics(): Promise<void> {

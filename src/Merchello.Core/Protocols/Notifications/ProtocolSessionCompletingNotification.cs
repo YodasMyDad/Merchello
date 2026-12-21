@@ -40,4 +40,7 @@ public class ProtocolSessionCompletingNotification : MerchelloCancelableNotifica
     /// The authenticated agent, if any.
     /// </summary>
     public AgentIdentity? Agent { get; }
+
+    /// <inheritdoc />
+    public override bool FailClosedOnHandlerError => true;
 }

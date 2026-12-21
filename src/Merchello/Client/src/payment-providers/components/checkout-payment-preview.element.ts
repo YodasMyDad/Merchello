@@ -1,5 +1,5 @@
 import { LitElement, html, css, nothing, unsafeHTML } from "@umbraco-cms/backoffice/external/lit";
-import { sanitizeSvg } from "@shared/utils/sanitize-svg.js";
+import { sanitizeIconHtml, sanitizeSvg } from "@shared/utils/sanitize-svg.js";
 import { customElement, state, property } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { MerchelloApi } from "@api/merchello-api.js";
@@ -68,8 +68,11 @@ export class MerchelloCheckoutPaymentPreviewElement extends UmbElementMixin(LitE
   }
 
   private _renderMethodIcon(method: CheckoutMethodPreviewDto): unknown {
-    // Prefer provider-defined iconHtml, fall back to hardcoded brand icons
-    const svg = method.iconHtml ?? getBrandIconSvg(method.methodAlias);
+    // Prefer provider-defined iconHtml (supports safe HTML/img/span/svg), fall back to hardcoded brand SVG icons
+    if (method.iconHtml) {
+      return html`<span class="method-icon-svg">${unsafeHTML(sanitizeIconHtml(method.iconHtml))}</span>`;
+    }
+    const svg = getBrandIconSvg(method.methodAlias);
     if (svg) {
       return html`<span class="method-icon-svg">${unsafeHTML(sanitizeSvg(svg))}</span>`;
     }

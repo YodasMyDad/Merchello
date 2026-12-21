@@ -16,6 +16,12 @@ public class RecordPaymentFailureParameters
     public string? TransactionId { get; init; }
 
     /// <summary>
+    /// Optional original authorization/parent transaction ID reported by the provider
+    /// (for example on PayPal PAYMENT.CAPTURE.DENIED or Buckaroo CancelAuthorize webhooks).
+    /// </summary>
+    public string? OriginalTransactionId { get; init; }
+
+    /// <summary>
     /// Invoice ID if included in the webhook metadata.
     /// </summary>
     public Guid? InvoiceId { get; init; }

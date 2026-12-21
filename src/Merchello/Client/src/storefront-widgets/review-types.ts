@@ -25,6 +25,8 @@ export interface ProductReviewDto {
   dateReviewedUtc: string;
 }
 
+export type ReviewSortOrderValue = "MostRecent" | "HighestRated" | "LowestRated" | "MostHelpful";
+
 export interface ProductReviewPageDto {
   items: ProductReviewDto[];
   pageIndex: number;
@@ -32,6 +34,7 @@ export interface ProductReviewPageDto {
   totalItems: number;
   hasPreviousPage: boolean;
   hasNextPage: boolean;
+  sortBy?: ReviewSortOrderValue | number;
 }
 
 export interface ReviewSummaryDto {

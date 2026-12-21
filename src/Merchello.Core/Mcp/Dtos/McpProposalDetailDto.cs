@@ -4,6 +4,12 @@ namespace Merchello.Core.Mcp.Dtos;
 
 public class McpProposalDetailDto : McpProposalListItemDto
 {
+    public Guid? StoreId { get; set; }
+
+    public string? StoreKey { get; set; }
+
+    public string? StoreDisplayName { get; set; }
+
     public McpProposalPreview? Preview { get; set; }
 
     public List<string> TargetIds { get; set; } = [];

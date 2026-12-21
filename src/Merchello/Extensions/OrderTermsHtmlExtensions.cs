@@ -8,7 +8,7 @@ namespace Merchello.Extensions;
 /// </summary>
 public static partial class OrderTermsHtmlExtensions
 {
-    [GeneratedRegex(@"\{(\w+):([^}]+)\}")]
+    [GeneratedRegex(@"\{([\w-]+):([^}]+)\}")]
     private static partial Regex LinkTokenPattern();
 
     /// <summary>

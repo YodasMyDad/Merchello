@@ -500,6 +500,7 @@ public class AuditBatchB10RateLimitingAndDosTests
 
         var httpContext = new DefaultHttpContext();
         httpContext.Connection.RemoteIpAddress = IPAddress.Parse("198.51.100.88");
+        httpContext.Request.Headers["X-Requested-With"] = "fetch";
         controller.ControllerContext = new ControllerContext { HttpContext = httpContext };
 
         var invoiceId = Guid.NewGuid();

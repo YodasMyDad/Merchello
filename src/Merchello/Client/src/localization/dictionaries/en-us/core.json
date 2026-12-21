@@ -5,7 +5,8 @@
   },
   "actionCategories": {
     "merchelloCatalog": "Catalog",
-    "merchelloOrders": "Orders & Fulfillment"
+    "merchelloOrders": "Orders & Fulfillment",
+    "merchelloReviews": "Reviews"
   },
   "merchelloPermissions": {
     "catalogReadLabel": "View Catalog",

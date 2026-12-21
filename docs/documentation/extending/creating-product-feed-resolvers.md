@@ -37,7 +37,8 @@ public class SustainabilityTierResolver : IProductFeedValueResolver
     }
 }
 
-// Batch-preloaded resolver with Backoffice metadata
+// Batch-preloaded resolver with Backoffice metadata (inject Merchello's built-in IReviewService
+// or preload approved ProductReviews once per feed run for native/external review providers)
 public class ReviewRatingResolver(IReviewStatsRepository reviews) : IProductFeedPreloadableResolver, IProductFeedResolverMetadata
 {
     private const string StateKey = "custom:review-ratings";

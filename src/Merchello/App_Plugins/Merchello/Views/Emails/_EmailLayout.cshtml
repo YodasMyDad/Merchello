@@ -1,10 +1,16 @@
+@using System.Globalization
+@using Merchello.Core.Email.Helpers
 @using Merchello.Core.Settings.Services.Interfaces
 @inject IMerchelloStoreSettingsService StoreSettingsService
 @{
     Layout = null;
     var theme = (await StoreSettingsService.GetRuntimeSettingsAsync()).Email.Theme;
+    var buttonTextColor = EmailColorContrastHelper.GetContrastingTextColor(theme.PrimaryColor);
+    var culture = CultureInfo.CurrentUICulture;
+    var lang = !string.IsNullOrWhiteSpace(culture.Name) ? culture.Name : "en";
+    var dir = culture.TextInfo.IsRightToLeft ? "rtl" : "ltr";
 }
-<mjml>
+<mjml lang="@lang" dir="@dir">
   <mj-head>
     <mj-title>@ViewBag.Title</mj-title>
     @if (!string.IsNullOrEmpty(ViewBag.Preview as string))
@@ -15,7 +21,7 @@
       <mj-all font-family="@theme.FontFamily" />
       <mj-text font-size="14px" color="@theme.TextColor" line-height="1.6" />
       <mj-section background-color="@theme.ContentBackgroundColor" padding="20px" />
-      <mj-button background-color="@theme.PrimaryColor" color="#ffffff" border-radius="4px" font-size="14px" />
+      <mj-button background-color="@theme.PrimaryColor" color="@buttonTextColor" border-radius="4px" font-size="14px" />
     </mj-attributes>
     <mj-style>
       a { color: @theme.PrimaryColor; }

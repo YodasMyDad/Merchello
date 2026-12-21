@@ -119,6 +119,8 @@ export interface ProductListItemDto {
   purchaseStatusCssClass: string;
   variantCount: number;
   productTypeName: string;
+  vendor?: string | null;
+  tags?: string[];
   collectionNames: string[];
   imageUrl: string | null;
   hasWarehouse: boolean;
@@ -126,6 +128,18 @@ export interface ProductListItemDto {
   isDigitalProduct: boolean;
   /** Priority order for warehouse-specific product lists. Only populated when querying by WarehouseId. */
   priorityOrder: number | null;
+  /** Publishing lifecycle status (Draft=0, Active=10, Archived=20) */
+  status?: ProductStatus | string;
+  /** Display label for publishing lifecycle status (backend source of truth) */
+  statusLabel?: string;
+  /** CSS class for publishing lifecycle status badge (backend source of truth) */
+  statusCssClass?: string;
+  /** Whether this product is a recurring subscription product */
+  isSubscriptionProduct?: boolean;
+  /** Whether this variant is configured as a product bundle */
+  isBundle?: boolean;
+  /** Number of unreviewed product URL/slug changes awaiting redirect activation or dismissal */
+  pendingUrlChangeCount?: number;
 }
 
 // Full product root for editing
@@ -148,6 +162,8 @@ export interface ProductRootDetailDto {
   rootImages: string[];
   rootUrl: string | null;
   googleShoppingFeedCategory: string | null;
+  vendor?: string | null;
+  tags?: string[];
   shoppingFeedBrand: string | null;
   shoppingFeedCondition: string | null;
   isDigitalProduct: boolean;
@@ -171,6 +187,7 @@ export interface ProductRootDetailDto {
   noIndex: boolean;
   openGraphImage: string | null;
   canonicalUrl: string | null;
+  pendingUrlChangeCount?: number;
 
   taxGroupId: string;
   taxGroupName: string | null;
@@ -208,6 +225,12 @@ export interface ProductRootDetailDto {
   subscriptionBillingIntervalCount?: number | null;
   /** Subscription free trial days */
   subscriptionTrialDays?: number | null;
+  /** Optional pre-configured Stripe Price ID override */
+  stripePriceId?: string | null;
+  /** Optional pre-configured PayPal Plan ID override */
+  payPalPlanId?: string | null;
+  /** Optional pre-configured Braintree Plan ID */
+  braintreePlanId?: string | null;
 }
 
 export interface ProductOptionDto {
@@ -256,6 +279,9 @@ export interface ProductVariantDto {
   costOfGoods: number;
   onSale: boolean;
   previousPrice: number | null;
+  saleStartUtc?: string | null;
+  saleEndUtc?: string | null;
+  saleStatus?: "None" | "Scheduled" | "Active" | "Ended";
   availableForPurchase: boolean;
   canPurchase: boolean;
   images: string[];
@@ -286,6 +312,14 @@ export interface ProductVariantDto {
   totalStock: number;
   /** Total reserved stock across all warehouses (sum of ReservedStock per warehouse) */
   totalReservedStock: number;
+  /** Total backordered units across all warehouses */
+  totalBackorderedStock?: number;
+  /** True when at least one tracked warehouse allows backorders for this variant */
+  allowsBackorder?: boolean;
+  /** Marks this variant as a pre-order item */
+  isPreOrder?: boolean;
+  /** Optional expected release / ship date (ISO UTC string) */
+  expectedReleaseDateUtc?: string | null;
   /** Stock status classification calculated by backend - use this instead of comparing totalStock to threshold locally */
   stockStatus: StockStatus;
   /** Display label for stock status (backend source of truth) */
@@ -335,6 +369,9 @@ export interface VariantWarehouseStockDto {
   reorderPoint: number | null;
   reorderQuantity: number | null;
   trackStock: boolean;
+  allowBackorder?: boolean;
+  backorderLimit?: number | null;
+  backorderedQuantity?: number;
   /** Stock status classification calculated by backend - use this instead of comparing availableStock to threshold locally */
   stockStatus: StockStatus;
   /** Display label for stock status (backend source of truth) */
@@ -359,6 +396,8 @@ export interface DescriptionEditorSettingsDto {
 export interface CreateProductRootDto {
   rootName: string;
   googleShoppingFeedCategory?: string;
+  vendor?: string | null;
+  tags?: string[];
   shoppingFeedBrand?: string;
   shoppingFeedCondition?: string;
   taxGroupId: string;
@@ -375,6 +414,20 @@ export interface CreateProductRootDto {
   elementTypeAlias?: string | null;
   /** Element Type property values as { propertyAlias: value } */
   elementProperties?: Record<string, unknown>;
+  /** Whether this product is a recurring subscription product */
+  isSubscriptionProduct?: boolean;
+  /** Subscription billing interval (Daily=1, Weekly=7, Monthly=30, Yearly=365) */
+  subscriptionBillingInterval?: 1 | 7 | 30 | 365 | null;
+  /** Subscription billing interval count */
+  subscriptionBillingIntervalCount?: number | null;
+  /** Subscription free trial days */
+  subscriptionTrialDays?: number | null;
+  /** Optional pre-configured Stripe Price ID override */
+  stripePriceId?: string | null;
+  /** Optional pre-configured PayPal Plan ID override */
+  payPalPlanId?: string | null;
+  /** Optional pre-configured Braintree Plan ID */
+  braintreePlanId?: string | null;
   defaultVariant: CreateVariantDto;
 }
 
@@ -392,6 +445,9 @@ export interface UpdateProductRootDto {
   rootImages?: string[];
   rootUrl?: string;
   googleShoppingFeedCategory?: string;
+  vendor?: string | null;
+  clearVendor?: boolean;
+  tags?: string[];
   shoppingFeedBrand?: string;
   shoppingFeedCondition?: string;
   isDigitalProduct?: boolean;
@@ -434,6 +490,12 @@ export interface UpdateProductRootDto {
   subscriptionBillingIntervalCount?: number | null;
   /** Optional subscription free trial days */
   subscriptionTrialDays?: number | null;
+  /** Optional pre-configured Stripe Price ID override */
+  stripePriceId?: string | null;
+  /** Optional pre-configured PayPal Plan ID override */
+  payPalPlanId?: string | null;
+  /** Optional pre-configured Braintree Plan ID */
+  braintreePlanId?: string | null;
 }
 
 export interface UpdateVariantDto {
@@ -447,6 +509,10 @@ export interface UpdateVariantDto {
   onSale?: boolean;
   previousPrice?: number;
   clearPreviousPrice?: boolean;
+  saleStartUtc?: string | null;
+  clearSaleStartUtc?: boolean;
+  saleEndUtc?: string | null;
+  clearSaleEndUtc?: boolean;
   availableForPurchase?: boolean;
   canPurchase?: boolean;
   images?: string[];
@@ -464,6 +530,9 @@ export interface UpdateVariantDto {
   shoppingFeedWidth?: string;
   shoppingFeedHeight?: string;
   removeFromFeed?: boolean;
+  isPreOrder?: boolean;
+  expectedReleaseDateUtc?: string | null;
+  clearExpectedReleaseDateUtc?: boolean;
   warehouseStock?: UpdateWarehouseStockDto[];
 }
 
@@ -472,6 +541,9 @@ export interface UpdateWarehouseStockDto {
   stock?: number;
   reorderPoint?: number | null;
   trackStock?: boolean;
+  allowBackorder?: boolean;
+  backorderLimit?: number | null;
+  clearBackorderLimit?: boolean;
 }
 
 export interface SaveProductOptionDto {
@@ -517,6 +589,8 @@ export interface ProductListParams {
   page?: number;
   pageSize?: number;
   search?: string;
+  vendor?: string;
+  tag?: string;
   productTypeId?: string;
   productTypeIds?: string[];
   collectionId?: string;
@@ -524,6 +598,7 @@ export interface ProductListParams {
   filterValueIds?: string[];
   availability?: "all" | "available" | "unavailable";
   stockStatus?: "all" | "in-stock" | "low-stock" | "out-of-stock";
+  status?: "all" | "draft" | "active" | "archived";
   sortBy?: string;
   sortDir?: string;
   ignoreStoreCatalogFilter?: boolean;
@@ -535,18 +610,162 @@ export interface ProductTypeDto {
   alias: string | null;
 }
 
+export type CollectionType = "Manual" | "Automated";
+
+export type CollectionRuleMatchMode = "All" | "Any";
+
+export type CollectionSortOrder =
+  | "Featured"
+  | "BestSelling"
+  | "TitleAsc"
+  | "TitleDesc"
+  | "PriceAsc"
+  | "PriceDesc"
+  | "Newest"
+  | "Oldest";
+
+export type CollectionRuleField =
+  | "Price"
+  | "CompareAtPrice"
+  | "OnSale"
+  | "InStock"
+  | "Tag"
+  | "Vendor"
+  | "ProductType"
+  | "Title"
+  | "DateCreated";
+
+export type CollectionRuleOperator =
+  | "Equals"
+  | "NotEquals"
+  | "GreaterThan"
+  | "LessThan"
+  | "Contains"
+  | "StartsWith";
+
+export interface CollectionRuleDto {
+  field: CollectionRuleField;
+  operator: CollectionRuleOperator;
+  value: string;
+}
+
 export interface ProductCollectionDto {
   id: string;
   name: string;
+  slug?: string | null;
+  description?: string | null;
+  imageMediaKey?: string | null;
+  imageUrl?: string | null;
+  defaultSortOrder?: CollectionSortOrder;
+  collectionType?: CollectionType;
+  ruleMatchMode?: CollectionRuleMatchMode;
+  ruleCount?: number;
+  lastEvaluatedAtUtc?: string | null;
   productCount: number;
+}
+
+export interface ProductCollectionDetailDto {
+  id: string;
+  name: string;
+  slug?: string | null;
+  description?: string | null;
+  imageMediaKey?: string | null;
+  imageUrl?: string | null;
+  pageTitle?: string | null;
+  metaDescription?: string | null;
+  noIndex: boolean;
+  defaultSortOrder: CollectionSortOrder;
+  collectionType: CollectionType;
+  ruleMatchMode: CollectionRuleMatchMode;
+  rules: CollectionRuleDto[];
+  productCount: number;
+  lastEvaluatedAtUtc?: string | null;
+  dateCreatedUtc?: string | null;
+  dateUpdatedUtc?: string | null;
 }
 
 export interface CreateProductCollectionDto {
   name: string;
+  slug?: string | null;
+  description?: string | null;
+  imageMediaKey?: string | null;
+  pageTitle?: string | null;
+  metaDescription?: string | null;
+  noIndex?: boolean;
+  defaultSortOrder?: CollectionSortOrder;
+  collectionType?: CollectionType;
+  ruleMatchMode?: CollectionRuleMatchMode;
+  rules?: CollectionRuleDto[] | null;
 }
 
 export interface UpdateProductCollectionDto {
   name: string;
+  slug?: string | null;
+  description?: string | null;
+  imageMediaKey?: string | null;
+  clearImage?: boolean;
+  pageTitle?: string | null;
+  metaDescription?: string | null;
+  noIndex?: boolean;
+  defaultSortOrder?: CollectionSortOrder;
+  collectionType?: CollectionType;
+  ruleMatchMode?: CollectionRuleMatchMode;
+  rules?: CollectionRuleDto[] | null;
+}
+
+export interface CollectionProductItemDto {
+  productRootId: string;
+  rootName: string;
+  rootUrl?: string | null;
+  sku?: string | null;
+  imageUrl?: string | null;
+  minPrice: number;
+  maxPrice: number;
+  formattedPriceRange: string;
+  status: ProductStatus;
+  statusLabel: string;
+  statusCssClass: string;
+  vendor?: string | null;
+  productTypeName?: string | null;
+  variantCount: number;
+  inStock: boolean;
+  onSale: boolean;
+  sortOrder: number;
+  isAutomatic: boolean;
+}
+
+export interface CollectionProductsPageDto {
+  items: CollectionProductItemDto[];
+  pageIndex: number;
+  totalPages: number;
+  totalItems: number;
+  hasPreviousPage: boolean;
+  hasNextPage: boolean;
+}
+
+export interface CollectionProductMutationResultDto {
+  affectedCount: number;
+  totalProductCount: number;
+}
+
+export interface PreviewSmartCollectionRulesDto {
+  ruleMatchMode: CollectionRuleMatchMode;
+  rules: CollectionRuleDto[];
+  maxSampleItems?: number;
+}
+
+export interface SmartCollectionPreviewResultDto {
+  matchingCount: number;
+  sampleProducts: CollectionProductItemDto[];
+  validationErrors: string[];
+}
+
+export interface SmartCollectionRefreshResultDto {
+  collectionId: string;
+  addedCount: number;
+  removedCount: number;
+  totalProductCount: number;
+  evaluatedAtUtc: string;
 }
 
 export type ProductColumnKey =
@@ -555,11 +774,12 @@ export type ProductColumnKey =
   | "productType"
   | "sku"
   | "price"
+  | "status"
   | "purchaseable"
   | "variants"
   | "warnings";
 
-export type ProductSortBy = "name" | "price";
+export type ProductSortBy = "name" | "price" | "datecreated" | "dateupdated" | "popularity";
 export type ProductSortDir = "asc" | "desc";
 
 export const PRODUCT_COLUMN_LABELS: Record<ProductColumnKey, string> = {
@@ -568,7 +788,8 @@ export const PRODUCT_COLUMN_LABELS: Record<ProductColumnKey, string> = {
   productType: "Type",
   sku: "SKU",
   price: "Price",
-  purchaseable: "Status",
+  status: "Status",
+  purchaseable: "Availability",
   variants: "Variants",
   warnings: "",
 };
@@ -600,4 +821,84 @@ export interface ProductSelectionChangeEventDetail {
 export interface ProductSortChangeEventDetail {
   sortBy: ProductSortBy;
   sortDir: ProductSortDir;
+}
+
+// ============================================
+// Catalog Ops DTOs (Tags, Cloning, Bulk Edit)
+// ============================================
+
+export interface ProductTagDto {
+  id: string;
+  name: string;
+  normalizedName: string;
+  productCount: number;
+}
+
+export interface CloneProductDto {
+  newRootName?: string | null;
+  skuSuffix?: string | null;
+  zeroStock?: boolean;
+  copyMedia?: boolean;
+  copyCollections?: boolean;
+  copyTags?: boolean;
+  copyFilters?: boolean;
+  copyPackages?: boolean;
+}
+
+/** Matches C# BulkPriceAdjustmentMode enum */
+export type BulkPriceAdjustmentMode = 0 | 10 | 20 | 30 | 40;
+
+export const BULK_PRICE_ADJUSTMENT_MODES = {
+  setFixed: 0 as BulkPriceAdjustmentMode,
+  increaseAmount: 10 as BulkPriceAdjustmentMode,
+  decreaseAmount: 20 as BulkPriceAdjustmentMode,
+  increasePercent: 30 as BulkPriceAdjustmentMode,
+  decreasePercent: 40 as BulkPriceAdjustmentMode,
+} as const;
+
+/** Matches C# BulkCompareAtPriceMode enum */
+export type BulkCompareAtPriceMode = 0 | 10 | 20 | 30 | 40 | 50 | 60;
+
+export const BULK_COMPARE_AT_MODES = {
+  clear: 0 as BulkCompareAtPriceMode,
+  setFixed: 10 as BulkCompareAtPriceMode,
+  increaseAmount: 20 as BulkCompareAtPriceMode,
+  decreaseAmount: 30 as BulkCompareAtPriceMode,
+  increasePercent: 40 as BulkCompareAtPriceMode,
+  decreasePercent: 50 as BulkCompareAtPriceMode,
+  setFromCurrentPrice: 60 as BulkCompareAtPriceMode,
+} as const;
+
+export interface BulkPriceAdjustmentDto {
+  mode: BulkPriceAdjustmentMode;
+  value: number;
+}
+
+export interface BulkCompareAtPriceAdjustmentDto {
+  mode: BulkCompareAtPriceMode;
+  value?: number | null;
+  setOnSale?: boolean | null;
+}
+
+export interface BulkEditProductsDto {
+  productRootIds: string[];
+  status?: ProductStatus | null;
+  taxGroupId?: string | null;
+  vendor?: string | null;
+  clearVendor?: boolean;
+  priceAdjustment?: BulkPriceAdjustmentDto | null;
+  compareAtPriceAdjustment?: BulkCompareAtPriceAdjustmentDto | null;
+  addTags?: string[] | null;
+  removeTags?: string[] | null;
+  addCollectionIds?: string[] | null;
+  removeCollectionIds?: string[] | null;
+  addWarehouseIds?: string[] | null;
+  removeWarehouseIds?: string[] | null;
+}
+
+export interface BulkEditProductsResultDto {
+  processedRootCount: number;
+  updatedVariantCount: number;
+  skippedCount: number;
+  errors: string[];
 }

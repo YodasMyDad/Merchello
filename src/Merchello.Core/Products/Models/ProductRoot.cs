@@ -47,6 +47,11 @@ public class ProductRoot
     public string? GoogleShoppingFeedCategory { get; set; }
 
     /// <summary>
+    /// First-class product vendor / brand name (indexed for filtering, reporting, and feeds).
+    /// </summary>
+    public string? Vendor { get; set; }
+
+    /// <summary>
     /// Default brand used for shopping feeds when variant override is not set.
     /// </summary>
     public string? ShoppingFeedBrand { get; set; }
@@ -88,6 +93,21 @@ public class ProductRoot
     /// The Collections this product is in
     /// </summary>
     public virtual ICollection<ProductCollection> Collections { get; set; } = [];
+
+    /// <summary>
+    /// Explicit collection membership links carrying merchandising sort order and automatic flags.
+    /// </summary>
+    public virtual ICollection<ProductRootCollection> ProductRootCollections { get; set; } = [];
+
+    /// <summary>
+    /// Normalized product tag assignments for this product root.
+    /// </summary>
+    public virtual ICollection<ProductRootTag> ProductRootTags { get; set; } = [];
+
+    /// <summary>
+    /// Subscribe &amp; Save selling plan group assignments for this product root.
+    /// </summary>
+    public virtual ICollection<ProductRootSellingPlanGroup> ProductRootSellingPlanGroups { get; set; } = [];
 
     /// <summary>
     /// Indicates whether this is a digital product (no physical shipping required).

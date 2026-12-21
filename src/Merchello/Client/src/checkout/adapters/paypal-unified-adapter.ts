@@ -151,6 +151,7 @@ function extractPayPalCustomerData(
 }
 
 async function createStandardOrder(session: PaymentSessionResultDto): Promise<string> {
+  await window.MerchelloPayment?.flushPendingCheckoutData?.();
   const config = (session.sdkConfiguration ?? {}) as {
     orderId?: string;
     savePaymentMethod?: boolean;
@@ -165,6 +166,9 @@ async function createStandardOrder(session: PaymentSessionResultDto): Promise<st
   }
 
   const providerAlias = session.providerAlias || "paypal";
+  const consentCtx = getCustomerContext();
+  const returnUrl = new URL(resolveAdapterCheckoutPath("return"), window.location.origin).toString();
+  const cancelUrl = new URL(resolveAdapterCheckoutPath("cancel"), window.location.origin).toString();
 
   const response = await fetchWithTimeout(`/api/merchello/checkout/${providerAlias}/create-order`, {
     method: "POST",
@@ -173,6 +177,10 @@ async function createStandardOrder(session: PaymentSessionResultDto): Promise<st
       sessionId: session.sessionId,
       methodAlias: session.methodAlias,
       savePaymentMethod: vault.savePaymentMethod,
+      returnUrl,
+      cancelUrl,
+      acceptedTerms: consentCtx?.acceptedTerms,
+      acceptedRecurringBilling: consentCtx?.acceptedRecurringBilling,
     }),
   });
 
@@ -181,9 +189,18 @@ async function createStandardOrder(session: PaymentSessionResultDto): Promise<st
     invoiceId?: string;
     orderId?: string;
     paymentIntentId?: string;
+    redirectUrl?: string;
     errorMessage?: string;
   }>(response, `Failed to create PayPal order (${response.status}).`);
   const result = parsed.data;
+  if (parsed.ok && result?.success && result.redirectUrl) {
+    if (!session.invoiceId && result.invoiceId) {
+      session.invoiceId = result.invoiceId;
+    }
+    safeAdapterRedirect(result.redirectUrl);
+    // Keep the PayPal SDK promise pending while the browser navigates to the vault approval URL
+    return new Promise<string>(() => {});
+  }
   const orderId = result?.orderId || result?.paymentIntentId;
   if (!parsed.ok || !result?.success || !orderId) {
     throw new Error(parsed.errorMessage || result?.errorMessage || "Failed to create PayPal order.");
@@ -198,6 +215,7 @@ async function createExpressOrder(
   method: ExpressCheckoutMethodDto,
   config: ExpressCheckoutConfigDto,
 ): Promise<string> {
+  await window.MerchelloPayment?.flushPendingCheckoutData?.();
   const consentCtx = getCustomerContext();
   const response = await fetchWithTimeout("/api/merchello/checkout/express-payment-intent", {
     method: "POST",
@@ -229,8 +247,15 @@ async function handleStandardApproval(
   data: { orderID?: string },
   session: PaymentSessionResultDto,
 ): Promise<ProcessPaymentResultDto> {
+  if (window.MerchelloPayment?.beginExternalSubmit && !window.MerchelloPayment.beginExternalSubmit()) {
+    const busyMsg = "Another payment is already in progress.";
+    showInlineError(busyMsg);
+    return { success: false, error: busyMsg, errorMessage: busyMsg };
+  }
+
   const providerAlias = session.providerAlias || "paypal";
   const vault = getVaultSettings();
+  let didRedirect = false;
 
   try {
     const consentCtx = getCustomerContext();
@@ -263,6 +288,7 @@ async function handleStandardApproval(
 
     const result = parsed.data;
     if (result.success) {
+      didRedirect = true;
       safeAdapterRedirect(
         result.redirectUrl || resolveAdapterCheckoutPath(`confirmation/${result.invoiceId || session.invoiceId}`),
       );
@@ -274,6 +300,10 @@ async function handleStandardApproval(
     const msg = error instanceof Error ? error.message : "PayPal payment capture failed.";
     showInlineError(msg);
     return { success: false, error: msg, errorMessage: msg };
+  } finally {
+    if (!didRedirect) {
+      window.MerchelloPayment?.endExternalSubmit?.();
+    }
   }
 }
 
@@ -355,7 +385,7 @@ async function renderStandardButton(
 
     const errorHost = document.createElement("div");
     errorHost.id = "paypal-errors";
-    errorHost.className = "text-red-600 text-sm mt-2 hidden";
+    errorHost.className = "checkout-error hidden";
     errorHost.setAttribute("role", "alert");
 
     wrapper.appendChild(buttonHost);
@@ -448,6 +478,9 @@ async function renderExpressButton(
         height: expressStyle.buttonHeight,
       },
       createOrder: async () => {
+        if (checkout?.isProcessing) {
+          throw new Error("Another payment is already in progress.");
+        }
         const orderId = await createExpressOrder(method, config);
         activeOrderId = orderId;
         return orderId;

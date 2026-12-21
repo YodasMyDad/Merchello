@@ -20,6 +20,18 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
   @state()
   private _error: string | null = null;
 
+  /**
+   * The wallets became available (e.g. the shopper ticked the terms box beside the Pay button) while this
+   * block was scrolled out of view above. Loading them now would change its height and move the Pay button
+   * under the shopper's pointer, so the block keeps its current box until it is scrolled back into view.
+   */
+  @state()
+  private _isDeferredOffscreen = false;
+
+  private _visibilityObserver: IntersectionObserver | null = null;
+  /** What this block was showing when a load was deferred; it keeps showing exactly that until seen again. */
+  private _deferredPlaceholder: "terms" | "signIn" | "none" = "none";
+
   private _expressHost: ExpressHostApi | null = null;
   private _renderRequestId = 0;
   private _lastAmount: number | null = null;
@@ -53,7 +65,43 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
       window.clearTimeout(this._reRenderTimer);
       this._reRenderTimer = null;
     }
+    this._cancelDeferredInit();
     void this._teardownAdapters();
+  }
+
+  private _isScrolledAboveViewport(): boolean {
+    const box = (this.firstElementChild ?? this).getBoundingClientRect();
+    // jsdom / detached elements report an all-zero box: treat those as visible.
+    return box.bottom < 0 || (box.height === 0 && box.top < 0);
+  }
+
+  private _deferInitUntilVisible(): boolean {
+    if (typeof IntersectionObserver === "undefined") {
+      return false;
+    }
+    this._deferredPlaceholder = this.querySelector("#express-accept-terms")
+      ? "terms"
+      : this.querySelector("[data-express-sign-in-notice]")
+        ? "signIn"
+        : "none";
+    this._visibilityObserver?.disconnect();
+    this._visibilityObserver = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        this._cancelDeferredInit();
+        this._isLoading = true;
+        void this._initializeButtons();
+      }
+    });
+    // Observe the host: its children are swapped by render(), the host itself stays in place.
+    this._visibilityObserver.observe(this);
+    this._isDeferredOffscreen = true;
+    return true;
+  }
+
+  private _cancelDeferredInit(): void {
+    this._visibilityObserver?.disconnect();
+    this._visibilityObserver = null;
+    this._isDeferredOffscreen = false;
   }
 
   private _isBlockedByState(): boolean {
@@ -70,7 +118,8 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
       config.amount <= 0 ||
       s.isFullyCoveredByGiftCards ||
       this.engine.hasSubscriptionItems ||
-      (s.hasDigitalProducts && !s.isLoggedIn) ||
+      this.engine.isLocalPickup ||
+      (this.engine.isAccountRequired && !s.isLoggedIn) ||
       requiresTermsAcceptance
     );
   }
@@ -84,6 +133,7 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
     const isBlocked = this._isBlockedByState();
 
     if (isBlocked) {
+      this._cancelDeferredInit();
       if (!this._lastIsBlocked) {
         this._lastIsBlocked = true;
         this._hasRenderedButtons = false;
@@ -101,6 +151,11 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
     const becameUnblocked = this._lastIsBlocked;
     this._lastIsBlocked = false;
 
+    if (this._isDeferredOffscreen || (becameUnblocked && this._isScrolledAboveViewport() && this._deferInitUntilVisible())) {
+      this.requestUpdate();
+      return;
+    }
+
     const amountChanged = this._lastAmount !== null && config!.amount !== this._lastAmount;
     const currencyChanged = this._lastCurrency !== null && config!.currency !== this._lastCurrency;
     if (becameUnblocked || amountChanged || currencyChanged) {
@@ -116,7 +171,7 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
   }
 
   private async _initializeButtons(): Promise<void> {
-    if (!this.engine) return;
+    if (!this.engine || this._isDeferredOffscreen) return;
     const s = this.engine.state;
     const config = s.expressConfig;
 
@@ -261,78 +316,96 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
       !s.expressConfig ||
       s.expressConfig.amount <= 0 ||
       s.isFullyCoveredByGiftCards ||
-      this.engine.hasSubscriptionItems
+      this.engine.hasSubscriptionItems ||
+      this.engine.isLocalPickup
     ) {
       return nothing;
     }
 
-    if (s.hasDigitalProducts && !s.isLoggedIn) {
-      return html`
-        <div class="mb-6 rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 text-xs text-gray-600">
-          ${this.engine.t(
+    // While a load is deferred off-screen the block keeps showing what it showed before, so its height does
+    // not change behind the shopper (that would move the Pay button under their pointer).
+    const deferredPlaceholder = this._isDeferredOffscreen ? this._deferredPlaceholder : null;
+    if (deferredPlaceholder === "none") {
+      return nothing;
+    }
+
+    if ((this.engine.isAccountRequired && !s.isLoggedIn) || deferredPlaceholder === "signIn") {
+      const signInMessage = s.hasDigitalProducts
+        ? this.engine.t(
             "checkout.expressDigitalSignIn",
             "Express checkout is available after signing in, since digital downloads require an account.",
-          )}
+          )
+        : this.engine.t(
+            "checkout.expressAccountRequiredSignIn",
+            "Express checkout is available after signing in, since this store requires an account to complete checkout.",
+          );
+      return html`
+        <div class="mb-7 checkout-notice checkout-notice--neutral" data-express-sign-in-notice>
+          <p>${signInMessage}</p>
         </div>
       `;
     }
 
-    if (s.orderTerms.showCheckbox && s.orderTerms.checkboxRequired && !s.acceptedTerms) {
+    if ((s.orderTerms.showCheckbox && s.orderTerms.checkboxRequired && !s.acceptedTerms) || deferredPlaceholder === "terms") {
       return html`
-        <div class="mb-6 rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-xs text-gray-700 flex items-start gap-2.5">
-          <input
-            type="checkbox"
-            id="express-accept-terms"
-            .checked=${s.acceptedTerms}
-            @change=${(e: Event) => this.engine.setAcceptedTerms((e.target as HTMLInputElement).checked)}
-            class="mt-0.5 w-4 h-4 rounded border-gray-300 text-accent focus:ring-accent flex-shrink-0"
-          />
-          <label for="express-accept-terms" class="cursor-pointer">
-            ${this.engine.t(
-              "checkout.expressAcceptTermsPrompt",
-              "Accept the order terms and conditions to enable Express Checkout.",
-            )}
+        <div class="mb-7 checkout-panel">
+          <label for="express-accept-terms" class="checkout-check">
+            <input
+              type="checkbox"
+              id="express-accept-terms"
+              .checked=${s.acceptedTerms}
+              @change=${(e: Event) => this.engine.setAcceptedTerms((e.target as HTMLInputElement).checked)}
+            />
+            <span>
+              ${this.engine.t(
+                "checkout.expressAcceptTermsPrompt",
+                "Accept the order terms and conditions to enable Express Checkout.",
+              )}
+            </span>
           </label>
         </div>
       `;
     }
 
     const showSection = this._isLoading || this._hasRenderedButtons || Boolean(this._error);
+    const isLocked = this.engine.isBusy;
 
     return html`
-      <section class="mb-6 ${showSection ? "" : "hidden"}" aria-label=${this.engine.t("checkout.expressCheckout", "Express checkout")}>
-        <div class="relative rounded-xl border border-gray-200 bg-white p-4 pt-5">
-          <span
-            class="absolute -top-2.5 left-1/2 -translate-x-1/2 bg-white px-3 text-xs font-medium uppercase tracking-wider text-gray-500"
-          >
-            ${this.engine.t("checkout.expressCheckout", "Express checkout")}
-          </span>
+      <section class="mb-7 ${showSection ? "" : "hidden"}" aria-labelledby="checkout-express-heading">
+        <h2 id="checkout-express-heading" class="mb-3 text-center text-sm font-medium text-gray-600">
+          ${this.engine.t("checkout.expressCheckout", "Express checkout")}
+        </h2>
 
-          ${this._isLoading
-            ? html`
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div class="h-11 checkout-skeleton rounded-lg"></div>
-                  ${methods.length > 1 ? html`<div class="h-11 checkout-skeleton rounded-lg"></div>` : nothing}
-                </div>
-              `
-            : nothing}
+        ${this._isLoading
+          ? html`
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3" aria-hidden="true">
+                <div class="h-12 checkout-skeleton rounded-lg"></div>
+                ${methods.length > 1 ? html`<div class="h-12 checkout-skeleton rounded-lg"></div>` : nothing}
+              </div>
+            `
+          : nothing}
 
+        <div class="relative">
           <div
             id="express-buttons-container"
-            class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 ${this._isLoading ? "checkout-sdk-host--initializing" : ""}"
+            class="grid grid-cols-1 sm:grid-cols-2 gap-3 ${this._isLoading ? "checkout-sdk-host--initializing" : ""} ${isLocked ? "pointer-events-none opacity-50" : ""}"
+            aria-disabled=${isLocked ? "true" : "false"}
+            ?inert=${isLocked}
           ></div>
-
-          ${this._error
-            ? html`
-                <p role="alert" class="mt-2.5 text-xs text-red-600 text-center">${this._error}</p>
-              `
+          ${isLocked
+            ? html`<div class="absolute inset-0 z-10 cursor-not-allowed" aria-hidden="true"></div>`
             : nothing}
         </div>
 
-        <div class="relative flex items-center justify-center my-5">
-          <div class="w-full border-t border-gray-200"></div>
-          <span class="bg-white px-3 text-xs font-medium uppercase tracking-wider text-gray-400">${this.engine.t("checkout.or", "OR")}</span>
-          <div class="w-full border-t border-gray-200"></div>
+        ${this._error
+          ? html`<p role="alert" class="checkout-error text-center">${this._error}</p>`
+          : nothing}
+
+        <!-- Divider drawn with flex lines so it works on any themed background (no opaque label patch) -->
+        <div class="mt-7 flex items-center gap-4" aria-hidden="true">
+          <div class="h-px flex-1 bg-gray-200"></div>
+          <span class="text-xs font-medium uppercase tracking-wider text-gray-500">${this.engine.t("checkout.or", "OR")}</span>
+          <div class="h-px flex-1 bg-gray-200"></div>
         </div>
       </section>
     `;

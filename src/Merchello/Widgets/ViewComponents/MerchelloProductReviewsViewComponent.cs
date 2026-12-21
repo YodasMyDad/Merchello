@@ -1,3 +1,4 @@
+using Merchello.Core.Reviews.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Widgets.Models;
 using Microsoft.AspNetCore.Mvc;
@@ -24,7 +25,8 @@ public class MerchelloProductReviewsViewComponent(
         string? culture = null,
         bool includeScript = false,
         string? cssClass = null,
-        string? viewName = null)
+        string? viewName = null,
+        string? sort = null)
     {
         var model = new MerchelloProductReviewsViewModel
         {
@@ -32,6 +34,7 @@ public class MerchelloProductReviewsViewComponent(
             ProductId = productId,
             ApiBase = apiBase,
             PageSize = Math.Clamp(pageSize, 1, 50),
+            Sort = NormalizeSort(sort),
             StoreKey = ResolveStoreKey(storeKey),
             Culture = culture,
             IncludeScript = includeScript,
@@ -39,5 +42,17 @@ public class MerchelloProductReviewsViewComponent(
         };
 
         return View(ResolveWidgetViewPath("ProductReviews", viewName), model);
+    }
+
+    private static string? NormalizeSort(string? sort)
+    {
+        if (string.IsNullOrWhiteSpace(sort))
+        {
+            return null;
+        }
+
+        var trimmed = sort.Trim();
+        return Enum.GetNames<ReviewSortOrder>()
+            .FirstOrDefault(name => string.Equals(name, trimmed, StringComparison.OrdinalIgnoreCase));
     }
 }

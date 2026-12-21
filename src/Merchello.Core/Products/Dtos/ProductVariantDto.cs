@@ -26,6 +26,9 @@ public class ProductVariantDto
     public decimal CostOfGoods { get; set; }
     public bool OnSale { get; set; }
     public decimal? PreviousPrice { get; set; }
+    public DateTime? SaleStartUtc { get; set; }
+    public DateTime? SaleEndUtc { get; set; }
+    public ProductSaleScheduleStatus SaleStatus { get; set; } = ProductSaleScheduleStatus.None;
     public bool AvailableForPurchase { get; set; }
     public bool CanPurchase { get; set; }
     public List<Guid> Images { get; set; } = [];
@@ -67,6 +70,26 @@ public class ProductVariantDto
     /// Total reserved stock across all warehouses (sum of ReservedStock per warehouse).
     /// </summary>
     public int TotalReservedStock { get; set; }
+
+    /// <summary>
+    /// Total units currently backordered across all tracked warehouses (sum of max(0, ReservedStock - Stock)).
+    /// </summary>
+    public int TotalBackorderedStock { get; set; }
+
+    /// <summary>
+    /// True when at least one tracked warehouse allows backorders for this variant.
+    /// </summary>
+    public bool AllowsBackorder { get; set; }
+
+    /// <summary>
+    /// Indicates whether this variant is sold as a pre-order item.
+    /// </summary>
+    public bool IsPreOrder { get; set; }
+
+    /// <summary>
+    /// Optional expected release or restock date (UTC).
+    /// </summary>
+    public DateTime? ExpectedReleaseDateUtc { get; set; }
 
     /// <summary>
     /// Overall stock status for the variant across all warehouses.

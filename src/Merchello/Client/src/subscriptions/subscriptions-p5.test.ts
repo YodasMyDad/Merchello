@@ -4,13 +4,15 @@ import {
   getSubscriptionStatusColor,
 } from "@subscriptions/components/subscriptions-list.element.js";
 import { manifests as subscriptionManifests } from "@subscriptions/manifest.js";
-import { manifests as sectionManifests } from "@section/manifest.js";
+import { ORDERS_TREE_CHILDREN } from "@orders/tree/orders-tree.data-source.js";
 import { MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE } from "@tree/types/tree.types.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { CheckoutApiClient } from "@checkout/api/checkout-api.js";
 import { CheckoutEngine } from "@checkout/engine/checkout-engine.js";
 import { IntegrationType, PaymentHost } from "@checkout/engine/payment-host.js";
 import type { CheckoutInitialPayload } from "@checkout/types/checkout.types.js";
+import { formatCheckoutRecurringCadence } from "@checkout/utils/subscription-cadence.js";
+import { MerchelloSubscriptionAiEntityAdapter } from "@ai/adapters/subscription-entity.adapter.js";
 
 function createPayload(isSubscription: boolean): CheckoutInitialPayload {
   return {
@@ -167,20 +169,20 @@ describe("Milestone P5 Subscriptions, Account Portal & Checkout UI", () => {
     expect(getSubscriptionStatusColor("Ended")).toBe("default");
   });
 
-  it("registers the Subscriptions workspace and RBAC-gated Sales menu item", () => {
+  it("registers the Subscriptions workspace and RBAC-gated Orders subtree item", () => {
     const workspace = subscriptionManifests.find((m) => m.alias === "Merchello.Subscriptions.Workspace");
     expect(workspace).toBeDefined();
     expect((workspace as { meta?: { entityType?: string } }).meta?.entityType).toBe(
       MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE,
     );
 
-    const menuItem = sectionManifests.find((m) => m.alias === "Merchello.MenuItem.Subscriptions") as
-      | { meta?: { icon?: string; entityType?: string }; conditions?: Array<{ match?: string }> }
-      | undefined;
-    expect(menuItem).toBeDefined();
-    expect(menuItem?.meta?.icon).toBe("icon-refresh");
-    expect(menuItem?.meta?.entityType).toBe(MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE);
-    expect(menuItem?.conditions?.some((c) => c.match === MERCHELLO_PERMISSIONS.ordersRead)).toBe(true);
+    const treeChild = ORDERS_TREE_CHILDREN.find(
+      (child) => child.entityType === MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE,
+    );
+    expect(treeChild).toBeDefined();
+    expect(treeChild?.icon).toBe("icon-refresh");
+    expect(treeChild?.requiredPermissions).toContain(MERCHELLO_PERMISSIONS.ordersRead);
+    expect(treeChild?.requiredPermissions).toContain(MERCHELLO_PERMISSIONS.catalogRead);
   });
 
   it("requires recurring billing consent in CheckoutEngine only when cart contains subscription items", () => {
@@ -195,5 +197,70 @@ describe("Milestone P5 Subscriptions, Account Portal & Checkout UI", () => {
 
     subEngine.setAcceptedRecurringBilling(true);
     expect(subEngine.canSubmit).toBe(true);
+  });
+
+  it("formats checkout recurring cadence cleanly without broken 'every 1 monthly' grammar", () => {
+    const t = (_key: string, fallback: string, ...args: Array<string | number>) =>
+      args.reduce<string>((acc, val, idx) => acc.replace(`{${idx}}`, String(val)), fallback);
+
+    expect(formatCheckoutRecurringCadence("Monthly", 1, t)).toBe("Monthly");
+    expect(formatCheckoutRecurringCadence("Monthly", 3, t)).toBe("Every 3 months");
+    expect(formatCheckoutRecurringCadence("Yearly", 1, t)).toBe("Yearly");
+    expect(formatCheckoutRecurringCadence("Yearly", 2, t)).toBe("Every 2 years");
+    expect(formatCheckoutRecurringCadence("Weekly", 1, t)).toBe("Weekly");
+    expect(formatCheckoutRecurringCadence("Weekly", 2, t)).toBe("Every 2 weeks");
+    expect(formatCheckoutRecurringCadence("Daily", 1, t)).toBe("Daily");
+    expect(formatCheckoutRecurringCadence("Daily", 14, t)).toBe("Every 14 days");
+    expect(formatCheckoutRecurringCadence(30, 1, t)).toBe("Monthly");
+  });
+
+  it("serializes selected subscription context cleanly in MerchelloSubscriptionAiEntityAdapter", async () => {
+    const adapter = new MerchelloSubscriptionAiEntityAdapter();
+    expect(adapter.canHandle({ getEntityType: () => MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE })).toBe(true);
+    expect(adapter.canHandle({ getEntityType: () => "merchello-orders" })).toBe(false);
+
+    const serialized = await adapter.serializeForLlm({
+      getEntityType: () => MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE,
+      getSelectedSubscription: () => ({
+        id: "sub-1",
+        customerId: "cust-1",
+        customerEmail: "ada@example.com",
+        customerName: "Ada",
+        productId: "prod-1",
+        planName: "Pro Plan",
+        paymentProviderAlias: "stripe",
+        providerSubscriptionId: "sub_stripe_1",
+        status: "PastDue",
+        statusLabel: "Past Due",
+        billingInterval: "Monthly",
+        billingIntervalCount: 1,
+        amount: 29.99,
+        currencyCode: "USD",
+        quantity: 2,
+        cancelAtPeriodEnd: false,
+        isPaused: false,
+        isDigitalProduct: true,
+        paymentFailureCount: 2,
+        lastPaymentFailureReason: "Card expired",
+        dateCreated: "2026-01-01T00:00:00Z",
+        invoices: [
+          {
+            id: "si-1",
+            invoiceId: "inv-1",
+            invoiceNumber: "INV-1001",
+            total: 59.98,
+            currencyCode: "USD",
+            periodStart: "2026-01-01T00:00:00Z",
+            periodEnd: "2026-02-01T00:00:00Z",
+            dateCreated: "2026-01-01T00:00:00Z",
+          },
+        ],
+      }),
+    });
+
+    expect(serialized.entityType).toBe(MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE);
+    expect(serialized.name).toBe("Pro Plan");
+    expect((serialized.data as Record<string, unknown>).paymentFailureCount).toBe(2);
+    expect((serialized.data as Record<string, unknown>).isDigitalProduct).toBe(true);
   });
 });

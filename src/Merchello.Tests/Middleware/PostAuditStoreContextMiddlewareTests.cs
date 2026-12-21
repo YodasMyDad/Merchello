@@ -146,7 +146,7 @@ public class PostAuditStoreContextMiddlewareTests
 
         run.NextInvoked().ShouldBeFalse();
         context.Response.StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
-        ReadBody(context).ShouldContain("Default Store access");
+        ReadBody(context).ShouldContain("Modifying global provider defaults requires access to all active stores or Administrator privileges.");
     }
 
     [Theory]

@@ -197,4 +197,13 @@ public interface IPaymentService
     Task<PaymentStatusDetails?> GetInvoicePaymentStatusDetailsAsync(
         Guid invoiceId,
         CancellationToken cancellationToken = default) => Task.FromResult<PaymentStatusDetails?>(null);
+
+    /// <summary>
+    /// Hydrates the invoice onto <paramref name="payment"/> and publishes <c>PaymentCreatedNotification</c>
+    /// inside the invoice's resolved store scope. Used when <see cref="RecordPaymentParameters.DeferCreatedNotification"/>
+    /// deferred notification publishing until after dependent invoice edits complete.
+    /// </summary>
+    Task PublishPaymentCreatedNotificationAsync(
+        Payment payment,
+        CancellationToken cancellationToken = default) => Task.CompletedTask;
 }

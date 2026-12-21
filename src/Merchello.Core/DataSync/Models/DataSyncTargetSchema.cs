@@ -136,6 +136,9 @@ public static class DataSyncTargetSchema
         new() { Key = "NoteAttributes", Label = "Note Attributes", Group = "Order" },
 
         new() { Key = "Currency", Label = "Currency (ISO 4217)", Group = "Financials", MaxLength = 3 },
+        new() { Key = "ExchangeRate", Label = "Exchange Rate", Group = "Financials", DataType = "decimal", Description = "Historical presentment-to-store FX rate (1 order currency = X store currency)." },
+        new() { Key = "StoreCurrency", Label = "Store / Shop Currency", Group = "Financials", MaxLength = 3, Description = "Shop accounting currency code associated with Exchange Rate or Store Total." },
+        new() { Key = "StoreTotal", Label = "Total (Store Currency)", Group = "Financials", DataType = "decimal", Description = "Historical order total in the shop/store accounting currency." },
         new() { Key = "Subtotal", Label = "Subtotal", Group = "Financials", DataType = "decimal" },
         new() { Key = "Shipping", Label = "Shipping", Group = "Financials", DataType = "decimal" },
         new() { Key = "Taxes", Label = "Taxes", Group = "Financials", DataType = "decimal" },
@@ -153,6 +156,7 @@ public static class DataSyncTargetSchema
         new() { Key = "TrackingNumber", Label = "Tracking Number", Group = "Shipping", MaxLength = 200 },
         new() { Key = "TrackingCompany", Label = "Carrier / Courier", Group = "Shipping", MaxLength = 100 },
         new() { Key = "TrackingUrl", Label = "Tracking URL", Group = "Shipping", MaxLength = 1000 },
+        new() { Key = "FulfillmentsJson", Label = "Fulfillments JSON", Group = "Shipping", DataType = "json", Description = "JSON array of fulfillments / tracking numbers for multi-shipment orders." },
 
         new() { Key = "LineitemQuantity", Label = "Line Item Quantity", Group = "Line Items", DataType = "int" },
         new() { Key = "LineitemName", Label = "Line Item Name", Group = "Line Items", MaxLength = 500 },

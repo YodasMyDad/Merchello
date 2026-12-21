@@ -21,6 +21,7 @@ import type {
 } from "@shared/types/workspace-ai-bridge.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { lookupLocalizedTerm } from "@localization/utils/localize.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 
 export const MERCHELLO_PRODUCTS_WORKSPACE_ALIAS = "Merchello.Products.Workspace";
 export const MERCHELLO_PRODUCT_CONTENT_TYPE_ALIAS = "merchello-product";
@@ -119,8 +120,18 @@ export class MerchelloProductsWorkspaceContext
       this.#getAllPropertyStructures().find((p) => p.alias.toLowerCase() === alias.toLowerCase()),
   };
 
+  #handleStoreChanged = (): void => {
+    this.#filterGroupsLoaded = false;
+    this.#filterGroups.setValue([]);
+    if (this.#productRootId && !this.#isNew) {
+      void this.reload();
+    }
+  };
+
   constructor(host: UmbControllerHost) {
     super(host, UMB_WORKSPACE_CONTEXT.toString());
+
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
 
     this.#entityContext.setEntityType(MERCHELLO_PRODUCTS_ENTITY_TYPE);
     this.#entityContext.setUnique("products");
@@ -165,9 +176,10 @@ export class MerchelloProductsWorkspaceContext
           this.#unique.setValue("new");
         },
       },
-      // Product detail route (GUID parameter)
+      // Product detail route (GUID parameter — exclude "view" so workspace views like
+      // "edit/products/view/products" and "edit/products/view/seo" fall through to "edit/products")
       {
-        path: "edit/products/:id",
+        path: "edit/products/(?!view(?:/|$)):id",
         component: () => import("@products/components/product-detail.element.js"),
         setup: (_component, info) => {
           this.#isNew = false;
@@ -202,6 +214,11 @@ export class MerchelloProductsWorkspaceContext
         redirectTo: "edit/products",
       },
     ]);
+  }
+
+  override destroy(): void {
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
+    super.destroy();
   }
 
   getEntityType(): string {
@@ -380,6 +397,29 @@ export class MerchelloProductsWorkspaceContext
     this.#elementPropertyValues.setValue(product.elementProperties ?? {});
     this.#updateContentTypeAliases(product);
     this.loadElementType(product.elementTypeAlias ?? null).catch(() => undefined);
+  }
+
+  /**
+   * Patches one or more variants in the loaded product without resetting unsaved
+   * product-root draft edits. Used after inline variant grid saves.
+   */
+  patchVariants(updatedVariants: ProductVariantDto[]): void {
+    const current = this.#product.getValue();
+    if (!current || updatedVariants.length === 0) return;
+
+    const byId = new Map(updatedVariants.map((variant) => [variant.id, variant]));
+    const nextVariants = current.variants.map((existing) => byId.get(existing.id) ?? existing);
+    const patched: ProductRootDetailDto = {
+      ...current,
+      variants: nextVariants,
+    };
+    this.#product.setValue(patched);
+    if (this.#draftProduct) {
+      this.#draftProduct = {
+        ...this.#draftProduct,
+        variants: nextVariants,
+      };
+    }
   }
 
   // Element Type Methods

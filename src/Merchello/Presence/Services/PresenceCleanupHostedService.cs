@@ -4,6 +4,7 @@ using Merchello.Presence.Services.Interfaces;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Umbraco.Cms.Core.Services;
 
 namespace Merchello.Presence.Services;
 
@@ -15,7 +16,8 @@ namespace Merchello.Presence.Services;
 public sealed class PresenceCleanupHostedService(
     IPresenceTrackingService presenceService,
     IHubContext<MerchelloPresenceHub> hubContext,
-    ILogger<PresenceCleanupHostedService> logger) : BackgroundService
+    ILogger<PresenceCleanupHostedService> logger,
+    IRuntimeState? runtimeState = null) : BackgroundService
 {
     private static readonly TimeSpan SweepInterval = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan MaxAge = TimeSpan.FromSeconds(45);
@@ -25,6 +27,16 @@ public sealed class PresenceCleanupHostedService(
 
     private async Task ExecuteLoopAsync(CancellationToken stoppingToken)
     {
+        if (runtimeState != null &&
+            !await HostedServiceRuntimeGate.WaitForRunLevelAsync(
+                runtimeState,
+                logger,
+                nameof(PresenceCleanupHostedService),
+                stoppingToken))
+        {
+            return;
+        }
+
         using var timer = new PeriodicTimer(SweepInterval);
 
         try

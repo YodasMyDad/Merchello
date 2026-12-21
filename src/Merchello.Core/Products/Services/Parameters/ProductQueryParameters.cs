@@ -95,6 +95,16 @@ public class ProductQueryParameters
     public ProductStatus? Status { get; set; }
 
     /// <summary>
+    /// Optional vendor name filter (case-insensitive exact match).
+    /// </summary>
+    public string? Vendor { get; set; }
+
+    /// <summary>
+    /// Optional normalized product tag filter (case-insensitive exact match).
+    /// </summary>
+    public string? Tag { get; set; }
+
+    /// <summary>
     /// When true, restricts results to currently published products (Status == Active and within [PublishAtUtc, UnpublishAtUtc)) (P5.3).
     /// Defaults to false so Backoffice queries continue returning all products.
     /// </summary>

@@ -106,6 +106,6 @@ public class CustomCommerceRulesTests
 
 ## Related Guides
 
-- [Config Sync, uSync &amp; Deploy](config-sync-and-devops.md)
-- [Discount Rules &amp; External Product Adapters](discount-rules-and-adapters.md)
+- [Config Sync, uSync & Deploy](config-sync-and-devops.md)
+- [Discount Rules & External Product Adapters](discount-rules-and-adapters.md)
 - [Extension Manager](extension-manager.md)

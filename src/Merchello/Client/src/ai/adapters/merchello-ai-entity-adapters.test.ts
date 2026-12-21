@@ -7,6 +7,8 @@ import { MerchelloCustomerAiEntityAdapter } from "@ai/adapters/customer-entity.a
 import { MerchelloDiscountAiEntityAdapter } from "@ai/adapters/discount-entity.adapter.js";
 import { MerchelloEmailAiEntityAdapter } from "@ai/adapters/email-entity.adapter.js";
 import { MerchelloUpsellAiEntityAdapter } from "@ai/adapters/upsell-entity.adapter.js";
+import { MerchelloReturnAiEntityAdapter } from "@ai/adapters/return-entity.adapter.js";
+import { MerchelloSubscriptionAiEntityAdapter } from "@ai/adapters/subscription-entity.adapter.js";
 import enLocalization from "@localization/en.js";
 import {
   MERCHELLO_CUSTOMERS_ENTITY_TYPE,
@@ -14,15 +16,17 @@ import {
   MERCHELLO_EMAILS_ENTITY_TYPE,
   MERCHELLO_ORDERS_ENTITY_TYPE,
   MERCHELLO_PRODUCTS_ENTITY_TYPE,
+  MERCHELLO_RETURNS_ENTITY_TYPE,
+  MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE,
   MERCHELLO_UPSELLS_ENTITY_TYPE,
 } from "@tree/types/tree.types.js";
 
 describe("Umbraco.AI frontend manifests and localization", () => {
-  it("registers all 6 uaiEntityAdapter manifests with unique aliases", () => {
-    expect(aiManifests).toHaveLength(6);
+  it("registers all 8 uaiEntityAdapter manifests with unique aliases", () => {
+    expect(aiManifests).toHaveLength(8);
 
     const aliases = new Set(aiManifests.map((m) => m.alias));
-    expect(aliases.size).toBe(6);
+    expect(aliases.size).toBe(8);
 
     for (const manifest of aiManifests) {
       expect(manifest.type).toBe(UAI_ENTITY_ADAPTER_EXTENSION_TYPE);
@@ -33,11 +37,15 @@ describe("Umbraco.AI frontend manifests and localization", () => {
     expect(entityTypes).toEqual([
       MERCHELLO_PRODUCTS_ENTITY_TYPE,
       MERCHELLO_ORDERS_ENTITY_TYPE,
+      MERCHELLO_RETURNS_ENTITY_TYPE,
+      MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE,
       MERCHELLO_CUSTOMERS_ENTITY_TYPE,
       MERCHELLO_DISCOUNTS_ENTITY_TYPE,
       MERCHELLO_EMAILS_ENTITY_TYPE,
       MERCHELLO_UPSELLS_ENTITY_TYPE,
     ]);
+    expect(MerchelloReturnAiEntityAdapter).toBeDefined();
+    expect(MerchelloSubscriptionAiEntityAdapter).toBeDefined();
   });
 
   it("provides Umbraco.AI camelCase tool scope localization keys for all 7 Merchello scopes", () => {
@@ -282,6 +290,44 @@ describe("MerchelloOrder, Customer, Discount, Email, and Upsell AI adapters", ()
     };
     expect(customerAdapter.canHandle(customerCtx)).toBe(true);
     expect((await customerAdapter.serializeForLlm(customerCtx)).name).toBe("VIP Buyers");
+
+    const customerDetailCtx = {
+      getEntityType: () => MERCHELLO_CUSTOMERS_ENTITY_TYPE,
+      getUnique: () => "cust-42",
+      getIsNew: () => false,
+      getName: () => "Ada Lovelace",
+      hasActiveCustomer: () => true,
+      hasActiveSegment: () => false,
+      getCustomerData: () => ({
+        id: "cust-42",
+        email: "ada@example.com",
+        firstName: "Ada",
+        lastName: "Lovelace",
+        orderCount: 4,
+        totalSpend: 520,
+        averageOrderValue: 130,
+        currencyCode: "GBP",
+        tags: ["VIP"],
+        isFlagged: false,
+        acceptsMarketing: true,
+        taxExempt: false,
+        hasAccountTerms: true,
+        paymentTermsDays: 30,
+        totalStoreCreditBalance: 25,
+        totalGiftCardBalance: 50,
+        segments: [{ id: "seg-1", name: "VIP Buyers", segmentType: "Automated" }],
+        addresses: [],
+        savedPaymentMethods: [],
+        subscriptions: [],
+        abandonedCheckouts: [],
+      }),
+    };
+    expect(customerAdapter.canHandle(customerDetailCtx)).toBe(true);
+    const serializedCustomer = await customerAdapter.serializeForLlm(customerDetailCtx);
+    expect(serializedCustomer.unique).toBe("cust-42");
+    expect(serializedCustomer.name).toBe("Ada Lovelace");
+    expect((serializedCustomer.data as Record<string, unknown>).totalSpend).toBe(520);
+    expect((serializedCustomer.data as Record<string, unknown>).tags).toEqual(["VIP"]);
 
     const discountAdapter = new MerchelloDiscountAiEntityAdapter();
     const discountApply = vi.fn().mockResolvedValue({ success: true });

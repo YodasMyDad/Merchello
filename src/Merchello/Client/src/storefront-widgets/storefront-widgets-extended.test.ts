@@ -1076,4 +1076,678 @@ describe("Storefront widgets utilities and extended components", () => {
     expect(authCard?.querySelector("a")?.getAttribute("href")).toBe("/member-login");
     expect(portal.shadowRoot?.textContent).not.toContain("INV-4010");
   });
+
+  it("merchello-mini-cart renders applied-discount chips, hides remove on automatic discounts, and removes manual promo codes", async () => {
+    let discounts = [
+      {
+        id: "disc-manual-1",
+        name: "Summer 10%",
+        code: "SAVE10",
+        amount: 5,
+        formattedAmount: "$5.00",
+        isAutomatic: false,
+      },
+      {
+        id: "disc-auto-2",
+        name: "VIP Auto",
+        code: null,
+        amount: 3,
+        formattedAmount: "$3.00",
+        isAutomatic: true,
+      },
+    ];
+
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/basket")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [{ id: "li-1", name: "Canvas Tote", quantity: 1, formattedDisplayLineTotal: "$50.00" }],
+              appliedDiscounts: discounts,
+              itemCount: 1,
+              displaySubTotal: 50,
+              displayDiscount: discounts.reduce((sum, d) => sum + d.amount, 0),
+              formattedDisplaySubTotal: "$50.00",
+              formattedDisplayDiscount: discounts.length === 2 ? "$8.00" : "$3.00",
+              formattedDisplayTotal: discounts.length === 2 ? "$42.00" : "$47.00",
+              isEmpty: false,
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith("/checkout/discount/disc-manual-1") && init?.method === "DELETE") {
+        discounts = discounts.filter((d) => d.id !== "disc-manual-1");
+        return Promise.resolve(new Response(JSON.stringify({ success: true }), { status: 200 }));
+      }
+      return Promise.resolve(new Response("{}", { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const cartEvents: CustomEvent[] = [];
+    const onCart = (e: Event) => cartEvents.push(e as CustomEvent);
+    window.addEventListener(MERCHELLO_EVENTS.CART_UPDATED, onCart);
+
+    try {
+      const el = document.createElement("merchello-mini-cart") as MerchelloMiniCartElement;
+      el.setAttribute("store-key", "us");
+      document.body.appendChild(el);
+      el.open();
+      await el.refresh();
+      await el.updateComplete;
+
+      const chips = Array.from(el.shadowRoot?.querySelectorAll(".discount-chip") ?? []);
+      expect(chips).toHaveLength(2);
+      expect(chips[0].textContent).toContain("SAVE10");
+      expect(chips[0].textContent).toContain("-$5.00");
+      expect(chips[0].querySelector("button.discount-chip-remove")).not.toBeNull();
+
+      expect(chips[1].textContent).toContain("VIP Auto");
+      expect(chips[1].textContent).toContain("(Auto)");
+      expect(chips[1].querySelector("button.discount-chip-remove")).toBeNull();
+
+      const removeBtn = chips[0].querySelector<HTMLButtonElement>("button.discount-chip-remove");
+      removeBtn!.click();
+      await new Promise((r) => setTimeout(r, 0));
+      await el.updateComplete;
+
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/merchello/checkout/discount/disc-manual-1",
+        expect.objectContaining({
+          method: "DELETE",
+          credentials: "same-origin",
+          headers: expect.objectContaining({
+            "X-Merchello-Store": "us",
+            "X-Requested-With": "fetch",
+          }),
+        }),
+      );
+      expect(el.shadowRoot?.querySelectorAll(".discount-chip")).toHaveLength(1);
+      expect(el.shadowRoot?.textContent).not.toContain("SAVE10");
+      expect(el.shadowRoot?.textContent).toContain("$47.00");
+      expect(cartEvents.some((ev) => ev.detail?.action === "discount-remove")).toBe(true);
+    } finally {
+      window.removeEventListener(MERCHELLO_EVENTS.CART_UPDATED, onCart);
+    }
+  });
+
+  it("merchello-product-grid renders sale badges, compare-at prices, and interactive pagination", async () => {
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      const parsed = new URL(url, "https://store.example");
+      const page = Number(parsed.searchParams.get("page") || "1");
+      if (page === 2) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              pageIndex: 2,
+              totalPages: 3,
+              totalItems: 5,
+              items: [
+                {
+                  id: "r-3",
+                  defaultVariantId: "v-3",
+                  name: "Merino Beanie",
+                  rootUrl: "merino-beanie",
+                  minPrice: 28,
+                  maxPrice: 28,
+                  formattedMinPrice: "$28.00",
+                  onSale: true,
+                  inStock: true,
+                  variantCount: 1,
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            pageIndex: 1,
+            totalPages: 3,
+            totalItems: 5,
+            items: [
+              {
+                id: "r-1",
+                defaultVariantId: "v-1",
+                name: "Winter Parka",
+                rootUrl: "winter-parka",
+                minPrice: 75,
+                maxPrice: 75,
+                formattedMinPrice: "$75.00",
+                compareAtPrice: 100,
+                formattedCompareAtPrice: "$100.00",
+                onSale: true,
+                discountPercentage: 25,
+                inStock: true,
+                variantCount: 1,
+              },
+              {
+                id: "r-2",
+                defaultVariantId: "v-2",
+                name: "Canvas Tote",
+                rootUrl: "canvas-tote",
+                minPrice: 25,
+                maxPrice: 25,
+                formattedMinPrice: "$25.00",
+                onSale: false,
+                inStock: true,
+                variantCount: 1,
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const el = document.createElement("merchello-product-grid") as MerchelloProductGridElement;
+    el.pageSize = 2;
+    document.body.appendChild(el);
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    // Sale badge (-25%) + compare-at strikethrough on Winter Parka, none on Canvas Tote
+    const saleBadges = el.shadowRoot?.querySelectorAll(".badge-sale");
+    expect(saleBadges).toHaveLength(1);
+    expect(saleBadges![0].textContent?.trim()).toBe("-25%");
+
+    const comparePrice = el.shadowRoot?.querySelector(".price-compare");
+    expect(comparePrice?.textContent).toContain("$100.00");
+    expect(el.shadowRoot?.querySelector(".price-current.is-sale")?.textContent).toContain("$75.00");
+
+    // Pagination bar renders for multi-page response (Page 1 of 3)
+    const nav = el.shadowRoot?.querySelector("nav.pagination");
+    expect(nav).not.toBeNull();
+    expect(nav?.textContent).toContain("Page 1 of 3");
+    expect(el.currentPage).toBe(1);
+    expect(el.totalPages).toBe(3);
+
+    // Clicking Next loads page 2
+    const nextBtn = Array.from(el.shadowRoot?.querySelectorAll<HTMLButtonElement>("nav.pagination button") ?? []).find(
+      (b) => b.textContent?.trim() === "Next",
+    );
+    expect(nextBtn).toBeDefined();
+    nextBtn!.click();
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      expect.stringContaining("page=2"),
+      expect.any(Object),
+    );
+    expect(el.currentPage).toBe(2);
+    expect(el.shadowRoot?.textContent).toContain("Merino Beanie");
+    expect(el.shadowRoot?.querySelector(".badge-sale")?.textContent?.trim()).toBe("Sale");
+    expect(el.shadowRoot?.querySelector("nav.pagination")?.textContent).toContain("Page 2 of 3");
+
+    // Changing sort resets back to page 1
+    el.sortBy = "price-asc";
+    await el.updateComplete;
+    await new Promise((r) => setTimeout(r, 0));
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      expect.stringContaining("page=1"),
+      expect.any(Object),
+    );
+
+    // show-pagination="false" hides the pagination bar
+    el.setAttribute("show-pagination", "false");
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector("nav.pagination")).toBeNull();
+  });
+
+  it("merchello-product-grid omits sortBy by default for collections and renders show-collection-header", async () => {
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/collections/summer-sale")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              id: "col-1",
+              name: "Summer Sale",
+              slug: "summer-sale",
+              description: "Warm weather picks",
+              imageUrl: "/media/summer.jpg",
+              defaultSortOrder: "Featured",
+              collectionType: "Manual",
+              productCount: 1,
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            page: 1,
+            pageSize: 12,
+            totalItems: 1,
+            totalPages: 1,
+            items: [
+              {
+                id: "p-1",
+                name: "Sun Hat",
+                rootUrl: "sun-hat",
+                minPrice: 30,
+                maxPrice: 30,
+                formattedMinPrice: "$30.00",
+                onSale: false,
+                inStock: true,
+                variantCount: 1,
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const el = document.createElement("merchello-product-grid") as MerchelloProductGridElement;
+    el.setAttribute("collection-slug", "summer-sale");
+    el.setAttribute("show-collection-header", "");
+    document.body.appendChild(el);
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    const productCallUrl = fetchMock.mock.calls
+      .map((c) => String(c[0]))
+      .find((u) => u.includes("/collections/summer-sale/products"));
+    expect(productCallUrl).toBeDefined();
+    expect(productCallUrl).not.toContain("sortBy=");
+
+    const header = el.shadowRoot?.querySelector(".collection-header");
+    expect(header).not.toBeNull();
+    expect(header?.textContent).toContain("Summer Sale");
+    expect(header?.textContent).toContain("Warm weather picks");
+    expect(header?.querySelector("img")?.getAttribute("src")).toBe("/media/summer.jpg");
+  });
+
+  it("merchello-mini-cart masks 32-hex upload tokens with checkout.uploadedFile, formats alias keys, and sends X-Requested-With on all mutations", async () => {
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/localization")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              culture: "fr-FR",
+              direction: "ltr",
+              strings: {
+                "checkout.uploadedFile": "Fichier téléversé",
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith("/basket")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [
+                {
+                  id: "li-custom",
+                  name: "Custom Plaque",
+                  quantity: 1,
+                  formattedDisplayLineTotal: "$40.00",
+                  customProperties: {
+                    artwork_file: "4f9c2a8b1d0e4f6a9c3b2a1e0d8c7b6a.png",
+                    gift_note: "Happy Anniversary!",
+                    logoFile: "merchello-upload:abc123:crest.jpg",
+                  },
+                },
+              ],
+              itemCount: 1,
+              formattedDisplayTotal: "$40.00",
+              isEmpty: false,
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith("/basket/update") && init?.method === "POST") {
+        return Promise.resolve(new Response(JSON.stringify({ success: true }), { status: 200 }));
+      }
+      if (url.endsWith("/discount/apply") && init?.method === "POST") {
+        return Promise.resolve(new Response(JSON.stringify({ success: true }), { status: 200 }));
+      }
+      return Promise.resolve(new Response("{}", { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const el = document.createElement("merchello-mini-cart") as MerchelloMiniCartElement;
+    el.culture = "fr-FR";
+    document.body.appendChild(el);
+    el.open();
+    await el.refresh();
+    await el.updateComplete;
+
+    const text = el.shadowRoot?.textContent ?? "";
+    expect(text).toContain("Artwork File: Fichier téléversé (PNG)");
+    expect(text).toContain("Gift Note: Happy Anniversary!");
+    expect(text).toContain("Logo File: crest.jpg");
+    expect(text).not.toContain("4f9c2a8b1d0e4f6a9c3b2a1e0d8c7b6a");
+
+    // Increment quantity sends X-Requested-With: fetch
+    const incBtn = el.shadowRoot?.querySelector<HTMLButtonElement>('button[aria-label^="Increase quantity"]');
+    expect(incBtn).not.toBeNull();
+    incBtn!.click();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/merchello/storefront/basket/update",
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({ "X-Requested-With": "fetch" }),
+      }),
+    );
+  });
+
+  it("merchello-mini-cart renders alert error with retry on refresh failure and danger alert on remove-discount error", async () => {
+    let shouldFailBasket = true;
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/basket")) {
+        if (shouldFailBasket) {
+          return Promise.resolve(new Response("Server error", { status: 500 }));
+        }
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [{ id: "li-1", name: "Canvas Tote", quantity: 1, formattedDisplayLineTotal: "$25.00" }],
+              appliedDiscounts: [
+                { id: "disc-1", name: "Promo", code: "BADRM", amount: 5, formattedAmount: "$5.00", isAutomatic: false },
+              ],
+              itemCount: 1,
+              formattedDisplayTotal: "$20.00",
+              isEmpty: false,
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith("/checkout/discount/disc-1") && init?.method === "DELETE") {
+        return Promise.resolve(
+          new Response(JSON.stringify({ success: false, errorMessage: "Discount locked on order" }), { status: 400 }),
+        );
+      }
+      return Promise.resolve(new Response("{}", { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const el = document.createElement("merchello-mini-cart") as MerchelloMiniCartElement;
+    document.body.appendChild(el);
+    el.open();
+    await el.refresh();
+    await el.updateComplete;
+
+    // Must NOT claim cart is empty when /basket failed with 500
+    expect(el.shadowRoot?.querySelector(".empty-state")).toBeNull();
+    const errorState = el.shadowRoot?.querySelector(".load-error-state[role='alert']");
+    expect(errorState).not.toBeNull();
+    const retryBtn = errorState?.querySelector<HTMLButtonElement>("button.retry-btn");
+    expect(retryBtn).not.toBeNull();
+
+    // Clicking Try again recovers cleanly
+    shouldFailBasket = false;
+    retryBtn!.click();
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+    expect(el.shadowRoot?.textContent).toContain("Canvas Tote");
+
+    // Failed remove-discount renders role="alert" with feedback-error styling
+    const removeBtn = el.shadowRoot?.querySelector<HTMLButtonElement>("button.discount-chip-remove");
+    expect(removeBtn).not.toBeNull();
+    removeBtn!.click();
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    const feedback = el.shadowRoot?.querySelector("p.feedback.feedback-error[role='alert']");
+    expect(feedback).not.toBeNull();
+    expect(feedback?.textContent).toContain("Discount locked on order");
+  });
+
+  it("merchello-product-grid renders pagination ellipses, keeps grid mounted on page change, supports retry, respects hasRequiredOptions, and loads en-GB localization", async () => {
+    let failInitial = true;
+    let resolvePage6: (() => void) | null = null;
+    const prevLang = document.documentElement.lang;
+    document.documentElement.lang = "en-GB";
+
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/localization")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              culture: "en-GB",
+              direction: "ltr",
+              strings: {
+                "widget.addToCart": "Add to Basket",
+                "widget.selectOptions": "Choose Options",
+                "checkout.tryAgain": "Try again",
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+
+      if (failInitial) {
+        return Promise.resolve(new Response("Boom", { status: 500 }));
+      }
+
+      const parsed = new URL(url, "https://store.example");
+      const page = Number(parsed.searchParams.get("page") || "1");
+      const makePayload = (pageNum: number) =>
+        new Response(
+          JSON.stringify({
+            pageIndex: pageNum,
+            totalPages: 12,
+            totalItems: 96,
+            items: [
+              {
+                id: `r-plain-${pageNum}`,
+                defaultVariantId: `v-plain-${pageNum}`,
+                name: `Plain Mug P${pageNum}`,
+                rootUrl: `plain-mug-p${pageNum}`,
+                minPrice: 12,
+                maxPrice: 12,
+                formattedMinPrice: "£12.00",
+                inStock: true,
+                variantCount: 1,
+                hasRequiredOptions: false,
+              },
+              {
+                id: `r-custom-${pageNum}`,
+                defaultVariantId: `v-custom-${pageNum}`,
+                name: `Engraved Mug P${pageNum}`,
+                rootUrl: `engraved-mug-p${pageNum}`,
+                minPrice: 18,
+                maxPrice: 18,
+                formattedMinPrice: "£18.00",
+                inStock: true,
+                variantCount: 1,
+                hasRequiredOptions: true,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+
+      if (page === 6) {
+        return new Promise<Response>((resolve) => {
+          resolvePage6 = () => resolve(makePayload(6));
+        });
+      }
+      return Promise.resolve(makePayload(page));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      const el = document.createElement("merchello-product-grid") as MerchelloProductGridElement;
+      document.body.appendChild(el);
+      await new Promise((r) => setTimeout(r, 0));
+      await el.updateComplete;
+
+      // Error state renders retry button
+      const retryBtn = el.shadowRoot?.querySelector<HTMLButtonElement>("button.retry-btn");
+      expect(retryBtn).not.toBeNull();
+
+      // Retry recovers and loads en-GB localization
+      failInitial = false;
+      retryBtn!.click();
+      await new Promise((r) => setTimeout(r, 0));
+      await el.updateComplete;
+
+      // Plain single-variant product uses localized UK "Add to Basket"; personalized single-variant uses "Choose Options" link
+      const cards = Array.from(el.shadowRoot?.querySelectorAll(".card") ?? []);
+      expect(cards).toHaveLength(2);
+      expect(cards[0].querySelector("button.action-btn")?.textContent?.trim()).toBe("Add to Basket");
+      expect(cards[1].querySelector("button.action-btn")).toBeNull();
+      expect(cards[1].querySelector("a.action-btn")?.textContent?.trim()).toBe("Choose Options");
+
+      // Navigating to page 6 keeps .grid mounted (no DOM teardown) with aria-busy="true" while loading
+      const goToPage6Promise = el.goToPage(6);
+      await el.updateComplete;
+      const gridWhileLoading = el.shadowRoot?.querySelector(".grid");
+      expect(gridWhileLoading).not.toBeNull();
+      expect(gridWhileLoading?.getAttribute("aria-busy")).toBe("true");
+      expect(gridWhileLoading?.classList.contains("is-loading")).toBe(true);
+
+      resolvePage6!();
+      await goToPage6Promise;
+      await el.updateComplete;
+
+      // Page 6 of 12 renders BOTH leading and trailing ellipses
+      const ellipses = el.shadowRoot?.querySelectorAll(".page-ellipsis");
+      expect(ellipses?.length).toBe(2);
+      expect(el.shadowRoot?.querySelector(".sr-only[aria-live='polite']")?.textContent).toContain("Page 6 of 12");
+    } finally {
+      document.documentElement.lang = prevLang;
+    }
+  });
+
+  it("merchello-product-grid.goToPage works before initial load completes", async () => {
+    const deferred: { resolvePage1: (() => void) | null } = { resolvePage1: null };
+    const requestedPages: string[] = [];
+
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const parsed = new URL(String(input), "https://store.example");
+      const page = parsed.searchParams.get("page") || "1";
+      requestedPages.push(page);
+      const payload = new Response(
+        JSON.stringify({
+          pageIndex: Number(page),
+          totalPages: 5,
+          totalItems: 20,
+          items: [
+            {
+              id: `r-${page}`,
+              defaultVariantId: `v-${page}`,
+              name: `Item Page ${page}`,
+              rootUrl: `item-page-${page}`,
+              minPrice: 10,
+              maxPrice: 10,
+              formattedMinPrice: "$10.00",
+              inStock: true,
+              variantCount: 1,
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+
+      if (page === "1") {
+        return new Promise<Response>((resolve) => {
+          deferred.resolvePage1 = () => resolve(payload);
+        });
+      }
+      return Promise.resolve(payload);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const el = document.createElement("merchello-product-grid") as MerchelloProductGridElement;
+    document.body.appendChild(el);
+    // Call goToPage(3) immediately while initial load (page 1) is still in flight
+    await el.goToPage(3);
+    deferred.resolvePage1?.();
+    await el.updateComplete;
+
+    expect(requestedPages).toContain("3");
+    expect(el.currentPage).toBe(3);
+    expect(el.shadowRoot?.textContent).toContain("Item Page 3");
+  });
+
+  it("merchello-mini-cart renders localized Backorder and Pre-Order badges with UTC release dates", async () => {
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/localization")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              culture: "en",
+              strings: {
+                "checkout.preOrderExpected": "Pre-Order — Expected {0}",
+                "checkout.availableOnBackorder": "Available on Backorder",
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith("/basket")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [
+                {
+                  id: "li-1",
+                  name: "Collector Vinyl",
+                  sku: "LP-01",
+                  quantity: 1,
+                  formattedDisplayLineTotal: "$35.00",
+                  isBackorder: true,
+                  isPreOrder: true,
+                  expectedReleaseDateUtc: "2027-06-01T00:00:00Z",
+                },
+                {
+                  id: "li-2",
+                  name: "Backordered Mug",
+                  sku: "MUG-01",
+                  quantity: 2,
+                  formattedDisplayLineTotal: "$24.00",
+                  isBackorder: true,
+                  isPreOrder: false,
+                  expectedReleaseDateUtc: null,
+                },
+              ],
+              itemCount: 3,
+              formattedDisplayTotal: "$59.00",
+              isEmpty: false,
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify({}), { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const el = document.createElement("merchello-mini-cart") as MerchelloMiniCartElement;
+    document.body.appendChild(el);
+    await new Promise((r) => setTimeout(r, 10));
+    await el.open();
+    await el.updateComplete;
+
+    const text = el.shadowRoot?.textContent ?? "";
+    expect(text).toContain("Pre-Order — Expected");
+    expect(text).toContain("2027");
+    expect(text).not.toContain("May 31");
+    expect(text).toContain("Available on Backorder");
+  });
 });

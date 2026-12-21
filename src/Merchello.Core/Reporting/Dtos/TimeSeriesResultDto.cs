@@ -1,3 +1,5 @@
+using Merchello.Core.Reporting.Services.Parameters;
+
 namespace Merchello.Core.Reporting.Dtos;
 
 /// <summary>
@@ -28,4 +30,10 @@ public record TimeSeriesResultDto(
     /// Positive = increase, Negative = decrease.
     /// </summary>
     decimal? PercentChange
-);
+)
+{
+    /// <summary>
+    /// Effective bucket granularity applied to <see cref="DataPoints"/>.
+    /// </summary>
+    public TimeSeriesGranularity Granularity { get; init; } = TimeSeriesGranularity.Daily;
+}

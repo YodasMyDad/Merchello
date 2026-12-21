@@ -3,6 +3,7 @@ using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Notifications;
 using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Fulfilment.Notifications;
+using Merchello.Core.GiftCards.Models;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Base;
 using Merchello.Core.Notifications.CheckoutNotifications;
@@ -13,8 +14,10 @@ using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
+using Merchello.Core.Notifications.Return;
 using Merchello.Core.Notifications.Reviews;
 using Merchello.Core.Notifications.Shipment;
+using Merchello.Core.Notifications.Subscription;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
@@ -60,10 +63,13 @@ public class EmailNotificationHandler(
       INotificationAsyncHandler<CustomerCreatedNotification>,
       INotificationAsyncHandler<CustomerSavedNotification>,
       INotificationAsyncHandler<CustomerPasswordResetRequestedNotification>,
+      INotificationAsyncHandler<CustomerMarketingConfirmationRequestedNotification>,
+      INotificationAsyncHandler<CustomerAccountActivationRequestedNotification>,
       INotificationAsyncHandler<ShipmentCreatedNotification>,
       INotificationAsyncHandler<ShipmentSavedNotification>,
       INotificationAsyncHandler<ShipmentStatusChangedNotification>,
       INotificationAsyncHandler<LowStockNotification>,
+      INotificationAsyncHandler<BackInStockNotification>,
       INotificationAsyncHandler<CheckoutAbandonedNotification>,
       INotificationAsyncHandler<CheckoutAbandonedFirstNotification>,
       INotificationAsyncHandler<CheckoutAbandonedReminderNotification>,
@@ -75,7 +81,21 @@ public class EmailNotificationHandler(
       INotificationAsyncHandler<GiftCardActivatedNotification>,
       INotificationAsyncHandler<GiftCardExpiringNotification>,
       INotificationAsyncHandler<DraftOrderLinkSentNotification>,
-      INotificationAsyncHandler<ReviewInvitationEmailNotification>
+      INotificationAsyncHandler<ReviewInvitationEmailNotification>,
+      INotificationAsyncHandler<ReturnRequestedNotification>,
+      INotificationAsyncHandler<ReturnApprovedNotification>,
+      INotificationAsyncHandler<ReturnRejectedNotification>,
+      INotificationAsyncHandler<ReturnReceivedNotification>,
+      INotificationAsyncHandler<ReturnRefundedNotification>,
+      INotificationAsyncHandler<ReturnStatusChangedNotification>,
+      INotificationAsyncHandler<SubscriptionCreatedNotification>,
+      INotificationAsyncHandler<SubscriptionRenewedNotification>,
+      INotificationAsyncHandler<SubscriptionPaymentFailedNotification>,
+      INotificationAsyncHandler<SubscriptionTrialEndingNotification>,
+      INotificationAsyncHandler<SubscriptionPausedNotification>,
+      INotificationAsyncHandler<SubscriptionResumedNotification>,
+      INotificationAsyncHandler<SubscriptionCancelledNotification>,
+      INotificationAsyncHandler<SubscriptionEndedNotification>
 {
     private const string EmailsQueuedStateKey = "EmailsQueued";
     private const string LastEmailDeliveryIdStateKey = "LastEmailDeliveryId";
@@ -246,6 +266,20 @@ public class EmailNotificationHandler(
             var storeScopeTarget = await ResolvePaymentStoreScopeTargetAsync(notification.RefundPayment, ct);
             using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
 
+            // Prevent duplicate refund emails when an RMA return refund triggers both PaymentRefunded and ReturnRefunded
+            if (!string.IsNullOrWhiteSpace(notification.RefundPayment.IdempotencyKey) &&
+                notification.RefundPayment.IdempotencyKey.StartsWith("return-refund-", StringComparison.OrdinalIgnoreCase))
+            {
+                var returnRefundedConfigs = await configurationService.GetEnabledByTopicAsync(Constants.EmailTopics.ReturnRefunded, ct);
+                if (returnRefundedConfigs.Count > 0)
+                {
+                    logger.LogDebug(
+                        "Skipping generic PaymentRefunded/InvoiceRefunded emails for RMA refund {PaymentId} because an enabled return.refunded email exists.",
+                        notification.RefundPayment.Id);
+                    return;
+                }
+            }
+
             // Dispatch to both payment and invoice topics so either configuration works
             await ProcessEmailsInActiveScopeAsync(Constants.EmailTopics.PaymentRefunded, notification, notification.RefundPayment.Id, "Payment", ct);
             await ProcessEmailsInActiveScopeAsync(Constants.EmailTopics.InvoiceRefunded, notification, notification.RefundPayment.InvoiceId, "Invoice", ct);
@@ -271,6 +305,42 @@ public class EmailNotificationHandler(
 
     public Task HandleAsync(CustomerPasswordResetRequestedNotification notification, CancellationToken ct)
         => ProcessEmailsAmbientAsync(Constants.EmailTopics.CustomerPasswordReset, notification, notification.Customer.Id, "Customer", ct);
+
+    public Task HandleAsync(CustomerMarketingConfirmationRequestedNotification notification, CancellationToken ct)
+        => ProcessEmailsAmbientAsync(Constants.EmailTopics.CustomerMarketingConfirmation, notification, notification.Customer.Id, "Customer", ct);
+
+    public async Task HandleAsync(CustomerAccountActivationRequestedNotification notification, CancellationToken ct)
+    {
+        try
+        {
+            if (notification.StoreId.HasValue)
+            {
+                await ProcessEmailsForStoreAsync(
+                    Constants.EmailTopics.CustomerAccountActivation,
+                    notification,
+                    notification.Customer.Id,
+                    "Customer",
+                    notification.StoreId,
+                    ct);
+            }
+            else
+            {
+                await ProcessEmailsAmbientAsync(
+                    Constants.EmailTopics.CustomerAccountActivation,
+                    notification,
+                    notification.Customer.Id,
+                    "Customer",
+                    ct);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(
+                ex,
+                "Failed to handle CustomerAccountActivationRequestedNotification for customer {CustomerId}",
+                notification.Customer.Id);
+        }
+    }
 
     #endregion
 
@@ -308,6 +378,8 @@ public class EmailNotificationHandler(
         {
             ShipmentStatus.Shipped => Constants.EmailTopics.ShipmentShipped,
             ShipmentStatus.Delivered => Constants.EmailTopics.ShipmentDelivered,
+            ShipmentStatus.ReadyForPickup => Constants.EmailTopics.ShipmentReadyForPickup,
+            ShipmentStatus.PickedUp => Constants.EmailTopics.ShipmentPickedUp,
             ShipmentStatus.Cancelled => Constants.EmailTopics.ShipmentCancelled,
             _ => null
         };
@@ -325,21 +397,30 @@ public class EmailNotificationHandler(
     public Task HandleAsync(LowStockNotification notification, CancellationToken ct)
         => ProcessEmailsAmbientAsync(Constants.EmailTopics.InventoryLowStock, notification, notification.ProductId, "Product", ct);
 
+    public Task HandleAsync(BackInStockNotification notification, CancellationToken ct)
+        => ProcessEmailsForStoreAsync(
+            Constants.EmailTopics.InventoryBackInStock,
+            notification,
+            notification.SubscriptionId,
+            "BackInStockSubscription",
+            notification.StoreId,
+            ct);
+
     #endregion
 
     #region Checkout
 
     public Task HandleAsync(CheckoutAbandonedNotification notification, CancellationToken ct)
-        => ProcessEmailsScopedAsync(Constants.EmailTopics.CheckoutAbandoned, notification, notification.AbandonedCheckoutId, "AbandonedCheckout", token => ResolveAbandonedCheckoutStoreScopeTargetAsync(notification.AbandonedCheckoutId, token), ct);
+        => ProcessAbandonedCheckoutEmailsAsync(Constants.EmailTopics.CheckoutAbandoned, notification, notification.AbandonedCheckoutId, notification.CustomerEmail, ct);
 
     public Task HandleAsync(CheckoutAbandonedFirstNotification notification, CancellationToken ct)
-        => ProcessEmailsScopedAsync(Constants.EmailTopics.CheckoutAbandonedFirst, notification, notification.AbandonedCheckoutId, "AbandonedCheckout", token => ResolveAbandonedCheckoutStoreScopeTargetAsync(notification.AbandonedCheckoutId, token), ct);
+        => ProcessAbandonedCheckoutEmailsAsync(Constants.EmailTopics.CheckoutAbandonedFirst, notification, notification.AbandonedCheckoutId, notification.CustomerEmail, ct);
 
     public Task HandleAsync(CheckoutAbandonedReminderNotification notification, CancellationToken ct)
-        => ProcessEmailsScopedAsync(Constants.EmailTopics.CheckoutAbandonedReminder, notification, notification.AbandonedCheckoutId, "AbandonedCheckout", token => ResolveAbandonedCheckoutStoreScopeTargetAsync(notification.AbandonedCheckoutId, token), ct);
+        => ProcessAbandonedCheckoutEmailsAsync(Constants.EmailTopics.CheckoutAbandonedReminder, notification, notification.AbandonedCheckoutId, notification.CustomerEmail, ct);
 
     public Task HandleAsync(CheckoutAbandonedFinalNotification notification, CancellationToken ct)
-        => ProcessEmailsScopedAsync(Constants.EmailTopics.CheckoutAbandonedFinal, notification, notification.AbandonedCheckoutId, "AbandonedCheckout", token => ResolveAbandonedCheckoutStoreScopeTargetAsync(notification.AbandonedCheckoutId, token), ct);
+        => ProcessAbandonedCheckoutEmailsAsync(Constants.EmailTopics.CheckoutAbandonedFinal, notification, notification.AbandonedCheckoutId, notification.CustomerEmail, ct);
 
     public Task HandleAsync(CheckoutRecoveredNotification notification, CancellationToken ct)
         => ProcessEmailsScopedAsync(Constants.EmailTopics.CheckoutRecovered, notification, notification.AbandonedCheckoutId, "AbandonedCheckout", token => ResolveAbandonedCheckoutStoreScopeTargetAsync(notification.AbandonedCheckoutId, token), ct);
@@ -365,8 +446,42 @@ public class EmailNotificationHandler(
 
     #region Gift Cards & Draft Orders
 
-    public Task HandleAsync(GiftCardActivatedNotification notification, CancellationToken ct)
-        => ProcessEmailsForStoreAsync(Constants.EmailTopics.GiftCardDelivered, notification, notification.GiftCard.Id, "GiftCard", notification.GiftCard.StoreId, ct);
+    public async Task HandleAsync(GiftCardActivatedNotification notification, CancellationToken ct)
+    {
+        try
+        {
+            var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(notification.GiftCard.StoreId, multiStoreService, ct);
+            using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+
+            // Prevent duplicate customer email when a Return settlement mints a brand-new Store Credit card
+            // (ReturnRefundedNotification immediately sends return.refunded containing the Store Credit code).
+            var isReturnIssuedStoreCredit =
+                notification.GiftCard.CardType == GiftCardType.StoreCredit &&
+                (notification.GiftCard.ExtendedData.ContainsKey("_TransientReturnId") ||
+                 (notification.GiftCard.Transactions?.Any(t => t.ReturnId.HasValue) ?? false));
+
+            if (isReturnIssuedStoreCredit)
+            {
+                var returnRefundedConfigs = await configurationService.GetEnabledByTopicAsync(Constants.EmailTopics.ReturnRefunded, ct);
+                if (returnRefundedConfigs.Count > 0)
+                {
+                    logger.LogDebug(
+                        "Skipping generic gift_card.delivered email for return-issued store credit {GiftCardId} because an enabled return.refunded email exists.",
+                        notification.GiftCard.Id);
+                    return;
+                }
+            }
+
+            await ProcessEmailsInActiveScopeAsync(Constants.EmailTopics.GiftCardDelivered, notification, notification.GiftCard.Id, "GiftCard", ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(
+                ex,
+                "Failed to handle GiftCardActivatedNotification for gift card {GiftCardId}",
+                notification.GiftCard.Id);
+        }
+    }
 
     public Task HandleAsync(GiftCardExpiringNotification notification, CancellationToken ct)
         => ProcessEmailsForStoreAsync(Constants.EmailTopics.GiftCardExpiring, notification, notification.GiftCard.Id, "GiftCard", notification.GiftCard.StoreId, ct);
@@ -382,6 +497,71 @@ public class EmailNotificationHandler(
             "ReviewInvitation",
             notification.StoreId,
             ct);
+
+    #endregion
+
+    #region Returns
+
+    public Task HandleAsync(ReturnRequestedNotification notification, CancellationToken ct)
+    {
+        // When a return is auto-approved during creation, skip sending a separate "Return Requested" email
+        // because "Return Approved" is immediately queued for the same RMA.
+        if (notification.IsAutoApproved)
+        {
+            return Task.CompletedTask;
+        }
+
+        return ProcessEmailsForStoreAsync(
+            Constants.EmailTopics.ReturnRequested,
+            notification,
+            notification.Return.Id,
+            "Return",
+            notification.Return.StoreId ?? notification.Return.Invoice?.StoreId,
+            ct);
+    }
+
+    public Task HandleAsync(ReturnApprovedNotification notification, CancellationToken ct)
+        => ProcessEmailsForStoreAsync(Constants.EmailTopics.ReturnApproved, notification, notification.Return.Id, "Return", notification.Return.StoreId ?? notification.Return.Invoice?.StoreId, ct);
+
+    public Task HandleAsync(ReturnRejectedNotification notification, CancellationToken ct)
+        => ProcessEmailsForStoreAsync(Constants.EmailTopics.ReturnRejected, notification, notification.Return.Id, "Return", notification.Return.StoreId ?? notification.Return.Invoice?.StoreId, ct);
+
+    public Task HandleAsync(ReturnReceivedNotification notification, CancellationToken ct)
+        => ProcessEmailsForStoreAsync(Constants.EmailTopics.ReturnReceived, notification, notification.Return.Id, "Return", notification.Return.StoreId ?? notification.Return.Invoice?.StoreId, ct);
+
+    public Task HandleAsync(ReturnRefundedNotification notification, CancellationToken ct)
+        => ProcessEmailsForStoreAsync(Constants.EmailTopics.ReturnRefunded, notification, notification.Return.Id, "Return", notification.Return.StoreId ?? notification.Return.Invoice?.StoreId, ct);
+
+    public Task HandleAsync(ReturnStatusChangedNotification notification, CancellationToken ct)
+        => ProcessEmailsForStoreAsync(Constants.EmailTopics.ReturnStatusChanged, notification, notification.Return.Id, "Return", notification.Return.StoreId ?? notification.Return.Invoice?.StoreId, ct);
+
+    #endregion
+
+    #region Subscriptions
+
+    public Task HandleAsync(SubscriptionCreatedNotification notification, CancellationToken ct)
+        => ProcessEmailsForStoreAsync(Constants.EmailTopics.SubscriptionCreated, notification, notification.Subscription.Id, "Subscription", notification.Subscription.StoreId, ct);
+
+    public Task HandleAsync(SubscriptionRenewedNotification notification, CancellationToken ct)
+        => ProcessEmailsForStoreAsync(Constants.EmailTopics.SubscriptionRenewed, notification, notification.Subscription.Id, "Subscription", notification.Subscription.StoreId ?? notification.RenewalInvoice?.StoreId, ct);
+
+    public Task HandleAsync(SubscriptionPaymentFailedNotification notification, CancellationToken ct)
+        => ProcessEmailsForStoreAsync(Constants.EmailTopics.SubscriptionPaymentFailed, notification, notification.Subscription.Id, "Subscription", notification.Subscription.StoreId, ct);
+
+    public Task HandleAsync(SubscriptionTrialEndingNotification notification, CancellationToken ct)
+        => ProcessEmailsForStoreAsync(Constants.EmailTopics.SubscriptionTrialEnding, notification, notification.Subscription.Id, "Subscription", notification.Subscription.StoreId, ct);
+
+    public Task HandleAsync(SubscriptionPausedNotification notification, CancellationToken ct)
+        => ProcessEmailsForStoreAsync(Constants.EmailTopics.SubscriptionPaused, notification, notification.Subscription.Id, "Subscription", notification.Subscription.StoreId, ct);
+
+    public Task HandleAsync(SubscriptionResumedNotification notification, CancellationToken ct)
+        => ProcessEmailsForStoreAsync(Constants.EmailTopics.SubscriptionResumed, notification, notification.Subscription.Id, "Subscription", notification.Subscription.StoreId, ct);
+
+    public Task HandleAsync(SubscriptionCancelledNotification notification, CancellationToken ct)
+        => ProcessEmailsForStoreAsync(Constants.EmailTopics.SubscriptionCancelled, notification, notification.Subscription.Id, "Subscription", notification.Subscription.StoreId, ct);
+
+    public Task HandleAsync(SubscriptionEndedNotification notification, CancellationToken ct)
+        => ProcessEmailsForStoreAsync(Constants.EmailTopics.SubscriptionEnded, notification, notification.Subscription.Id, "Subscription", notification.Subscription.StoreId, ct);
 
     #endregion
 
@@ -617,6 +797,44 @@ public class EmailNotificationHandler(
         string entityType,
         CancellationToken ct) where TNotification : MerchelloNotification
         => ProcessEmailsScopedAsync(topic, notification, entityId, entityType, ResolveAmbientOrDefaultStoreScopeTargetAsync, ct);
+
+    private async Task ProcessAbandonedCheckoutEmailsAsync<TNotification>(
+        string topic,
+        TNotification notification,
+        Guid abandonedCheckoutId,
+        string? customerEmail,
+        CancellationToken ct) where TNotification : MerchelloNotification
+    {
+        try
+        {
+            var storeScopeTarget = await ResolveAbandonedCheckoutStoreScopeTargetAsync(abandonedCheckoutId, ct);
+            using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+
+            if (abandonedCheckoutService != null)
+            {
+                var suppressionReason = await abandonedCheckoutService.GetEmailSuppressionReasonAsync(
+                    abandonedCheckoutId,
+                    customerEmail,
+                    ct);
+                if (!string.IsNullOrWhiteSpace(suppressionReason))
+                {
+                    logger.LogInformation(
+                        "Suppressed email for topic {Topic} on abandoned checkout {AbandonedCheckoutId}: {Reason}",
+                        topic,
+                        abandonedCheckoutId,
+                        suppressionReason);
+                    return;
+                }
+            }
+
+            await ProcessEmailsInActiveScopeAsync(topic, notification, abandonedCheckoutId, "AbandonedCheckout", ct);
+        }
+        catch (Exception ex)
+        {
+            // Never let email failures break the main operation
+            logger.LogError(ex, "Failed to process emails for topic {Topic}", topic);
+        }
+    }
 
     private async Task ProcessEmailsScopedAsync<TNotification>(
         string topic,

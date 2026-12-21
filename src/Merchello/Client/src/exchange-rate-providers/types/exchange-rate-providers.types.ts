@@ -6,6 +6,8 @@ export interface ExchangeRateProviderDto {
   supportsHistoricalRates: boolean;
   supportedCurrencies: string[];
   isActive: boolean;
+  isStoreOverride?: boolean;
+  inheritsGlobal?: boolean;
   lastFetchedAt?: string;
   configuration?: Record<string, string>;
 }

@@ -12,11 +12,14 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Subscriptions.Extensions;
 using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Core.Upsells.Services.Parameters;
 using Merchello.Routing;
@@ -52,7 +55,8 @@ public class CheckoutPaymentGuardService(
     IOptions<MerchelloSettings>? merchelloSettings = null,
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IStoreContext? storeContext = null,
-    IMediaUrlResolver? mediaUrlResolver = null) : ICheckoutPaymentGuardService
+    IMediaUrlResolver? mediaUrlResolver = null,
+    IProductService? productService = null) : ICheckoutPaymentGuardService
 {
     private static readonly TimeSpan ReturnProofLifetime = TimeSpan.FromHours(2);
     private const int MaxReturnProofEntries = 4096;
@@ -161,6 +165,74 @@ public class CheckoutPaymentGuardService(
     }
 
     /// <inheritdoc />
+    public async Task<string?> ValidateSubscriptionProviderForProductsAsync(
+        RegisteredPaymentProvider provider,
+        Basket? basket,
+        Invoice? invoice,
+        CancellationToken cancellationToken = default)
+    {
+        if (!((ICheckoutPaymentGuardService)this).ProviderSupportsSubscriptions(provider))
+        {
+            return "The selected payment method does not support recurring subscriptions. Please choose a supported payment method.";
+        }
+
+        // Braintree cannot dynamically create billing plans via API; every subscription product must have Braintree:PlanId configured
+        if (!string.Equals(provider.Metadata.Alias, Constants.PaymentProviders.Aliases.Braintree, StringComparison.OrdinalIgnoreCase) ||
+            productService == null)
+        {
+            return null;
+        }
+
+        var productIds = new HashSet<Guid>();
+        if (basket?.LineItems != null)
+        {
+            foreach (var li in basket.LineItems)
+            {
+                if (li.ProductId.HasValue && IsSubscriptionLineItem(li) && !HasLineLevelBraintreePlanId(li))
+                {
+                    productIds.Add(li.ProductId.Value);
+                }
+            }
+        }
+
+        if (invoice?.Orders != null)
+        {
+            foreach (var li in invoice.Orders.SelectMany(o => o.LineItems ?? []))
+            {
+                if (li.ProductId.HasValue && IsSubscriptionLineItem(li) && !HasLineLevelBraintreePlanId(li))
+                {
+                    productIds.Add(li.ProductId.Value);
+                }
+            }
+        }
+
+        foreach (var productId in productIds)
+        {
+            var product = await productService.GetProduct(
+                new GetProductParameters { ProductId = productId, IncludeProductRoot = true },
+                cancellationToken);
+            var ext = product?.ProductRoot?.ExtendedData;
+            var hasPlanId = ext != null &&
+                ext.TryGetValue(Constants.ExtendedDataKeys.BraintreePlanId, out var rawPlanId) &&
+                !string.IsNullOrWhiteSpace(rawPlanId.UnwrapJsonElement()?.ToString());
+            if (!hasPlanId)
+            {
+                return "One or more subscription products are not configured for Braintree recurring billing. Please choose another payment method.";
+            }
+        }
+
+        return null;
+    }
+
+    private static bool HasLineLevelBraintreePlanId(LineItem lineItem) =>
+        lineItem.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.SubscriptionBraintreePlanId, out var rawPlanId) &&
+        !string.IsNullOrWhiteSpace(rawPlanId.UnwrapJsonElement()?.ToString());
+
+    /// <inheritdoc />
+    public bool IsZeroUpfrontTrialLineItem(LineItem lineItem) =>
+        lineItem.IsZeroUpfrontTrialLine();
+
+    /// <inheritdoc />
     public string? ValidateInvoicePayable(Invoice invoice)
     {
         if (invoice.IsCancelled)
@@ -178,6 +250,11 @@ public class CheckoutPaymentGuardService(
         if (statusDetails.Status == InvoicePaymentStatus.Refunded)
         {
             return "This invoice has been refunded and cannot accept new payments.";
+        }
+
+        if (statusDetails.Status == InvoicePaymentStatus.ChargedBack)
+        {
+            return "This invoice has been charged back and cannot accept new payments.";
         }
 
         if (statusDetails.Status == InvoicePaymentStatus.Paid &&
@@ -484,6 +561,12 @@ public class CheckoutPaymentGuardService(
         var paymentIntentId = httpContext.Request.Query["payment_intent"].FirstOrDefault()?.Trim();
         var clientSecret = httpContext.Request.Query["payment_intent_client_secret"].FirstOrDefault()?.Trim();
 
+        if (string.IsNullOrWhiteSpace(paymentIntentId) || string.IsNullOrWhiteSpace(clientSecret))
+        {
+            paymentIntentId = httpContext.Request.Query["setup_intent"].FirstOrDefault()?.Trim();
+            clientSecret = httpContext.Request.Query["setup_intent_client_secret"].FirstOrDefault()?.Trim();
+        }
+
         if (string.IsNullOrWhiteSpace(paymentIntentId) ||
             string.IsNullOrWhiteSpace(clientSecret) ||
             !clientSecret.StartsWith($"{paymentIntentId}_secret_", StringComparison.Ordinal))
@@ -550,11 +633,44 @@ public class CheckoutPaymentGuardService(
     /// <inheritdoc />
     public (bool IsValid, string? ErrorMessage) ValidateCheckoutSession(CheckoutSession session)
     {
+        var cachedCheckout = storeSettingsService?.TryGetCachedRuntimeSettings()?.Checkout;
+        return ValidateCheckoutSessionCore(
+            session,
+            cachedCheckout?.BillingPhoneRequired ?? false,
+            cachedCheckout?.CompanyFieldMode ?? CheckoutFieldRequirement.Optional);
+    }
+
+    /// <inheritdoc />
+    public async Task<(bool IsValid, string? ErrorMessage)> ValidateCheckoutSessionAsync(
+        CheckoutSession session,
+        CancellationToken cancellationToken = default)
+    {
+        var runtimeCheckout = storeSettingsService != null
+            ? (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Checkout
+            : null;
+        return ValidateCheckoutSessionCore(
+            session,
+            runtimeCheckout?.BillingPhoneRequired ?? false,
+            runtimeCheckout?.CompanyFieldMode ?? CheckoutFieldRequirement.Optional);
+    }
+
+    private static (bool IsValid, string? ErrorMessage) ValidateCheckoutSessionCore(
+        CheckoutSession session,
+        bool billingPhoneRequired,
+        CheckoutFieldRequirement companyFieldMode)
+    {
         if (string.IsNullOrWhiteSpace(session.BillingAddress.Email))
             return (false, "Email is required. Please complete the checkout information step first.");
 
         if (string.IsNullOrWhiteSpace(session.BillingAddress.Name))
             return (false, "Billing name is required. Please complete the checkout information step first.");
+
+        if (companyFieldMode == CheckoutFieldRequirement.Required &&
+            string.IsNullOrWhiteSpace(session.BillingAddress.Company))
+            return (false, "Company name is required. Please complete the checkout information step first.");
+
+        if (billingPhoneRequired && string.IsNullOrWhiteSpace(session.BillingAddress.Phone))
+            return (false, "Phone number is required. Please complete the checkout information step first.");
 
         if (string.IsNullOrWhiteSpace(session.BillingAddress.AddressOne))
             return (false, "Billing address is required. Please complete the checkout information step first.");
@@ -565,10 +681,19 @@ public class CheckoutPaymentGuardService(
         if (string.IsNullOrWhiteSpace(session.BillingAddress.CountryCode))
             return (false, "Billing country is required. Please complete the checkout information step first.");
 
-        if (!session.ShippingSameAsBilling)
+        if (!Core.Checkout.Services.CheckoutValidator.PostalCodeOptionalCountries.Contains(session.BillingAddress.CountryCode) &&
+            string.IsNullOrWhiteSpace(session.BillingAddress.PostalCode))
+            return (false, "Billing postal code is required. Please complete the checkout information step first.");
+
+        var isLocalPickup = string.Equals(session.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase);
+        if (!session.ShippingSameAsBilling && !isLocalPickup)
         {
             if (string.IsNullOrWhiteSpace(session.ShippingAddress.Name))
                 return (false, "Shipping name is required. Please complete the checkout information step first.");
+
+            if (companyFieldMode == CheckoutFieldRequirement.Required &&
+                string.IsNullOrWhiteSpace(session.ShippingAddress.Company))
+                return (false, "Shipping company name is required. Please complete the checkout information step first.");
 
             if (string.IsNullOrWhiteSpace(session.ShippingAddress.AddressOne))
                 return (false, "Shipping address is required. Please complete the checkout information step first.");
@@ -578,6 +703,10 @@ public class CheckoutPaymentGuardService(
 
             if (string.IsNullOrWhiteSpace(session.ShippingAddress.CountryCode))
                 return (false, "Shipping country is required. Please complete the checkout information step first.");
+
+            if (!Core.Checkout.Services.CheckoutValidator.PostalCodeOptionalCountries.Contains(session.ShippingAddress.CountryCode) &&
+                string.IsNullOrWhiteSpace(session.ShippingAddress.PostalCode))
+                return (false, "Shipping postal code is required. Please complete the checkout information step first.");
         }
 
         return (true, null);
@@ -644,17 +773,70 @@ public class CheckoutPaymentGuardService(
             }
         }
 
-        if (requireConsent && storeSettingsService != null)
+        if (storeSettingsService != null)
         {
             var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
-            var orderTerms = runtime.Checkout.OrderTerms;
-            if (orderTerms is { ShowCheckbox: true, CheckboxRequired: true } && acceptedTerms != true)
+            if (runtime.Checkout.GuestCheckoutPolicy == GuestCheckoutPolicy.RequireAccount &&
+                !await IsAuthenticatedCustomerAsync(cancellationToken))
             {
-                return "You must agree to the terms and conditions to place your order.";
+                return "An account is required to place an order. Please sign in or create an account.";
+            }
+
+            if (requireConsent)
+            {
+                var orderTerms = runtime.Checkout.OrderTerms;
+                if (orderTerms is { ShowCheckbox: true, CheckboxRequired: true } && acceptedTerms != true)
+                {
+                    return "You must agree to the terms and conditions to place your order.";
+                }
             }
         }
 
         return null;
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> IsGuestOnlyCheckoutAsync(
+        Basket? basket = null,
+        Invoice? invoice = null,
+        bool? precomputedHasDigitalProducts = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (storeSettingsService == null)
+        {
+            return false;
+        }
+
+        var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+        if (runtime.Checkout.GuestCheckoutPolicy != GuestCheckoutPolicy.GuestOnly)
+        {
+            return false;
+        }
+
+        if (BasketHasSubscriptionProducts(basket) || InvoiceHasSubscriptionProducts(invoice))
+        {
+            return false;
+        }
+
+        if (precomputedHasDigitalProducts.HasValue)
+        {
+            return !precomputedHasDigitalProducts.Value;
+        }
+
+        if (invoice?.Orders?.SelectMany(o => o.LineItems ?? []).Any(IsDigitalLineItem) == true)
+        {
+            return false;
+        }
+
+        if (basket is { LineItems.Count: > 0 } &&
+            await checkoutService.BasketHasDigitalProductsAsync(
+                new BasketHasDigitalProductsParameters { Basket = basket },
+                cancellationToken))
+        {
+            return false;
+        }
+
+        return true;
     }
 
     /// <inheritdoc />

@@ -103,4 +103,19 @@ describe("search providers tab", () => {
     expect(passwordInput?.value).toBe("");
     expect(passwordInput?.getAttribute("placeholder")).toContain("Leave blank to keep existing secret");
   });
+
+  it("renders an error banner with Retry instead of a fake Healthy badge when loading fails", async () => {
+    apiMocks.getSearchProviders.mockResolvedValueOnce({
+      error: new Error("Search service offline"),
+    });
+
+    const el = new MerchelloSearchProvidersTabElement();
+    document.body.appendChild(el);
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    const alert = el.shadowRoot?.querySelector(".error-banner");
+    expect(alert?.textContent).toContain("Search service offline");
+    expect(el.shadowRoot?.textContent).not.toContain("Healthy");
+  });
 });

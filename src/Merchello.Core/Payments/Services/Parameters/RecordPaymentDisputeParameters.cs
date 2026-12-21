@@ -21,6 +21,11 @@ public class RecordPaymentDisputeParameters
     public string? OriginalTransactionId { get; init; }
 
     /// <summary>
+    /// Optional ordered fallback original payment transaction IDs (e.g., Stripe <c>ch_*</c> or legacy renewal <c>in_*</c>).
+    /// </summary>
+    public IReadOnlyList<string>? FallbackOriginalTransactionIds { get; init; }
+
+    /// <summary>
     /// Optional invoice ID when available in webhook metadata.
     /// </summary>
     public Guid? InvoiceId { get; init; }

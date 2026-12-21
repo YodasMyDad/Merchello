@@ -24,7 +24,8 @@ public class MerchelloProductSearchViewComponent(
         bool showSuggestions = true,
         bool includeScript = false,
         string? cssClass = null,
-        string? viewName = null)
+        string? viewName = null,
+        string? culture = null)
     {
         var model = new MerchelloProductSearchViewModel
         {
@@ -38,6 +39,8 @@ public class MerchelloProductSearchViewComponent(
             IncludeScript = includeScript,
             CssClass = cssClass
         };
+
+        ViewData["Culture"] = ResolveCulture(culture);
 
         return View(ResolveWidgetViewPath("ProductSearch", viewName), model);
     }

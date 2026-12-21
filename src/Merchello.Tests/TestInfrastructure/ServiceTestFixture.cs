@@ -8,10 +8,21 @@ using Merchello.Core.Accounting.Handlers;
 using Merchello.Core.Accounting.Handlers.Interfaces;
 using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.ApiKeys.Factories;
+using Merchello.Core.ApiKeys.Services;
+using Merchello.Core.ApiKeys.Services.Interfaces;
 using Merchello.Core.Auditing.Factories;
+using Merchello.Core.Auditing.Handlers;
+using Merchello.Core.Auditing.Models;
+using Merchello.Core.Auditing.Services;
+using Merchello.Core.Auditing.Services.Interfaces;
 using Merchello.Core.Authorization.Models;
 using Merchello.Core.Authorization.Services;
 using Merchello.Core.Authorization.Services.Interfaces;
+using Merchello.Core.BackInStock.Factories;
+using Merchello.Core.BackInStock.Handlers;
+using Merchello.Core.BackInStock.Services;
+using Merchello.Core.BackInStock.Services.Interfaces;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Protocols;
 using Merchello.Core.Protocols.Interfaces;
@@ -104,12 +115,21 @@ using Merchello.Core.Notifications.Handlers;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Factories;
+using Merchello.Core.Products.Handlers;
 using Merchello.Core.Products.Models;
 using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.Products.Services;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Reporting.Services;
 using Merchello.Core.Reporting.Services.Interfaces;
+using Merchello.Core.Returns.Factories;
+using Merchello.Core.Returns.Services;
+using Merchello.Core.Returns.Services.Interfaces;
+using Merchello.Core.Seo.Factories;
+using Merchello.Core.Seo.Handlers;
+using Merchello.Core.Seo.Models;
+using Merchello.Core.Seo.Services;
+using Merchello.Core.Seo.Services.Interfaces;
 using Merchello.Core.Reviews.Dtos;
 using Merchello.Core.Reviews.Factories;
 using Merchello.Core.Reviews.Providers;
@@ -315,6 +335,7 @@ public class ServiceTestFixture : IDisposable
         services.AddSingleton<ProductRootFactory>();
         services.AddSingleton<ProductFactory>();
         services.AddSingleton<ProductOptionFactory>();
+        services.AddSingleton<ProductTagFactory>();
         services.AddSingleton<ProductCollectionFactory>();
         services.AddSingleton<ShippingOptionFactory>();
         services.AddSingleton<ShipmentFactory>();
@@ -379,15 +400,19 @@ public class ServiceTestFixture : IDisposable
         services.AddScoped<IOrderStatusHandler, DefaultOrderStatusHandler>();
         services.AddScoped<ICustomOrderStatusService, CustomOrderStatusService>();
         services.AddScoped<IDocumentTemplateService, DocumentTemplateService>();
+        services.AddScoped<IDocumentHtmlToPdfRenderer, DocumentHtmlToPdfRenderer>();
         services.AddScoped<IOrderDocumentRenderer, PdfOrderDocumentRenderer>();
         services.AddScoped<IOrderExportRenderer, DefaultOrderExportRenderer>();
         services.AddScoped<IPriceFreezerService, PriceFreezerService>();
         services.AddSingleton<IInvoiceNumberGenerator, SequentialInvoiceNumberGenerator>();
         services.AddScoped<IInventoryService, InventoryService>();
+        services.AddScoped<IBackorderPromotionService, BackorderPromotionService>();
         services.AddScoped<IWarehouseService, WarehouseService>();
         services.AddScoped<IProductService, ProductService>();
+        services.AddScoped<IProductCatalogOpsService, ProductCatalogOpsService>();
         services.AddScoped<IProductTypeService, ProductTypeService>();
         services.AddScoped<IProductCollectionService, ProductCollectionService>();
+        services.AddScoped<ISmartCollectionService, SmartCollectionService>();
 
         // Customer segment services
         services.AddScoped<ISegmentCriteriaEvaluator, SegmentCriteriaEvaluator>();
@@ -402,6 +427,7 @@ public class ServiceTestFixture : IDisposable
         // Notification publisher + handlers (close to production behavior)
         services.AddSingleton<IMerchelloNotificationPublisher, MerchelloNotificationPublisher>();
         RegisterNotificationHandler<InvoiceTimelineHandler>(services);
+        RegisterNotificationHandler<AuditTrailHandler>(services);
         RegisterNotificationHandler<EmailNotificationHandler>(services);
         RegisterNotificationHandler<WebhookNotificationHandler>(services);
         RegisterNotificationHandler<DigitalProductPaymentHandler>(services);
@@ -417,6 +443,9 @@ public class ServiceTestFixture : IDisposable
         RegisterNotificationHandler<AutoAddRemovalTracker>(services);
         RegisterNotificationHandler<PaymentPostPurchaseHandler>(services);
         RegisterNotificationHandler<GiftCardPurchaseFulfilmentHandler>(services);
+        RegisterNotificationHandler<BackorderPromotionHandler>(services);
+        RegisterNotificationHandler<SmartCollectionSyncNotificationHandler>(services);
+        RegisterNotificationHandler<ProductUrlHistoryNotificationHandler>(services);
 
         // Mock IContentTypeService (Umbraco service used by ProductService for product type rendering)
         var mockContentTypeService = new Mock<IContentTypeService>();
@@ -513,6 +542,9 @@ public class ServiceTestFixture : IDisposable
         services.AddScoped<IEmailAttachmentResolver, EmailAttachmentResolver>();
         services.AddSingleton<IEmailAttachmentStorageService, EmailAttachmentStorageService>();
         services.AddScoped<IEmailTokenResolver, EmailTokenResolver>();
+        services.AddSingleton<IMjmlCompiler, MjmlCompiler>();
+        services.AddSingleton<IEmailContentSanitizer, EmailContentSanitizer>();
+        services.AddScoped<ICustomEmailCopyRenderer, CustomEmailCopyRenderer>();
         services.AddScoped<IEmailConfigurationService, EmailConfigurationService>();
         services.AddScoped<IEmailStarterPresetsService, EmailStarterPresetsService>();
         services.AddSingleton<IEmailTemplateRenderer, StubEmailTemplateRenderer>();
@@ -529,8 +561,22 @@ public class ServiceTestFixture : IDisposable
         services.AddSingleton<PaymentFactory>();
         services.AddSingleton<InventoryMovementFactory>();
         services.AddSingleton<DiscountFactory>();
+        services.AddSingleton<ReturnFactory>();
+        services.AddScoped<IReturnService, ReturnService>();
+        services.AddSingleton<UrlRedirectFactory>();
+        services.AddSingleton<ProductUrlHistoryFactory>();
+        services.AddScoped<IUrlRedirectService, UrlRedirectService>();
+        services.AddScoped<IProductSitemapService, ProductSitemapService>();
         services.AddSingleton<DownloadLinkFactory>();
+        var auditTrailOptions = new AuditTrailOptions();
+        services.AddSingleton(Options.Create(auditTrailOptions));
+        services.AddSingleton<IOptionsMonitor<AuditTrailOptions>>(
+            _ => Mock.Of<IOptionsMonitor<AuditTrailOptions>>(m => m.CurrentValue == auditTrailOptions));
         services.AddSingleton<AuditTrailEntryFactory>();
+        services.AddSingleton<IAuditChangeDetector, AuditChangeDetector>();
+        services.AddScoped<IAuditTrailService, AuditTrailService>();
+        services.AddSingleton<CommerceApiKeyFactory>();
+        services.AddScoped<ICommerceApiKeyService, CommerceApiKeyService>();
         services.AddSingleton<McpOAuthClientFactory>();
         services.AddSingleton<McpOAuthAuthorizeRequestFactory>();
         services.AddSingleton<McpOAuthAuthorizationCodeFactory>();
@@ -622,6 +668,7 @@ public class ServiceTestFixture : IDisposable
         services.AddScoped<ILineItemService, LineItemService>();
         services.AddScoped<IBasketCleanupService, BasketCleanupService>();
         services.AddScoped<ICustomerService, CustomerService>();
+        services.AddScoped<ICustomerProfileService, CustomerProfileService>();
         services.AddScoped<ICustomerAddressService, CustomerAddressService>();
         services.AddScoped<ICustomerAccountService, CustomerAccountService>();
         services.AddScoped<ICustomerMergeService, CustomerMergeService>();
@@ -629,12 +676,20 @@ public class ServiceTestFixture : IDisposable
         services.AddScoped<IDsarExportContributor, GiftCardDsarExportContributor>();
         services.AddScoped<IDsarExportContributor, DraftOrderDsarExportContributor>();
         services.AddScoped<IReportingService, ReportingService>();
+        services.AddScoped<IFinancialReportingService, FinancialReportingService>();
+        services.AddScoped<IReportExportService, ReportExportService>();
         services.AddScoped<IDiscountService, DiscountService>();
         services.AddScoped<IDiscountRuleProviderRegistry, DiscountRuleProviderRegistry>();
         services.AddScoped<IDiscountEngine, DiscountEngine>();
         services.AddScoped<IBuyXGetYCalculator, BuyXGetYCalculator>();
         services.AddScoped<IPriceAdjusterPipeline, PriceAdjusterPipeline>();
         services.AddScoped<IGiftCardService, GiftCardService>();
+        services.AddSingleton<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(
+            new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider());
+        services.AddSingleton<BackInStockSubscriptionFactory>();
+        services.AddSingleton<IBackInStockNotificationTrigger, BackInStockNotificationTrigger>();
+        services.AddScoped<IBackInStockService, BackInStockService>();
+        RegisterNotificationHandler<BackInStockTriggerHandler>(services);
         services.AddScoped<IDraftOrderService, DraftOrderService>();
         services.AddScoped<IMarketService, MarketService>();
         services.AddScoped<IPriceListService, PriceListService>();
@@ -644,7 +699,9 @@ public class ServiceTestFixture : IDisposable
 
         // Milestone P5: Subscriptions, Bundles, Product Adapters, Custom Uploads, Search & Headless Catalog
         services.AddSingleton<Core.Subscriptions.Factories.SubscriptionFactory>();
+        services.AddSingleton<Core.Subscriptions.Factories.SellingPlanFactory>();
         services.AddScoped<Core.Subscriptions.Services.Interfaces.ISubscriptionService, Core.Subscriptions.Services.SubscriptionService>();
+        services.AddScoped<Core.Subscriptions.Services.Interfaces.ISellingPlanService, Core.Subscriptions.Services.SellingPlanService>();
         services.AddScoped<IDsarExportContributor, Core.Subscriptions.Services.SubscriptionInvoiceDsarExportContributor>();
         services.AddSingleton<ProductBundleFactory>();
         services.AddScoped<IProductBundleService, ProductBundleService>();
@@ -653,10 +710,12 @@ public class ServiceTestFixture : IDisposable
         services.AddScoped<ICustomLineItemFileService, CustomLineItemFileService>();
         services.AddSingleton<Core.Search.Providers.Interfaces.ISearchProviderManager, Core.Search.Providers.SearchProviderManager>();
         services.AddScoped<Core.Search.Services.Interfaces.IProductSearchService, Core.Search.Services.ProductSearchService>();
+        services.AddScoped<Core.Search.Services.Interfaces.IBackofficeGlobalSearchService, Core.Search.Services.BackofficeGlobalSearchService>();
         services.AddScoped<Core.Storefront.Services.Interfaces.IStorefrontCatalogService, Core.Storefront.Services.StorefrontCatalogService>();
 
         services.AddScoped<IDigitalProductService, DigitalProductService>();
         services.AddScoped<IInvoiceEditService, InvoiceEditService>();
+        services.AddScoped<IOrderOpsService, OrderOpsService>();
 
         // Upsells
         services.AddSingleton<UpsellFactory>();
@@ -806,6 +865,7 @@ public class ServiceTestFixture : IDisposable
         // Important: This creates a proper Lazy<ICheckoutService> that resolves to the real service
         services.AddScoped<IBasketCalculationService, BasketCalculationService>();
         services.AddScoped<IOrderConfirmationService, OrderConfirmationService>();
+        services.AddScoped<IOrderStatusLookupService, OrderStatusLookupService>();
         services.AddScoped<ICheckoutProtocolStateService, CheckoutProtocolStateService>();
         services.AddScoped<ICheckoutService, CheckoutService>();
         services.AddScoped(sp => new Lazy<ICheckoutService>(() => sp.GetRequiredService<ICheckoutService>()));
@@ -1275,6 +1335,30 @@ public class ServiceTestFixture : IDisposable
                 It.IsAny<IEnumerable<string>?>(),
                 It.IsAny<CancellationToken>()))
             .Returns((string _, Func<CancellationToken, Task<List<CatalogFilterGroupDto>>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
+        _cacheServiceMock
+            .Setup(x => x.GetOrCreateAsync(
+                It.IsAny<string>(),
+                It.IsAny<Func<CancellationToken, Task<UrlRedirectService.StoreRedirectLookupTable>>>(),
+                It.IsAny<TimeSpan?>(),
+                It.IsAny<IEnumerable<string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((string _, Func<CancellationToken, Task<UrlRedirectService.StoreRedirectLookupTable>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
+        _cacheServiceMock
+            .Setup(x => x.GetOrCreateAsync(
+                It.IsAny<string>(),
+                It.IsAny<Func<CancellationToken, Task<ProductSitemapService.SitemapDataset>>>(),
+                It.IsAny<TimeSpan?>(),
+                It.IsAny<IEnumerable<string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((string _, Func<CancellationToken, Task<ProductSitemapService.SitemapDataset>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
+        _cacheServiceMock
+            .Setup(x => x.GetOrCreateAsync(
+                It.IsAny<string>(),
+                It.IsAny<Func<CancellationToken, Task<ProductSitemapResult>>>(),
+                It.IsAny<TimeSpan?>(),
+                It.IsAny<IEnumerable<string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((string _, Func<CancellationToken, Task<ProductSitemapResult>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
         _cacheServiceMock
             .Setup(x => x.RemoveAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);

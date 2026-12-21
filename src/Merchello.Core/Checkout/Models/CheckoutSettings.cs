@@ -77,6 +77,60 @@ public class CheckoutSettings
     public bool BillingPhoneRequired { get; set; } = true;
 
     /// <summary>
+    /// When true, storefront marketing opt-ins enter PendingConfirmation status and require
+    /// the customer to click a signed confirmation email link before AcceptsMarketing becomes true (GDPR double opt-in).
+    /// Defaults to false (single opt-in) for backward compatibility.
+    /// </summary>
+    public bool RequireMarketingDoubleOptIn { get; set; }
+
+    /// <summary>
+    /// Controls whether shoppers can check out as guests or must sign in / create an account.
+    /// Defaults to <see cref="GuestCheckoutPolicy.AllowGuest"/>.
+    /// </summary>
+    public GuestCheckoutPolicy GuestCheckoutPolicy { get; set; } = GuestCheckoutPolicy.AllowGuest;
+
+    /// <summary>
+    /// Controls whether the Company field on checkout addresses is hidden, optional (default), or required.
+    /// </summary>
+    public CheckoutFieldRequirement CompanyFieldMode { get; set; } = CheckoutFieldRequirement.Optional;
+
+    /// <summary>
+    /// Controls whether the Address Line 2 (apartment/suite) field is shown on checkout addresses. Defaults to true.
+    /// </summary>
+    public bool ShowAddressTwoField { get; set; } = true;
+
+    /// <summary>
+    /// Controls whether the marketing opt-in checkbox is shown in checkout. Defaults to true.
+    /// </summary>
+    public bool ShowMarketingOptIn { get; set; } = true;
+
+    /// <summary>
+    /// Controls whether the marketing opt-in checkbox is pre-checked by default for new guests. Defaults to false.
+    /// </summary>
+    public bool DefaultMarketingOptIn { get; set; }
+
+    /// <summary>
+    /// When true, hides the checkout gift card code input unless the store has active gift cards or one is already applied.
+    /// Defaults to false (always shown) for backward compatibility.
+    /// </summary>
+    public bool HideGiftCardInputWhenUnused { get; set; }
+
+    /// <summary>
+    /// Controls whether shoppers can enter a customer order note during checkout. Defaults to false (opt-in).
+    /// </summary>
+    public bool ShowOrderNotes { get; set; }
+
+    /// <summary>
+    /// Controls whether shoppers can enter delivery instructions during checkout. Defaults to false (opt-in).
+    /// </summary>
+    public bool ShowDeliveryInstructions { get; set; }
+
+    /// <summary>
+    /// Controls whether shoppers can mark an order as a gift and include a gift message during checkout. Defaults to false (opt-in).
+    /// </summary>
+    public bool ShowGiftOptions { get; set; }
+
+    /// <summary>
     /// Backward-compatible alias for BillingPhoneRequired.
     /// </summary>
     public bool RequirePhone

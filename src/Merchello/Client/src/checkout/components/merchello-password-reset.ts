@@ -1,6 +1,7 @@
 import { html, nothing, type TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { checkoutApi, resolveCheckoutBaseUrl } from "../api/checkout-api.js";
+import { noticeIcons, renderTextField, spinnerIcon } from "./form-fields.js";
 import { LightDomElement } from "./light-dom-element.js";
 
 @customElement("merchello-password-reset")
@@ -37,6 +38,9 @@ export class MerchelloPasswordResetElement extends LightDomElement {
 
   @state()
   private _isSuccess = false;
+
+  @state()
+  private _isPasswordVisible = false;
 
   @state()
   private _error = "";
@@ -90,6 +94,25 @@ export class MerchelloPasswordResetElement extends LightDomElement {
       this._confirmPassword === this._newPassword &&
       !this._isSubmitting
     );
+  }
+
+  /** One toggle reveals both fields, so the shopper can check they match (same control as checkout). */
+  private _renderVisibilityToggle(): TemplateResult {
+    const label = this._isPasswordVisible ? this._t("checkout.hide", "Hide") : this._t("checkout.show", "Show");
+    return html`
+      <button
+        type="button"
+        class="checkout-field-action"
+        aria-pressed=${this._isPasswordVisible ? "true" : "false"}
+        aria-controls="newPassword confirmPassword"
+        aria-label="${label}: ${this._t("checkout.password", "Password")}"
+        @click=${() => {
+          this._isPasswordVisible = !this._isPasswordVisible;
+        }}
+      >
+        ${label}
+      </button>
+    `;
   }
 
   private _onPasswordInput(value: string): void {
@@ -183,16 +206,14 @@ export class MerchelloPasswordResetElement extends LightDomElement {
   protected override render(): TemplateResult {
     if (this._isSuccess) {
       return html`
-        <div class="bg-green-50 border border-green-200 rounded-xl p-5 space-y-4">
-          <div class="flex items-start gap-3">
-            <svg class="w-5 h-5 text-green-600 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path>
-            </svg>
+        <div class="space-y-5">
+          <div role="status" class="checkout-notice checkout-notice--success">
+            ${noticeIcons.success}
             <div>
-              <p class="text-green-800 text-sm font-semibold">
+              <p class="font-semibold">
                 ${this._t("checkout.passwordResetSuccessTitle", "Password reset successful")}
               </p>
-              <p class="text-green-700 text-sm mt-1">
+              <p class="mt-0.5">
                 ${this._t(
                   "checkout.passwordResetSuccessBody",
                   "Your password has been updated. You can now sign in with your new password.",
@@ -200,99 +221,78 @@ export class MerchelloPasswordResetElement extends LightDomElement {
               </p>
             </div>
           </div>
-          <div class="text-center">
-            <a href="${resolveCheckoutBaseUrl()}" class="inline-block checkout-button-primary px-6 py-2.5 text-sm">
-              ${this._t("checkout.returnToCheckout", "Return to checkout")}
-            </a>
-          </div>
+          <a href="${resolveCheckoutBaseUrl()}" class="checkout-button-primary checkout-button-cta">
+            ${this._t("checkout.returnToCheckout", "Return to checkout")}
+          </a>
         </div>
       `;
     }
 
+    const isNewPasswordConfirmed = !this._isValidating && this._isPasswordValid && Boolean(this._newPassword);
+    const isConfirmMatching =
+      !this._confirmError && Boolean(this._confirmPassword) && this._confirmPassword === this._newPassword;
+
     return html`
-      <form @submit=${(e: Event) => void this._onSubmit(e)} class="space-y-4">
+      <form @submit=${(e: Event) => void this._onSubmit(e)} class="space-y-3.5" novalidate>
         ${this._error
           ? html`
-              <div role="alert" class="bg-red-50 border border-red-200 rounded-lg p-3.5 text-sm text-red-700">
-                ${this._error}
+              <div role="alert" class="checkout-notice checkout-notice--error">
+                ${noticeIcons.error}
+                <p class="font-medium">${this._error}</p>
               </div>
             `
           : nothing}
 
-        <div>
-          <label for="newPassword" class="checkout-label-compact">
-            ${this._t("checkout.newPassword", "New password")} <span class="text-red-500" aria-hidden="true">*</span>
-          </label>
-          <input
-            id="newPassword"
-            name="newPassword"
-            type="password"
-            required
-            autocomplete="new-password"
-            .value=${this._newPassword}
-            @input=${(e: Event) => this._onPasswordInput((e.target as HTMLInputElement).value)}
-            aria-invalid=${this._passwordErrors.length > 0 ? "true" : "false"}
-            aria-describedby=${this._passwordErrors.length > 0 ? "newPassword-error" : nothing}
-            class="checkout-input-compact ${this._passwordErrors.length > 0
-              ? "checkout-input-error"
-              : this._isPasswordValid && this._newPassword
-                ? "border-green-500"
-                : ""}"
-          />
-          ${this._isValidating
-            ? html`<p class="text-xs text-gray-500 mt-1">${this._t("checkout.checkingPassword", "Checking password requirements...")}</p>`
-            : nothing}
-          ${this._passwordErrors.length > 0
-            ? html`
-                <div id="newPassword-error" role="alert" class="mt-1 space-y-0.5">
-                  ${this._passwordErrors.map((err) => html`<p class="text-xs text-red-600">${err}</p>`)}
-                </div>
-              `
-            : nothing}
-          ${!this._isValidating && this._isPasswordValid && this._newPassword
-            ? html`<p class="text-xs text-green-600 mt-1 font-medium">${this._t("checkout.passwordMeetsRequirements", "Password meets all requirements")}</p>`
-            : nothing}
+        ${renderTextField({
+          id: "newPassword",
+          name: "newPassword",
+          label: this._t("checkout.newPassword", "New password"),
+          type: this._isPasswordVisible ? "text" : "password",
+          trailing: this._renderVisibilityToggle(),
+          autocomplete: "new-password",
+          isRequired: true,
+          value: this._newPassword,
+          // While re-checking, show the neutral "Checking..." hint instead of errors for the previous value.
+          error: this._isValidating ? "" : this._passwordErrors.join(" "),
+          isValid: isNewPasswordConfirmed,
+          hint: this._isValidating
+            ? this._t("checkout.checkingPassword", "Checking password requirements...")
+            : isNewPasswordConfirmed
+              ? this._t("checkout.passwordMeetsRequirements", "Password meets all requirements")
+              : undefined,
+          onInput: (e: Event) => this._onPasswordInput((e.target as HTMLInputElement).value),
+        })}
+
+        ${renderTextField({
+          id: "confirmPassword",
+          name: "confirmPassword",
+          label: this._t("checkout.confirmPassword", "Confirm password"),
+          type: this._isPasswordVisible ? "text" : "password",
+          autocomplete: "new-password",
+          isRequired: true,
+          value: this._confirmPassword,
+          error: this._confirmError,
+          isValid: isConfirmMatching,
+          onInput: (e: Event) => {
+            this._confirmPassword = (e.target as HTMLInputElement).value;
+          },
+        })}
+
+        <div class="pt-2">
+          <button
+            type="submit"
+            class="checkout-button-primary checkout-button-cta"
+            ?disabled=${!this._canSubmit}
+            aria-busy=${this._isSubmitting ? "true" : "false"}
+          >
+            ${this._isSubmitting
+              ? html`${spinnerIcon()}<span>${this._t("checkout.resettingPassword", "Resetting password...")}</span>`
+              : this._t("checkout.resetPassword", "Reset Password")}
+          </button>
         </div>
 
-        <div>
-          <label for="confirmPassword" class="checkout-label-compact">
-            ${this._t("checkout.confirmPassword", "Confirm password")} <span class="text-red-500" aria-hidden="true">*</span>
-          </label>
-          <input
-            id="confirmPassword"
-            name="confirmPassword"
-            type="password"
-            required
-            autocomplete="new-password"
-            .value=${this._confirmPassword}
-            @input=${(e: Event) => {
-              this._confirmPassword = (e.target as HTMLInputElement).value;
-            }}
-            aria-invalid=${this._confirmError ? "true" : "false"}
-            aria-describedby=${this._confirmError ? "confirmPassword-error" : nothing}
-            class="checkout-input-compact ${this._confirmError
-              ? "checkout-input-error"
-              : !this._confirmError && this._confirmPassword && this._confirmPassword === this._newPassword
-                ? "border-green-500"
-                : ""}"
-          />
-          ${this._confirmError
-            ? html`<p id="confirmPassword-error" role="alert" class="text-xs text-red-600 mt-1">${this._confirmError}</p>`
-            : nothing}
-        </div>
-
-        <button
-          type="submit"
-          class="w-full checkout-button-primary py-3 text-sm font-semibold"
-          ?disabled=${!this._canSubmit}
-        >
-          ${this._isSubmitting
-            ? this._t("checkout.resettingPassword", "Resetting password...")
-            : this._t("checkout.resetPassword", "Reset Password")}
-        </button>
-
-        <p class="text-center">
-          <a href="${resolveCheckoutBaseUrl()}" class="text-sm text-accent hover:underline">
+        <p class="text-center pt-1">
+          <a href="${resolveCheckoutBaseUrl()}" class="checkout-link text-sm">
             ${this._t("checkout.backToCheckout", "Back to checkout")}
           </a>
         </p>

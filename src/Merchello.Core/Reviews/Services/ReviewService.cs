@@ -1,10 +1,14 @@
 using System.Text.Json;
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Caching;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Reviews;
+using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Reviews.Dtos;
 using Merchello.Core.Reviews.Factories;
@@ -34,7 +38,8 @@ public class ReviewService(
     IMerchelloNotificationPublisher notificationPublisher,
     IMediaUrlResolver mediaUrlResolver,
     ILogger<ReviewService> logger,
-    IStoreContext? storeContext = null) : IReviewService
+    IStoreContext? storeContext = null,
+    IPaymentService? paymentService = null) : IReviewService
 {
     private static readonly TimeSpan NativeReadCacheTtl = TimeSpan.FromMinutes(5);
     private static readonly SemaphoreSlim[] InvitationSubmitLocks =
@@ -138,25 +143,27 @@ public class ReviewService(
         StorefrontReviewQueryParameters parameters,
         CancellationToken cancellationToken = default)
     {
+        var page = Math.Max(1, parameters.Page);
+        var pageSize = Math.Clamp(parameters.PageSize, 1, 50);
+        var effectiveSort = Enum.IsDefined(parameters.SortBy) ? parameters.SortBy : ReviewSortOrder.MostRecent;
+
         var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
         if (!runtimeSettings.Reviews.Enabled)
         {
-            return new ProductReviewPageDto([], 0, Math.Max(1, parameters.Page), Math.Clamp(parameters.PageSize, 1, 50));
+            return new ProductReviewPageDto([], 0, page, pageSize, effectiveSort);
         }
 
         var active = await reviewProviderManager.GetActiveProviderAsync(cancellationToken);
         if (active == null)
         {
-            return new ProductReviewPageDto([], 0, Math.Max(1, parameters.Page), Math.Clamp(parameters.PageSize, 1, 50));
+            return new ProductReviewPageDto([], 0, page, pageSize, effectiveSort);
         }
 
-        var page = Math.Max(1, parameters.Page);
-        var pageSize = Math.Clamp(parameters.PageSize, 1, 50);
         var storeId = ResolveCacheStoreId();
         var cacheKey = StoreCacheKeyHelper.BuildKey(
             storeId,
             "reviews",
-            $"product:{active.Metadata.Alias}:{parameters.ProductRootId:N}:r{parameters.Rating?.ToString() ?? "all"}:v{(parameters.VerifiedOnly ? 1 : 0)}:p{(parameters.WithPhotosOnly ? 1 : 0)}:s{(int)parameters.SortBy}:pg{page}:sz{pageSize}");
+            $"product:{active.Metadata.Alias}:{parameters.ProductRootId:N}:r{parameters.Rating?.ToString() ?? "all"}:v{(parameters.VerifiedOnly ? 1 : 0)}:p{(parameters.WithPhotosOnly ? 1 : 0)}:s{(int)effectiveSort}:pg{page}:sz{pageSize}");
         var ttl = ResolveProviderCacheTtl(active);
 
         return await cacheService.GetOrCreateAsync(
@@ -166,11 +173,15 @@ public class ReviewService(
                 try
                 {
                     var effectiveParams = parameters;
-                    if (!active.Metadata.SupportsNativeReviews &&
-                        string.IsNullOrWhiteSpace(parameters.ProductSku) &&
-                        string.IsNullOrWhiteSpace(parameters.ProductSlug))
+                    var needsLookup = !active.Metadata.SupportsNativeReviews &&
+                                      string.IsNullOrWhiteSpace(parameters.ProductSku) &&
+                                      string.IsNullOrWhiteSpace(parameters.ProductSlug);
+
+                    if (needsLookup || parameters.SortBy != effectiveSort)
                     {
-                        var (sku, slug) = await ResolveProductLookupAsync(parameters.ProductRootId, ct);
+                        var (sku, slug) = needsLookup
+                            ? await ResolveProductLookupAsync(parameters.ProductRootId, ct)
+                            : (parameters.ProductSku, parameters.ProductSlug);
                         effectiveParams = new StorefrontReviewQueryParameters
                         {
                             ProductRootId = parameters.ProductRootId,
@@ -179,13 +190,15 @@ public class ReviewService(
                             Rating = parameters.Rating,
                             VerifiedOnly = parameters.VerifiedOnly,
                             WithPhotosOnly = parameters.WithPhotosOnly,
-                            SortBy = parameters.SortBy,
+                            SortBy = effectiveSort,
                             Page = page,
                             PageSize = pageSize
                         };
                     }
 
-                    return await active.Provider.GetProductReviewsAsync(effectiveParams, ct);
+                    var result = await active.Provider.GetProductReviewsAsync(effectiveParams, ct);
+                    result.SortBy = effectiveSort;
+                    return result;
                 }
                 catch (Exception ex)
                 {
@@ -194,7 +207,7 @@ public class ReviewService(
                         "Review provider '{Alias}' failed fetching product reviews for {ProductRootId}; returning empty page.",
                         active.Metadata.Alias,
                         parameters.ProductRootId);
-                    return new ProductReviewPageDto([], 0, page, pageSize);
+                    return new ProductReviewPageDto([], 0, page, pageSize, effectiveSort);
                 }
             },
             ttl,
@@ -406,6 +419,23 @@ public class ReviewService(
                     }
                 }
 
+                if (photos.Count > 0)
+                {
+                    foreach (var photo in photos)
+                    {
+                        var token = photo.StorageToken;
+                        if (string.IsNullOrWhiteSpace(token))
+                        {
+                            continue;
+                        }
+
+                        if (await IsPhotoTokenReferencedAsync(db, token, cancellationToken))
+                        {
+                            return "One or more uploaded photos are invalid or have already been used.";
+                        }
+                    }
+                }
+
                 var isVerifiedBuyer = false;
                 Guid? matchedCustomerId = parameters.AuthenticatedCustomerId;
                 Guid? matchedInvoiceId = null;
@@ -498,7 +528,23 @@ public class ReviewService(
                 else if (matchedCustomerId.HasValue)
                 {
                     // 2. Match verified purchase strictly against the authenticated member's CustomerId
-                    // (never trust an unauthenticated AuthorEmail for verified-buyer status or customer attribution).
+                    // (never trust an unauthenticated AuthorEmail for verified-buyer status or customer attribution)
+                    // and require a paid/settled or confirmed Purchase Order invoice (never abandoned unpaid checkouts
+                    // or fully refunded / charged-back orders).
+                    var authenticatedCustomerId = matchedCustomerId.Value;
+
+                    var alreadyReviewed = await db.ProductReviews
+                        .AsNoTracking()
+                        .AnyAsync(
+                            r => r.StoreId == targetStoreId &&
+                                 r.ProductRootId == parameters.ProductRootId &&
+                                 r.CustomerId == authenticatedCustomerId,
+                            cancellationToken);
+                    if (alreadyReviewed)
+                    {
+                        return "You have already submitted a review for this product.";
+                    }
+
                     var variantIds = await db.Products
                         .AsNoTracking()
                         .Where(p => p.ProductRootId == parameters.ProductRootId)
@@ -507,21 +553,31 @@ public class ReviewService(
 
                     if (variantIds.Count > 0)
                     {
-                        var authenticatedCustomerId = matchedCustomerId.Value;
-                        var candidateInvoiceIds = await db.Invoices
+                        var candidateInvoices = await db.Invoices
                             .AsNoTracking()
+                            .Include(i => i.Payments)
                             .ApplyStoreScope(storeContext, i => i.StoreId)
-                            .Where(i => !i.IsDeleted && !i.IsCancelled && i.CustomerId == authenticatedCustomerId)
+                            .Where(i => !i.IsDeleted &&
+                                        !i.IsCancelled &&
+                                        i.CustomerId == authenticatedCustomerId &&
+                                        (!string.IsNullOrWhiteSpace(i.PurchaseOrder) ||
+                                         i.Payments!.Any(p => p.PaymentSuccess &&
+                                                              p.PaymentType == PaymentType.Payment &&
+                                                              p.CaptureStatus == PaymentCaptureStatus.Captured)))
                             .OrderByDescending(i => i.DateCreated)
-                            .Select(i => i.Id)
                             .Take(25)
                             .ToListAsync(cancellationToken);
 
-                        if (candidateInvoiceIds.Count > 0)
+                        var qualifiedInvoiceIds = candidateInvoices
+                            .Where(IsInvoiceQualifiedForVerifiedReview)
+                            .Select(i => i.Id)
+                            .ToList();
+
+                        if (qualifiedInvoiceIds.Count > 0)
                         {
                             var matchedLine = await db.Orders
                                 .AsNoTracking()
-                                .Where(o => candidateInvoiceIds.Contains(o.InvoiceId))
+                                .Where(o => qualifiedInvoiceIds.Contains(o.InvoiceId))
                                 .SelectMany(o => o.LineItems!, (o, li) => new
                                 {
                                     o.InvoiceId,
@@ -540,6 +596,21 @@ public class ReviewService(
                                 matchedProductId ??= matchedLine.ProductId;
                             }
                         }
+                    }
+                }
+
+                if (matchedCustomerId.HasValue && hasInvitationToken)
+                {
+                    var alreadyReviewedByCustomer = await db.ProductReviews
+                        .AsNoTracking()
+                        .AnyAsync(
+                            r => r.StoreId == targetStoreId &&
+                                 r.ProductRootId == parameters.ProductRootId &&
+                                 r.CustomerId == matchedCustomerId.Value,
+                            cancellationToken);
+                    if (alreadyReviewedByCustomer)
+                    {
+                        return "You have already submitted a review for this product.";
                     }
                 }
 
@@ -572,7 +643,16 @@ public class ReviewService(
                     sourceProvider: Constants.ReviewProviders.Aliases.Merchello);
 
                 db.ProductReviews.Add(createdReview);
-                await db.SaveChangesAsync(cancellationToken);
+                try
+                {
+                    await db.SaveChangesAsync(cancellationToken);
+                }
+                catch (DbUpdateException ex) when (IsCustomerReviewUniqueConstraintViolation(ex))
+                {
+                    createdReview = null;
+                    return "You have already submitted a review for this product.";
+                }
+
                 return (string?)null;
             });
 
@@ -968,6 +1048,8 @@ public class ReviewService(
     {
         var result = new CrudResult<ReviewAdminDto>();
         ProductReview? updatedEntity = null;
+        var previousStatus = ReviewStatus.Pending;
+        var statusChanged = false;
         var transitionedToApproved = false;
         string productName = string.Empty;
         string? productUrl = null;
@@ -986,7 +1068,9 @@ public class ReviewService(
                     return false;
                 }
 
-                transitionedToApproved = review.Status != ReviewStatus.Approved && parameters.Status == ReviewStatus.Approved;
+                previousStatus = review.Status;
+                statusChanged = previousStatus != parameters.Status;
+                transitionedToApproved = previousStatus != ReviewStatus.Approved && parameters.Status == ReviewStatus.Approved;
                 review.Status = parameters.Status;
                 review.DateUpdatedUtc = DateTime.UtcNow;
                 await db.SaveChangesAsync(cancellationToken);
@@ -1008,9 +1092,18 @@ public class ReviewService(
 
         await InvalidateReviewsCacheAsync(CancellationToken.None);
 
-        if (transitionedToApproved && updatedEntity != null)
+        if (updatedEntity != null)
         {
-            await PublishReviewNotificationSafelyAsync(new ReviewApprovedNotification(updatedEntity));
+            if (transitionedToApproved)
+            {
+                await PublishReviewNotificationSafelyAsync(new ReviewApprovedNotification(updatedEntity));
+            }
+
+            if (statusChanged)
+            {
+                await PublishReviewNotificationSafelyAsync(
+                    new ReviewStatusChangedNotification(updatedEntity, previousStatus, updatedEntity.Status));
+            }
         }
 
         result.ResultObject = MapToAdminDto(updatedEntity!, productName, productUrl);
@@ -1031,6 +1124,7 @@ public class ReviewService(
 
         var ids = reviewIds.Distinct().ToList();
         List<ProductReview> newlyApproved = [];
+        List<(ProductReview Review, ReviewStatus OldStatus)> statusTransitions = [];
         int updatedCount;
 
         using (var scope = efCoreScopeProvider.CreateScope())
@@ -1045,9 +1139,15 @@ public class ReviewService(
                 var now = DateTime.UtcNow;
                 foreach (var review in reviews)
                 {
-                    if (review.Status != ReviewStatus.Approved && status == ReviewStatus.Approved)
+                    var oldStatus = review.Status;
+                    if (oldStatus != ReviewStatus.Approved && status == ReviewStatus.Approved)
                     {
                         newlyApproved.Add(review);
+                    }
+
+                    if (oldStatus != status)
+                    {
+                        statusTransitions.Add((review, oldStatus));
                     }
 
                     review.Status = status;
@@ -1065,6 +1165,11 @@ public class ReviewService(
         foreach (var approved in newlyApproved)
         {
             await PublishReviewNotificationSafelyAsync(new ReviewApprovedNotification(approved));
+        }
+
+        foreach (var (review, oldStatus) in statusTransitions)
+        {
+            await PublishReviewNotificationSafelyAsync(new ReviewStatusChangedNotification(review, oldStatus, status));
         }
 
         result.ResultObject = updatedCount;
@@ -1147,6 +1252,7 @@ public class ReviewService(
     {
         var result = new CrudResult<bool>();
         List<string> photoTokensToDelete = [];
+        (Guid ReviewId, Guid ProductRootId, ReviewStatus PreviousStatus, Guid? StoreId)? deletedSnapshot = null;
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -1161,9 +1267,20 @@ public class ReviewService(
                     return false;
                 }
 
-                CollectLocalPhotoTokens(review.PhotosJson, photoTokensToDelete);
+                deletedSnapshot = (review.Id, review.ProductRootId, review.Status, review.StoreId);
+                List<string> candidateTokens = [];
+                CollectLocalPhotoTokens(review.PhotosJson, candidateTokens);
                 db.ProductReviews.Remove(review);
                 await db.SaveChangesAsync(cancellationToken);
+
+                foreach (var token in candidateTokens.Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    if (!await IsPhotoTokenReferencedAsync(db, token, cancellationToken))
+                    {
+                        photoTokensToDelete.Add(token);
+                    }
+                }
+
                 return true;
             });
 
@@ -1182,6 +1299,16 @@ public class ReviewService(
         }
 
         await InvalidateReviewsCacheAsync(CancellationToken.None);
+
+        if (deletedSnapshot.HasValue)
+        {
+            await PublishReviewNotificationSafelyAsync(new ReviewDeletedNotification(
+                deletedSnapshot.Value.ReviewId,
+                deletedSnapshot.Value.ProductRootId,
+                deletedSnapshot.Value.PreviousStatus,
+                deletedSnapshot.Value.StoreId));
+        }
+
         result.ResultObject = true;
         return result;
     }
@@ -1199,6 +1326,7 @@ public class ReviewService(
 
         var ids = reviewIds.Distinct().ToList();
         List<string> photoTokensToDelete = [];
+        List<(Guid ReviewId, Guid ProductRootId, ReviewStatus PreviousStatus, Guid? StoreId)> deletedSnapshots = [];
         int deletedCount;
 
         using (var scope = efCoreScopeProvider.CreateScope())
@@ -1210,13 +1338,24 @@ public class ReviewService(
                     .Where(r => ids.Contains(r.Id))
                     .ToListAsync(cancellationToken);
 
+                List<string> candidateTokens = [];
                 foreach (var review in reviews)
                 {
-                    CollectLocalPhotoTokens(review.PhotosJson, photoTokensToDelete);
+                    deletedSnapshots.Add((review.Id, review.ProductRootId, review.Status, review.StoreId));
+                    CollectLocalPhotoTokens(review.PhotosJson, candidateTokens);
                 }
 
                 db.ProductReviews.RemoveRange(reviews);
                 await db.SaveChangesAsync(cancellationToken);
+
+                foreach (var token in candidateTokens.Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    if (!await IsPhotoTokenReferencedAsync(db, token, cancellationToken))
+                    {
+                        photoTokensToDelete.Add(token);
+                    }
+                }
+
                 return reviews.Count;
             });
             scope.Complete();
@@ -1228,6 +1367,16 @@ public class ReviewService(
         }
 
         await InvalidateReviewsCacheAsync(CancellationToken.None);
+
+        foreach (var deleted in deletedSnapshots)
+        {
+            await PublishReviewNotificationSafelyAsync(new ReviewDeletedNotification(
+                deleted.ReviewId,
+                deleted.ProductRootId,
+                deleted.PreviousStatus,
+                deleted.StoreId));
+        }
+
         result.ResultObject = deletedCount;
         return result;
     }
@@ -1235,6 +1384,151 @@ public class ReviewService(
     public async Task InvalidateReviewsCacheAsync(CancellationToken cancellationToken = default)
     {
         await cacheService.RemoveByTagAsync(Constants.CacheTags.Reviews, cancellationToken);
+    }
+
+    public async Task<ReviewPhotoAccessState> GetPhotoAccessStateAsync(
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return ReviewPhotoAccessState.Unreferenced;
+        }
+
+        var trimmed = token.Trim();
+        using var scope = efCoreScopeProvider.CreateScope();
+        var state = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var matchingReviews = await db.ProductReviews
+                .AsNoTracking()
+                .Where(r => r.PhotosJson != null && r.PhotosJson.Contains(trimmed))
+                .Select(r => new { r.Status, r.PhotosJson })
+                .ToListAsync(cancellationToken);
+
+            var hasAnyReference = false;
+            foreach (var review in matchingReviews)
+            {
+                var parsed = photoService.ParsePhotosJson(review.PhotosJson);
+                if (!parsed.Any(p => string.Equals(p.StorageToken?.Trim(), trimmed, StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                hasAnyReference = true;
+                if (review.Status == ReviewStatus.Approved)
+                {
+                    return ReviewPhotoAccessState.Approved;
+                }
+            }
+
+            return hasAnyReference
+                ? ReviewPhotoAccessState.Unapproved
+                : ReviewPhotoAccessState.Unreferenced;
+        });
+        scope.Complete();
+        return state;
+    }
+
+    private async Task<bool> IsPhotoTokenReferencedAsync(
+        MerchelloDbContext db,
+        string token,
+        CancellationToken cancellationToken)
+    {
+        var trimmed = token.Trim();
+        var candidates = await db.ProductReviews
+            .AsNoTracking()
+            .Where(r => r.PhotosJson != null && r.PhotosJson.Contains(trimmed))
+            .Select(r => r.PhotosJson)
+            .ToListAsync(cancellationToken);
+
+        foreach (var photosJson in candidates)
+        {
+            var parsed = photoService.ParsePhotosJson(photosJson);
+            if (parsed.Any(p => string.Equals(p.StorageToken?.Trim(), trimmed, StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool IsInvoiceQualifiedForVerifiedReview(Invoice invoice)
+    {
+        var payments = invoice.Payments ?? [];
+        var hasPurchaseOrder = !string.IsNullOrWhiteSpace(invoice.PurchaseOrder);
+
+        if (paymentService != null)
+        {
+            var status = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+            {
+                Payments = payments,
+                InvoiceTotal = invoice.Total,
+                CurrencyCode = invoice.CurrencyCode,
+                InvoiceTotalInStoreCurrency = invoice.TotalInStoreCurrency,
+                StoreCurrencyCode = invoice.StoreCurrencyCode
+            });
+
+            if (hasPurchaseOrder)
+            {
+                return status.Status is not InvoicePaymentStatus.Refunded and not InvoicePaymentStatus.ChargedBack;
+            }
+
+            var hasCapturedPayment = payments.Any(p =>
+                p.PaymentSuccess &&
+                p.PaymentType == PaymentType.Payment &&
+                p.CaptureStatus == PaymentCaptureStatus.Captured);
+
+            return hasCapturedPayment &&
+                   status.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.PartiallyRefunded;
+        }
+
+        if (hasPurchaseOrder)
+        {
+            var poRefunded = payments
+                .Where(p => p.PaymentSuccess &&
+                            (p.PaymentType == PaymentType.Refund ||
+                             p.PaymentType == PaymentType.PartialRefund ||
+                             p.PaymentType == PaymentType.Chargeback))
+                .Sum(p => Math.Abs(p.Amount));
+            return invoice.Total <= 0m || poRefunded < invoice.Total;
+        }
+
+        var paid = payments
+            .Where(p => p.PaymentSuccess &&
+                        p.PaymentType == PaymentType.Payment &&
+                        p.CaptureStatus == PaymentCaptureStatus.Captured)
+            .Sum(p => p.Amount);
+        var reversed = payments
+            .Where(p => p.PaymentSuccess &&
+                        (p.PaymentType == PaymentType.Refund ||
+                         p.PaymentType == PaymentType.PartialRefund ||
+                         p.PaymentType == PaymentType.Chargeback))
+            .Sum(p => Math.Abs(p.Amount));
+
+        var hasAnyCaptured = payments.Any(p =>
+            p.PaymentSuccess &&
+            p.PaymentType == PaymentType.Payment &&
+            p.CaptureStatus == PaymentCaptureStatus.Captured);
+        if (!hasAnyCaptured)
+        {
+            return false;
+        }
+
+        var net = paid - reversed;
+        return invoice.Total <= 0m
+            ? reversed <= 0m
+            : net > 0m && (reversed == 0m ? net >= invoice.Total : net < paid);
+    }
+
+    private static bool IsCustomerReviewUniqueConstraintViolation(DbUpdateException ex)
+    {
+        var message = ex.InnerException?.Message ?? ex.Message;
+        return message.Contains("IX_merchelloProductReviews_ProductRootId_CustomerId_Global", StringComparison.OrdinalIgnoreCase) ||
+               message.Contains("IX_merchelloProductReviews_StoreId_ProductRootId_CustomerId", StringComparison.OrdinalIgnoreCase) ||
+               (message.Contains("UNIQUE constraint failed", StringComparison.OrdinalIgnoreCase) &&
+                message.Contains("merchelloProductReviews", StringComparison.OrdinalIgnoreCase) &&
+                message.Contains("CustomerId", StringComparison.OrdinalIgnoreCase));
     }
 
     private Guid ResolveCacheStoreId() =>

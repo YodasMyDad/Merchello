@@ -13,7 +13,7 @@ namespace Merchello.Tests.MilestoneP6;
 
 /// <summary>
 /// Post-audit coverage for the <c>Merchello.Testing</c> harness itself: both real
-/// <see cref="IEfCoreScope{TDbContext}"/> <c>ExecuteWithContextAsync</c> overloads, the real
+/// <see cref="IEFCoreScope{TDbContext}"/> <c>ExecuteWithContextAsync</c> overloads, the real
 /// <c>CreateScope(repositoryCacheMode, scopeFileSystems)</c> signature, Umbraco's LIFO ambient scope rule,
 /// the ambient-scope probe, and max-length parity for value-converted (JSON) columns.
 /// </summary>

@@ -23,5 +23,11 @@ public class AddressLookupProviderDto
 
     public bool IsActive { get; init; }
 
+    public bool IsStoreOverride { get; init; }
+
+    public bool InheritsGlobal { get; init; }
+
+    public bool IsConfigured { get; init; }
+
     public Dictionary<string, string>? Configuration { get; init; }
 }

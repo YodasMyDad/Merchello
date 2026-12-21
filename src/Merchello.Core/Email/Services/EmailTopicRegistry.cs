@@ -10,8 +10,10 @@ using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
+using Merchello.Core.Notifications.Return;
 using Merchello.Core.Notifications.Reviews;
 using Merchello.Core.Notifications.Shipment;
+using Merchello.Core.Notifications.Subscription;
 
 namespace Merchello.Core.Email.Services;
 
@@ -178,6 +180,22 @@ public class EmailTopicRegistry : IEmailTopicRegistry
                 Category = "Shipping",
                 NotificationType = typeof(ShipmentStatusChangedNotification)
             },
+            [Constants.EmailTopics.ShipmentReadyForPickup] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.ShipmentReadyForPickup,
+                DisplayName = "Ready for Pickup",
+                Description = "Triggered when a Click & Collect local pickup order is marked ready for customer collection.",
+                Category = "Shipping",
+                NotificationType = typeof(ShipmentStatusChangedNotification)
+            },
+            [Constants.EmailTopics.ShipmentPickedUp] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.ShipmentPickedUp,
+                DisplayName = "Order Picked Up",
+                Description = "Triggered when staff confirm a Click & Collect local pickup order has been collected by the customer.",
+                Category = "Shipping",
+                NotificationType = typeof(ShipmentStatusChangedNotification)
+            },
             [Constants.EmailTopics.ShipmentCancelled] = new EmailTopic
             {
                 Topic = Constants.EmailTopics.ShipmentCancelled,
@@ -212,6 +230,22 @@ public class EmailTopicRegistry : IEmailTopicRegistry
                 Category = "Customers",
                 NotificationType = typeof(CustomerPasswordResetRequestedNotification)
             },
+            [Constants.EmailTopics.CustomerMarketingConfirmation] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.CustomerMarketingConfirmation,
+                DisplayName = "Marketing Opt-In Confirmation",
+                Description = "Triggered when double opt-in is enabled and a customer opts in to marketing communications. Contains a signed confirmation link.",
+                Category = "Customers",
+                NotificationType = typeof(CustomerMarketingConfirmationRequestedNotification)
+            },
+            [Constants.EmailTopics.CustomerAccountActivation] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.CustomerAccountActivation,
+                DisplayName = "Account Activation Invite",
+                Description = "Triggered when a merchant invites a migrated or unlinked customer to set a password and activate their account. Contains a signed single-use activation link.",
+                Category = "Customers",
+                NotificationType = typeof(CustomerAccountActivationRequestedNotification)
+            },
 
             // Inventory (typically admin-only emails)
             [Constants.EmailTopics.InventoryLowStock] = new EmailTopic
@@ -221,6 +255,14 @@ public class EmailTopicRegistry : IEmailTopicRegistry
                 Description = "Triggered when product stock falls below threshold. Use for admin alerts.",
                 Category = "Inventory",
                 NotificationType = typeof(LowStockNotification)
+            },
+            [Constants.EmailTopics.InventoryBackInStock] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.InventoryBackInStock,
+                DisplayName = "Back in Stock Alert",
+                Description = "Sent to waitlisted shoppers when an out-of-stock product returns to stock.",
+                Category = "Inventory",
+                NotificationType = typeof(BackInStockNotification)
             },
 
             // Checkout - Legacy (generic abandoned notification)
@@ -341,6 +383,122 @@ public class EmailTopicRegistry : IEmailTopicRegistry
                 Description = "Single follow-up reminder sent if the customer has not yet reviewed their recent order.",
                 Category = "Reviews",
                 NotificationType = typeof(ReviewInvitationEmailNotification)
+            },
+
+            // Returns (RMA)
+            [Constants.EmailTopics.ReturnRequested] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.ReturnRequested,
+                DisplayName = "Return Requested",
+                Description = "Triggered when a customer or staff member submits a new Return Merchandise Authorization (RMA).",
+                Category = "Returns",
+                NotificationType = typeof(ReturnRequestedNotification)
+            },
+            [Constants.EmailTopics.ReturnApproved] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.ReturnApproved,
+                DisplayName = "Return Approved",
+                Description = "Triggered when a return request is approved with RMA shipping instructions.",
+                Category = "Returns",
+                NotificationType = typeof(ReturnApprovedNotification)
+            },
+            [Constants.EmailTopics.ReturnRejected] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.ReturnRejected,
+                DisplayName = "Return Rejected",
+                Description = "Triggered when a return request is declined with a rejection reason.",
+                Category = "Returns",
+                NotificationType = typeof(ReturnRejectedNotification)
+            },
+            [Constants.EmailTopics.ReturnReceived] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.ReturnReceived,
+                DisplayName = "Return Received",
+                Description = "Triggered when returned merchandise is received and inspected at the warehouse.",
+                Category = "Returns",
+                NotificationType = typeof(ReturnReceivedNotification)
+            },
+            [Constants.EmailTopics.ReturnRefunded] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.ReturnRefunded,
+                DisplayName = "Return Settled / Refunded",
+                Description = "Triggered when a return refund, store credit, or exchange settlement is completed.",
+                Category = "Returns",
+                NotificationType = typeof(ReturnRefundedNotification)
+            },
+            [Constants.EmailTopics.ReturnStatusChanged] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.ReturnStatusChanged,
+                DisplayName = "Return Status Changed",
+                Description = "Triggered whenever a return transitions between RMA lifecycle states.",
+                Category = "Returns",
+                NotificationType = typeof(ReturnStatusChangedNotification)
+            },
+
+            // Subscriptions
+            [Constants.EmailTopics.SubscriptionCreated] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.SubscriptionCreated,
+                DisplayName = "Subscription Created",
+                Description = "Triggered when a customer starts a recurring subscription.",
+                Category = "Subscriptions",
+                NotificationType = typeof(SubscriptionCreatedNotification)
+            },
+            [Constants.EmailTopics.SubscriptionRenewed] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.SubscriptionRenewed,
+                DisplayName = "Subscription Renewed",
+                Description = "Triggered when a recurring subscription billing cycle renews and generates an invoice.",
+                Category = "Subscriptions",
+                NotificationType = typeof(SubscriptionRenewedNotification)
+            },
+            [Constants.EmailTopics.SubscriptionPaymentFailed] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.SubscriptionPaymentFailed,
+                DisplayName = "Subscription Payment Failed",
+                Description = "Triggered when a recurring subscription charge fails (dunning alert).",
+                Category = "Subscriptions",
+                NotificationType = typeof(SubscriptionPaymentFailedNotification)
+            },
+            [Constants.EmailTopics.SubscriptionTrialEnding] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.SubscriptionTrialEnding,
+                DisplayName = "Subscription Trial Ending",
+                Description = "Triggered shortly before a subscription free trial ends and regular billing begins.",
+                Category = "Subscriptions",
+                NotificationType = typeof(SubscriptionTrialEndingNotification)
+            },
+            [Constants.EmailTopics.SubscriptionPaused] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.SubscriptionPaused,
+                DisplayName = "Subscription Paused",
+                Description = "Triggered when a recurring subscription is paused.",
+                Category = "Subscriptions",
+                NotificationType = typeof(SubscriptionPausedNotification)
+            },
+            [Constants.EmailTopics.SubscriptionResumed] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.SubscriptionResumed,
+                DisplayName = "Subscription Resumed",
+                Description = "Triggered when a paused or scheduled-cancel subscription resumes active billing.",
+                Category = "Subscriptions",
+                NotificationType = typeof(SubscriptionResumedNotification)
+            },
+            [Constants.EmailTopics.SubscriptionCancelled] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.SubscriptionCancelled,
+                DisplayName = "Subscription Cancelled",
+                Description = "Triggered when a subscription is cancelled immediately or scheduled to cancel at period end.",
+                Category = "Subscriptions",
+                NotificationType = typeof(SubscriptionCancelledNotification)
+            },
+            [Constants.EmailTopics.SubscriptionEnded] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.SubscriptionEnded,
+                DisplayName = "Subscription Ended",
+                Description = "Triggered when a recurring subscription reaches the end of its lifecycle.",
+                Category = "Subscriptions",
+                NotificationType = typeof(SubscriptionEndedNotification)
             }
         };
     }

@@ -53,6 +53,18 @@ public class WebhookSubscriptionDbMapping : IEntityTypeConfiguration<WebhookSubs
         builder.Property(x => x.LastErrorMessage)
             .HasMaxLength(2000);
 
+        builder.Property(x => x.ConsecutiveFailures)
+            .IsRequired()
+            .HasDefaultValue(0);
+
+        builder.Property(x => x.AutoDisabledAtUtc)
+            .HasConversion(
+                v => v,
+                v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : null);
+
+        builder.Property(x => x.AutoDisabledReason)
+            .HasMaxLength(500);
+
         builder.Property(x => x.DateCreated)
             .HasConversion(v => v, v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
 

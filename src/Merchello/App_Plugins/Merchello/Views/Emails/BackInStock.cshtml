@@ -1,0 +1,70 @@
+@using Merchello.Core.Email.Models
+@using Merchello.Core.Notifications.Inventory
+@using Merchello.Email.Extensions
+@using Merchello.Email.Services
+@model EmailModel<BackInStockNotification>
+@{
+    var n = Model.Notification;
+    var heading = $"{n.ProductName} Is Back in Stock!";
+    var preheader = $"Good news — {n.ProductName} is available again at {Model.Store.Name}";
+    var mjml = Html.Mjml() as MjmlHelper;
+}
+
+@Html.Mjml().EmailStart(heading, preheader)
+
+@Html.Mjml().Header(Model.Store)
+
+<mj-section>
+  <mj-column>
+    @Html.Mjml().Heading(heading)
+    <mj-text>
+      Good news! An item on your waitlist at <strong>@Model.Store.Name</strong> is back in stock and ready to order.
+    </mj-text>
+  </mj-column>
+</mj-section>
+
+<mj-section padding="8px 20px">
+  <mj-column background-color="#f8f9fa" border-radius="8px" padding="16px">
+    @if (!string.IsNullOrWhiteSpace(n.ImageUrl))
+    {
+      <mj-image src="@n.ImageUrl" alt="@n.ProductName" width="180px" border-radius="6px" padding="0 0 12px 0" />
+    }
+    <mj-text font-size="16px" font-weight="bold" padding="0 0 4px 0">
+      @n.ProductName
+    </mj-text>
+    @if (!string.IsNullOrWhiteSpace(n.VariantName))
+    {
+      <mj-text font-size="14px" color="#666666" padding="0 0 4px 0">
+        @n.VariantName
+      </mj-text>
+    }
+    @if (!string.IsNullOrWhiteSpace(n.FormattedPrice))
+    {
+      <mj-text font-size="15px" font-weight="bold" padding="4px 0 0 0">
+        @n.FormattedPrice
+      </mj-text>
+    }
+  </mj-column>
+</mj-section>
+
+@if (!string.IsNullOrWhiteSpace(n.ProductUrl))
+{
+<mj-section>
+  <mj-column>
+    @Html.Mjml().Button("Shop Now", n.ProductUrl)
+  </mj-column>
+</mj-section>
+}
+
+<mj-section>
+  <mj-column>
+    <mj-text font-size="12px" color="#777777">
+      Popular items can sell out quickly. You received this one-time alert because you asked to be notified when this item returned to stock.
+    </mj-text>
+  </mj-column>
+</mj-section>
+
+@(mjml != null
+    ? mjml.Footer(Model.Store, n.UnsubscribeUrl, "Don't want back-in-stock waitlist alerts?")
+    : Html.Mjml().Footer(Model.Store, n.UnsubscribeUrl))
+@Html.Mjml().EmailEnd()

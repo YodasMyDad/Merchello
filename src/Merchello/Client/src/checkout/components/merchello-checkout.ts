@@ -1,15 +1,18 @@
 import { html, nothing, type TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { CheckoutEngine } from "../engine/checkout-engine.js";
-import type { CheckoutInitialPayload, UpsellSuggestionDto } from "../types/checkout.types.js";
-import { formatCurrency } from "../utils/formatting.js";
+import type { CheckoutInitialPayload, CheckoutShippingOptionDto, UpsellSuggestionDto, WarehousePickupHoursEntryDto } from "../types/checkout.types.js";
+import { findMatchingSavedAddressId } from "../utils/saved-addresses.js";
 import { buildUpsellElementStyle, isValidRedirectUrl } from "../utils/security.js";
+import { noticeIcons, renderSelectField, selectChevronIcon } from "./form-fields.js";
 import { LightDomElement } from "./light-dom-element.js";
 import "./merchello-address-form.js";
 import "./merchello-contact-section.js";
 import "./merchello-express-checkout.js";
 import "./merchello-forgot-password-modal.js";
+import "./merchello-order-notes-section.js";
 import "./merchello-order-summary.js";
+import "./merchello-billing-section.js";
 import "./merchello-payment-section.js";
 import "./merchello-shipping-section.js";
 import "./merchello-terms-modal.js";
@@ -111,7 +114,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
       this.requestUpdate();
       // Trigger child re-renders since children share engine reference
       this.querySelectorAll<LightDomElement>(
-        "merchello-contact-section, merchello-address-form, merchello-shipping-section, merchello-payment-section, merchello-order-summary, merchello-terms-modal, merchello-forgot-password-modal",
+        "merchello-contact-section, merchello-address-form, merchello-shipping-section, merchello-order-notes-section, merchello-billing-section, merchello-payment-section, merchello-order-summary, merchello-terms-modal, merchello-forgot-password-modal",
       ).forEach((child) => child.requestUpdate());
     });
   }
@@ -129,24 +132,35 @@ export class MerchelloCheckoutElement extends LightDomElement {
     await this.updateComplete;
     const childUpdates = Array.from(
       this.querySelectorAll<LightDomElement>(
-        "merchello-contact-section, merchello-address-form, merchello-shipping-section, merchello-payment-section",
+        "merchello-contact-section, merchello-address-form, merchello-shipping-section, merchello-order-notes-section, merchello-billing-section, merchello-payment-section",
       ),
     ).map((child) => child.updateComplete);
     await Promise.allSettled(childUpdates);
 
     const s = this.engine?.state;
     if (!s) return;
-    const firstInvalid = this.querySelector<HTMLElement>('[aria-invalid="true"]');
+    const behavior: ScrollBehavior = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+
+    // 1. First invalid field (document order) — focus it so the shopper can fix it immediately.
+    // Scoped to the form: the order summary (discount / gift card inputs) precedes it in the DOM and
+    // must never steal focus from the field that actually blocked the order.
+    const firstInvalid = this.querySelector<HTMLElement>('form [aria-invalid="true"]');
     if (firstInvalid) {
-      firstInvalid.scrollIntoView({ behavior: "smooth", block: "center" });
-      firstInvalid.focus();
-    } else if (s.paymentError) {
-      const paymentHeading = this.querySelector<HTMLElement>("#checkout-payment-heading");
-      paymentHeading?.scrollIntoView({ behavior: "smooth", block: "center" });
-    } else if (s.generalError) {
-      const firstAlert = this.querySelector<HTMLElement>('[role="alert"]');
-      firstAlert?.scrollIntoView({ behavior: "smooth", block: "center" });
+      firstInvalid.scrollIntoView({ behavior, block: "center" });
+      firstInvalid.focus({ preventScroll: true });
+      return;
     }
+
+    // 2. Section-level problem (no shipping method, no payment method, payment declined) — shown inside its section.
+    // 3. Anything else lands in the banner at the top of the form.
+    if (!s.paymentError && !s.generalError) return;
+    const anchor =
+      this.querySelector<HTMLElement>("[data-checkout-error-anchor]") ??
+      this.querySelector<HTMLElement>('[role="alert"]');
+    anchor?.scrollIntoView({ behavior, block: "center" });
+    // The pay button drops focus while it is disabled for the attempt. Put it on the message so keyboard
+    // and screen reader users carry on from the section they need to fix, not from the top of the page.
+    anchor?.focus({ preventScroll: true });
   }
 
   private _resolveStoreHomeUrl(): string {
@@ -162,17 +176,20 @@ export class MerchelloCheckoutElement extends LightDomElement {
 
     if (this._bootError) {
       return html`
-        <div role="alert" class="w-full max-w-lg mx-auto my-12 rounded-xl border border-red-200 bg-red-50 p-6 text-center">
-          <p class="text-sm font-medium text-red-800">${this._bootError}</p>
-          <a href=${storeHomeUrl} class="mt-4 inline-block text-sm text-accent underline">Return to store</a>
+        <div role="alert" class="w-full max-w-lg mx-auto my-12 px-4 text-center">
+          <div class="checkout-notice checkout-notice--error text-start">
+            ${noticeIcons.error}
+            <p class="font-medium">${this._bootError}</p>
+          </div>
+          <a href=${storeHomeUrl} class="mt-5 inline-flex checkout-link">Return to store</a>
         </div>
       `;
     }
 
     if (!this.engine) {
       return html`
-        <div class="w-full py-10 space-y-4">
-          <div class="h-12 checkout-skeleton rounded-lg"></div>
+        <div class="w-full py-10 space-y-4" aria-hidden="true">
+          <div class="h-14 checkout-skeleton rounded-lg"></div>
           <div class="h-40 checkout-skeleton rounded-lg"></div>
           <div class="h-40 checkout-skeleton rounded-lg"></div>
         </div>
@@ -180,41 +197,34 @@ export class MerchelloCheckoutElement extends LightDomElement {
     }
 
     const s = this.engine.state;
+    const savedShippingAddressId = findMatchingSavedAddressId(s.savedAddresses, s.shippingAddress);
     if (s.basket.isEmpty || s.basket.lineItems.length === 0) {
       return html`
-        <div role="status" class="w-full max-w-lg mx-auto my-12 rounded-xl border border-gray-200 bg-white p-8 text-center">
-          <h2 class="font-heading text-xl font-semibold text-gray-900">
+        <div role="status" class="w-full max-w-md mx-auto my-16 px-4 text-center">
+          <div class="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-full bg-gray-100 text-gray-500">
+            <svg class="h-7 w-7" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"></path>
+            </svg>
+          </div>
+          <h2 class="font-heading text-2xl font-semibold text-gray-900">
             ${this.engine.t("checkout.emptyBasketTitle", "Your basket is empty")}
           </h2>
-          <p class="mt-2 text-sm text-gray-600">
+          <p class="mt-2 text-[0.9375rem] text-gray-600">
             ${this.engine.t("checkout.emptyBasketMessage", "Add items to your basket before checking out.")}
           </p>
-          <a href=${storeHomeUrl} class="mt-5 inline-flex items-center justify-center checkout-button-primary px-6 py-2.5 text-sm font-medium">
+          <a href=${storeHomeUrl} class="mt-6 inline-flex checkout-button-primary px-6 py-3 text-[0.9375rem]">
             ${this.engine.t("checkout.returnToStore", "Return to store")}
           </a>
         </div>
       `;
     }
 
-    const isSubmitting = s.phase === "submitting" || s.phase === "redirecting";
-    const totalLabel =
-      s.appliedGiftCards.length > 0
-        ? s.formattedRemainingBalanceDue ||
-          formatCurrency(
-            s.remainingBalanceDue,
-            s.basket.displayCurrencySymbol || s.basket.currencySymbol,
-            s.currencyDecimalPlaces,
-            s.culture,
-          )
-        : s.basket.formattedDisplayTotal ||
-          formatCurrency(
-            s.basket.displayTotal,
-            s.basket.displayCurrencySymbol || s.basket.currencySymbol,
-            s.currencyDecimalPlaces,
-            s.culture,
-          );
     const showInterstitial = this.engine.showInterstitial;
-    const showMobilePayBar = !showInterstitial && !this.engine.isWidgetOwnedSubmit;
+    // Errors that belong to a section (shipping / payment selection) render inside that section,
+    // next to the control that fixes them. Only unscoped errors use the banner at the top.
+    const bannerError = showInterstitial || !this.engine.generalErrorScope ? s.generalError : "";
+    const hasRecoveryWarnings = s.recoveryWarnings.length > 0;
+    const pendingDiscountCode = this.engine.visiblePendingDiscountCode;
 
     return html`
       <!-- Accessible screen reader announcements -->
@@ -239,23 +249,20 @@ export class MerchelloCheckoutElement extends LightDomElement {
         </aside>
 
         <!-- Left Column: Delivery-First Checkout Flow -->
-        <div class="order-last lg:order-first lg:col-span-7 pt-6 lg:pt-8 lg:pe-10 ${showMobilePayBar ? "pb-32 lg:pb-10" : "pb-10"}">
+        <div class="order-last lg:order-first lg:col-span-7 pt-7 lg:pt-9 lg:pe-10 pb-12">
           <!-- Abandoned Cart Recovery Banner -->
           ${s.recoveryNotice || s.recoveryWarnings.length > 0
             ? html`
                 <div
                   role="status"
-                  class="mb-6 rounded-xl border ${s.recoveryWarnings.length > 0
-                    ? "border-amber-200 bg-amber-50"
-                    : "border-blue-200 bg-blue-50"} p-4 flex items-start justify-between gap-3"
+                  class="mb-7 checkout-notice ${hasRecoveryWarnings ? "checkout-notice--warning" : "checkout-notice--info"}"
                 >
-                  <div class="space-y-1">
-                    ${s.recoveryNotice
-                      ? html`<p class="text-sm font-medium ${s.recoveryWarnings.length > 0 ? "text-amber-900" : "text-blue-900"}">${s.recoveryNotice}</p>`
-                      : nothing}
-                    ${s.recoveryWarnings.length > 0
+                  ${hasRecoveryWarnings ? noticeIcons.warning : noticeIcons.info}
+                  <div class="flex-1 min-w-0 space-y-1">
+                    ${s.recoveryNotice ? html`<p class="font-medium">${s.recoveryNotice}</p>` : nothing}
+                    ${hasRecoveryWarnings
                       ? html`
-                          <ul class="list-disc ps-4 space-y-0.5 text-xs text-amber-800">
+                          <ul class="list-disc ps-4 space-y-0.5 text-[0.8125rem]">
                             ${s.recoveryWarnings.map((warning) => html`<li>${warning}</li>`)}
                           </ul>
                         `
@@ -265,7 +272,35 @@ export class MerchelloCheckoutElement extends LightDomElement {
                     type="button"
                     @click=${() => this.engine!.dismissRecoveryNotice()}
                     aria-label=${this.engine.t("checkout.dismissRecoveryNotice", "Dismiss recovery notice")}
-                    class="flex-shrink-0 text-gray-500 hover:text-gray-800"
+                    class="flex-shrink-0 -m-2 p-2 rounded-md opacity-70 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+                    </svg>
+                  </button>
+                </div>
+              `
+            : nothing}
+
+          <!-- Pending Shareable Discount Code Banner -->
+          ${pendingDiscountCode
+            ? html`
+                <div role="status" class="mb-7 checkout-notice checkout-notice--info" data-testid="pending-discount-banner">
+                  ${noticeIcons.info}
+                  <div class="flex-1 min-w-0">
+                    <p class="font-medium">
+                      ${this.engine.t(
+                        "checkout.pendingDiscountCodeNotice",
+                        'Discount code "{0}" will apply automatically once eligibility requirements are met.',
+                        pendingDiscountCode,
+                      )}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    @click=${() => this.engine!.dismissPendingDiscountNotice()}
+                    aria-label=${this.engine.t("checkout.dismissPendingDiscountAria", "Dismiss discount code notice")}
+                    class="flex-shrink-0 -m-2 p-2 rounded-md opacity-70 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                   >
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
@@ -276,13 +311,11 @@ export class MerchelloCheckoutElement extends LightDomElement {
             : nothing}
 
           <!-- General Error Banner (shown on both interstitial and checkout form) -->
-          ${s.generalError
+          ${bannerError
             ? html`
-                <div role="alert" class="mb-6 rounded-xl border border-red-200 bg-red-50 p-4 flex items-start gap-2.5">
-                  <svg class="w-5 h-5 text-red-600 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
-                  </svg>
-                  <p class="text-sm text-red-800">${s.generalError}</p>
+                <div role="alert" tabindex="-1" data-checkout-error-anchor class="mb-7 checkout-notice checkout-notice--error">
+                  ${noticeIcons.error}
+                  <p class="font-medium">${bannerError}</p>
                 </div>
               `
             : nothing}
@@ -290,8 +323,8 @@ export class MerchelloCheckoutElement extends LightDomElement {
           ${showInterstitial
             ? this._renderInterstitialUpsells(s.upsells.interstitial)
             : html`
-                <!-- 1. Express Checkout (Apple Pay, Google Pay, PayPal, Link — hidden for zero-total orders) -->
-                ${!this.engine.isZeroTotalOrder
+                <!-- 1. Express Checkout (Apple Pay, Google Pay, PayPal, Link — hidden for zero-total or local pickup orders) -->
+                ${!this.engine.isZeroTotalOrder && !this.engine.isLocalPickup
                   ? html`<merchello-express-checkout .engine=${this.engine}></merchello-express-checkout>`
                   : nothing}
 
@@ -302,51 +335,108 @@ export class MerchelloCheckoutElement extends LightDomElement {
                   <!-- 2. Contact & Account -->
                   <merchello-contact-section .engine=${this.engine}></merchello-contact-section>
 
-                  <!-- 3. Delivery Address (Shopify Delivery-first — hidden when no shipping is required) -->
+                  <!-- 3. Delivery (Ship vs Pick up in store when pickup locations exist) -->
                   ${s.requiresShipping
                     ? html`
                         <section class="checkout-section" aria-labelledby="checkout-delivery-heading">
-                          <h2 id="checkout-delivery-heading" class="font-heading text-lg font-semibold text-gray-900 mb-3">
-                            ${this.engine.t("checkout.delivery", "Delivery")}
-                          </h2>
-                          ${s.isLoggedIn && s.savedAddresses.length > 0
+                          <div class="checkout-section-header">
+                            <h2 id="checkout-delivery-heading" class="checkout-section-title">
+                              ${this.engine.t("checkout.delivery", "Delivery")}
+                            </h2>
+                          </div>
+
+                          ${s.hasPickupLocations
                             ? html`
-                                <div class="mb-3">
-                                  <label for="checkout-saved-shipping-address" class="block text-xs font-medium text-gray-600 mb-1">
-                                    ${this.engine.t("checkout.useSavedAddress", "Use a saved address")}
+                                <div
+                                  class="checkout-choice-cards mb-5"
+                                  role="radiogroup"
+                                  aria-label=${this.engine.t("checkout.deliveryMethod", "Delivery method")}
+                                >
+                                  <label class="checkout-choice-card ${!this.engine.isLocalPickup ? "checkout-choice-card--selected" : ""}">
+                                    <input
+                                      id="checkout-fulfillment-ship"
+                                      type="radio"
+                                      name="checkout-fulfillment-mode"
+                                      value="ship"
+                                      .checked=${!this.engine.isLocalPickup}
+                                      ?disabled=${s.isUpdatingFulfillmentMode}
+                                      @change=${() => void this.engine!.setFulfillmentMode("ship")}
+                                    />
+                                    <span class="checkout-choice-card-meta">
+                                      <span class="checkout-choice-title">${this.engine.t("checkout.shipToAddress", "Ship")}</span>
+                                    </span>
+                                    <span class="checkout-choice-icon">
+                                      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M3 16.5v-9A1.5 1.5 0 014.5 6h9A1.5 1.5 0 0115 7.5V16.5m0 0h4.5a1.5 1.5 0 001.5-1.5v-3.172a1.5 1.5 0 00-.44-1.06l-2.328-2.329A1.5 1.5 0 0017.172 8H15m0 8.5a2 2 0 11-4 0m4 0H9m0 0a2 2 0 11-4 0m4 0H5"></path>
+                                      </svg>
+                                    </span>
                                   </label>
-                                  <select
-                                    id="checkout-saved-shipping-address"
-                                    class="checkout-input-compact bg-white w-full"
-                                    @change=${(e: Event) => {
-                                      const selectEl = e.target as HTMLSelectElement;
-                                      const val = selectEl.value;
-                                      if (val) {
-                                        void this.engine!.applySavedAddress("shipping", val);
-                                        selectEl.value = "";
-                                      }
-                                    }}
-                                  >
-                                    <option value="">${this.engine.t("checkout.selectSavedAddress", "Select a saved address...")}</option>
-                                    ${s.savedAddresses.map(
-                                      (addr) => html`
-                                        <option value=${addr.id}>
-                                          ${addr.label || addr.name || addr.addressOne || this.engine!.t("checkout.savedAddress", "Saved address")} — ${[addr.addressOne, addr.townCity, addr.postalCode].filter(Boolean).join(", ")}
-                                        </option>
-                                      `,
-                                    )}
-                                  </select>
+                                  <label class="checkout-choice-card ${this.engine.isLocalPickup ? "checkout-choice-card--selected" : ""}">
+                                    <input
+                                      id="checkout-fulfillment-pickup"
+                                      type="radio"
+                                      name="checkout-fulfillment-mode"
+                                      value="pickup"
+                                      .checked=${this.engine.isLocalPickup}
+                                      ?disabled=${s.isUpdatingFulfillmentMode}
+                                      @change=${() => void this.engine!.setFulfillmentMode("pickup")}
+                                    />
+                                    <span class="checkout-choice-card-meta">
+                                      <span class="checkout-choice-title">${this.engine.t("checkout.pickUpInStore", "Pick up in store")}</span>
+                                      <span class="checkout-choice-card-badge">${this.engine.t("checkout.free", "FREE")}</span>
+                                    </span>
+                                    <span class="checkout-choice-icon">
+                                      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M3 9.75L4.5 4.5h15L21 9.75M3 9.75v9.75A1.5 1.5 0 004.5 21h15a1.5 1.5 0 001.5-1.5V9.75M3 9.75h18M9 21v-6a1.5 1.5 0 011.5-1.5h3A1.5 1.5 0 0115 15v6"></path>
+                                      </svg>
+                                    </span>
+                                  </label>
                                 </div>
                               `
                             : nothing}
-                          <merchello-address-form
-                            .engine=${this.engine}
-                            addressType="shipping"
-                            ?requirePhone=${s.billingSameAsShipping && s.isBillingPhoneRequired}
-                          ></merchello-address-form>
+
+                          ${this.engine.isLocalPickup
+                            ? this._renderPickupLocations(s.pickupLocations)
+                            : html`
+                                ${s.isLoggedIn && !this.engine.isGuestOnlyMode && s.savedAddresses.length > 0
+                                  ? html`
+                                      <div class="mb-3.5">
+                                        ${renderSelectField({
+                                          id: "checkout-saved-shipping-address",
+                                          label: this.engine.t("checkout.useSavedAddress", "Use a saved address"),
+                                          value: savedShippingAddressId,
+                                          onChange: (e: Event) => {
+                                            const selectEl = e.target as HTMLSelectElement;
+                                            const val = selectEl.value;
+                                            if (val) {
+                                              void this.engine!.applySavedAddress("shipping", val);
+                                            } else {
+                                              selectEl.value = savedShippingAddressId;
+                                            }
+                                          },
+                                          options: [
+                                            html`<option value="">${this.engine.t("checkout.selectSavedAddress", "Select a saved address...")}</option>`,
+                                            ...s.savedAddresses.map(
+                                              (addr) => html`
+                                                <option value=${addr.id} ?selected=${addr.id === savedShippingAddressId}>
+                                                  ${addr.label || addr.name || addr.addressOne || this.engine!.t("checkout.savedAddress", "Saved address")} — ${[addr.addressOne, addr.townCity, addr.postalCode].filter(Boolean).join(", ")}
+                                                </option>
+                                              `,
+                                            ),
+                                          ],
+                                        })}
+                                      </div>
+                                    `
+                                  : nothing}
+                                <merchello-address-form
+                                  .engine=${this.engine}
+                                  addressType="shipping"
+                                  ?requirePhone=${s.billingSameAsShipping && s.isBillingPhoneRequired}
+                                ></merchello-address-form>
+                              `}
                         </section>
                       `
-                    : nothing}
+                    : html`<merchello-billing-section .engine=${this.engine}></merchello-billing-section>`}
 
                   ${this._renderSlot("after-delivery")}
 
@@ -355,7 +445,15 @@ export class MerchelloCheckoutElement extends LightDomElement {
 
                   ${this._renderSlot("after-shipping")}
 
-                  <!-- 5. Payment, Saved Methods, Billing Address, Order Bumps & Terms -->
+                  <!-- 5. Billing Address: asked before payment, because the payment form is built from it -->
+                  ${s.requiresShipping
+                    ? html`<merchello-billing-section .engine=${this.engine}></merchello-billing-section>`
+                    : nothing}
+
+                  <!-- 5.5. Optional Order Notes, Delivery Instructions & Gift Mode -->
+                  <merchello-order-notes-section .engine=${this.engine}></merchello-order-notes-section>
+
+                  <!-- 6. Payment, Saved Methods, Order Bumps & Terms -->
                   <merchello-payment-section .engine=${this.engine}></merchello-payment-section>
 
                   ${this._renderSlot("after-payment")}
@@ -364,47 +462,165 @@ export class MerchelloCheckoutElement extends LightDomElement {
         </div>
       </div>
 
-      <!-- Mobile Sticky Action Bar -->
-      ${showMobilePayBar
-        ? html`
-            <div class="checkout-sticky-actions lg:hidden">
-              <div class="flex items-center justify-between mb-2">
-                <span class="text-sm text-gray-600">
-                  ${s.appliedGiftCards.length > 0
-                    ? this.engine.t("checkout.remainingDue", "Remaining due")
-                    : this.engine.t("checkout.total", "Total")}
-                </span>
-                <span class="text-lg font-semibold text-gray-900">${totalLabel}</span>
-              </div>
-              <button
-                type="button"
-                @click=${(e: Event) => this._onFormSubmit(e)}
-                class="w-full checkout-button-primary py-3 text-base font-semibold"
-                ?disabled=${this.engine.isBusy}
-                aria-busy=${isSubmitting ? "true" : "false"}
-              >
-                ${isSubmitting
-                  ? html`
-                      <span class="inline-flex items-center justify-center gap-2">
-                        <svg class="animate-spin h-5 w-5" viewBox="0 0 24 24">
-                          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"></circle>
-                          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
-                        </svg>
-                        <span>${this.engine.t("checkout.processing", "Processing...")}</span>
-                      </span>
-                    `
-                  : this.engine.isZeroTotalOrder
-                    ? html`<span>${this.engine.t("checkout.completeOrder", "Complete Order")}</span>`
-                    : html`<span>${this.engine.formatPayButtonLabel(totalLabel)}</span>`}
-              </button>
-            </div>
-          `
-        : nothing}
-
       <!-- Modals -->
       <merchello-terms-modal .engine=${this.engine}></merchello-terms-modal>
       <merchello-forgot-password-modal .engine=${this.engine}></merchello-forgot-password-modal>
     `;
+  }
+
+  private _renderPickupLocations(locations: CheckoutShippingOptionDto[]): TemplateResult {
+    const s = this.engine!.state;
+    const selectedId = s.selectedPickupWarehouseId;
+    const pickupErrors = s.basket.errors.filter((e) => e.isShippingError || e.isStockError);
+
+    return html`
+      <div class="space-y-3" data-pickup-locations>
+        <div class="flex items-center justify-between gap-2">
+          <h3 class="text-sm font-semibold text-gray-900">
+            ${this.engine!.t("checkout.pickupLocation", "Pickup location")}
+          </h3>
+          ${s.isUpdatingFulfillmentMode
+            ? html`<span class="text-xs text-gray-500">${this.engine!.t("checkout.updating", "Updating...")}</span>`
+            : nothing}
+        </div>
+
+        ${s.shippingError
+          ? html`
+              <div role="alert" data-checkout-error-anchor tabindex="-1" class="checkout-notice checkout-notice--error">
+                ${noticeIcons.error}
+                <p class="font-medium">${s.shippingError}</p>
+              </div>
+            `
+          : nothing}
+
+        ${pickupErrors.length > 0
+          ? html`
+              <div role="alert" data-checkout-error-anchor tabindex="-1" class="checkout-notice checkout-notice--warning">
+                ${noticeIcons.warning}
+                <ul class="list-disc ps-4 space-y-0.5 text-[0.8125rem]">
+                  ${pickupErrors.map((err) => html`<li>${err.message}</li>`)}
+                </ul>
+              </div>
+            `
+          : nothing}
+
+        <div class="checkout-choice-group" role="radiogroup" aria-label=${this.engine!.t("checkout.pickupLocation", "Pickup location")}>
+          ${locations.map((loc) => {
+            const warehouseId = loc.pickupWarehouseId ?? "";
+            const isAvailable = loc.isAvailable !== false;
+            const isSelected = Boolean(warehouseId && selectedId === warehouseId && isAvailable);
+            const openHours = this._formatPickupHours(loc.pickupOperatingHours);
+
+            return html`
+              <label
+                class="checkout-choice ${isSelected ? "checkout-choice--selected" : ""} ${!isAvailable ? "checkout-choice--disabled" : ""}"
+                data-pickup-location=${warehouseId}
+              >
+                <input
+                  type="radio"
+                  name="checkout-pickup-location"
+                  value=${warehouseId}
+                  .checked=${isSelected}
+                  ?disabled=${!isAvailable || s.isUpdatingFulfillmentMode}
+                  @change=${() => void this.engine!.selectPickupLocation(warehouseId)}
+                />
+                <div class="flex-1 min-w-0">
+                  <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span class="checkout-choice-title">${loc.name}</span>
+                  </div>
+                  ${loc.pickupAddressSummary
+                    ? html`<p class="checkout-choice-description">${loc.pickupAddressSummary}</p>`
+                    : nothing}
+                  ${isAvailable && loc.expectedReadyTimeLabel
+                    ? html`<p class="checkout-choice-description font-medium !text-gray-700">${loc.expectedReadyTimeLabel}</p>`
+                    : nothing}
+                  ${isAvailable && loc.hasBackorderedItems
+                    ? html`<p class="checkout-choice-description font-medium !text-amber-700">
+                        ${this.engine!.t("checkout.pickupBackorderNotice", "Some items are on backorder — ready time may be longer")}
+                      </p>`
+                    : nothing}
+                  ${!isAvailable && loc.unavailableReason
+                    ? html`<p class="checkout-choice-description !text-error">${loc.unavailableReason}</p>`
+                    : nothing}
+                  ${isSelected && loc.pickupInstructions
+                    ? html`<p class="checkout-choice-description !mt-2">${loc.pickupInstructions}</p>`
+                    : nothing}
+                  ${isSelected && openHours.length > 0
+                    ? html`
+                        <div class="checkout-choice-description !mt-2 space-y-0.5">
+                          ${openHours.map((line) => html`<div>${line}</div>`)}
+                        </div>
+                      `
+                    : nothing}
+                </div>
+                <span class="checkout-choice-price ${isAvailable ? "checkout-text-success" : ""}">
+                  ${isAvailable
+                    ? this.engine!.t("checkout.free", "FREE")
+                    : this.engine!.t("checkout.pickupUnavailable", "Out of stock")}
+                </span>
+              </label>
+            `;
+          })}
+        </div>
+
+        <p class="text-[0.8125rem] text-gray-600">
+          ${this.engine!.t("checkout.pickupWaitForEmail", "We'll send you an email as soon as your order is ready for pickup.")}
+        </p>
+      </div>
+    `;
+  }
+
+  private _formatPickupHours(hours?: WarehousePickupHoursEntryDto[] | null): string[] {
+    if (!hours || hours.length === 0) return [];
+    const locale = this.engine?.state.culture || undefined;
+    let formatter: Intl.DateTimeFormat | null = null;
+    try {
+      formatter = new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" });
+    } catch {
+      formatter = null;
+    }
+
+    const fallbackDays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const formatDay = (dayOfWeek: number): string => {
+      if (formatter && dayOfWeek >= 0 && dayOfWeek <= 6) {
+        // 2024-01-07 is a Sunday (UTC); offset by dayOfWeek gives exact weekday name in locale.
+        return formatter.format(new Date(Date.UTC(2024, 0, 7 + dayOfWeek)));
+      }
+      return fallbackDays[dayOfWeek] ?? "";
+    };
+
+    const ordered = hours
+      .filter((h) => h.isOpen && h.openTime && h.closeTime)
+      .sort((a, b) => {
+        const rankA = a.dayOfWeek === 0 ? 7 : a.dayOfWeek;
+        const rankB = b.dayOfWeek === 0 ? 7 : b.dayOfWeek;
+        return rankA - rankB;
+      });
+
+    const lines: string[] = [];
+    let idx = 0;
+    while (idx < ordered.length) {
+      const start = ordered[idx];
+      const range = `${start.openTime}–${start.closeTime}`;
+      let endIdx = idx;
+      while (endIdx + 1 < ordered.length) {
+        const prev = ordered[endIdx];
+        const next = ordered[endIdx + 1];
+        const prevRank = prev.dayOfWeek === 0 ? 7 : prev.dayOfWeek;
+        const nextRank = next.dayOfWeek === 0 ? 7 : next.dayOfWeek;
+        if (nextRank === prevRank + 1 && `${next.openTime}–${next.closeTime}` === range) {
+          endIdx++;
+        } else {
+          break;
+        }
+      }
+
+      const startLabel = formatDay(start.dayOfWeek);
+      const endLabel = formatDay(ordered[endIdx].dayOfWeek);
+      lines.push(endIdx > idx ? `${startLabel}–${endLabel}: ${range}` : `${startLabel}: ${range}`);
+      idx = endIdx + 1;
+    }
+    return lines;
   }
 
   private _renderInterstitialUpsells(suggestions: UpsellSuggestionDto[]): TemplateResult {
@@ -418,6 +634,12 @@ export class MerchelloCheckoutElement extends LightDomElement {
 
     return html`
       <section class="space-y-6" aria-label=${this.engine!.t("checkout.beforeYouCheckout", "Before you checkout")}>
+        <!-- Offers can run long on a phone, so the way past them is always in view first. -->
+        <div class="flex justify-end -mb-4">
+          <button type="button" class="checkout-link text-sm py-2" @click=${() => this.engine!.dismissInterstitial()}>
+            ${this.engine!.t("checkout.continueToCheckout", "Continue to checkout")}
+          </button>
+        </div>
         ${visibleSuggestions.map((suggestion) => {
           const surface = suggestion.displayStyles?.checkoutInterstitial;
           const containerStyle = buildUpsellElementStyle(surface?.container);
@@ -435,7 +657,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
               style=${containerStyle || nothing}
             >
               <div>
-                <h2 class="font-heading text-xl font-semibold text-gray-900" style=${headingStyle || nothing}>
+                <h2 class="checkout-section-title" style=${headingStyle || nothing}>
                   ${suggestion.heading || this.engine!.t("checkout.beforeYouCheckout", "Before you checkout")}
                 </h2>
                 ${suggestion.message
@@ -468,29 +690,30 @@ export class MerchelloCheckoutElement extends LightDomElement {
 
                         return html`
                           <div
-                            class="rounded-xl border border-gray-200 bg-white p-4 flex flex-col gap-3"
+                            class="rounded-xl border border-gray-200 bg-surface p-4 flex flex-col gap-3"
                             style=${cardStyle || nothing}
                           >
                             ${product.imageUrl
                               ? html`
-                                  <div class="w-full h-36 rounded-lg overflow-hidden bg-gray-50">
-                                    <img src=${product.imageUrl} alt=${product.name} class="w-full h-full object-cover" />
+                                  <div class="w-full h-40 rounded-lg overflow-hidden bg-gray-100">
+                                    <img src=${product.imageUrl} alt=${product.name} loading="lazy" class="w-full h-full object-cover" />
                                   </div>
                                 `
                               : nothing}
                             <div class="flex-1">
-                              <h3 class="text-sm font-semibold text-gray-900" style=${nameStyle || nothing}>${product.name}</h3>
+                              <h3 class="text-[0.9375rem] font-semibold text-gray-900" style=${nameStyle || nothing}>${product.name}</h3>
                               <div class="flex items-baseline gap-2 mt-1">
                                 <span class="text-base font-semibold text-gray-900" style=${priceStyle || nothing}>${displayPrice}</span>
                                 ${showPreviousPrice
-                                  ? html`<span class="text-xs text-gray-400 line-through">${product.formattedPreviousPrice}</span>`
+                                  ? html`<span class="text-[0.8125rem] text-gray-500 line-through">${product.formattedPreviousPrice}</span>`
                                   : nothing}
                               </div>
                               ${product.hasVariants && product.variants && product.variants.length > 0
                                 ? html`
+                                    <div class="checkout-select mt-2.5">
                                     <select
                                       aria-label=${this.engine!.t("checkout.selectOptionFor", "Select option for {0}", product.name)}
-                                      class="checkout-input-compact mt-2 text-xs"
+                                      class="checkout-input-compact"
                                       style=${selectStyle || nothing}
                                       .value=${selectedVariant}
                                       @change=${(e: Event) =>
@@ -508,6 +731,8 @@ export class MerchelloCheckoutElement extends LightDomElement {
                                         `,
                                       )}
                                     </select>
+                                    ${selectChevronIcon}
+                                    </div>
                                   `
                                 : nothing}
                             </div>
@@ -516,7 +741,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
                               ?disabled=${!canAdd || isAdding}
                               @click=${() => void this.engine!.addUpsellProduct(product, suggestion.upsellRuleId)}
                               style=${!isAdded && buttonStyle ? buttonStyle : nothing}
-                              class="w-full checkout-button-primary py-2 text-sm"
+                              class="w-full checkout-button-primary py-3 text-[0.9375rem]"
                             >
                               ${isAdded
                                 ? this.engine!.t("checkout.addedToOrder", "Added to order")
@@ -534,12 +759,12 @@ export class MerchelloCheckoutElement extends LightDomElement {
           `;
         })}
 
-        <div class="pt-4 border-t border-gray-200">
+        <div class="pt-5 border-t border-gray-200">
           <button
             type="button"
             @click=${() => this.engine!.dismissInterstitial()}
             style=${firstSecondaryStyle || nothing}
-            class="w-full checkout-button-secondary py-3 text-sm"
+            class="w-full checkout-button-secondary py-3.5 text-base"
           >
             ${this.engine!.t("checkout.continueToCheckout", "Continue to checkout")}
           </button>

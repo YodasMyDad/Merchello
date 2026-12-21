@@ -16,6 +16,7 @@ import {
 import {
   canExportDataSyncEntity,
   getEntityLabel,
+  getFirstPermittedExportEntity,
   triggerBlobDownload,
 } from "@product-import-export/utils/data-sync-helpers.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
@@ -41,6 +42,7 @@ export class MerchelloDataSyncExportViewElement extends UmbElementMixin(LitEleme
   #pollFailureCount = 0;
   #isConnected = false;
   #loadGeneration = 0;
+  #userSelectedEntity = false;
 
   #handleStoreChanged = (): void => {
     if (!this.#isConnected) return;
@@ -80,7 +82,23 @@ export class MerchelloDataSyncExportViewElement extends UmbElementMixin(LitEleme
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    this._ensurePermittedEntity();
     window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
+  }
+
+  protected override willUpdate(changedProperties: Map<PropertyKey, unknown>): void {
+    super.willUpdate(changedProperties);
+    this._ensurePermittedEntity();
+  }
+
+  private _ensurePermittedEntity(): void {
+    if (this.#userSelectedEntity || this._canExport(this._selectedEntity)) {
+      return;
+    }
+    const firstPermitted = getFirstPermittedExportEntity(this.#permissions);
+    if (firstPermitted !== null) {
+      this._selectedEntity = firstPermitted;
+    }
   }
 
   override disconnectedCallback(): void {
@@ -267,22 +285,40 @@ export class MerchelloDataSyncExportViewElement extends UmbElementMixin(LitEleme
           </p>
 
           <div class="entity-grid">
-            ${entityOptions.map(
-              (opt) => html`
+            ${entityOptions.map((opt) => {
+              const canExport = this._canExport(opt.value);
+              const isSelected = this._selectedEntity === opt.value && canExport;
+              return html`
                 <button
                   type="button"
-                  class="entity-card ${this._selectedEntity === opt.value ? "selected" : ""}"
+                  class="entity-card ${isSelected ? "selected" : ""} ${!canExport ? "locked" : ""}"
+                  ?disabled=${!canExport}
+                  title=${!canExport
+                    ? localizeTerm(
+                        this,
+                        "merchelloImportExport_exportPermissionRequiredTooltip",
+                        "You do not have permission to export %0%.",
+                        opt.label,
+                      )
+                    : ""}
                   @click=${() => {
+                    if (!canExport) return;
+                    this.#userSelectedEntity = true;
                     this._selectedEntity = opt.value;
                   }}>
                   <div class="entity-card-head">
-                    <uui-icon name=${opt.icon}></uui-icon>
+                    <uui-icon name=${canExport ? opt.icon : "icon-lock"}></uui-icon>
                     <strong>${opt.label}</strong>
+                    ${!canExport
+                      ? html`<uui-tag look="secondary" class="locked-tag">
+                          ${localizeTerm(this, "merchelloImportExport_noPermissionBadge", "No permission")}
+                        </uui-tag>`
+                      : nothing}
                   </div>
                   <span>${opt.desc}</span>
                 </button>
-              `
-            )}
+              `;
+            })}
           </div>
 
           ${this._selectedEntity === DataSyncEntityType.Products
@@ -425,10 +461,20 @@ export class MerchelloDataSyncExportViewElement extends UmbElementMixin(LitEleme
       background: var(--uui-color-surface);
     }
 
+    .entity-card.locked {
+      opacity: 0.6;
+      cursor: not-allowed;
+      border-style: dashed;
+    }
+
     .entity-card-head {
       display: flex;
       align-items: center;
       gap: var(--uui-size-space-2);
+    }
+
+    .locked-tag {
+      margin-inline-start: auto;
     }
 
     .entity-card span {

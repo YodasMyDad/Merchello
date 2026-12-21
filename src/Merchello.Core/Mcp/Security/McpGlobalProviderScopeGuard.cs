@@ -9,7 +9,7 @@ namespace Merchello.Core.Mcp.Security;
 internal static class McpGlobalProviderScopeGuard
 {
     private const string ForbiddenMessage =
-        "Cannot test or simulate webhooks against a Global provider configuration from a store-scoped context without Default Store access.";
+        "Cannot test or simulate webhooks against a Global provider configuration without Administrator privileges or access to all active stores.";
 
     public static async Task<McpToolResult?> EnsureAllowedAsync(
         Guid? providerStoreId,
@@ -20,7 +20,13 @@ internal static class McpGlobalProviderScopeGuard
         IMerchelloPermissionEvaluator? permissionEvaluator,
         CancellationToken ct)
     {
-        if (!ProviderSettingsMaskingHelper.IsCrossingGlobalToStoreOverride(providerStoreId, storeContext))
+        var requiresGlobalAuthorization =
+            ProviderSettingsMaskingHelper.IsCrossingGlobalToStoreOverride(providerStoreId, storeContext) ||
+            (storeContext != null &&
+             !providerStoreId.HasValue &&
+             ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext) == null);
+
+        if (!requiresGlobalAuthorization)
         {
             return null;
         }

@@ -40,7 +40,7 @@ export class MerchelloStarRatingElement extends LitElement {
   culture = "";
 
   @property({ type: String })
-  credentials: RequestCredentials = "include";
+  credentials: RequestCredentials = "same-origin";
 
   @state() private _summary: ReviewSummaryDto | null = null;
   @state() private _isLoading = false;

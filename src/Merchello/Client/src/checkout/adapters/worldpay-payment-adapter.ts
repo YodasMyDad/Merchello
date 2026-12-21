@@ -121,7 +121,7 @@ function showChallengeIframe(challengeData: Record<string, unknown>): Promise<st
     overlay.setAttribute("aria-label", "Card Verification");
 
     const modal = document.createElement("div");
-    modal.className = "bg-white rounded-lg shadow-xl max-w-md w-full overflow-hidden";
+    modal.className = "bg-surface rounded-xl shadow-2xl max-w-md w-full overflow-hidden";
 
     const header = document.createElement("div");
     header.className = "flex items-center justify-between px-4 py-3 border-b border-gray-200 font-semibold text-sm";
@@ -248,7 +248,7 @@ const worldpayPaymentAdapter: IMerchelloPaymentAdapter = {
         label.textContent = labelText;
         const mount = document.createElement("div");
         mount.id = id;
-        mount.className = "h-11 px-3 border border-gray-300 rounded-lg bg-white transition-colors";
+        mount.className = "checkout-hosted-field";
         root.append(label, mount);
         return root;
       };
@@ -262,7 +262,7 @@ const worldpayPaymentAdapter: IMerchelloPaymentAdapter = {
 
       const errorsEl = document.createElement("div");
       errorsEl.id = "worldpay-errors";
-      errorsEl.className = "text-red-600 text-sm hidden";
+      errorsEl.className = "checkout-error hidden";
       errorsEl.setAttribute("role", "alert");
 
       form.append(createField("worldpay-card-pan", "Card number"), row, errorsEl);

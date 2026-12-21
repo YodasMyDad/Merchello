@@ -48,6 +48,110 @@ public class SavedPaymentMethodService(
 
     private static readonly TimeSpan UnrecordedVaultedChargeRetention = TimeSpan.FromHours(24);
 
+    /// <summary>
+    /// <see cref="SavedPaymentMethod.ExtendedData"/> keys under which providers store an identifier that stays the
+    /// same every time the same card is vaulted (Stripe <c>card.fingerprint</c>, Braintree
+    /// <c>uniqueNumberIdentifier</c>), while the provider token itself is new on every vaulting.
+    /// </summary>
+    private static readonly string[] InstrumentIdentityKeys = ["fingerprint", "uniqueNumberIdentifier"];
+
+    /// <summary>
+    /// Earlier provider tokens of the same card that a record replaced, so deleting the record (or GDPR erasure)
+    /// still revokes all of them at the provider.
+    /// </summary>
+    private const string SupersededProviderMethodIdsKey = Constants.ExtendedDataKeys.SavedPaymentMethodSupersededProviderMethodIds;
+
+    private const int MaxSupersededProviderMethodIds = 25;
+
+    private static string? GetInstrumentIdentity(SavedPaymentMethod method)
+    {
+        foreach (var key in InstrumentIdentityKeys)
+        {
+            if (method.ExtendedData.TryGetValue(key, out var raw) &&
+                raw.UnwrapJsonElement()?.ToString() is { } value &&
+                !string.IsNullOrWhiteSpace(value))
+            {
+                return $"{key}:{value.Trim()}";
+            }
+        }
+
+        return null;
+    }
+
+    private static List<string> GetSupersededProviderMethodIds(SavedPaymentMethod method) =>
+        method.ExtendedData.TryGetValue(SupersededProviderMethodIdsKey, out var raw) &&
+        raw.UnwrapJsonElement()?.ToString() is { } value
+            ? value
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(id => !string.Equals(id, method.ProviderMethodId, StringComparison.Ordinal))
+                .Distinct(StringComparer.Ordinal)
+                .ToList()
+            : [];
+
+    /// <summary>
+    /// Finds the customer's existing record for the same card (same store scope, provider and method type) when the
+    /// provider supplied a stable card identifier. Without one nothing is matched: brand, last four digits and expiry
+    /// alone can describe two different cards.
+    /// </summary>
+    private static async Task<SavedPaymentMethod?> FindSameInstrumentAsync(
+        MerchelloDbContext db,
+        SavedPaymentMethod savedMethod,
+        bool asNoTracking,
+        CancellationToken cancellationToken)
+    {
+        var identity = GetInstrumentIdentity(savedMethod);
+        if (identity == null)
+        {
+            return null;
+        }
+
+        var query = db.SavedPaymentMethods.Where(m =>
+            m.CustomerId == savedMethod.CustomerId &&
+            m.StoreId == savedMethod.StoreId &&
+            m.ProviderAlias == savedMethod.ProviderAlias &&
+            m.MethodType == savedMethod.MethodType);
+        if (asNoTracking)
+        {
+            query = query.AsNoTracking();
+        }
+
+        // ExtendedData is a JSON column: a customer's handful of methods is matched in memory.
+        var candidates = await query.ToListAsync(cancellationToken);
+        return candidates
+            .Where(m => string.Equals(GetInstrumentIdentity(m), identity, StringComparison.Ordinal))
+            .OrderByDescending(m => m.IsDefault)
+            .ThenByDescending(m => m.DateCreated)
+            .FirstOrDefault();
+    }
+
+    /// <summary>
+    /// Points an existing record at the newest provider token of the same card. The newest token is the one the
+    /// shopper just authenticated, and subscription set-up looks the record up by it. Earlier tokens stay valid at
+    /// the provider (provider-side subscriptions may bill them) and are remembered for revocation on delete.
+    /// </summary>
+    private static void ReplaceProviderMethodId(SavedPaymentMethod existing, SavedPaymentMethod replacement)
+    {
+        var superseded = GetSupersededProviderMethodIds(existing);
+        superseded.Add(existing.ProviderMethodId);
+        superseded = superseded
+            .Where(id => !string.IsNullOrWhiteSpace(id) &&
+                         !string.Equals(id, replacement.ProviderMethodId, StringComparison.Ordinal))
+            .Distinct(StringComparer.Ordinal)
+            .TakeLast(MaxSupersededProviderMethodIds)
+            .ToList();
+
+        var extendedData = new Dictionary<string, object>(existing.ExtendedData);
+        foreach (var (key, value) in replacement.ExtendedData)
+        {
+            extendedData[key] = value;
+        }
+
+        extendedData[SupersededProviderMethodIdsKey] = string.Join(',', superseded);
+
+        existing.ExtendedData = extendedData;
+        existing.ProviderMethodId = replacement.ProviderMethodId;
+    }
+
     private static string BuildVaultSetupBindingKey(string providerAlias, string setupSessionId) =>
         $"{providerAlias.Trim().ToLowerInvariant()}:{setupSessionId.Trim()}";
 
@@ -401,7 +505,11 @@ public class SavedPaymentMethodService(
     }
 
     /// <summary>
-    /// Internal method to save a payment method to the database.
+    /// Internal method to save a payment method to the database idempotently.
+    /// Updates an existing matching (CustomerId, StoreId, ProviderAlias, ProviderMethodId) record
+    /// instead of failing with a unique-index <see cref="DbUpdateException"/>, and updates the customer's existing
+    /// record for the same card (see <see cref="FindSameInstrumentAsync"/>) instead of adding a duplicate: providers
+    /// issue a new token every time a card is entered, so the token alone cannot tell.
     /// </summary>
     private async Task<CrudResult<SavedPaymentMethod>> SavePaymentMethodAsync(
         SavedPaymentMethod savedMethod,
@@ -410,53 +518,200 @@ public class SavedPaymentMethodService(
     {
         var result = new CrudResult<SavedPaymentMethod>();
 
-        // Publish creating notification
-        var creatingNotification = new SavedPaymentMethodCreatingNotification(savedMethod);
-        if (await notificationPublisher.PublishCancelableAsync(creatingNotification, cancellationToken))
+        // Pre-check outside the write transaction so we only publish Creating/Created for genuinely new records.
+        bool alreadyExists;
+        using (var readScope = efCoreScopeProvider.CreateScope())
         {
-            result.AddErrorMessage(creatingNotification.CancelReason ?? "Operation cancelled.");
-            return result;
+            alreadyExists = await readScope.ExecuteWithContextAsync(async db =>
+                await db.SavedPaymentMethods
+                    .AsNoTracking()
+                    .AnyAsync(m =>
+                        m.CustomerId == savedMethod.CustomerId &&
+                        m.StoreId == savedMethod.StoreId &&
+                        m.ProviderAlias == savedMethod.ProviderAlias &&
+                        m.ProviderMethodId == savedMethod.ProviderMethodId,
+                        cancellationToken) ||
+                await FindSameInstrumentAsync(db, savedMethod, asNoTracking: true, cancellationToken) != null);
+            readScope.Complete();
         }
 
-        using (var scope = efCoreScopeProvider.CreateScope())
+        if (!alreadyExists)
         {
-            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+            var creatingNotification = new SavedPaymentMethodCreatingNotification(savedMethod);
+            if (await notificationPublisher.PublishCancelableAsync(creatingNotification, cancellationToken))
             {
-                // If setting as default, clear existing default within the same provider store scope
+                result.AddErrorMessage(creatingNotification.CancelReason ?? "Operation cancelled.");
+                return result;
+            }
+        }
+
+        SavedPaymentMethod persisted;
+        bool wasCreated;
+        try
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            (persisted, wasCreated) = await scope.ExecuteWriteWithContextAsync(async db =>
+            {
+                var existing = await db.SavedPaymentMethods
+                    .FirstOrDefaultAsync(m =>
+                        m.CustomerId == savedMethod.CustomerId &&
+                        m.StoreId == savedMethod.StoreId &&
+                        m.ProviderAlias == savedMethod.ProviderAlias &&
+                        m.ProviderMethodId == savedMethod.ProviderMethodId,
+                        cancellationToken);
+
+                // The same card entered again: keep the one record and move it to the new provider token.
+                if (existing == null)
+                {
+                    existing = await FindSameInstrumentAsync(db, savedMethod, asNoTracking: false, cancellationToken);
+                    if (existing != null)
+                    {
+                        ReplaceProviderMethodId(existing, savedMethod);
+                    }
+                }
+
+                // If setting as default, clear existing defaults within the same provider store scope
                 if (setAsDefault)
                 {
                     var existingDefaults = await db.SavedPaymentMethods
                         .Where(m => m.CustomerId == savedMethod.CustomerId &&
                                     m.StoreId == savedMethod.StoreId &&
-                                    m.IsDefault)
+                                    m.IsDefault &&
+                                    (existing == null || m.Id != existing.Id))
                         .ToListAsync(cancellationToken);
 
-                    foreach (var existing in existingDefaults)
+                    foreach (var other in existingDefaults)
                     {
-                        existing.IsDefault = false;
-                        existing.DateUpdated = DateTime.UtcNow;
+                        other.IsDefault = false;
+                        other.DateUpdated = DateTime.UtcNow;
                     }
+                }
+
+                if (existing != null)
+                {
+                    if (!string.IsNullOrWhiteSpace(savedMethod.ProviderCustomerId))
+                    {
+                        existing.ProviderCustomerId = savedMethod.ProviderCustomerId;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(savedMethod.CardBrand))
+                    {
+                        existing.CardBrand = savedMethod.CardBrand;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(savedMethod.Last4))
+                    {
+                        existing.Last4 = savedMethod.Last4;
+                    }
+
+                    if (savedMethod.ExpiryMonth.HasValue)
+                    {
+                        existing.ExpiryMonth = savedMethod.ExpiryMonth;
+                    }
+
+                    if (savedMethod.ExpiryYear.HasValue)
+                    {
+                        existing.ExpiryYear = savedMethod.ExpiryYear;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(savedMethod.BillingName))
+                    {
+                        existing.BillingName = savedMethod.BillingName;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(savedMethod.BillingEmail))
+                    {
+                        existing.BillingEmail = savedMethod.BillingEmail;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(savedMethod.DisplayLabel))
+                    {
+                        existing.DisplayLabel = savedMethod.DisplayLabel;
+                    }
+
+                    if (setAsDefault)
+                    {
+                        existing.IsDefault = true;
+                    }
+
+                    if (savedMethod.ConsentDateUtc.HasValue)
+                    {
+                        existing.ConsentDateUtc = savedMethod.ConsentDateUtc;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(savedMethod.ConsentIpAddress))
+                    {
+                        existing.ConsentIpAddress = savedMethod.ConsentIpAddress;
+                    }
+
+                    existing.DateUpdated = DateTime.UtcNow;
+                    await db.SaveChangesAsync(cancellationToken);
+                    return (existing, false);
                 }
 
                 db.SavedPaymentMethods.Add(savedMethod);
                 await db.SaveChangesAsync(cancellationToken);
-                return true;
+                return (savedMethod, true);
             });
             scope.Complete();
         }
+        catch (DbUpdateException ex)
+        {
+            // Concurrent confirmation race on the unique (CustomerId, StoreId, ProviderAlias, ProviderMethodId) index.
+            SavedPaymentMethod? raced;
+            using (var lookupScope = efCoreScopeProvider.CreateScope())
+            {
+                raced = await lookupScope.ExecuteWithContextAsync(async db =>
+                    await db.SavedPaymentMethods
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(m =>
+                            m.CustomerId == savedMethod.CustomerId &&
+                            m.StoreId == savedMethod.StoreId &&
+                            m.ProviderAlias == savedMethod.ProviderAlias &&
+                            m.ProviderMethodId == savedMethod.ProviderMethodId,
+                            cancellationToken));
+                lookupScope.Complete();
+            }
+
+            if (raced != null)
+            {
+                if (setAsDefault && !raced.IsDefault)
+                {
+                    var promoted = await SetDefaultAsync(raced.Id, cancellationToken);
+                    if (promoted.Success && promoted.ResultObject != null)
+                    {
+                        raced = promoted.ResultObject;
+                    }
+                }
+
+                result.ResultObject = raced;
+                return result;
+            }
+
+            logger.LogWarning(
+                ex,
+                "Failed to persist saved payment method for customer {CustomerId} and provider {ProviderAlias}.",
+                savedMethod.CustomerId,
+                savedMethod.ProviderAlias);
+            result.AddErrorMessage("Unable to save payment method. Please try again.");
+            return result;
+        }
 
         // Publish created notification with CancellationToken.None and fault isolation
-        try
+        if (wasCreated)
         {
-            await notificationPublisher.PublishAsync(
-                new SavedPaymentMethodCreatedNotification(savedMethod), CancellationToken.None);
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Error publishing SavedPaymentMethodCreatedNotification for {Id}.", savedMethod.Id);
+            try
+            {
+                await notificationPublisher.PublishAsync(
+                    new SavedPaymentMethodCreatedNotification(persisted), CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Error publishing SavedPaymentMethodCreatedNotification for {Id}.", persisted.Id);
+            }
         }
 
-        result.ResultObject = savedMethod;
+        result.ResultObject = persisted;
         return result;
     }
 
@@ -602,10 +857,39 @@ public class SavedPaymentMethodService(
                     result.AddWarningMessage(
                         $"Failed to remotely revoke vaulted payment method from provider '{savedMethod.ProviderAlias}': {ex.Message}");
                 }
+
+                // Earlier provider tokens of the same card that this record replaced are revoked with it.
+                foreach (var supersededProviderMethodId in GetSupersededProviderMethodIds(savedMethod))
+                {
+                    try
+                    {
+                        if (!await registeredProvider.Provider.DeleteVaultedMethodAsync(
+                                supersededProviderMethodId,
+                                savedMethod.ProviderCustomerId,
+                                cancellationToken))
+                        {
+                            logger.LogWarning(
+                                "Payment provider {Provider} returned false when deleting an earlier token of vaulted method {MethodId}.",
+                                savedMethod.ProviderAlias,
+                                savedMethod.Id);
+                            result.AddWarningMessage(
+                                $"Payment provider '{savedMethod.ProviderAlias}' did not confirm remote revocation of an earlier token of this payment method.");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogWarning(ex,
+                            "Failed to delete an earlier token of vaulted method {MethodId} from provider {Provider}.",
+                            savedMethod.Id,
+                            savedMethod.ProviderAlias);
+                        result.AddWarningMessage(
+                            $"Failed to remotely revoke an earlier token of this payment method from provider '{savedMethod.ProviderAlias}': {ex.Message}");
+                    }
+                }
             }
         }
 
-        // Delete from database
+        // Delete from database and promote a remaining valid method if the default was deleted
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             await scope.ExecuteWriteWithContextAsync<bool>(async db =>
@@ -615,8 +899,31 @@ public class SavedPaymentMethodService(
 
                 if (method != null)
                 {
+                    var wasDefault = method.IsDefault;
+                    var customerId = method.CustomerId;
+                    var storeId = method.StoreId;
+
                     db.SavedPaymentMethods.Remove(method);
                     await db.SaveChangesAsync(cancellationToken);
+
+                    if (wasDefault)
+                    {
+                        var remaining = await db.SavedPaymentMethods
+                            .Where(m => m.CustomerId == customerId && m.StoreId == storeId)
+                            .OrderByDescending(m => m.DateCreated)
+                            .ToListAsync(cancellationToken);
+
+                        var replacement = remaining.FirstOrDefault(m =>
+                                !SavedPaymentMethodExpiryHelper.IsExpired(m.ExpiryMonth, m.ExpiryYear))
+                            ?? remaining.FirstOrDefault();
+
+                        if (replacement != null && !replacement.IsDefault)
+                        {
+                            replacement.IsDefault = true;
+                            replacement.DateUpdated = DateTime.UtcNow;
+                            await db.SaveChangesAsync(cancellationToken);
+                        }
+                    }
                 }
                 return true;
             });
@@ -1071,6 +1378,11 @@ public class SavedPaymentMethodService(
                 return "This invoice has been refunded and cannot accept new payments.";
             }
 
+            if (statusDetails.Status == InvoicePaymentStatus.ChargedBack)
+            {
+                return "This invoice has been charged back and cannot accept new payments.";
+            }
+
             if (statusDetails.Status == InvoicePaymentStatus.Paid &&
                 (state.Total > 0m || state.Payments.Count > 0))
             {
@@ -1094,7 +1406,15 @@ public class SavedPaymentMethodService(
         var totalRefunded = state.Payments
             .Where(p => p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund)
             .Sum(p => Math.Abs(p.Amount));
-        var netPayment = totalPaid - totalRefunded;
+        var totalChargedBack = state.Payments
+            .Where(p => p.PaymentType == PaymentType.Chargeback)
+            .Sum(p => Math.Abs(p.Amount));
+        var netPayment = totalPaid - totalRefunded - totalChargedBack;
+
+        if (totalChargedBack > 0m && netPayment <= 0m)
+        {
+            return "This invoice has been charged back and cannot accept new payments.";
+        }
 
         if (totalRefunded > 0m && netPayment <= 0m)
         {

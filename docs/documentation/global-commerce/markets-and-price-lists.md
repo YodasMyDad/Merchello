@@ -3,7 +3,7 @@ title: Markets & Fixed Price Lists
 description: Set exact per-currency prices (£19.99 / $24.99 / €22.99) with zero FX rounding drift, psychological rounding rules, B2B Member Group / Customer Segment tier pricing, quantity breaks, and basket price freezing.
 ---
 
-# Markets &amp; Fixed Price Lists
+# Markets & Fixed Price Lists
 
 <p class="merch-lead">
   Live FX conversion turns a clean <code>£19.99</code> product into an awkward <code>$25.43</code> or <code>€23.17</code>—and B2B wholesale buyers expect negotiated contract prices and bulk quantity breaks. <strong>Markets &amp; Fixed Price Lists</strong> give merchants exact regional and B2B price control with zero reverse-FX rounding drift at checkout.
@@ -48,29 +48,29 @@ flowchart TD
     S3 -- None --> Fallback["4. Standard Live FX Conversion<br/>(ICurrencyConversionService)"]
 ```
 
-## Exact Presentment Charging, Locked Reporting &amp; Price Freeze
+## Exact Presentment Charging, Locked Reporting & Price Freeze
 
 When a shopper matches a **Fixed Price List** (for example, Store base currency `USD`, EU Market fixed price `€22.99`):
 
 1. Merchello stores `PresentmentUnitPriceOverride = 22.99`, `PriceListId`, and `MarketId` on the basket line item.
 2. The customer is charged **exactly `€22.99`**—never drifting to `€22.98` or `€23.00` from reverse FX division.
 3. At invoice creation, Merchello locks `PricingExchangeRate` and populates `Invoice.*InStoreCurrency` (`Round(22.99 / fxRate)`) for accurate single-currency accounting and analytics.
-4. **Optional Basket Price Freeze (`IPriceFreezerService`):** Enable `FreezeBasketPrices` (`PriceFreezeDurationMinutes`, default `1440` min = 24h) under **Store Settings &rarr; Store** to lock `FrozenUnitPrice` / `PriceFrozenAtUtc` on basket items so mid-session catalog edits or flash-sale changes never surprise shoppers during checkout.
+4. **Optional Basket Price Freeze (`IPriceFreezerService`):** Enable `FreezeBasketPrices` (`PriceFreezeDurationMinutes`, default `1440` min = 24h) under **Merchello → Configuration → Store Settings → Store & Operations → Store & Currency** to lock `FrozenUnitPrice` / `PriceFrozenAtUtc` on basket items so mid-session catalog edits or flash-sale changes never surprise shoppers during checkout.
 
 ## Merchant Setup (Backoffice First)
 
 In multi-store installations, Markets and Price Lists are **scoped per store**—select the target store in the sidebar **Active Store** switcher first.
 
-1. Navigate to **Merchello &rarr; Catalog &amp; Marketing &rarr; Markets &amp; Price Lists**.
+1. Navigate to **Merchello → Catalog & Marketing → Markets & Price Lists**.
 2. Click **Create market**, enter a **Name**, pick covered **Countries**, choose the **Currency**, optional **Default Culture** (`de-DE`), optional **Gross/Net Tax Mode** override, **Percentage Adjustment** (e.g. `+5%`), and **Rounding Rule** (`MarketRoundingRule`: `None = 0`, `NearestWhole = 10`, `Dot99 = 20`, `Dot95 = 30`).
 3. Switch to the **Price Lists** tab to create fixed per-currency or B2B price lists:
    - Assign via `PriceListAssignmentType`: **`Market` (`0`)**, **`CustomerSegment` (`10`)**, or **`MemberGroup` (`20`)** (B2B/VIP tiers).
-   - Click **Entries** &rarr; **Select product variant...** to add exact SKU overrides with optional `CompareAtPrice` (strike-through retail price) and `MinQuantity` bulk breaks (e.g., `1+` at `€22.99`, `10+` at `€19.99`, `50+` at `€16.50`).
+   - Click **Entries** → **Select product variant...** to add exact SKU overrides with optional `CompareAtPrice` (strike-through retail price) and `MinQuantity` bulk breaks (e.g., `1+` at `€22.99`, `10+` at `€19.99`, `50+` at `€16.50`).
 
 !!! tip "Zero Impact on Existing Single-Currency Stores"
     If no Markets or Price Lists are created, Merchello falls back automatically to your store's base prices and live `ICurrencyConversionService` FX rates with zero configuration overhead.
 
-## Developer Usage (C# &amp; Admin API)
+## Developer Usage (C# & Admin API)
 
 ```csharp
 var resolved = await priceResolutionService.ResolveProductPriceAsync(
@@ -102,5 +102,5 @@ var resolved = await priceResolutionService.ResolveProductPriceAsync(
 
 ## Related Guides
 
-- [Multi-Store Overview &amp; Backoffice Setup](multi-store.md) &middot; [Multi-Store Storefront &amp; Routing](multi-store-storefront.md)
-- [Multi-Currency Overview](../multi-currency/multi-currency-overview.md) &middot; [Tax Overview (Gross &amp; Net)](../tax/tax-overview.md) &middot; [Price Display](../storefront/price-display.md)
+- [Multi-Store Overview & Backoffice Setup](multi-store.md) · [Multi-Store Storefront & Routing](multi-store-storefront.md)
+- [Multi-Currency Overview](../multi-currency/multi-currency-overview.md) · [Tax Overview (Gross & Net)](../tax/tax-overview.md) · [Price Display](../storefront/price-display.md)

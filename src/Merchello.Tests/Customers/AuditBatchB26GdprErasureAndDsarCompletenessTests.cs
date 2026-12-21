@@ -399,8 +399,10 @@ public class AuditBatchB26GdprErasureAndDsarCompletenessTests(ServiceTestFixture
                 dsRun.InputFilePath.ShouldBeNull();
 
                 var proposal = await db.McpActionProposals.AsNoTracking().SingleAsync(p => p.Id == mcpProposalId);
-                proposal.PayloadJson!.ShouldNotContain("alice");
-                proposal.PayloadJson!.ShouldNotContain("Connor");
+                proposal.Status.ShouldBe(McpProposalStatus.Cancelled);
+                proposal.PayloadJson.ShouldBeNull();
+                proposal.PreviewJson.ShouldBeNull();
+                proposal.ResultJson.ShouldBeNull();
 
                 var crossDraft = await db.DraftOrders.AsNoTracking().SingleAsync(d => d.Id == crossDraftId);
                 crossDraft.Status.ShouldBe(DraftOrderStatus.Open); // Bob's draft NOT cancelled

@@ -53,6 +53,17 @@ public interface ICheckoutPaymentGuardService
         provider.Setting?.IsVaultingEnabled == true;
 
     /// <summary>
+    /// Validates provider-specific subscription prerequisites for subscription products in the basket or invoice
+    /// (e.g. Braintree requires a pre-configured <c>Braintree:PlanId</c> on each subscription product).
+    /// Returns a user-facing error message if invalid, or <see langword="null"/> when ready.
+    /// </summary>
+    Task<string?> ValidateSubscriptionProviderForProductsAsync(
+        RegisteredPaymentProvider provider,
+        Basket? basket,
+        Invoice? invoice,
+        CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
+
+    /// <summary>
     /// Validates that the active checkout session, basket, or authenticated customer owns the invoice.
     /// </summary>
     Task<(bool IsAuthorized, string ErrorMessage)> ValidateInvoiceCheckoutOwnershipAsync(
@@ -82,6 +93,15 @@ public interface ICheckoutPaymentGuardService
     (bool IsValid, string? ErrorMessage) ValidateCheckoutSession(CheckoutSession session);
 
     /// <summary>
+    /// Validates a checkout session against runtime Store Settings (including CompanyFieldMode,
+    /// BillingPhoneRequired, and required postal codes) to prevent bypass via partial capture endpoints.
+    /// </summary>
+    Task<(bool IsValid, string? ErrorMessage)> ValidateCheckoutSessionAsync(
+        CheckoutSession session,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(ValidateCheckoutSession(session));
+
+    /// <summary>
     /// Returns true if the basket contains any non-digital physical products requiring shipping.
     /// </summary>
     bool BasketRequiresShipping(Basket basket);
@@ -109,6 +129,47 @@ public interface ICheckoutPaymentGuardService
         invoice?.Orders?.SelectMany(o => o.LineItems ?? []).Any(IsSubscriptionLineItem) == true;
 
     /// <summary>
+    /// Returns true if a line item represents a $0 upfront free-trial subscription (requires vaulted payment method).
+    /// </summary>
+    bool IsZeroUpfrontTrialLineItem(LineItem lineItem) => false;
+
+    /// <summary>
+    /// Returns true if the basket contains any $0 upfront free-trial subscription line items.
+    /// </summary>
+    bool BasketHasZeroUpfrontTrial(Basket? basket) =>
+        basket?.LineItems.Any(IsZeroUpfrontTrialLineItem) == true;
+
+    /// <summary>
+    /// Returns true if the invoice contains any $0 upfront free-trial subscription line items.
+    /// </summary>
+    bool InvoiceHasZeroUpfrontTrial(Invoice? invoice) =>
+        invoice?.Orders?.SelectMany(o => o.LineItems ?? []).Any(IsZeroUpfrontTrialLineItem) == true;
+
+    /// <summary>
+    /// Returns true ONLY when a $0 checkout is eligible for a vaulted free-trial setup flow:
+    /// requires a vaulted payment method, at least one $0 upfront trial subscription line item,
+    /// and an invoice/basket total &lt;= 0 (fails closed when both invoice and basket are null).
+    /// </summary>
+    bool IsEligibleForZeroTotalTrialCheckout(Basket? basket, Invoice? invoice, bool hasVaultedPaymentMethod) =>
+        hasVaultedPaymentMethod &&
+        (BasketHasZeroUpfrontTrial(basket) || InvoiceHasZeroUpfrontTrial(invoice)) &&
+        (invoice?.Total ?? basket?.Total ?? decimal.MaxValue) <= 0m;
+
+    /// <summary>
+    /// Returns true when a subscription checkout has a $0 remaining balance due (free trial, 100%-off first-cycle promo,
+    /// or gift card / store credit covering upfront charges) and a verified vaulted payment method is being saved or used
+    /// for recurring billing (fails closed when balance, invoice, and basket are all unavailable).
+    /// </summary>
+    bool IsEligibleForZeroBalanceSubscriptionVaultCheckout(
+        Basket? basket,
+        Invoice? invoice,
+        bool hasVaultedPaymentMethod,
+        decimal? remainingBalanceDue = null) =>
+        hasVaultedPaymentMethod &&
+        (BasketHasSubscriptionProducts(basket) || InvoiceHasSubscriptionProducts(invoice)) &&
+        (remainingBalanceDue ?? invoice?.Total ?? basket?.Total ?? decimal.MaxValue) <= 0m;
+
+    /// <summary>
     /// Enforces authenticated member login for subscription products, recurring billing consent,
     /// and required store order terms consent. Returns an error message or null when valid.
     /// </summary>
@@ -119,6 +180,17 @@ public interface ICheckoutPaymentGuardService
         bool? acceptedRecurringBilling,
         bool requireConsent = true,
         CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
+
+    /// <summary>
+    /// Returns true when the active store's <see cref="GuestCheckoutPolicy"/> is <see cref="GuestCheckoutPolicy.GuestOnly"/>
+    /// and the basket/invoice does not contain digital or subscription products that require a customer account.
+    /// When true, checkout decouples from Umbraco Member sessions, saved methods, and account auth flows.
+    /// </summary>
+    Task<bool> IsGuestOnlyCheckoutAsync(
+        Basket? basket = null,
+        Invoice? invoice = null,
+        bool? precomputedHasDigitalProducts = null,
+        CancellationToken cancellationToken = default) => Task.FromResult(false);
 
     /// <summary>
     /// Checks whether an existing unpaid invoice matches the express session's addresses, currency, and shipping cost.

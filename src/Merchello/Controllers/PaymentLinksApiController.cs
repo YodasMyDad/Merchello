@@ -163,6 +163,8 @@ public class PaymentLinksApiController(
         CurrencyCode = info.CurrencyCode,
         IsPaid = info.IsPaid,
         IsCancelled = info.IsCancelled,
+        IsRefunded = info.IsRefunded,
+        IsChargedBack = info.IsChargedBack,
         IsAmountStale = info.IsAmountStale,
         HasActiveLink = info.HasActiveLink
     };

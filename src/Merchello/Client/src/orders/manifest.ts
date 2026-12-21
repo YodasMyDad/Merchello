@@ -1,6 +1,46 @@
-import { MERCHELLO_ORDERS_ENTITY_TYPE } from "@tree/types/tree.types.js";
+import { MERCHELLO_ORDERS_TREE_ALIAS } from "@section/manifest.js";
+import {
+  MERCHELLO_ABANDONED_CHECKOUTS_ENTITY_TYPE,
+  MERCHELLO_DRAFT_ORDERS_ENTITY_TYPE,
+  MERCHELLO_ORDERS_ENTITY_TYPE,
+  MERCHELLO_OUTSTANDING_ENTITY_TYPE,
+  MERCHELLO_RETURNS_ENTITY_TYPE,
+  MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE,
+} from "@tree/types/tree.types.js";
+
+const MERCHELLO_ORDERS_TREE_REPOSITORY_ALIAS = "Merchello.Orders.Tree.Repository";
 
 export const manifests: Array<UmbExtensionManifest> = [
+  // Orders sidebar tree repository, tree, and tree items
+  {
+    type: "repository",
+    alias: MERCHELLO_ORDERS_TREE_REPOSITORY_ALIAS,
+    name: "Merchello Orders Tree Repository",
+    api: () => import("@orders/tree/orders-tree.repository.js"),
+  },
+  {
+    type: "tree",
+    kind: "default",
+    alias: MERCHELLO_ORDERS_TREE_ALIAS,
+    name: "Merchello Orders Tree",
+    meta: {
+      repositoryAlias: MERCHELLO_ORDERS_TREE_REPOSITORY_ALIAS,
+    },
+  },
+  {
+    type: "treeItem",
+    kind: "default",
+    alias: "Merchello.Orders.TreeItem",
+    name: "Merchello Orders Tree Item",
+    forEntityTypes: [
+      MERCHELLO_ORDERS_ENTITY_TYPE,
+      MERCHELLO_DRAFT_ORDERS_ENTITY_TYPE,
+      MERCHELLO_RETURNS_ENTITY_TYPE,
+      MERCHELLO_OUTSTANDING_ENTITY_TYPE,
+      MERCHELLO_ABANDONED_CHECKOUTS_ENTITY_TYPE,
+      MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE,
+    ],
+  },
   // Generic action sidebar modal for custom plugin actions
   {
     type: "modal",

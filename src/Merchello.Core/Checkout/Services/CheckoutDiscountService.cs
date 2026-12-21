@@ -1,12 +1,14 @@
 using System.Text.Json;
 using System.Globalization;
 using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Discounts.Extensions;
 using Merchello.Core.Discounts.Models;
 using Merchello.Core.Discounts.Services;
 using Merchello.Core.Discounts.Services.Interfaces;
@@ -413,7 +415,7 @@ public class CheckoutDiscountService(
         }
 
         // Build discount context from basket
-        var context = await BuildDiscountContextAsync(basket, cancellationToken);
+        var (context, groupRatesIncludeTax) = await BuildDiscountContextWithShippingTaxInfoAsync(basket, cancellationToken);
 
         // Validate the code
         var validationResult = await discountEngine.ValidateCodeAsync(code, context, cancellationToken);
@@ -454,13 +456,23 @@ public class CheckoutDiscountService(
         }
 
         var submittedCode = code.Trim().ToUpperInvariant();
+        decimal? initialTaxableShippingDiscount = discount.Category == DiscountCategory.FreeShipping && context.ShippingOptions.Count > 0
+            ? AllocateShippingDiscountAcrossGroups(
+                discount,
+                calculationResult.ShippingDiscountAmount,
+                context.ShippingOptions,
+                groupRatesIncludeTax,
+                context.CurrencyCode,
+                mutateOptionCosts: false)
+            : null;
         var errors = AddCalculatedDiscountLineItems(
             basket,
             discount,
             calculationResult,
             isAutomatic: false,
             discountCode: submittedCode,
-            storeCurrencyCode: context.CurrencyCode);
+            storeCurrencyCode: context.CurrencyCode,
+            taxableShippingDiscountAmount: initialTaxableShippingDiscount);
 
         if (errors.Count > 0)
         {
@@ -592,7 +604,7 @@ public class CheckoutDiscountService(
         }, cancellationToken);
 
         // Revalidate persisted code discounts against base basket context.
-        var baseContext = await BuildDiscountContextAsync(basket, cancellationToken);
+        var (baseContext, groupRatesIncludeTax) = await BuildDiscountContextWithShippingTaxInfoAsync(basket, cancellationToken);
         var validCodeDiscounts = new List<Discount>();
         var codeByDiscountId = new Dictionary<Guid, string>();
         foreach (var persistedCode in persistedCodeDiscounts)
@@ -627,30 +639,55 @@ public class CheckoutDiscountService(
             .Concat(automaticDiscounts)
             .ToList();
 
-        var filteredDiscounts = discountEngine.FilterCombinableDiscounts(candidateDiscounts);
+        // Apply non-promotional / Google auto discounts BEFORE BestDiscountWins arbitration so
+        // combinable discount selection evaluates accurate remaining line totals and subtotal.
+        var remainingLineTotals = baseContext.LineItems.ToDictionary(
+            li => li.LineItemId,
+            li => Math.Max(0m, li.LineTotal));
+        var runningSubTotal = Math.Max(0m, baseContext.SubTotal);
+        var remainingShippingTotal = Math.Max(0m, baseContext.ShippingTotal);
+        var remainingShippingOptions = baseContext.ShippingOptions
+            .Select(o => new DiscountContextShippingOption
+            {
+                GroupId = o.GroupId,
+                ShippingOptionId = o.ShippingOptionId,
+                SelectionKey = o.SelectionKey,
+                Cost = Math.Max(0m, o.Cost)
+            })
+            .ToList();
+        var remainingPaymentFeeTotal = Math.Max(0m, baseContext.PaymentFeeTotal);
+
+        ApplyExistingNonPromotionalDiscounts(basket, baseContext, remainingLineTotals, ref runningSubTotal);
+
+        var arbitrationContext = CreateWorkingContext(
+            baseContext,
+            runningSubTotal,
+            remainingShippingTotal,
+            remainingShippingOptions,
+            remainingPaymentFeeTotal,
+            remainingLineTotals,
+            DiscountCategory.AmountOffOrder);
+
+        var filteredDiscounts = await discountEngine.SelectCombinableDiscountsAsync(
+            candidateDiscounts,
+            arbitrationContext,
+            cancellationToken);
         var filteredDiscountIds = filteredDiscounts.Select(d => d.Id).ToHashSet();
 
         foreach (var removedCodeDiscount in validCodeDiscounts.Where(d => !filteredDiscountIds.Contains(d.Id)))
         {
             if (codeByDiscountId.TryGetValue(removedCodeDiscount.Id, out var code))
             {
-                result.AddWarningMessage(
-                    $"Discount code '{code}' could not be combined with other discounts and was removed.");
+                var message = baseContext.SelectionMode == DiscountSelectionMode.BestDiscountWins
+                    ? $"A better discount is already applied to your order, so discount code '{code}' was not applied."
+                    : $"Discount code '{code}' could not be combined with other discounts and was removed.";
+                result.AddWarningMessage(message);
             }
         }
 
         // Apply selected discounts in priority order with per-line remaining amounts,
-        // running subtotal, and remaining shipping total (deducting non-promotional / Google auto discounts first).
+        // running subtotal, and remaining shipping total (already net of non-promotional discounts).
         // PaymentFee discounts run in Pass 2 after recalculating the post-discount payment fee (M11).
-        var remainingLineTotals = baseContext.LineItems.ToDictionary(
-            li => li.LineItemId,
-            li => Math.Max(0m, li.LineTotal));
-        var runningSubTotal = Math.Max(0m, baseContext.SubTotal);
-        var remainingShippingTotal = Math.Max(0m, baseContext.ShippingTotal);
-        var remainingPaymentFeeTotal = Math.Max(0m, baseContext.PaymentFeeTotal);
-
-        ApplyExistingNonPromotionalDiscounts(basket, baseContext, remainingLineTotals, ref runningSubTotal);
-
         var primaryDiscounts = filteredDiscounts.Where(d => d.RewardType != DiscountRewardType.PaymentFee).ToList();
         var paymentFeeDiscounts = filteredDiscounts.Where(d => d.RewardType == DiscountRewardType.PaymentFee).ToList();
 
@@ -660,6 +697,7 @@ public class CheckoutDiscountService(
                 baseContext,
                 runningSubTotal,
                 remainingShippingTotal,
+                remainingShippingOptions,
                 remainingPaymentFeeTotal,
                 remainingLineTotals,
                 discount.Category);
@@ -676,8 +714,11 @@ public class CheckoutDiscountService(
                 remainingLineTotals,
                 ref runningSubTotal,
                 ref remainingShippingTotal,
+                remainingShippingOptions,
+                groupRatesIncludeTax,
                 ref remainingPaymentFeeTotal,
-                baseContext.CurrencyCode);
+                baseContext.CurrencyCode,
+                out var taxableShippingDiscountAmount);
 
             if (cappedResult == null || cappedResult.TotalDiscountAmount <= 0m)
             {
@@ -692,7 +733,8 @@ public class CheckoutDiscountService(
                 cappedResult,
                 isAutomatic,
                 code,
-                baseContext.CurrencyCode);
+                baseContext.CurrencyCode,
+                taxableShippingDiscountAmount);
             if (addErrors.Count > 0)
             {
                 result.AddWarningMessage(addErrors.First());
@@ -720,6 +762,7 @@ public class CheckoutDiscountService(
                     baseContext,
                     runningSubTotal,
                     remainingShippingTotal,
+                    remainingShippingOptions,
                     remainingPaymentFeeTotal,
                     remainingLineTotals,
                     discount.Category);
@@ -736,8 +779,11 @@ public class CheckoutDiscountService(
                     remainingLineTotals,
                     ref runningSubTotal,
                     ref remainingShippingTotal,
+                    remainingShippingOptions,
+                    groupRatesIncludeTax,
                     ref remainingPaymentFeeTotal,
-                    baseContext.CurrencyCode);
+                    baseContext.CurrencyCode,
+                    out var feeTaxableShippingDiscountAmount);
 
                 if (cappedResult == null || cappedResult.TotalDiscountAmount <= 0m)
                 {
@@ -752,7 +798,8 @@ public class CheckoutDiscountService(
                     cappedResult,
                     isAutomatic,
                     code,
-                    baseContext.CurrencyCode);
+                    baseContext.CurrencyCode,
+                    feeTaxableShippingDiscountAmount);
                 if (addErrors.Count > 0)
                 {
                     result.AddWarningMessage(addErrors.First());
@@ -856,7 +903,17 @@ public class CheckoutDiscountService(
         Basket basket,
         CancellationToken cancellationToken)
     {
+        var (context, _) = await BuildDiscountContextWithShippingTaxInfoAsync(basket, cancellationToken);
+        return context;
+    }
+
+    private async Task<(DiscountContext Context, Dictionary<Guid, bool> GroupRatesIncludeTax)> BuildDiscountContextWithShippingTaxInfoAsync(
+        Basket basket,
+        CancellationToken cancellationToken)
+    {
         var selectedShippingOptionIds = new HashSet<Guid>();
+        var shippingOptions = new List<DiscountContextShippingOption>();
+        var ratesIncludeTaxByGroupId = new Dictionary<Guid, bool>();
         var selectedWarehouseByLineItemId = new Dictionary<Guid, Guid>();
         var supplierByWarehouseId = new Dictionary<Guid, Guid?>();
         var hasSelectedShippingContext = false;
@@ -902,6 +959,25 @@ public class CheckoutDiscountService(
 
                         AddSelectedShippingOptionId(selectedShippingOptionIds, groupSelection);
 
+                        // Capture per-group shipping cost & option ID for multi-warehouse partial shipping discounts
+                        Guid? flatOptionId = SelectionKeyExtensions.TryParse(groupSelection, out var parsedOptionId, out _, out _)
+                            ? parsedOptionId
+                            : null;
+                        var matchedOption = group.AvailableShippingOptions.FirstOrDefault(o =>
+                            string.Equals(o.SelectionKey, groupSelection, StringComparison.OrdinalIgnoreCase));
+                        var hasQuoted = session.QuotedShippingCosts.TryGetValue(group.GroupId, out var quoted);
+                        var groupCost = matchedOption?.Cost
+                            ?? (hasQuoted ? quoted!.Cost : 0m);
+                        ratesIncludeTaxByGroupId[group.GroupId] = matchedOption?.RatesIncludeTax
+                            ?? (hasQuoted && quoted!.RatesIncludeTax);
+                        shippingOptions.Add(new DiscountContextShippingOption
+                        {
+                            GroupId = group.GroupId,
+                            ShippingOptionId = flatOptionId,
+                            SelectionKey = groupSelection,
+                            Cost = Math.Max(0m, groupCost)
+                        });
+
                         if (group.WarehouseId.HasValue)
                         {
                             foreach (var groupLineItem in group.LineItems)
@@ -915,9 +991,23 @@ public class CheckoutDiscountService(
 
             if (!populatedFromActiveGroups)
             {
-                foreach (var selection in session.SelectedShippingOptions.Values)
+                foreach (var kvp in session.SelectedShippingOptions)
                 {
-                    AddSelectedShippingOptionId(selectedShippingOptionIds, selection);
+                    AddSelectedShippingOptionId(selectedShippingOptionIds, kvp.Value);
+                    if (session.QuotedShippingCosts.TryGetValue(kvp.Key, out var quoted))
+                    {
+                        Guid? flatOptionId = SelectionKeyExtensions.TryParse(kvp.Value, out var parsedOptionId, out _, out _)
+                            ? parsedOptionId
+                            : null;
+                        ratesIncludeTaxByGroupId[kvp.Key] = quoted.RatesIncludeTax;
+                        shippingOptions.Add(new DiscountContextShippingOption
+                        {
+                            GroupId = kvp.Key,
+                            ShippingOptionId = flatOptionId,
+                            SelectionKey = kvp.Value,
+                            Cost = Math.Max(0m, quoted.Cost)
+                        });
+                    }
                 }
             }
         }
@@ -947,11 +1037,62 @@ public class CheckoutDiscountService(
             ? basket.BillingAddress.Email
             : basket.ShippingAddress?.Email;
 
-        var storeCurrencyCode = await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
+        var effectiveSettings = await GetEffectiveSettingsAsync(cancellationToken);
+        var storeCurrencyCode = effectiveSettings.StoreCurrencyCode;
+        var protectedData = basket.GetProtectedExtendedData();
+        var shippingPricesIncludeTax = InvoiceTaxShippingHelper.ResolveBasketShippingPricesIncludeTax(basket, effectiveSettings);
+
+        // Keep shipping discounts in the same pre-VAT-adjustment (raw gross) price space that
+        // LineItemService and InvoiceService use before VAT back-out/stripping, so TaxExempt and
+        // cross-border dynamic-VAT baskets never under-discount or oscillate across refreshes.
+        var effectiveShippingTotal = basket.Shipping;
+        if (shippingPricesIncludeTax &&
+            TryGetProtectedDecimal(protectedData, Constants.ExtendedDataKeys.RawQuotedShippingAmount, out var storedRawShipping) &&
+            storedRawShipping >= 0m)
+        {
+            var hasStoredAdjusted = TryGetProtectedDecimal(
+                protectedData,
+                Constants.ExtendedDataKeys.RawQuotedShippingAdjustedAmount,
+                out var storedAdjustedShipping);
+            if (!hasStoredAdjusted || storedAdjustedShipping == basket.Shipping)
+            {
+                effectiveShippingTotal = storedRawShipping;
+            }
+        }
+
+        // Proportionally align per-group shipping costs with effectiveShippingTotal when overrides
+        // (e.g. draft shipping overrides) differ from raw quoted group sums.
+        if (shippingOptions.Count > 0 && effectiveShippingTotal > 0m)
+        {
+            var rawGroupSum = shippingOptions.Sum(o => o.Cost);
+            if (rawGroupSum > 0m && rawGroupSum != effectiveShippingTotal)
+            {
+                var remainingTarget = RoundCurrency(effectiveShippingTotal, storeCurrencyCode);
+                var positiveIndices = new List<int>(shippingOptions.Count);
+                for (var i = 0; i < shippingOptions.Count; i++)
+                {
+                    if (shippingOptions[i].Cost > 0m)
+                    {
+                        positiveIndices.Add(i);
+                    }
+                }
+
+                for (var k = 0; k < positiveIndices.Count; k++)
+                {
+                    var idx = positiveIndices[k];
+                    var scaled = k == positiveIndices.Count - 1
+                        ? Math.Max(0m, remainingTarget)
+                        : Math.Max(0m, RoundCurrency(effectiveShippingTotal * (shippingOptions[idx].Cost / rawGroupSum), storeCurrencyCode));
+                    shippingOptions[idx].Cost = scaled;
+                    remainingTarget = Math.Max(0m, RoundCurrency(remainingTarget - scaled, storeCurrencyCode));
+                }
+            }
+        }
+
         var presentmentCurrency = string.IsNullOrWhiteSpace(basket.Currency) ? storeCurrencyCode : basket.Currency;
-        var presentmentToStoreRate = 1m;
-        if (exchangeRateCache != null &&
-            !string.Equals(presentmentCurrency, storeCurrencyCode, StringComparison.OrdinalIgnoreCase))
+        var isSameCurrency = string.Equals(presentmentCurrency, storeCurrencyCode, StringComparison.OrdinalIgnoreCase);
+        decimal? presentmentToStoreRate = isSameCurrency ? 1m : null;
+        if (!isSameCurrency && exchangeRateCache != null)
         {
             var fetchedRate = await exchangeRateCache.GetRateAsync(presentmentCurrency, storeCurrencyCode, cancellationToken);
             if (fetchedRate is > 0m)
@@ -974,8 +1115,15 @@ public class CheckoutDiscountService(
         }
 
         var isTaxExemptBasket = basket.IsTaxExempt ||
-            (basket.GetProtectedExtendedData().TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var exemptVal) &&
+            (protectedData.TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var exemptVal) &&
              bool.TryParse(exemptVal, out var parsedExempt) && parsedExempt);
+        var resolvedChannel =
+            protectedData.TryGetValue(Constants.ExtendedDataKeys.CheckoutChannel, out var rawChannel) &&
+            !string.IsNullOrWhiteSpace(rawChannel)
+                ? rawChannel.Trim().ToLowerInvariant()
+                : protectedData.ContainsKey(Constants.ExtendedDataKeys.DraftOrderId)
+                    ? Constants.InvoiceSources.Draft
+                    : Constants.InvoiceSources.Web;
         var selectedShippingOptionsList = selectedShippingOptionIds.ToList();
         var context = new DiscountContext
         {
@@ -983,7 +1131,7 @@ public class CheckoutDiscountService(
             CustomerEmail = customerEmail,
             BasketId = basket.Id,
             SubTotal = basket.SubTotal,
-            ShippingTotal = basket.Shipping,
+            ShippingTotal = effectiveShippingTotal,
             PaymentFeeTotal = basket.PaymentFee ?? 0m,
             CurrencyCode = storeCurrencyCode,
             PresentmentCurrencyCode = presentmentCurrency,
@@ -997,8 +1145,12 @@ public class CheckoutDiscountService(
                 ? selectedShippingOptionsList[0]
                 : null,
             SelectedShippingOptionIds = selectedShippingOptionsList,
+            ShippingOptions = shippingOptions,
             SelectedPaymentProviderAlias = selectedPaymentProviderAlias,
             SelectedPaymentMethodAlias = selectedPaymentMethodAlias,
+            Channel = resolvedChannel,
+            MarketId = basket.MarketId,
+            SelectionMode = effectiveSettings.DiscountSelectionMode,
             AppliedDiscountIds = basket.LineItems
                 .Where(li => li.LineItemType == LineItemType.Discount)
                 .Select(li => li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountId, out var id)
@@ -1152,7 +1304,7 @@ public class CheckoutDiscountService(
             context.LineItems.Add(ctxLineItem);
         }
 
-        return context;
+        return (context, ratesIncludeTaxByGroupId);
     }
 
     private List<string> AddCalculatedDiscountLineItems(
@@ -1161,7 +1313,8 @@ public class CheckoutDiscountService(
         DiscountCalculationResult calculationResult,
         bool isAutomatic,
         string? discountCode,
-        string storeCurrencyCode)
+        string storeCurrencyCode,
+        decimal? taxableShippingDiscountAmount = null)
     {
         var lineItemsById = basket.LineItems
             .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
@@ -1181,6 +1334,13 @@ public class CheckoutDiscountService(
             ["PromotionalDiscountValueType"] = discount.ValueType.ToString(),
             ["PromotionalDiscountValue"] = discount.Value.ToString(CultureInfo.InvariantCulture)
         };
+
+        if (discount.Category == DiscountCategory.FreeShipping && taxableShippingDiscountAmount.HasValue)
+        {
+            metadata[LineItemTaxCalculationExtensions.TaxableShippingDiscountAmountExtendedDataKey] =
+                RoundCurrency(Math.Max(0m, taxableShippingDiscountAmount.Value), storeCurrencyCode)
+                    .ToString("G29", CultureInfo.InvariantCulture);
+        }
 
         if (calculationResult.PaymentFeeDiscountAmount > 0m || discount.RewardType == DiscountRewardType.PaymentFee)
         {
@@ -1342,6 +1502,7 @@ public class CheckoutDiscountService(
         DiscountContext source,
         decimal runningSubTotal,
         decimal remainingShippingTotal,
+        List<DiscountContextShippingOption> remainingShippingOptions,
         decimal remainingPaymentFeeTotal,
         Dictionary<Guid, decimal> remainingLineTotals,
         DiscountCategory category)
@@ -1381,7 +1542,8 @@ public class CheckoutDiscountService(
                 TaxRate = li.TaxRate,
                 IsAddon = li.IsAddon,
                 ParentLineItemId = li.ParentLineItemId,
-                ExtendedData = li.ExtendedData
+                ExtendedData = li.ExtendedData,
+                CustomProperties = li.CustomProperties
             };
         }).ToList();
 
@@ -1402,12 +1564,16 @@ public class CheckoutDiscountService(
             BillingAddress = source.BillingAddress,
             SelectedShippingOptionId = source.SelectedShippingOptionId,
             SelectedShippingOptionIds = source.SelectedShippingOptionIds,
+            ShippingOptions = remainingShippingOptions,
             SelectedPaymentProviderAlias = source.SelectedPaymentProviderAlias,
             SelectedPaymentMethodAlias = source.SelectedPaymentMethodAlias,
             OrderExtendedData = source.OrderExtendedData,
             CustomerSegmentIds = source.CustomerSegmentIds,
             BasketId = source.BasketId,
-            AppliedDiscountIds = source.AppliedDiscountIds
+            AppliedDiscountIds = source.AppliedDiscountIds,
+            Channel = source.Channel,
+            MarketId = source.MarketId,
+            SelectionMode = source.SelectionMode
         };
     }
 
@@ -1417,9 +1583,13 @@ public class CheckoutDiscountService(
         Dictionary<Guid, decimal> remainingLineTotals,
         ref decimal runningSubTotal,
         ref decimal remainingShippingTotal,
+        List<DiscountContextShippingOption> remainingShippingOptions,
+        IReadOnlyDictionary<Guid, bool> groupRatesIncludeTax,
         ref decimal remainingPaymentFeeTotal,
-        string currencyCode)
+        string currencyCode,
+        out decimal? taxableShippingDiscountAmount)
     {
+        taxableShippingDiscountAmount = null;
         if (discount.RewardType == DiscountRewardType.PaymentFee)
         {
             var capped = RoundCurrency(
@@ -1525,6 +1695,17 @@ public class CheckoutDiscountService(
                 return null;
             }
 
+            if (remainingShippingOptions.Count > 0)
+            {
+                taxableShippingDiscountAmount = AllocateShippingDiscountAcrossGroups(
+                    discount,
+                    capped,
+                    remainingShippingOptions,
+                    groupRatesIncludeTax,
+                    currencyCode,
+                    mutateOptionCosts: true);
+            }
+
             remainingShippingTotal = Math.Max(0m, remainingShippingTotal - capped);
             return new DiscountCalculationResult
             {
@@ -1536,6 +1717,63 @@ public class CheckoutDiscountService(
         }
 
         return calculationResult;
+    }
+
+    private decimal? AllocateShippingDiscountAcrossGroups(
+        Discount discount,
+        decimal shippingDiscountAmount,
+        List<DiscountContextShippingOption> shippingOptions,
+        IReadOnlyDictionary<Guid, bool> groupRatesIncludeTax,
+        string currencyCode,
+        bool mutateOptionCosts)
+    {
+        if (shippingOptions.Count == 0 || shippingDiscountAmount <= 0m)
+        {
+            return null;
+        }
+
+        var config = discount.FreeShippingConfig;
+        var allowedList = config?.GetAllowedShippingOptionIdsList();
+        var allowedIds = allowedList is { Count: > 0 }
+            ? allowedList.ToHashSet()
+            : null;
+        var maxRateThreshold = config is { ExcludeRatesOverAmount: true, ExcludeRatesOverValue: > 0m }
+            ? config.ExcludeRatesOverValue.Value
+            : (decimal?)null;
+        var matchingOptions = shippingOptions
+            .Where(o => o.Cost > 0m &&
+                        (!maxRateThreshold.HasValue || o.Cost <= maxRateThreshold.Value) &&
+                        (allowedIds == null || (o.ShippingOptionId.HasValue && allowedIds.Contains(o.ShippingOptionId.Value))))
+            .ToList();
+        var matchingSum = matchingOptions.Sum(o => o.Cost);
+        if (matchingSum <= 0m)
+        {
+            return null;
+        }
+
+        var taxableDiscount = 0m;
+        var remainingToDeduct = Math.Min(shippingDiscountAmount, matchingSum);
+        for (var i = 0; i < matchingOptions.Count && remainingToDeduct > 0m; i++)
+        {
+            var opt = matchingOptions[i];
+            var deduction = i == matchingOptions.Count - 1
+                ? Math.Min(opt.Cost, remainingToDeduct)
+                : Math.Min(opt.Cost, RoundCurrency(shippingDiscountAmount * (opt.Cost / matchingSum), currencyCode));
+
+            if (mutateOptionCosts)
+            {
+                opt.Cost = Math.Max(0m, opt.Cost - deduction);
+            }
+
+            remainingToDeduct = Math.Max(0m, remainingToDeduct - deduction);
+            var optRatesIncludeTax = groupRatesIncludeTax.TryGetValue(opt.GroupId, out var incTax) && incTax;
+            if (!optRatesIncludeTax)
+            {
+                taxableDiscount += deduction;
+            }
+        }
+
+        return RoundCurrency(taxableDiscount, currencyCode);
     }
 
     private async Task<(decimal? ShippingAmountOverride, decimal? TaxableShippingAmountOverride)> ResolvePreservedShippingOverridesAsync(
@@ -1712,6 +1950,22 @@ public class CheckoutDiscountService(
         }
 
         return Task.FromResult<(bool, string?)>((true, null));
+    }
+
+    private static bool TryGetProtectedDecimal(
+        IDictionary<string, string> protectedData,
+        string key,
+        out decimal value)
+    {
+        if (protectedData.TryGetValue(key, out var raw) &&
+            decimal.TryParse(raw, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed))
+        {
+            value = parsed;
+            return true;
+        }
+
+        value = 0m;
+        return false;
     }
 
     private static void AddSelectedShippingOptionId(HashSet<Guid> selectedShippingOptionIds, string selection)

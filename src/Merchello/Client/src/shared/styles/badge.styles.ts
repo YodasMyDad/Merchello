@@ -17,6 +17,7 @@ export const badgeStyles = css`
     border-radius: 12px;
     font-size: 0.75rem;
     font-weight: 500;
+    white-space: nowrap;
   }
 
   /* Payment status badges */
@@ -26,7 +27,8 @@ export const badgeStyles = css`
     color: var(--uui-color-positive-contrast);
   }
 
-  .badge.unpaid {
+  .badge.unpaid,
+  .badge.charged-back {
     background: var(--uui-color-danger-standalone);
     color: var(--uui-color-danger-contrast);
   }
@@ -49,9 +51,15 @@ export const badgeStyles = css`
   }
 
   /* Fulfillment status badges */
-  .badge.fulfilled {
+  .badge.fulfilled,
+  .badge.picked-up {
     background: var(--uui-color-positive-standalone);
     color: var(--uui-color-positive-contrast);
+  }
+
+  .badge.ready-for-pickup {
+    background: var(--uui-color-selected);
+    color: var(--uui-color-selected-contrast);
   }
 
   .badge.unfulfilled,
@@ -96,6 +104,6 @@ export const badgeStyles = css`
   .badge-default,
   .badge.default {
     background: var(--uui-color-text-alt);
-    color: #fff;
+    color: var(--uui-color-surface);
   }
 `;

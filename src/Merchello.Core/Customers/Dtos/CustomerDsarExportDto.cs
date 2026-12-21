@@ -29,7 +29,13 @@ public class CustomerDsarExportDto
 
     public List<DsarDiscountUsageDto> DiscountUsages { get; set; } = [];
 
+    public List<DsarBackInStockSubscriptionDto> BackInStockSubscriptions { get; set; } = [];
+
     public List<DsarOutboundCommunicationDto> OutboundCommunications { get; set; } = [];
+
+    public List<DsarAuditTrailEntryDto> MarketingConsentHistory { get; set; } = [];
+
+    public List<DsarAuditTrailEntryDto> AuditTrail { get; set; } = [];
 
     public CustomerMemberAccountSummaryDto? UmbracoMemberAccount { get; set; }
 

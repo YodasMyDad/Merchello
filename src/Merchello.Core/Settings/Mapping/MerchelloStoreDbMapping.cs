@@ -1,3 +1,4 @@
+using Merchello.Core.Discounts.Models;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Shared.Extensions;
 using Microsoft.EntityFrameworkCore;
@@ -80,6 +81,9 @@ public class MerchelloStoreDbMapping : IEntityTypeConfiguration<MerchelloStore>
         builder.Property(x => x.OrderRoundingMode)
             .HasDefaultValue(OrderRoundingMode.Default);
 
+        builder.Property(x => x.DiscountSelectionMode)
+            .HasDefaultValue(DiscountSelectionMode.Priority);
+
         builder.Property(x => x.TaxCalculationSource)
             .HasDefaultValue(TaxCalculationSource.Destination);
 
@@ -103,6 +107,7 @@ public class MerchelloStoreDbMapping : IEntityTypeConfiguration<MerchelloStore>
             .HasDefaultValue(5)
             .ValueGeneratedNever();
         builder.Property(x => x.HeadlessCatalogRequireApiKey).HasDefaultValue(false);
+        builder.Property(x => x.OrderStatusSigningSecret).HasMaxLength(200);
 
         builder.Property(x => x.StoreName)
             .IsRequired()
@@ -146,6 +151,14 @@ public class MerchelloStoreDbMapping : IEntityTypeConfiguration<MerchelloStore>
 
         builder.Property(x => x.Reviews)
             .HasColumnName("ReviewsJson")
+            .ToJsonConversion(null);
+
+        builder.Property(x => x.Returns)
+            .HasColumnName("ReturnsJson")
+            .ToJsonConversion(null);
+
+        builder.Property(x => x.BackInStock)
+            .HasColumnName("BackInStockJson")
             .ToJsonConversion(null);
 
         builder.Property(x => x.DateCreatedUtc)

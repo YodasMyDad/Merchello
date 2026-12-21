@@ -46,6 +46,11 @@ public class CheckoutAbandonedNotification(
     public decimal BasketTotal { get; } = basketTotal;
 
     /// <summary>
+    /// The total value of the abandoned basket in the store's currency (optional, populated when available).
+    /// </summary>
+    public decimal? BasketTotalInStoreCurrency { get; init; }
+
+    /// <summary>
     /// The currency code (e.g., "USD", "GBP").
     /// </summary>
     public string? CurrencyCode { get; } = currencyCode;

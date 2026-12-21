@@ -22,8 +22,9 @@ public class UpdateEmailConfigurationParameters
 
     /// <summary>
     /// Relative path to the Razor template file.
+    /// Optional when <see cref="UseCustomCopy"/> is enabled.
     /// </summary>
-    public required string TemplatePath { get; set; }
+    public string TemplatePath { get; set; } = string.Empty;
 
     /// <summary>
     /// Expression for the To field. Supports {{token}} syntax.
@@ -69,4 +70,12 @@ public class UpdateEmailConfigurationParameters
     /// Attachment aliases to enable for this configuration.
     /// </summary>
     public List<string>? AttachmentAliases { get; set; }
+
+    public bool UseCustomCopy { get; set; }
+    public string? HeadingExpression { get; set; }
+    public string? BodyContent { get; set; }
+    public string? CtaLabelExpression { get; set; }
+    public string? CtaUrlExpression { get; set; }
+    public string? FooterCopyExpression { get; set; }
+    public bool IncludeOrderSummary { get; set; } = true;
 }

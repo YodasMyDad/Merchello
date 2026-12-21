@@ -33,6 +33,9 @@ public class BuckarooPaymentProvider(
     private static readonly Lazy<HttpClient> FallbackHttpClient = new(() => new HttpClient(new SocketsHttpHandler
     {
         PooledConnectionLifetime = TimeSpan.FromMinutes(15),
+        UseProxy = false,
+        Proxy = null,
+        AllowAutoRedirect = false,
         AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
     })
     {
@@ -422,6 +425,11 @@ public class BuckarooPaymentProvider(
 
             using var doc = JsonDocument.Parse(body);
             var root = doc.RootElement;
+            if (!IsTestMode && root.TryGetProperty("IsTest", out var isTestEl) && isTestEl.ValueKind == JsonValueKind.True)
+            {
+                logger.LogWarning("Rejected Buckaroo test-mode transaction {TransactionKey} in live mode.", transactionKey);
+                return PaymentResult.Failed("Test-mode Buckaroo transactions cannot be accepted in live mode.");
+            }
             if (request.InvoiceId != Guid.Empty)
             {
                 var returnedInv = root.TryGetProperty("Invoice", out var invEl) ? invEl.GetString()?.Trim() : null;
@@ -849,6 +857,12 @@ public class BuckarooPaymentProvider(
                 : root;
 
             var txKey = txNode.TryGetProperty("Key", out var keyEl) ? keyEl.GetString() ?? string.Empty : string.Empty;
+            if (!IsTestMode && txNode.TryGetProperty("IsTest", out var isTestEl) && isTestEl.ValueKind == JsonValueKind.True)
+            {
+                logger.LogWarning("Rejected Buckaroo test-mode webhook for transaction {TransactionKey} in live mode.", txKey);
+                return Task.FromResult(WebhookProcessingResult.Failure("Test-mode Buckaroo webhooks cannot be accepted in live mode."));
+            }
+
             var statusCode = ExtractStatusCode(txNode);
             var currency = txNode.TryGetProperty("Currency", out var curEl) ? curEl.GetString()?.Trim().ToUpperInvariant() : null;
 
@@ -872,17 +886,39 @@ public class BuckarooPaymentProvider(
                 : null;
 
             var isCancelAuthorize = IsCancelAuthorizeTransaction(txNode);
-            var eventType = isCancelAuthorize && statusCode == 190
-                ? WebhookEventType.PaymentCancelled
-                : isRefund && statusCode == 190
-                    ? WebhookEventType.RefundCompleted
-                    : statusCode switch
-                    {
-                        190 => WebhookEventType.PaymentCompleted,
-                        890 or 891 => WebhookEventType.PaymentCancelled,
-                        490 or 491 or 492 or 690 => WebhookEventType.PaymentFailed,
-                        _ => WebhookEventType.Unknown
-                    };
+            WebhookEventType eventType;
+            if (isCancelAuthorize)
+            {
+                eventType = statusCode == 190 ? WebhookEventType.PaymentCancelled : WebhookEventType.Unknown;
+                if (statusCode != 190)
+                {
+                    logger.LogWarning(
+                        "Ignoring non-190 Buckaroo CancelAuthorize webhook (TransactionKey={TransactionKey}, StatusCode={StatusCode}).",
+                        txKey,
+                        statusCode);
+                }
+            }
+            else if (isRefund)
+            {
+                eventType = statusCode == 190 ? WebhookEventType.RefundCompleted : WebhookEventType.Unknown;
+                if (statusCode != 190)
+                {
+                    logger.LogWarning(
+                        "Ignoring non-190 Buckaroo Refund webhook (TransactionKey={TransactionKey}, StatusCode={StatusCode}).",
+                        txKey,
+                        statusCode);
+                }
+            }
+            else
+            {
+                eventType = statusCode switch
+                {
+                    190 => WebhookEventType.PaymentCompleted,
+                    890 or 891 => WebhookEventType.PaymentCancelled,
+                    490 or 491 or 492 or 690 => WebhookEventType.PaymentFailed,
+                    _ => WebhookEventType.Unknown
+                };
+            }
 
             var isAuthorizedOnly = eventType == WebhookEventType.PaymentCompleted && IsAuthorizeTransaction(txNode);
 

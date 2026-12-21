@@ -2,10 +2,12 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
+using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Fulfilment.Providers.SupplierDirect.Csv;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Microsoft.EntityFrameworkCore;
@@ -22,6 +24,8 @@ public class DefaultOrderExportRenderer(
     IPaymentService paymentService,
     IDocumentRazorViewRenderer? razorViewRenderer = null) : IOrderExportRenderer
 {
+    private const int SqlInClauseChunkSize = 500;
+    private readonly SampleDocumentFactory _sampleDocumentFactory = new();
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -46,16 +50,28 @@ public class DefaultOrderExportRenderer(
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             invoices = await scope.ExecuteWithContextAsync(async db =>
-                await db.Invoices
-                    .AsNoTracking()
-                    .Include(i => i.Orders)!
-                        .ThenInclude(o => o.LineItems)
-                    .Include(i => i.Orders)!
-                        .ThenInclude(o => o.CustomOrderStatus)
-                    .Include(i => i.Payments)
-                    .AsSplitQuery()
-                    .Where(i => ids.Contains(i.Id) && !i.IsDeleted)
-                    .ToListAsync(ct));
+            {
+                var loaded = new List<Invoice>(ids.Count);
+                foreach (var chunk in ids.Chunk(SqlInClauseChunkSize))
+                {
+                    var chunkIds = chunk.ToList();
+                    var batch = await db.Invoices
+                        .AsNoTracking()
+                        .Include(i => i.Orders)!
+                            .ThenInclude(o => o.LineItems)
+                        .Include(i => i.Orders)!
+                            .ThenInclude(o => o.CustomOrderStatus)
+                        .Include(i => i.Orders)!
+                            .ThenInclude(o => o.Shipments)
+                        .Include(i => i.Payments)
+                        .AsSplitQuery()
+                        .Where(i => chunkIds.Contains(i.Id) && !i.IsDeleted)
+                        .ToListAsync(ct);
+                    loaded.AddRange(batch);
+                }
+
+                return loaded;
+            });
             scope.Complete();
         }
 
@@ -84,14 +100,50 @@ public class DefaultOrderExportRenderer(
         {
             DocumentOutputFormat.Xml => RenderXml(orderedInvoices),
             DocumentOutputFormat.Json => RenderJson(orderedInvoices),
-            _ => RenderCsv(orderedInvoices)
+            _ => RenderCsv(orderedInvoices, template?.TemplateContent)
         };
     }
 
-    private RenderedDocumentResult RenderCsv(List<Invoice> invoices)
+    /// <inheritdoc />
+    public async Task<RenderedDocumentResult?> RenderSamplePreviewAsync(
+        DocumentTemplate template,
+        CancellationToken ct = default)
     {
+        var (sampleInvoice, _, _) = _sampleDocumentFactory.CreateSampleInvoice("USD", "$");
+        var invoices = new List<Invoice> { sampleInvoice };
+
+        if (!string.IsNullOrWhiteSpace(template.ViewPath) && razorViewRenderer != null)
+        {
+            var rendered = await razorViewRenderer.RenderAsync(template.ViewPath, invoices, ct);
+            var (contentType, extension) = GetContentTypeAndExtension(template.OutputFormat);
+            var safeAlias = CsvSanitizer.SanitizeFileName(template.Alias);
+            if (string.IsNullOrWhiteSpace(safeAlias))
+            {
+                safeAlias = "export";
+            }
+
+            return new RenderedDocumentResult
+            {
+                Content = Encoding.UTF8.GetBytes(rendered),
+                ContentType = contentType,
+                FileName = $"Preview-{safeAlias}.{extension}"
+            };
+        }
+
+        return template.OutputFormat switch
+        {
+            DocumentOutputFormat.Csv => RenderCsv(invoices, template.TemplateContent),
+            DocumentOutputFormat.Xml => RenderXml(invoices),
+            DocumentOutputFormat.Json => RenderJson(invoices),
+            _ => null
+        };
+    }
+
+    private RenderedDocumentResult RenderCsv(List<Invoice> invoices, string? templateContent = null)
+    {
+        var selectedColumns = ResolveCsvColumns(templateContent);
         var sb = new StringBuilder();
-        sb.AppendLine("InvoiceNumber,DateCreatedUtc,CustomerName,CustomerEmail,CurrencyCode,SubTotal,Discount,Shipping,PaymentFee,Tax,Total,PaymentStatus,OrderStatus,CustomOrderStatus,ItemCount,BillingCountry,ShippingCountry");
+        sb.AppendLine(string.Join(",", selectedColumns));
 
         foreach (var invoice in invoices)
         {
@@ -111,25 +163,37 @@ public class DefaultOrderExportRenderer(
                 .SelectMany(o => o.LineItems ?? [])
                 .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
                 .Sum(li => li.Quantity);
+            var trackingNumbers = string.Join("; ", orders
+                .SelectMany(o => o.Shipments ?? [])
+                .OrderBy(s => s.DateCreated)
+                .ThenBy(s => s.TrackingNumber, StringComparer.OrdinalIgnoreCase)
+                .Select(s => s.TrackingNumber?.Trim())
+                .Where(t => !string.IsNullOrWhiteSpace(t))
+                .Distinct(StringComparer.OrdinalIgnoreCase));
 
-            sb.AppendLine(string.Join(",",
-                EscapeCsv(invoice.InvoiceNumber),
-                EscapeCsv(invoice.DateCreated.ToString("O", CultureInfo.InvariantCulture)),
-                EscapeCsv(invoice.BillingAddress?.Name),
-                EscapeCsv(invoice.BillingAddress?.Email),
-                EscapeCsv(invoice.CurrencyCode),
-                invoice.SubTotal.ToString("F2", CultureInfo.InvariantCulture),
-                invoice.Discount.ToString("F2", CultureInfo.InvariantCulture),
-                shippingTotal.ToString("F2", CultureInfo.InvariantCulture),
-                (invoice.PaymentFee ?? 0m).ToString("F2", CultureInfo.InvariantCulture),
-                invoice.Tax.ToString("F2", CultureInfo.InvariantCulture),
-                invoice.Total.ToString("F2", CultureInfo.InvariantCulture),
-                EscapeCsv(paymentStatus.Status.ToString()),
-                EscapeCsv(primaryOrder?.Status.ToString()),
-                EscapeCsv(primaryOrder?.CustomOrderStatus?.Name),
-                itemCount.ToString(CultureInfo.InvariantCulture),
-                EscapeCsv(invoice.BillingAddress?.CountryCode),
-                EscapeCsv(invoice.ShippingAddress?.CountryCode)));
+            var columnValues = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["InvoiceNumber"] = CsvSanitizer.EscapeCsvField(invoice.InvoiceNumber),
+                ["DateCreatedUtc"] = CsvSanitizer.EscapeCsvField(invoice.DateCreated.ToString("O", CultureInfo.InvariantCulture)),
+                ["CustomerName"] = CsvSanitizer.EscapeCsvField(invoice.BillingAddress?.Name),
+                ["CustomerEmail"] = CsvSanitizer.EscapeCsvField(invoice.BillingAddress?.Email),
+                ["CurrencyCode"] = CsvSanitizer.EscapeCsvField(invoice.CurrencyCode),
+                ["SubTotal"] = invoice.SubTotal.ToString("F2", CultureInfo.InvariantCulture),
+                ["Discount"] = invoice.Discount.ToString("F2", CultureInfo.InvariantCulture),
+                ["Shipping"] = shippingTotal.ToString("F2", CultureInfo.InvariantCulture),
+                ["PaymentFee"] = (invoice.PaymentFee ?? 0m).ToString("F2", CultureInfo.InvariantCulture),
+                ["Tax"] = invoice.Tax.ToString("F2", CultureInfo.InvariantCulture),
+                ["Total"] = invoice.Total.ToString("F2", CultureInfo.InvariantCulture),
+                ["PaymentStatus"] = CsvSanitizer.EscapeCsvField(paymentStatus.Status.ToString()),
+                ["OrderStatus"] = CsvSanitizer.EscapeCsvField(primaryOrder?.Status.ToString()),
+                ["CustomOrderStatus"] = CsvSanitizer.EscapeCsvField(primaryOrder?.CustomOrderStatus?.Name),
+                ["ItemCount"] = itemCount.ToString(CultureInfo.InvariantCulture),
+                ["TrackingNumbers"] = CsvSanitizer.EscapeCsvField(trackingNumbers),
+                ["BillingCountry"] = CsvSanitizer.EscapeCsvField(invoice.BillingAddress?.CountryCode),
+                ["ShippingCountry"] = CsvSanitizer.EscapeCsvField(invoice.ShippingAddress?.CountryCode)
+            };
+
+            sb.AppendLine(string.Join(",", selectedColumns.Select(col => columnValues.GetValueOrDefault(col, string.Empty))));
         }
 
         return new RenderedDocumentResult
@@ -138,6 +202,27 @@ public class DefaultOrderExportRenderer(
             ContentType = "text/csv; charset=utf-8",
             FileName = $"Orders-{DateTime.UtcNow:yyyyMMdd-HHmm}.csv"
         };
+    }
+
+    private static IReadOnlyList<string> ResolveCsvColumns(string? templateContent)
+    {
+        if (string.IsNullOrWhiteSpace(templateContent))
+        {
+            return DocumentTemplateTokenCatalog.StandardCsvColumns;
+        }
+
+        var canonical = DocumentTemplateTokenCatalog.StandardCsvColumns
+            .ToDictionary(c => c, c => c, StringComparer.OrdinalIgnoreCase);
+
+        var requested = templateContent
+            .Split([',', ';', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(token => canonical.TryGetValue(token, out var match) ? match : null)
+            .Where(match => match != null)
+            .Cast<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        return requested.Count > 0 ? requested : DocumentTemplateTokenCatalog.StandardCsvColumns;
     }
 
     private RenderedDocumentResult RenderXml(List<Invoice> invoices)
@@ -263,33 +348,9 @@ public class DefaultOrderExportRenderer(
             return await documentTemplateService.GetByAliasAsync(templateAlias, ct);
         }
 
-        var all = await documentTemplateService.GetAllAsync(DocumentTemplateType.Export, ct);
+        var all = await documentTemplateService.GetAllAsync(DocumentTemplateType.Export, ct) ?? [];
         return all.FirstOrDefault(t => t.IsEnabled && t.IsDefault)
             ?? all.FirstOrDefault(t => t.IsEnabled);
-    }
-
-    /// <summary>
-    /// RFC 4180 CSV escaping plus spreadsheet formula-injection neutralization.
-    /// </summary>
-    private static string EscapeCsv(string? value)
-    {
-        if (string.IsNullOrEmpty(value))
-        {
-            return string.Empty;
-        }
-
-        var safe = value;
-        if (safe[0] is '=' or '+' or '-' or '@' or '\t' or '\r')
-        {
-            safe = "'" + safe;
-        }
-
-        if (safe.Contains(',') || safe.Contains('"') || safe.Contains('\n') || safe.Contains('\r'))
-        {
-            return $"\"{safe.Replace("\"", "\"\"")}\"";
-        }
-
-        return safe;
     }
 
     private static (string ContentType, string Extension) GetContentTypeAndExtension(DocumentOutputFormat format) => format switch

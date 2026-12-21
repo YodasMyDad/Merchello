@@ -76,6 +76,39 @@ public class StorefrontLineItemDto
     /// <summary>Recurring billing interval count when IsSubscription is true (P5.1).</summary>
     public int? SubscriptionBillingIntervalCount { get; set; }
 
+    /// <summary>Optional free trial length in days when IsSubscription is true.</summary>
+    public int? SubscriptionTrialDays { get; set; }
+
+    /// <summary>Selected Subscribe &amp; Save selling plan ID when purchased via a selling plan.</summary>
+    public Guid? SellingPlanId { get; set; }
+
+    /// <summary>Selected Subscribe &amp; Save selling plan display name.</summary>
+    public string? SellingPlanName { get; set; }
+
+    /// <summary>True when this subscription line is a $0 upfront free trial requiring a vaulted payment method.</summary>
+    public bool IsZeroUpfrontTrial { get; set; }
+
+    /// <summary>Recurring unit price in display currency after trial.</summary>
+    public decimal? DisplayRecurringUnitPrice { get; set; }
+
+    /// <summary>Formatted recurring unit price in display currency.</summary>
+    public string? FormattedDisplayRecurringUnitPrice { get; set; }
+
+    /// <summary>Recurring line total in display currency after trial.</summary>
+    public decimal? DisplayRecurringLineTotal { get; set; }
+
+    /// <summary>Formatted recurring line total in display currency.</summary>
+    public string? FormattedDisplayRecurringLineTotal { get; set; }
+
     /// <summary>Optional resolved thumbnail image URL for the product line item.</summary>
     public string? ImageUrl { get; set; }
+
+    /// <summary>True when this line item is fulfilled via backorder capacity.</summary>
+    public bool IsBackorder { get; set; }
+
+    /// <summary>True when this line item represents a pre-order product.</summary>
+    public bool IsPreOrder { get; set; }
+
+    /// <summary>Optional expected release / ship date (UTC) for backordered or pre-order items.</summary>
+    public DateTime? ExpectedReleaseDateUtc { get; set; }
 }

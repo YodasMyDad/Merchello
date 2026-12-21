@@ -17,7 +17,7 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Order Created",
             Description = "Triggered when a new order is placed",
             Category = "Orders",
-            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000001","invoiceId":"0194f2b0-0000-7000-8000-000000000002","status":0,"dateCreated":"2026-01-15T12:00:00Z"}"""
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000001","invoiceId":"0194f2b0-0000-7000-8000-000000000002","invoiceNumber":"INV-0001","storeId":null,"warehouseId":"0194f2b0-0000-7000-8000-000000000012","status":0,"statusName":"Pending","fulfillmentType":"Parcel","shippingProviderKey":"flat-rate","shippingServiceName":"Standard Shipping","shippingCost":5.99,"shippingCostInStoreCurrency":5.99,"currencyCode":"USD","lineItems":[{"id":"0194f2b0-0000-7000-8000-000000000015","productId":"0194f2b0-0000-7000-8000-000000000011","sku":"TSHIRT-BLK-M","name":"Classic T-Shirt - Black / M","quantity":2,"amount":29.99,"taxRate":20.0,"lineItemType":"Product"}],"dateCreated":"2026-01-15T12:00:00Z"}"""
         },
         [Constants.WebhookTopics.OrderUpdated] = new WebhookTopic
         {
@@ -25,7 +25,7 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Order Updated",
             Description = "Triggered when an order is modified",
             Category = "Orders",
-            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000001","invoiceId":"0194f2b0-0000-7000-8000-000000000002","status":1,"dateUpdated":"2026-01-15T12:05:00Z"}"""
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000001","invoiceId":"0194f2b0-0000-7000-8000-000000000002","invoiceNumber":"INV-0001","storeId":null,"warehouseId":"0194f2b0-0000-7000-8000-000000000012","status":1,"statusName":"ReadyToFulfill","fulfillmentType":"Parcel","shippingCost":5.99,"lineItems":[{"id":"0194f2b0-0000-7000-8000-000000000015","sku":"TSHIRT-BLK-M","name":"Classic T-Shirt - Black / M","quantity":2,"amount":29.99}],"dateUpdated":"2026-01-15T12:05:00Z"}"""
         },
         [Constants.WebhookTopics.OrderStatusChanged] = new WebhookTopic
         {
@@ -33,7 +33,7 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Order Status Changed",
             Description = "Triggered when an order's status changes",
             Category = "Orders",
-            SamplePayload = """{"order":{"id":"0194f2b0-0000-7000-8000-000000000001","invoiceId":"0194f2b0-0000-7000-8000-000000000002","status":1},"previousStatus":"Pending","newStatus":"ReadyToFulfill","reason":"Payment confirmed"}"""
+            SamplePayload = """{"order":{"id":"0194f2b0-0000-7000-8000-000000000001","invoiceId":"0194f2b0-0000-7000-8000-000000000002","invoiceNumber":"INV-0001","warehouseId":"0194f2b0-0000-7000-8000-000000000012","status":1,"statusName":"ReadyToFulfill","fulfillmentType":"Parcel","shippingCost":5.99,"lineItemCount":2},"previousStatus":"Pending","newStatus":"ReadyToFulfill","reason":"Payment confirmed"}"""
         },
         [Constants.WebhookTopics.OrderCustomStatusChanged] = new WebhookTopic
         {
@@ -41,7 +41,7 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Order Custom Status Changed",
             Description = "Triggered when a custom sub-status is assigned to or changed on an order",
             Category = "Orders",
-            SamplePayload = """{"order":{"id":"0194f2b0-0000-7000-8000-000000000001","invoiceId":"0194f2b0-0000-7000-8000-000000000002","status":2},"previousCustomStatus":null,"newCustomStatus":{"id":"0194f2b0-0000-7000-8000-000000000099","alias":"awaiting-engraving","name":"Awaiting Engraving","colorHex":"#8b5cf6"},"reason":"Sent to engraving bench"}"""
+            SamplePayload = """{"order":{"id":"0194f2b0-0000-7000-8000-000000000001","invoiceId":"0194f2b0-0000-7000-8000-000000000002","invoiceNumber":"INV-0001","status":2,"statusName":"Processing"},"previousCustomStatus":null,"newCustomStatus":{"id":"0194f2b0-0000-7000-8000-000000000099","alias":"awaiting-engraving","name":"Awaiting Engraving","colorHex":"#8b5cf6"},"reason":"Sent to engraving bench"}"""
         },
         [Constants.WebhookTopics.OrderCancelled] = new WebhookTopic
         {
@@ -49,7 +49,7 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Order Cancelled",
             Description = "Triggered when an order is cancelled",
             Category = "Orders",
-            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000002","invoiceNumber":"INV-0001","reason":"Customer requested cancellation"}"""
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000002","invoiceNumber":"INV-0001","customerId":"0194f2b0-0000-7000-8000-000000000020","currencyCode":"USD","total":99.99,"totalInStoreCurrency":99.99,"reason":"Customer requested cancellation","dateCancelled":"2026-01-15T12:30:00Z"}"""
         },
 
         // Invoices
@@ -59,7 +59,7 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Invoice Created",
             Description = "Triggered when an invoice is created",
             Category = "Invoices",
-            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000002","invoiceNumber":"INV-0001","currencyCode":"USD","storeCurrencyCode":"USD","total":99.99,"totalInStoreCurrency":99.99,"pricingExchangeRate":1.0,"dateCreated":"2026-01-15T12:00:00Z"}"""
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000002","invoiceNumber":"INV-0001","storeId":null,"customerId":"0194f2b0-0000-7000-8000-000000000020","channel":"Online Store","source":"web","currencyCode":"USD","storeCurrencyCode":"USD","subTotal":83.33,"discount":0.00,"tax":16.66,"shippingTotal":0.00,"total":99.99,"totalInStoreCurrency":99.99,"pricingExchangeRate":1.0,"isGift":false,"billingAddress":{"name":"Jane Doe","email":"customer@example.com","townCity":"New York","countryCode":"US"},"shippingAddress":{"name":"Jane Doe","townCity":"New York","countryCode":"US"},"orders":[],"dateCreated":"2026-01-15T12:00:00Z"}"""
         },
         [Constants.WebhookTopics.InvoicePaid] = new WebhookTopic
         {
@@ -67,7 +67,7 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Invoice Paid",
             Description = "Triggered when an invoice is fully paid",
             Category = "Invoices",
-            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000003","invoiceId":"0194f2b0-0000-7000-8000-000000000002","amount":99.99,"currencyCode":"USD","amountInStoreCurrency":99.99,"paymentSuccess":true,"paymentProviderAlias":"stripe"}"""
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000003","invoiceId":"0194f2b0-0000-7000-8000-000000000002","invoiceNumber":"INV-0001","customerId":"0194f2b0-0000-7000-8000-000000000020","amount":99.99,"currencyCode":"USD","amountInStoreCurrency":99.99,"paymentSuccess":true,"paymentProviderAlias":"stripe","transactionId":"pi_3Qx123","captureStatus":"Captured","dateCreated":"2026-01-15T12:00:00Z"}"""
         },
         [Constants.WebhookTopics.InvoiceRefunded] = new WebhookTopic
         {
@@ -75,7 +75,7 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Invoice Refunded",
             Description = "Triggered when a refund is processed",
             Category = "Invoices",
-            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000004","invoiceId":"0194f2b0-0000-7000-8000-000000000002","refundAmount":25.00,"currencyCode":"USD","amountInStoreCurrency":-25.00,"refundReason":"Damaged item"}"""
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000004","invoiceId":"0194f2b0-0000-7000-8000-000000000002","invoiceNumber":"INV-0001","parentPaymentId":"0194f2b0-0000-7000-8000-000000000003","refundAmount":25.00,"currencyCode":"USD","amountInStoreCurrency":-25.00,"paymentProviderAlias":"stripe","transactionId":"re_3Qx456","refundReason":"Damaged item","dateCreated":"2026-01-15T13:00:00Z"}"""
         },
         [Constants.WebhookTopics.InvoiceDeleted] = new WebhookTopic
         {
@@ -83,7 +83,7 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Invoice Deleted",
             Description = "Triggered when an invoice is deleted",
             Category = "Invoices",
-            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000002","invoiceNumber":"INV-0001"}"""
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000002","invoiceNumber":"INV-0001","customerId":"0194f2b0-0000-7000-8000-000000000020","total":99.99,"currencyCode":"USD"}"""
         },
 
         // Products
@@ -93,7 +93,7 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Product Created",
             Description = "Triggered when a new product is created",
             Category = "Products",
-            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000010","name":"Classic T-Shirt"}"""
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000010","name":"Classic T-Shirt","rootUrl":"classic-t-shirt","status":"Active","vendor":"Merchello Apparel","isDigitalProduct":false,"tags":["summer","bestseller"],"variants":[{"id":"0194f2b0-0000-7000-8000-000000000011","sku":"TSHIRT-BLK-M","name":"Classic T-Shirt - Black / M","price":29.99,"onSale":false,"availableForPurchase":true}]}"""
         },
         [Constants.WebhookTopics.ProductUpdated] = new WebhookTopic
         {
@@ -101,7 +101,7 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Product Updated",
             Description = "Triggered when a product is modified",
             Category = "Products",
-            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000010","name":"Classic T-Shirt"}"""
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000010","name":"Classic T-Shirt","rootUrl":"classic-t-shirt","status":"Active","vendor":"Merchello Apparel","isDigitalProduct":false,"tags":["summer","bestseller"],"variants":[{"id":"0194f2b0-0000-7000-8000-000000000011","sku":"TSHIRT-BLK-M","name":"Classic T-Shirt - Black / M","price":24.99,"previousPrice":29.99,"onSale":true,"availableForPurchase":true}]}"""
         },
         [Constants.WebhookTopics.ProductDeleted] = new WebhookTopic
         {
@@ -109,7 +109,7 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Product Deleted",
             Description = "Triggered when a product is deleted",
             Category = "Products",
-            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000010","name":"Classic T-Shirt"}"""
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000010","name":"Classic T-Shirt","deletedAtUtc":"2026-01-15T12:00:00Z"}"""
         },
 
         // Inventory
@@ -153,7 +153,7 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Customer Created",
             Description = "Triggered when a new customer is created",
             Category = "Customers",
-            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000020","email":"customer@example.com","firstName":"Jane","lastName":"Doe","dateCreated":"2026-01-15T12:00:00Z"}"""
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000020","email":"customer@example.com","firstName":"Jane","lastName":"Doe","phone":"+1-555-0100","acceptsMarketing":true,"marketingOptInLevel":"SingleOptIn","taxExempt":false,"hasAccountTerms":false,"tags":["vip"],"preferredCulture":"en-US","dateCreated":"2026-01-15T12:00:00Z"}"""
         },
         [Constants.WebhookTopics.CustomerUpdated] = new WebhookTopic
         {
@@ -161,7 +161,7 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             DisplayName = "Customer Updated",
             Description = "Triggered when a customer is modified",
             Category = "Customers",
-            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000020","email":"customer@example.com","firstName":"Jane","lastName":"Doe","dateUpdated":"2026-01-15T12:10:00Z"}"""
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000020","email":"customer@example.com","firstName":"Jane","lastName":"Doe","phone":"+1-555-0100","acceptsMarketing":true,"marketingOptInLevel":"ConfirmedOptIn","taxExempt":false,"hasAccountTerms":true,"paymentTermsDays":30,"tags":["vip"],"preferredCulture":"en-US","dateUpdated":"2026-01-15T12:10:00Z"}"""
         },
         [Constants.WebhookTopics.CustomerDeleted] = new WebhookTopic
         {
@@ -453,6 +453,14 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             Category = "Subscriptions",
             SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","planName":"Monthly Coffee Box","providerSubscriptionId":"sub_1234567890","status":"PastDue","reason":"Card declined"}"""
         },
+        [Constants.WebhookTopics.SubscriptionTrialEnding] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.SubscriptionTrialEnding,
+            DisplayName = "Subscription Trial Ending",
+            Description = "Triggered shortly before a subscription free trial ends",
+            Category = "Subscriptions",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","planName":"Monthly Coffee Box","providerSubscriptionId":"sub_1234567890","status":"Trialing","trialEndsAt":"2026-01-18T12:00:00Z","customerId":"0194f2b0-0000-7000-8000-000000000020"}"""
+        },
         [Constants.WebhookTopics.SubscriptionCancelled] = new WebhookTopic
         {
             Key = Constants.WebhookTopics.SubscriptionCancelled,
@@ -484,6 +492,140 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             Description = "Triggered when a subscription reaches the end of its lifecycle",
             Category = "Subscriptions",
             SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","planName":"Monthly Coffee Box","providerSubscriptionId":"sub_1234567890","status":"Ended"}"""
+        },
+
+        // Returns (RMA)
+        [Constants.WebhookTopics.ReturnRequested] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.ReturnRequested,
+            DisplayName = "Return Requested",
+            Description = "Triggered when a customer or staff member creates a return (RMA) request",
+            Category = "Returns",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000100","rmaNumber":"RMA-20260115-ABC123","invoiceId":"0194f2b0-0000-7000-8000-000000000002","customerId":"0194f2b0-0000-7000-8000-000000000020","status":"Requested","returnType":"Refund","refundAmount":49.99,"currencyCode":"USD","itemCount":1,"dateRequested":"2026-01-15T12:00:00Z"}"""
+        },
+        [Constants.WebhookTopics.ReturnApproved] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.ReturnApproved,
+            DisplayName = "Return Approved",
+            Description = "Triggered when a return request is approved",
+            Category = "Returns",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000100","rmaNumber":"RMA-20260115-ABC123","invoiceId":"0194f2b0-0000-7000-8000-000000000002","status":"Approved","returnType":"Refund","approvedBy":"Support Team","carrier":"UPS","trackingNumber":"1Z999AA10123456784","dateApproved":"2026-01-15T13:00:00Z"}"""
+        },
+        [Constants.WebhookTopics.ReturnRejected] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.ReturnRejected,
+            DisplayName = "Return Rejected",
+            Description = "Triggered when a return request is rejected",
+            Category = "Returns",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000100","rmaNumber":"RMA-20260115-ABC123","invoiceId":"0194f2b0-0000-7000-8000-000000000002","status":"Rejected","rejectionReason":"Outside return window","dateRejected":"2026-01-15T13:00:00Z"}"""
+        },
+        [Constants.WebhookTopics.ReturnReceived] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.ReturnReceived,
+            DisplayName = "Return Received",
+            Description = "Triggered when returned items are received and graded at the warehouse",
+            Category = "Returns",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000100","rmaNumber":"RMA-20260115-ABC123","invoiceId":"0194f2b0-0000-7000-8000-000000000002","status":"Received","receivedQuantity":1,"refundAmount":49.99,"currencyCode":"USD","dateReceived":"2026-01-18T10:00:00Z"}"""
+        },
+        [Constants.WebhookTopics.ReturnRefunded] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.ReturnRefunded,
+            DisplayName = "Return Settled / Refunded",
+            Description = "Triggered when a return refund, store credit, or exchange is settled",
+            Category = "Returns",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000100","rmaNumber":"RMA-20260115-ABC123","invoiceId":"0194f2b0-0000-7000-8000-000000000002","status":"Completed","returnType":"Refund","refundAmount":49.99,"restockingFee":0.00,"currencyCode":"USD","refundAmountInStoreCurrency":49.99,"refundPaymentId":"0194f2b0-0000-7000-8000-000000000004","giftCardId":null,"exchangeInvoiceId":null,"dateCompleted":"2026-01-18T11:00:00Z"}"""
+        },
+        [Constants.WebhookTopics.ReturnStatusChanged] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.ReturnStatusChanged,
+            DisplayName = "Return Status Changed",
+            Description = "Triggered when a return transitions status",
+            Category = "Returns",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000100","rmaNumber":"RMA-20260115-ABC123","invoiceId":"0194f2b0-0000-7000-8000-000000000002","previousStatus":"Approved","newStatus":"InTransit","reason":null}"""
+        },
+
+        // Payments
+        [Constants.WebhookTopics.PaymentAuthorized] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.PaymentAuthorized,
+            DisplayName = "Payment Authorized",
+            Description = "Triggered when a payment is authorized for later capture",
+            Category = "Payments",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000003","invoiceId":"0194f2b0-0000-7000-8000-000000000002","invoiceNumber":"INV-0001","amount":99.99,"authorizedAmount":99.99,"currencyCode":"USD","amountInStoreCurrency":99.99,"paymentProviderAlias":"stripe","paymentMethod":"cards","transactionId":"pi_3Qx123","captureStatus":"Authorized","dateCreated":"2026-01-15T12:00:00Z"}"""
+        },
+        [Constants.WebhookTopics.PaymentCaptured] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.PaymentCaptured,
+            DisplayName = "Payment Captured",
+            Description = "Triggered when a payment is captured (immediate capture or manual capture of an authorization)",
+            Category = "Payments",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000003","invoiceId":"0194f2b0-0000-7000-8000-000000000002","invoiceNumber":"INV-0001","amount":99.99,"capturedAmount":99.99,"authorizedAmount":99.99,"currencyCode":"USD","amountInStoreCurrency":99.99,"paymentProviderAlias":"stripe","paymentMethod":"cards","transactionId":"pi_3Qx123","captureStatus":"Captured","dateCapturedUtc":"2026-01-15T12:05:00Z","dateCreated":"2026-01-15T12:00:00Z"}"""
+        },
+        [Constants.WebhookTopics.PaymentFailed] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.PaymentFailed,
+            DisplayName = "Payment Failed",
+            Description = "Triggered when a payment fails, declines, or is cancelled by the provider",
+            Category = "Payments",
+            SamplePayload = """{"invoiceId":"0194f2b0-0000-7000-8000-000000000002","invoiceNumber":"INV-0001","providerAlias":"stripe","transactionId":"pi_3Qx999","isCancelled":false,"reason":"Card declined","amount":99.99,"currencyCode":"USD","failedAtUtc":"2026-01-15T12:02:00Z"}"""
+        },
+        [Constants.WebhookTopics.PaymentDisputeOpened] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.PaymentDisputeOpened,
+            DisplayName = "Payment Dispute Opened",
+            Description = "Triggered when a chargeback or payment dispute is opened",
+            Category = "Payments",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000003","invoiceId":"0194f2b0-0000-7000-8000-000000000002","invoiceNumber":"INV-0001","disputeId":"dp_123456","reason":"fraudulent","amount":99.99,"currencyCode":"USD","paymentProviderAlias":"stripe","transactionId":"pi_3Qx123","disputeStatus":"open","dateDisputedUtc":"2026-01-20T09:00:00Z"}"""
+        },
+        [Constants.WebhookTopics.PaymentDisputeResolved] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.PaymentDisputeResolved,
+            DisplayName = "Payment Dispute Resolved",
+            Description = "Triggered when a chargeback or payment dispute is resolved (won or lost)",
+            Category = "Payments",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000003","invoiceId":"0194f2b0-0000-7000-8000-000000000002","invoiceNumber":"INV-0001","disputeId":"dp_123456","outcome":"won","amount":99.99,"currencyCode":"USD","paymentProviderAlias":"stripe","transactionId":"pi_3Qx123","disputeStatus":"won","dateDisputedUtc":"2026-01-25T15:00:00Z"}"""
+        },
+
+        // Reviews
+        [Constants.WebhookTopics.ReviewCreated] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.ReviewCreated,
+            DisplayName = "Review Created",
+            Description = "Triggered when a shopper submits a new product review",
+            Category = "Reviews",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000200","productRootId":"0194f2b0-0000-7000-8000-000000000010","customerId":"0194f2b0-0000-7000-8000-000000000020","invoiceId":"0194f2b0-0000-7000-8000-000000000002","authorName":"Jane D.","rating":5,"title":"Great quality","body":"Fits perfectly and arrived fast.","status":"Pending","isVerifiedPurchase":true,"dateCreatedUtc":"2026-01-18T10:00:00Z"}"""
+        },
+        [Constants.WebhookTopics.ReviewApproved] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.ReviewApproved,
+            DisplayName = "Review Approved",
+            Description = "Triggered when a product review is approved and published",
+            Category = "Reviews",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000200","productRootId":"0194f2b0-0000-7000-8000-000000000010","authorName":"Jane D.","rating":5,"title":"Great quality","status":"Approved","isVerifiedPurchase":true,"dateReviewedUtc":"2026-01-18T11:00:00Z"}"""
+        },
+        [Constants.WebhookTopics.ReviewStatusChanged] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.ReviewStatusChanged,
+            DisplayName = "Review Status Changed",
+            Description = "Triggered when a product review moderation status changes",
+            Category = "Reviews",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000200","productRootId":"0194f2b0-0000-7000-8000-000000000010","previousStatus":"Pending","newStatus":"Approved","rating":5,"dateUpdatedUtc":"2026-01-18T11:00:00Z"}"""
+        },
+        [Constants.WebhookTopics.ReviewReplied] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.ReviewReplied,
+            DisplayName = "Review Replied",
+            Description = "Triggered when a merchant posts or updates a public reply on a review",
+            Category = "Reviews",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000200","productRootId":"0194f2b0-0000-7000-8000-000000000010","rating":5,"merchantReply":"Thank you for your feedback!","merchantReplyAuthorName":"Store Team","dateRepliedUtc":"2026-01-18T12:00:00Z"}"""
+        },
+        [Constants.WebhookTopics.ReviewDeleted] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.ReviewDeleted,
+            DisplayName = "Review Deleted",
+            Description = "Triggered when a product review is deleted",
+            Category = "Reviews",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000200","productRootId":"0194f2b0-0000-7000-8000-000000000010","previousStatus":"Approved","deletedAtUtc":"2026-01-19T09:00:00Z"}"""
         }
     };
 
