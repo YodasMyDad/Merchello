@@ -4,6 +4,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -35,8 +36,17 @@ public partial class DocumentTemplateService(
     private static readonly Guid BuiltInOrdersXmlId = Guid.Parse("71000001-0000-0000-0000-000000000005");
     private static readonly Guid BuiltInOrdersJsonId = Guid.Parse("71000001-0000-0000-0000-000000000006");
 
+    private const int MaxTemplateContentLength = 100_000;
+    private const int MaxDocumentTitleLength = 120;
+    private const int MaxCustomHeaderFooterLength = 1000;
+    private const int MaxTaxRegistrationNumberLength = 100;
+    private const int MaxBankDetailsLength = 1000;
+
     [GeneratedRegex("^[a-z0-9][a-z0-9\\-_]{0,99}$", RegexOptions.Compiled)]
     private static partial Regex AliasRegex();
+
+    [GeneratedRegex("^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$", RegexOptions.Compiled)]
+    private static partial Regex HexColorRegex();
 
     /// <inheritdoc />
     public async Task<List<DocumentTemplate>> GetAllAsync(DocumentTemplateType? templateType = null, CancellationToken ct = default)
@@ -56,6 +66,14 @@ public partial class DocumentTemplateService(
                     .ToListAsync(ct);
             });
             scope.Complete();
+        }
+
+        if (storeContext is { IsAllStoresScope: true })
+        {
+            dbTemplates = dbTemplates
+                .GroupBy(t => t.Alias, StringComparer.OrdinalIgnoreCase)
+                .Select(g => g.OrderBy(t => t.StoreId == null ? 0 : 1).ThenBy(t => t.SortOrder).First())
+                .ToList();
         }
 
         var dbAliases = dbTemplates
@@ -130,9 +148,22 @@ public partial class DocumentTemplateService(
         CancellationToken ct = default)
     {
         var result = new CrudResult<DocumentTemplate>();
+        if (!EnsureNotAllStoresScope(result))
+        {
+            return result;
+        }
+
         var normalizedAlias = (parameters.Alias ?? string.Empty).Trim().ToLowerInvariant();
 
-        if (!ValidateTemplate(normalizedAlias, parameters.Name, parameters.ViewPath, result))
+        if (!ValidateTemplate(
+                normalizedAlias,
+                parameters.Name,
+                parameters.TemplateType,
+                parameters.OutputFormat,
+                parameters.ViewPath,
+                parameters.TemplateContent,
+                parameters.PdfSettings,
+                result))
         {
             return result;
         }
@@ -148,12 +179,13 @@ public partial class DocumentTemplateService(
             parameters.TemplateContent,
             isDefault: parameters.IsDefault,
             isEnabled: parameters.IsEnabled,
-            sortOrder: parameters.SortOrder);
+            sortOrder: parameters.SortOrder,
+            pdfSettings: NormalizePdfSettings(parameters.PdfSettings));
 
         entity.StoreId = storeContext?.GetStampStoreId();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var created = await scope.ExecuteWithContextAsync(async db =>
+        var created = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var exists = await db.DocumentTemplates.AnyAsync(t => t.Alias == entity.Alias && t.StoreId == entity.StoreId, ct);
             if (exists)
@@ -194,37 +226,117 @@ public partial class DocumentTemplateService(
         CancellationToken ct = default)
     {
         var result = new CrudResult<DocumentTemplate>();
-        var normalizedAlias = (parameters.Alias ?? string.Empty).Trim().ToLowerInvariant();
-
-        if (!ValidateTemplate(normalizedAlias, parameters.Name, parameters.ViewPath, result))
+        if (!EnsureNotAllStoresScope(result))
         {
             return result;
         }
 
+        var normalizedAlias = (parameters.Alias ?? string.Empty).Trim().ToLowerInvariant();
+
+        var builtInTarget = BuildBuiltInTemplates().FirstOrDefault(t => t.Id == parameters.Id);
+        var effectiveAlias = builtInTarget != null ? builtInTarget.Alias : normalizedAlias;
+        var effectiveTemplateType = builtInTarget != null ? builtInTarget.TemplateType : parameters.TemplateType;
+        var effectiveOutputFormat = builtInTarget != null ? builtInTarget.OutputFormat : parameters.OutputFormat;
+
+        if (!ValidateTemplate(
+                effectiveAlias,
+                parameters.Name,
+                effectiveTemplateType,
+                effectiveOutputFormat,
+                parameters.ViewPath,
+                parameters.TemplateContent,
+                parameters.PdfSettings,
+                result))
+        {
+            return result;
+        }
+
+        var normalizedSettings = NormalizePdfSettings(parameters.PdfSettings);
+        var stampStoreId = storeContext?.GetStampStoreId();
+
         using var scope = efCoreScopeProvider.CreateScope();
-        var updated = await scope.ExecuteWithContextAsync(async db =>
+        var updated = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var entity = await db.DocumentTemplates
                 .ApplyStoreScope(storeContext, t => t.StoreId)
                 .FirstOrDefaultAsync(t => t.Id == parameters.Id, ct);
+
+            // Customizing a built-in virtual template: check if a store override already exists by alias, or create one
+            if (entity == null && builtInTarget != null)
+            {
+                entity = await db.DocumentTemplates
+                    .ApplyStoreScope(storeContext, t => t.StoreId)
+                    .FirstOrDefaultAsync(t => t.Alias == builtInTarget.Alias, ct);
+
+                if (entity == null)
+                {
+                    if (parameters.IsDefault)
+                    {
+                        var siblingDefaults = await db.DocumentTemplates
+                            .Where(t => t.TemplateType == effectiveTemplateType && t.IsDefault && t.StoreId == stampStoreId)
+                            .ToListAsync(ct);
+                        foreach (var sibling in siblingDefaults)
+                        {
+                            sibling.IsDefault = false;
+                            sibling.DateUpdated = DateTime.UtcNow;
+                        }
+                    }
+
+                    entity = documentTemplateFactory.Create(
+                        builtInTarget.Alias,
+                        parameters.Name,
+                        builtInTarget.TemplateType,
+                        builtInTarget.EntityType,
+                        builtInTarget.OutputFormat,
+                        parameters.Description,
+                        parameters.ViewPath,
+                        parameters.TemplateContent,
+                        isDefault: parameters.IsDefault,
+                        isEnabled: parameters.IsEnabled,
+                        sortOrder: parameters.SortOrder,
+                        pdfSettings: normalizedSettings);
+                    entity.StoreId = stampStoreId;
+                    db.DocumentTemplates.Add(entity);
+                    await db.SaveChangesAsync(ct);
+                    return entity;
+                }
+            }
+
             if (entity == null)
             {
                 result.AddErrorMessage("Document template not found.");
                 return (DocumentTemplate?)null;
             }
 
+            // Lock alias, template type, entity type, and output format for persisted overrides of built-in templates
+            var isBuiltInOverride = IsBuiltInAlias(entity.Alias);
+            var targetAlias = isBuiltInOverride ? entity.Alias : effectiveAlias;
+            var targetTemplateType = isBuiltInOverride ? entity.TemplateType : effectiveTemplateType;
+            var targetOutputFormat = isBuiltInOverride ? entity.OutputFormat : effectiveOutputFormat;
+
+            if (isBuiltInOverride && !ValidateTemplateFields(
+                    targetTemplateType,
+                    targetOutputFormat,
+                    parameters.ViewPath,
+                    parameters.TemplateContent,
+                    parameters.PdfSettings,
+                    msg => result.AddErrorMessage(msg)))
+            {
+                return (DocumentTemplate?)null;
+            }
+
             var duplicate = await db.DocumentTemplates
-                .AnyAsync(t => t.Alias == normalizedAlias && t.StoreId == entity.StoreId && t.Id != parameters.Id, ct);
+                .AnyAsync(t => t.Alias == targetAlias && t.StoreId == entity.StoreId && t.Id != entity.Id, ct);
             if (duplicate)
             {
-                result.AddErrorMessage($"A document template with alias '{normalizedAlias}' already exists.");
+                result.AddErrorMessage($"A document template with alias '{targetAlias}' already exists.");
                 return (DocumentTemplate?)null;
             }
 
             if (parameters.IsDefault && !entity.IsDefault)
             {
                 var siblingDefaults = await db.DocumentTemplates
-                    .Where(t => t.TemplateType == parameters.TemplateType && t.IsDefault && t.StoreId == entity.StoreId && t.Id != parameters.Id)
+                    .Where(t => t.TemplateType == targetTemplateType && t.IsDefault && t.StoreId == entity.StoreId && t.Id != entity.Id)
                     .ToListAsync(ct);
                 foreach (var sibling in siblingDefaults)
                 {
@@ -233,14 +345,15 @@ public partial class DocumentTemplateService(
                 }
             }
 
-            entity.Alias = normalizedAlias;
+            entity.Alias = targetAlias;
             entity.Name = parameters.Name.Trim();
             entity.Description = string.IsNullOrWhiteSpace(parameters.Description) ? null : parameters.Description.Trim();
-            entity.TemplateType = parameters.TemplateType;
-            entity.EntityType = parameters.EntityType;
-            entity.OutputFormat = parameters.OutputFormat;
+            entity.TemplateType = targetTemplateType;
+            entity.EntityType = isBuiltInOverride ? entity.EntityType : parameters.EntityType;
+            entity.OutputFormat = targetOutputFormat;
             entity.ViewPath = string.IsNullOrWhiteSpace(parameters.ViewPath) ? null : parameters.ViewPath.Trim();
             entity.TemplateContent = string.IsNullOrWhiteSpace(parameters.TemplateContent) ? null : parameters.TemplateContent;
+            entity.PdfSettings = normalizedSettings;
             entity.IsDefault = parameters.IsDefault;
             entity.IsEnabled = parameters.IsEnabled;
             entity.SortOrder = parameters.SortOrder;
@@ -263,6 +376,10 @@ public partial class DocumentTemplateService(
     public async Task<CrudResult<bool>> DeleteAsync(Guid id, CancellationToken ct = default)
     {
         var result = new CrudResult<bool>();
+        if (!EnsureNotAllStoresScope(result))
+        {
+            return result;
+        }
 
         if (BuildBuiltInTemplates().Any(t => t.Id == id))
         {
@@ -271,7 +388,7 @@ public partial class DocumentTemplateService(
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var deleted = await scope.ExecuteWithContextAsync(async db =>
+        var deleted = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var entity = await db.DocumentTemplates
                 .ApplyStoreScope(storeContext, t => t.StoreId)
@@ -282,9 +399,9 @@ public partial class DocumentTemplateService(
                 return false;
             }
 
-            if (IsBuiltInId(entity.Id))
+            if (IsBuiltInId(entity.Id) || IsBuiltInAlias(entity.Alias))
             {
-                result.AddErrorMessage("Built-in document templates cannot be deleted.");
+                result.AddErrorMessage("Built-in document templates cannot be deleted. Use Reset to Default instead.");
                 return false;
             }
 
@@ -295,6 +412,45 @@ public partial class DocumentTemplateService(
         scope.Complete();
 
         result.ResultObject = deleted;
+        return result;
+    }
+
+    /// <inheritdoc />
+    public async Task<CrudResult<DocumentTemplate>> ResetBuiltInAsync(string alias, CancellationToken ct = default)
+    {
+        var result = new CrudResult<DocumentTemplate>();
+        if (!EnsureNotAllStoresScope(result))
+        {
+            return result;
+        }
+
+        var normalized = (alias ?? string.Empty).Trim().ToLowerInvariant();
+        var builtInDefault = BuildBuiltInTemplates().FirstOrDefault(t =>
+            string.Equals(t.Alias, normalized, StringComparison.OrdinalIgnoreCase));
+
+        if (builtInDefault == null)
+        {
+            result.AddErrorMessage($"'{alias}' is not a built-in document template.");
+            return result;
+        }
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        await scope.ExecuteWriteWithContextAsync(async db =>
+        {
+            var existing = await db.DocumentTemplates
+                .ApplyStoreScope(storeContext, t => t.StoreId)
+                .FirstOrDefaultAsync(t => t.Alias == builtInDefault.Alias, ct);
+            if (existing != null)
+            {
+                db.DocumentTemplates.Remove(existing);
+                await db.SaveChangesAsync(ct);
+            }
+
+            return true;
+        });
+        scope.Complete();
+
+        result.ResultObject = builtInDefault;
         return result;
     }
 
@@ -331,10 +487,127 @@ public partial class DocumentTemplateService(
                trimmed.StartsWith("/Views/Merchello/Export/", StringComparison.OrdinalIgnoreCase);
     }
 
+    private bool EnsureNotAllStoresScope<T>(CrudResult<T> result)
+    {
+        if (storeContext is { IsAllStoresScope: true })
+        {
+            result.AddErrorMessage("Select a specific store to modify document templates.");
+            return false;
+        }
+
+        return true;
+    }
+
+    public static bool ValidateTemplateFields(
+        DocumentTemplateType templateType,
+        DocumentOutputFormat outputFormat,
+        string? templatePath,
+        string? templateContent,
+        DocumentTemplatePdfSettings? pdfSettings,
+        Action<string> addError)
+    {
+        var isValid = true;
+
+        if (templateType == DocumentTemplateType.Print &&
+            outputFormat is not (DocumentOutputFormat.Pdf or DocumentOutputFormat.Html))
+        {
+            addError("Print templates must use PDF or HTML output format.");
+            isValid = false;
+        }
+        else if (templateType == DocumentTemplateType.Export &&
+                 outputFormat is not (DocumentOutputFormat.Csv or DocumentOutputFormat.Xml or DocumentOutputFormat.Json))
+        {
+            addError("Export templates must use CSV, XML, or JSON output format.");
+            isValid = false;
+        }
+
+        if (!IsSafeTemplatePath(templatePath))
+        {
+            addError("TemplatePath must be a .cshtml file under ~/Views/Merchello/Print/ or ~/Views/Merchello/Export/.");
+            isValid = false;
+        }
+
+        if (templateContent != null && templateContent.Length > MaxTemplateContentLength)
+        {
+            addError($"Template content must be {MaxTemplateContentLength:N0} characters or fewer.");
+            isValid = false;
+        }
+
+        if (templateType == DocumentTemplateType.Export &&
+            outputFormat == DocumentOutputFormat.Csv &&
+            !string.IsNullOrWhiteSpace(templateContent))
+        {
+            var validColumns = DocumentTemplateTokenCatalog.StandardCsvColumns
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var unknownColumns = templateContent
+                .Split([',', ';', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(col => !validColumns.Contains(col))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (unknownColumns.Count > 0)
+            {
+                addError($"Unknown CSV export column(s): {string.Join(", ", unknownColumns)}. Valid columns: {string.Join(", ", DocumentTemplateTokenCatalog.StandardCsvColumns)}.");
+                isValid = false;
+            }
+        }
+
+        if (pdfSettings != null)
+        {
+            if (!Enum.IsDefined(pdfSettings.PaperSize))
+            {
+                addError("Invalid paper size.");
+                isValid = false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(pdfSettings.DocumentTitle) && pdfSettings.DocumentTitle.Trim().Length > MaxDocumentTitleLength)
+            {
+                addError($"Document title must be {MaxDocumentTitleLength} characters or fewer.");
+                isValid = false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(pdfSettings.CustomHeaderText) && pdfSettings.CustomHeaderText.Trim().Length > MaxCustomHeaderFooterLength)
+            {
+                addError($"Custom header text must be {MaxCustomHeaderFooterLength} characters or fewer.");
+                isValid = false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(pdfSettings.TaxRegistrationNumber) && pdfSettings.TaxRegistrationNumber.Trim().Length > MaxTaxRegistrationNumberLength)
+            {
+                addError($"Tax registration number must be {MaxTaxRegistrationNumberLength} characters or fewer.");
+                isValid = false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(pdfSettings.BankDetails) && pdfSettings.BankDetails.Trim().Length > MaxBankDetailsLength)
+            {
+                addError($"Bank details must be {MaxBankDetailsLength} characters or fewer.");
+                isValid = false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(pdfSettings.CustomFooterText) && pdfSettings.CustomFooterText.Trim().Length > MaxCustomHeaderFooterLength)
+            {
+                addError($"Custom footer text must be {MaxCustomHeaderFooterLength} characters or fewer.");
+                isValid = false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(pdfSettings.AccentColorHex) && !HexColorRegex().IsMatch(pdfSettings.AccentColorHex.Trim()))
+            {
+                addError("Accent color must be a valid hex color (e.g., #1f2937).");
+                isValid = false;
+            }
+        }
+
+        return isValid;
+    }
+
     private static bool ValidateTemplate(
         string normalizedAlias,
         string? name,
+        DocumentTemplateType templateType,
+        DocumentOutputFormat outputFormat,
         string? templatePath,
+        string? templateContent,
+        DocumentTemplatePdfSettings? pdfSettings,
         CrudResult<DocumentTemplate> result)
     {
         var isValid = true;
@@ -350,13 +623,49 @@ public partial class DocumentTemplateService(
             isValid = false;
         }
 
-        if (!IsSafeTemplatePath(templatePath))
+        if (!ValidateTemplateFields(
+                templateType,
+                outputFormat,
+                templatePath,
+                templateContent,
+                pdfSettings,
+                msg => result.AddErrorMessage(msg)))
         {
-            result.AddErrorMessage("TemplatePath must be a .cshtml file under ~/Views/Merchello/Print/ or ~/Views/Merchello/Export/.");
             isValid = false;
         }
 
         return isValid;
+    }
+
+    public static DocumentTemplatePdfSettings? NormalizePdfSettings(DocumentTemplatePdfSettings? settings)
+    {
+        if (settings == null)
+        {
+            return null;
+        }
+
+        return new DocumentTemplatePdfSettings
+        {
+            PaperSize = Enum.IsDefined(settings.PaperSize) ? settings.PaperSize : Shared.Services.Models.PdfPageSize.A4,
+            ShowLogo = settings.ShowLogo,
+            LogoMediaKey = settings.LogoMediaKey is { } key && key != Guid.Empty ? key : null,
+            DocumentTitle = string.IsNullOrWhiteSpace(settings.DocumentTitle) ? null : settings.DocumentTitle.Trim(),
+            CustomHeaderText = string.IsNullOrWhiteSpace(settings.CustomHeaderText) ? null : settings.CustomHeaderText.Trim(),
+            TaxRegistrationNumber = string.IsNullOrWhiteSpace(settings.TaxRegistrationNumber) ? null : settings.TaxRegistrationNumber.Trim(),
+            ShowTaxRegistrationNumber = settings.ShowTaxRegistrationNumber,
+            ShowStatusStamp = settings.ShowStatusStamp,
+            BankDetails = string.IsNullOrWhiteSpace(settings.BankDetails) ? null : settings.BankDetails.Trim(),
+            CustomFooterText = string.IsNullOrWhiteSpace(settings.CustomFooterText) ? null : settings.CustomFooterText.Trim(),
+            AccentColorHex = string.IsNullOrWhiteSpace(settings.AccentColorHex) ? null : settings.AccentColorHex.Trim(),
+            ShowSkuColumn = settings.ShowSkuColumn,
+            ShowQuantityColumn = settings.ShowQuantityColumn,
+            ShowUnitPriceColumn = settings.ShowUnitPriceColumn,
+            ShowLineTotalColumn = settings.ShowLineTotalColumn,
+            ShowTaxColumn = settings.ShowTaxColumn,
+            ShowAddresses = settings.ShowAddresses,
+            ShowOrderMeta = settings.ShowOrderMeta,
+            ShowTotals = settings.ShowTotals
+        };
     }
 
     public static bool IsBuiltInId(Guid id) =>
@@ -366,6 +675,15 @@ public partial class DocumentTemplateService(
         id == BuiltInOrdersCsvId ||
         id == BuiltInOrdersXmlId ||
         id == BuiltInOrdersJsonId;
+
+    public static bool IsBuiltInAlias(string? alias) =>
+        !string.IsNullOrWhiteSpace(alias) && (
+            string.Equals(alias, InvoicePdfAlias, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(alias, PackingSlipPdfAlias, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(alias, PickListPdfAlias, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(alias, OrdersCsvAlias, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(alias, OrdersXmlAlias, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(alias, OrdersJsonAlias, StringComparison.OrdinalIgnoreCase));
 
     private List<DocumentTemplate> BuildBuiltInTemplates()
     {

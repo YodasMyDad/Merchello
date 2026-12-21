@@ -44,8 +44,81 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
   #onDocumentKeyDown = (event: KeyboardEvent): void => {
     if (this._open && event.key === "Escape") {
       this._open = false;
+      this.shadowRoot?.querySelector<HTMLButtonElement>(".switcher-trigger")?.focus();
     }
   };
+
+  private _getMenuOptions(): HTMLButtonElement[] {
+    return Array.from(
+      this.shadowRoot?.querySelectorAll<HTMLButtonElement>('.switcher-menu button[role="option"]') ?? [],
+    );
+  }
+
+  private async _openMenuAndFocus(edge: "first" | "last" = "first"): Promise<void> {
+    this._open = true;
+    await this.updateComplete;
+    const options = this._getMenuOptions();
+    if (options.length === 0) return;
+    const target = edge === "last" ? options[options.length - 1] : options[0];
+    target.focus();
+  }
+
+  private _handleTriggerKeydown(event: KeyboardEvent): void {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      void this._openMenuAndFocus("first");
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      void this._openMenuAndFocus("last");
+    }
+  }
+
+  private _handleMenuKeydown(event: KeyboardEvent): void {
+    if (
+      event.key !== "ArrowDown" &&
+      event.key !== "ArrowUp" &&
+      event.key !== "Home" &&
+      event.key !== "End"
+    ) {
+      return;
+    }
+
+    const activeEl = this.shadowRoot?.activeElement;
+    if (activeEl instanceof HTMLElement && activeEl.tagName === "UUI-INPUT") {
+      if (event.key === "ArrowDown") {
+        const options = this._getMenuOptions();
+        if (options.length > 0) {
+          event.preventDefault();
+          options[0].focus();
+        }
+      }
+      return;
+    }
+
+    const options = this._getMenuOptions();
+    if (options.length === 0) return;
+
+    event.preventDefault();
+    const currentIndex = options.findIndex((btn) => btn === activeEl);
+
+    if (event.key === "Home") {
+      options[0].focus();
+      return;
+    }
+    if (event.key === "End") {
+      options[options.length - 1].focus();
+      return;
+    }
+
+    const delta = event.key === "ArrowDown" ? 1 : -1;
+    const nextIndex =
+      currentIndex === -1
+        ? delta > 0
+          ? 0
+          : options.length - 1
+        : (currentIndex + delta + options.length) % options.length;
+    options[nextIndex].focus();
+  }
 
   override connectedCallback(): void {
     super.connectedCallback();
@@ -140,7 +213,9 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
   private _navigateOutOfDetailRouteIfNeeded(): void {
     if (typeof window === "undefined") return;
     const path = window.location.pathname;
-    const detailMatch = path.match(/^(\/umbraco\/section\/merchello\/workspace\/merchello-[^/]+\/edit\/[^/]+)\/[0-9a-f-]{36}/i);
+    const detailMatch = path.match(
+      /^(.*\/section\/merchello\/workspace\/merchello-[^/]+\/edit\/[^/]+)\/(?:(?:customer|segment)\/)?(?:[0-9a-f-]{36}|create)(?:\/.*)?$/i,
+    );
     if (detailMatch && detailMatch[1]) {
       window.history.pushState(null, "", detailMatch[1]);
       window.dispatchEvent(new PopStateEvent("popstate"));
@@ -208,6 +283,7 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
           @click=${() => {
             this._open = !this._open;
           }}
+          @keydown=${this._handleTriggerKeydown}
         >
           <div class="store-avatar ${this._isAllStoresSelected ? "aggregate" : ""}">
             <uui-icon name=${this._isAllStoresSelected ? "icon-folders" : "icon-globe-alt"}></uui-icon>
@@ -225,6 +301,7 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
                 class="switcher-menu"
                 role="listbox"
                 aria-label=${localizeTerm(this, "merchelloStores_selectStoreAria", "Select store")}
+                @keydown=${this._handleMenuKeydown}
               >
                 ${showSearch
                   ? html`

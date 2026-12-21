@@ -313,6 +313,8 @@ public class ZeroTotalCheckoutTests : IClassFixture<ServiceTestFixture>
         var guard = new Mock<ICheckoutPaymentGuardService>();
         guard.Setup(g => g.ValidateCheckoutSession(It.IsAny<CheckoutSession>()))
             .Returns((true, (string?)null));
+        guard.Setup(g => g.ValidateCheckoutSessionAsync(It.IsAny<CheckoutSession>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((true, (string?)null));
         guard.Setup(g => g.BasketRequiresShipping(It.IsAny<Basket>()))
             .Returns(requiresShipping);
         guard.Setup(g => g.IsAuthenticatedCustomerAsync(It.IsAny<CancellationToken>()))

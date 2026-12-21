@@ -21,7 +21,9 @@ import "@shared/components/merchello-empty-state.element.js";
 import "@shared/components/merchello-status-badge.element.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { getActiveBackofficeLocale, localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 
 type FilterTab = "all" | "active" | "abandoned" | "recovered" | "converted" | "expired";
@@ -76,6 +78,20 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
   }
 
   #handleStoreChanged = (): void => {
+    if (this.#searchDebounceTimer) {
+      clearTimeout(this.#searchDebounceTimer);
+      this.#searchDebounceTimer = null;
+    }
+    this._stats = null;
+    this._checkouts = [];
+    this._totalItems = 0;
+    this._totalPages = 0;
+    this._errorMessage = null;
+    this._activeTab = "all";
+    this._searchInputValue = "";
+    this._searchTerm = "";
+    this._fromDate = "";
+    this._toDate = "";
     this._page = 1;
     void this._initializeAndLoad();
   };
@@ -83,14 +99,14 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
-    window.addEventListener("merchello:store-changed", this.#handleStoreChanged);
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     void this._initializeAndLoad();
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
-    window.removeEventListener("merchello:store-changed", this.#handleStoreChanged);
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     if (this.#searchDebounceTimer) {
       clearTimeout(this.#searchDebounceTimer);
       this.#searchDebounceTimer = null;
@@ -107,6 +123,18 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
     }
 
     await Promise.all([this._loadStats(), this._loadCheckouts()]);
+  }
+
+  private _getLocalDateBoundaryIso(dateStr: string, endOfDay: boolean): string | undefined {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
+    if (!match) return undefined;
+    const year = Number(match[1]);
+    const month = Number(match[2]) - 1;
+    const day = Number(match[3]);
+    const date = endOfDay
+      ? new Date(year, month, day, 23, 59, 59, 999)
+      : new Date(year, month, day, 0, 0, 0, 0);
+    return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
   }
 
   private _getQueryParams(): AbandonedCheckoutQueryParams {
@@ -126,12 +154,14 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
       params.status = TAB_TO_STATUS[this._activeTab];
     }
 
-    if (this._fromDate) {
-      params.fromDate = new Date(`${this._fromDate}T00:00:00Z`).toISOString();
+    const fromIso = this._fromDate ? this._getLocalDateBoundaryIso(this._fromDate, false) : undefined;
+    if (fromIso) {
+      params.fromDate = fromIso;
     }
 
-    if (this._toDate) {
-      params.toDate = new Date(`${this._toDate}T23:59:59Z`).toISOString();
+    const toIso = this._toDate ? this._getLocalDateBoundaryIso(this._toDate, true) : undefined;
+    if (toIso) {
+      params.toDate = toIso;
     }
 
     return params;
@@ -261,8 +291,8 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
     this._isStatsLoading = true;
     const requestToken = ++this.#statsRequestToken;
 
-    const fromIso = this._fromDate ? new Date(`${this._fromDate}T00:00:00Z`).toISOString() : undefined;
-    const toIso = this._toDate ? new Date(`${this._toDate}T23:59:59Z`).toISOString() : undefined;
+    const fromIso = this._fromDate ? this._getLocalDateBoundaryIso(this._fromDate, false) : undefined;
+    const toIso = this._toDate ? this._getLocalDateBoundaryIso(this._toDate, true) : undefined;
 
     const { data, error } = await MerchelloApi.getAbandonedCheckoutStats(fromIso, toIso);
     if (!this.#isConnected || requestToken !== this.#statsRequestToken) return;
@@ -346,13 +376,21 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
   }
 
   private _handleFromDateChange(event: Event): void {
-    this._fromDate = (event.target as HTMLInputElement).value;
+    const value = (event.target as HTMLInputElement).value;
+    this._fromDate = value;
+    if (value && this._toDate && value > this._toDate) {
+      this._toDate = value;
+    }
     this._page = 1;
     void Promise.all([this._loadStats(), this._loadCheckouts()]);
   }
 
   private _handleToDateChange(event: Event): void {
-    this._toDate = (event.target as HTMLInputElement).value;
+    const value = (event.target as HTMLInputElement).value;
+    this._toDate = value;
+    if (value && this._fromDate && value < this._fromDate) {
+      this._fromDate = value;
+    }
     this._page = 1;
     void Promise.all([this._loadStats(), this._loadCheckouts()]);
   }
@@ -514,6 +552,7 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
 
   private _renderSetupBanner(): unknown {
     if (!this._stats) return nothing;
+    const canReadSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsRead);
 
     if (!this._stats.isEnabled) {
       return html`
@@ -535,14 +574,18 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
               )}
             </span>
           </div>
-          <uui-button
-            look="secondary"
-            compact
-            label=${localizeTerm(this, "merchelloAbandoned_openStoreSettingsLabel", "Open Store Settings")}
-            href=${getStoreSettingsHref()}
-          >
-            ${localizeTerm(this, "merchello_storeSettings", "Store Settings")}
-          </uui-button>
+          ${canReadSettings
+            ? html`
+                <uui-button
+                  look="secondary"
+                  compact
+                  label=${localizeTerm(this, "merchelloAbandoned_openStoreSettingsLabel", "Open Store Settings")}
+                  href=${getStoreSettingsHref()}
+                >
+                  ${localizeTerm(this, "merchello_storeSettings", "Store Settings")}
+                </uui-button>
+              `
+            : nothing}
         </div>
       `;
     }
@@ -564,9 +607,13 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
               )}
             </span>
           </div>
-          <uui-button look="secondary" compact label=${configureEmailsLabel} href=${getEmailsListHref()}>
-            ${configureEmailsLabel}
-          </uui-button>
+          ${canReadSettings
+            ? html`
+                <uui-button look="secondary" compact label=${configureEmailsLabel} href=${getEmailsListHref()}>
+                  ${configureEmailsLabel}
+                </uui-button>
+              `
+            : nothing}
         </div>
       `;
     }
@@ -680,6 +727,7 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
                 type="date"
                 aria-label=${localizeTerm(this, "merchelloAbandoned_filterFromDateLabel", "Filter from date")}
                 .value=${this._fromDate}
+                max=${this._toDate || nothing}
                 @change=${this._handleFromDateChange}
               />
             </label>
@@ -689,6 +737,7 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
                 type="date"
                 aria-label=${localizeTerm(this, "merchelloAbandoned_filterToDateLabel", "Filter to date")}
                 .value=${this._toDate}
+                min=${this._fromDate || nothing}
                 @change=${this._handleToDateChange}
               />
             </label>
@@ -862,7 +911,7 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
               : nothing}
           </div>
         </uui-table-cell>
-        <uui-table-cell>
+        <uui-table-cell class="numeric-col">
           <div class="amount-cell">
             <span class="amount-value">${checkout.formattedTotal}</span>
             <span class="item-count">${formatItemCount(checkout.itemCount)}</span>
@@ -876,7 +925,7 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
         </uui-table-cell>
         <uui-table-cell>${this._renderDateValue(checkout.dateAbandoned)}</uui-table-cell>
         <uui-table-cell>${this._renderDateValue(checkout.lastActivityUtc)}</uui-table-cell>
-        <uui-table-cell>
+        <uui-table-cell class="numeric-col">
           <div class="email-count-cell">
             <span class="tabular">${checkout.recoveryEmailsSent} / ${maxEmails}</span>
             ${maxEmails > 0 && checkout.recoveryEmailsSent >= maxEmails
@@ -945,7 +994,7 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
             <uui-table-head-cell>
               ${this._renderSortHeader(localizeTerm(this, "merchelloAbandoned_colCustomer", "Customer"), "Email")}
             </uui-table-head-cell>
-            <uui-table-head-cell>
+            <uui-table-head-cell class="numeric-col">
               ${this._renderSortHeader(localizeTerm(this, "merchelloCommon_total", "Total"), "Total")}
             </uui-table-head-cell>
             <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
@@ -961,8 +1010,8 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
                 "LastActivity",
               )}
             </uui-table-head-cell>
-            <uui-table-head-cell>${localizeTerm(this, "merchelloAbandoned_colEmailsSent", "Emails Sent")}</uui-table-head-cell>
-            <uui-table-head-cell class="actions-header">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
+            <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloAbandoned_colEmailsSent", "Emails Sent")}</uui-table-head-cell>
+            <uui-table-head-cell class="actions-col">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
           </uui-table-head>
           ${this._checkouts.map((checkout) => this._renderRow(checkout, canWriteOrders))}
         </uui-table>
@@ -1004,6 +1053,7 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
 
   static override readonly styles = [
     collectionLayoutStyles,
+    merchelloTableStyles,
     css`
     :host {
       display: block;
@@ -1167,6 +1217,15 @@ export class MerchelloAbandonedCheckoutsListElement extends UmbElementMixin(LitE
       display: flex;
       flex-direction: column;
       gap: var(--uui-size-space-1);
+    }
+
+    .amount-cell,
+    .email-count-cell {
+      align-items: flex-end;
+    }
+
+    uui-table-head-cell.numeric-col .sort-button {
+      margin-inline-start: auto;
     }
 
     .customer-email {

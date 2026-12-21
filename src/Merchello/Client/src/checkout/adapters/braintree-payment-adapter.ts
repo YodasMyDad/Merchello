@@ -213,7 +213,7 @@ const braintreePaymentAdapter: IMerchelloPaymentAdapter = {
         label.textContent = labelText;
         const mount = document.createElement("div");
         mount.id = id;
-        mount.className = "h-11 px-3 border border-gray-300 rounded-lg bg-white transition-colors";
+        mount.className = "checkout-hosted-field";
         root.append(label, mount);
         return { root, mount };
       };
@@ -229,7 +229,7 @@ const braintreePaymentAdapter: IMerchelloPaymentAdapter = {
 
       const errorsEl = document.createElement("div");
       errorsEl.id = "braintree-errors";
-      errorsEl.className = "text-red-600 text-sm";
+      errorsEl.className = "checkout-error";
       errorsEl.setAttribute("role", "alert");
 
       wrapper.append(num.root, row, holder.root, errorsEl);

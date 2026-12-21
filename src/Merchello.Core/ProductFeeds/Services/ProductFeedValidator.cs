@@ -1,6 +1,8 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using System.Xml;
 using System.Xml.Linq;
 using Merchello.Core.ProductFeeds.Dtos;
 using Merchello.Core.ProductFeeds.Models;
@@ -21,6 +23,18 @@ internal static class ProductFeedValidator
     private static readonly HashSet<string> OpenAiAvailabilityValues =
         new(["in_stock", "out_of_stock", "pre_order", "backorder", "unknown"], StringComparer.OrdinalIgnoreCase);
 
+    private static readonly HashSet<string> MetaAvailabilityValues =
+        new(["in stock", "out of stock", "preorder", "available for order", "discontinued"], StringComparer.OrdinalIgnoreCase);
+
+    private static readonly HashSet<string> TikTokAvailabilityValues =
+        new(["in stock", "out of stock", "preorder"], StringComparer.OrdinalIgnoreCase);
+
+    private static readonly HashSet<string> PinterestAvailabilityValues =
+        new(["in stock", "out of stock", "preorder"], StringComparer.OrdinalIgnoreCase);
+
+    private static readonly HashSet<string> AllowedSocialConditions =
+        new(["new", "refurbished", "used"], StringComparer.OrdinalIgnoreCase);
+
     private static readonly HashSet<string> DisallowedOpenAiBrandPlaceholders =
         new(["n/a", "na", "unknown", "none", "null", "unbranded", "generic", "-"], StringComparer.OrdinalIgnoreCase);
 
@@ -30,6 +44,26 @@ internal static class ProductFeedValidator
         ProductPromotionFeedGenerationResult? promotionResult,
         List<string> requestedPreviewProductIds,
         int maxIssues)
+    {
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(productResult.Content ?? string.Empty));
+        return ValidateStreamAsync(
+            feed,
+            stream,
+            productResult,
+            promotionResult,
+            requestedPreviewProductIds,
+            maxIssues,
+            CancellationToken.None).GetAwaiter().GetResult();
+    }
+
+    public static async Task<ProductFeedValidationDto> ValidateStreamAsync(
+        ProductFeed feed,
+        Stream contentStream,
+        ProductFeedGenerationResult productResult,
+        ProductPromotionFeedGenerationResult? promotionResult,
+        List<string> requestedPreviewProductIds,
+        int maxIssues,
+        CancellationToken cancellationToken = default)
     {
         var channel = ProductFeedChannelCatalog.NormalizeChannel(feed.Channel);
         var format = ProductFeedChannelCatalog.NormalizeFormat(channel, feed.Format);
@@ -47,23 +81,38 @@ internal static class ProductFeedValidator
             .ToDictionary(g => g.Key, g => g.First().ItemId!, StringComparer.OrdinalIgnoreCase);
 
         var validation = channel == Constants.ProductFeedChannels.OpenAi
-            ? ValidateOpenAi(
+            ? await ValidateOpenAiStreamAsync(
                 feed,
                 format,
+                contentStream,
                 productResult,
                 warnings,
                 emittedIdByProductGuid,
                 requestedPreviewProductIds,
-                maxIssues)
-            : ValidateGoogle(
-                feed,
-                format,
-                productResult,
-                promotionResult,
-                warnings,
-                emittedIdByProductGuid,
-                requestedPreviewProductIds,
-                maxIssues);
+                maxIssues,
+                cancellationToken)
+            : ProductFeedChannelCatalog.IsSocialChannel(channel)
+                ? ValidateSocialStream(
+                    channel,
+                    format,
+                    contentStream,
+                    productResult,
+                    warnings,
+                    emittedIdByProductGuid,
+                    requestedPreviewProductIds,
+                    maxIssues,
+                    cancellationToken)
+                : ValidateGoogleStream(
+                    feed,
+                    format,
+                    contentStream,
+                    productResult,
+                    promotionResult,
+                    warnings,
+                    emittedIdByProductGuid,
+                    requestedPreviewProductIds,
+                    maxIssues,
+                    cancellationToken);
 
         HydrateIssueProductRootIds(validation.Issues, productResult.Items);
         return validation;
@@ -111,15 +160,17 @@ internal static class ProductFeedValidator
         }
     }
 
-    private static ProductFeedValidationDto ValidateGoogle(
+    private static ProductFeedValidationDto ValidateGoogleStream(
         ProductFeed feed,
         string format,
+        Stream contentStream,
         ProductFeedGenerationResult productResult,
         ProductPromotionFeedGenerationResult? promotionResult,
         List<string> warnings,
         Dictionary<string, string> emittedIdByProductGuid,
         List<string> requestedPreviewProductIds,
-        int maxIssues)
+        int maxIssues,
+        CancellationToken cancellationToken)
     {
         var expectedByCountry = GetDefaultIncludeTaxInPrice(feed.CountryCode);
         var actualTaxMode = feed.IncludeTaxInPrice ?? expectedByCountry;
@@ -133,17 +184,34 @@ internal static class ProductFeedValidator
 
         var autoDiscountConfig = ProductFeedCatalogPipeline.Deserialize(feed.AutoDiscountConfigJson, new ProductFeedAutoDiscountConfig());
         var issues = new List<ProductFeedValidationIssueDto>();
-        var items = ParseXmlItems(productResult.Content);
         var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var item in items)
+        // Build small target key set (<= 20 requested preview IDs) so streaming only retains requested preview items.
+        var requestedLookupKeys = BuildRequestedLookupKeys(requestedPreviewProductIds, emittedIdByProductGuid);
+        var itemsById = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var item in ReadXmlItems(contentStream))
         {
-            if (issues.Count >= maxIssues)
-            {
-                break;
-            }
+            cancellationToken.ThrowIfCancellationRequested();
 
             var productId = GetXmlValue(item, "id");
+            if (!string.IsNullOrWhiteSpace(productId) &&
+                requestedLookupKeys.Contains(productId) &&
+                !itemsById.ContainsKey(productId))
+            {
+                itemsById[productId] = item;
+            }
+
+            if (issues.Count >= maxIssues)
+            {
+                if (itemsById.Count >= requestedLookupKeys.Count)
+                {
+                    break;
+                }
+
+                continue;
+            }
+
             var productName = GetXmlValue(item, "title");
 
             ValidateXmlRequired(item, "id", productId, productName, issues, maxIssues);
@@ -287,12 +355,6 @@ internal static class ProductFeedValidator
             }
         }
 
-        var itemsById = items
-            .Select(item => new { Item = item, Id = GetXmlValue(item, "id") })
-            .Where(x => !string.IsNullOrWhiteSpace(x.Id))
-            .GroupBy(x => x.Id!, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(x => x.Key, x => x.First().Item, StringComparer.OrdinalIgnoreCase);
-
         var previews = new List<ProductFeedValidationProductPreviewDto>();
         var missingRequested = new List<string>();
         foreach (var requestedId in requestedPreviewProductIds)
@@ -322,27 +384,44 @@ internal static class ProductFeedValidator
             missingRequested);
     }
 
-    private static ProductFeedValidationDto ValidateOpenAi(
+    private static async Task<ProductFeedValidationDto> ValidateOpenAiStreamAsync(
         ProductFeed feed,
         string format,
+        Stream contentStream,
         ProductFeedGenerationResult productResult,
         List<string> warnings,
         Dictionary<string, string> emittedIdByProductGuid,
         List<string> requestedPreviewProductIds,
-        int maxIssues)
+        int maxIssues,
+        CancellationToken cancellationToken)
     {
         var issues = new List<ProductFeedValidationIssueDto>();
-        var parsedRows = ParseOpenAiRows(productResult.Content, format, issues, maxIssues);
         var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var requestedLookupKeys = BuildRequestedLookupKeys(requestedPreviewProductIds, emittedIdByProductGuid);
+        var rowsById = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var row in parsedRows)
+        await foreach (var row in ReadOpenAiRowsAsync(contentStream, format, issues, maxIssues, cancellationToken))
         {
-            if (issues.Count >= maxIssues)
-            {
-                break;
-            }
+            cancellationToken.ThrowIfCancellationRequested();
 
             var itemId = GetRowString(row, "item_id");
+            if (!string.IsNullOrWhiteSpace(itemId) &&
+                requestedLookupKeys.Contains(itemId) &&
+                !rowsById.ContainsKey(itemId))
+            {
+                rowsById[itemId] = row;
+            }
+
+            if (issues.Count >= maxIssues)
+            {
+                if (rowsById.Count >= requestedLookupKeys.Count)
+                {
+                    break;
+                }
+
+                continue;
+            }
+
             var title = GetRowString(row, "title");
 
             // Core 9 required fields
@@ -490,12 +569,6 @@ internal static class ProductFeedValidator
             }
         }
 
-        var rowsById = parsedRows
-            .Select(row => new { Row = row, Id = GetRowString(row, "item_id") })
-            .Where(x => !string.IsNullOrWhiteSpace(x.Id))
-            .GroupBy(x => x.Id!, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(x => x.Key, x => x.First().Row, StringComparer.OrdinalIgnoreCase);
-
         var previews = new List<ProductFeedValidationProductPreviewDto>();
         var missingRequested = new List<string>();
         foreach (var requestedId in requestedPreviewProductIds)
@@ -523,6 +596,293 @@ internal static class ProductFeedValidator
             issues,
             previews,
             missingRequested);
+    }
+
+    private static ProductFeedValidationDto ValidateSocialStream(
+        string channel,
+        string format,
+        Stream contentStream,
+        ProductFeedGenerationResult productResult,
+        List<string> warnings,
+        Dictionary<string, string> emittedIdByProductGuid,
+        List<string> requestedPreviewProductIds,
+        int maxIssues,
+        CancellationToken cancellationToken)
+    {
+        var issues = new List<ProductFeedValidationIssueDto>();
+        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var requestedLookupKeys = BuildRequestedLookupKeys(requestedPreviewProductIds, emittedIdByProductGuid);
+        var rowsById = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+
+        var idField = SocialProductFeedGenerator.GetIdentifierFieldName(channel, format);
+        var allowedAvailability = channel switch
+        {
+            Constants.ProductFeedChannels.Meta => MetaAvailabilityValues,
+            Constants.ProductFeedChannels.TikTok => TikTokAvailabilityValues,
+            _ => PinterestAvailabilityValues
+        };
+        var maxTitleLength = channel == Constants.ProductFeedChannels.Meta ? 200 : 500;
+        var maxDescriptionLength = channel == Constants.ProductFeedChannels.Meta ? 9999 : 10000;
+        var channelLabel = ProductFeedChannelCatalog.GetChannel(channel)?.DisplayName ?? channel;
+
+        IEnumerable<Dictionary<string, string>> rows = format == Constants.ProductFeedFormats.Xml
+            ? ReadXmlItems(contentStream).Select(ExtractXmlItemRow)
+            : ReadDelimitedRows(contentStream, format == Constants.ProductFeedFormats.Tsv ? '\t' : ',');
+
+        foreach (var row in rows)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var itemId = GetRowString(row, idField);
+            if (!string.IsNullOrWhiteSpace(itemId) &&
+                requestedLookupKeys.Contains(itemId) &&
+                !rowsById.ContainsKey(itemId))
+            {
+                rowsById[itemId] = row;
+            }
+
+            if (issues.Count >= maxIssues)
+            {
+                if (rowsById.Count >= requestedLookupKeys.Count)
+                {
+                    break;
+                }
+
+                continue;
+            }
+
+            var title = GetRowString(row, "title");
+
+            // Channel-specific required fields
+            ValidateRowRequired(row, idField, itemId, title, issues, maxIssues);
+            ValidateRowRequired(row, "title", itemId, title, issues, maxIssues);
+            ValidateRowRequired(row, "description", itemId, title, issues, maxIssues);
+            ValidateRowRequired(row, "link", itemId, title, issues, maxIssues);
+            ValidateRowRequired(row, "image_link", itemId, title, issues, maxIssues);
+            ValidateRowRequired(row, "availability", itemId, title, issues, maxIssues);
+            ValidateRowRequired(row, "price", itemId, title, issues, maxIssues);
+
+            if (channel is Constants.ProductFeedChannels.Meta or Constants.ProductFeedChannels.TikTok)
+            {
+                ValidateRowRequired(row, "condition", itemId, title, issues, maxIssues);
+            }
+
+            if (channel == Constants.ProductFeedChannels.TikTok)
+            {
+                ValidateRowRequired(row, "brand", itemId, title, issues, maxIssues);
+            }
+
+            if (!string.IsNullOrWhiteSpace(itemId) && !seenIds.Add(itemId))
+            {
+                AddIssue(issues, maxIssues, "error", "duplicate_id", $"Duplicate {idField} '{itemId}' found in {channelLabel} feed.", itemId, title, idField);
+            }
+
+            if (!string.IsNullOrWhiteSpace(title) && title.Length > maxTitleLength)
+            {
+                AddIssue(issues, maxIssues, "warning", "title_too_long", $"Title length ({title.Length}) exceeds {channelLabel}'s {maxTitleLength}-character maximum.", itemId, title, "title");
+            }
+
+            var description = GetRowString(row, "description");
+            if (!string.IsNullOrWhiteSpace(description))
+            {
+                if (description.Length > maxDescriptionLength)
+                {
+                    AddIssue(issues, maxIssues, "warning", "description_too_long", $"Description length ({description.Length}) exceeds {channelLabel}'s {maxDescriptionLength}-character maximum.", itemId, title, "description");
+                }
+
+                if (ProductFeedValueHelpers.ContainsHtmlTags(description))
+                {
+                    AddIssue(issues, maxIssues, "error", "html_in_description", $"{channelLabel} requires plain-text descriptions without HTML tags.", itemId, title, "description");
+                }
+            }
+
+            var availability = GetRowString(row, "availability");
+            if (!string.IsNullOrWhiteSpace(availability) && !allowedAvailability.Contains(availability))
+            {
+                AddIssue(
+                    issues,
+                    maxIssues,
+                    "error",
+                    "invalid_availability",
+                    $"Unsupported {channelLabel} availability '{availability}'. Expected one of: {string.Join(", ", allowedAvailability)}.",
+                    itemId,
+                    title,
+                    "availability");
+            }
+
+            var condition = GetRowString(row, "condition");
+            if (!string.IsNullOrWhiteSpace(condition) && !AllowedSocialConditions.Contains(condition))
+            {
+                AddIssue(issues, maxIssues, "error", "invalid_condition", $"Unsupported condition '{condition}'. Expected new, refurbished, or used.", itemId, title, "condition");
+            }
+
+            var price = GetRowString(row, "price");
+            decimal? parsedPrice = null;
+            string? parsedPriceCurrency = null;
+            if (!string.IsNullOrWhiteSpace(price))
+            {
+                if (!TryParseMoney(price, out var p, out var priceCurrency))
+                {
+                    AddIssue(issues, maxIssues, "error", "invalid_price_format", $"Price '{price}' does not match '<amount> <ISO currency>' format.", itemId, title, "price");
+                }
+                else
+                {
+                    parsedPrice = p;
+                    parsedPriceCurrency = priceCurrency;
+                    if (channel == Constants.ProductFeedChannels.Pinterest && p <= 0m)
+                    {
+                        AddIssue(issues, maxIssues, "error", "invalid_price_zero", "Pinterest Catalog requires price to be greater than zero.", itemId, title, "price");
+                    }
+                }
+            }
+
+            var salePrice = GetRowString(row, "sale_price");
+            if (!string.IsNullOrWhiteSpace(salePrice))
+            {
+                if (!TryParseMoney(salePrice, out var sp, out var salePriceCurrency))
+                {
+                    AddIssue(issues, maxIssues, "error", "invalid_sale_price_format", $"Sale price '{salePrice}' does not match '<amount> <ISO currency>' format.", itemId, title, "sale_price");
+                }
+                else
+                {
+                    if (!string.IsNullOrWhiteSpace(parsedPriceCurrency) &&
+                        !string.IsNullOrWhiteSpace(salePriceCurrency) &&
+                        !string.Equals(parsedPriceCurrency, salePriceCurrency, StringComparison.OrdinalIgnoreCase))
+                    {
+                        AddIssue(issues, maxIssues, "error", "sale_price_currency_mismatch", $"Sale price currency '{salePriceCurrency}' must match regular price currency '{parsedPriceCurrency}'.", itemId, title, "sale_price");
+                    }
+                    else if (parsedPrice.HasValue && sp >= parsedPrice.Value)
+                    {
+                        AddIssue(issues, maxIssues, "error", "sale_price_not_lower", $"Sale price '{salePrice}' must be lower than regular price '{price}'.", itemId, title, "sale_price");
+                    }
+                }
+            }
+
+            var saleEffectiveDate = GetRowString(row, "sale_price_effective_date");
+            if (!string.IsNullOrWhiteSpace(saleEffectiveDate) && !IsValidIso8601Interval(saleEffectiveDate))
+            {
+                AddIssue(issues, maxIssues, "error", "invalid_sale_price_effective_date", $"Sale price effective date '{saleEffectiveDate}' must be a valid ISO 8601 'start/end' range with start earlier than end.", itemId, title, "sale_price_effective_date");
+            }
+
+            ValidateAbsoluteHttpUrl(GetRowString(row, "link"), "link", itemId, title, issues, maxIssues);
+            ValidateAbsoluteHttpUrl(GetRowString(row, "image_link"), "image_link", itemId, title, issues, maxIssues);
+
+            var brand = GetRowString(row, "brand");
+            var gtin = GetRowString(row, "gtin");
+            var mpn = GetRowString(row, "mpn");
+
+            if (channel == Constants.ProductFeedChannels.Meta &&
+                string.IsNullOrWhiteSpace(brand) &&
+                string.IsNullOrWhiteSpace(gtin) &&
+                string.IsNullOrWhiteSpace(mpn))
+            {
+                AddIssue(issues, maxIssues, "warning", "missing_brand_or_identifier", "Meta recommends supplying brand, gtin, or mpn on every item.", itemId, title, "brand");
+            }
+
+            if (!string.IsNullOrWhiteSpace(gtin) && !ProductFeedValueHelpers.IsValidGtin(gtin))
+            {
+                AddIssue(issues, maxIssues, "warning", "invalid_gtin", $"GTIN '{gtin}' is not a valid 8/12/13/14-digit GS1 barcode with check digit.", itemId, title, "gtin");
+            }
+        }
+
+        var previews = new List<ProductFeedValidationProductPreviewDto>();
+        var missingRequested = new List<string>();
+        foreach (var requestedId in requestedPreviewProductIds)
+        {
+            var lookupKey = emittedIdByProductGuid.TryGetValue(requestedId, out var mappedItemId)
+                ? mappedItemId
+                : requestedId;
+
+            if (!rowsById.TryGetValue(lookupKey, out var row) &&
+                !rowsById.TryGetValue(requestedId, out row))
+            {
+                missingRequested.Add(requestedId);
+                continue;
+            }
+
+            previews.Add(MapSocialProductPreview(requestedId, row));
+        }
+
+        return BuildValidationResult(
+            channel,
+            format,
+            productResult,
+            promotionCount: 0,
+            warnings,
+            issues,
+            previews,
+            missingRequested);
+    }
+
+    private static Dictionary<string, string> ExtractXmlItemRow(XElement item)
+    {
+        var row = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var element in item.Elements())
+        {
+            var key = element.Name.LocalName;
+            var value = element.HasElements
+                ? string.Join(", ", element.Elements().Select(sub => $"{sub.Name.LocalName}: {sub.Value.Trim()}"))
+                : element.Value.Trim();
+
+            if (row.TryGetValue(key, out var existing) && !string.IsNullOrWhiteSpace(existing))
+            {
+                row[key] = $"{existing},{value}";
+            }
+            else
+            {
+                row[key] = value;
+            }
+        }
+
+        return row;
+    }
+
+    private static ProductFeedValidationProductPreviewDto MapSocialProductPreview(
+        string productId,
+        Dictionary<string, string> row)
+    {
+        var fields = row
+            .Where(kvp => !string.IsNullOrWhiteSpace(kvp.Value))
+            .Select(kvp => new ProductFeedValidationPreviewFieldDto
+            {
+                Field = kvp.Key,
+                Value = kvp.Value.Trim()
+            })
+            .ToList();
+
+        return new ProductFeedValidationProductPreviewDto
+        {
+            ProductId = productId,
+            ProductName = GetRowString(row, "title"),
+            Title = GetRowString(row, "title"),
+            Price = GetRowString(row, "price"),
+            Availability = GetRowString(row, "availability"),
+            Link = GetRowString(row, "link"),
+            ImageLink = GetRowString(row, "image_link"),
+            Brand = GetRowString(row, "brand"),
+            Gtin = GetRowString(row, "gtin"),
+            Mpn = GetRowString(row, "mpn"),
+            ShippingLabel = GetRowString(row, "shipping_label") ?? GetRowString(row, "shipping"),
+            Fields = fields
+        };
+    }
+
+    private static HashSet<string> BuildRequestedLookupKeys(
+        List<string> requestedPreviewProductIds,
+        Dictionary<string, string> emittedIdByProductGuid)
+    {
+        var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var requestedId in requestedPreviewProductIds)
+        {
+            keys.Add(requestedId);
+            if (emittedIdByProductGuid.TryGetValue(requestedId, out var mappedItemId) &&
+                !string.IsNullOrWhiteSpace(mappedItemId))
+            {
+                keys.Add(mappedItemId);
+            }
+        }
+
+        return keys;
     }
 
     private static ProductFeedValidationDto BuildValidationResult(
@@ -557,96 +917,172 @@ internal static class ProductFeedValidator
         };
     }
 
-    private static List<Dictionary<string, string>> ParseOpenAiRows(
-        string content,
+    private static async IAsyncEnumerable<Dictionary<string, string>> ReadOpenAiRowsAsync(
+        Stream contentStream,
         string format,
         List<ProductFeedValidationIssueDto> issues,
-        int maxIssues)
+        int maxIssues,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(content))
+        if (contentStream.CanSeek && contentStream.Length == 0)
         {
-            return [];
+            yield break;
         }
 
         if (format == Constants.ProductFeedFormats.Json)
         {
-            return ParseJsonArrayRows(content, issues, maxIssues);
+            await foreach (var row in ReadJsonArrayRowsAsync(contentStream, issues, maxIssues, cancellationToken))
+            {
+                yield return row;
+            }
+
+            yield break;
         }
 
         if (format == Constants.ProductFeedFormats.Jsonl)
         {
-            return ParseJsonlRows(content, issues, maxIssues);
+            using var reader = new StreamReader(contentStream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 65536, leaveOpen: true);
+            var lineNumber = 0;
+            while (await reader.ReadLineAsync(cancellationToken) is { } line)
+            {
+                lineNumber++;
+                if (string.IsNullOrWhiteSpace(line))
+                {
+                    continue;
+                }
+
+                Dictionary<string, string>? parsedRow = null;
+                try
+                {
+                    using var doc = JsonDocument.Parse(line);
+                    if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                    {
+                        AddIssue(issues, maxIssues, "error", "invalid_jsonl_line", $"JSONL line {lineNumber} is not a JSON object.");
+                        continue;
+                    }
+
+                    parsedRow = ExtractJsonObjectRow(doc.RootElement);
+                }
+                catch (JsonException ex)
+                {
+                    AddIssue(issues, maxIssues, "error", "invalid_jsonl_line", $"JSONL line {lineNumber} failed to parse: {ex.Message}");
+                }
+
+                if (parsedRow != null)
+                {
+                    yield return parsedRow;
+                }
+            }
+
+            yield break;
         }
 
         var delimiter = format == Constants.ProductFeedFormats.Tsv ? '\t' : ',';
-        return ParseDelimitedRows(content, delimiter);
+        foreach (var row in ReadDelimitedRows(contentStream, delimiter))
+        {
+            yield return row;
+        }
     }
 
-    private static List<Dictionary<string, string>> ParseJsonArrayRows(
-        string content,
+    private static async IAsyncEnumerable<Dictionary<string, string>> ReadJsonArrayRowsAsync(
+        Stream contentStream,
         List<ProductFeedValidationIssueDto> issues,
-        int maxIssues)
+        int maxIssues,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var rows = new List<Dictionary<string, string>>();
-        try
+        // Peek first non-whitespace byte (skipping optional UTF-8 BOM) so non-array roots report invalid_json_root.
+        var startPosition = contentStream.CanSeek ? contentStream.Position : 0;
+        var firstNonWhitespace = ReadFirstNonWhitespaceByte(contentStream);
+        if (!firstNonWhitespace.HasValue)
         {
-            using var doc = JsonDocument.Parse(content);
-            if (doc.RootElement.ValueKind != JsonValueKind.Array)
-            {
-                AddIssue(issues, maxIssues, "error", "invalid_json_root", "OpenAI JSON feed root must be a JSON array.");
-                return rows;
-            }
+            yield break;
+        }
 
-            foreach (var element in doc.RootElement.EnumerateArray())
+        if (contentStream.CanSeek)
+        {
+            contentStream.Position = startPosition;
+        }
+
+        if (firstNonWhitespace.Value != (byte)'[')
+        {
+            try
             {
-                if (element.ValueKind == JsonValueKind.Object)
+                using var doc = await JsonDocument.ParseAsync(contentStream, cancellationToken: cancellationToken);
+                if (doc.RootElement.ValueKind != JsonValueKind.Array)
                 {
-                    rows.Add(ExtractJsonObjectRow(element));
+                    AddIssue(issues, maxIssues, "error", "invalid_json_root", "OpenAI JSON feed root must be a JSON array.");
                 }
             }
-        }
-        catch (JsonException ex)
-        {
-            AddIssue(issues, maxIssues, "error", "invalid_json", $"Invalid JSON payload: {ex.Message}");
+            catch (JsonException ex)
+            {
+                AddIssue(issues, maxIssues, "error", "invalid_json", $"Invalid JSON payload: {ex.Message}");
+            }
+
+            yield break;
         }
 
-        return rows;
+        await using var enumerator = JsonSerializer
+            .DeserializeAsyncEnumerable<JsonElement>(contentStream, cancellationToken: cancellationToken)
+            .GetAsyncEnumerator(cancellationToken);
+
+        while (true)
+        {
+            bool moved;
+            try
+            {
+                moved = await enumerator.MoveNextAsync();
+            }
+            catch (JsonException ex)
+            {
+                AddIssue(issues, maxIssues, "error", "invalid_json", $"Invalid JSON payload: {ex.Message}");
+                yield break;
+            }
+
+            if (!moved)
+            {
+                yield break;
+            }
+
+            var element = enumerator.Current;
+            if (element.ValueKind == JsonValueKind.Object)
+            {
+                yield return ExtractJsonObjectRow(element);
+            }
+        }
     }
 
-    private static List<Dictionary<string, string>> ParseJsonlRows(
-        string content,
-        List<ProductFeedValidationIssueDto> issues,
-        int maxIssues)
+    private static byte? ReadFirstNonWhitespaceByte(Stream stream)
     {
-        var rows = new List<Dictionary<string, string>>();
-        var lineNumber = 0;
-        using var reader = new StringReader(content);
-        while (reader.ReadLine() is { } line)
+        var skippedBom = false;
+        while (true)
         {
-            lineNumber++;
-            if (string.IsNullOrWhiteSpace(line))
+            var b = stream.ReadByte();
+            if (b < 0)
+            {
+                return null;
+            }
+
+            if (!skippedBom && b == 0xEF)
+            {
+                skippedBom = true;
+                var b2 = stream.ReadByte();
+                var b3 = stream.ReadByte();
+                if (b2 == 0xBB && b3 == 0xBF)
+                {
+                    continue;
+                }
+
+                return (byte)b;
+            }
+
+            skippedBom = true;
+            if (b is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n')
             {
                 continue;
             }
 
-            try
-            {
-                using var doc = JsonDocument.Parse(line);
-                if (doc.RootElement.ValueKind != JsonValueKind.Object)
-                {
-                    AddIssue(issues, maxIssues, "error", "invalid_jsonl_line", $"JSONL line {lineNumber} is not a JSON object.");
-                    continue;
-                }
-
-                rows.Add(ExtractJsonObjectRow(doc.RootElement));
-            }
-            catch (JsonException ex)
-            {
-                AddIssue(issues, maxIssues, "error", "invalid_jsonl_line", $"JSONL line {lineNumber} failed to parse: {ex.Message}");
-            }
+            return (byte)b;
         }
-
-        return rows;
     }
 
     private static Dictionary<string, string> ExtractJsonObjectRow(JsonElement obj)
@@ -669,23 +1105,21 @@ internal static class ProductFeedValidator
         return row;
     }
 
-    private static List<Dictionary<string, string>> ParseDelimitedRows(string content, char delimiter)
+    private static IEnumerable<Dictionary<string, string>> ReadDelimitedRows(Stream contentStream, char delimiter)
     {
         var rawRecords = delimiter == '\t'
-            ? ParseTsvRecords(content)
-            : ParseCsvRecords(content);
+            ? ReadTsvRecords(contentStream)
+            : ReadCsvRecords(contentStream);
 
-        if (rawRecords.Count < 2)
+        List<string>? headers = null;
+        foreach (var record in rawRecords)
         {
-            return [];
-        }
+            if (headers == null)
+            {
+                headers = record;
+                continue;
+            }
 
-        var headers = rawRecords[0];
-        var rows = new List<Dictionary<string, string>>(rawRecords.Count - 1);
-
-        for (var i = 1; i < rawRecords.Count; i++)
-        {
-            var record = rawRecords[i];
             if (record.Count == 0 || (record.Count == 1 && string.IsNullOrWhiteSpace(record[0])))
             {
                 continue;
@@ -701,16 +1135,13 @@ internal static class ProductFeedValidator
                 }
             }
 
-            rows.Add(dict);
+            yield return dict;
         }
-
-        return rows;
     }
 
-    private static List<List<string>> ParseTsvRecords(string content)
+    private static IEnumerable<List<string>> ReadTsvRecords(Stream contentStream)
     {
-        var records = new List<List<string>>();
-        using var reader = new StringReader(content);
+        using var reader = new StreamReader(contentStream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 65536, leaveOpen: true);
         while (reader.ReadLine() is { } line)
         {
             if (string.IsNullOrEmpty(line))
@@ -718,30 +1149,29 @@ internal static class ProductFeedValidator
                 continue;
             }
 
-            records.Add(line.Split('\t').ToList());
+            yield return line.Split('\t').ToList();
         }
-
-        return records;
     }
 
-    private static List<List<string>> ParseCsvRecords(string content)
+    private static IEnumerable<List<string>> ReadCsvRecords(Stream contentStream)
     {
-        var records = new List<List<string>>();
+        using var reader = new StreamReader(contentStream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 65536, leaveOpen: true);
         var currentRow = new List<string>();
         var currentCell = new StringBuilder();
         var inQuotes = false;
 
-        for (var i = 0; i < content.Length; i++)
+        int rawChar;
+        while ((rawChar = reader.Read()) >= 0)
         {
-            var ch = content[i];
+            var ch = (char)rawChar;
             if (inQuotes)
             {
                 if (ch == '"')
                 {
-                    if (i + 1 < content.Length && content[i + 1] == '"')
+                    if (reader.Peek() == '"')
                     {
+                        reader.Read();
                         currentCell.Append('"');
-                        i++;
                     }
                     else
                     {
@@ -766,21 +1196,21 @@ internal static class ProductFeedValidator
                 }
                 else if (ch == '\r')
                 {
-                    if (i + 1 < content.Length && content[i + 1] == '\n')
+                    if (reader.Peek() == '\n')
                     {
-                        i++;
+                        reader.Read();
                     }
 
                     currentRow.Add(currentCell.ToString());
                     currentCell.Clear();
-                    records.Add(currentRow);
+                    yield return currentRow;
                     currentRow = [];
                 }
                 else if (ch == '\n')
                 {
                     currentRow.Add(currentCell.ToString());
                     currentCell.Clear();
-                    records.Add(currentRow);
+                    yield return currentRow;
                     currentRow = [];
                 }
                 else
@@ -793,27 +1223,80 @@ internal static class ProductFeedValidator
         if (currentCell.Length > 0 || currentRow.Count > 0)
         {
             currentRow.Add(currentCell.ToString());
-            records.Add(currentRow);
+            yield return currentRow;
         }
-
-        return records;
     }
 
-    private static List<XElement> ParseXmlItems(string xml)
+    private static IEnumerable<XElement> ReadXmlItems(Stream xmlStream)
     {
-        if (string.IsNullOrWhiteSpace(xml))
+        if (xmlStream.CanSeek && xmlStream.Length == 0)
         {
-            return [];
+            yield break;
         }
 
+        var settings = new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Prohibit,
+            IgnoreComments = true,
+            CloseInput = false
+        };
+
+        XmlReader? reader = null;
         try
         {
-            var document = XDocument.Parse(xml);
-            return document.Descendants("item").ToList();
+            reader = XmlReader.Create(xmlStream, settings);
         }
         catch (Exception)
         {
-            return [];
+            yield break;
+        }
+
+        using (reader)
+        {
+            bool moved;
+            try
+            {
+                moved = reader.MoveToContent() != XmlNodeType.None;
+            }
+            catch (Exception)
+            {
+                yield break;
+            }
+
+            while (moved)
+            {
+                if (reader.NodeType == XmlNodeType.Element &&
+                    string.Equals(reader.LocalName, "item", StringComparison.Ordinal))
+                {
+                    XElement? element;
+                    try
+                    {
+                        element = XNode.ReadFrom(reader) as XElement;
+                    }
+                    catch (Exception)
+                    {
+                        yield break;
+                    }
+
+                    if (element != null)
+                    {
+                        yield return element;
+                    }
+
+                    // XNode.ReadFrom advances the reader past </item> onto the next node (including adjacent <item> in minified XML).
+                    moved = !reader.EOF;
+                    continue;
+                }
+
+                try
+                {
+                    moved = reader.Read();
+                }
+                catch (Exception)
+                {
+                    yield break;
+                }
+            }
         }
     }
 
@@ -1021,5 +1504,22 @@ internal static class ProductFeedValidator
             ProductName = productName,
             Field = field
         });
+    }
+
+    private static bool IsValidIso8601Interval(string value)
+    {
+        var parts = value.Split('/', StringSplitOptions.TrimEntries);
+        if (parts.Length != 2 || string.IsNullOrWhiteSpace(parts[0]) || string.IsNullOrWhiteSpace(parts[1]))
+        {
+            return false;
+        }
+
+        if (!DateTimeOffset.TryParse(parts[0], CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var start) ||
+            !DateTimeOffset.TryParse(parts[1], CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var end))
+        {
+            return false;
+        }
+
+        return start < end;
     }
 }

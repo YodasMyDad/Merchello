@@ -59,7 +59,14 @@
     "estimatedAbbrev": "est.",
     "calculatedAtCheckout": "Calculado no checkout",
     "addSelected": "Adicionar selecionados",
-    "addSelectedCount": "Adicionar selecionados (%0%)"
+    "addSelectedCount": "Adicionar selecionados (%0%)",
+    "searchEntityProduct": "Produto",
+    "searchEntityOrder": "Pedido",
+    "searchEntityCustomer": "Cliente",
+    "searchEntityDiscount": "Desconto",
+    "searchEntityDraftOrder": "Rascunho de pedido",
+    "searchFailedHeadline": "Falha na busca",
+    "searchFailedMessage": "Não é possível pesquisar no Merchello no momento."
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Falha ao carregar a visão geral da loja.",
@@ -443,7 +450,10 @@
     "colWebhookUrl": "URL do webhook da loja",
     "storeOverride": "Substituição da loja",
     "inheritsGlobal": "Herda Global",
-    "copyWebhookUrl": "Copiar URL do webhook"
+    "copyWebhookUrl": "Copiar URL do webhook",
+    "discardInspectorUnsavedContent": "Você tem alterações não salvas para %0%. Continuar irá descartá-las.",
+    "domainRowValidationError": "Cada associação de domínio deve especificar pelo menos um Hostname, Prefixo de caminho ou Raiz do site Umbraco. Remova quaisquer linhas vazias ou apenas com cultura antes de salvar.",
+    "unnamedWarehouse": "Armazém sem nome"
   },
   "merchelloHealthChecks": {
     "notChecked": "Não verificado",

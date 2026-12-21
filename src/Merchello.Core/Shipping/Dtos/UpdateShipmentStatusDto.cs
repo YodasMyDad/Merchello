@@ -26,4 +26,9 @@ public class UpdateShipmentStatusDto
     /// Tracking URL (optional, typically set when transitioning to Shipped)
     /// </summary>
     public string? TrackingUrl { get; set; }
+
+    /// <summary>
+    /// Optional name of the person who collected a local pickup order (when transitioning to PickedUp).
+    /// </summary>
+    public string? PickedUpBy { get; set; }
 }

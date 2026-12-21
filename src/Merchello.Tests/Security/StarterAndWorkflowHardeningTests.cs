@@ -251,4 +251,75 @@ public class StarterAndWorkflowHardeningTests
 
         embed.ShouldContain("src=\"https://www.youtube.com/embed/a-B_c1D2e3F?rel=0\"");
     }
+
+    [Fact]
+    public void GitIgnore_ExcludesLocalStarterSiteDevelopmentAppSettings()
+    {
+        var gitIgnore = File.ReadAllText(Path.Combine(GetRepoRoot(), ".gitignore"));
+        gitIgnore.ShouldContain("/src/Merchello.Site/appsettings.Development.json");
+    }
+
+    [Fact]
+    public void ReleaseWorkflow_ValidatesTargetRefFromTrustedCheckoutBeforeSwitchingAndGatesPublishWithEnvironment()
+    {
+        var releaseYml = File.ReadAllText(Path.Combine(GetRepoRoot(), ".github", "workflows", "release.yml"));
+
+        var validateScriptIndex = releaseYml.IndexOf("scripts/ci/validate-release-ref.sh", StringComparison.Ordinal);
+        validateScriptIndex.ShouldBeGreaterThan(0);
+
+        // Must never check out raw inputs.ref directly; checkout must occur only after validate-release-ref.sh succeeds.
+        Regex.IsMatch(releaseYml, @"(?m)^\s*ref:\s*\$\{\{\s*inputs\.ref\s*\}\}").ShouldBeFalse();
+
+        var checkoutValidatedIndex = releaseYml.IndexOf("ref: ${{ steps.validate_ref.outputs.checkout_ref }}", StringComparison.Ordinal);
+        checkoutValidatedIndex.ShouldBeGreaterThan(validateScriptIndex);
+
+        // Dispatch branch itself must be validated fail-closed.
+        releaseYml.ShouldContain("DISPATCH_REF: ${{ github.ref }}");
+
+        // Publish must be gated behind a protected deployment environment.
+        releaseYml.ShouldContain("environment: nuget-release");
+        releaseYml.ShouldContain("needs: [validate-and-test, approve-release]");
+
+        // Release validation must run marketplace parity, EF pending-model-changes, and JSON NuGet vulnerability checks.
+        releaseYml.ShouldContain("scripts/ci/assert-marketplace-parity.sh");
+        releaseYml.ShouldContain("scripts/ci/assert-symbol-packages.sh");
+        releaseYml.ShouldContain("scripts/ci/assert-no-high-vulnerabilities.sh");
+        releaseYml.ShouldContain("dotnet ef migrations has-pending-model-changes");
+    }
+
+    [Fact]
+    public void CiWorkflowAndPackagingGuards_UseJsonVulnerabilityAuditAndCoverMerchelloSearchAndAllFrontendAssets()
+    {
+        var root = GetRepoRoot();
+        var ciYml = File.ReadAllText(Path.Combine(root, ".github", "workflows", "ci.yml"));
+        ciYml.ShouldContain("scripts/ci/assert-no-high-vulnerabilities.sh");
+        ciYml.ShouldNotContain(@"^\s*>\s+\S+\s+\S+\s+(High|Critical)\b");
+        ciYml.ShouldContain("scripts/ci/assert-marketplace-parity.sh");
+
+        var symbolScript = File.ReadAllText(Path.Combine(root, "scripts", "ci", "assert-symbol-packages.sh"));
+        var packableProjects = Directory.GetFiles(Path.Combine(root, "src"), "*.csproj", SearchOption.AllDirectories)
+            .Where(path => File.ReadAllText(path).Contains("<GeneratePackageOnBuild>true</GeneratePackageOnBuild>", StringComparison.Ordinal))
+            .Select(path => Path.GetFileNameWithoutExtension(path))
+            .Where(name => !string.Equals(name, "Merchello.StarterSite.Template", StringComparison.Ordinal))
+            .ToList();
+        packableProjects.ShouldContain("Merchello.Search");
+        foreach (var projectName in packableProjects)
+        {
+            symbolScript.ShouldContain($"\"{projectName}\"");
+        }
+
+        using var marketplaceJson = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "umbraco-marketplace-umbraco.community.merchello.json")));
+        var relatedIds = marketplaceJson.RootElement.GetProperty("RelatedPackages")
+            .EnumerateArray()
+            .Select(p => p.GetProperty("PackageId").GetString())
+            .ToList();
+        relatedIds.ShouldContain("Umbraco.Community.Merchello.Search");
+
+        var frontendAssetScript = File.ReadAllText(Path.Combine(root, "scripts", "ci", "assert-package-frontend-assets.sh"));
+        frontendAssetScript.ShouldContain("staticwebassets/App_Plugins/Merchello/css/widgets.css");
+        frontendAssetScript.ShouldContain("staticwebassets/App_Plugins/Merchello/js/checkout/post-purchase.js");
+        frontendAssetScript.ShouldContain("staticwebassets/App_Plugins/Merchello/js/checkout/adapters/stripe-express-adapter.js");
+        frontendAssetScript.ShouldContain("staticwebassets/App_Plugins/Merchello/js/checkout/adapters/paypal-unified-adapter.js");
+        frontendAssetScript.ShouldContain("staticwebassets/App_Plugins/Merchello/js/storefront/widgets.js");
+    }
 }

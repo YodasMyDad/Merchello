@@ -1,6 +1,7 @@
 using System.Globalization;
 using Asp.Versioning;
 using Merchello.Authorization;
+using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Providers;
@@ -10,6 +11,8 @@ using Merchello.Core.Tax.Providers.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Umbraco.Cms.Core.Security;
+using Umbraco.Cms.Core.Security.Authorization;
 
 namespace Merchello.Controllers;
 
@@ -20,8 +23,47 @@ namespace Merchello.Controllers;
 [ApiExplorerSettings(GroupName = "Merchello")]
 public class TaxProvidersApiController(
     ITaxProviderManager providerManager,
-    IStoreContext? storeContext = null) : MerchelloApiControllerBase
+    IStoreContext? storeContext = null,
+    IMerchelloPermissionEvaluator? permissionEvaluator = null,
+    IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null,
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IAuthorizationHelper? authorizationHelper = null) : MerchelloApiControllerBase
 {
+    private async Task<IActionResult?> EnsureGlobalMutationAllowedAsync(CancellationToken cancellationToken)
+    {
+        if (!GlobalResourceAuthorizationHelper.RequiresGlobalMutationAuthorization(storeContext))
+        {
+            return null;
+        }
+
+        var canMutateGlobal = await GlobalResourceAuthorizationHelper.CanMutateGlobalResourceAsync(
+            permissionEvaluator,
+            backOfficeSecurityAccessor,
+            multiStoreService,
+            authorizationHelper,
+            User,
+            cancellationToken);
+        return canMutateGlobal ? null : Forbid();
+    }
+
+    private async Task<IActionResult?> EnsureProviderScopeAllowedAsync(
+        Guid? existingProviderStoreId,
+        CancellationToken cancellationToken)
+    {
+        if (!GlobalResourceAuthorizationHelper.RequiresGlobalProviderAuthorization(existingProviderStoreId, storeContext))
+        {
+            return null;
+        }
+
+        var canMutateGlobal = await GlobalResourceAuthorizationHelper.CanMutateGlobalResourceAsync(
+            permissionEvaluator,
+            backOfficeSecurityAccessor,
+            multiStoreService,
+            authorizationHelper,
+            User,
+            cancellationToken);
+        return canMutateGlobal ? null : Forbid();
+    }
     /// <summary>
     /// Get all available tax providers.
     /// </summary>
@@ -88,10 +130,16 @@ public class TaxProvidersApiController(
     [HttpPut("tax-providers/{alias}/activate")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> ActivateProvider(string alias, CancellationToken cancellationToken = default)
     {
+        if (await EnsureGlobalMutationAllowedAsync(cancellationToken) is { } forbidden)
+        {
+            return forbidden;
+        }
+
         var providers = await providerManager.GetProvidersAsync(cancellationToken);
         var provider = providers.FirstOrDefault(p =>
             string.Equals(p.Metadata.Alias, alias, StringComparison.OrdinalIgnoreCase));
@@ -116,6 +164,7 @@ public class TaxProvidersApiController(
     [HttpPut("tax-providers/{alias}/settings")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> SaveProviderSettings(
@@ -123,6 +172,11 @@ public class TaxProvidersApiController(
         [FromBody] SaveTaxProviderSettingsDto request,
         CancellationToken cancellationToken = default)
     {
+        if (await EnsureGlobalMutationAllowedAsync(cancellationToken) is { } forbidden)
+        {
+            return forbidden;
+        }
+
         var providers = await providerManager.GetProvidersAsync(cancellationToken);
         var provider = providers.FirstOrDefault(p =>
             string.Equals(p.Metadata.Alias, alias, StringComparison.OrdinalIgnoreCase));
@@ -145,9 +199,28 @@ public class TaxProvidersApiController(
             existingConfiguration,
             fields);
 
-        if (crossingGlobalToStore && ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys))
+        if (crossingGlobalToStore &&
+            (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
+             ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingConfiguration, sensitiveKeys)))
         {
             return BadRequest("Cannot inherit global provider credentials into a store override. Please enter credentials for this store.");
+        }
+
+        if (crossingGlobalToStore)
+        {
+            var missingRequiredSensitive = fields
+                .Where(f => f.IsRequired && f.IsSensitive && !string.IsNullOrWhiteSpace(f.Key))
+                .Where(f => !filteredSubmitted.TryGetValue(f.Key, out var submittedVal) ||
+                            string.IsNullOrWhiteSpace(submittedVal) ||
+                            ProviderSettingsMaskingHelper.IsMaskedValue(submittedVal))
+                .Select(f => f.Label)
+                .ToList();
+
+            if (missingRequiredSensitive.Count > 0)
+            {
+                return BadRequest(
+                    $"Cannot create a store override without entering store-specific credentials. Required field(s) missing: {string.Join(", ", missingRequiredSensitive)}.");
+            }
         }
 
         if (targetChanged &&
@@ -204,6 +277,7 @@ public class TaxProvidersApiController(
     [HttpPost("tax-providers/{alias}/test")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<TestTaxProviderResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> TestProvider(string alias, CancellationToken cancellationToken = default)
     {
@@ -214,6 +288,11 @@ public class TaxProvidersApiController(
         if (provider == null)
         {
             return NotFound($"Provider '{alias}' not found.");
+        }
+
+        if (await EnsureProviderScopeAllowedAsync(provider.Setting?.StoreId, cancellationToken) is { } forbidden)
+        {
+            return forbidden;
         }
 
         var response = new TestTaxProviderResultDto();
@@ -250,6 +329,10 @@ public class TaxProvidersApiController(
             config = ProviderSettingsMaskingHelper.MaskSensitiveValues(configurationValues, sensitiveKeys);
         }
 
+        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        var isStoreOverride = targetStoreId.HasValue && registered.Setting?.StoreId == targetStoreId.Value;
+        var inheritsGlobal = targetStoreId.HasValue && registered.Setting != null && !registered.Setting.StoreId.HasValue;
+
         return new TaxProviderDto
         {
             Alias = meta.Alias,
@@ -261,6 +344,8 @@ public class TaxProvidersApiController(
             RequiresApiCredentials = meta.RequiresApiCredentials,
             SetupInstructions = meta.SetupInstructions,
             IsActive = registered.IsActive,
+            IsStoreOverride = isStoreOverride,
+            InheritsGlobal = inheritsGlobal,
             Configuration = config
         };
     }

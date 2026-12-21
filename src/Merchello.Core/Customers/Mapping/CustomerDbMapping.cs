@@ -23,9 +23,10 @@ public class CustomerDbMapping : IEntityTypeConfiguration<Customer>
         builder.HasIndex(x => x.Email)
             .IsUnique();
 
-        // Optional Umbraco Member link
+        // Optional Umbraco Member link (at most one customer per Umbraco Member)
         builder.Property(x => x.MemberKey);
         builder.HasIndex(x => x.MemberKey)
+            .IsUnique()
             .HasFilter("[MemberKey] IS NOT NULL");
 
         // Name & profile fields
@@ -42,6 +43,11 @@ public class CustomerDbMapping : IEntityTypeConfiguration<Customer>
         builder.Property(x => x.DateCreated);
         builder.Property(x => x.DateUpdated);
         builder.HasIndex(x => x.DateCreated);
+
+        // GDPR marketing consent audit fields (additive: nullable / default 0 for clean upgrades)
+        builder.Property(x => x.AcceptsMarketingUpdatedAtUtc);
+        builder.Property(x => x.MarketingConsentSource).HasMaxLength(100);
+        builder.Property(x => x.MarketingOptInLevel).HasDefaultValue(MarketingOptInLevel.Unknown);
 
         // Account terms for B2B customers
         builder.Property(x => x.HasAccountTerms).HasDefaultValue(false);

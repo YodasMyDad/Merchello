@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.GiftCards.Factories;
 using Merchello.Core.GiftCards.Models;
 using Merchello.Core.GiftCards.Services.Interfaces;
@@ -50,8 +51,32 @@ public class GiftCardService(
         }
 
         var last4 = normalized[^4..];
-        var prefix = normalized.StartsWith("GC-", StringComparison.OrdinalIgnoreCase) ? "GC-" : string.Empty;
+        var prefix = string.Empty;
+        var dashIdx = normalized.IndexOf('-');
+        if (dashIdx is >= 2 and <= 3 &&
+            normalized.Length > dashIdx + 5 &&
+            normalized[..dashIdx].All(char.IsAsciiLetter))
+        {
+            prefix = normalized[..(dashIdx + 1)];
+        }
+
         return $"{prefix}****-{last4}";
+    }
+
+    public async Task<bool> HasActiveGiftCardsAsync(CancellationToken cancellationToken = default)
+    {
+        var nowUtc = DateTime.UtcNow;
+        using var scope = efCoreScopeProvider.CreateScope();
+        var hasActive = await scope.ExecuteWithContextAsync(async db =>
+            await db.GiftCards
+                .ApplyStoreScope(storeContext, g => g.StoreId)
+                .AsNoTracking()
+                .AnyAsync(
+                    g => g.Status == GiftCardStatus.Active &&
+                         (g.ExpirationDate == null || g.ExpirationDate > nowUtc),
+                    cancellationToken));
+        scope.Complete();
+        return hasActive;
     }
 
     public async Task<CrudResult<GiftCard>> CreateGiftCardAsync(
@@ -101,8 +126,29 @@ public class GiftCardService(
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            var saved = await scope.ExecuteWithContextAsync(async db =>
+            var saved = await scope.ExecuteWriteWithContextAsync(async db =>
             {
+                if (parameters.ReturnId.HasValue)
+                {
+                    var existingReturnTx = await db.GiftCardTransactions
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(
+                            t => t.ReturnId == parameters.ReturnId.Value &&
+                                 t.TransactionType == GiftCardTransactionType.Refund,
+                            cancellationToken);
+                    if (existingReturnTx != null)
+                    {
+                        var existingReturnCard = await db.GiftCards
+                            .AsNoTracking()
+                            .FirstOrDefaultAsync(g => g.Id == existingReturnTx.GiftCardId, cancellationToken);
+                        if (existingReturnCard != null)
+                        {
+                            result.ResultObject = existingReturnCard;
+                            return false;
+                        }
+                    }
+                }
+
                 if (card.SourceInvoiceId.HasValue &&
                     card.SourceLineItemId.HasValue &&
                     card.IssuanceIndex.HasValue)
@@ -134,11 +180,17 @@ public class GiftCardService(
                 {
                     var tx = giftCardFactory.CreateTransaction(
                         card.Id,
-                        GiftCardTransactionType.Activation,
+                        parameters.ReturnId.HasValue ? GiftCardTransactionType.Refund : GiftCardTransactionType.Activation,
                         card.InitialBalance,
                         card.CurrentBalance,
                         invoiceId: card.SourceInvoiceId,
-                        description: "Gift card issued and activated",
+                        returnId: parameters.ReturnId,
+                        description: parameters.ReturnId.HasValue
+                            ? (parameters.PersonalMessage ?? "Store credit issued for return")
+                            : "Gift card issued and activated",
+                        transactionReference: parameters.ReturnId.HasValue
+                            ? $"return-credit-{parameters.ReturnId.Value:N}"
+                            : null,
                         performedBy: parameters.PerformedBy);
                     db.GiftCardTransactions.Add(tx);
                 }
@@ -156,6 +208,35 @@ public class GiftCardService(
         }
         catch (DbUpdateException ex)
         {
+            if (parameters.ReturnId.HasValue)
+            {
+                using var returnLookupScope = efCoreScopeProvider.CreateScope();
+                var concurrentReturnCard = await returnLookupScope.ExecuteWithContextAsync(async db =>
+                {
+                    var existingReturnTx = await db.GiftCardTransactions
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(
+                            t => t.ReturnId == parameters.ReturnId.Value &&
+                                 t.TransactionType == GiftCardTransactionType.Refund,
+                            cancellationToken);
+                    if (existingReturnTx == null)
+                    {
+                        return null;
+                    }
+
+                    return await db.GiftCards
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(g => g.Id == existingReturnTx.GiftCardId, cancellationToken);
+                });
+                returnLookupScope.Complete();
+
+                if (concurrentReturnCard != null)
+                {
+                    result.ResultObject = concurrentReturnCard;
+                    return result;
+                }
+            }
+
             if (card.SourceInvoiceId.HasValue &&
                 card.SourceLineItemId.HasValue &&
                 card.IssuanceIndex.HasValue)
@@ -193,6 +274,11 @@ public class GiftCardService(
         if (plainPin != null)
         {
             card.ExtendedData["_TransientPin"] = plainPin;
+        }
+
+        if (parameters.ReturnId.HasValue)
+        {
+            card.ExtendedData["_TransientReturnId"] = parameters.ReturnId.Value.ToString("D");
         }
 
         await notificationPublisher.PublishAsync(new GiftCardCreatedNotification(card), cancellationToken);
@@ -267,7 +353,7 @@ public class GiftCardService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync(async db =>
+            await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 foreach (var card in cards)
                 {
@@ -347,7 +433,7 @@ public class GiftCardService(
                 {
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        updated = await scope.ExecuteWithContextAsync(async db =>
+                        updated = await scope.ExecuteWriteWithContextAsync(async db =>
                         {
                             var tracked = await ApplyStoreFilter(db.GiftCards).FirstOrDefaultAsync(g => g.Id == giftCardId, cancellationToken);
                             if (tracked == null)
@@ -428,7 +514,7 @@ public class GiftCardService(
                 {
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        updated = await scope.ExecuteWithContextAsync(async db =>
+                        updated = await scope.ExecuteWriteWithContextAsync(async db =>
                         {
                             var tracked = await ApplyStoreFilter(db.GiftCards).FirstOrDefaultAsync(g => g.Id == giftCardId, cancellationToken);
                             if (tracked == null)
@@ -504,7 +590,7 @@ public class GiftCardService(
                 {
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        updated = await scope.ExecuteWithContextAsync(async db =>
+                        updated = await scope.ExecuteWriteWithContextAsync(async db =>
                         {
                             var tracked = await ApplyStoreFilter(db.GiftCards).FirstOrDefaultAsync(g => g.Id == giftCardId, cancellationToken);
                             if (tracked == null)
@@ -600,7 +686,7 @@ public class GiftCardService(
                     wasIdempotentReplay = false;
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        outcome = await scope.ExecuteWithContextAsync(async db =>
+                        outcome = await scope.ExecuteWriteWithContextAsync(async db =>
                         {
                             var tracked = await db.GiftCards.FirstOrDefaultAsync(g => g.Id == cardSnapshot.Id, cancellationToken);
                             if (tracked == null)
@@ -770,7 +856,7 @@ public class GiftCardService(
                     wasIdempotentReplay = false;
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        var ok = await scope.ExecuteWithContextAsync(async db =>
+                        var ok = await scope.ExecuteWriteWithContextAsync(async db =>
                         {
                             var tracked = await ApplyStoreFilter(db.GiftCards).FirstOrDefaultAsync(g => g.Id == parameters.GiftCardId, cancellationToken);
                             if (tracked == null)
@@ -898,7 +984,7 @@ public class GiftCardService(
                     wasIdempotentReplay = false;
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        var ok = await scope.ExecuteWithContextAsync(async db =>
+                        var ok = await scope.ExecuteWriteWithContextAsync(async db =>
                         {
                             var tracked = await ApplyStoreFilter(db.GiftCards).FirstOrDefaultAsync(g => g.Id == parameters.GiftCardId, cancellationToken);
                             if (tracked == null)
@@ -926,9 +1012,15 @@ public class GiftCardService(
                                 }
                             }
 
-                            if (tracked.Status == GiftCardStatus.Cancelled)
+                            if (tracked.Status is GiftCardStatus.Cancelled or GiftCardStatus.Suspended or GiftCardStatus.Expired)
                             {
-                                result.AddErrorMessage("Cannot refund to a cancelled gift card.");
+                                result.AddErrorMessage($"Cannot refund to a {tracked.Status.ToString().ToLowerInvariant()} gift card.");
+                                return false;
+                            }
+
+                            if (tracked.ExpirationDate.HasValue && tracked.ExpirationDate.Value <= DateTime.UtcNow)
+                            {
+                                result.AddErrorMessage("Cannot refund to an expired gift card.");
                                 return false;
                             }
 
@@ -971,6 +1063,49 @@ public class GiftCardService(
                 catch (DbUpdateConcurrencyException) when (attempt < 2)
                 {
                     logger.LogWarning("Concurrency conflict refunding gift card {GiftCardId}; retrying attempt {Attempt}", parameters.GiftCardId, attempt + 1);
+                }
+                catch (DbUpdateException) when (!string.IsNullOrWhiteSpace(parameters.TransactionReference) || parameters.ReturnId.HasValue)
+                {
+                    // Replay lookup if a concurrent node already inserted this idempotent refund transaction
+                    using var lookupScope = efCoreScopeProvider.CreateScope();
+                    var (replayCard, replayTx) = await lookupScope.ExecuteWithContextAsync(async db =>
+                    {
+                        var existingTx = !string.IsNullOrWhiteSpace(parameters.TransactionReference)
+                            ? await db.GiftCardTransactions
+                                .AsNoTracking()
+                                .FirstOrDefaultAsync(
+                                    t => t.GiftCardId == parameters.GiftCardId &&
+                                         t.TransactionType == GiftCardTransactionType.Refund &&
+                                         t.TransactionReference == parameters.TransactionReference,
+                                    cancellationToken)
+                            : await db.GiftCardTransactions
+                                .AsNoTracking()
+                                .FirstOrDefaultAsync(
+                                    t => t.ReturnId == parameters.ReturnId &&
+                                         t.TransactionType == GiftCardTransactionType.Refund,
+                                    cancellationToken);
+
+                        if (existingTx == null)
+                        {
+                            return ((GiftCard?)null, (GiftCardTransaction?)null);
+                        }
+
+                        var existingCard = await db.GiftCards
+                            .AsNoTracking()
+                            .FirstOrDefaultAsync(g => g.Id == existingTx.GiftCardId, cancellationToken);
+                        return (existingCard, existingTx);
+                    });
+                    lookupScope.Complete();
+
+                    if (replayCard != null && replayTx != null)
+                    {
+                        updated = replayCard;
+                        tx = replayTx;
+                        wasIdempotentReplay = true;
+                        break;
+                    }
+
+                    throw;
                 }
             }
         }
@@ -1021,7 +1156,7 @@ public class GiftCardService(
                 {
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        var ok = await scope.ExecuteWithContextAsync(async db =>
+                        var ok = await scope.ExecuteWriteWithContextAsync(async db =>
                         {
                             var tracked = await ApplyStoreFilter(db.GiftCards).FirstOrDefaultAsync(g => g.Id == parameters.GiftCardId, cancellationToken);
                             if (tracked == null)
@@ -1149,6 +1284,7 @@ public class GiftCardService(
             CurrentBalance = card.CurrentBalance,
             CurrencyCode = card.CurrencyCode,
             Status = card.Status,
+            CardType = card.CardType,
             ExpirationDate = card.ExpirationDate
         };
     }
@@ -1198,11 +1334,47 @@ public class GiftCardService(
             await ApplyStoreFilter(db.GiftCards.AsNoTracking())
                 .Where(g =>
                     g.IssuedToCustomerId == customerId ||
-                    (normalizedEmail != null && g.RecipientEmail != null && g.RecipientEmail.ToLower() == normalizedEmail))
+                    (g.IssuedToCustomerId == null && normalizedEmail != null && g.RecipientEmail != null && g.RecipientEmail.ToLower() == normalizedEmail))
                 .OrderByDescending(g => g.DateCreated)
                 .ToListAsync(cancellationToken));
         scope.Complete();
         return cards;
+    }
+
+    public async Task<List<GiftCard>> GetAvailableStoreCreditForCustomerAsync(
+        Guid customerId,
+        string currencyCode,
+        CancellationToken cancellationToken = default)
+    {
+        if (customerId == Guid.Empty || string.IsNullOrWhiteSpace(currencyCode))
+        {
+            return [];
+        }
+
+        var normalizedCurrency = currencyCode.Trim().ToUpperInvariant();
+        var nowUtc = DateTime.UtcNow;
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var candidates = await scope.ExecuteWithContextAsync(async db =>
+            await ApplyStoreFilter(db.GiftCards.AsNoTracking())
+                .Where(g =>
+                    g.IssuedToCustomerId == customerId &&
+                    g.CardType == GiftCardType.StoreCredit &&
+                    g.Status == GiftCardStatus.Active &&
+                    g.CurrencyCode == normalizedCurrency)
+                .ToListAsync(cancellationToken));
+        scope.Complete();
+
+        // Filter CurrentBalance > 0 and PIN-free status in memory (SQLite-safe: avoids ef_compare decimal filter)
+        return candidates
+            .Where(g =>
+                IsRedeemable(g, nowUtc) &&
+                string.IsNullOrWhiteSpace(g.PinHash) &&
+                string.IsNullOrWhiteSpace(g.Pin))
+            .OrderBy(g => g.ExpirationDate ?? DateTime.MaxValue)
+            .ThenBy(g => g.DateCreated)
+            .ThenBy(g => g.Id)
+            .ToList();
     }
 
     public async Task<PaginatedList<GiftCard>> QueryGiftCardsAsync(
@@ -1250,7 +1422,23 @@ public class GiftCardService(
                 var term = parameters.Search.Trim().ToLowerInvariant();
                 if (parameters.ExcludeSensitiveCodeSearch)
                 {
+                    if (parameters.CanSearchCustomerEmail)
+                    {
+                        query = query.Where(g =>
+                            (g.RecipientName != null && g.RecipientName.ToLower().Contains(term)) ||
+                            (g.BatchNumber != null && g.BatchNumber.ToLower().Contains(term)));
+                    }
+                    else
+                    {
+                        query = query.Where(g =>
+                            g.BatchNumber != null && g.BatchNumber.ToLower().Contains(term));
+                    }
+                }
+                else if (parameters.CanSearchCustomerEmail)
+                {
                     query = query.Where(g =>
+                        g.Code.ToLower().Contains(term) ||
+                        (g.RecipientEmail != null && g.RecipientEmail.ToLower().Contains(term)) ||
                         (g.RecipientName != null && g.RecipientName.ToLower().Contains(term)) ||
                         (g.BatchNumber != null && g.BatchNumber.ToLower().Contains(term)));
                 }
@@ -1258,8 +1446,6 @@ public class GiftCardService(
                 {
                     query = query.Where(g =>
                         g.Code.ToLower().Contains(term) ||
-                        (g.RecipientEmail != null && g.RecipientEmail.ToLower().Contains(term)) ||
-                        (g.RecipientName != null && g.RecipientName.ToLower().Contains(term)) ||
                         (g.BatchNumber != null && g.BatchNumber.ToLower().Contains(term)));
                 }
             }
@@ -1352,16 +1538,39 @@ public class GiftCardService(
                 if (expiringWarningDays > 0)
                 {
                     var warnCutoff = now.AddDays(expiringWarningDays);
-                    warnList = await ApplyStoreFilter(db.GiftCards)
-                        .AsNoTracking()
-                        .Where(g =>
-                            g.Status == GiftCardStatus.Active &&
-                            g.CurrentBalance > 0m &&
-                            g.ExpirationDate.HasValue &&
-                            g.ExpirationDate.Value > now &&
-                            g.ExpirationDate.Value <= warnCutoff)
-                        .Select(g => g.Id)
-                        .ToListAsync(cancellationToken);
+                    if (db.Database.IsSqlite())
+                    {
+                        // On SQLite (especially under Umbraco's ProfiledDbConnection wrapper), EF Core's decimal
+                        // ef_compare SQL function is unavailable. Filter status + date window in SQL and evaluate
+                        // the decimal balance predicate in memory.
+                        var candidates = await ApplyStoreFilter(db.GiftCards)
+                            .AsNoTracking()
+                            .Where(g =>
+                                g.Status == GiftCardStatus.Active &&
+                                g.ExpirationDate.HasValue &&
+                                g.ExpirationDate.Value > now &&
+                                g.ExpirationDate.Value <= warnCutoff)
+                            .Select(g => new { g.Id, g.CurrentBalance })
+                            .ToListAsync(cancellationToken);
+
+                        warnList = candidates
+                            .Where(g => g.CurrentBalance > 0m)
+                            .Select(g => g.Id)
+                            .ToList();
+                    }
+                    else
+                    {
+                        warnList = await ApplyStoreFilter(db.GiftCards)
+                            .AsNoTracking()
+                            .Where(g =>
+                                g.Status == GiftCardStatus.Active &&
+                                g.CurrentBalance > 0m &&
+                                g.ExpirationDate.HasValue &&
+                                g.ExpirationDate.Value > now &&
+                                g.ExpirationDate.Value <= warnCutoff)
+                            .Select(g => g.Id)
+                            .ToListAsync(cancellationToken);
+                    }
                 }
 
                 return (expireList, warnList);
@@ -1383,7 +1592,7 @@ public class GiftCardService(
                         (GiftCard Card, decimal PreviousBalance)? expiredEntry = null;
                         using (var scope = efCoreScopeProvider.CreateScope())
                         {
-                            var committed = await scope.ExecuteWithContextAsync(async db =>
+                            var committed = await scope.ExecuteWriteWithContextAsync(async db =>
                             {
                                 var card = await ApplyStoreFilter(db.GiftCards)
                                     .FirstOrDefaultAsync(g => g.Id == cardId, cancellationToken);
@@ -1458,7 +1667,7 @@ public class GiftCardService(
                         (GiftCard Card, int DaysLeft)? expiringEntry = null;
                         using (var scope = efCoreScopeProvider.CreateScope())
                         {
-                            var committed = await scope.ExecuteWithContextAsync(async db =>
+                            var committed = await scope.ExecuteWriteWithContextAsync(async db =>
                             {
                                 var card = await ApplyStoreFilter(db.GiftCards)
                                     .FirstOrDefaultAsync(g => g.Id == cardId, cancellationToken);

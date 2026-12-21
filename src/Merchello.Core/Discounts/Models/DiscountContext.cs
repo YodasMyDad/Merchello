@@ -64,6 +64,11 @@ public class DiscountContext
     public Guid? BasketId { get; set; }
 
     /// <summary>
+    /// Optional invoice ID currently being edited or evaluated (excluded from first-order prior-order checks).
+    /// </summary>
+    public Guid? ExcludeInvoiceId { get; set; }
+
+    /// <summary>
     /// IDs of discounts already applied to the order.
     /// </summary>
     public List<Guid>? AppliedDiscountIds { get; set; }
@@ -114,6 +119,32 @@ public class DiscountContext
     /// <summary>
     /// Presentment-to-store exchange rate (1 presentment unit = Rate store units) used to convert
     /// matched <see cref="Discount.CurrencyValues"/> back into store currency during basket evaluation.
+    /// When <c>null</c> (or &lt;= 0) and <see cref="PresentmentCurrencyCode"/> differs from <see cref="CurrencyCode"/>,
+    /// per-currency presentment overrides fail closed and fall back to store-currency base values.
     /// </summary>
-    public decimal PresentmentToStoreRate { get; set; } = 1m;
+    public decimal? PresentmentToStoreRate { get; set; }
+
+    /// <summary>
+    /// Optional sales channel identifier (from <see cref="Constants.InvoiceSources"/>, e.g. "web", "ucp", "draft").
+    /// Evaluated against <see cref="Discount.AllowedChannels"/> when configured.
+    /// </summary>
+    public string? Channel { get; set; }
+
+    /// <summary>
+    /// Optional resolved Market identifier for this checkout/basket.
+    /// Evaluated against <see cref="Discount.AllowedMarketIds"/> when configured.
+    /// </summary>
+    public Guid? MarketId { get; set; }
+
+    /// <summary>
+    /// Store-level arbitration strategy for resolving conflicting (non-combinable) discounts.
+    /// Defaults to <see cref="DiscountSelectionMode.Priority"/> for backward compatibility.
+    /// </summary>
+    public DiscountSelectionMode SelectionMode { get; set; } = DiscountSelectionMode.Priority;
+
+    /// <summary>
+    /// Optional per-group shipping selections and costs (populated by checkout for multi-warehouse shipping discounts).
+    /// When empty, legacy aggregate <see cref="ShippingTotal"/> / <see cref="SelectedShippingOptionIds"/> evaluation applies.
+    /// </summary>
+    public List<DiscountContextShippingOption> ShippingOptions { get; set; } = [];
 }

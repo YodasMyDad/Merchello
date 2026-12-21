@@ -6,6 +6,7 @@ import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi, type CountryDto } from "@api/merchello-api.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import type { CurrencyDto } from "@setup/types/setup.types.js";
 import type { CustomerSegmentListItemDto } from "@customers/types/segment.types.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
@@ -704,94 +705,96 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
               )}
             </p>`
           : html`
-              <uui-table>
-                <uui-table-head>
-                  <uui-table-head-cell>
-                    ${localizeTerm(this, "merchelloMarkets_assignmentMarket", "Market")}
-                  </uui-table-head-cell>
-                  <uui-table-head-cell>
-                    ${localizeTerm(this, "merchelloMarkets_columnCountries", "Countries")}
-                  </uui-table-head-cell>
-                  <uui-table-head-cell>
-                    ${localizeTerm(this, "merchelloCommon_currency", "Currency")}
-                  </uui-table-head-cell>
-                  <uui-table-head-cell>
-                    ${localizeTerm(this, "merchelloMarkets_columnAdjustmentRounding", "Adjustment & Rounding")}
-                  </uui-table-head-cell>
-                  <uui-table-head-cell>
-                    ${localizeTerm(this, "merchelloMarkets_columnTaxMode", "Tax Mode")}
-                  </uui-table-head-cell>
-                  <uui-table-head-cell>
-                    ${localizeTerm(this, "merchelloCommon_status", "Status")}
-                  </uui-table-head-cell>
-                  <uui-table-head-cell>
-                    ${localizeTerm(this, "merchelloCommon_actions", "Actions")}
-                  </uui-table-head-cell>
-                </uui-table-head>
-                ${this._markets.map(
-                  (m) => html`
-                    <uui-table-row>
-                      <uui-table-cell>
-                        <strong>${m.name}</strong>
-                        ${m.isDefault
-                          ? html`<uui-tag color="positive" look="primary" class="badge">
-                              ${localizeTerm(this, "merchelloCommon_default", "Default")}
-                            </uui-tag>`
-                          : nothing}
-                        <div class="sub"><code>${m.alias}</code>${m.defaultCulture ? ` · ${m.defaultCulture}` : ""}</div>
-                      </uui-table-cell>
-                      <uui-table-cell>
-                        ${m.countryCodes.length > 0
-                          ? m.countryCodes.join(", ")
-                          : localizeTerm(this, "merchelloMarkets_anyFallback", "Any (fallback)")}
-                      </uui-table-cell>
-                      <uui-table-cell><strong>${m.currencyCode}</strong></uui-table-cell>
-                      <uui-table-cell>
-                        ${m.percentageAdjustment !== 0 ? `${m.percentageAdjustment > 0 ? "+" : ""}${m.percentageAdjustment}% · ` : ""}
-                        ${formatRoundingRuleLabel(m.roundingRule)}
-                      </uui-table-cell>
-                      <uui-table-cell>
-                        ${m.pricesIncludeTax === null || m.pricesIncludeTax === undefined
-                          ? localizeTerm(this, "merchelloMarkets_inheritStore", "Inherit store")
-                          : m.pricesIncludeTax
-                            ? localizeTerm(this, "merchelloMarkets_grossIncTax", "Gross (Inc. Tax)")
-                            : localizeTerm(this, "merchelloMarkets_netExclTax", "Net (Excl. Tax)")}
-                      </uui-table-cell>
-                      <uui-table-cell>
-                        <uui-tag color=${m.isActive ? "positive" : "default"} look="secondary">
-                          ${m.isActive
-                            ? localizeTerm(this, "merchelloStatus_active", "Active")
-                            : localizeTerm(this, "merchelloStatus_inactive", "Inactive")}
-                        </uui-tag>
-                      </uui-table-cell>
-                      <uui-table-cell>
-                        <div class="row-actions">
-                          ${this._canWriteCatalog
-                            ? html`
-                                <uui-button
-                                  compact
-                                  look="secondary"
-                                  label=${localizeTerm(this, "merchelloMarkets_editItemAria", "Edit %0%", m.name)}
-                                  @click=${() => this._openEditMarket(m)}>
-                                  ${localizeTerm(this, "merchelloCommon_edit", "Edit")}
-                                </uui-button>
-                                <uui-button
-                                  compact
-                                  look="outline"
-                                  color="danger"
-                                  label=${localizeTerm(this, "merchelloMarkets_deleteItemAria", "Delete %0%", m.name)}
-                                  ?disabled=${this._isBusy}
-                                  @click=${() => void this._deleteMarket(m)}>
-                                  ${localizeTerm(this, "merchelloCommon_delete", "Delete")}
-                                </uui-button>
-                              `
+              <div class="table-container">
+                <uui-table>
+                  <uui-table-head>
+                    <uui-table-head-cell>
+                      ${localizeTerm(this, "merchelloMarkets_assignmentMarket", "Market")}
+                    </uui-table-head-cell>
+                    <uui-table-head-cell>
+                      ${localizeTerm(this, "merchelloMarkets_columnCountries", "Countries")}
+                    </uui-table-head-cell>
+                    <uui-table-head-cell>
+                      ${localizeTerm(this, "merchelloCommon_currency", "Currency")}
+                    </uui-table-head-cell>
+                    <uui-table-head-cell>
+                      ${localizeTerm(this, "merchelloMarkets_columnAdjustmentRounding", "Adjustment & Rounding")}
+                    </uui-table-head-cell>
+                    <uui-table-head-cell>
+                      ${localizeTerm(this, "merchelloMarkets_columnTaxMode", "Tax Mode")}
+                    </uui-table-head-cell>
+                    <uui-table-head-cell>
+                      ${localizeTerm(this, "merchelloCommon_status", "Status")}
+                    </uui-table-head-cell>
+                    <uui-table-head-cell class="actions-col">
+                      ${localizeTerm(this, "merchelloCommon_actions", "Actions")}
+                    </uui-table-head-cell>
+                  </uui-table-head>
+                  ${this._markets.map(
+                    (m) => html`
+                      <uui-table-row>
+                        <uui-table-cell>
+                          <strong>${m.name}</strong>
+                          ${m.isDefault
+                            ? html`<uui-tag color="positive" look="primary" class="badge">
+                                ${localizeTerm(this, "merchelloCommon_default", "Default")}
+                              </uui-tag>`
                             : nothing}
-                        </div>
-                      </uui-table-cell>
-                    </uui-table-row>
-                  `,
-                )}
-              </uui-table>
+                          <div class="sub"><code>${m.alias}</code>${m.defaultCulture ? ` · ${m.defaultCulture}` : ""}</div>
+                        </uui-table-cell>
+                        <uui-table-cell>
+                          ${m.countryCodes.length > 0
+                            ? m.countryCodes.join(", ")
+                            : localizeTerm(this, "merchelloMarkets_anyFallback", "Any (fallback)")}
+                        </uui-table-cell>
+                        <uui-table-cell class="nowrap-col"><strong>${m.currencyCode}</strong></uui-table-cell>
+                        <uui-table-cell class="nowrap-col">
+                          ${m.percentageAdjustment !== 0 ? `${m.percentageAdjustment > 0 ? "+" : ""}${m.percentageAdjustment}% · ` : ""}
+                          ${formatRoundingRuleLabel(m.roundingRule)}
+                        </uui-table-cell>
+                        <uui-table-cell class="nowrap-col">
+                          ${m.pricesIncludeTax === null || m.pricesIncludeTax === undefined
+                            ? localizeTerm(this, "merchelloMarkets_inheritStore", "Inherit store")
+                            : m.pricesIncludeTax
+                              ? localizeTerm(this, "merchelloMarkets_grossIncTax", "Gross (Inc. Tax)")
+                              : localizeTerm(this, "merchelloMarkets_netExclTax", "Net (Excl. Tax)")}
+                        </uui-table-cell>
+                        <uui-table-cell class="nowrap-col">
+                          <uui-tag color=${m.isActive ? "positive" : "default"} look="secondary">
+                            ${m.isActive
+                              ? localizeTerm(this, "merchelloStatus_active", "Active")
+                              : localizeTerm(this, "merchelloStatus_inactive", "Inactive")}
+                          </uui-tag>
+                        </uui-table-cell>
+                        <uui-table-cell class="actions-col">
+                          <div class="actions-cell">
+                            ${this._canWriteCatalog
+                              ? html`
+                                  <uui-button
+                                    compact
+                                    look="secondary"
+                                    label=${localizeTerm(this, "merchelloMarkets_editItemAria", "Edit %0%", m.name)}
+                                    @click=${() => this._openEditMarket(m)}>
+                                    ${localizeTerm(this, "merchelloCommon_edit", "Edit")}
+                                  </uui-button>
+                                  <uui-button
+                                    compact
+                                    look="outline"
+                                    color="danger"
+                                    label=${localizeTerm(this, "merchelloMarkets_deleteItemAria", "Delete %0%", m.name)}
+                                    ?disabled=${this._isBusy}
+                                    @click=${() => void this._deleteMarket(m)}>
+                                    ${localizeTerm(this, "merchelloCommon_delete", "Delete")}
+                                  </uui-button>
+                                `
+                              : nothing}
+                          </div>
+                        </uui-table-cell>
+                      </uui-table-row>
+                    `,
+                  )}
+                </uui-table>
+              </div>
             `}
       </uui-box>
     `;
@@ -1062,91 +1065,93 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
               ${localizeTerm(this, "merchelloMarkets_noPriceListsEmpty", "No price lists created yet.")}
             </p>`
           : html`
-              <uui-table>
-                <uui-table-head>
-                  <uui-table-head-cell>
-                    ${localizeTerm(this, "merchelloMarkets_columnPriceList", "Price list")}
-                  </uui-table-head-cell>
-                  <uui-table-head-cell>
-                    ${localizeTerm(this, "merchelloCommon_currency", "Currency")}
-                  </uui-table-head-cell>
-                  <uui-table-head-cell>
-                    ${localizeTerm(this, "merchelloCommon_priority", "Priority")}
-                  </uui-table-head-cell>
-                  <uui-table-head-cell>
-                    ${localizeTerm(this, "merchelloMarkets_columnAssignments", "Assignments")}
-                  </uui-table-head-cell>
-                  <uui-table-head-cell>
-                    ${localizeTerm(this, "merchelloMarkets_columnEntries", "Entries")}
-                  </uui-table-head-cell>
-                  <uui-table-head-cell>
-                    ${localizeTerm(this, "merchelloCommon_status", "Status")}
-                  </uui-table-head-cell>
-                  <uui-table-head-cell>
-                    ${localizeTerm(this, "merchelloCommon_actions", "Actions")}
-                  </uui-table-head-cell>
-                </uui-table-head>
-                ${this._priceLists.map(
-                  (pl) => html`
-                    <uui-table-row class=${this._selectedPriceList?.id === pl.id ? "selected-row" : ""}>
-                      <uui-table-cell>
-                        <strong>${pl.name}</strong>
-                        <div class="sub"><code>${pl.alias}</code></div>
-                      </uui-table-cell>
-                      <uui-table-cell><strong>${pl.currencyCode}</strong></uui-table-cell>
-                      <uui-table-cell>${pl.priority}</uui-table-cell>
-                      <uui-table-cell>
-                        ${pl.assignments.length === 0
-                          ? localizeTerm(this, "merchelloMarkets_unassigned", "Unassigned")
-                          : pl.assignments.map((a) => this._formatAssignmentDisplay(a)).join(", ")}
-                      </uui-table-cell>
-                      <uui-table-cell>${pl.entries.length}</uui-table-cell>
-                      <uui-table-cell>
-                        <uui-tag color=${pl.isActive ? "positive" : "default"} look="secondary">
-                          ${pl.isActive
-                            ? localizeTerm(this, "merchelloStatus_active", "Active")
-                            : localizeTerm(this, "merchelloStatus_inactive", "Inactive")}
-                        </uui-tag>
-                      </uui-table-cell>
-                      <uui-table-cell>
-                        <div class="row-actions">
-                          <uui-button
-                            compact
-                            look=${this._selectedPriceList?.id === pl.id ? "primary" : "secondary"}
-                            label=${localizeTerm(this, "merchelloMarkets_manageEntriesAria", "Manage entries for %0%", pl.name)}
-                            @click=${() => {
-                              this._selectedPriceList = pl;
-                              this._entryCurrency = pl.currencyCode;
-                              this._clearSelectedEntryProduct();
-                            }}>
-                            ${localizeTerm(this, "merchelloMarkets_entriesCount", "Entries (%0%)", pl.entries.length)}
-                          </uui-button>
-                          ${this._canWriteCatalog
-                            ? html`
-                                <uui-button
-                                  compact
-                                  look="secondary"
-                                  label=${localizeTerm(this, "merchelloMarkets_editItemAria", "Edit %0%", pl.name)}
-                                  @click=${() => this._openEditPriceList(pl)}>
-                                  ${localizeTerm(this, "merchelloCommon_edit", "Edit")}
-                                </uui-button>
-                                <uui-button
-                                  compact
-                                  look="outline"
-                                  color="danger"
-                                  label=${localizeTerm(this, "merchelloMarkets_deleteItemAria", "Delete %0%", pl.name)}
-                                  ?disabled=${this._isBusy}
-                                  @click=${() => void this._deletePriceList(pl)}>
-                                  ${localizeTerm(this, "merchelloCommon_delete", "Delete")}
-                                </uui-button>
-                              `
-                            : nothing}
-                        </div>
-                      </uui-table-cell>
-                    </uui-table-row>
-                  `,
-                )}
-              </uui-table>
+              <div class="table-container">
+                <uui-table>
+                  <uui-table-head>
+                    <uui-table-head-cell>
+                      ${localizeTerm(this, "merchelloMarkets_columnPriceList", "Price list")}
+                    </uui-table-head-cell>
+                    <uui-table-head-cell>
+                      ${localizeTerm(this, "merchelloCommon_currency", "Currency")}
+                    </uui-table-head-cell>
+                    <uui-table-head-cell class="numeric-col">
+                      ${localizeTerm(this, "merchelloCommon_priority", "Priority")}
+                    </uui-table-head-cell>
+                    <uui-table-head-cell>
+                      ${localizeTerm(this, "merchelloMarkets_columnAssignments", "Assignments")}
+                    </uui-table-head-cell>
+                    <uui-table-head-cell class="numeric-col">
+                      ${localizeTerm(this, "merchelloMarkets_columnEntries", "Entries")}
+                    </uui-table-head-cell>
+                    <uui-table-head-cell>
+                      ${localizeTerm(this, "merchelloCommon_status", "Status")}
+                    </uui-table-head-cell>
+                    <uui-table-head-cell class="actions-col">
+                      ${localizeTerm(this, "merchelloCommon_actions", "Actions")}
+                    </uui-table-head-cell>
+                  </uui-table-head>
+                  ${this._priceLists.map(
+                    (pl) => html`
+                      <uui-table-row class=${this._selectedPriceList?.id === pl.id ? "selected-row" : ""}>
+                        <uui-table-cell>
+                          <strong>${pl.name}</strong>
+                          <div class="sub"><code>${pl.alias}</code></div>
+                        </uui-table-cell>
+                        <uui-table-cell class="nowrap-col"><strong>${pl.currencyCode}</strong></uui-table-cell>
+                        <uui-table-cell class="numeric-col">${pl.priority}</uui-table-cell>
+                        <uui-table-cell>
+                          ${pl.assignments.length === 0
+                            ? localizeTerm(this, "merchelloMarkets_unassigned", "Unassigned")
+                            : pl.assignments.map((a) => this._formatAssignmentDisplay(a)).join(", ")}
+                        </uui-table-cell>
+                        <uui-table-cell class="numeric-col">${pl.entries.length}</uui-table-cell>
+                        <uui-table-cell class="nowrap-col">
+                          <uui-tag color=${pl.isActive ? "positive" : "default"} look="secondary">
+                            ${pl.isActive
+                              ? localizeTerm(this, "merchelloStatus_active", "Active")
+                              : localizeTerm(this, "merchelloStatus_inactive", "Inactive")}
+                          </uui-tag>
+                        </uui-table-cell>
+                        <uui-table-cell class="actions-col">
+                          <div class="actions-cell">
+                            <uui-button
+                              compact
+                              look=${this._selectedPriceList?.id === pl.id ? "primary" : "secondary"}
+                              label=${localizeTerm(this, "merchelloMarkets_manageEntriesAria", "Manage entries for %0%", pl.name)}
+                              @click=${() => {
+                                this._selectedPriceList = pl;
+                                this._entryCurrency = pl.currencyCode;
+                                this._clearSelectedEntryProduct();
+                              }}>
+                              ${localizeTerm(this, "merchelloMarkets_entriesCount", "Entries (%0%)", pl.entries.length)}
+                            </uui-button>
+                            ${this._canWriteCatalog
+                              ? html`
+                                  <uui-button
+                                    compact
+                                    look="secondary"
+                                    label=${localizeTerm(this, "merchelloMarkets_editItemAria", "Edit %0%", pl.name)}
+                                    @click=${() => this._openEditPriceList(pl)}>
+                                    ${localizeTerm(this, "merchelloCommon_edit", "Edit")}
+                                  </uui-button>
+                                  <uui-button
+                                    compact
+                                    look="outline"
+                                    color="danger"
+                                    label=${localizeTerm(this, "merchelloMarkets_deleteItemAria", "Delete %0%", pl.name)}
+                                    ?disabled=${this._isBusy}
+                                    @click=${() => void this._deletePriceList(pl)}>
+                                    ${localizeTerm(this, "merchelloCommon_delete", "Delete")}
+                                  </uui-button>
+                                `
+                              : nothing}
+                          </div>
+                        </uui-table-cell>
+                      </uui-table-row>
+                    `,
+                  )}
+                </uui-table>
+              </div>
             `}
       </uui-box>
 
@@ -1513,63 +1518,68 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
               ${localizeTerm(this, "merchelloMarkets_noOverridesEmpty", "No fixed price overrides in this price list yet.")}
             </p>`
           : html`
-              <uui-table>
-                <uui-table-head>
-                  <uui-table-head-cell>
-                    ${localizeTerm(this, "merchelloMarkets_columnProduct", "Product")}
-                  </uui-table-head-cell>
-                  <uui-table-head-cell>
-                    ${localizeTerm(this, "merchelloCommon_currency", "Currency")}
-                  </uui-table-head-cell>
-                  <uui-table-head-cell>
-                    ${localizeTerm(this, "merchelloMarkets_minQtyLabel", "Min qty")}
-                  </uui-table-head-cell>
-                  <uui-table-head-cell>
-                    ${localizeTerm(this, "merchelloMarkets_fixedPriceLabel", "Fixed price")}
-                  </uui-table-head-cell>
-                  <uui-table-head-cell>
-                    ${localizeTerm(this, "merchelloMarkets_columnCompareAt", "Compare-at")}
-                  </uui-table-head-cell>
-                  <uui-table-head-cell>
-                    ${localizeTerm(this, "merchelloCommon_actions", "Actions")}
-                  </uui-table-head-cell>
-                </uui-table-head>
-                ${pl.entries.map(
-                  (e) => html`
-                    <uui-table-row>
-                      <uui-table-cell>
-                        <strong>${e.productName || localizeTerm(this, "merchelloMarkets_columnProduct", "Product")}</strong>
-                        ${e.productSku ? html`<div class="sub"><code>${e.productSku}</code></div>` : nothing}
-                      </uui-table-cell>
-                      <uui-table-cell>${e.currencyCode}</uui-table-cell>
-                      <uui-table-cell>${e.minQuantity}+</uui-table-cell>
-                      <uui-table-cell><strong>${formatCurrency(e.price, e.currencyCode)}</strong></uui-table-cell>
-                      <uui-table-cell>${e.compareAtPrice != null ? formatCurrency(e.compareAtPrice, e.currencyCode) : "—"}</uui-table-cell>
-                      <uui-table-cell>
-                        ${this._canWriteCatalog
-                          ? html`
-                              <uui-button
-                                compact
-                                look="outline"
-                                color="danger"
-                                label=${localizeTerm(this, "merchelloMarkets_deleteEntryAria", "Delete entry")}
-                                ?disabled=${this._isBusy}
-                                @click=${() => void this._deleteEntry(pl.id, e.id)}>
-                                ${localizeTerm(this, "merchelloCommon_delete", "Delete")}
-                              </uui-button>
-                            `
-                          : nothing}
-                      </uui-table-cell>
-                    </uui-table-row>
-                  `,
-                )}
-              </uui-table>
+              <div class="table-container">
+                <uui-table>
+                  <uui-table-head>
+                    <uui-table-head-cell>
+                      ${localizeTerm(this, "merchelloMarkets_columnProduct", "Product")}
+                    </uui-table-head-cell>
+                    <uui-table-head-cell>
+                      ${localizeTerm(this, "merchelloCommon_currency", "Currency")}
+                    </uui-table-head-cell>
+                    <uui-table-head-cell class="numeric-col">
+                      ${localizeTerm(this, "merchelloMarkets_minQtyLabel", "Min qty")}
+                    </uui-table-head-cell>
+                    <uui-table-head-cell class="numeric-col">
+                      ${localizeTerm(this, "merchelloMarkets_fixedPriceLabel", "Fixed price")}
+                    </uui-table-head-cell>
+                    <uui-table-head-cell class="numeric-col">
+                      ${localizeTerm(this, "merchelloMarkets_columnCompareAt", "Compare-at")}
+                    </uui-table-head-cell>
+                    <uui-table-head-cell class="actions-col">
+                      ${localizeTerm(this, "merchelloCommon_actions", "Actions")}
+                    </uui-table-head-cell>
+                  </uui-table-head>
+                  ${pl.entries.map(
+                    (e) => html`
+                      <uui-table-row>
+                        <uui-table-cell>
+                          <strong>${e.productName || localizeTerm(this, "merchelloMarkets_columnProduct", "Product")}</strong>
+                          ${e.productSku ? html`<div class="sub"><code>${e.productSku}</code></div>` : nothing}
+                        </uui-table-cell>
+                        <uui-table-cell class="nowrap-col">${e.currencyCode}</uui-table-cell>
+                        <uui-table-cell class="numeric-col">${e.minQuantity}+</uui-table-cell>
+                        <uui-table-cell class="numeric-col"><strong>${formatCurrency(e.price, e.currencyCode)}</strong></uui-table-cell>
+                        <uui-table-cell class="numeric-col">${e.compareAtPrice != null ? formatCurrency(e.compareAtPrice, e.currencyCode) : "—"}</uui-table-cell>
+                        <uui-table-cell class="actions-col">
+                          <div class="actions-cell">
+                            ${this._canWriteCatalog
+                              ? html`
+                                  <uui-button
+                                    compact
+                                    look="outline"
+                                    color="danger"
+                                    label=${localizeTerm(this, "merchelloMarkets_deleteEntryAria", "Delete entry")}
+                                    ?disabled=${this._isBusy}
+                                    @click=${() => void this._deleteEntry(pl.id, e.id)}>
+                                    ${localizeTerm(this, "merchelloCommon_delete", "Delete")}
+                                  </uui-button>
+                                `
+                              : nothing}
+                          </div>
+                        </uui-table-cell>
+                      </uui-table-row>
+                    `,
+                  )}
+                </uui-table>
+              </div>
             `}
       </uui-box>
     `;
   }
 
   static override readonly styles = [
+    merchelloTableStyles,
     css`
       :host {
         display: block;

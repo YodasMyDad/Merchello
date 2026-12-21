@@ -18,6 +18,11 @@ public enum PaymentType
     /// <summary>
     /// A partial refund (negative amount, less than original payment).
     /// </summary>
-    PartialRefund = 20
+    PartialRefund = 20,
+
+    /// <summary>
+    /// A lost chargeback / dispute debit (negative amount reversing captured funds).
+    /// </summary>
+    Chargeback = 30
 }
 

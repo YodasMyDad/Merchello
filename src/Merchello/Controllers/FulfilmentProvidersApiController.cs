@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text;
 using Asp.Versioning;
 using Merchello.Authorization;
+using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Fulfilment.Dtos;
 using Merchello.Core.Fulfilment.Models;
 using Merchello.Core.Fulfilment.Providers;
@@ -15,6 +16,8 @@ using Merchello.Core.Shared.Providers;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Umbraco.Cms.Core.Security;
+using Umbraco.Cms.Core.Security.Authorization;
 
 namespace Merchello.Controllers;
 
@@ -28,8 +31,47 @@ public class FulfilmentProvidersApiController(
     IFulfilmentService fulfilmentService,
     IFulfilmentSyncService syncService,
     IStoreContext? storeContext = null,
-    IAuthorizationService? authorizationService = null) : MerchelloApiControllerBase
+    IAuthorizationService? authorizationService = null,
+    IMerchelloPermissionEvaluator? permissionEvaluator = null,
+    IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null,
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IAuthorizationHelper? authorizationHelper = null) : MerchelloApiControllerBase
 {
+    private async Task<IActionResult?> EnsureGlobalMutationAllowedAsync(CancellationToken cancellationToken)
+    {
+        if (!GlobalResourceAuthorizationHelper.RequiresGlobalMutationAuthorization(storeContext))
+        {
+            return null;
+        }
+
+        var canMutateGlobal = await GlobalResourceAuthorizationHelper.CanMutateGlobalResourceAsync(
+            permissionEvaluator,
+            backOfficeSecurityAccessor,
+            multiStoreService,
+            authorizationHelper,
+            User,
+            cancellationToken);
+        return canMutateGlobal ? null : Forbid();
+    }
+
+    private async Task<IActionResult?> EnsureProviderScopeAllowedAsync(
+        Guid? existingProviderStoreId,
+        CancellationToken cancellationToken)
+    {
+        if (!GlobalResourceAuthorizationHelper.RequiresGlobalProviderAuthorization(existingProviderStoreId, storeContext))
+        {
+            return null;
+        }
+
+        var canMutateGlobal = await GlobalResourceAuthorizationHelper.CanMutateGlobalResourceAsync(
+            permissionEvaluator,
+            backOfficeSecurityAccessor,
+            multiStoreService,
+            authorizationHelper,
+            User,
+            cancellationToken);
+        return canMutateGlobal ? null : Forbid();
+    }
     /// <summary>
     /// Get all available fulfilment providers discovered from assemblies.
     /// </summary>
@@ -106,11 +148,17 @@ public class FulfilmentProvidersApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<FulfilmentProviderDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> CreateProviderConfiguration(
         [FromBody] CreateFulfilmentProviderDto request,
         CancellationToken cancellationToken = default)
     {
+        if (await EnsureGlobalMutationAllowedAsync(cancellationToken) is { } forbidden)
+        {
+            return forbidden;
+        }
+
         var provider = await providerManager.GetProviderAsync(request.ProviderKey, requireEnabled: false, cancellationToken);
         if (provider == null)
         {
@@ -156,12 +204,18 @@ public class FulfilmentProvidersApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<FulfilmentProviderDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateProviderConfiguration(
         Guid id,
         [FromBody] UpdateFulfilmentProviderDto request,
         CancellationToken cancellationToken = default)
     {
+        if (await EnsureGlobalMutationAllowedAsync(cancellationToken) is { } forbidden)
+        {
+            return forbidden;
+        }
+
         var provider = await providerManager.GetConfiguredProviderAsync(id, cancellationToken);
 
         if (provider?.Configuration == null)
@@ -171,39 +225,52 @@ public class FulfilmentProvidersApiController(
 
         var existingConfiguration = provider.Configuration;
         var updatedSettingsJson = existingConfiguration.SettingsJson;
+        var crossingGlobalToStore = ProviderSettingsMaskingHelper.IsCrossingGlobalToStoreOverride(
+            existingConfiguration.StoreId,
+            storeContext);
 
-        if (request.Configuration != null)
+        if (request.Configuration != null || crossingGlobalToStore)
         {
             var fields = (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken)).ToList();
-            var filteredSubmitted = ProviderSettingsMaskingHelper.FilterToDeclaredKeys(request.Configuration, fields);
             var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
             var existingConfig = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(existingConfiguration.SettingsJson);
 
-            var crossingGlobalToStore = ProviderSettingsMaskingHelper.IsCrossingGlobalToStoreOverride(
-                existingConfiguration.StoreId,
-                storeContext);
-            var targetChanged = ProviderSettingsMaskingHelper.HasConnectionTargetChanged(
-                filteredSubmitted,
-                existingConfig,
-                fields);
-
-            if (crossingGlobalToStore && ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys))
+            if (request.Configuration == null)
             {
-                return BadRequest("Cannot inherit global provider credentials into a store override. Please enter credentials for this store.");
+                if (crossingGlobalToStore &&
+                    ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(null, existingConfig, sensitiveKeys))
+                {
+                    return BadRequest("Cannot inherit global provider credentials into a store override. Please enter credentials for this store.");
+                }
             }
-
-            if (targetChanged &&
-                (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
-                 ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingConfig, sensitiveKeys)))
+            else
             {
-                return BadRequest("Credentials must be re-entered when changing the provider target host or endpoint URL.");
-            }
+                var filteredSubmitted = ProviderSettingsMaskingHelper.FilterToDeclaredKeys(request.Configuration, fields);
+                var targetChanged = ProviderSettingsMaskingHelper.HasConnectionTargetChanged(
+                    filteredSubmitted,
+                    existingConfig,
+                    fields);
 
-            var mergedConfig = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
-                filteredSubmitted,
-                (crossingGlobalToStore || targetChanged) ? null : existingConfig,
-                sensitiveKeys);
-            updatedSettingsJson = JsonSerializer.Serialize(mergedConfig);
+                if (crossingGlobalToStore &&
+                    (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
+                     ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingConfig, sensitiveKeys)))
+                {
+                    return BadRequest("Cannot inherit global provider credentials into a store override. Please enter credentials for this store.");
+                }
+
+                if (targetChanged &&
+                    (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
+                     ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingConfig, sensitiveKeys)))
+                {
+                    return BadRequest("Credentials must be re-entered when changing the provider target host or endpoint URL.");
+                }
+
+                var mergedConfig = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
+                    filteredSubmitted,
+                    (crossingGlobalToStore || targetChanged) ? null : existingConfig,
+                    sensitiveKeys);
+                updatedSettingsJson = JsonSerializer.Serialize(mergedConfig);
+            }
         }
 
         var updatedConfiguration = new FulfilmentProviderConfiguration
@@ -231,9 +298,15 @@ public class FulfilmentProvidersApiController(
     [HttpDelete("fulfilment-providers/{id:guid}")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteProviderConfiguration(Guid id, CancellationToken cancellationToken = default)
     {
+        if (await EnsureGlobalMutationAllowedAsync(cancellationToken) is { } forbidden)
+        {
+            return forbidden;
+        }
+
         var success = await providerManager.DeleteConfigurationAsync(id, cancellationToken);
         if (!success)
         {
@@ -249,12 +322,18 @@ public class FulfilmentProvidersApiController(
     [HttpPut("fulfilment-providers/{id:guid}/toggle")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<FulfilmentProviderDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> ToggleProvider(
         Guid id,
         [FromBody] ToggleFulfilmentProviderDto request,
         CancellationToken cancellationToken = default)
     {
+        if (await EnsureGlobalMutationAllowedAsync(cancellationToken) is { } forbidden)
+        {
+            return forbidden;
+        }
+
         var existingProvider = await providerManager.GetConfiguredProviderAsync(id, cancellationToken);
         var providerKey = existingProvider?.Metadata.Key;
 
@@ -283,6 +362,7 @@ public class FulfilmentProvidersApiController(
     [HttpPost("fulfilment-providers/{id:guid}/test/connection")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<TestFulfilmentProviderDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> TestProvider(Guid id, CancellationToken cancellationToken = default)
     {
@@ -291,6 +371,11 @@ public class FulfilmentProvidersApiController(
         if (provider?.Configuration == null)
         {
             return NotFound("Provider configuration not found.");
+        }
+
+        if (await EnsureProviderScopeAllowedAsync(provider.Configuration.StoreId, cancellationToken) is { } forbidden)
+        {
+            return forbidden;
         }
 
         var testResult = await provider.Provider.TestConnectionAsync(cancellationToken);
@@ -312,6 +397,7 @@ public class FulfilmentProvidersApiController(
     [HttpPost("fulfilment-providers/{id:guid}/test/order")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<TestFulfilmentOrderSubmissionResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> TestOrderSubmission(
         Guid id,
@@ -322,6 +408,11 @@ public class FulfilmentProvidersApiController(
         if (provider?.Configuration == null)
         {
             return NotFound("Provider configuration not found.");
+        }
+
+        if (await EnsureProviderScopeAllowedAsync(provider.Configuration.StoreId, cancellationToken) is { } forbidden)
+        {
+            return forbidden;
         }
 
         if (!provider.Metadata.SupportsOrderSubmission)
@@ -400,7 +491,7 @@ public class FulfilmentProvidersApiController(
     /// Gets webhook event templates supported by a fulfilment provider for simulation.
     /// </summary>
     [HttpGet("fulfilment-providers/{id:guid}/test/webhook-events")]
-    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<List<FulfilmentWebhookEventTemplateDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetWebhookEventTemplates(Guid id, CancellationToken cancellationToken = default)
@@ -437,22 +528,29 @@ public class FulfilmentProvidersApiController(
         [FromBody] SimulateFulfilmentWebhookDto request,
         CancellationToken cancellationToken = default)
     {
-        if (authorizationService != null)
+        if (authorizationService == null)
         {
-            var fulfilAuth = await authorizationService.AuthorizeAsync(
-                User,
-                resource: null,
-                MerchelloAuthorizationPolicies.OrdersFulfil);
-            if (!fulfilAuth.Succeeded)
-            {
-                return Forbid();
-            }
+            return Forbid();
+        }
+
+        var fulfilAuth = await authorizationService.AuthorizeAsync(
+            User,
+            resource: null,
+            MerchelloAuthorizationPolicies.OrdersFulfil);
+        if (!fulfilAuth.Succeeded)
+        {
+            return Forbid();
         }
 
         var provider = await providerManager.GetConfiguredProviderAsync(id, cancellationToken);
         if (provider?.Configuration == null)
         {
             return NotFound("Provider configuration not found.");
+        }
+
+        if (await EnsureProviderScopeAllowedAsync(provider.Configuration.StoreId, cancellationToken) is { } forbidden)
+        {
+            return forbidden;
         }
 
         var simulationResult = new FulfilmentWebhookSimulationResultDto();
@@ -487,24 +585,17 @@ public class FulfilmentProvidersApiController(
 
             simulationResult.ActionsPerformed.Add($"Parsed event '{webhookResult.EventType}'.");
 
-            foreach (var statusUpdate in webhookResult.StatusUpdates)
-            {
-                var updateResult = await fulfilmentService.ProcessStatusUpdateAsync(statusUpdate, cancellationToken);
-                if (updateResult.Success)
-                {
-                    simulationResult.ActionsPerformed.Add(
-                        $"Updated order '{statusUpdate.ProviderReference}' status to {statusUpdate.MappedStatus}.");
-                }
-                else
-                {
-                    var message = updateResult.Messages.FirstOrDefault()?.Message ?? "Unknown error";
-                    simulationResult.ActionsPerformed.Add(
-                        $"Failed status update for '{statusUpdate.ProviderReference}': {message}");
-                }
-            }
+            var providerConfigId = provider.Configuration.Id;
+            var providerKey = provider.Metadata.Key;
 
-            foreach (var shipmentUpdate in webhookResult.ShipmentUpdates)
+            // Apply shipment updates BEFORE status updates to match live webhook processing and avoid double-allocation
+            foreach (var rawShipmentUpdate in webhookResult.ShipmentUpdates)
             {
+                var shipmentUpdate = rawShipmentUpdate with
+                {
+                    ProviderConfigurationId = providerConfigId,
+                    ProviderKey = providerKey
+                };
                 var shipmentResult = await fulfilmentService.ProcessShipmentUpdateAsync(shipmentUpdate, cancellationToken);
                 if (shipmentResult.Success)
                 {
@@ -516,6 +607,27 @@ public class FulfilmentProvidersApiController(
                     var message = shipmentResult.Messages.FirstOrDefault()?.Message ?? "Unknown error";
                     simulationResult.ActionsPerformed.Add(
                         $"Failed shipment update for '{shipmentUpdate.ProviderReference}': {message}");
+                }
+            }
+
+            foreach (var rawStatusUpdate in webhookResult.StatusUpdates)
+            {
+                var statusUpdate = rawStatusUpdate with
+                {
+                    ProviderConfigurationId = providerConfigId,
+                    ProviderKey = providerKey
+                };
+                var updateResult = await fulfilmentService.ProcessStatusUpdateAsync(statusUpdate, cancellationToken);
+                if (updateResult.Success)
+                {
+                    simulationResult.ActionsPerformed.Add(
+                        $"Updated order '{statusUpdate.ProviderReference}' status to {statusUpdate.MappedStatus}.");
+                }
+                else
+                {
+                    var message = updateResult.Messages.FirstOrDefault()?.Message ?? "Unknown error";
+                    simulationResult.ActionsPerformed.Add(
+                        $"Failed status update for '{statusUpdate.ProviderReference}': {message}");
                 }
             }
         }
@@ -628,6 +740,7 @@ public class FulfilmentProvidersApiController(
     [HttpPost("fulfilment-providers/{id:guid}/test/product-sync")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<FulfilmentSyncLogDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> TriggerProductSync(Guid id, CancellationToken cancellationToken = default)
     {
@@ -636,6 +749,11 @@ public class FulfilmentProvidersApiController(
         if (provider?.Configuration == null)
         {
             return NotFound("Provider configuration not found.");
+        }
+
+        if (await EnsureProviderScopeAllowedAsync(provider.Configuration.StoreId, cancellationToken) is { } forbidden)
+        {
+            return forbidden;
         }
 
         var log = await syncService.SyncProductsAsync(id, cancellationToken);
@@ -655,6 +773,7 @@ public class FulfilmentProvidersApiController(
     [HttpPost("fulfilment-providers/{id:guid}/test/inventory-sync")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<FulfilmentSyncLogDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> TriggerInventorySync(Guid id, CancellationToken cancellationToken = default)
     {
@@ -663,6 +782,11 @@ public class FulfilmentProvidersApiController(
         if (provider?.Configuration == null)
         {
             return NotFound("Provider configuration not found.");
+        }
+
+        if (await EnsureProviderScopeAllowedAsync(provider.Configuration.StoreId, cancellationToken) is { } forbidden)
+        {
+            return forbidden;
         }
 
         var log = await syncService.SyncInventoryAsync(id, cancellationToken);
@@ -694,12 +818,18 @@ public class FulfilmentProvidersApiController(
             config = ProviderSettingsMaskingHelper.MaskSensitiveValues(parsed, sensitiveKeys);
         }
 
+        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        var isStoreOverride = targetStoreId.HasValue && configuration.StoreId == targetStoreId.Value;
+        var inheritsGlobal = targetStoreId.HasValue && !configuration.StoreId.HasValue;
+
         return new FulfilmentProviderConfigurationDto
         {
             Id = configuration.Id,
             ProviderKey = configuration.ProviderKey,
             DisplayName = configuration.DisplayName ?? registered.Metadata.DisplayName,
             IsEnabled = configuration.IsEnabled,
+            IsStoreOverride = isStoreOverride,
+            InheritsGlobal = inheritsGlobal,
             InventorySyncMode = configuration.InventorySyncMode,
             Configuration = config,
             SortOrder = configuration.SortOrder,

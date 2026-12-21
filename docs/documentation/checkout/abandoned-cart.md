@@ -32,7 +32,7 @@ Sources: [AbandonedCheckoutService.cs](https://github.com/YodasMyDad/Merchello/b
 
 ## Configuration
 
-Thresholds and email delays are owned in **Merchello → Store Settings → Checkout** and resolved via `IMerchelloStoreSettingsService` (`appsettings.json` keys under `Merchello:AbandonedCheckout`—or legacy `Merchello:Checkout:AbandonedCart`—act only as pre-DB bootstrap defaults). Only `RecoveryUrlBase` lives in `appsettings.json` ([Configuration Reference](../getting-started/configuration-reference.md)):
+Thresholds and email delays are owned in **Merchello → Configuration → Store Settings → Checkout** and resolved via `IMerchelloStoreSettingsService` (`appsettings.json` keys under `Merchello:AbandonedCheckout`—or legacy `Merchello:Checkout:AbandonedCart`—act only as pre-DB bootstrap defaults). Only `RecoveryUrlBase` lives in `appsettings.json` ([Configuration Reference](../getting-started/configuration-reference.md)):
 
 | Setting | Owner | Default | Notes / Minimum |
 |---------|-------|---------|-----------------|
@@ -78,7 +78,7 @@ public class CustomRecoveryHandler(ILogger<CustomRecoveryHandler> logger)
 }
 ```
 
-- **Unsubscribe & RFC 8058:** Every recovery notification includes a Data Protection-signed `UnsubscribeLink` (`/checkout/recovery/unsubscribe?token=...`). `CheckoutRecoveryUnsubscribeController` supports browser confirmation (`GET`/`POST /checkout/recovery/unsubscribe`) and RFC 8058 one-click (`POST` with `List-Unsubscribe=One-Click`, paired with `List-Unsubscribe` / `List-Unsubscribe-Post` headers). Unsubscribing sets `IsUnsubscribed = true` and `DateUnsubscribedUtc` across open records for that email (explicit checkout opt-in clears it).
+- **Unsubscribe & RFC 8058:** Every recovery notification includes a Data Protection-signed `UnsubscribeLink` (`/checkout/recovery/unsubscribe?token=...`). `CheckoutRecoveryUnsubscribeController` supports browser confirmation (`GET`/`POST /checkout/recovery/unsubscribe`) and RFC 8058 one-click (`POST` with `List-Unsubscribe=One-Click`, paired with `List-Unsubscribe` / `List-Unsubscribe-Post` headers). `POST` requests are rate-limited to **20 requests/min per IP** (`cart-unsubscribe:{ip}`), and both `GET` and `POST` emit `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. Unsubscribing sets `IsUnsubscribed = true` and `DateUnsubscribedUtc` across open records for that email **and** propagates `AcceptsMarketing = false`, `AcceptsMarketingUpdatedAtUtc`, `MarketingConsentSource = "abandoned_checkout_unsubscribe"`, and `MarketingOptInLevel = Unknown` to matching non-anonymized `Customer` records (publishing `CustomerSavedNotification`; explicit future checkout opt-in clears it).
 
 ## Basket Restoration
 
@@ -95,17 +95,17 @@ Opening `/checkout/recover/{token}` (`MerchelloCheckoutController`) or `GET /api
 
 ## Admin API (`/umbraco/api/v1`) & Background Job
 
-[`AbandonedCheckoutApiController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/AbandonedCheckoutApiController.cs):
+[`AbandonedCheckoutApiController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/AbandonedCheckoutApiController.cs) requires `MerchelloAuthorizationPolicies.SectionAccessMerchello` plus per-endpoint granular policies (`OrdersRead`, `OrdersReadOrReportsRead`, or `OrdersWrite`):
 
-| Method | Endpoint | Purpose |
-|--------|----------|---------|
-| `GET` | `/umbraco/api/v1/abandoned-checkouts` | Paginated list (`page`, `pageSize`, `status`, `search`, `fromDate`, `toDate`, `orderBy`: `DateAbandoned`/`LastActivity`/`Total`/`Email`, `descending`) |
-| `GET` | `/umbraco/api/v1/abandoned-checkouts/{id}` | Detail with address snapshots, live basket or `LineItemsSnapshotJson`, consent/unsubscribed state, non-rotating `RecoveryLink` |
-| `GET` | `/umbraco/api/v1/abandoned-checkouts/stats` | `AbandonedCheckoutStatsDto` (`fromDate`, `toDate`): denominator includes `Abandoned`, `Recovered`, genuinely abandoned `Converted`, `Expired`; includes `hasEnabledRecoveryEmails`, `recoveryEmailsEnabled`, `maxRecoveryEmails` |
-| `GET` | `/umbraco/api/v1/abandoned-checkouts/{id}/recovery-link` | Existing valid recovery link **without** token rotation (Copy Link) |
-| `GET` | `/umbraco/api/v1/abandoned-checkouts/{id}/deliveries` | Email delivery history (`List<EmailDeliveryDto>`) |
-| `POST` | `/umbraco/api/v1/abandoned-checkouts/{id}/resend-email` | Manually trigger next recovery email (`ResendRecoveryEmailAsync`; validates config, cap, unsubscribe) |
-| `POST` | `/umbraco/api/v1/abandoned-checkouts/{id}/regenerate-link` | Rotates token & extends expiry (blocked for `Converted`/`Expired` or missing basket) |
-| `POST` | `/umbraco/api/v1/abandoned-checkouts/{id}/expire` | Manually dismisses checkout and revokes recovery token |
+| Method | Endpoint | Policy | Purpose |
+|--------|----------|--------|---------|
+| `GET` | `/umbraco/api/v1/abandoned-checkouts` | `OrdersRead` | Paginated list (`page`, `pageSize`, `status`, `search`, `fromDate`, `toDate`, `orderBy`: `DateAbandoned`/`LastActivity`/`Total`/`Email`, `descending`) |
+| `GET` | `/umbraco/api/v1/abandoned-checkouts/{id}` | `OrdersRead` | Detail with address snapshots, live basket or `LineItemsSnapshotJson`, consent/unsubscribed state, non-rotating `RecoveryLink` |
+| `GET` | `/umbraco/api/v1/abandoned-checkouts/stats` | `OrdersReadOrReportsRead` | `AbandonedCheckoutStatsDto` (`fromDate`, `toDate`): denominator includes `Abandoned`, `Recovered`, genuinely abandoned `Converted`, `Expired`; includes `hasEnabledRecoveryEmails`, `recoveryEmailsEnabled`, `maxRecoveryEmails` |
+| `GET` | `/umbraco/api/v1/abandoned-checkouts/{id}/recovery-link` | `OrdersRead` | Existing valid recovery link **without** token rotation (Copy Link) |
+| `GET` | `/umbraco/api/v1/abandoned-checkouts/{id}/deliveries` | `OrdersRead` | Email delivery history (`List<EmailDeliveryDto>`) |
+| `POST` | `/umbraco/api/v1/abandoned-checkouts/{id}/resend-email` | `OrdersWrite` | Manually trigger next recovery email (`ResendRecoveryEmailAsync`; validates config, cap, unsubscribe) |
+| `POST` | `/umbraco/api/v1/abandoned-checkouts/{id}/regenerate-link` | `OrdersWrite` | Rotates token & extends expiry (blocked for `Converted`/`Expired` or missing basket) |
+| `POST` | `/umbraco/api/v1/abandoned-checkouts/{id}/expire` | `OrdersWrite` | Manually dismisses checkout and revokes recovery token |
 
 `AbandonedCheckoutDetectionJob` (`BackgroundService`, `HostedServiceRuntimeGate` + SQLite lock retry; [Background Jobs](../background-jobs/background-jobs.md)) delays 30s after startup and runs every `CheckIntervalMinutes` (min 5 min) when `Enabled` is `true`: (1) `DetectAbandonedCheckoutsAsync`, (2) `SendScheduledRecoveryEmailsAsync` (checks consent, unsubscribe, recent paid orders, and configured email/webhook/handler outreach before incrementing counts), (3) `ExpireOldRecoveriesAsync` (`RecoveryTokenExpiresUtc` / `RecoveryExpiryDays`).

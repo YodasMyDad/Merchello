@@ -17,8 +17,9 @@ public class CreateEmailConfigurationParameters
 
     /// <summary>
     /// Relative path to the Razor template file (e.g., "OrderConfirmation.cshtml").
+    /// Optional when <see cref="UseCustomCopy"/> is enabled.
     /// </summary>
-    public required string TemplatePath { get; set; }
+    public string TemplatePath { get; set; } = string.Empty;
 
     /// <summary>
     /// Expression for the To field. Supports {{token}} syntax.
@@ -66,4 +67,17 @@ public class CreateEmailConfigurationParameters
     /// Attachment aliases to enable for this configuration.
     /// </summary>
     public List<string>? AttachmentAliases { get; set; }
+
+    /// <summary>
+    /// Optional explicit target store ID (required when creating under All Stores scope).
+    /// </summary>
+    public Guid? StoreId { get; set; }
+
+    public bool UseCustomCopy { get; set; }
+    public string? HeadingExpression { get; set; }
+    public string? BodyContent { get; set; }
+    public string? CtaLabelExpression { get; set; }
+    public string? CtaUrlExpression { get; set; }
+    public string? FooterCopyExpression { get; set; }
+    public bool IncludeOrderSummary { get; set; } = true;
 }

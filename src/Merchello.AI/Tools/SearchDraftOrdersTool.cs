@@ -65,10 +65,12 @@ public sealed class SearchDraftOrdersTool(
             statusFilter = parsed;
         }
 
+        var canReadCustomerPii = authorizer.HasPermission(MerchelloPermissions.Customers.Read);
         var draftOrderService = scope.ServiceProvider.GetRequiredService<IDraftOrderService>();
         var result = await draftOrderService.QueryAsync(new DraftOrderQueryParameters
         {
             Search = args.Search,
+            CanSearchCustomerEmail = canReadCustomerPii,
             Status = statusFilter,
             CustomerId = args.CustomerId,
             Page = Math.Max(1, args.Page),
@@ -86,7 +88,7 @@ public sealed class SearchDraftOrdersTool(
                 draftNumber = d.DraftNumber,
                 status = d.Status.ToString(),
                 customerId = d.CustomerId,
-                customerEmail = MerchelloAIOutputSanitizer.RedactText(d.CustomerEmail),
+                customerEmail = MerchelloAIOutputSanitizer.FormatCustomerEmail(d.CustomerEmail, canReadCustomerPii),
                 currencyCode = d.CurrencyCode,
                 total = d.Total,
                 itemCount = d.TotalItemCount,

@@ -1,5 +1,7 @@
 using System.Reflection;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.ApiKeys.Models;
+using Merchello.Core.BackInStock.Models;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.DigitalProducts.Models;
@@ -28,7 +30,9 @@ using Merchello.Core.Localization.Models;
 using Merchello.Core.Markets.Models;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Returns.Models;
+using Merchello.Core.Reviews.Models;
 using Merchello.Core.Search.Models;
+using Merchello.Core.Seo.Models;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Subscriptions.Models;
 using Merchello.Core.Webhooks.Models;
@@ -56,9 +60,12 @@ public class MerchelloDbContext : DbContext
     public DbSet<ProductRoot> RootProducts => Set<ProductRoot>();
     public DbSet<Product> Products => Set<Product>();
     public DbSet<ProductCollection> ProductCollections => Set<ProductCollection>();
+    public DbSet<ProductRootCollection> ProductRootCollections => Set<ProductRootCollection>();
     public DbSet<ProductFilter> ProductFilters => Set<ProductFilter>();
     public DbSet<ProductFilterGroup> ProductFilterGroups => Set<ProductFilterGroup>();
     public DbSet<ProductType> ProductTypes => Set<ProductType>();
+    public DbSet<ProductTag> ProductTags => Set<ProductTag>();
+    public DbSet<ProductRootTag> ProductRootTags => Set<ProductRootTag>();
     public DbSet<ProductWarehouse> ProductWarehouses => Set<ProductWarehouse>();
     public DbSet<InventoryMovement> InventoryMovements => Set<InventoryMovement>();
     public DbSet<ProductRootWarehouse> ProductRootWarehouses => Set<ProductRootWarehouse>();
@@ -181,9 +188,12 @@ public class MerchelloDbContext : DbContext
     public DbSet<ReturnLineItem> ReturnLineItems => Set<ReturnLineItem>();
     public DbSet<ReturnReason> ReturnReasons => Set<ReturnReason>();
 
-    // Subscription DbSets
+    // Subscription & Selling Plan DbSets
     public DbSet<Subscription> Subscriptions => Set<Subscription>();
     public DbSet<SubscriptionInvoice> SubscriptionInvoices => Set<SubscriptionInvoice>();
+    public DbSet<SellingPlanGroup> SellingPlanGroups => Set<SellingPlanGroup>();
+    public DbSet<SellingPlan> SellingPlans => Set<SellingPlan>();
+    public DbSet<ProductRootSellingPlanGroup> ProductRootSellingPlanGroups => Set<ProductRootSellingPlanGroup>();
     public DbSet<ProductBundleComponent> ProductBundleComponents => Set<ProductBundleComponent>();
 
     // MCP Server & Guarded Action Proposal DbSets
@@ -193,6 +203,21 @@ public class MerchelloDbContext : DbContext
     public DbSet<McpOAuthGrant> McpOAuthGrants => Set<McpOAuthGrant>();
     public DbSet<McpApiKey> McpApiKeys => Set<McpApiKey>();
     public DbSet<McpActionProposal> McpActionProposals => Set<McpActionProposal>();
+
+    // Reviews DbSets
+    public DbSet<ProductReview> ProductReviews => Set<ProductReview>();
+    public DbSet<ReviewInvitation> ReviewInvitations => Set<ReviewInvitation>();
+    public DbSet<ReviewVote> ReviewVotes => Set<ReviewVote>();
+
+    // SEO: Product URL Change History & Redirects DbSets
+    public DbSet<UrlRedirect> UrlRedirects => Set<UrlRedirect>();
+    public DbSet<ProductUrlHistory> ProductUrlHistories => Set<ProductUrlHistory>();
+
+    // Back-in-Stock Waitlist DbSet
+    public DbSet<BackInStockSubscription> BackInStockSubscriptions => Set<BackInStockSubscription>();
+
+    // M2M Admin API Keys DbSet
+    public DbSet<CommerceApiKey> CommerceApiKeys => Set<CommerceApiKey>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -267,6 +292,38 @@ public class MerchelloDbContext : DbContext
             else if (entry.State == EntityState.Added && entry.Entity.RowVersion is not { Length: > 0 })
             {
                 entry.Entity.RowVersion = Guid.NewGuid().ToByteArray();
+            }
+        }
+
+        foreach (var entry in ChangeTracker.Entries<GiftCard>())
+        {
+            if (entry.State == EntityState.Modified)
+            {
+                var stampProp = entry.Property(x => x.ConcurrencyStamp);
+                if (string.Equals(stampProp.CurrentValue, stampProp.OriginalValue, StringComparison.Ordinal))
+                {
+                    stampProp.CurrentValue = Guid.NewGuid().ToString("N");
+                }
+            }
+            else if (entry.State == EntityState.Added && string.IsNullOrWhiteSpace(entry.Entity.ConcurrencyStamp))
+            {
+                entry.Entity.ConcurrencyStamp = Guid.NewGuid().ToString("N");
+            }
+        }
+
+        foreach (var entry in ChangeTracker.Entries<Return>())
+        {
+            if (entry.State == EntityState.Modified)
+            {
+                var stampProp = entry.Property(x => x.ConcurrencyStamp);
+                if (string.Equals(stampProp.CurrentValue, stampProp.OriginalValue, StringComparison.Ordinal))
+                {
+                    stampProp.CurrentValue = Guid.NewGuid().ToString("N");
+                }
+            }
+            else if (entry.State == EntityState.Added && string.IsNullOrWhiteSpace(entry.Entity.ConcurrencyStamp))
+            {
+                entry.Entity.ConcurrencyStamp = Guid.NewGuid().ToString("N");
             }
         }
     }

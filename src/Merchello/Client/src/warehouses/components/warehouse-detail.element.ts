@@ -11,6 +11,7 @@ import {
   InventoryMovementType,
   type WarehouseDetailDto,
   type WarehouseListDto,
+  type WarehousePickupHoursEntryDto,
   type SupplierDto,
   type CountryInfo,
   type ServiceRegionDto,
@@ -30,9 +31,17 @@ import type { ProductListItemDto, ProductSelectionChangeEventDetail } from "@pro
 import {
   navigateToWarehousesList,
   getWarehousesListHref,
+  getProvidersViewHref,
   replaceToWarehouseDetail,
 } from "@shared/utils/navigation.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
+import {
+  getEffectivePickupHours,
+  isPickupHoursRangeInvalid,
+  type LocalPickupChangeDetail,
+} from "@warehouses/components/local-pickup-editor.element.js";
+import "@warehouses/components/local-pickup-editor.element.js";
 import { formatCurrency, formatDateTime } from "@shared/utils/formatting.js";
 import { getCurrencySymbol } from "@api/store-settings.js";
 import type { AddressDto, SelectOption } from "@shared/types/index.js";
@@ -127,16 +136,21 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
   #workspaceContext?: MerchelloWarehousesWorkspaceContext;
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
+  #saveShortcut: MerchelloSaveShortcutController;
+  #savedFormSnapshot = "";
   #isConnected = false;
 
   constructor() {
     super();
-    new MerchelloSaveShortcutController(this, {
+    this.#saveShortcut = new MerchelloSaveShortcutController(this, {
       onSave: () => this._handleSave(),
       canSave: () =>
         !this._isLoading &&
         !this._isSaving &&
         this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite),
+      isDirty: () => this._isDirty(),
+      sameWorkspacePrefix: () =>
+        this._warehouse?.id ? `edit/warehouses/${this._warehouse.id}` : undefined,
     });
     this.consumeContext(UMB_WORKSPACE_CONTEXT, (context) => {
       this.#workspaceContext = context as MerchelloWarehousesWorkspaceContext;
@@ -145,7 +159,14 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
           const previousId = this._warehouse?.id;
           this._warehouse = warehouse ?? null;
           if (warehouse) {
-            this._formData = { ...warehouse };
+            this._formData = {
+              ...warehouse,
+              address: warehouse.address ? { ...warehouse.address } : createEmptyAddress(),
+              pickupOperatingHours: warehouse.pickupOperatingHours
+                ? warehouse.pickupOperatingHours.map((entry) => ({ ...entry }))
+                : [],
+            };
+            this._captureSavedSnapshot();
             if (warehouse.id !== previousId) {
               this._hasAttemptedSave = false;
             }
@@ -358,12 +379,44 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
     }
   }
 
+  private _buildFormSnapshot(): string {
+    return JSON.stringify({
+      name: (this._formData.name ?? "").trim(),
+      code: (this._formData.code ?? "").trim(),
+      supplierId: this._formData.supplierId ?? null,
+      fulfilmentProviderConfigurationId: this._formData.fulfilmentProviderConfigurationId ?? null,
+      address: this._formData.address ?? createEmptyAddress(),
+      allowLocalPickup: Boolean(this._formData.allowLocalPickup),
+      pickupInstructions: (this._formData.pickupInstructions ?? "").trim(),
+      expectedReadyTimeLabel: (this._formData.expectedReadyTimeLabel ?? "").trim(),
+      pickupOperatingHours: this._formData.pickupOperatingHours ?? [],
+    });
+  }
+
+  private _captureSavedSnapshot(): void {
+    this.#savedFormSnapshot = this._buildFormSnapshot();
+  }
+
+  private _isDirty(): boolean {
+    if (this._isLoading || !this._warehouse) return false;
+    return this._buildFormSnapshot() !== this.#savedFormSnapshot;
+  }
+
   private async _handleSave(): Promise<void> {
     this._hasAttemptedSave = true;
+    const issues = this._getValidationIssues();
+    if (issues.length > 0) {
+      this._errorMessage = issues[0];
+      return;
+    }
+
     this._isSaving = true;
     this._errorMessage = null;
 
     const isNew = this.#workspaceContext?.isNew ?? true;
+    const pickupOperatingHours = this._formData.allowLocalPickup
+      ? this._getEffectivePickupHours()
+      : (this._formData.pickupOperatingHours ?? []);
 
     try {
       if (isNew) {
@@ -374,6 +427,10 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
           supplierId: this._formData.supplierId,
           fulfilmentProviderConfigurationId: this._formData.fulfilmentProviderConfigurationId,
           address: this._formData.address,
+          allowLocalPickup: Boolean(this._formData.allowLocalPickup),
+          pickupInstructions: this._formData.pickupInstructions ?? "",
+          expectedReadyTimeLabel: this._formData.expectedReadyTimeLabel ?? "",
+          pickupOperatingHours,
         });
 
         if (!this.#isConnected) return;
@@ -393,6 +450,8 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
 
         if (data) {
           this._hasAttemptedSave = false;
+          this._captureSavedSnapshot();
+          this.#saveShortcut.allowNextNavigation();
           // Update context and navigate to edit route using SPA navigation
           this.#workspaceContext?.updateWarehouse(data);
           replaceToWarehouseDetail(data.id);
@@ -417,6 +476,10 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
           fulfilmentProviderConfigurationId: this._formData.fulfilmentProviderConfigurationId,
           shouldClearFulfilmentProviderId: !this._formData.fulfilmentProviderConfigurationId && !!this._warehouse?.fulfilmentProviderConfigurationId,
           address: this._formData.address,
+          allowLocalPickup: Boolean(this._formData.allowLocalPickup),
+          pickupInstructions: this._formData.pickupInstructions ?? "",
+          expectedReadyTimeLabel: this._formData.expectedReadyTimeLabel ?? "",
+          pickupOperatingHours,
         });
 
         if (!this.#isConnected) return;
@@ -436,6 +499,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
 
         if (data) {
           this._hasAttemptedSave = false;
+          this._captureSavedSnapshot();
           this.#workspaceContext?.updateWarehouse(data);
           this.#notificationContext?.peek("positive", {
             data: {
@@ -514,6 +578,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
         ),
       },
     });
+    this.#saveShortcut.allowNextNavigation();
     navigateToWarehousesList();
   }
 
@@ -1183,6 +1248,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
   }
 
   private _renderGeneralTab(): unknown {
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
     const isAddressOneInvalid = this._hasAttemptedSave && this._isFieldEmpty(this._formData.address?.addressOne);
     const isTownCityInvalid = this._hasAttemptedSave && this._isFieldEmpty(this._formData.address?.townCity);
     const isPostalCodeInvalid = this._hasAttemptedSave && this._isFieldEmpty(this._formData.address?.postalCode);
@@ -1203,6 +1269,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                   type="text"
                   maxlength="100"
                   .value=${this._formData.code || ""}
+                  ?disabled=${!canWriteSettings}
                   @input=${(e: Event) => this._handleInputChange("code", (e.target as HTMLInputElement).value)}
                   placeholder="MAIN-01"
                   label=${localizeTerm(this, "merchelloWarehouses_warehouseCode", "Warehouse code")}>
@@ -1219,6 +1286,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                   slot="editor"
                   label=${localizeTerm(this, "merchelloSuppliers_supplier", "Supplier")}
                   .options=${this._getSupplierOptions()}
+                  ?disabled=${!canWriteSettings}
                   @change=${this._handleSupplierChange}>
                 </uui-select>
               </umb-property-layout>
@@ -1233,6 +1301,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                   slot="editor"
                   label=${localizeTerm(this, "merchelloFulfilment_fulfilmentProvider", "Fulfilment provider")}
                   .options=${this._getFulfilmentProviderOptions()}
+                  ?disabled=${!canWriteSettings}
                   @change=${this._handleFulfilmentProviderChange}>
                 </uui-select>
               </umb-property-layout>
@@ -1250,6 +1319,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                   slot="editor"
                   type="text"
                   .value=${this._formData.address?.name || ""}
+                  ?disabled=${!canWriteSettings}
                   @input=${(e: Event) => this._handleAddressChange("name", (e.target as HTMLInputElement).value)}
                   label=${localizeTerm(this, "merchelloWarehouses_contactName", "Contact Name")}>
                 </uui-input>
@@ -1262,6 +1332,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                   slot="editor"
                   type="text"
                   .value=${this._formData.address?.company || ""}
+                  ?disabled=${!canWriteSettings}
                   @input=${(e: Event) => this._handleAddressChange("company", (e.target as HTMLInputElement).value)}
                   label=${localizeTerm(this, "merchelloWarehouses_companyName", "Company name")}>
                 </uui-input>
@@ -1278,6 +1349,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                   slot="editor"
                   type="text"
                   .value=${this._formData.address?.addressOne || ""}
+                  ?disabled=${!canWriteSettings}
                   @input=${(e: Event) => this._handleAddressChange("addressOne", (e.target as HTMLInputElement).value)}
                   label=${localizeTerm(this, "merchelloShipping_addressLine1", "Address Line 1")}>
                 </uui-input>
@@ -1290,6 +1362,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                   slot="editor"
                   type="text"
                   .value=${this._formData.address?.addressTwo || ""}
+                  ?disabled=${!canWriteSettings}
                   @input=${(e: Event) => this._handleAddressChange("addressTwo", (e.target as HTMLInputElement).value)}
                   label=${localizeTerm(this, "merchelloShipping_addressLine2", "Address Line 2")}>
                 </uui-input>
@@ -1306,6 +1379,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                   slot="editor"
                   type="text"
                   .value=${this._formData.address?.townCity || ""}
+                  ?disabled=${!canWriteSettings}
                   @input=${(e: Event) => this._handleAddressChange("townCity", (e.target as HTMLInputElement).value)}
                   label=${localizeTerm(this, "merchelloCommon_city", "Town / City")}>
                 </uui-input>
@@ -1318,6 +1392,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                   slot="editor"
                   type="text"
                   .value=${this._formData.address?.countyState || ""}
+                  ?disabled=${!canWriteSettings}
                   @input=${(e: Event) => this._handleAddressChange("countyState", (e.target as HTMLInputElement).value)}
                   label=${localizeTerm(this, "merchelloCommon_region", "County / State")}>
                 </uui-input>
@@ -1334,6 +1409,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                   slot="editor"
                   type="text"
                   .value=${this._formData.address?.postalCode || ""}
+                  ?disabled=${!canWriteSettings}
                   @input=${(e: Event) => this._handleAddressChange("postalCode", (e.target as HTMLInputElement).value)}
                   label=${localizeTerm(this, "merchelloCommon_postcode", "Postcode")}>
                 </uui-input>
@@ -1350,6 +1426,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                   slot="editor"
                   label=${localizeTerm(this, "merchelloCommon_country", "Country")}
                   .options=${this._getCountryOptions()}
+                  ?disabled=${!canWriteSettings}
                   @change=${this._handleCountryChange}>
                 </uui-select>
               </umb-property-layout>
@@ -1361,6 +1438,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                   slot="editor"
                   type="email"
                   .value=${this._formData.address?.email || ""}
+                  ?disabled=${!canWriteSettings}
                   @input=${(e: Event) => this._handleAddressChange("email", (e.target as HTMLInputElement).value)}
                   label=${localizeTerm(this, "merchelloCommon_email", "Email")}>
                 </uui-input>
@@ -1373,6 +1451,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                   slot="editor"
                   type="tel"
                   .value=${this._formData.address?.phone || ""}
+                  ?disabled=${!canWriteSettings}
                   @input=${(e: Event) => this._handleAddressChange("phone", (e.target as HTMLInputElement).value)}
                   label=${localizeTerm(this, "merchelloCommon_phone", "Phone")}>
                 </uui-input>
@@ -1381,13 +1460,61 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
           </div>
         </uui-box>
 
+        ${this._renderLocalPickupBox()}
+
         ${this._renderValidationSummary()}
       </div>
     `;
   }
 
-  private _renderValidationSummary(): unknown {
-    if (!this._hasAttemptedSave) return nothing;
+  private _getEffectivePickupHours(): WarehousePickupHoursEntryDto[] {
+    return getEffectivePickupHours(this._formData.pickupOperatingHours);
+  }
+
+  private _getDayLabel(dayOfWeek: number): string {
+    switch (dayOfWeek) {
+      case 0: return localizeTerm(this, "merchelloCommon_sunday", "Sunday");
+      case 1: return localizeTerm(this, "merchelloCommon_monday", "Monday");
+      case 2: return localizeTerm(this, "merchelloCommon_tuesday", "Tuesday");
+      case 3: return localizeTerm(this, "merchelloCommon_wednesday", "Wednesday");
+      case 4: return localizeTerm(this, "merchelloCommon_thursday", "Thursday");
+      case 5: return localizeTerm(this, "merchelloCommon_friday", "Friday");
+      case 6: return localizeTerm(this, "merchelloCommon_saturday", "Saturday");
+      default: return "";
+    }
+  }
+
+  private _handleLocalPickupChange(e: CustomEvent<LocalPickupChangeDetail>): void {
+    this._formData = {
+      ...this._formData,
+      allowLocalPickup: e.detail.allowLocalPickup,
+      expectedReadyTimeLabel: e.detail.expectedReadyTimeLabel,
+      pickupInstructions: e.detail.pickupInstructions,
+      pickupOperatingHours: e.detail.pickupOperatingHours,
+    };
+  }
+
+  private _isPickupHoursRangeInvalid(entry: WarehousePickupHoursEntryDto): boolean {
+    return isPickupHoursRangeInvalid(entry);
+  }
+
+  private _renderLocalPickupBox(): unknown {
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
+
+    return html`
+      <merchello-local-pickup-editor
+        .allowLocalPickup=${Boolean(this._formData.allowLocalPickup)}
+        .expectedReadyTimeLabel=${this._formData.expectedReadyTimeLabel ?? ""}
+        .pickupInstructions=${this._formData.pickupInstructions ?? ""}
+        .pickupOperatingHours=${this._formData.pickupOperatingHours ?? []}
+        .disabled=${!canWriteSettings}
+        .showValidation=${this._hasAttemptedSave}
+        @local-pickup-change=${this._handleLocalPickupChange}
+      ></merchello-local-pickup-editor>
+    `;
+  }
+
+  private _getValidationIssues(): string[] {
     const issues: string[] = [];
 
     if (this._isFieldEmpty(this._formData.name)) {
@@ -1406,10 +1533,31 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
       issues.push(localizeTerm(this, "merchelloShipping_countryRequired", "Country is required"));
     }
 
+    if (this._formData.allowLocalPickup) {
+      for (const entry of this._getEffectivePickupHours()) {
+        if (this._isPickupHoursRangeInvalid(entry)) {
+          issues.push(
+            localizeTerm(
+              this,
+              "merchelloWarehouses_pickupHoursInvalidRange",
+              "%0%: closing time must be later than opening time.",
+              this._getDayLabel(entry.dayOfWeek),
+            ),
+          );
+        }
+      }
+    }
+
+    return issues;
+  }
+
+  private _renderValidationSummary(): unknown {
+    if (!this._hasAttemptedSave) return nothing;
+    const issues = this._getValidationIssues();
     if (issues.length === 0) return nothing;
 
     return html`
-      <div class="validation-summary">
+      <div class="validation-summary" role="alert">
         <uui-icon name="icon-alert"></uui-icon>
         <div>
           <strong>${localizeTerm(this, "merchelloWarehouses_validationSummaryHeadline", "Please complete the following:")}</strong>
@@ -1438,12 +1586,22 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
           : nothing}
 
         ${!isNew && regions.length === 0
-          ? html`
-              <div class="info-banner warning">
-                <uui-icon name="icon-alert"></uui-icon>
-                <span>${localizeTerm(this, "merchelloWarehouses_noRegionsWarning", "This warehouse has no service regions and won't ship anywhere. Add regions to define where this warehouse can fulfil orders.")}</span>
-              </div>
-            `
+          ? this._formData.allowLocalPickup
+            ? html`
+                <div class="info-banner info">
+                  <uui-icon name="icon-store"></uui-icon>
+                  <div>
+                    <strong>${localizeTerm(this, "merchelloWarehouses_pickupOnlyLocationHeadline", "Pickup-only location")}</strong>
+                    <p>${localizeTerm(this, "merchelloWarehouses_pickupOnlyRegionsInfo", "This location is enabled for Click & Collect (Local Pickup) and does not require shipping regions unless you also want to ship parcels from it.")}</p>
+                  </div>
+                </div>
+              `
+            : html`
+                <div class="info-banner warning">
+                  <uui-icon name="icon-alert"></uui-icon>
+                  <span>${localizeTerm(this, "merchelloWarehouses_noRegionsWarning", "This warehouse has no service regions and won't ship anywhere. Add regions to define where this warehouse can fulfil orders.")}</span>
+                </div>
+              `
           : nothing}
 
         <div class="section-header">
@@ -1545,7 +1703,17 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
           : nothing}
 
         ${!isNew && this._shippingOptions.length === 0
-          ? html`
+          ? this._formData.allowLocalPickup
+            ? html`
+                <div class="info-banner info">
+                  <uui-icon name="icon-store"></uui-icon>
+                  <div>
+                    <strong>${localizeTerm(this, "merchelloWarehouses_pickupOnlyLocationHeadline", "Pickup-only location")}</strong>
+                    <p>${localizeTerm(this, "merchelloWarehouses_pickupOnlyOptionsInfo", "Shoppers can already collect orders here free of charge via Click & Collect. Add shipping options below only if this location should also ship parcels.")}</p>
+                  </div>
+                </div>
+              `
+            : html`
               <div class="info-banner info">
                 <uui-icon name="icon-info"></uui-icon>
                 <div>
@@ -1558,7 +1726,14 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                     </li>
                     <li>
                       <strong>${localizeTerm(this, "merchelloWarehouses_liveCarriersLabel", "FedEx/UPS")}</strong> -
-                      ${localizeTerm(this, "merchelloWarehouses_liveCarriersHelp", "Get live rates from carrier APIs (requires provider setup in Settings)")}
+                      ${localizeTerm(
+                        this,
+                        "merchelloWarehouses_liveCarriersHelpPrefix",
+                        "Get live rates from carrier APIs (configure providers in",
+                      )}
+                      <a class="inline-link" href=${getProvidersViewHref("shipping")}>
+                        ${localizeTerm(this, "merchelloWarehouses_providersShippingLink", "Providers > Shipping")}
+                      </a>)
                     </li>
                   </ul>
                 </div>
@@ -1805,7 +1980,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
             : !isNew
               ? html`
                   <div class="empty-state">
-                    <uui-icon name="icon-product"></uui-icon>
+                    <uui-icon name="icon-box"></uui-icon>
                     <p>${localizeTerm(this, "merchelloWarehouses_noProductsAssigned", "No products assigned to this warehouse")}</p>
                   </div>
                 `
@@ -2143,6 +2318,8 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
     }
 
     const isNew = this.#workspaceContext?.isNew ?? true;
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
+    const isPickupEnabled = Boolean(this._formData.allowLocalPickup);
 
     return html`
       <umb-body-layout header-fit-height main-no-padding>
@@ -2164,6 +2341,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
             type="text"
             maxlength="250"
             .value=${this._formData.name || ""}
+            ?disabled=${!canWriteSettings}
             @input=${(e: Event) => this._handleInputChange("name", (e.target as HTMLInputElement).value)}
             placeholder=${localizeTerm(this, "merchelloWarehouses_warehouseName", "Warehouse name")}
             label=${localizeTerm(this, "merchelloWarehouses_warehouseName", "Warehouse name")}>
@@ -2201,7 +2379,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
               href="${this._routerPath}/tab/regions"
               ?active=${this._getActiveTab() === "regions"}>
               <span class="tab-label">
-                ${localizeTerm(this, "merchelloWarehouses_serviceRegions", "Service Regions")}${(this._warehouse?.serviceRegions.length ?? 0) === 0 ? html`<uui-icon name="icon-alert" class="tab-warning"></uui-icon>` : nothing}
+                ${localizeTerm(this, "merchelloWarehouses_serviceRegions", "Service Regions")}${!isPickupEnabled && (this._warehouse?.serviceRegions.length ?? 0) === 0 ? html`<uui-icon name="icon-alert" class="tab-warning"></uui-icon>` : nothing}
                 <span class="tab-count">(${this._warehouse?.serviceRegions.length ?? 0})</span>
               </span>
             </uui-tab>
@@ -2210,7 +2388,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
               href="${this._routerPath}/tab/options"
               ?active=${this._getActiveTab() === "options"}>
               <span class="tab-label">
-                ${localizeTerm(this, "merchelloWarehouses_shippingOptions", "Shipping Options")}${(this._warehouse?.shippingOptionCount ?? 0) === 0 ? html`<uui-icon name="icon-alert" class="tab-warning"></uui-icon>` : nothing}
+                ${localizeTerm(this, "merchelloWarehouses_shippingOptions", "Shipping Options")}${!isPickupEnabled && (this._warehouse?.shippingOptionCount ?? 0) === 0 ? html`<uui-icon name="icon-alert" class="tab-warning"></uui-icon>` : nothing}
                 <span class="tab-count">(${this._warehouse?.shippingOptionCount ?? 0})</span>
               </span>
             </uui-tab>
@@ -2236,9 +2414,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
           </umb-router-slot>
 
           <!-- Tab content -->
-          <div class="tab-content">
-            ${this._renderTabContent()}
-          </div>
+          ${this._renderTabContent()}
         </umb-body-layout>
 
         <!-- Footer -->
@@ -2282,6 +2458,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
 
   static override readonly styles = [
     badgeStyles,
+    merchelloTableStyles,
     css`
       :host {
         display: block;
@@ -2532,11 +2709,10 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
         margin-inline-start: 2px;
       }
 
-      .table-container {
-        background: var(--uui-color-surface);
-        border: 1px solid var(--uui-color-border);
-        border-radius: var(--uui-border-radius);
-        overflow-x: auto;
+      .inline-link {
+        color: var(--uui-color-interactive);
+        font-weight: 600;
+        text-decoration: underline;
       }
 
       .data-table {
@@ -2668,9 +2844,66 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
         font-weight: 600;
       }
 
+      .pickup-hours-grid {
+        display: flex;
+        flex-direction: column;
+        gap: var(--uui-size-space-2);
+      }
+
+      .pickup-hours-shortcuts {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--uui-size-space-2);
+        margin-bottom: var(--uui-size-space-2);
+      }
+
+      .pickup-hours-row {
+        display: grid;
+        grid-template-columns: 110px 110px 1fr;
+        align-items: center;
+        gap: var(--uui-size-space-3);
+        padding: var(--uui-size-space-2) var(--uui-size-space-2);
+        border-bottom: 1px solid var(--uui-color-divider);
+        border-radius: var(--uui-border-radius);
+      }
+
+      .pickup-hours-row--invalid {
+        background: color-mix(in srgb, var(--uui-color-danger) 8%, transparent);
+        outline: 1px solid var(--uui-color-danger);
+      }
+
+      .pickup-hours-row:last-child {
+        border-bottom: none;
+      }
+
+      .pickup-day-label {
+        font-weight: 600;
+        font-size: var(--uui-type-small-size);
+      }
+
+      .pickup-time-range {
+        display: inline-flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: var(--uui-size-space-2);
+      }
+
+      .pickup-time-range uui-input {
+        width: 120px;
+      }
+
+      .pickup-time-sep {
+        color: var(--uui-color-text-alt);
+      }
+
       @media (max-width: 768px) {
         .property-grid {
           grid-template-columns: 1fr;
+        }
+
+        .pickup-hours-row {
+          grid-template-columns: 1fr;
+          gap: var(--uui-size-space-2);
         }
 
         .section-header {

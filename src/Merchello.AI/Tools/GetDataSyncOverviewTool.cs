@@ -1,6 +1,7 @@
 using Merchello.AI.Constants;
 using Merchello.AI.Security;
 using Merchello.Core.Authorization;
+using Merchello.Core.DataSync.Models;
 using Merchello.Core.DataSync.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 using Umbraco.AI.Core.Tools;
@@ -55,21 +56,45 @@ public sealed class GetDataSyncOverviewTool(
         var overview = await dataSyncService.GetOverviewAsync(cancellationToken);
         var adapters = dataSyncService.GetAdapters();
 
+        var canReadCustomers = authorizer.HasPermission(MerchelloPermissions.Customers.Read);
+        var canReadOrders = authorizer.HasPermission(MerchelloPermissions.Orders.Read);
+        var canReadSettings = authorizer.HasPermission(MerchelloPermissions.Settings.Read);
+        var canReadReviews = authorizer.HasPermission(MerchelloPermissions.Reviews.Read);
+
+        bool IsAuthorizedEntityType(DataSyncEntityType entityType) => entityType switch
+        {
+            DataSyncEntityType.Products or DataSyncEntityType.Inventory => true,
+            DataSyncEntityType.Customers => canReadCustomers,
+            DataSyncEntityType.Orders => canReadOrders,
+            DataSyncEntityType.Shipping => canReadSettings,
+            DataSyncEntityType.Reviews => canReadReviews,
+            _ => false
+        };
+
+        var filteredRecentRuns = overview.RecentRuns
+            .Where(r => IsAuthorizedEntityType(r.EntityType))
+            .ToList();
+        var filteredActiveRun = overview.ActiveRun is not null && IsAuthorizedEntityType(overview.ActiveRun.EntityType)
+            ? overview.ActiveRun
+            : null;
+
         var sanitizedOverview = new
         {
             overview.ProductRootCount,
             overview.VariantCount,
             overview.WarehouseCount,
-            overview.CustomerCount,
-            overview.CustomerAddressCount,
-            overview.TotalInvoiceCount,
-            overview.ImportedInvoiceCount,
+            CustomerCount = canReadCustomers ? overview.CustomerCount : 0,
+            CustomerAddressCount = canReadCustomers ? overview.CustomerAddressCount : 0,
+            TotalInvoiceCount = canReadOrders ? overview.TotalInvoiceCount : 0,
+            ImportedInvoiceCount = canReadOrders ? overview.ImportedInvoiceCount : 0,
+            ShippingOptionCount = canReadSettings ? overview.ShippingOptionCount : 0,
+            ReviewCount = canReadReviews ? overview.ReviewCount : 0,
             overview.StoreCurrencyCode,
             overview.InvoiceNumberPrefix,
             overview.IsSimpleMode,
             overview.DefaultWarehouseId,
-            activeRun = SanitizeRun(overview.ActiveRun),
-            recentRuns = overview.RecentRuns.Select(SanitizeRun).ToList(),
+            activeRun = SanitizeRun(filteredActiveRun),
+            recentRuns = filteredRecentRuns.Select(SanitizeRun).ToList(),
             overview.Adapters
         };
 

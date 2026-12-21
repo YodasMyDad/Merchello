@@ -529,6 +529,46 @@ public class DisplayCurrencyExtensionsTests
         result.TaxInclusiveShipping.ShouldBe(12m);
     }
 
+    [Fact]
+    public void GetDisplayAmounts_DisplayIncTax_ProportionalShipping_RestoresEffectiveShippingTaxRateFromProtectedExtendedData()
+    {
+        // Arrange - simulates a basket reloaded from the database where [NotMapped] EffectiveShippingTaxRate is null,
+        // while ProtectedExtendedData still holds the persisted proportional shipping tax rate (20%).
+        var basket = CreateBasket();
+        basket.LineItems.Add(CreateLineItem(24.99m, 1, 20m)); // £24.99 net -> £29.99 gross
+        basket.SubTotal = 24.99m;
+        basket.Shipping = 4.99m; // £4.99 net -> £5.99 gross @ 20%
+        basket.Tax = 6.00m;      // £5.00 product tax + £1.00 shipping tax
+        basket.Discount = 0m;
+        basket.Total = 35.98m;   // £29.99 + £5.99
+        basket.EffectiveShippingTaxRate = null;
+        basket.SetProtectedExtendedData(new Dictionary<string, string>
+        {
+            [Core.Constants.ExtendedDataKeys.EffectiveShippingTaxRate] = "20"
+        });
+
+        var displayContext = new StorefrontDisplayContext(
+            CurrencyCode: "GBP",
+            CurrencySymbol: "£",
+            DecimalPlaces: 2,
+            ExchangeRate: 1m,
+            StoreCurrencyCode: "GBP",
+            DisplayPricesIncTax: true,
+            TaxCountryCode: "GB",
+            TaxRegionCode: null,
+            IsShippingTaxable: true,
+            ShippingTaxRate: null); // Proportional shipping tax mode
+
+        // Act
+        var result = basket.GetDisplayAmounts(displayContext, _currencyService);
+
+        // Assert - shipping displays tax-inclusive (£5.99) and sums cleanly to £35.98
+        result.TaxInclusiveSubTotal.ShouldBe(29.99m);
+        result.TaxInclusiveShipping.ShouldBe(5.99m);
+        result.Total.ShouldBe(35.98m);
+        (result.TaxInclusiveSubTotal + result.TaxInclusiveShipping).ShouldBe(result.Total);
+    }
+
     #endregion
 
     #region Tax-Inclusive Discount Tests

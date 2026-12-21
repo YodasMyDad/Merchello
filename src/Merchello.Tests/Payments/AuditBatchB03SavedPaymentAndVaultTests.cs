@@ -521,8 +521,9 @@ public class AuditBatchB03SavedPaymentAndVaultTests : IClassFixture<ServiceTestF
         var r6 = await controller.TestVaultConfirm(settingId, new TestVaultConfirmRequestDto { SetupSessionId = "seti_123" });
         var r7 = await controller.TestVaultCharge(settingId, new TestVaultChargeRequestDto { ProviderMethodId = "pm_123", Amount = 10m });
         var r8 = await controller.TestVaultDelete(settingId, "pm_123", "cus_123");
+        var r9 = await controller.GetTestExpressConfig(settingId, "paypal", 10m);
 
-        IActionResult[] allResults = [r1, r2, r3, r4, r5, r6, r7, r8];
+        IActionResult[] allResults = [r1, r2, r3, r4, r5, r6, r7, r8, r9];
         foreach (var result in allResults)
         {
             result.ShouldBeOfType<BadRequestObjectResult>();

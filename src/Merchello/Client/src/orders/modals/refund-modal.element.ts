@@ -4,7 +4,7 @@ import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getStoreSettings } from "@api/store-settings.js";
 import { formatCurrency, formatShortDate, getCurrencyStep } from "@shared/utils/formatting.js";
-import type { RefundPreviewDto } from "@orders/types/order.types.js";
+import { PaymentType, type RefundPreviewDto } from "@orders/types/order.types.js";
 import type { RefundModalData, RefundModalValue } from "@orders/modals/refund-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
@@ -320,7 +320,28 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
       payment.currencyCode.toUpperCase() !== storeCurrencyCode.toUpperCase()
     );
     const refundableAmount = this._effectiveRefundableAmount;
-    const alreadyRefunded = Math.max(0, payment.amount - refundableAmount);
+    const hasExplicitReversalBreakdown =
+      payment.refundedAmount !== undefined ||
+      payment.chargedBackAmount !== undefined ||
+      Array.isArray(payment.refunds);
+    const derivedRefunded =
+      payment.refunds
+        ?.filter(
+          (r) =>
+            r.isPaymentSuccessful &&
+            (r.paymentType === PaymentType.Refund || r.paymentType === PaymentType.PartialRefund),
+        )
+        .reduce((sum, r) => sum + Math.abs(r.amount), 0) ?? 0;
+    const derivedChargedBack =
+      payment.refunds
+        ?.filter((r) => r.isPaymentSuccessful && r.paymentType === PaymentType.Chargeback)
+        .reduce((sum, r) => sum + Math.abs(r.amount), 0) ?? 0;
+    const chargedBackAmount = payment.chargedBackAmount ?? derivedChargedBack;
+    const alreadyRefunded =
+      payment.refundedAmount ??
+      (hasExplicitReversalBreakdown
+        ? derivedRefunded
+        : Math.max(0, payment.amount - refundableAmount));
     const exceedsRefundable = Number.isFinite(this._amount) && this._amount > refundableAmount;
     const preview = this._preview;
     const isRefundLimitExceeded = Boolean(preview?.isRefundLimitExceeded);
@@ -378,6 +399,14 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
                   <div class="info-row">
                     <span>${localizeTerm(this, "merchelloOrders_alreadyRefundedLabel", "Already Refunded:")}</span>
                     <span>-${formatCurrency(alreadyRefunded, payment.currencyCode, payment.currencySymbol)}</span>
+                  </div>
+                `
+              : nothing}
+            ${chargedBackAmount > 0
+              ? html`
+                  <div class="info-row charged-back-row">
+                    <span>${localizeTerm(this, "merchelloOrders_chargedBackLabel", "Charged Back:")}</span>
+                    <span>-${formatCurrency(chargedBackAmount, payment.currencyCode, payment.currencySymbol)}</span>
                   </div>
                 `
               : nothing}
@@ -783,6 +812,11 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
       margin-top: var(--uui-size-space-2);
       padding-top: var(--uui-size-space-2);
       border-top: 1px solid var(--uui-color-border);
+    }
+
+    .info-row.charged-back-row {
+      color: var(--uui-color-danger);
+      font-weight: 500;
     }
 
     .mono {

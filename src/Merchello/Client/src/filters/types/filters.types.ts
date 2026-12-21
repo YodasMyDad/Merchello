@@ -51,3 +51,23 @@ export interface UpdateFilterDto {
 export interface AssignFiltersDto {
   filterIds: string[];
 }
+
+/** Aggregated filter assignment count for a single filter across a product root's variants */
+export interface ProductRootFilterAssignmentDto {
+  filterId: string;
+  assignedVariantCount: number;
+}
+
+/** Aggregated filter assignment summary across all variants of a product root */
+export interface ProductRootFiltersSummaryDto {
+  productRootId: string;
+  totalVariantCount: number;
+  filterAssignments: ProductRootFilterAssignmentDto[];
+}
+
+/** Delta request for batch-applying or removing filters across variants of a product root */
+export interface BatchUpdateProductRootFiltersDto {
+  addFilterIds: string[];
+  removeFilterIds: string[];
+  variantIds?: string[];
+}

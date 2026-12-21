@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.ExchangeRates.Models;
@@ -245,7 +246,7 @@ public class ExchangeRateProviderManager(
         async Task<bool> PersistAsync()
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            var saved = await scope.ExecuteWithContextAsync(async db =>
+            var saved = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var allSettings = await db.ProviderConfigurations
                     .OfType<ExchangeRateProviderSetting>()
@@ -277,7 +278,8 @@ public class ExchangeRateProviderManager(
                             {
                                 StoreId = targetStoreId,
                                 ProviderKey = globalSetting.ProviderKey,
-                                SettingsJson = globalSetting.SettingsJson,
+                                // Never clone global credentials into a store shadow or override row.
+                                SettingsJson = null,
                                 IsEnabled = false,
                                 CreateDate = DateTime.UtcNow,
                                 UpdateDate = DateTime.UtcNow
@@ -298,17 +300,12 @@ public class ExchangeRateProviderManager(
 
                 if (target == null)
                 {
-                    var inheritedGlobal = targetStoreId.HasValue
-                        ? await db.ProviderConfigurations
-                            .OfType<ExchangeRateProviderSetting>()
-                            .AsNoTracking()
-                            .FirstOrDefaultAsync(s => s.StoreId == null && s.ProviderKey == normalizedAlias, cancellationToken)
-                        : null;
                     target = new ExchangeRateProviderSetting
                     {
                         StoreId = targetStoreId,
                         ProviderKey = normalizedAlias,
-                        SettingsJson = inheritedGlobal?.SettingsJson,
+                        // Never clone global credentials into a store shadow or override row.
+                        SettingsJson = null,
                         IsEnabled = true,
                         CreateDate = DateTime.UtcNow,
                         UpdateDate = DateTime.UtcNow
@@ -366,7 +363,7 @@ public class ExchangeRateProviderManager(
         async Task<bool> PersistAsync()
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            var saved = await scope.ExecuteWithContextAsync(async db =>
+            var saved = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var allSettings = await db.ProviderConfigurations
                     .OfType<ExchangeRateProviderSetting>()
@@ -584,12 +581,9 @@ public class ExchangeRateProviderManager(
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
-        _cacheLock.Wait();
-        try
-        {
-            DisposeProviders();
-        }
-        finally
+        DisposeProviders();
+
+        if (_cacheLock.Wait(0))
         {
             _cacheLock.Release();
             _cacheLock.Dispose();

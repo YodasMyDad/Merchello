@@ -1,6 +1,7 @@
 using Merchello.Core.Caching;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Markets.Dtos;
 using Merchello.Core.Markets.Factories;
 using Merchello.Core.Markets.Models;
@@ -143,7 +144,7 @@ public class MarketService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var saved = await scope.ExecuteWithContextAsync(async db =>
+            var saved = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var duplicate = await db.Markets.AnyAsync(
                     m => m.StoreId == storeId && m.Alias == market.Alias,
@@ -203,7 +204,7 @@ public class MarketService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var updated = await scope.ExecuteWithContextAsync(async db =>
+            var updated = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var market = await db.Markets
                     .ApplyStoreScope(storeContext, m => m.StoreId)
@@ -277,7 +278,7 @@ public class MarketService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var deleted = await scope.ExecuteWithContextAsync(async db =>
+            var deleted = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var market = await db.Markets
                     .ApplyStoreScope(storeContext, m => m.StoreId)

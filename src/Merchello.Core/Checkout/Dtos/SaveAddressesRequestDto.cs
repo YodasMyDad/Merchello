@@ -44,4 +44,10 @@ public class SaveAddressesRequestDto
     /// When provided, a member account will be created and linked to the customer.
     /// </summary>
     public string? Password { get; set; }
+
+    /// <summary>
+    /// When true, checkout is in Click &amp; Collect local pickup mode, so shipping address
+    /// fields are supplied by the selected pickup warehouse rather than the shopper.
+    /// </summary>
+    public bool IsLocalPickup { get; set; }
 }

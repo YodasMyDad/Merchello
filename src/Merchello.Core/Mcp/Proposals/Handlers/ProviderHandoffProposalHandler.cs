@@ -43,6 +43,9 @@ public class ProviderHandoffProposalHandler(
 
     public bool RequiresTypedConfirm => true;
 
+    public bool RequiresGlobalResourceAuthorization(JsonElement payload, IStoreContext? storeContext) =>
+        ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext) == null;
+
     public string? BuildConfirmationPhrase(McpProposalPreview preview) => "SAVE PROVIDER";
 
     public async Task<CrudResult<McpStagedProposalData>> StageAsync(

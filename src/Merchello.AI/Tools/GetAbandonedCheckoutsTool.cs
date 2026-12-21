@@ -66,12 +66,14 @@ public sealed class GetAbandonedCheckoutsTool(
 
         var page = Math.Max(1, args.Page);
         var pageSize = Math.Clamp(args.PageSize, 1, 50);
+        var canReadCustomerPii = authorizer.HasPermission(MerchelloPermissions.Customers.Read);
 
         var abandonedCheckoutService = scope.ServiceProvider.GetRequiredService<IAbandonedCheckoutService>();
         var result = await abandonedCheckoutService.GetPagedAsync(
             new AbandonedCheckoutQueryParameters
             {
                 Search = args.Search,
+                CanSearchCustomerEmail = canReadCustomerPii,
                 Status = statusFilter,
                 MinValue = args.MinValue,
                 Page = page,
@@ -88,7 +90,7 @@ public sealed class GetAbandonedCheckoutsTool(
             {
                 id = a.Id,
                 customerEmailMasked = AbandonedCheckoutService.MaskEmail(a.CustomerEmail),
-                customerName = string.IsNullOrWhiteSpace(a.CustomerName)
+                customerName = !canReadCustomerPii || string.IsNullOrWhiteSpace(a.CustomerName)
                     ? null
                     : MerchelloAIOutputSanitizer.WrapText(a.CustomerName),
                 basketTotal = a.BasketTotal,

@@ -1,0 +1,44 @@
+@using Merchello.Core.Email.Models
+@using Merchello.Core.Notifications.Return
+@using Merchello.Email.Extensions
+@model EmailModel<ReturnReceivedNotification>
+@{
+    var ret = Model.Notification.Return;
+    var invoice = ret.Invoice;
+    var invoiceNumber = invoice?.InvoiceNumber ?? ret.InvoiceId.ToString("N")[..8].ToUpperInvariant();
+    var customerName = !string.IsNullOrWhiteSpace(invoice?.BillingAddress?.Name) ? invoice.BillingAddress.Name : "there";
+}
+
+@Html.Mjml().EmailStart(
+    $"We Received Your Return {ret.RmaNumber}",
+    $"Your returned items for order #{invoiceNumber} have arrived")
+
+@Html.Mjml().Header(Model.Store)
+
+<mj-section>
+  <mj-column>
+    @Html.Mjml().Heading("Return Received")
+    @Html.Mjml().Text($"Hi {customerName},")
+    <mj-text>
+      We have received and inspected your returned items for <strong>@ret.RmaNumber</strong> (order <strong>#@invoiceNumber</strong>).
+      We will process your settlement shortly and send a confirmation once complete.
+    </mj-text>
+  </mj-column>
+</mj-section>
+
+<mj-section padding="10px 20px">
+  <mj-column background-color="#f8f9fa" border-radius="6px" padding="16px">
+    <mj-table>
+      @foreach (var item in ret.LineItems ?? [])
+      {
+      <tr>
+        <td style="padding: 6px 0; color: #333333;">@item.Name</td>
+        <td style="padding: 6px 0; text-align: right;">Received @item.QuantityReceived / @item.QuantityRequested</td>
+      </tr>
+      }
+    </mj-table>
+  </mj-column>
+</mj-section>
+
+@Html.Mjml().Footer(Model.Store)
+@Html.Mjml().EmailEnd()

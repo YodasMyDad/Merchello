@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Asp.Versioning;
 using Merchello.Authorization;
+using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers;
@@ -19,6 +20,8 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Media;
 using Umbraco.Cms.Core.PropertyEditors;
+using Umbraco.Cms.Core.Security;
+using Umbraco.Cms.Core.Security.Authorization;
 using Umbraco.Cms.Core.Services;
 
 namespace Merchello.Controllers;
@@ -36,12 +39,50 @@ public class PaymentProvidersApiController(
     IMerchelloStoreSettingsService? storeSettingsService = null,
     ICurrencyService? currencyService = null,
     ILogger<PaymentProvidersApiController>? logger = null,
-    IStoreContext? storeContext = null) : MerchelloApiControllerBase
+    IStoreContext? storeContext = null,
+    IMerchelloPermissionEvaluator? permissionEvaluator = null,
+    IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null,
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IAuthorizationHelper? authorizationHelper = null) : MerchelloApiControllerBase
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
 
-    private IActionResult? EnsureTestModeEnabled(PaymentProviderSetting setting)
+    private async Task<IActionResult?> EnsureGlobalMutationAllowedAsync(CancellationToken cancellationToken)
     {
+        if (!GlobalResourceAuthorizationHelper.RequiresGlobalMutationAuthorization(storeContext))
+        {
+            return null;
+        }
+
+        var canMutateGlobal = await GlobalResourceAuthorizationHelper.CanMutateGlobalResourceAsync(
+            permissionEvaluator,
+            backOfficeSecurityAccessor,
+            multiStoreService,
+            authorizationHelper,
+            User,
+            cancellationToken);
+        return canMutateGlobal ? null : Forbid();
+    }
+
+    private async Task<IActionResult?> EnsureTestModeAndScopeAllowedAsync(
+        PaymentProviderSetting setting,
+        CancellationToken cancellationToken)
+    {
+        if (GlobalResourceAuthorizationHelper.RequiresGlobalProviderAuthorization(setting.StoreId, storeContext))
+        {
+            var canMutateGlobal = await GlobalResourceAuthorizationHelper.CanMutateGlobalResourceAsync(
+                permissionEvaluator,
+                backOfficeSecurityAccessor,
+                multiStoreService,
+                authorizationHelper,
+                User,
+                cancellationToken);
+            if (!canMutateGlobal)
+            {
+                return Forbid();
+            }
+        }
+
         if (setting.IsTestMode)
         {
             return null;
@@ -52,6 +93,56 @@ public class PaymentProvidersApiController(
             errorCode = "live_mode_blocked",
             message = $"Payment provider '{setting.ProviderAlias}' is in Live mode. Switch the provider to Test mode before executing test actions."
         });
+    }
+
+    private static bool TryValidateSafeExternalHttpUrl(string? url, out string? safeUrl)
+    {
+        safeUrl = null;
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return true;
+        }
+
+        var trimmed = url.Trim();
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) &&
+            (uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+             uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
+        {
+            safeUrl = trimmed;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool TryValidateSafeScriptUrl(string? url, bool allowAppPluginsRelative, out string? safeUrl)
+    {
+        safeUrl = null;
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return true;
+        }
+
+        var trimmed = url.Trim();
+        if (allowAppPluginsRelative &&
+            trimmed.StartsWith("/App_Plugins/", StringComparison.OrdinalIgnoreCase) &&
+            !trimmed.StartsWith("//", StringComparison.Ordinal) &&
+            !trimmed.Contains("..", StringComparison.Ordinal) &&
+            !trimmed.Contains('\\', StringComparison.Ordinal))
+        {
+            safeUrl = trimmed;
+            return true;
+        }
+
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) &&
+            (uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+             (uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && uri.IsLoopback)))
+        {
+            safeUrl = trimmed;
+            return true;
+        }
+
+        return false;
     }
 
     private static string MaskTokenPrefix(string? token)
@@ -160,11 +251,17 @@ public class PaymentProvidersApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<PaymentProviderSettingDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> CreateProviderSetting(
         [FromBody] CreatePaymentProviderDto request,
         CancellationToken cancellationToken = default)
     {
+        if (await EnsureGlobalMutationAllowedAsync(cancellationToken) is { } forbidden)
+        {
+            return forbidden;
+        }
+
         // Verify provider exists
         var provider = await providerManager.GetProviderAsync(request.ProviderAlias, requireEnabled: false, cancellationToken);
         if (provider == null)
@@ -214,12 +311,18 @@ public class PaymentProvidersApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<PaymentProviderSettingDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateProviderSetting(
         Guid id,
         [FromBody] UpdatePaymentProviderDto request,
         CancellationToken cancellationToken = default)
     {
+        if (await EnsureGlobalMutationAllowedAsync(cancellationToken) is { } forbidden)
+        {
+            return forbidden;
+        }
+
         var setting = await providerManager.GetProviderSettingAsync(id, cancellationToken);
         if (setting == null)
         {
@@ -227,6 +330,116 @@ public class PaymentProvidersApiController(
         }
 
         var provider = await providerManager.GetProviderAsync(setting.ProviderAlias, requireEnabled: false, cancellationToken);
+        var nextIsTestMode = request.IsTestMode ?? setting.IsTestMode;
+        var crossingGlobalToStore = ProviderSettingsMaskingHelper.IsCrossingGlobalToStoreOverride(
+            setting.StoreId,
+            storeContext);
+        var testModeChanged = setting.IsTestMode != nextIsTestMode;
+        string? nextConfiguration = null;
+
+        if (request.Configuration == null)
+        {
+            if (setting.HasUnreadableConfiguration)
+            {
+                if (crossingGlobalToStore)
+                {
+                    return BadRequest("Cannot inherit global provider credentials into a store override. Please enter credentials for this store.");
+                }
+
+                if (testModeChanged)
+                {
+                    return BadRequest("Credentials must be re-entered when switching between Live and Test mode.");
+                }
+            }
+
+            if (crossingGlobalToStore || testModeChanged)
+            {
+                var fields = provider != null
+                    ? (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken)).ToList()
+                    : [];
+                var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
+                var existingValues = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(setting.Configuration);
+
+                if (crossingGlobalToStore &&
+                    ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(null, existingValues, sensitiveKeys))
+                {
+                    return BadRequest("Cannot inherit global provider credentials into a store override. Please enter credentials for this store.");
+                }
+
+                if (testModeChanged &&
+                    ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(null, existingValues, sensitiveKeys))
+                {
+                    return BadRequest("Credentials must be re-entered when switching between Live and Test mode.");
+                }
+            }
+
+            setting.PreserveExistingConfiguration = true;
+        }
+        else
+        {
+            var fields = provider != null
+                ? (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken)).ToList()
+                : [];
+            var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
+            var existingValues = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(setting.Configuration);
+            var filteredSubmitted = ProviderSettingsMaskingHelper.FilterToDeclaredKeys(request.Configuration, fields);
+
+            if (setting.HasUnreadableConfiguration)
+            {
+                var missingRequiredSensitive = fields
+                    .Where(f => f.IsRequired && f.IsSensitive && !string.IsNullOrWhiteSpace(f.Key))
+                    .Where(f => !filteredSubmitted.TryGetValue(f.Key, out var submittedVal) ||
+                                string.IsNullOrWhiteSpace(submittedVal) ||
+                                ProviderSettingsMaskingHelper.IsMaskedValue(submittedVal))
+                    .Select(f => f.Label)
+                    .ToList();
+                var hasAnyReenteredSecret = sensitiveKeys.Any(k =>
+                    filteredSubmitted.TryGetValue(k, out var val) &&
+                    !string.IsNullOrWhiteSpace(val) &&
+                    !ProviderSettingsMaskingHelper.IsMaskedValue(val));
+
+                if (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
+                    missingRequiredSensitive.Count > 0 ||
+                    (sensitiveKeys.Count > 0 && !hasAnyReenteredSecret))
+                {
+                    return BadRequest("Stored provider credentials could not be decrypted. Please re-enter credentials before saving configuration changes.");
+                }
+            }
+
+            var targetChanged = ProviderSettingsMaskingHelper.HasConnectionTargetChanged(
+                filteredSubmitted,
+                existingValues,
+                fields);
+
+            if (crossingGlobalToStore &&
+                (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
+                 ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingValues, sensitiveKeys)))
+            {
+                return BadRequest("Cannot inherit global provider credentials into a store override. Please enter credentials for this store.");
+            }
+
+            if (testModeChanged &&
+                (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
+                 ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingValues, sensitiveKeys)))
+            {
+                return BadRequest("Credentials must be re-entered when switching between Live and Test mode.");
+            }
+
+            if (targetChanged &&
+                (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
+                 ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingValues, sensitiveKeys)))
+            {
+                return BadRequest("Credentials must be re-entered when changing the provider target host or domain.");
+            }
+
+            var mergedValues = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
+                filteredSubmitted,
+                (crossingGlobalToStore || targetChanged || testModeChanged || setting.HasUnreadableConfiguration) ? null : existingValues,
+                sensitiveKeys);
+
+            nextConfiguration = JsonSerializer.Serialize(mergedValues);
+            setting.PreserveExistingConfiguration = false;
+        }
 
         if (request.DisplayName != null)
         {
@@ -248,41 +461,9 @@ public class PaymentProvidersApiController(
             setting.IsVaultingEnabled = request.IsVaultingEnabled.Value;
         }
 
-        if (request.Configuration != null)
+        if (nextConfiguration != null)
         {
-            var fields = provider != null
-                ? (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken)).ToList()
-                : [];
-            var filteredSubmitted = ProviderSettingsMaskingHelper.FilterToDeclaredKeys(request.Configuration, fields);
-            var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
-            var existingValues = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(setting.Configuration);
-
-            var crossingGlobalToStore = ProviderSettingsMaskingHelper.IsCrossingGlobalToStoreOverride(
-                setting.StoreId,
-                storeContext);
-            var targetChanged = ProviderSettingsMaskingHelper.HasConnectionTargetChanged(
-                filteredSubmitted,
-                existingValues,
-                fields);
-
-            if (crossingGlobalToStore && ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys))
-            {
-                return BadRequest("Cannot inherit global provider credentials into a store override. Please enter credentials for this store.");
-            }
-
-            if (targetChanged &&
-                (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
-                 ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingValues, sensitiveKeys)))
-            {
-                return BadRequest("Credentials must be re-entered when changing the provider target host or domain.");
-            }
-
-            var mergedValues = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
-                filteredSubmitted,
-                (crossingGlobalToStore || targetChanged) ? null : existingValues,
-                sensitiveKeys);
-
-            setting.Configuration = JsonSerializer.Serialize(mergedValues);
+            setting.Configuration = nextConfiguration;
         }
 
         setting.DateUpdated = DateTime.UtcNow;
@@ -303,9 +484,15 @@ public class PaymentProvidersApiController(
     [HttpDelete("payment-providers/{id:guid}")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteProviderSetting(Guid id, CancellationToken cancellationToken = default)
     {
+        if (await EnsureGlobalMutationAllowedAsync(cancellationToken) is { } forbidden)
+        {
+            return forbidden;
+        }
+
         var result = await providerManager.DeleteProviderSettingAsync(id, cancellationToken);
         if (!result.Success)
         {
@@ -321,12 +508,18 @@ public class PaymentProvidersApiController(
     [HttpPut("payment-providers/{id:guid}/toggle")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<PaymentProviderSettingDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> ToggleProvider(
         Guid id,
         [FromBody] TogglePaymentProviderDto request,
         CancellationToken cancellationToken = default)
     {
+        if (await EnsureGlobalMutationAllowedAsync(cancellationToken) is { } forbidden)
+        {
+            return forbidden;
+        }
+
         var existingSetting = await providerManager.GetProviderSettingAsync(id, cancellationToken);
         var providerAlias = existingSetting?.ProviderAlias;
 
@@ -356,10 +549,16 @@ public class PaymentProvidersApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> ReorderProviders(
         [FromBody] ReorderPaymentProvidersDto request,
         CancellationToken cancellationToken = default)
     {
+        if (await EnsureGlobalMutationAllowedAsync(cancellationToken) is { } forbidden)
+        {
+            return forbidden;
+        }
+
         if (request.OrderedIds == null || request.OrderedIds.Count == 0)
         {
             return BadRequest("OrderedIds is required.");
@@ -393,7 +592,7 @@ public class PaymentProvidersApiController(
             return NotFound("Provider setting not found.");
         }
 
-        if (EnsureTestModeEnabled(setting) is { } testModeError)
+        if (await EnsureTestModeAndScopeAllowedAsync(setting, cancellationToken) is { } testModeError)
         {
             return testModeError;
         }
@@ -442,15 +641,48 @@ public class PaymentProvidersApiController(
             response.IntegrationType = sessionResult.IntegrationType;
             response.IsSuccessful = sessionResult.Success;
             response.SessionId = sessionResult.SessionId;
-            response.RedirectUrl = sessionResult.RedirectUrl;
             response.ClientToken = sessionResult.ClientToken;
             response.ClientSecret = sessionResult.ClientSecret;
-            response.JavaScriptSdkUrl = sessionResult.JavaScriptSdkUrl;
-            response.AdapterUrl = sessionResult.AdapterUrl;
             response.SdkConfiguration = sessionResult.SdkConfiguration;
             response.MethodAlias = sessionResult.MethodAlias;
             response.ErrorMessage = sessionResult.ErrorMessage;
             response.ErrorCode = sessionResult.ErrorCode;
+
+            var unsafeUrlDetected = false;
+            if (TryValidateSafeExternalHttpUrl(sessionResult.RedirectUrl, out var safeRedirectUrl))
+            {
+                response.RedirectUrl = safeRedirectUrl;
+            }
+            else
+            {
+                unsafeUrlDetected = true;
+            }
+
+            if (TryValidateSafeScriptUrl(sessionResult.JavaScriptSdkUrl, allowAppPluginsRelative: false, out var safeJsSdkUrl))
+            {
+                response.JavaScriptSdkUrl = safeJsSdkUrl;
+            }
+            else
+            {
+                unsafeUrlDetected = true;
+            }
+
+            if (TryValidateSafeScriptUrl(sessionResult.AdapterUrl, allowAppPluginsRelative: true, out var safeAdapterUrl))
+            {
+                response.AdapterUrl = safeAdapterUrl;
+            }
+            else
+            {
+                unsafeUrlDetected = true;
+            }
+
+            if (unsafeUrlDetected)
+            {
+                response.IsSuccessful = false;
+                response.ErrorMessage = string.IsNullOrWhiteSpace(response.ErrorMessage)
+                    ? "Provider returned an invalid or unsafe URL."
+                    : response.ErrorMessage;
+            }
 
             if (sessionResult.FormFields != null)
             {
@@ -491,7 +723,7 @@ public class PaymentProvidersApiController(
             return NotFound("Provider setting not found.");
         }
 
-        if (EnsureTestModeEnabled(setting) is { } testModeError)
+        if (await EnsureTestModeAndScopeAllowedAsync(setting, cancellationToken) is { } testModeError)
         {
             return testModeError;
         }
@@ -531,8 +763,10 @@ public class PaymentProvidersApiController(
     /// Get express checkout client configuration for testing.
     /// </summary>
     [HttpGet("payment-providers/{id:guid}/test/express-config")]
-    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<ExpressCheckoutClientConfig>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetTestExpressConfig(
         Guid id,
@@ -544,6 +778,11 @@ public class PaymentProvidersApiController(
         if (setting == null)
         {
             return NotFound("Provider setting not found.");
+        }
+
+        if (await EnsureTestModeAndScopeAllowedAsync(setting, cancellationToken) is { } testModeError)
+        {
+            return testModeError;
         }
 
         var provider = await providerManager.GetProviderAsync(setting.ProviderAlias, requireEnabled: false, cancellationToken);
@@ -564,6 +803,15 @@ public class PaymentProvidersApiController(
             return NotFound("Express checkout not supported for this method.");
         }
 
+        if (!TryValidateSafeScriptUrl(config.SdkUrl, allowAppPluginsRelative: false, out _) ||
+            !TryValidateSafeScriptUrl(config.CustomAdapterUrl, allowAppPluginsRelative: true, out _) ||
+            (config.SdkConfig.TryGetValue("clientSdkUrl", out var clientSdkRaw) &&
+             clientSdkRaw is string clientSdkUrl &&
+             !TryValidateSafeScriptUrl(clientSdkUrl, allowAppPluginsRelative: false, out _)))
+        {
+            return BadRequest("Provider returned an invalid or unsafe script URL.");
+        }
+
         return Ok(config);
     }
 
@@ -571,7 +819,7 @@ public class PaymentProvidersApiController(
     /// Get available webhook event templates for simulation.
     /// </summary>
     [HttpGet("payment-providers/{id:guid}/test/webhook-events")]
-    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrProvidersManage)]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<List<WebhookEventTemplateDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetWebhookEventTemplates(
@@ -622,7 +870,7 @@ public class PaymentProvidersApiController(
             return NotFound("Provider setting not found.");
         }
 
-        if (EnsureTestModeEnabled(setting) is { } testModeError)
+        if (await EnsureTestModeAndScopeAllowedAsync(setting, cancellationToken) is { } testModeError)
         {
             return testModeError;
         }
@@ -657,7 +905,8 @@ public class PaymentProvidersApiController(
                     TransactionId = request.TransactionId ?? $"test_{Guid.NewGuid():N}",
                     InvoiceId = request.InvoiceId ?? Guid.NewGuid(),
                     Amount = request.Amount,
-                    Currency = storeCurrency
+                    Currency = storeCurrency,
+                    DisputeOutcome = request.DisputeOutcome
                 };
 
                 (payload, headers) = await provider.Provider.GenerateTestWebhookPayloadAsync(parameters, cancellationToken);
@@ -734,7 +983,7 @@ public class PaymentProvidersApiController(
             return NotFound("Provider setting not found.");
         }
 
-        if (EnsureTestModeEnabled(setting) is { } testModeError)
+        if (await EnsureTestModeAndScopeAllowedAsync(setting, cancellationToken) is { } testModeError)
         {
             return testModeError;
         }
@@ -771,11 +1020,16 @@ public class PaymentProvidersApiController(
 
             var result = await provider.Provider.CreatePaymentLinkAsync(linkRequest, cancellationToken);
 
+            var paymentUrlValid = TryValidateSafeExternalHttpUrl(result.PaymentUrl, out var safePaymentUrl);
             return Ok(new TestPaymentLinkResultDto
             {
-                Success = result.Success,
-                PaymentUrl = result.PaymentUrl,
-                ErrorMessage = result.ErrorMessage
+                Success = result.Success && paymentUrlValid,
+                PaymentUrl = safePaymentUrl,
+                ErrorMessage = paymentUrlValid
+                    ? result.ErrorMessage
+                    : (string.IsNullOrWhiteSpace(result.ErrorMessage)
+                        ? "Provider returned an invalid or unsafe payment URL."
+                        : result.ErrorMessage)
             });
         }
         catch (Exception ex)
@@ -824,7 +1078,7 @@ public class PaymentProvidersApiController(
             return NotFound("Provider setting not found.");
         }
 
-        if (EnsureTestModeEnabled(setting) is { } testModeError)
+        if (await EnsureTestModeAndScopeAllowedAsync(setting, cancellationToken) is { } testModeError)
         {
             return testModeError;
         }
@@ -856,14 +1110,19 @@ public class PaymentProvidersApiController(
 
             var result = await provider.Provider.CreateVaultSetupSessionAsync(request, cancellationToken);
 
+            var redirectUrlValid = TryValidateSafeExternalHttpUrl(result.RedirectUrl, out var safeVaultRedirectUrl);
             return Ok(new
             {
-                success = result.Success,
+                success = result.Success && redirectUrlValid,
                 setupSessionId = result.SetupSessionId,
                 clientSecret = result.ClientSecret,
-                redirectUrl = result.RedirectUrl,
+                redirectUrl = safeVaultRedirectUrl,
                 providerCustomerId = result.ProviderCustomerId,
-                errorMessage = result.ErrorMessage
+                errorMessage = redirectUrlValid
+                    ? result.ErrorMessage
+                    : (string.IsNullOrWhiteSpace(result.ErrorMessage)
+                        ? "Provider returned an invalid or unsafe redirect URL."
+                        : result.ErrorMessage)
             });
         }
         catch (Exception ex)
@@ -896,7 +1155,7 @@ public class PaymentProvidersApiController(
             return NotFound("Provider setting not found.");
         }
 
-        if (EnsureTestModeEnabled(setting) is { } testModeError)
+        if (await EnsureTestModeAndScopeAllowedAsync(setting, cancellationToken) is { } testModeError)
         {
             return testModeError;
         }
@@ -977,7 +1236,7 @@ public class PaymentProvidersApiController(
             return NotFound("Provider setting not found.");
         }
 
-        if (EnsureTestModeEnabled(setting) is { } testModeError)
+        if (await EnsureTestModeAndScopeAllowedAsync(setting, cancellationToken) is { } testModeError)
         {
             return testModeError;
         }
@@ -1055,7 +1314,7 @@ public class PaymentProvidersApiController(
             return NotFound("Provider setting not found.");
         }
 
-        if (EnsureTestModeEnabled(setting) is { } testModeError)
+        if (await EnsureTestModeAndScopeAllowedAsync(setting, cancellationToken) is { } testModeError)
         {
             return testModeError;
         }
@@ -1199,6 +1458,7 @@ public class PaymentProvidersApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<List<PaymentMethodSettingDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateMethodSetting(
         Guid id,
@@ -1206,6 +1466,11 @@ public class PaymentProvidersApiController(
         [FromBody] UpdatePaymentMethodSettingDto request,
         CancellationToken cancellationToken = default)
     {
+        if (await EnsureGlobalMutationAllowedAsync(cancellationToken) is { } forbidden)
+        {
+            return forbidden;
+        }
+
         var existingSetting = await providerManager.GetProviderSettingAsync(id, cancellationToken);
         var providerAlias = existingSetting?.ProviderAlias;
 
@@ -1231,11 +1496,17 @@ public class PaymentProvidersApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> ReorderMethods(
         Guid id,
         [FromBody] List<string> orderedMethodAliases,
         CancellationToken cancellationToken = default)
     {
+        if (await EnsureGlobalMutationAllowedAsync(cancellationToken) is { } forbidden)
+        {
+            return forbidden;
+        }
+
         if (orderedMethodAliases == null || orderedMethodAliases.Count == 0)
         {
             return BadRequest("orderedMethodAliases is required.");
@@ -1300,7 +1571,7 @@ public class PaymentProvidersApiController(
         };
     }
 
-    private static async Task<PaymentProviderSettingDto> MapToSettingDtoAsync(
+    private async Task<PaymentProviderSettingDto> MapToSettingDtoAsync(
         PaymentProviderSetting setting,
         RegisteredPaymentProvider? provider,
         CancellationToken cancellationToken)
@@ -1326,6 +1597,10 @@ public class PaymentProvidersApiController(
             }
         }
 
+        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        var isStoreOverride = targetStoreId.HasValue && setting.StoreId == targetStoreId.Value;
+        var inheritsGlobal = targetStoreId.HasValue && !setting.StoreId.HasValue;
+
         return new PaymentProviderSettingDto
         {
             Id = setting.Id,
@@ -1334,6 +1609,8 @@ public class PaymentProvidersApiController(
             IsEnabled = setting.IsEnabled,
             IsTestMode = setting.IsTestMode,
             IsVaultingEnabled = setting.IsVaultingEnabled,
+            IsStoreOverride = isStoreOverride,
+            InheritsGlobal = inheritsGlobal,
             Configuration = config,
             SortOrder = setting.SortOrder,
             DateCreated = setting.DateCreated,

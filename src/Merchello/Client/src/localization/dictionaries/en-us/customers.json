@@ -21,6 +21,19 @@
     "openOrdersWarning": "Invoices: %0%. Scrubbing shipping details before fulfillment completes may prevent delivery.",
     "acknowledgeOpenOrdersText": "I understand open orders are in flight and explicitly authorize erasing PII now",
     "anonymiseAndErasePii": "Anonymize & erase PII",
-    "anonymising": "Anonymizing..."
+    "anonymising": "Anonymizing...",
+    "addressRequiredFieldsError": "Name, street address, city, ZIP / postal code, and country are required.",
+    "selectRegion": "Select state / province",
+    "postalCode": "ZIP / Postal code",
+    "marketingSourceAbandonedCheckoutUnsubscribe": "Abandoned cart unsubscribe",
+    "addressRequiredFieldsNoPostalError": "Name, street address, city, and country are required.",
+    "basketTotal": "Cart total",
+    "cancelledOrdersCount": "%0% canceled",
+    "ordersHeadlineWithCancelled": "Orders (%0%, %1% canceled)",
+    "pendingOptInCancelledHeadline": "Pending opt-in canceled",
+    "pendingOptInCancelledMessage": "The pending marketing confirmation has been canceled.",
+    "cannotHardDeleteWithOrdersHint": "Customers with order history cannot be permanently deleted. Use Anonymize / Erase PII (GDPR) above instead.",
+    "topicOrderCancelled": "Order canceled",
+    "topicSubscriptionCancelled": "Subscription canceled"
   }
 }

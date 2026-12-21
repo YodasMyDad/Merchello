@@ -1,4 +1,5 @@
 using Merchello.Core.Locality.Dtos;
+using Merchello.Core.Warehouses.Models;
 
 namespace Merchello.Core.Warehouses.Dtos;
 
@@ -17,4 +18,8 @@ public class CreateWarehouseDto
     public Guid? FulfilmentProviderConfigurationId { get; set; }
 
     public AddressDto? Address { get; set; }
+    public bool AllowLocalPickup { get; set; }
+    public string? PickupInstructions { get; set; }
+    public string? ExpectedReadyTimeLabel { get; set; }
+    public List<WarehousePickupHoursEntry>? PickupOperatingHours { get; set; }
 }

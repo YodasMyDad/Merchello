@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Merchello.Core.ProductFeeds.Models;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Warehouses.Models;
 
@@ -44,8 +45,11 @@ public static partial class ProductFeedValueHelpers
     [GeneratedRegex(@"\n{3,}", RegexOptions.Compiled)]
     private static partial Regex ExcessiveNewlinesRegex();
 
-    public static bool HasValidSale(Product product) =>
-        product.OnSale && product.PreviousPrice.HasValue && product.PreviousPrice.Value > product.Price;
+    public static bool HasValidSale(Product product)
+    {
+        var sale = product.GetEffectiveSalePricing();
+        return sale.IsOnSale && sale.CompareAtPrice.HasValue && sale.CompareAtPrice.Value > sale.EffectivePrice;
+    }
 
     public static string? ResolveSupplierName(ProductRoot root)
     {
@@ -133,12 +137,14 @@ public static partial class ProductFeedValueHelpers
 
         if (root.IsDigitalProduct)
         {
-            return "in_stock";
+            return product.IsPreOrder ? "preorder" : "in_stock";
         }
 
         if (TryResolveExplodedBundleStock(product, root, countryCode, scopeToTargetCountry, runContext, out var bundleHasUntracked, out var bundleTotalStock, out _))
         {
-            return bundleHasUntracked || bundleTotalStock > 0 ? "in_stock" : "out_of_stock";
+            return bundleHasUntracked || bundleTotalStock > 0
+                ? (product.IsPreOrder ? "preorder" : "in_stock")
+                : "out_of_stock";
         }
 
         var allowedWarehouseIds = runContext?.GetState<HashSet<Guid>>(AllowedWarehouseIdsStateKey);
@@ -164,17 +170,27 @@ public static partial class ProductFeedValueHelpers
                 return "out_of_stock";
             }
 
-            return "in_stock";
+            return product.IsPreOrder ? "preorder" : "in_stock";
         }
 
-        var trackedWarehouses = relevantWarehouses.Where(w => w.TrackStock).ToList();
-        if (trackedWarehouses.Count == 0)
+        // Any untracked warehouse OR any tracked warehouse with positive sellable stock fulfills orders immediately.
+        var hasAvailableStock = relevantWarehouses.Any(w => !w.TrackStock || (w.Stock - w.ReservedStock) > 0);
+        if (hasAvailableStock)
         {
-            return "in_stock";
+            return product.IsPreOrder ? "preorder" : "in_stock";
         }
 
-        var hasStock = trackedWarehouses.Any(w => (w.Stock - w.ReservedStock) > 0);
-        return hasStock ? "in_stock" : "out_of_stock";
+        // When no physical stock is on hand, honor backorder / preorder capacity across relevant tracked warehouses.
+        var allowsBackorder = relevantWarehouses.Any(w =>
+            w.TrackStock &&
+            w.AllowBackorder &&
+            (!w.BackorderLimit.HasValue || Math.Max(0, w.ReservedStock - w.Stock) < w.BackorderLimit.Value));
+        if (allowsBackorder)
+        {
+            return product.IsPreOrder ? "preorder" : "backorder";
+        }
+
+        return "out_of_stock";
     }
 
     /// <summary>
@@ -220,14 +236,13 @@ public static partial class ProductFeedValueHelpers
             return 0;
         }
 
-        var tracked = relevantWarehouses.Where(w => w.TrackStock).ToList();
-        if (tracked.Count == 0)
+        if (relevantWarehouses.Count == 0 || relevantWarehouses.Any(w => !w.TrackStock))
         {
             return null;
         }
 
         var total = 0;
-        foreach (var pw in tracked)
+        foreach (var pw in relevantWarehouses)
         {
             var available = pw.Stock - pw.ReservedStock;
             if (available > 0)
@@ -279,14 +294,13 @@ public static partial class ProductFeedValueHelpers
 
         var allowedWarehouseIds = runContext?.GetState<HashSet<Guid>>(AllowedWarehouseIdsStateKey);
         var relevantWarehouses = ResolveRelevantProductWarehousesCore(product, root, countryCode, scopeToTargetCountry, allowedWarehouseIds);
-        var tracked = relevantWarehouses.Where(w => w.TrackStock).ToList();
-        if (tracked.Count == 0)
+        if (relevantWarehouses.Count == 0 || relevantWarehouses.Any(w => !w.TrackStock))
         {
             return "in_stock";
         }
 
         var threshold = Math.Max(1, defaultLowStockThreshold);
-        var anyHealthy = tracked.Any(w =>
+        var anyHealthy = relevantWarehouses.Any(w =>
         {
             var sellable = w.Stock - w.ReservedStock;
             var reorderPoint = w.ReorderPoint ?? threshold;

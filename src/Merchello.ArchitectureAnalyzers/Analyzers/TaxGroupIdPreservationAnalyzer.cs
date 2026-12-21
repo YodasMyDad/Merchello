@@ -1,26 +1,32 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using Merchello.ArchitectureAnalyzers.Diagnostics;
 using Merchello.ArchitectureAnalyzers.Utilities;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace Merchello.ArchitectureAnalyzers.Analyzers;
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class TaxGroupIdPreservationAnalyzer : DiagnosticAnalyzer
 {
-    private static readonly string[] LineItemCreationMethods =
-    [
+    private static readonly ImmutableHashSet<string> LineItemCreationMethods = ImmutableHashSet.Create(
+        StringComparer.Ordinal,
         "CreateFromProduct",
         "CreateForOrder",
         "CreateAddonForOrder",
         "CreateAddonForBasket",
-        "CreateCustomLineItem"
-    ];
+        "CreateCustomLineItem",
+        "CloneForBasketAdd",
+        "CreateProductForOrderEdit",
+        "CreateAddonForOrderEdit",
+        "CreateSubscriptionRenewalLineItem",
+        "CreateForImport",
+        "CreatePaymentFee",
+        "CreateVirtualForEditPreview");
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics
         => [DiagnosticDescriptors.TaxGroupIdPreservation];
@@ -29,62 +35,108 @@ public sealed class TaxGroupIdPreservationAnalyzer : DiagnosticAnalyzer
     {
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.EnableConcurrentExecution();
-        context.RegisterSyntaxNodeAction(AnalyzeMethodDeclaration, SyntaxKind.MethodDeclaration);
+        context.RegisterOperationBlockAction(AnalyzeOperationBlock);
     }
 
-    private static void AnalyzeMethodDeclaration(SyntaxNodeAnalysisContext context)
+    private static void AnalyzeOperationBlock(OperationBlockAnalysisContext context)
     {
-        if (context.Node is not MethodDeclarationSyntax methodDecl)
-        {
-            return;
-        }
-
-        var methodSymbol = context.SemanticModel.GetDeclaredSymbol(methodDecl, context.CancellationToken);
-        if (methodSymbol is null)
-        {
-            return;
-        }
-
         if (AnalyzerUtilities.IsTestAssembly(context.Compilation))
         {
             return;
         }
 
-        var containingType = methodSymbol.ContainingType;
-        if (containingType is null)
+        if (context.OwningSymbol is not IMethodSymbol methodSymbol ||
+            methodSymbol.ContainingType is not INamedTypeSymbol containingType)
         {
             return;
         }
 
-        // Only check in LineItemFactory
-        if (!containingType.Name.Equals("LineItemFactory", StringComparison.Ordinal))
+        var isTrackedLineItemFactoryMethod =
+            containingType.Name.Equals("LineItemFactory", StringComparison.Ordinal) &&
+            LineItemCreationMethods.Contains(methodSymbol.Name);
+
+        var assignedTaxGroupLocals = new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default);
+        var targetCreations = new List<(IObjectCreationOperation Creation, ILocalSymbol? AssignedLocal)>();
+
+        foreach (var root in context.OperationBlocks)
         {
-            return;
+            foreach (var op in root.DescendantsAndSelf())
+            {
+                if (op is ISimpleAssignmentOperation
+                    {
+                        Target: IPropertyReferenceOperation
+                        {
+                            Property.Name: "TaxGroupId",
+                            Instance: ILocalReferenceOperation targetLocal
+                        }
+                    })
+                {
+                    assignedTaxGroupLocals.Add(targetLocal.Local);
+                }
+                else if (op is IObjectCreationOperation creation && creation.Type is INamedTypeSymbol createdType)
+                {
+                    var shouldCheck =
+                        (isTrackedLineItemFactoryMethod && createdType.Name.Equals("LineItem", StringComparison.Ordinal)) ||
+                        createdType.Name.Equals("TaxableLineItem", StringComparison.Ordinal);
+
+                    if (shouldCheck)
+                    {
+                        targetCreations.Add((creation, FindTargetLocal(creation)));
+                    }
+                }
+            }
         }
 
-        // Only check known line item creation methods
-        if (!LineItemCreationMethods.Contains(methodSymbol.Name, StringComparer.Ordinal))
+        foreach (var (creation, assignedLocal) in targetCreations)
         {
-            return;
-        }
+            if (InitializerAssignsTaxGroupId(creation))
+            {
+                continue;
+            }
 
-        // Check if method body references TaxGroupId
-        var body = methodDecl.Body ?? (SyntaxNode?)methodDecl.ExpressionBody;
-        if (body is null)
-        {
-            return;
-        }
+            if (assignedLocal is not null && assignedTaxGroupLocals.Contains(assignedLocal))
+            {
+                continue;
+            }
 
-        var hasTaxGroupIdReference = body.DescendantNodes()
-            .OfType<IdentifierNameSyntax>()
-            .Any(id => id.Identifier.Text == "TaxGroupId");
-
-        if (!hasTaxGroupIdReference)
-        {
             context.ReportDiagnostic(Diagnostic.Create(
                 DiagnosticDescriptors.TaxGroupIdPreservation,
-                methodDecl.Identifier.GetLocation(),
+                creation.Syntax.GetLocation(),
                 methodSymbol.ToDisplayString()));
         }
+    }
+
+    private static bool InitializerAssignsTaxGroupId(IObjectCreationOperation creation)
+    {
+        if (creation.Initializer is null)
+        {
+            return false;
+        }
+
+        foreach (var init in creation.Initializer.Initializers)
+        {
+            if (init is ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property.Name: "TaxGroupId" } })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static ILocalSymbol? FindTargetLocal(IObjectCreationOperation creation)
+    {
+        var parent = creation.Parent;
+        while (parent is IConversionOperation or IParenthesizedOperation)
+        {
+            parent = parent.Parent;
+        }
+
+        return parent switch
+        {
+            IVariableInitializerOperation { Parent: IVariableDeclaratorOperation declarator } => declarator.Symbol,
+            ISimpleAssignmentOperation { Target: ILocalReferenceOperation localRef } => localRef.Local,
+            _ => null
+        };
     }
 }

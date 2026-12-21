@@ -43,6 +43,7 @@ import "@shared/components/merchello-empty-state.element.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 const LABEL_SLOT_COUNT = 5;
@@ -82,21 +83,40 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
   @state() private _customFieldArgsErrors: string[] = [];
   @state() private _customAttributeModes: boolean[] = [];
   @state() private _isSlugManuallyEdited = false;
+  @state() private _isDirty = false;
+  @state() private _selectedOpenAiCountryToAdd = "";
 
   #workspaceContext?: MerchelloProductFeedWorkspaceContext;
   #notificationContext?: UmbNotificationContext;
   #modalManager?: UmbModalManagerContext;
+  #saveShortcut?: MerchelloSaveShortcutController;
   #isConnected = false;
+
+  private get _canWrite(): boolean {
+    return this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite);
+  }
+
+  #onStoreChanged = (): void => {
+    this._preview = undefined;
+    this._lastRebuild = undefined;
+    void this._loadReferenceData();
+    if (!this._isNew && this._feed?.id) {
+      void this.#workspaceContext?.reloadFeed();
+    }
+  };
 
   constructor() {
     super();
-    new MerchelloSaveShortcutController(this, {
+    this.#saveShortcut = new MerchelloSaveShortcutController(this, {
       onSave: () => this._handleSave(),
       canSave: () =>
         !this._isLoading &&
         !this._isSaving &&
         Boolean(this._feed) &&
-        this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite),
+        this._canWrite,
+      isDirty: () => this._isDirty && this._canWrite,
+      sameWorkspacePrefix: () =>
+        this._feed?.id ? `edit/product-feeds/${this._feed.id}` : "edit/product-feeds/create",
     });
     this._initRoutes();
 
@@ -132,10 +152,12 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#onStoreChanged);
     this._loadReferenceData();
   }
 
   override disconnectedCallback(): void {
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#onStoreChanged);
     super.disconnectedCallback();
     this.#isConnected = false;
   }
@@ -266,9 +288,23 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
     };
   }
 
+  private _getFallbackChannelLabel(channel: string): string {
+    if (channel === "openai") return localizeTerm(this, "merchelloFeeds_channelOpenAiFull", "OpenAI (ChatGPT Shopping)");
+    if (channel === "meta") return localizeTerm(this, "merchelloFeeds_channelMetaFull", "Meta (Facebook / Instagram)");
+    if (channel === "tiktok") return localizeTerm(this, "merchelloFeeds_channelTikTokFull", "TikTok Catalog");
+    if (channel === "pinterest") return localizeTerm(this, "merchelloFeeds_channelPinterestFull", "Pinterest Catalog");
+    return localizeTerm(this, "merchelloFeeds_channelGoogleShopping", "Google Shopping");
+  }
+
+  private _getDefaultFormatForChannel(channel: string): string {
+    if (channel === "openai") return "jsonl";
+    if (channel === "meta" || channel === "tiktok" || channel === "pinterest") return "csv";
+    return "xml";
+  }
+
   private _normalizeFeed(feed: ProductFeedDetailDto): ProductFeedDetailDto {
     const channel = feed.channel || "google-shopping";
-    const format = feed.format || (channel === "openai" ? "jsonl" : "xml");
+    const format = feed.format || this._getDefaultFormatForChannel(channel);
     const labelsBySlot = new Map<number, ProductFeedCustomLabelDto>();
     for (const label of feed.customLabels ?? []) {
       if (label.slot < 0 || label.slot >= LABEL_SLOT_COUNT) continue;
@@ -290,7 +326,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
     return {
       ...feed,
       channel,
-      channelLabel: feed.channelLabel || (channel === "openai" ? "OpenAI (ChatGPT Shopping)" : "Google Shopping"),
+      channelLabel: feed.channelLabel || this._getFallbackChannelLabel(channel),
       format,
       formatLabel: feed.formatLabel || format.toUpperCase(),
       supportsPromotions: feed.supportsPromotions ?? channel === "google-shopping",
@@ -336,15 +372,21 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
     this._customFieldArgsErrors = normalized.customFields.map(() => "");
     this._customAttributeModes = normalized.customFields.map(() => false);
     this._isSlugManuallyEdited = this._isSlugOverride(normalized.name, normalized.slug);
+    this._isDirty = false;
   }
 
   private _commitFeed(feed: ProductFeedDetailDto): void {
+    if (!this._canWrite) return;
+    this._isDirty = true;
     this._feed = feed;
   }
 
   private _getTabHref(tab: FeedTab): string {
-    if (!this._routerPath) return `tab/${tab}`;
-    return `${this._routerPath}/tab/${tab}`;
+    let basePath = this._routerPath?.replace(/\/$/, "") ?? "";
+    if (!this._isNew && this._feed?.id && basePath.endsWith("/create")) {
+      basePath = basePath.replace(/\/create$/, `/${this._feed.id}`);
+    }
+    return basePath ? `${basePath}/tab/${tab}` : `tab/${tab}`;
   }
 
   private _getActiveTab(): FeedTab {
@@ -420,18 +462,31 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
     return this._channels.find((c) => c.alias === channel);
   }
 
+  private _isGoogleChannel(): boolean {
+    return (this._feed?.channel || "google-shopping") === "google-shopping";
+  }
+
   private _isOpenAiChannel(): boolean {
     return (this._feed?.channel || "google-shopping") === "openai";
   }
 
+  private _isSocialChannel(): boolean {
+    const channel = this._feed?.channel || "google-shopping";
+    return channel === "meta" || channel === "tiktok" || channel === "pinterest";
+  }
+
   private _supportsPromotions(): boolean {
-    return this._getActiveChannelDescriptor()?.supportsPromotions ?? !this._isOpenAiChannel();
+    return this._getActiveChannelDescriptor()?.supportsPromotions ?? this._isGoogleChannel();
+  }
+
+  private _supportsAutoDiscount(): boolean {
+    return this._getActiveChannelDescriptor()?.supportsAutoDiscount ?? this._isGoogleChannel();
   }
 
   private _setChannel(channelAlias: string): void {
     if (!this._feed || this._feed.channel === channelAlias) return;
     const descriptor = this._channels.find((c) => c.alias === channelAlias);
-    const defaultFormat = descriptor?.defaultFormat ?? (channelAlias === "openai" ? "jsonl" : "xml");
+    const defaultFormat = descriptor?.defaultFormat ?? this._getDefaultFormatForChannel(channelAlias);
     const formatDescriptor = descriptor?.supportedFormats.find((f) => f.alias === defaultFormat);
     const nextOptions = this._normalizeOptions(this._feed.options, channelAlias);
     if (channelAlias === "openai" && this._isNew) {
@@ -441,7 +496,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
     this._commitFeed({
       ...this._feed,
       channel: channelAlias,
-      channelLabel: descriptor?.displayName ?? (channelAlias === "openai" ? "OpenAI (ChatGPT Shopping)" : "Google Shopping"),
+      channelLabel: descriptor?.displayName ?? this._getFallbackChannelLabel(channelAlias),
       format: defaultFormat,
       formatLabel: formatDescriptor?.displayName ?? defaultFormat.toUpperCase(),
       supportsPromotions: descriptor?.supportsPromotions ?? channelAlias === "google-shopping",
@@ -920,7 +975,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
   }
 
   private _addCustomField(): void {
-    if (!this._feed) return;
+    if (!this._feed || !this._canWrite) return;
 
     const next = {
       ...this._feed,
@@ -942,7 +997,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
   }
 
   private _removeCustomField(index: number): void {
-    if (!this._feed) return;
+    if (!this._feed || !this._canWrite) return;
     this._commitFeed({
       ...this._feed,
       customFields: this._feed.customFields.filter((_, i) => i !== index),
@@ -1185,7 +1240,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
       }
     });
 
-    if (!this._isOpenAiChannel() && this._feed.autoDiscountConfig?.isEnabled) {
+    if (this._supportsAutoDiscount() && this._feed.autoDiscountConfig?.isEnabled) {
       if (!this._feed.autoDiscountConfig.googleMerchantId?.trim()) {
         errors.googleMerchantId = localizeTerm(
           this,
@@ -1265,7 +1320,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
 
   private _toRequest(feed: ProductFeedDetailDto): CreateProductFeedDto | UpdateProductFeedDto {
     const channel = feed.channel || "google-shopping";
-    const format = feed.format || (channel === "openai" ? "jsonl" : "xml");
+    const format = feed.format || this._getDefaultFormatForChannel(channel);
     return {
       name: feed.name.trim(),
       slug: feed.slug?.trim() ? feed.slug.trim() : null,
@@ -1315,7 +1370,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
   }
 
   private async _handleSave(): Promise<void> {
-    if (this._isSaving || !this._feed) return;
+    if (this._isSaving || !this._feed || !this._canWrite) return;
     if (!this._reparseArgsForSave() || !this._validate()) {
       this.#notificationContext?.peek("warning", {
         data: {
@@ -1358,6 +1413,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
           ),
         },
       });
+      this.#saveShortcut?.allowNextNavigation();
       replaceToProductFeedDetail(data.id);
       return;
     }
@@ -1442,6 +1498,8 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
         message: localizeTerm(this, "merchelloFeeds_deletedMessage", '"%0%" was deleted.', this._feed.name),
       },
     });
+    this._isDirty = false;
+    this.#saveShortcut?.allowNextNavigation();
     navigateToProductFeedsList();
   }
 
@@ -1454,7 +1512,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
   }
 
   private async _handleRebuild(): Promise<void> {
-    if (this._isRebuilding || !this._feed?.id || this._isNew) return;
+    if (this._isRebuilding || !this._feed?.id || this._isNew || !this._canWrite) return;
 
     this._isRebuilding = true;
     const { data, error } = await MerchelloApi.rebuildProductFeed(this._feed.id);
@@ -1601,18 +1659,25 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
 
   private _renderGeneralTab(): unknown {
     if (!this._feed) return nothing;
+    const canWrite = this._canWrite;
 
     const baseUrl = window.location.origin;
+    const isGoogle = this._isGoogleChannel();
     const isOpenAi = this._isOpenAiChannel();
+    const isSocial = this._isSocialChannel();
+    const activeChannel = this._feed.channel || "google-shopping";
     const supportsPromotions = this._supportsPromotions();
     const channelDescriptor = this._getActiveChannelDescriptor();
+    const channelDisplayName = channelDescriptor?.displayName || this._feed.channelLabel || this._getFallbackChannelLabel(activeChannel);
     const options = this._feed.options;
-    const formatExtension = this._feed.format || (isOpenAi ? "jsonl" : "xml");
-    const productsPath = this._feed.endpointPath || `/api/merchello/feeds/${this._feed.slug}.${formatExtension}`;
-    const gzipPath = this._feed.gzipEndpointPath || `${productsPath}.gz`;
+    const formatExtension = this._feed.format || this._getDefaultFormatForChannel(activeChannel);
+    const liveSlug = (this._feed.slug || "").trim();
+    const expectedLiveProductsPath = liveSlug ? `/api/merchello/feeds/${liveSlug}.${formatExtension}` : "";
+    const productsPath = expectedLiveProductsPath || this._feed.endpointPath || `/api/merchello/feeds/feed.${formatExtension}`;
+    const gzipPath = expectedLiveProductsPath ? `${expectedLiveProductsPath}.gz` : (this._feed.gzipEndpointPath || `${productsPath}.gz`);
     const productsUrl = `${baseUrl}${productsPath}`;
     const gzipUrl = `${baseUrl}${gzipPath}`;
-    const promotionsUrl = `${baseUrl}${this._feed.promotionsEndpointPath || `/api/merchello/feeds/${this._feed.slug}/promotions.xml`}`;
+    const promotionsUrl = `${baseUrl}${liveSlug ? `/api/merchello/feeds/${liveSlug}/promotions.xml` : (this._feed.promotionsEndpointPath || "/api/merchello/feeds/feed/promotions.xml")}`;
 
     const productsSnapshotStatus = this._feed.hasProductSnapshot
       ? { label: localizeTerm(this, "merchelloFeeds_snapshotReady", "Ready"), color: "positive" as const }
@@ -1630,6 +1695,9 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
       ? this._channels
       : [
           { alias: "google-shopping", displayName: localizeTerm(this, "merchelloFeeds_channelGoogleShopping", "Google Shopping") },
+          { alias: "meta", displayName: localizeTerm(this, "merchelloFeeds_channelMetaFull", "Meta (Facebook / Instagram)") },
+          { alias: "tiktok", displayName: localizeTerm(this, "merchelloFeeds_channelTikTokFull", "TikTok Catalog") },
+          { alias: "pinterest", displayName: localizeTerm(this, "merchelloFeeds_channelPinterestFull", "Pinterest Catalog") },
           { alias: "openai", displayName: localizeTerm(this, "merchelloFeeds_channelOpenAiFull", "OpenAI (ChatGPT Shopping)") },
         ]).map((c) => ({
       name: c.displayName,
@@ -1660,13 +1728,31 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             description: localizeTerm(this, "merchelloFeeds_formatTsvDesc", "Tab-delimited text."),
           },
         ]
-      : [
-          {
-            alias: "xml",
-            displayName: localizeTerm(this, "merchelloFeeds_formatXml", "XML (RSS 2.0)"),
-            description: localizeTerm(this, "merchelloFeeds_formatXmlDesc", "Google Merchant Center RSS 2.0 XML."),
-          },
-        ]);
+      : isSocial
+        ? [
+            {
+              alias: "csv",
+              displayName: localizeTerm(this, "merchelloFeeds_formatCsv", "CSV (Comma-Separated)"),
+              description: localizeTerm(this, "merchelloFeeds_formatCsvDesc", "RFC 4180 CSV."),
+            },
+            {
+              alias: "tsv",
+              displayName: localizeTerm(this, "merchelloFeeds_formatTsv", "TSV (Tab-Separated)"),
+              description: localizeTerm(this, "merchelloFeeds_formatTsvDesc", "Tab-delimited text."),
+            },
+            {
+              alias: "xml",
+              displayName: localizeTerm(this, "merchelloFeeds_formatXml", "XML (RSS 2.0)"),
+              description: localizeTerm(this, "merchelloFeeds_formatXmlDesc", "RSS 2.0 XML with g: namespace."),
+            },
+          ]
+        : [
+            {
+              alias: "xml",
+              displayName: localizeTerm(this, "merchelloFeeds_formatXml", "XML (RSS 2.0)"),
+              description: localizeTerm(this, "merchelloFeeds_formatXmlDesc", "Google Merchant Center RSS 2.0 XML."),
+            },
+          ]);
 
     const formatOptions = availableFormats.map((f) => ({
       name: f.displayName,
@@ -1684,12 +1770,12 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
 
     const productIdSourceOptions = [
       {
-        name: localizeTerm(this, "merchelloFeeds_idSourceGuid", "Merchello Product ID (GUID — default)"),
+        name: localizeTerm(this, "merchelloFeeds_idSourceInternal", "Internal Product ID (default)"),
         value: "productId",
         selected: options.productIdSource !== "sku",
       },
       {
-        name: localizeTerm(this, "merchelloFeeds_idSourceSku", "Variant SKU (falls back to GUID if blank)"),
+        name: localizeTerm(this, "merchelloFeeds_idSourceSkuClean", "Variant SKU (falls back to internal ID if blank)"),
         value: "sku",
         selected: options.productIdSource === "sku",
       },
@@ -1748,7 +1834,161 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
       { name: falseLabel, value: "false", selected: val === false },
     ];
 
+    const googlePromotionDestinations = [
+      {
+        value: "Shopping_ads",
+        label: localizeTerm(this, "merchelloFeeds_destShoppingAds", "Shopping Ads"),
+      },
+      {
+        value: "Free_listings",
+        label: localizeTerm(this, "merchelloFeeds_destFreeListings", "Free Listings"),
+      },
+      {
+        value: "Local_inventory_ads",
+        label: localizeTerm(this, "merchelloFeeds_destLocalInventoryAds", "Local Inventory Ads"),
+      },
+    ];
+
+    const selectedOpenAiCountries = options.openAi.targetCountries ?? [];
+    const availableOpenAiCountries = this._countries.filter((c) => !selectedOpenAiCountries.includes(c.code));
+
     return html`
+      ${!this._isNew
+        ? html`
+            <uui-box headline=${localizeTerm(this, "merchelloFeeds_sectionFeedUrlsAndStatus", "Feed URLs & Status")}>
+              <div class="form-stack">
+                <div class="status-grid status-grid-banner">
+                  <div>
+                    <strong>${localizeTerm(this, "merchelloFeeds_statusLastGenerated", "Last generated:")}</strong>
+                    <span>${this._feed.lastGeneratedUtc ? formatRelativeDate(this._feed.lastGeneratedUtc) : localizeTerm(this, "merchelloCommon_never", "Never")}</span>
+                  </div>
+                  <div>
+                    <strong>${localizeTerm(this, "merchelloFeeds_statusProductsSnapshot", "Products snapshot:")}</strong>
+                    <uui-tag
+                      class=${productsSnapshotStatus.color === "warning" ? "warning-tag" : ""}
+                      color=${productsSnapshotStatus.color}>
+                      ${productsSnapshotStatus.label}
+                    </uui-tag>
+                  </div>
+                  ${supportsPromotions
+                    ? html`
+                        <div>
+                          <strong>${localizeTerm(this, "merchelloFeeds_statusPromotionsSnapshot", "Promotions snapshot:")}</strong>
+                          <uui-tag
+                            class=${promotionsSnapshotStatus.color === "warning" ? "warning-tag" : ""}
+                            color=${promotionsSnapshotStatus.color}>
+                            ${promotionsSnapshotStatus.label}
+                          </uui-tag>
+                        </div>
+                      `
+                    : nothing}
+                </div>
+
+                ${this._feed.lastGenerationError
+                  ? html`
+                      <div class="error-inline">
+                        <uui-icon name="icon-alert"></uui-icon>
+                        <span>${this._feed.lastGenerationError}</span>
+                      </div>
+                    `
+                  : nothing}
+
+                <umb-property-layout
+                  label=${localizeTerm(this, "merchelloFeeds_labelProductsEndpoint", "Products Endpoint (%0%)", formatExtension.toUpperCase())}>
+                  <div slot="editor" class="url-row">
+                    <uui-input
+                      label=${localizeTerm(this, "merchelloFeeds_labelProductsEndpointAria", "Products endpoint URL")}
+                      .value=${productsUrl}
+                      readonly></uui-input>
+                    <uui-button
+                      look="secondary"
+                      compact
+                      label=${localizeTerm(this, "merchelloFeeds_copyProductsUrlAria", "Copy products URL")}
+                      @click=${() => this._copyToClipboard(productsUrl, localizeTerm(this, "merchelloFeeds_productsUrlCopied", "Products URL copied."))}>
+                      ${localizeTerm(this, "merchelloCommon_copy", "Copy")}
+                    </uui-button>
+                    <uui-button
+                      look="secondary"
+                      compact
+                      label=${localizeTerm(this, "merchelloFeeds_openProductsUrlAria", "Open products URL")}
+                      href=${productsUrl}
+                      target="_blank"
+                      rel="noopener">
+                      ${localizeTerm(this, "merchelloFeeds_openButton", "Open")}
+                    </uui-button>
+                  </div>
+                </umb-property-layout>
+
+                <umb-property-layout
+                  label=${localizeTerm(this, "merchelloFeeds_labelGzipArchive", "Gzip Archive (%0%.GZ)", formatExtension.toUpperCase())}
+                  description=${isOpenAi
+                    ? localizeTerm(this, "merchelloFeeds_descGzipOpenAi", "Compressed snapshot ready for OpenAI SFTP or bulk upload ingestion.")
+                    : localizeTerm(this, "merchelloFeeds_descGzipGoogle", "Compressed archive of the generated product feed.")}>
+                  <div slot="editor" class="url-row">
+                    <uui-input
+                      label=${localizeTerm(this, "merchelloFeeds_labelGzipEndpointAria", "Gzip endpoint URL")}
+                      .value=${gzipUrl}
+                      readonly></uui-input>
+                    <uui-button
+                      look="secondary"
+                      compact
+                      label=${localizeTerm(this, "merchelloFeeds_copyGzipUrlAria", "Copy gzip URL")}
+                      @click=${() => this._copyToClipboard(gzipUrl, localizeTerm(this, "merchelloFeeds_gzipUrlCopied", "Gzip feed URL copied."))}>
+                      ${localizeTerm(this, "merchelloCommon_copy", "Copy")}
+                    </uui-button>
+                    <uui-button
+                      look="secondary"
+                      compact
+                      label=${localizeTerm(this, "merchelloFeeds_downloadGzipAria", "Download gzip feed")}
+                      href=${gzipUrl}
+                      target="_blank"
+                      rel="noopener">
+                      ${localizeTerm(this, "merchelloCommon_download", "Download")}
+                    </uui-button>
+                  </div>
+                </umb-property-layout>
+
+                ${supportsPromotions
+                  ? html`
+                      <umb-property-layout label=${localizeTerm(this, "merchelloFeeds_labelPromotionsEndpoint", "Promotions Endpoint (XML)")}>
+                        <div slot="editor" class="url-row">
+                          <uui-input
+                            label=${localizeTerm(this, "merchelloFeeds_labelPromotionsEndpointAria", "Promotions endpoint URL")}
+                            .value=${promotionsUrl}
+                            readonly></uui-input>
+                          <uui-button
+                            look="secondary"
+                            compact
+                            label=${localizeTerm(this, "merchelloFeeds_copyPromotionsUrlAria", "Copy promotions URL")}
+                            @click=${() => this._copyToClipboard(promotionsUrl, localizeTerm(this, "merchelloFeeds_promotionsUrlCopied", "Promotions URL copied."))}>
+                            ${localizeTerm(this, "merchelloCommon_copy", "Copy")}
+                          </uui-button>
+                          <uui-button
+                            look="secondary"
+                            compact
+                            label=${localizeTerm(this, "merchelloFeeds_openPromotionsUrlAria", "Open promotions URL")}
+                            href=${promotionsUrl}
+                            target="_blank"
+                            rel="noopener">
+                            ${localizeTerm(this, "merchelloFeeds_openButton", "Open")}
+                          </uui-button>
+                        </div>
+                      </umb-property-layout>
+                    `
+                  : nothing}
+
+                <p class="hint">
+                  ${localizeTerm(
+                    this,
+                    "merchelloFeeds_hintSnapshotsCache",
+                    "Snapshots are cached feed outputs used for public feed responses and fallback behaviour. They are created during rebuild, scheduled refresh, or when feed URLs are requested.",
+                  )}
+                </p>
+              </div>
+            </uui-box>
+          `
+        : nothing}
+
       <uui-box headline=${localizeTerm(this, "merchelloFeeds_sectionChannelGeneral", "Channel & General Settings")}>
         <div class="form-stack">
           <umb-property-layout
@@ -1758,6 +1998,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             <uui-select
               slot="editor"
               label=${localizeTerm(this, "merchelloFeeds_labelFeedChannel", "Feed Channel")}
+              ?disabled=${!canWrite}
               .options=${channelOptions}
               @change=${(event: Event) => this._setChannel((event.target as HTMLSelectElement).value)}>
             </uui-select>
@@ -1770,6 +2011,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             <uui-select
               slot="editor"
               label=${localizeTerm(this, "merchelloFeeds_labelOutputFormat", "Output Format")}
+              ?disabled=${!canWrite}
               .options=${formatOptions}
               @change=${(event: Event) => this._setFormat((event.target as HTMLSelectElement).value)}>
             </uui-select>
@@ -1785,10 +2027,19 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             <uui-input
               slot="editor"
               label=${localizeTerm(this, "merchelloFeeds_labelSlug", "Slug")}
+              ?disabled=${!canWrite}
               .value=${this._feed.slug ?? ""}
               @input=${(event: Event) => this._handleSlugInput((event.target as HTMLInputElement).value)}
               maxlength="200"
-              placeholder=${isOpenAi ? "openai-shopping-us" : "google-shopping-us"}>
+              placeholder=${isOpenAi
+                ? "openai-shopping-us"
+                : activeChannel === "meta"
+                  ? "meta-catalog-us"
+                  : activeChannel === "tiktok"
+                    ? "tiktok-catalog-us"
+                    : activeChannel === "pinterest"
+                      ? "pinterest-catalog-us"
+                      : "google-shopping-us"}>
             </uui-input>
           </umb-property-layout>
 
@@ -1797,10 +2048,31 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
               slot="editor"
               label=${localizeTerm(this, "merchelloFeeds_labelFeedEnabled", "Feed enabled")}
               ?checked=${this._feed.isEnabled}
+              ?disabled=${!canWrite}
               @change=${(event: Event) => this._setGeneralField("isEnabled", (event.target as HTMLInputElement).checked)}>
               ${localizeTerm(this, "merchelloFeeds_labelFeedEnabled", "Feed enabled")}
             </uui-toggle>
           </umb-property-layout>
+
+          ${isSocial
+            ? html`
+                <p class="hint">
+                  ${localizeTerm(
+                    this,
+                    "merchelloFeeds_socialCatalogNote",
+                    '%0% feeds automatically emit plain-text descriptions and space-separated availability values ("in stock" / "out of stock") matching the platform catalog specification.',
+                    channelDisplayName,
+                  )}
+                  ${activeChannel === "tiktok"
+                    ? ` ${localizeTerm(
+                        this,
+                        "merchelloFeeds_tikTokSkuIdNote",
+                        "TikTok Catalog feeds emit item identifiers in the required SKU ID field.",
+                      )}`
+                    : ""}
+                </p>
+              `
+            : nothing}
         </div>
       </uui-box>
 
@@ -1823,6 +2095,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                   <uui-select
                     slot="editor"
                     label=${localizeTerm(this, "merchelloCommon_country", "Country")}
+                    ?disabled=${!canWrite}
                     .options=${countryOptions}
                     @change=${(event: Event) => this._setGeneralField("countryCode", (event.target as HTMLSelectElement).value)}
                     ?invalid=${!!this._validationErrors.countryCode}>
@@ -1832,6 +2105,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                   <uui-input
                     slot="editor"
                     label=${localizeTerm(this, "merchelloFeeds_labelCountryCode", "Country code")}
+                    ?disabled=${!canWrite}
                     .value=${this._feed.countryCode}
                     maxlength="2"
                     @input=${(event: Event) =>
@@ -1850,6 +2124,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             <uui-input
               slot="editor"
               label=${localizeTerm(this, "merchelloFeeds_labelCurrencyCode", "Currency code")}
+              ?disabled=${!canWrite}
               .value=${this._feed.currencyCode}
               maxlength="3"
               @input=${(event: Event) =>
@@ -1867,6 +2142,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             <uui-input
               slot="editor"
               label=${localizeTerm(this, "merchelloFeeds_labelLanguageCode", "Language code")}
+              ?disabled=${!canWrite}
               .value=${this._feed.languageCode}
               maxlength="10"
               @input=${(event: Event) =>
@@ -1889,6 +2165,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
               slot="editor"
               label=${localizeTerm(this, "merchelloFeeds_labelIncludeTaxInPrice", "Include Tax In Price")}
               ?checked=${this._feed.includeTaxInPrice}
+              ?disabled=${!canWrite}
               @change=${(event: Event) =>
                 this._setGeneralField("includeTaxInPrice", (event.target as HTMLInputElement).checked)}>
               <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelIncludeTaxInPrice", "Include Tax In Price")}</uui-visually-hidden>
@@ -1900,12 +2177,13 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             description=${localizeTerm(
               this,
               "merchelloFeeds_descEmitSalePrice",
-              "Swap regular price to PreviousPrice and emit sale_price when a valid sale is active.",
+              "Include both regular price and promotional sale price when a valid sale is active.",
             )}>
             <uui-toggle
               slot="editor"
               label=${localizeTerm(this, "merchelloFeeds_labelEmitSalePrice", "Emit Sale Price")}
               ?checked=${options.includeSalePrice}
+              ?disabled=${!canWrite}
               @change=${(event: Event) => this._setOptionField("includeSalePrice", (event.target as HTMLInputElement).checked)}>
               <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelEmitSalePrice", "Emit Sale Price")}</uui-visually-hidden>
             </uui-toggle>
@@ -1922,24 +2200,32 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
               slot="editor"
               label=${localizeTerm(this, "merchelloFeeds_labelScopeStockToCountry", "Scope Stock to Target Country")}
               ?checked=${options.scopeStockToTargetCountry}
+              ?disabled=${!canWrite}
               @change=${(event: Event) => this._setOptionField("scopeStockToTargetCountry", (event.target as HTMLInputElement).checked)}>
               <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelScopeStockToCountry", "Scope Stock to Target Country")}</uui-visually-hidden>
             </uui-toggle>
           </umb-property-layout>
 
-          ${isOpenAi
+          ${isOpenAi || isSocial
             ? html`
                 <umb-property-layout
                   label=${localizeTerm(this, "merchelloFeeds_labelIncludeInventoryQty", "Include Inventory Quantity")}
-                  description=${localizeTerm(
-                    this,
-                    "merchelloFeeds_descIncludeInventoryQty",
-                    "Emit numeric sellable stock in OpenAI's inventory_quantity field for tracked items.",
-                  )}>
+                  description=${isOpenAi
+                    ? localizeTerm(
+                        this,
+                        "merchelloFeeds_descIncludeInventoryQty",
+                        "Emit numeric sellable stock counts for tracked items in OpenAI feeds.",
+                      )
+                    : localizeTerm(
+                        this,
+                        "merchelloFeeds_descIncludeInventoryQtySocial",
+                        "Emit numeric sellable stock counts for tracked items.",
+                      )}>
                   <uui-toggle
                     slot="editor"
                     label=${localizeTerm(this, "merchelloFeeds_labelIncludeInventoryQty", "Include Inventory Quantity")}
                     ?checked=${options.includeInventoryQuantity}
+                    ?disabled=${!canWrite}
                     @change=${(event: Event) => this._setOptionField("includeInventoryQuantity", (event.target as HTMLInputElement).checked)}>
                     <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelIncludeInventoryQty", "Include Inventory Quantity")}</uui-visually-hidden>
                   </uui-toggle>
@@ -1952,32 +2238,6 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
       <uui-box headline=${localizeTerm(this, "merchelloFeeds_sectionProductContent", "Product Content, Identifiers & Tracking")}>
         <div class="grid two-col-grid">
           <umb-property-layout
-            label=${localizeTerm(this, "merchelloFeeds_labelItemIdSource", "Item ID Source")}
-            description=${localizeTerm(
-              this,
-              "merchelloFeeds_descItemIdSource",
-              "Identifier emitted for g:id (Google) or item_id (OpenAI). Keep stable once submitted.",
-            )}>
-            <uui-select
-              slot="editor"
-              label=${localizeTerm(this, "merchelloFeeds_labelItemIdSource", "Item ID Source")}
-              .options=${productIdSourceOptions}
-              @change=${(event: Event) => this._setOptionField("productIdSource", (event.target as HTMLSelectElement).value)}>
-            </uui-select>
-          </umb-property-layout>
-
-          <umb-property-layout
-            label=${localizeTerm(this, "merchelloFeeds_labelMpnSource", "MPN Source")}
-            description=${localizeTerm(this, "merchelloFeeds_descMpnSource", "Which SKU field populates Manufacturer Part Number (mpn).")}>
-            <uui-select
-              slot="editor"
-              label=${localizeTerm(this, "merchelloFeeds_labelMpnSource", "MPN Source")}
-              .options=${mpnSourceOptions}
-              @change=${(event: Event) => this._setOptionField("mpnSource", (event.target as HTMLSelectElement).value)}>
-            </uui-select>
-          </umb-property-layout>
-
-          <umb-property-layout
             label=${localizeTerm(this, "merchelloFeeds_labelTitleFormat", "Title Format")}
             description=${localizeTerm(
               this,
@@ -1987,6 +2247,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             <uui-select
               slot="editor"
               label=${localizeTerm(this, "merchelloFeeds_labelTitleFormat", "Title Format")}
+              ?disabled=${!canWrite}
               .options=${titleFormatOptions}
               @change=${(event: Event) => this._setOptionField("titleFormat", (event.target as HTMLSelectElement).value)}>
             </uui-select>
@@ -2002,33 +2263,10 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             <uui-select
               slot="editor"
               label=${localizeTerm(this, "merchelloFeeds_labelDefaultCondition", "Default Condition")}
+              ?disabled=${!canWrite}
               .options=${conditionOptions}
               @change=${(event: Event) => this._setOptionField("defaultCondition", (event.target as HTMLSelectElement).value)}>
             </uui-select>
-          </umb-property-layout>
-
-          <umb-property-layout
-            label=${localizeTerm(this, "merchelloFeeds_labelTitlePrefix", "Title Prefix")}
-            description=${localizeTerm(this, "merchelloFeeds_descTitlePrefix", "Optional prefix prepended to every emitted title.")}>
-            <uui-input
-              slot="editor"
-              label=${localizeTerm(this, "merchelloFeeds_labelTitlePrefix", "Title Prefix")}
-              .value=${options.titlePrefix ?? ""}
-              @input=${(event: Event) => this._setOptionField("titlePrefix", (event.target as HTMLInputElement).value || null)}
-              placeholder=${localizeTerm(this, "merchelloFeeds_placeholderTitlePrefix", "e.g. Official")}>
-            </uui-input>
-          </umb-property-layout>
-
-          <umb-property-layout
-            label=${localizeTerm(this, "merchelloFeeds_labelTitleSuffix", "Title Suffix")}
-            description=${localizeTerm(this, "merchelloFeeds_descTitleSuffix", "Optional suffix appended to every emitted title.")}>
-            <uui-input
-              slot="editor"
-              label=${localizeTerm(this, "merchelloFeeds_labelTitleSuffix", "Title Suffix")}
-              .value=${options.titleSuffix ?? ""}
-              @input=${(event: Event) => this._setOptionField("titleSuffix", (event.target as HTMLInputElement).value || null)}
-              placeholder=${localizeTerm(this, "merchelloFeeds_placeholderTitleSuffix", "e.g. - Free Shipping")}>
-            </uui-input>
           </umb-property-layout>
 
           <umb-property-layout
@@ -2041,6 +2279,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             <uui-input
               slot="editor"
               label=${localizeTerm(this, "merchelloFeeds_labelDefaultBrand", "Default Brand")}
+              ?disabled=${!canWrite}
               .value=${options.defaultBrand ?? ""}
               @input=${(event: Event) => this._setOptionField("defaultBrand", (event.target as HTMLInputElement).value || null)}
               placeholder=${localizeTerm(this, "merchelloFeeds_placeholderDefaultBrand", "Leave blank to use store name")}>
@@ -2057,6 +2296,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             <uui-input
               slot="editor"
               label=${localizeTerm(this, "merchelloFeeds_labelDefaultCategory", "Default Category")}
+              ?disabled=${!canWrite}
               .value=${options.defaultProductCategory ?? ""}
               @input=${(event: Event) => this._setOptionField("defaultProductCategory", (event.target as HTMLInputElement).value || null)}
               placeholder=${localizeTerm(this, "merchelloFeeds_placeholderDefaultCategory", "e.g. Apparel & Accessories > Clothing")}>
@@ -2074,44 +2314,9 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
               slot="editor"
               label=${localizeTerm(this, "merchelloFeeds_labelFallbackBrandToStore", "Fallback Brand to Store Name")}
               ?checked=${options.fallbackBrandToStoreName}
+              ?disabled=${!canWrite}
               @change=${(event: Event) => this._setOptionField("fallbackBrandToStoreName", (event.target as HTMLInputElement).checked)}>
               <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelFallbackBrandToStore", "Fallback Brand to Store Name")}</uui-visually-hidden>
-            </uui-toggle>
-          </umb-property-layout>
-
-          ${!isOpenAi
-            ? html`
-                <umb-property-layout
-                  label=${localizeTerm(this, "merchelloFeeds_labelStripHtml", "Strip HTML from Descriptions")}
-                  description=${localizeTerm(
-                    this,
-                    "merchelloFeeds_descStripHtml",
-                    "Convert rich-text TipTap/HTML descriptions to clean plain text (recommended by Google; always enforced for OpenAI).",
-                  )}>
-                  <uui-toggle
-                    slot="editor"
-                    label=${localizeTerm(this, "merchelloFeeds_labelStripHtml", "Strip HTML from Descriptions")}
-                    ?checked=${options.stripHtmlFromDescription}
-                    @change=${(event: Event) => this._setOptionField("stripHtmlFromDescription", (event.target as HTMLInputElement).checked)}>
-                    <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelStripHtml", "Strip HTML from Descriptions")}</uui-visually-hidden>
-                  </uui-toggle>
-                </umb-property-layout>
-              `
-            : nothing}
-
-          <umb-property-layout
-            label=${localizeTerm(this, "merchelloFeeds_labelEnforceLimits", "Enforce Spec Character Limits")}
-            description=${localizeTerm(
-              this,
-              "merchelloFeeds_descEnforceLimits",
-              "Cleanly truncate titles (>150 chars) and descriptions (>5,000 chars) at word boundaries.",
-            )}>
-            <uui-toggle
-              slot="editor"
-              label=${localizeTerm(this, "merchelloFeeds_labelTruncateLongFields", "Truncate long fields")}
-              ?checked=${options.truncateLongFields}
-              @change=${(event: Event) => this._setOptionField("truncateLongFields", (event.target as HTMLInputElement).checked)}>
-              <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelTruncateLongFields", "Truncate long fields")}</uui-visually-hidden>
             </uui-toggle>
           </umb-property-layout>
 
@@ -2122,6 +2327,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
               slot="editor"
               label=${localizeTerm(this, "merchelloFeeds_labelIncludeAdditionalImages", "Include Additional Images")}
               ?checked=${options.includeAdditionalImages}
+              ?disabled=${!canWrite}
               @change=${(event: Event) => this._setOptionField("includeAdditionalImages", (event.target as HTMLInputElement).checked)}>
               <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelIncludeAdditionalImages", "Include Additional Images")}</uui-visually-hidden>
             </uui-toggle>
@@ -2139,6 +2345,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                     type="number"
                     min="0"
                     max="10"
+                    ?disabled=${!canWrite}
                     .value=${String(options.maxAdditionalImages)}
                     @input=${(event: Event) =>
                       this._setOptionField("maxAdditionalImages", parseInt((event.target as HTMLInputElement).value || "0", 10))}>
@@ -2146,43 +2353,149 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                 </umb-property-layout>
               `
             : nothing}
-
-          <umb-property-layout
-            label=${localizeTerm(this, "merchelloFeeds_labelUtmSource", "UTM Source")}
-            description=${localizeTerm(this, "merchelloFeeds_descUtmSource", "Optional utm_source appended to product links.")}>
-            <uui-input
-              slot="editor"
-              label=${localizeTerm(this, "merchelloFeeds_labelUtmSource", "UTM Source")}
-              .value=${options.utmSource ?? ""}
-              @input=${(event: Event) => this._setOptionField("utmSource", (event.target as HTMLInputElement).value || null)}
-              placeholder=${isOpenAi ? "chatgpt" : "google"}>
-            </uui-input>
-          </umb-property-layout>
-
-          <umb-property-layout
-            label=${localizeTerm(this, "merchelloFeeds_labelUtmMedium", "UTM Medium")}
-            description=${localizeTerm(this, "merchelloFeeds_descUtmMedium", "Optional utm_medium appended to product links.")}>
-            <uui-input
-              slot="editor"
-              label=${localizeTerm(this, "merchelloFeeds_labelUtmMedium", "UTM Medium")}
-              .value=${options.utmMedium ?? ""}
-              @input=${(event: Event) => this._setOptionField("utmMedium", (event.target as HTMLInputElement).value || null)}
-              placeholder="shopping">
-            </uui-input>
-          </umb-property-layout>
-
-          <umb-property-layout
-            label=${localizeTerm(this, "merchelloFeeds_labelUtmCampaign", "UTM Campaign")}
-            description=${localizeTerm(this, "merchelloFeeds_descUtmCampaign", "Optional utm_campaign appended to product links.")}>
-            <uui-input
-              slot="editor"
-              label=${localizeTerm(this, "merchelloFeeds_labelUtmCampaign", "UTM Campaign")}
-              .value=${options.utmCampaign ?? ""}
-              @input=${(event: Event) => this._setOptionField("utmCampaign", (event.target as HTMLInputElement).value || null)}
-              placeholder="catalog-feed">
-            </uui-input>
-          </umb-property-layout>
         </div>
+
+        <details class="advanced-disclosure">
+          <summary>
+            ${localizeTerm(
+              this,
+              "merchelloFeeds_advancedFormattingSchemaSummary",
+              "Advanced: Identifiers, Formatting & UTM Tracking",
+            )}
+          </summary>
+          <div class="grid two-col-grid advanced-disclosure-body">
+            <umb-property-layout
+              label=${localizeTerm(this, "merchelloFeeds_labelItemIdSource", "Item ID Source")}
+              description=${localizeTerm(
+                this,
+                "merchelloFeeds_descItemIdSource",
+                "Identifier emitted for each product item. Keep stable once submitted to avoid resetting ad history.",
+              )}>
+              <uui-select
+                slot="editor"
+                label=${localizeTerm(this, "merchelloFeeds_labelItemIdSource", "Item ID Source")}
+                ?disabled=${!canWrite}
+                .options=${productIdSourceOptions}
+                @change=${(event: Event) => this._setOptionField("productIdSource", (event.target as HTMLSelectElement).value)}>
+              </uui-select>
+            </umb-property-layout>
+
+            <umb-property-layout
+              label=${localizeTerm(this, "merchelloFeeds_labelMpnSource", "MPN Source")}
+              description=${localizeTerm(this, "merchelloFeeds_descMpnSource", "Which SKU field populates Manufacturer Part Number (MPN).")}>
+              <uui-select
+                slot="editor"
+                label=${localizeTerm(this, "merchelloFeeds_labelMpnSource", "MPN Source")}
+                ?disabled=${!canWrite}
+                .options=${mpnSourceOptions}
+                @change=${(event: Event) => this._setOptionField("mpnSource", (event.target as HTMLSelectElement).value)}>
+              </uui-select>
+            </umb-property-layout>
+
+            <umb-property-layout
+              label=${localizeTerm(this, "merchelloFeeds_labelTitlePrefix", "Title Prefix")}
+              description=${localizeTerm(this, "merchelloFeeds_descTitlePrefix", "Optional prefix prepended to every emitted title.")}>
+              <uui-input
+                slot="editor"
+                label=${localizeTerm(this, "merchelloFeeds_labelTitlePrefix", "Title Prefix")}
+                ?disabled=${!canWrite}
+                .value=${options.titlePrefix ?? ""}
+                @input=${(event: Event) => this._setOptionField("titlePrefix", (event.target as HTMLInputElement).value || null)}
+                placeholder=${localizeTerm(this, "merchelloFeeds_placeholderTitlePrefix", "e.g. Official")}>
+              </uui-input>
+            </umb-property-layout>
+
+            <umb-property-layout
+              label=${localizeTerm(this, "merchelloFeeds_labelTitleSuffix", "Title Suffix")}
+              description=${localizeTerm(this, "merchelloFeeds_descTitleSuffix", "Optional suffix appended to every emitted title.")}>
+              <uui-input
+                slot="editor"
+                label=${localizeTerm(this, "merchelloFeeds_labelTitleSuffix", "Title Suffix")}
+                ?disabled=${!canWrite}
+                .value=${options.titleSuffix ?? ""}
+                @input=${(event: Event) => this._setOptionField("titleSuffix", (event.target as HTMLInputElement).value || null)}
+                placeholder=${localizeTerm(this, "merchelloFeeds_placeholderTitleSuffix", "e.g. - Free Shipping")}>
+              </uui-input>
+            </umb-property-layout>
+
+            ${isGoogle
+              ? html`
+                  <umb-property-layout
+                    label=${localizeTerm(this, "merchelloFeeds_labelStripHtml", "Strip HTML from Descriptions")}
+                    description=${localizeTerm(
+                      this,
+                      "merchelloFeeds_descStripHtml",
+                      "Convert rich-text descriptions to clean plain text (recommended by Google; always enforced for OpenAI).",
+                    )}>
+                    <uui-toggle
+                      slot="editor"
+                      label=${localizeTerm(this, "merchelloFeeds_labelStripHtml", "Strip HTML from Descriptions")}
+                      ?checked=${options.stripHtmlFromDescription}
+                      ?disabled=${!canWrite}
+                      @change=${(event: Event) => this._setOptionField("stripHtmlFromDescription", (event.target as HTMLInputElement).checked)}>
+                      <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelStripHtml", "Strip HTML from Descriptions")}</uui-visually-hidden>
+                    </uui-toggle>
+                  </umb-property-layout>
+                `
+              : nothing}
+
+            <umb-property-layout
+              label=${localizeTerm(this, "merchelloFeeds_labelEnforceLimits", "Enforce Spec Character Limits")}
+              description=${localizeTerm(
+                this,
+                "merchelloFeeds_descEnforceLimits",
+                "Cleanly truncate titles (>150 chars) and descriptions (>5,000 chars) at word boundaries.",
+              )}>
+              <uui-toggle
+                slot="editor"
+                label=${localizeTerm(this, "merchelloFeeds_labelTruncateLongFields", "Truncate long fields")}
+                ?checked=${options.truncateLongFields}
+                ?disabled=${!canWrite}
+                @change=${(event: Event) => this._setOptionField("truncateLongFields", (event.target as HTMLInputElement).checked)}>
+                <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelTruncateLongFields", "Truncate long fields")}</uui-visually-hidden>
+              </uui-toggle>
+            </umb-property-layout>
+
+            <umb-property-layout
+              label=${localizeTerm(this, "merchelloFeeds_labelUtmSource", "UTM Source")}
+              description=${localizeTerm(this, "merchelloFeeds_descUtmSource", "Optional UTM source parameter appended to product links.")}>
+              <uui-input
+                slot="editor"
+                label=${localizeTerm(this, "merchelloFeeds_labelUtmSource", "UTM Source")}
+                ?disabled=${!canWrite}
+                .value=${options.utmSource ?? ""}
+                @input=${(event: Event) => this._setOptionField("utmSource", (event.target as HTMLInputElement).value || null)}
+                placeholder=${isOpenAi ? "chatgpt" : isSocial ? activeChannel : "google"}>
+              </uui-input>
+            </umb-property-layout>
+
+            <umb-property-layout
+              label=${localizeTerm(this, "merchelloFeeds_labelUtmMedium", "UTM Medium")}
+              description=${localizeTerm(this, "merchelloFeeds_descUtmMedium", "Optional UTM medium parameter appended to product links.")}>
+              <uui-input
+                slot="editor"
+                label=${localizeTerm(this, "merchelloFeeds_labelUtmMedium", "UTM Medium")}
+                ?disabled=${!canWrite}
+                .value=${options.utmMedium ?? ""}
+                @input=${(event: Event) => this._setOptionField("utmMedium", (event.target as HTMLInputElement).value || null)}
+                placeholder="shopping">
+              </uui-input>
+            </umb-property-layout>
+
+            <umb-property-layout
+              label=${localizeTerm(this, "merchelloFeeds_labelUtmCampaign", "UTM Campaign")}
+              description=${localizeTerm(this, "merchelloFeeds_descUtmCampaign", "Optional UTM campaign parameter appended to product links.")}>
+              <uui-input
+                slot="editor"
+                label=${localizeTerm(this, "merchelloFeeds_labelUtmCampaign", "UTM Campaign")}
+                ?disabled=${!canWrite}
+                .value=${options.utmCampaign ?? ""}
+                @input=${(event: Event) => this._setOptionField("utmCampaign", (event.target as HTMLInputElement).value || null)}
+                placeholder="catalog-feed">
+              </uui-input>
+            </umb-property-layout>
+          </div>
+        </details>
       </uui-box>
 
       <uui-box headline=${localizeTerm(this, "merchelloFeeds_sectionShippingWeightDims", "Shipping, Weight & Dimensions")}>
@@ -2191,11 +2504,14 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             label=${localizeTerm(this, "merchelloFeeds_labelIncludeFlatShipping", "Include Flat-Rate Shipping Costs")}
             description=${isOpenAi
               ? localizeTerm(this, "merchelloFeeds_descIncludeFlatShippingOpenAi", "Compute and emit eligible flat-rate shipping prices for the target country.")
-              : localizeTerm(this, "merchelloFeeds_descIncludeFlatShippingGoogle", "Emit structured <g:shipping> elements (country, service, price, transit days) from eligible flat-rate shipping options.")}>
+              : isSocial
+                ? localizeTerm(this, "merchelloFeeds_descIncludeFlatShippingSocial", "Emit flat-rate shipping costs for the target country.")
+                : localizeTerm(this, "merchelloFeeds_descIncludeFlatShippingGoogle", "Emit shipping costs and transit days from eligible flat-rate shipping options.")}>
             <uui-toggle
               slot="editor"
               label=${localizeTerm(this, "merchelloFeeds_labelIncludeShippingRates", "Include shipping rates")}
               ?checked=${options.includeShippingRates}
+              ?disabled=${!canWrite}
               @change=${(event: Event) => this._setOptionField("includeShippingRates", (event.target as HTMLInputElement).checked)}>
               <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelIncludeShippingRates", "Include shipping rates")}</uui-visually-hidden>
             </uui-toggle>
@@ -2211,6 +2527,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             <uui-select
               slot="editor"
               label=${localizeTerm(this, "merchelloFeeds_labelIncludeTaxInShipping", "Include Tax in Shipping")}
+              ?disabled=${!canWrite}
               .options=${triStateBoolOptions(
                 options.includeTaxInShipping,
                 localizeTerm(this, "merchelloFeeds_shippingTaxYes", "Yes (include shipping tax)"),
@@ -2230,13 +2547,14 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                   label=${localizeTerm(this, "merchelloFeeds_labelIncludeShippingLabel", "Include Shipping Label")}
                   description=${localizeTerm(
                     this,
-                    "merchelloFeeds_descIncludeShippingLabel",
-                    "Emit <g:shipping_label> from the highest-priority eligible shipping option.",
+                    "merchelloFeeds_descIncludeShippingLabelPlain",
+                    "Include a shipping label from the highest-priority eligible shipping option.",
                   )}>
                   <uui-toggle
                     slot="editor"
                     label=${localizeTerm(this, "merchelloFeeds_labelIncludeShippingLabel", "Include Shipping Label")}
                     ?checked=${options.includeShippingLabel}
+                    ?disabled=${!canWrite}
                     @change=${(event: Event) => this._setOptionField("includeShippingLabel", (event.target as HTMLInputElement).checked)}>
                     <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelIncludeShippingLabel", "Include Shipping Label")}</uui-visually-hidden>
                   </uui-toggle>
@@ -2248,11 +2566,12 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                   description=${localizeTerm(
                     this,
                     "merchelloFeeds_descOpenAiShippingFormat",
-                    "Choose whether to emit structured 'shipping' strings, flat 'shipping_price', or both.",
+                    "Choose whether to emit structured shipping rates, flat shipping prices, or both.",
                   )}>
                   <uui-select
                     slot="editor"
                     label=${localizeTerm(this, "merchelloFeeds_labelOpenAiShippingFormat", "OpenAI Shipping Format")}
+                    ?disabled=${!canWrite}
                     .options=${openAiShippingFormatOptions}
                     @change=${(event: Event) => this._setOpenAiOptionField("shippingFormat", (event.target as HTMLSelectElement).value)}>
                   </uui-select>
@@ -2266,6 +2585,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
               slot="editor"
               label=${localizeTerm(this, "merchelloFeeds_labelIncludeShippingWeight", "Include shipping weight")}
               ?checked=${options.includeShippingWeight}
+              ?disabled=${!canWrite}
               @change=${(event: Event) => this._setOptionField("includeShippingWeight", (event.target as HTMLInputElement).checked)}>
               <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelIncludeShippingWeight", "Include shipping weight")}</uui-visually-hidden>
             </uui-toggle>
@@ -2277,6 +2597,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             <uui-select
               slot="editor"
               label=${localizeTerm(this, "merchelloFeeds_labelWeightUnit", "Weight Unit")}
+              ?disabled=${!canWrite}
               .options=${weightUnitOptions}
               @change=${(event: Event) => this._setOptionField("weightUnit", (event.target as HTMLSelectElement).value)}>
             </uui-select>
@@ -2287,12 +2608,13 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             description=${localizeTerm(
               this,
               "merchelloFeeds_descIncludeDimensions",
-              "Emit length, width, and height from product packages (and variant width/height in Google).",
+              "Emit length, width, and height from product packages.",
             )}>
             <uui-toggle
               slot="editor"
               label=${localizeTerm(this, "merchelloFeeds_labelIncludeDimensions", "Include Dimensions")}
               ?checked=${options.includeDimensions}
+              ?disabled=${!canWrite}
               @change=${(event: Event) => this._setOptionField("includeDimensions", (event.target as HTMLInputElement).checked)}>
               <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelIncludeDimensions", "Include Dimensions")}</uui-visually-hidden>
             </uui-toggle>
@@ -2304,12 +2626,13 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             <uui-select
               slot="editor"
               label=${localizeTerm(this, "merchelloFeeds_labelDimensionUnit", "Dimension Unit")}
+              ?disabled=${!canWrite}
               .options=${dimensionUnitOptions}
               @change=${(event: Event) => this._setOptionField("dimensionUnit", (event.target as HTMLSelectElement).value)}>
             </uui-select>
           </umb-property-layout>
 
-          ${!isOpenAi
+          ${isGoogle
             ? html`
                 <umb-property-layout
                   label=${localizeTerm(this, "merchelloFeeds_labelMinHandlingDays", "Min Handling Days")}
@@ -2320,6 +2643,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                     label=${localizeTerm(this, "merchelloFeeds_labelMinHandlingDays", "Min Handling Days")}
                     type="number"
                     min="0"
+                    ?disabled=${!canWrite}
                     .value=${options.defaultMinHandlingDays == null ? "" : String(options.defaultMinHandlingDays)}
                     @input=${(event: Event) => {
                       const raw = (event.target as HTMLInputElement).value;
@@ -2338,6 +2662,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                     label=${localizeTerm(this, "merchelloFeeds_labelMaxHandlingDays", "Max Handling Days")}
                     type="number"
                     min="0"
+                    ?disabled=${!canWrite}
                     .value=${options.defaultMaxHandlingDays == null ? "" : String(options.defaultMaxHandlingDays)}
                     @input=${(event: Event) => {
                       const raw = (event.target as HTMLInputElement).value;
@@ -2348,76 +2673,31 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                 </umb-property-layout>
 
                 <umb-property-layout
-                  label=${localizeTerm(this, "merchelloFeeds_labelHandlingCutoff", "Handling Cutoff Time (2026 Spec)")}
+                  label=${localizeTerm(this, "merchelloFeeds_labelHandlingCutoffClean", "Handling Cutoff Time")}
                   description=${localizeTerm(
                     this,
-                    "merchelloFeeds_descHandlingCutoff",
-                    "Optional daily same-day order processing cutoff emitted as g:handling_cutoff_time (e.g. 14:00).",
+                    "merchelloFeeds_descHandlingCutoffClean",
+                    "Optional daily same-day order processing cutoff time (e.g. 14:00).",
                   )}>
-                  <uui-input
+                  <input
                     slot="editor"
-                    label=${localizeTerm(this, "merchelloFeeds_labelHandlingCutoffAria", "Handling cutoff time")}
+                    type="time"
+                    class="time-input"
+                    aria-label=${localizeTerm(this, "merchelloFeeds_labelHandlingCutoffAria", "Handling cutoff time")}
+                    ?disabled=${!canWrite}
                     .value=${options.handlingCutoffTime ?? ""}
-                    @input=${(event: Event) => this._setOptionField("handlingCutoffTime", (event.target as HTMLInputElement).value || null)}
-                    placeholder=${localizeTerm(this, "merchelloFeeds_placeholderCutoffTime", "e.g. 14:00")}>
-                  </uui-input>
+                    @change=${(event: Event) => this._setOptionField("handlingCutoffTime", (event.target as HTMLInputElement).value || null)}
+                  />
                 </umb-property-layout>
               `
             : nothing}
         </div>
       </uui-box>
 
-      ${!isOpenAi
+      ${isGoogle
         ? html`
             <uui-box headline=${localizeTerm(this, "merchelloFeeds_sectionGoogleOptions", "Google Merchant Center Options")}>
               <div class="grid two-col-grid">
-                <umb-property-layout
-                  label=${localizeTerm(this, "merchelloFeeds_labelIncludeProductType", "Include Product Type")}
-                  description=${localizeTerm(
-                    this,
-                    "merchelloFeeds_descIncludeProductType",
-                    "Automatically emit <g:product_type> from Merchello Product Type and primary Collection.",
-                  )}>
-                  <uui-toggle
-                    slot="editor"
-                    label=${localizeTerm(this, "merchelloFeeds_labelIncludeProductType", "Include Product Type")}
-                    ?checked=${options.google.includeProductType}
-                    @change=${(event: Event) => this._setGoogleOptionField("includeProductType", (event.target as HTMLInputElement).checked)}>
-                    <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelIncludeProductType", "Include Product Type")}</uui-visually-hidden>
-                  </uui-toggle>
-                </umb-property-layout>
-
-                <umb-property-layout
-                  label=${localizeTerm(this, "merchelloFeeds_labelIdentifierExistsMode", "Identifier Exists Mode")}
-                  description=${localizeTerm(
-                    this,
-                    "merchelloFeeds_descIdentifierExistsMode",
-                    "Controls how <g:identifier_exists> is emitted when GTIN and Brand+MPN are absent.",
-                  )}>
-                  <uui-select
-                    slot="editor"
-                    label=${localizeTerm(this, "merchelloFeeds_labelIdentifierExistsMode", "Identifier Exists Mode")}
-                    .options=${identifierExistsModeOptions}
-                    @change=${(event: Event) => this._setGoogleOptionField("identifierExistsMode", (event.target as HTMLSelectElement).value)}>
-                  </uui-select>
-                </umb-property-layout>
-
-                <umb-property-layout
-                  label=${localizeTerm(this, "merchelloFeeds_labelReturnPolicyLabel", "Return Policy Label")}
-                  description=${localizeTerm(
-                    this,
-                    "merchelloFeeds_descReturnPolicyLabel",
-                    "Optional Merchant Center return policy label emitted as <g:return_policy_label>.",
-                  )}>
-                  <uui-input
-                    slot="editor"
-                    label=${localizeTerm(this, "merchelloFeeds_labelReturnPolicyLabel", "Return Policy Label")}
-                    .value=${options.google.returnPolicyLabel ?? ""}
-                    @input=${(event: Event) => this._setGoogleOptionField("returnPolicyLabel", (event.target as HTMLInputElement).value || null)}
-                    placeholder="e.g. standard_30_day">
-                  </uui-input>
-                </umb-property-layout>
-
                 <umb-property-layout
                   label=${localizeTerm(this, "merchelloFeeds_labelPromotionDestinations", "Promotion Destinations")}
                   description=${localizeTerm(
@@ -2426,17 +2706,79 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                     "Destinations included on items in the Google Promotions XML feed.",
                   )}>
                   <div slot="editor" class="checkbox-grid">
-                    ${["Shopping_ads", "Free_listings", "Local_inventory_ads"].map((dest) => html`
+                    ${googlePromotionDestinations.map((dest) => html`
                       <uui-checkbox
-                        label=${dest}
-                        ?checked=${(options.google.promotionDestinations ?? []).includes(dest)}
-                        @change=${(event: Event) => this._toggleGooglePromotionDestination(dest, (event.target as HTMLInputElement).checked)}>
-                        ${dest}
+                        label=${dest.label}
+                        ?checked=${(options.google.promotionDestinations ?? []).includes(dest.value)}
+                        ?disabled=${!canWrite}
+                        @change=${(event: Event) => this._toggleGooglePromotionDestination(dest.value, (event.target as HTMLInputElement).checked)}>
+                        ${dest.label}
                       </uui-checkbox>
                     `)}
                   </div>
                 </umb-property-layout>
+
+                <umb-property-layout
+                  label=${localizeTerm(this, "merchelloFeeds_labelReturnPolicyLabel", "Return Policy Label")}
+                  description=${localizeTerm(
+                    this,
+                    "merchelloFeeds_descReturnPolicyLabelPlain",
+                    "Optional Merchant Center return policy label assigned to items in this feed.",
+                  )}>
+                  <uui-input
+                    slot="editor"
+                    label=${localizeTerm(this, "merchelloFeeds_labelReturnPolicyLabel", "Return Policy Label")}
+                    ?disabled=${!canWrite}
+                    .value=${options.google.returnPolicyLabel ?? ""}
+                    @input=${(event: Event) => this._setGoogleOptionField("returnPolicyLabel", (event.target as HTMLInputElement).value || null)}
+                    placeholder="e.g. standard_30_day">
+                  </uui-input>
+                </umb-property-layout>
               </div>
+
+              <details class="advanced-disclosure">
+                <summary>
+                  ${localizeTerm(
+                    this,
+                    "merchelloFeeds_advancedGoogleSchemaSummary",
+                    "Advanced: Google XML Schema Overrides",
+                  )}
+                </summary>
+                <div class="grid two-col-grid advanced-disclosure-body">
+                  <umb-property-layout
+                    label=${localizeTerm(this, "merchelloFeeds_labelIncludeProductType", "Include Product Type")}
+                    description=${localizeTerm(
+                      this,
+                      "merchelloFeeds_descIncludeProductTypePlain",
+                      "Automatically include product type hierarchy from Merchello Product Type and primary Collection.",
+                    )}>
+                    <uui-toggle
+                      slot="editor"
+                      label=${localizeTerm(this, "merchelloFeeds_labelIncludeProductType", "Include Product Type")}
+                      ?checked=${options.google.includeProductType}
+                      ?disabled=${!canWrite}
+                      @change=${(event: Event) => this._setGoogleOptionField("includeProductType", (event.target as HTMLInputElement).checked)}>
+                      <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelIncludeProductType", "Include Product Type")}</uui-visually-hidden>
+                    </uui-toggle>
+                  </umb-property-layout>
+
+                  <umb-property-layout
+                    label=${localizeTerm(this, "merchelloFeeds_labelIdentifierExistsMode", "Identifier Exists Mode")}
+                    description=${localizeTerm(
+                      this,
+                      "merchelloFeeds_descIdentifierExistsModePlain",
+                      "Controls how product identifier flags are sent when GTIN and Brand + MPN are absent.",
+                    )}>
+                    <uui-select
+                      slot="editor"
+                      label=${localizeTerm(this, "merchelloFeeds_labelIdentifierExistsMode", "Identifier Exists Mode")}
+                      ?disabled=${!canWrite}
+                      .options=${identifierExistsModeOptions}
+                      @change=${(event: Event) => this._setGoogleOptionField("identifierExistsMode", (event.target as HTMLSelectElement).value)}>
+                    </uui-select>
+                  </umb-property-layout>
+                </div>
+              </details>
             </uui-box>
 
             <uui-box headline=${localizeTerm(this, "merchelloFeeds_sectionGoogleAutoDiscounts", "Google Automatic Discounts")}>
@@ -2444,7 +2786,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                 ${localizeTerm(
                   this,
                   "merchelloFeeds_hintGoogleAutoDiscounts",
-                  "Enable Google Automatic Discounts to include cost_of_goods_sold and auto_pricing_min_price in your product feed. Google uses these to optimise product prices in Shopping ads.",
+                  "Enable Google Automatic Discounts to include Cost of Goods and minimum price bounds in your product feed. Google uses these to optimise product prices in Shopping ads.",
                 )}
               </p>
               <umb-property-layout
@@ -2458,6 +2800,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                   slot="editor"
                   label=${localizeTerm(this, "merchelloFeeds_labelEnableAutoDiscounts", "Enable Automatic Discounts")}
                   ?checked=${this._feed.autoDiscountConfig?.isEnabled ?? false}
+                  ?disabled=${!canWrite}
                   @change=${(event: Event) => this._setAutoDiscountField("isEnabled", (event.target as HTMLInputElement).checked)}>
                   <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelEnableAutoDiscounts", "Enable Automatic Discounts")}</uui-visually-hidden>
                 </uui-toggle>
@@ -2476,6 +2819,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                   <uui-input
                     slot="editor"
                     label=${localizeTerm(this, "merchelloFeeds_labelGoogleMerchantId", "Google Merchant ID")}
+                    ?disabled=${!canWrite}
                     .value=${this._feed.autoDiscountConfig?.googleMerchantId ?? ""}
                     @input=${(event: Event) => this._setAutoDiscountField("googleMerchantId", (event.target as HTMLInputElement).value)}
                     placeholder="123456789">
@@ -2498,6 +2842,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                     min="0"
                     max="100"
                     step="1"
+                    ?disabled=${!canWrite}
                     .value=${String(this._feed.autoDiscountConfig?.minProfitMarginPercent ?? 20)}
                     @input=${(event: Event) => this._setAutoDiscountField("minProfitMarginPercent", parseFloat((event.target as HTMLInputElement).value) || 0)}
                     placeholder="20">
@@ -2514,18 +2859,19 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
               ` : nothing}
             </uui-box>
           `
-        : html`
-            <uui-box headline=${localizeTerm(this, "merchelloFeeds_sectionOpenAiOptions", "OpenAI Eligibility, Geo-Tagging & Variant Options")}>
+        : isOpenAi
+          ? html`
+            <uui-box headline=${localizeTerm(this, "merchelloFeeds_sectionOpenAiOptions", "OpenAI Eligibility & Geo-Tagging")}>
               <p class="hint">
                 ${localizeTerm(
                   this,
                   "merchelloFeeds_hintOpenAiOptions",
-                  "Controls ChatGPT Shopping organic discovery, Instant Checkout eligibility, Ads eligibility, and OpenAI geo-tagging fields.",
+                  "Controls ChatGPT Shopping organic discovery, Instant Checkout eligibility, Ads eligibility, and OpenAI target markets.",
                 )}
               </p>
               <div class="grid two-col-grid">
                 <umb-property-layout
-                  label=${localizeTerm(this, "merchelloFeeds_labelOpenAiSearch", "Eligible for Search (is_eligible_search)")}
+                  label=${localizeTerm(this, "merchelloFeeds_labelOpenAiSearchClean", "Eligible for Search")}
                   description=${localizeTerm(
                     this,
                     "merchelloFeeds_descOpenAiSearch",
@@ -2533,15 +2879,16 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                   )}>
                   <uui-toggle
                     slot="editor"
-                    label=${localizeTerm(this, "merchelloFeeds_labelOpenAiSearch", "Eligible for Search (is_eligible_search)")}
+                    label=${localizeTerm(this, "merchelloFeeds_labelOpenAiSearchClean", "Eligible for Search")}
                     ?checked=${options.openAi.isEligibleSearch}
+                    ?disabled=${!canWrite}
                     @change=${(event: Event) => this._setOpenAiOptionField("isEligibleSearch", (event.target as HTMLInputElement).checked)}>
-                    <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelOpenAiSearch", "Eligible for Search (is_eligible_search)")}</uui-visually-hidden>
+                    <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelOpenAiSearchClean", "Eligible for Search")}</uui-visually-hidden>
                   </uui-toggle>
                 </umb-property-layout>
 
                 <umb-property-layout
-                  label=${localizeTerm(this, "merchelloFeeds_labelOpenAiCheckout", "Eligible for Instant Checkout (is_eligible_checkout)")}
+                  label=${localizeTerm(this, "merchelloFeeds_labelOpenAiCheckoutClean", "Eligible for Instant Checkout")}
                   description=${localizeTerm(
                     this,
                     "merchelloFeeds_descOpenAiCheckout",
@@ -2550,15 +2897,16 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                   ?invalid=${!!this._validationErrors.openAiCheckout}>
                   <uui-toggle
                     slot="editor"
-                    label=${localizeTerm(this, "merchelloFeeds_labelOpenAiCheckout", "Eligible for Instant Checkout (is_eligible_checkout)")}
+                    label=${localizeTerm(this, "merchelloFeeds_labelOpenAiCheckoutClean", "Eligible for Instant Checkout")}
                     ?checked=${options.openAi.isEligibleCheckout}
+                    ?disabled=${!canWrite}
                     @change=${(event: Event) => this._setOpenAiOptionField("isEligibleCheckout", (event.target as HTMLInputElement).checked)}>
-                    <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelOpenAiCheckout", "Eligible for Instant Checkout (is_eligible_checkout)")}</uui-visually-hidden>
+                    <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelOpenAiCheckoutClean", "Eligible for Instant Checkout")}</uui-visually-hidden>
                   </uui-toggle>
                 </umb-property-layout>
 
                 <umb-property-layout
-                  label=${localizeTerm(this, "merchelloFeeds_labelOpenAiAds", "Eligible for OpenAI Ads (is_ads_eligible)")}
+                  label=${localizeTerm(this, "merchelloFeeds_labelOpenAiAdsClean", "Eligible for OpenAI Ads")}
                   description=${localizeTerm(
                     this,
                     "merchelloFeeds_descOpenAiAds",
@@ -2566,11 +2914,12 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                   )}>
                   <uui-select
                     slot="editor"
-                    label=${localizeTerm(this, "merchelloFeeds_labelOpenAiAds", "Eligible for OpenAI Ads (is_ads_eligible)")}
+                    label=${localizeTerm(this, "merchelloFeeds_labelOpenAiAdsClean", "Eligible for OpenAI Ads")}
+                    ?disabled=${!canWrite}
                     .options=${triStateBoolOptions(
                       options.openAi.isAdsEligible,
-                      localizeTerm(this, "merchelloFeeds_triStateYesTrue", "Yes (true)"),
-                      localizeTerm(this, "merchelloFeeds_triStateNoFalse", "No (false)"),
+                      localizeTerm(this, "merchelloFeeds_triStateYesTrue", "Yes"),
+                      localizeTerm(this, "merchelloFeeds_triStateNoFalse", "No"),
                       localizeTerm(this, "merchelloFeeds_triStateOmit", "Omit field"),
                     )}
                     @change=${(event: Event) => {
@@ -2581,95 +2930,187 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                 </umb-property-layout>
 
                 <umb-property-layout
-                  label=${localizeTerm(this, "merchelloFeeds_labelStoreOriginCountry", "Store Origin Country (store_country)")}
+                  label=${localizeTerm(this, "merchelloFeeds_labelStoreOriginCountryClean", "Store Origin Country")}
                   description=${localizeTerm(
                     this,
                     "merchelloFeeds_descStoreOriginCountry",
-                    "2-letter ISO country code where your store operates (defaults to Store Settings country).",
+                    "Country where your store operates (defaults to Store Settings country).",
                   )}
                   ?invalid=${!!this._validationErrors.storeCountry}>
-                  <uui-input
-                    slot="editor"
-                    label=${localizeTerm(this, "merchelloFeeds_labelStoreCountryCodeAria", "Store country code")}
-                    maxlength="2"
-                    .value=${options.openAi.storeCountry ?? ""}
-                    @input=${(event: Event) =>
-                      this._setOpenAiOptionField("storeCountry", (event.target as HTMLInputElement).value.toUpperCase() || null)}
-                    placeholder=${this._feed.countryCode}>
-                  </uui-input>
+                  ${this._countries.length > 0
+                    ? html`
+                        <uui-select
+                          slot="editor"
+                          label=${localizeTerm(this, "merchelloFeeds_labelStoreOriginCountryClean", "Store Origin Country")}
+                          ?disabled=${!canWrite}
+                          .options=${[
+                            {
+                              name: localizeTerm(this, "merchelloFeeds_defaultStoreCountry", "Use store default (%0%)", this._feed.countryCode),
+                              value: "",
+                              selected: !options.openAi.storeCountry,
+                            },
+                            ...this._countries.map((c) => ({
+                              name: `${c.name} (${c.code})`,
+                              value: c.code,
+                              selected: (options.openAi.storeCountry ?? "") === c.code,
+                            })),
+                          ]}
+                          @change=${(event: Event) =>
+                            this._setOpenAiOptionField("storeCountry", (event.target as HTMLSelectElement).value || null)}>
+                        </uui-select>
+                      `
+                    : html`
+                        <uui-input
+                          slot="editor"
+                          label=${localizeTerm(this, "merchelloFeeds_labelStoreCountryCodeAria", "Store country code")}
+                          maxlength="2"
+                          ?disabled=${!canWrite}
+                          .value=${options.openAi.storeCountry ?? ""}
+                          @input=${(event: Event) =>
+                            this._setOpenAiOptionField("storeCountry", (event.target as HTMLInputElement).value.toUpperCase() || null)}
+                          placeholder=${this._feed.countryCode}>
+                        </uui-input>
+                      `}
                 </umb-property-layout>
 
                 <umb-property-layout
                   class="full-row"
-                  label=${localizeTerm(this, "merchelloFeeds_labelTargetCountries", "Target Countries (target_countries)")}
+                  label=${localizeTerm(this, "merchelloFeeds_labelTargetCountriesClean", "Target Countries")}
                   description=${localizeTerm(
                     this,
-                    "merchelloFeeds_descTargetCountries",
-                    "Comma-separated ISO 3166-1 alpha-2 country codes where items can be sold (leave blank to use primary Country above).",
+                    "merchelloFeeds_descTargetCountriesClean",
+                    "Countries where items in this feed can be sold. Leave empty to use the primary Country above.",
                   )}>
-                  <uui-input
-                    slot="editor"
-                    label=${localizeTerm(this, "merchelloFeeds_labelTargetCountriesAria", "Target countries")}
-                    .value=${(options.openAi.targetCountries ?? []).join(", ")}
-                    @input=${(event: Event) => {
-                      const codes = (event.target as HTMLInputElement).value
-                        .split(",")
-                        .map((s) => s.trim().toUpperCase())
-                        .filter((s) => s.length > 0);
-                      this._setOpenAiOptionField("targetCountries", codes);
-                    }}
-                    placeholder=${localizeTerm(this, "merchelloFeeds_placeholderTargetCountries", "%0% (or e.g. US, CA, GB)", this._feed.countryCode)}>
-                  </uui-input>
-                </umb-property-layout>
-
-                <umb-property-layout
-                  label=${localizeTerm(this, "merchelloFeeds_labelEmitVariantDict", "Emit variant_dict")}
-                  description=${localizeTerm(
-                    this,
-                    "merchelloFeeds_descEmitVariantDict",
-                    "Emit structured variant option key/value pairs (e.g. colour, size) on multi-variant items.",
-                  )}>
-                  <uui-toggle
-                    slot="editor"
-                    label=${localizeTerm(this, "merchelloFeeds_labelEmitVariantDict", "Emit variant_dict")}
-                    ?checked=${options.openAi.includeVariantDict}
-                    @change=${(event: Event) => this._setOpenAiOptionField("includeVariantDict", (event.target as HTMLInputElement).checked)}>
-                    <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelEmitVariantDict", "Emit variant_dict")}</uui-visually-hidden>
-                  </uui-toggle>
-                </umb-property-layout>
-
-                <umb-property-layout
-                  label=${localizeTerm(this, "merchelloFeeds_labelEmitAdsMetadata", "Emit ads_metadata from Custom Labels")}
-                  description=${localizeTerm(
-                    this,
-                    "merchelloFeeds_descEmitAdsMetadata",
-                    "Serialise configured Custom Labels tab entries into OpenAI's ads_metadata JSON object.",
-                  )}>
-                  <uui-toggle
-                    slot="editor"
-                    label=${localizeTerm(this, "merchelloFeeds_labelEmitAdsMetadataAria", "Emit ads_metadata")}
-                    ?checked=${options.openAi.includeAdsMetadata}
-                    @change=${(event: Event) => this._setOpenAiOptionField("includeAdsMetadata", (event.target as HTMLInputElement).checked)}>
-                    <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelEmitAdsMetadataAria", "Emit ads_metadata")}</uui-visually-hidden>
-                  </uui-toggle>
-                </umb-property-layout>
-
-                <umb-property-layout
-                  label=${localizeTerm(this, "merchelloFeeds_labelAllowCustomAttributes", "Allow Arbitrary Custom Attributes")}
-                  description=${localizeTerm(
-                    this,
-                    "merchelloFeeds_descAllowCustomAttributes",
-                    "Allow custom merchant-defined attribute names beyond OpenAI's standard catalogue fields.",
-                  )}>
-                  <uui-toggle
-                    slot="editor"
-                    label=${localizeTerm(this, "merchelloFeeds_labelAllowCustomAttributes", "Allow Arbitrary Custom Attributes")}
-                    ?checked=${options.openAi.allowCustomAttributes}
-                    @change=${(event: Event) => this._setOpenAiOptionField("allowCustomAttributes", (event.target as HTMLInputElement).checked)}>
-                    <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelAllowCustomAttributes", "Allow Arbitrary Custom Attributes")}</uui-visually-hidden>
-                  </uui-toggle>
+                  <div slot="editor" class="country-picker">
+                    ${canWrite && this._countries.length > 0
+                      ? html`
+                          <div class="country-picker-row">
+                            <uui-select
+                              label=${localizeTerm(this, "merchelloFeeds_addTargetCountry", "Add target country")}
+                              .options=${[
+                                {
+                                  name: localizeTerm(this, "merchelloFeeds_selectCountryPlaceholder", "Select a country..."),
+                                  value: "",
+                                  selected: this._selectedOpenAiCountryToAdd === "",
+                                },
+                                ...availableOpenAiCountries.map((c) => ({
+                                  name: `${c.name} (${c.code})`,
+                                  value: c.code,
+                                  selected: c.code === this._selectedOpenAiCountryToAdd,
+                                })),
+                              ]}
+                              @change=${(event: Event) => {
+                                this._selectedOpenAiCountryToAdd = (event.target as HTMLSelectElement).value;
+                              }}>
+                            </uui-select>
+                            <uui-button
+                              look="secondary"
+                              label=${localizeTerm(this, "merchelloFeeds_addTargetCountry", "Add target country")}
+                              ?disabled=${!this._selectedOpenAiCountryToAdd}
+                              @click=${() => {
+                                if (!this._selectedOpenAiCountryToAdd || selectedOpenAiCountries.includes(this._selectedOpenAiCountryToAdd)) return;
+                                this._setOpenAiOptionField("targetCountries", [...selectedOpenAiCountries, this._selectedOpenAiCountryToAdd]);
+                                this._selectedOpenAiCountryToAdd = "";
+                              }}>
+                              ${localizeTerm(this, "merchelloCommon_add", "Add")}
+                            </uui-button>
+                          </div>
+                        `
+                      : nothing}
+                    ${selectedOpenAiCountries.length > 0
+                      ? html`
+                          <div class="country-chips">
+                            ${selectedOpenAiCountries.map((code) => {
+                              const countryName = this._countries.find((c) => c.code === code)?.name ?? code;
+                              return html`
+                                <span class="country-chip">
+                                  ${countryName} (${code})
+                                  ${canWrite
+                                    ? html`
+                                        <uui-button
+                                          compact
+                                          look="default"
+                                          label=${localizeTerm(this, "merchelloFeeds_removeCountryAria", "Remove %0%", countryName)}
+                                          @click=${() =>
+                                            this._setOpenAiOptionField(
+                                              "targetCountries",
+                                              selectedOpenAiCountries.filter((c) => c !== code),
+                                            )}>
+                                          <uui-icon name="icon-wrong"></uui-icon>
+                                        </uui-button>
+                                      `
+                                    : nothing}
+                                </span>
+                              `;
+                            })}
+                          </div>
+                        `
+                      : html`<p class="hint">${localizeTerm(this, "merchelloFeeds_usingPrimaryCountryHint", "Using primary feed country (%0%).", this._feed.countryCode)}</p>`}
+                  </div>
                 </umb-property-layout>
               </div>
+
+              <details class="advanced-disclosure">
+                <summary>
+                  ${localizeTerm(
+                    this,
+                    "merchelloFeeds_advancedOpenAiSchemaSummary",
+                    "Advanced: OpenAI Schema & Metadata Options",
+                  )}
+                </summary>
+                <div class="grid two-col-grid advanced-disclosure-body">
+                  <umb-property-layout
+                    label=${localizeTerm(this, "merchelloFeeds_labelIncludeVariantDictClean", "Include Variant Options")}
+                    description=${localizeTerm(
+                      this,
+                      "merchelloFeeds_descEmitVariantDict",
+                      "Emit structured variant option key/value pairs (e.g. colour, size) on multi-variant items.",
+                    )}>
+                    <uui-toggle
+                      slot="editor"
+                      label=${localizeTerm(this, "merchelloFeeds_labelIncludeVariantDictClean", "Include Variant Options")}
+                      ?checked=${options.openAi.includeVariantDict}
+                      ?disabled=${!canWrite}
+                      @change=${(event: Event) => this._setOpenAiOptionField("includeVariantDict", (event.target as HTMLInputElement).checked)}>
+                      <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelIncludeVariantDictClean", "Include Variant Options")}</uui-visually-hidden>
+                    </uui-toggle>
+                  </umb-property-layout>
+
+                  <umb-property-layout
+                    label=${localizeTerm(this, "merchelloFeeds_labelIncludeAdsMetadataClean", "Include Ads Metadata from Custom Labels")}
+                    description=${localizeTerm(
+                      this,
+                      "merchelloFeeds_descEmitAdsMetadata",
+                      "Serialise configured Custom Labels tab entries into OpenAI's ads metadata object.",
+                    )}>
+                    <uui-toggle
+                      slot="editor"
+                      label=${localizeTerm(this, "merchelloFeeds_labelIncludeAdsMetadataClean", "Include Ads Metadata from Custom Labels")}
+                      ?checked=${options.openAi.includeAdsMetadata}
+                      ?disabled=${!canWrite}
+                      @change=${(event: Event) => this._setOpenAiOptionField("includeAdsMetadata", (event.target as HTMLInputElement).checked)}>
+                      <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelIncludeAdsMetadataClean", "Include Ads Metadata from Custom Labels")}</uui-visually-hidden>
+                    </uui-toggle>
+                  </umb-property-layout>
+
+                  <umb-property-layout
+                    label=${localizeTerm(this, "merchelloFeeds_labelAllowCustomAttributes", "Allow Arbitrary Custom Attributes")}
+                    description=${localizeTerm(
+                      this,
+                      "merchelloFeeds_descAllowCustomAttributes",
+                      "Allow custom merchant-defined attribute names beyond OpenAI's standard catalogue fields.",
+                    )}>
+                    <uui-toggle
+                      slot="editor"
+                      label=${localizeTerm(this, "merchelloFeeds_labelAllowCustomAttributes", "Allow Arbitrary Custom Attributes")}
+                      ?checked=${options.openAi.allowCustomAttributes}
+                      ?disabled=${!canWrite}
+                      @change=${(event: Event) => this._setOpenAiOptionField("allowCustomAttributes", (event.target as HTMLInputElement).checked)}>
+                      <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelAllowCustomAttributes", "Allow Arbitrary Custom Attributes")}</uui-visually-hidden>
+                    </uui-toggle>
+                  </umb-property-layout>
+                </div>
+              </details>
             </uui-box>
 
             <uui-box headline=${localizeTerm(this, "merchelloFeeds_sectionOpenAiSeller", "OpenAI Seller Identity & Return Policies")}>
@@ -2683,10 +3124,11 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
               <div class="grid two-col-grid">
                 <umb-property-layout
                   label=${localizeTerm(this, "merchelloFeeds_labelSellerNameOverride", "Seller Name Override")}
-                  description=${localizeTerm(this, "merchelloFeeds_descSellerNameOverride", "Populates required seller_name (defaults to Store Name).")}>
+                  description=${localizeTerm(this, "merchelloFeeds_descSellerNameOverridePlain", "Seller display name shown in ChatGPT Shopping (defaults to Store Name).")}>
                   <uui-input
                     slot="editor"
                     label=${localizeTerm(this, "merchelloFeeds_labelSellerNameOverride", "Seller Name Override")}
+                    ?disabled=${!canWrite}
                     .value=${options.openAi.sellerName ?? ""}
                     @input=${(event: Event) => this._setOpenAiOptionField("sellerName", (event.target as HTMLInputElement).value || null)}
                     placeholder=${localizeTerm(this, "merchelloFeeds_placeholderSellerName", "Defaults to Store Name")}>
@@ -2695,10 +3137,11 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
 
                 <umb-property-layout
                   label=${localizeTerm(this, "merchelloFeeds_labelSellerUrlOverride", "Seller URL Override")}
-                  description=${localizeTerm(this, "merchelloFeeds_descSellerUrlOverride", "Populates seller_url (defaults to Store Website URL).")}>
+                  description=${localizeTerm(this, "merchelloFeeds_descSellerUrlOverridePlain", "Store website URL (defaults to Store Website URL).")}>
                   <uui-input
                     slot="editor"
                     label=${localizeTerm(this, "merchelloFeeds_labelSellerUrlOverride", "Seller URL Override")}
+                    ?disabled=${!canWrite}
                     .value=${options.openAi.sellerUrl ?? ""}
                     @input=${(event: Event) => this._setOpenAiOptionField("sellerUrl", (event.target as HTMLInputElement).value || null)}
                     placeholder="https://example.com">
@@ -2709,12 +3152,13 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                   label=${localizeTerm(this, "merchelloFeeds_labelPrivacyPolicyUrl", "Privacy Policy URL")}
                   description=${localizeTerm(
                     this,
-                    "merchelloFeeds_descPrivacyPolicyUrl",
-                    "Populates seller_privacy_policy (required for Instant Checkout; defaults to Store Policy).",
+                    "merchelloFeeds_descPrivacyPolicyUrlPlain",
+                    "Required for Instant Checkout (defaults to Store Policy).",
                   )}>
                   <uui-input
                     slot="editor"
                     label=${localizeTerm(this, "merchelloFeeds_labelPrivacyPolicyUrl", "Privacy Policy URL")}
+                    ?disabled=${!canWrite}
                     .value=${options.openAi.sellerPrivacyPolicyUrl ?? ""}
                     @input=${(event: Event) => this._setOpenAiOptionField("sellerPrivacyPolicyUrl", (event.target as HTMLInputElement).value || null)}
                     placeholder="https://example.com/privacy">
@@ -2725,12 +3169,13 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                   label=${localizeTerm(this, "merchelloFeeds_labelTosUrl", "Terms of Service URL")}
                   description=${localizeTerm(
                     this,
-                    "merchelloFeeds_descTosUrl",
-                    "Populates seller_tos (required for Instant Checkout; defaults to Store Terms).",
+                    "merchelloFeeds_descTosUrlPlain",
+                    "Required for Instant Checkout (defaults to Store Terms).",
                   )}>
                   <uui-input
                     slot="editor"
                     label=${localizeTerm(this, "merchelloFeeds_labelTosUrl", "Terms of Service URL")}
+                    ?disabled=${!canWrite}
                     .value=${options.openAi.sellerTosUrl ?? ""}
                     @input=${(event: Event) => this._setOpenAiOptionField("sellerTosUrl", (event.target as HTMLInputElement).value || null)}
                     placeholder="https://example.com/terms">
@@ -2738,7 +3183,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                 </umb-property-layout>
 
                 <umb-property-layout
-                  label=${localizeTerm(this, "merchelloFeeds_labelAcceptsReturns", "Accepts Returns (accepts_returns)")}
+                  label=${localizeTerm(this, "merchelloFeeds_labelAcceptsReturnsClean", "Accepts Returns")}
                   description=${localizeTerm(
                     this,
                     "merchelloFeeds_descAcceptsReturns",
@@ -2746,11 +3191,12 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                   )}>
                   <uui-select
                     slot="editor"
-                    label=${localizeTerm(this, "merchelloFeeds_labelAcceptsReturns", "Accepts Returns (accepts_returns)")}
+                    label=${localizeTerm(this, "merchelloFeeds_labelAcceptsReturnsClean", "Accepts Returns")}
+                    ?disabled=${!canWrite}
                     .options=${triStateBoolOptions(
                       options.openAi.acceptsReturns,
-                      localizeTerm(this, "merchelloFeeds_triStateYesTrue", "Yes (true)"),
-                      localizeTerm(this, "merchelloFeeds_triStateNoFalse", "No (false)"),
+                      localizeTerm(this, "merchelloFeeds_triStateYesTrue", "Yes"),
+                      localizeTerm(this, "merchelloFeeds_triStateNoFalse", "No"),
                       localizeTerm(this, "merchelloFeeds_triStateOmit", "Omit field"),
                     )}
                     @change=${(event: Event) => {
@@ -2762,13 +3208,14 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
 
                 <umb-property-layout
                   label=${localizeTerm(this, "merchelloFeeds_labelReturnWindowDays", "Return Window (Days)")}
-                  description=${localizeTerm(this, "merchelloFeeds_descReturnWindowDays", "Populates return_deadline_in_days (e.g. 30).")}
+                  description=${localizeTerm(this, "merchelloFeeds_descReturnWindowDaysPlain", "Number of days customers have to return an order (e.g. 30).")}
                   ?invalid=${!!this._validationErrors.returnDeadlineInDays}>
                   <uui-input
                     slot="editor"
                     label=${localizeTerm(this, "merchelloFeeds_labelReturnWindowDays", "Return Window (Days)")}
                     type="number"
                     min="1"
+                    ?disabled=${!canWrite}
                     .value=${options.openAi.returnDeadlineInDays == null ? "" : String(options.openAi.returnDeadlineInDays)}
                     @input=${(event: Event) => {
                       const raw = (event.target as HTMLInputElement).value;
@@ -2783,12 +3230,13 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                   label=${localizeTerm(this, "merchelloFeeds_labelReturnPolicyUrl", "Return Policy URL")}
                   description=${localizeTerm(
                     this,
-                    "merchelloFeeds_descReturnPolicyUrl",
-                    "Public HTTPS URL to your returns & refunds policy page (return_policy).",
+                    "merchelloFeeds_descReturnPolicyUrlPlain",
+                    "Public HTTPS URL to your returns & refunds policy page.",
                   )}>
                   <uui-input
                     slot="editor"
                     label=${localizeTerm(this, "merchelloFeeds_labelReturnPolicyUrl", "Return Policy URL")}
+                    ?disabled=${!canWrite}
                     .value=${options.openAi.returnPolicyUrl ?? ""}
                     @input=${(event: Event) => this._setOpenAiOptionField("returnPolicyUrl", (event.target as HTMLInputElement).value || null)}
                     placeholder="https://example.com/returns">
@@ -2796,143 +3244,8 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                 </umb-property-layout>
               </div>
             </uui-box>
-          `}
-
-      ${!this._isNew
-        ? html`
-            <uui-box headline=${localizeTerm(this, "merchelloFeeds_sectionFeedUrls", "Feed URLs")}>
-              <umb-property-layout
-                label=${localizeTerm(this, "merchelloFeeds_labelProductsEndpoint", "Products Endpoint (%0%)", formatExtension.toUpperCase())}>
-                <div slot="editor" class="url-row">
-                  <uui-input
-                    label=${localizeTerm(this, "merchelloFeeds_labelProductsEndpointAria", "Products endpoint URL")}
-                    .value=${productsUrl}
-                    readonly></uui-input>
-                  <uui-button
-                    look="secondary"
-                    compact
-                    label=${localizeTerm(this, "merchelloFeeds_copyProductsUrlAria", "Copy products URL")}
-                    @click=${() => this._copyToClipboard(productsUrl, localizeTerm(this, "merchelloFeeds_productsUrlCopied", "Products URL copied."))}>
-                    ${localizeTerm(this, "merchelloCommon_copy", "Copy")}
-                  </uui-button>
-                  <uui-button
-                    look="secondary"
-                    compact
-                    label=${localizeTerm(this, "merchelloFeeds_openProductsUrlAria", "Open products URL")}
-                    href=${productsUrl}
-                    target="_blank"
-                    rel="noopener">
-                    ${localizeTerm(this, "merchelloFeeds_openButton", "Open")}
-                  </uui-button>
-                </div>
-              </umb-property-layout>
-
-              <umb-property-layout
-                label=${localizeTerm(this, "merchelloFeeds_labelGzipArchive", "Gzip Archive (%0%.GZ)", formatExtension.toUpperCase())}
-                description=${isOpenAi
-                  ? localizeTerm(this, "merchelloFeeds_descGzipOpenAi", "Compressed snapshot ready for OpenAI SFTP or bulk upload ingestion.")
-                  : localizeTerm(this, "merchelloFeeds_descGzipGoogle", "Compressed archive of the generated product feed.")}>
-                <div slot="editor" class="url-row">
-                  <uui-input
-                    label=${localizeTerm(this, "merchelloFeeds_labelGzipEndpointAria", "Gzip endpoint URL")}
-                    .value=${gzipUrl}
-                    readonly></uui-input>
-                  <uui-button
-                    look="secondary"
-                    compact
-                    label=${localizeTerm(this, "merchelloFeeds_copyGzipUrlAria", "Copy gzip URL")}
-                    @click=${() => this._copyToClipboard(gzipUrl, localizeTerm(this, "merchelloFeeds_gzipUrlCopied", "Gzip feed URL copied."))}>
-                    ${localizeTerm(this, "merchelloCommon_copy", "Copy")}
-                  </uui-button>
-                  <uui-button
-                    look="secondary"
-                    compact
-                    label=${localizeTerm(this, "merchelloFeeds_downloadGzipAria", "Download gzip feed")}
-                    href=${gzipUrl}
-                    target="_blank"
-                    rel="noopener">
-                    ${localizeTerm(this, "merchelloCommon_download", "Download")}
-                  </uui-button>
-                </div>
-              </umb-property-layout>
-
-              ${supportsPromotions
-                ? html`
-                    <umb-property-layout label=${localizeTerm(this, "merchelloFeeds_labelPromotionsEndpoint", "Promotions Endpoint (XML)")}>
-                      <div slot="editor" class="url-row">
-                        <uui-input
-                          label=${localizeTerm(this, "merchelloFeeds_labelPromotionsEndpointAria", "Promotions endpoint URL")}
-                          .value=${promotionsUrl}
-                          readonly></uui-input>
-                        <uui-button
-                          look="secondary"
-                          compact
-                          label=${localizeTerm(this, "merchelloFeeds_copyPromotionsUrlAria", "Copy promotions URL")}
-                          @click=${() => this._copyToClipboard(promotionsUrl, localizeTerm(this, "merchelloFeeds_promotionsUrlCopied", "Promotions URL copied."))}>
-                          ${localizeTerm(this, "merchelloCommon_copy", "Copy")}
-                        </uui-button>
-                        <uui-button
-                          look="secondary"
-                          compact
-                          label=${localizeTerm(this, "merchelloFeeds_openPromotionsUrlAria", "Open promotions URL")}
-                          href=${promotionsUrl}
-                          target="_blank"
-                          rel="noopener">
-                          ${localizeTerm(this, "merchelloFeeds_openButton", "Open")}
-                        </uui-button>
-                      </div>
-                    </umb-property-layout>
-                  `
-                : nothing}
-            </uui-box>
-
-            <uui-box headline=${localizeTerm(this, "merchelloFeeds_sectionGenerationStatus", "Generation Status")}>
-              <div class="status-grid">
-                <div>
-                  <strong>${localizeTerm(this, "merchelloFeeds_statusLastGenerated", "Last generated:")}</strong>
-                  <span>${this._feed.lastGeneratedUtc ? formatRelativeDate(this._feed.lastGeneratedUtc) : localizeTerm(this, "merchelloCommon_never", "Never")}</span>
-                </div>
-                <div>
-                  <strong>${localizeTerm(this, "merchelloFeeds_statusProductsSnapshot", "Products snapshot:")}</strong>
-                  <uui-tag
-                    class=${productsSnapshotStatus.color === "warning" ? "warning-tag" : ""}
-                    color=${productsSnapshotStatus.color}>
-                    ${productsSnapshotStatus.label}
-                  </uui-tag>
-                </div>
-                ${supportsPromotions
-                  ? html`
-                      <div>
-                        <strong>${localizeTerm(this, "merchelloFeeds_statusPromotionsSnapshot", "Promotions snapshot:")}</strong>
-                        <uui-tag
-                          class=${promotionsSnapshotStatus.color === "warning" ? "warning-tag" : ""}
-                          color=${promotionsSnapshotStatus.color}>
-                          ${promotionsSnapshotStatus.label}
-                        </uui-tag>
-                      </div>
-                    `
-                  : nothing}
-              </div>
-
-              ${this._feed.lastGenerationError
-                ? html`
-                    <div class="error-inline">
-                      <uui-icon name="icon-alert"></uui-icon>
-                      <span>${this._feed.lastGenerationError}</span>
-                    </div>
-                  `
-                : nothing}
-
-              <p class="hint">
-                ${localizeTerm(
-                  this,
-                  "merchelloFeeds_hintSnapshotsCache",
-                  "Snapshots are cached feed outputs used for public feed responses and fallback behaviour. They are created during rebuild, scheduled refresh, or when feed URLs are requested.",
-                )}
-              </p>
-            </uui-box>
           `
-        : nothing}
+          : nothing}
     `;
   }
 
@@ -2945,6 +3258,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
     onCollectionToggleAll: (selected: boolean) => void,
     onFilterGroupToggleAll: (groupId: string, selected: boolean) => void,
   ): unknown {
+    const canWrite = this._canWrite;
     const productTypeTotal = this._productTypes.length;
     const productTypeSelected = config.productTypeIds.length;
     const allProductTypesSelected = productTypeTotal > 0 && productTypeSelected === productTypeTotal;
@@ -3052,14 +3366,16 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                     <uui-button
                       compact
                       look="secondary"
-                      ?disabled=${allProductTypesSelected}
+                      label=${localizeTerm(this, "merchelloCommon_selectAll", "Select all")}
+                      ?disabled=${!canWrite || allProductTypesSelected}
                       @click=${() => onProductTypeToggleAll(true)}>
                       ${localizeTerm(this, "merchelloCommon_selectAll", "Select all")}
                     </uui-button>
                     <uui-button
                       compact
                       look="secondary"
-                      ?disabled=${productTypeSelected === 0}
+                      label=${localizeTerm(this, "merchelloCommon_clear", "Clear")}
+                      ?disabled=${!canWrite || productTypeSelected === 0}
                       @click=${() => onProductTypeToggleAll(false)}>
                       ${localizeTerm(this, "merchelloCommon_clear", "Clear")}
                     </uui-button>
@@ -3081,6 +3397,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                     <uui-checkbox
                       label=${productType.name}
                       ?checked=${checked}
+                      ?disabled=${!canWrite}
                       @change=${(event: Event) =>
                         onProductTypeChange(productType.id, (event.target as HTMLInputElement).checked)}>
                       ${productType.name}
@@ -3101,14 +3418,16 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                     <uui-button
                       compact
                       look="secondary"
-                      ?disabled=${allCollectionsSelected}
+                      label=${localizeTerm(this, "merchelloCommon_selectAll", "Select all")}
+                      ?disabled=${!canWrite || allCollectionsSelected}
                       @click=${() => onCollectionToggleAll(true)}>
                       ${localizeTerm(this, "merchelloCommon_selectAll", "Select all")}
                     </uui-button>
                     <uui-button
                       compact
                       look="secondary"
-                      ?disabled=${collectionSelected === 0}
+                      label=${localizeTerm(this, "merchelloCommon_clear", "Clear")}
+                      ?disabled=${!canWrite || collectionSelected === 0}
                       @click=${() => onCollectionToggleAll(false)}>
                       ${localizeTerm(this, "merchelloCommon_clear", "Clear")}
                     </uui-button>
@@ -3134,6 +3453,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                     <uui-checkbox
                       label=${collection.name}
                       ?checked=${checked}
+                      ?disabled=${!canWrite}
                       @change=${(event: Event) =>
                         onCollectionChange(collection.id, (event.target as HTMLInputElement).checked)}>
                       ${collection.name}
@@ -3177,14 +3497,16 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                             <uui-button
                               compact
                               look="secondary"
-                              ?disabled=${isGroupFullySelected}
+                              label=${localizeTerm(this, "merchelloCommon_selectAll", "Select all")}
+                              ?disabled=${!canWrite || isGroupFullySelected}
                               @click=${() => onFilterGroupToggleAll(group.id, true)}>
                               ${localizeTerm(this, "merchelloCommon_selectAll", "Select all")}
                             </uui-button>
                             <uui-button
                               compact
                               look="secondary"
-                              ?disabled=${selectedCount === 0}
+                              label=${localizeTerm(this, "merchelloCommon_clear", "Clear")}
+                              ?disabled=${!canWrite || selectedCount === 0}
                               @click=${() => onFilterGroupToggleAll(group.id, false)}>
                               ${localizeTerm(this, "merchelloCommon_clear", "Clear")}
                             </uui-button>
@@ -3198,6 +3520,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                             <uui-checkbox
                               label=${filter.name}
                               ?checked=${checked}
+                              ?disabled=${!canWrite}
                               @change=${(event: Event) =>
                                 onFilterValueChange(group.id, filter.id, (event.target as HTMLInputElement).checked)}>
                               ${filter.name}
@@ -3217,6 +3540,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
 
   private _renderSelectionTab(): unknown {
     if (!this._feed) return nothing;
+    const canWrite = this._canWrite;
     const config = this._feed.filterConfig;
     const selectedWarehouseIds = config.warehouseIds ?? [];
     const warehouseTotal = this._warehouses.length;
@@ -3247,6 +3571,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
               slot="editor"
               label=${localizeTerm(this, "merchelloFeeds_labelExcludeOutOfStock", "Exclude Out-of-Stock Products")}
               ?checked=${config.excludeOutOfStock}
+              ?disabled=${!canWrite}
               @change=${(event: Event) => this._setRootFilterField("excludeOutOfStock", (event.target as HTMLInputElement).checked)}>
               <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelExcludeOutOfStock", "Exclude Out-of-Stock Products")}</uui-visually-hidden>
             </uui-toggle>
@@ -3259,6 +3584,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
               slot="editor"
               label=${localizeTerm(this, "merchelloFeeds_labelExcludeDigital", "Exclude Digital Products")}
               ?checked=${config.excludeDigitalProducts}
+              ?disabled=${!canWrite}
               @change=${(event: Event) => this._setRootFilterField("excludeDigitalProducts", (event.target as HTMLInputElement).checked)}>
               <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelExcludeDigital", "Exclude Digital Products")}</uui-visually-hidden>
             </uui-toggle>
@@ -3271,6 +3597,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
               slot="editor"
               label=${localizeTerm(this, "merchelloFeeds_labelExcludeHidden", "Exclude Hidden from Search")}
               ?checked=${config.excludeHiddenFromSearch}
+              ?disabled=${!canWrite}
               @change=${(event: Event) => this._setRootFilterField("excludeHiddenFromSearch", (event.target as HTMLInputElement).checked)}>
               <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelExcludeHidden", "Exclude Hidden from Search")}</uui-visually-hidden>
             </uui-toggle>
@@ -3287,6 +3614,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
               slot="editor"
               label=${localizeTerm(this, "merchelloFeeds_labelOnlyOnSale", "Only On-Sale Products")}
               ?checked=${config.onlyOnSale}
+              ?disabled=${!canWrite}
               @change=${(event: Event) => this._setRootFilterField("onlyOnSale", (event.target as HTMLInputElement).checked)}>
               <uui-visually-hidden>${localizeTerm(this, "merchelloFeeds_labelOnlyOnSale", "Only On-Sale Products")}</uui-visually-hidden>
             </uui-toggle>
@@ -3301,6 +3629,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
               type="number"
               min="0"
               step="0.01"
+              ?disabled=${!canWrite}
               .value=${config.minPrice == null ? "" : String(config.minPrice)}
               @input=${(event: Event) => {
                 const raw = (event.target as HTMLInputElement).value;
@@ -3319,6 +3648,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
               type="number"
               min="0"
               step="0.01"
+              ?disabled=${!canWrite}
               .value=${config.maxPrice == null ? "" : String(config.maxPrice)}
               @input=${(event: Event) => {
                 const raw = (event.target as HTMLInputElement).value;
@@ -3341,7 +3671,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                         compact
                         look="secondary"
                         label=${localizeTerm(this, "merchelloFeeds_selectAllWarehousesAria", "Select all warehouses")}
-                        ?disabled=${allWarehousesSelected}
+                        ?disabled=${!canWrite || allWarehousesSelected}
                         @click=${() =>
                           this._setRootSelectionIds("warehouseIds", this._warehouses.map((w) => w.id))}>
                         ${localizeTerm(this, "merchelloCommon_selectAll", "Select all")}
@@ -3350,7 +3680,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                         compact
                         look="secondary"
                         label=${localizeTerm(this, "merchelloFeeds_clearWarehousesAria", "Clear warehouses")}
-                        ?disabled=${warehouseSelected === 0}
+                        ?disabled=${!canWrite || warehouseSelected === 0}
                         @click=${() => this._setRootSelectionIds("warehouseIds", [])}>
                         ${localizeTerm(this, "merchelloCommon_clear", "Clear")}
                       </uui-button>
@@ -3365,6 +3695,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                       <uui-checkbox
                         label=${displayLabel}
                         ?checked=${checked}
+                        ?disabled=${!canWrite}
                         @change=${(event: Event) =>
                           this._handleRootSelectionChange("warehouseIds", warehouse.id, (event.target as HTMLInputElement).checked)}>
                         ${displayLabel}
@@ -3398,16 +3729,26 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
   }
 
   private _renderManualPromotion(promotion: ProductFeedManualPromotionDto, index: number): unknown {
+    const canWrite = this._canWrite;
     return html`
       <uui-box
         headline=${promotion.name?.trim()
           ? promotion.name
           : localizeTerm(this, "merchelloFeeds_manualPromotionIndexed", "Manual Promotion %0%", index + 1)}>
-        <div class="promotion-actions">
-          <uui-button look="secondary" color="danger" compact @click=${() => this._removeManualPromotion(index)}>
-            ${localizeTerm(this, "merchelloCommon_remove", "Remove")}
-          </uui-button>
-        </div>
+        ${canWrite
+          ? html`
+              <div class="promotion-actions">
+                <uui-button
+                  look="secondary"
+                  color="danger"
+                  compact
+                  label=${localizeTerm(this, "merchelloCommon_remove", "Remove")}
+                  @click=${() => this._removeManualPromotion(index)}>
+                  ${localizeTerm(this, "merchelloCommon_remove", "Remove")}
+                </uui-button>
+              </div>
+            `
+          : nothing}
 
         ${this._validationErrors[`promotionName-${index}`]
           ? html`<p class="error-message">${this._validationErrors[`promotionName-${index}`]}</p>`
@@ -3429,6 +3770,8 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
           <umb-property-layout label=${localizeTerm(this, "merchelloFeeds_labelPromotionId", "Promotion ID")} ?mandatory=${true}>
             <uui-input
               slot="editor"
+              label=${localizeTerm(this, "merchelloFeeds_labelPromotionId", "Promotion ID")}
+              ?disabled=${!canWrite}
               .value=${promotion.promotionId}
               @input=${(event: Event) =>
                 this._updateManualPromotion(index, (item) => ({
@@ -3441,6 +3784,8 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
           <umb-property-layout label=${localizeTerm(this, "merchelloCommon_name", "Name")} ?mandatory=${true}>
             <uui-input
               slot="editor"
+              label=${localizeTerm(this, "merchelloCommon_name", "Name")}
+              ?disabled=${!canWrite}
               .value=${promotion.name}
               @input=${(event: Event) =>
                 this._updateManualPromotion(index, (item) => ({
@@ -3453,7 +3798,9 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
           <umb-property-layout label=${localizeTerm(this, "merchelloCommon_priority", "Priority")}>
             <uui-input
               slot="editor"
+              label=${localizeTerm(this, "merchelloCommon_priority", "Priority")}
               type="number"
+              ?disabled=${!canWrite}
               .value=${String(promotion.priority ?? 1000)}
               @input=${(event: Event) =>
                 this._updateManualPromotion(index, (item) => ({
@@ -3467,6 +3814,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             <uui-textarea
               slot="editor"
               label=${localizeTerm(this, "merchelloFeeds_labelPromotionDescriptionAria", "Promotion description")}
+              ?disabled=${!canWrite}
               .value=${promotion.description ?? ""}
               @input=${(event: Event) =>
                 this._updateManualPromotion(index, (item) => ({
@@ -3481,6 +3829,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
               slot="editor"
               label=${localizeTerm(this, "merchelloFeeds_labelRequiresCouponCode", "Requires coupon code")}
               ?checked=${promotion.requiresCouponCode}
+              ?disabled=${!canWrite}
               @change=${(event: Event) =>
                 this._updateManualPromotion(index, (item) => ({
                   ...item,
@@ -3496,6 +3845,8 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                 <umb-property-layout label=${localizeTerm(this, "merchelloFeeds_labelCouponCode", "Coupon Code")} ?mandatory=${true}>
                   <uui-input
                     slot="editor"
+                    label=${localizeTerm(this, "merchelloFeeds_labelCouponCode", "Coupon Code")}
+                    ?disabled=${!canWrite}
                     .value=${promotion.couponCode ?? ""}
                     @input=${(event: Event) =>
                       this._updateManualPromotion(index, (item) => ({
@@ -3511,6 +3862,8 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             <input
               slot="editor"
               type="datetime-local"
+              aria-label=${localizeTerm(this, "merchelloFeeds_labelStartsAtUtc", "Starts At (UTC)")}
+              ?disabled=${!canWrite}
               .value=${this._toDateTimeLocal(promotion.startsAtUtc)}
               @change=${(event: Event) =>
                 this._updateManualPromotion(index, (item) => ({
@@ -3523,6 +3876,8 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             <input
               slot="editor"
               type="datetime-local"
+              aria-label=${localizeTerm(this, "merchelloFeeds_labelEndsAtUtc", "Ends At (UTC)")}
+              ?disabled=${!canWrite}
               .value=${this._toDateTimeLocal(promotion.endsAtUtc)}
               @change=${(event: Event) =>
                 this._updateManualPromotion(index, (item) => ({
@@ -3534,10 +3889,12 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
           <umb-property-layout label=${localizeTerm(this, "merchelloFeeds_labelPercentOff", "Percent Off")}>
             <uui-input
               slot="editor"
+              label=${localizeTerm(this, "merchelloFeeds_labelPercentOff", "Percent Off")}
               type="number"
               min="0"
               max="100"
               step="0.01"
+              ?disabled=${!canWrite}
               .value=${promotion.percentOff == null ? "" : String(promotion.percentOff)}
               @input=${(event: Event) =>
                 this._updateManualPromotion(index, (item) => ({
@@ -3552,9 +3909,11 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
           <umb-property-layout label=${localizeTerm(this, "merchelloFeeds_labelAmountOff", "Amount Off")}>
             <uui-input
               slot="editor"
+              label=${localizeTerm(this, "merchelloFeeds_labelAmountOff", "Amount Off")}
               type="number"
               min="0"
               step="0.01"
+              ?disabled=${!canWrite}
               .value=${promotion.amountOff == null ? "" : String(promotion.amountOff)}
               @input=${(event: Event) =>
                 this._updateManualPromotion(index, (item) => ({
@@ -3609,15 +3968,19 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
       </uui-box>
 
       <uui-box headline=${localizeTerm(this, "merchelloFeeds_sectionManualPromotions", "Manual Promotions")}>
-        <div class="promotion-actions">
-          <uui-button
-            look="secondary"
-            label=${localizeTerm(this, "merchelloFeeds_addManualPromotion", "Add manual promotion")}
-            @click=${this._addManualPromotion}>
-            <uui-icon name="icon-add"></uui-icon>
-            ${localizeTerm(this, "merchelloFeeds_addManualPromotion", "Add manual promotion")}
-          </uui-button>
-        </div>
+        ${this._canWrite
+          ? html`
+              <div class="promotion-actions">
+                <uui-button
+                  look="secondary"
+                  label=${localizeTerm(this, "merchelloFeeds_addManualPromotion", "Add manual promotion")}
+                  @click=${this._addManualPromotion}>
+                  <uui-icon name="icon-add"></uui-icon>
+                  ${localizeTerm(this, "merchelloFeeds_addManualPromotion", "Add manual promotion")}
+                </uui-button>
+              </div>
+            `
+          : nothing}
       </uui-box>
 
       ${this._feed.manualPromotions.length === 0
@@ -3665,13 +4028,14 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
 
   private _renderCustomLabelsTab(): unknown {
     if (!this._feed) return nothing;
+    const canWrite = this._canWrite;
     const channelDescriptor = this._getActiveChannelDescriptor();
     const isOpenAi = this._isOpenAiChannel();
     const supportsCustomKeys = channelDescriptor?.customLabelsSupportCustomKeys ?? isOpenAi;
     const headline =
       channelDescriptor?.customLabelsTitle ||
       (isOpenAi
-        ? localizeTerm(this, "merchelloFeeds_sectionAdsMetadata", "Ads Metadata (ads_metadata)")
+        ? localizeTerm(this, "merchelloFeeds_sectionAdsMetadata", "Ads Metadata")
         : localizeTerm(this, "merchelloFeeds_sectionCustomLabels", "Custom Labels (0-4)"));
     const description =
       channelDescriptor?.customLabelsDescription ||
@@ -3679,12 +4043,12 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
         ? localizeTerm(
             this,
             "merchelloFeeds_descAdsMetadata",
-            "Configure up to 5 key/value entries serialised into OpenAI's ads_metadata JSON object for ChatGPT Ads segmentation (e.g. best_seller, margin_tier, price_tier).",
+            "Configure up to 5 key/value entries serialised into OpenAI's ads metadata for ChatGPT Ads segmentation (e.g. best_seller, margin_tier, price_tier).",
           )
         : localizeTerm(
             this,
-            "merchelloFeeds_descCustomLabels",
-            "Configure each Google custom label slot (custom_label_0 to custom_label_4) with a static value or dynamic resolver.",
+            "merchelloFeeds_descCustomLabelsNeutral",
+            "Configure each custom label slot (0–4) with a static value or dynamic resolver.",
           ));
 
     return html`
@@ -3726,7 +4090,9 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
         const resolvedKey = label.key?.trim() || `custom_label_${label.slot}`;
         const slotHeadline = supportsCustomKeys
           ? localizeTerm(this, "merchelloFeeds_slotAdsMetadataHeadline", 'Slot %0% — ads_metadata["%1%"]', label.slot, resolvedKey)
-          : localizeTerm(this, "merchelloFeeds_slotCustomLabelHeadline", "Custom Label %0% (g:custom_label_%0%)", label.slot);
+          : this._isSocialChannel()
+            ? localizeTerm(this, "merchelloFeeds_slotSocialCustomLabelHeadline", "Custom Label %0% (custom_label_%0%)", label.slot)
+            : localizeTerm(this, "merchelloFeeds_slotCustomLabelHeadline", "Custom Label %0% (g:custom_label_%0%)", label.slot);
 
         return html`
           <uui-box headline=${slotHeadline}>
@@ -3747,6 +4113,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                       <uui-input
                         slot="editor"
                         label=${localizeTerm(this, "merchelloFeeds_labelAdsMetadataKeyAria", "Ads metadata key")}
+                        ?disabled=${!canWrite}
                         .value=${label.key ?? ""}
                         maxlength="64"
                         placeholder=${localizeTerm(
@@ -3769,6 +4136,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                 <uui-select
                   slot="editor"
                   label=${localizeTerm(this, "merchelloFeeds_labelSourceType", "Source Type")}
+                  ?disabled=${!canWrite}
                   .options=${this._renderSourceOptions(label.sourceType)}
                   @change=${(event: Event) =>
                     this._updateCustomLabel(label.slot, (item) => ({
@@ -3784,6 +4152,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                       <uui-select
                         slot="editor"
                         label=${localizeTerm(this, "merchelloFeeds_sourceResolver", "Resolver")}
+                        ?disabled=${!canWrite}
                         .options=${this._renderResolverOptions(label.resolverAlias)}
                         @change=${(event: Event) =>
                           this._updateCustomLabel(label.slot, (item) => ({
@@ -3798,6 +4167,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                       <uui-input
                         slot="editor"
                         label=${localizeTerm(this, "merchelloFeeds_labelStaticValue", "Static Value")}
+                        ?disabled=${!canWrite}
                         .value=${label.staticValue ?? ""}
                         @input=${(event: Event) =>
                           this._updateCustomLabel(label.slot, (item) => ({
@@ -3821,6 +4191,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                               <uui-textarea
                                 slot="editor"
                                 label=${localizeTerm(this, "merchelloFeeds_labelCustomLabelParamsAria", "Custom label resolver parameters")}
+                                ?disabled=${!canWrite}
                                 .value=${argsText}
                                 ?invalid=${!!argsError}
                                 @input=${(event: Event) =>
@@ -3864,21 +4235,29 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
 
   private _renderCustomFieldsTab(): unknown {
     if (!this._feed) return nothing;
+    const canWrite = this._canWrite;
     const isOpenAi = this._isOpenAiChannel();
+    const isSocial = this._isSocialChannel();
+    const channelDescriptor = this._getActiveChannelDescriptor();
+    const channelDisplayName = channelDescriptor?.displayName || this._feed.channelLabel || this._getFallbackChannelLabel(this._feed.channel || "google-shopping");
     const allowedAttributes = this._getAllowedAttributesForChannel();
     const allowArbitrary = isOpenAi && this._feed.options.openAi.allowCustomAttributes;
 
     return html`
       <uui-box headline=${localizeTerm(this, "merchelloFeeds_tabCustomFields", "Custom Fields")}>
-        <div class="promotion-actions">
-          <uui-button
-            look="secondary"
-            label=${localizeTerm(this, "merchelloFeeds_addCustomField", "Add custom field")}
-            @click=${this._addCustomField}>
-            <uui-icon name="icon-add"></uui-icon>
-            ${localizeTerm(this, "merchelloFeeds_addCustomField", "Add custom field")}
-          </uui-button>
-        </div>
+        ${canWrite
+          ? html`
+              <div class="promotion-actions">
+                <uui-button
+                  look="secondary"
+                  label=${localizeTerm(this, "merchelloFeeds_addCustomField", "Add custom field")}
+                  @click=${this._addCustomField}>
+                  <uui-icon name="icon-add"></uui-icon>
+                  ${localizeTerm(this, "merchelloFeeds_addCustomField", "Add custom field")}
+                </uui-button>
+              </div>
+            `
+          : nothing}
         <p class="hint">
           ${isOpenAi
             ? localizeTerm(
@@ -3886,11 +4265,18 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                 "merchelloFeeds_hintCustomFieldsOpenAi",
                 "Map additional OpenAI Commerce attributes (such as material, color, size, age_group, gender, video_link, q_and_a, product_review_count) or custom merchant keys.",
               )
-            : localizeTerm(
-                this,
-                "merchelloFeeds_hintCustomFieldsGoogle",
-                "Map any supported Google Merchant Center attribute (such as product_highlight, product_detail, color, size, material, age_group, gender, shipping_label, and more). Overrides take precedence without creating duplicate XML elements.",
-              )}
+            : isSocial
+              ? localizeTerm(
+                  this,
+                  "merchelloFeeds_hintCustomFieldsSocial",
+                  "Map supported %0% catalog attributes (such as color, size, material, age_group, gender, video_link, and more). Overrides take precedence without duplicating columns or XML elements.",
+                  channelDisplayName,
+                )
+              : localizeTerm(
+                  this,
+                  "merchelloFeeds_hintCustomFieldsGoogle",
+                  "Map any supported Google Merchant Center attribute (such as product_highlight, product_detail, color, size, material, age_group, gender, shipping_label, and more). Overrides take precedence without creating duplicate XML elements.",
+                )}
         </p>
         <p class="hint">
           ${localizeTerm(
@@ -3908,7 +4294,9 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
               headline=${localizeTerm(this, "merchelloFeeds_noCustomFieldsHeadline", "No custom fields")}
               message=${isOpenAi
                 ? localizeTerm(this, "merchelloFeeds_noCustomFieldsOpenAi", "Add custom attributes to enrich your OpenAI product feed.")
-                : localizeTerm(this, "merchelloFeeds_noCustomFieldsGoogle", "Add custom attributes for additional Google Merchant Center feed fields.")}>
+                : isSocial
+                  ? localizeTerm(this, "merchelloFeeds_noCustomFieldsSocial", "Add custom attributes to enrich your %0% product feed.", channelDisplayName)
+                  : localizeTerm(this, "merchelloFeeds_noCustomFieldsGoogle", "Add custom attributes for additional Google Merchant Center feed fields.")}>
             </merchello-empty-state>
           `
         : html`
@@ -3957,16 +4345,20 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                   headline=${field.attribute
                     ? field.attribute
                     : localizeTerm(this, "merchelloFeeds_customFieldIndexed", "Custom Field %0%", index + 1)}>
-                  <div class="promotion-actions">
-                    <uui-button
-                      look="secondary"
-                      color="danger"
-                      compact
-                      label=${localizeTerm(this, "merchelloFeeds_removeCustomFieldAria", "Remove custom field")}
-                      @click=${() => this._removeCustomField(index)}>
-                      ${localizeTerm(this, "merchelloCommon_remove", "Remove")}
-                    </uui-button>
-                  </div>
+                  ${canWrite
+                    ? html`
+                        <div class="promotion-actions">
+                          <uui-button
+                            look="secondary"
+                            color="danger"
+                            compact
+                            label=${localizeTerm(this, "merchelloFeeds_removeCustomFieldAria", "Remove custom field")}
+                            @click=${() => this._removeCustomField(index)}>
+                            ${localizeTerm(this, "merchelloCommon_remove", "Remove")}
+                          </uui-button>
+                        </div>
+                      `
+                    : nothing}
 
                   ${fieldError ? html`<p class="error-message">${fieldError}</p>` : nothing}
                   ${resolverError ? html`<p class="error-message">${resolverError}</p>` : nothing}
@@ -3977,13 +4369,16 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                       description=${descriptor?.description ??
                         (isOpenAi
                           ? localizeTerm(this, "merchelloFeeds_descAttributeOpenAi", "Choose a standard OpenAI attribute or a custom key.")
-                          : localizeTerm(this, "merchelloFeeds_descAttributeGoogle", "Choose a Google Merchant Center attribute."))}
+                          : isSocial
+                            ? localizeTerm(this, "merchelloFeeds_descAttributeSocial", "Choose a supported %0% catalog attribute.", channelDisplayName)
+                            : localizeTerm(this, "merchelloFeeds_descAttributeGoogle", "Choose a Google Merchant Center attribute."))}
                       ?mandatory=${true}>
                       ${allowedAttributes.length > 0
                         ? html`
                             <div slot="editor" class="attribute-editor">
                               <uui-select
                                 label=${localizeTerm(this, "merchelloFeeds_labelFeedAttributeAria", "Feed attribute")}
+                                ?disabled=${!canWrite}
                                 .options=${attributeOptions}
                                 @change=${(event: Event) => {
                                   const selected = (event.target as HTMLSelectElement).value;
@@ -4002,6 +4397,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                                 ? html`
                                     <uui-input
                                       label=${localizeTerm(this, "merchelloFeeds_labelCustomAttributeKeyAria", "Custom attribute key")}
+                                      ?disabled=${!canWrite}
                                       .value=${field.attribute}
                                       @input=${(event: Event) =>
                                         this._updateCustomField(index, (item) => ({
@@ -4036,6 +4432,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                             <uui-input
                               slot="editor"
                               label=${localizeTerm(this, "merchelloFeeds_labelAttribute", "Attribute")}
+                              ?disabled=${!canWrite}
                               .value=${field.attribute}
                               @input=${(event: Event) =>
                                 this._updateCustomField(index, (item) => ({
@@ -4051,6 +4448,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                       <uui-select
                         slot="editor"
                         label=${localizeTerm(this, "merchelloFeeds_labelSourceType", "Source Type")}
+                        ?disabled=${!canWrite}
                         .options=${this._renderSourceOptions(field.sourceType)}
                         @change=${(event: Event) =>
                           this._updateCustomField(index, (item) => ({
@@ -4066,6 +4464,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                             <uui-select
                               slot="editor"
                               label=${localizeTerm(this, "merchelloFeeds_sourceResolver", "Resolver")}
+                              ?disabled=${!canWrite}
                               .options=${this._renderResolverOptions(field.resolverAlias)}
                               @change=${(event: Event) =>
                                 this._updateCustomField(index, (item) => ({
@@ -4082,6 +4481,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                                   <uui-textarea
                                     slot="editor"
                                     label=${localizeTerm(this, "merchelloFeeds_labelStaticValuePerLineAria", "Static value (one entry per line)")}
+                                    ?disabled=${!canWrite}
                                     .value=${field.staticValue ?? ""}
                                     @input=${(event: Event) =>
                                       this._updateCustomField(index, (item) => ({
@@ -4094,6 +4494,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                                   <uui-input
                                     slot="editor"
                                     label=${localizeTerm(this, "merchelloFeeds_labelStaticValue", "Static Value")}
+                                    ?disabled=${!canWrite}
                                     .value=${field.staticValue ?? ""}
                                     @input=${(event: Event) =>
                                       this._updateCustomField(index, (item) => ({
@@ -4134,6 +4535,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                             <uui-textarea
                               slot="editor"
                               label=${localizeTerm(this, "merchelloFeeds_labelCustomFieldParamsAria", "Custom field resolver parameters")}
+                              ?disabled=${!canWrite}
                               .value=${argsText}
                               ?invalid=${!!argsError}
                               @input=${(event: Event) =>
@@ -4195,15 +4597,19 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             @click=${this._openValidationModal}>
             ${localizeTerm(this, "merchelloFeeds_validateFeedButton", "Validate feed")}
           </uui-button>
-          <uui-button
-            look="secondary"
-            label=${localizeTerm(this, "merchelloFeeds_rebuildFeedNowAria", "Rebuild feed now")}
-            ?disabled=${this._isRebuilding}
-            @click=${this._handleRebuild}>
-            ${this._isRebuilding
-              ? localizeTerm(this, "merchelloFeeds_rebuilding", "Rebuilding...")
-              : localizeTerm(this, "merchelloFeeds_rebuildNow", "Rebuild now")}
-          </uui-button>
+          ${this._canWrite
+            ? html`
+                <uui-button
+                  look="secondary"
+                  label=${localizeTerm(this, "merchelloFeeds_rebuildFeedNowAria", "Rebuild feed now")}
+                  ?disabled=${this._isRebuilding}
+                  @click=${this._handleRebuild}>
+                  ${this._isRebuilding
+                    ? localizeTerm(this, "merchelloFeeds_rebuilding", "Rebuilding...")
+                    : localizeTerm(this, "merchelloFeeds_rebuildNow", "Rebuild now")}
+                </uui-button>
+              `
+            : nothing}
         </div>
 
         ${this._preview
@@ -4247,14 +4653,34 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                     ${localizeTerm(this, "merchelloFeeds_noPreviewWarnings", "No warnings in the current preview.")}
                   </p>`}
 
-              ${this._preview.sampleProductIds.length > 0
+              ${(this._preview.sampleProducts?.length ?? 0) > 0
                 ? html`
-                    <h4>${localizeTerm(this, "merchelloFeeds_sampleProductIdsHeading", "Sample Product IDs")}</h4>
-                    <ul class="bullet-list mono">
-                      ${this._preview.sampleProductIds.map((id) => html`<li>${id}</li>`)}
+                    <h4>${localizeTerm(this, "merchelloFeeds_sampleProductsHeading", "Sample Products")}</h4>
+                    <ul class="bullet-list sample-product-list">
+                      ${this._preview.sampleProducts!.map(
+                        (item) => html`
+                          <li>
+                            <strong>${item.name}</strong>
+                            ${item.sku
+                              ? html` <span class="sample-sku">${localizeTerm(this, "merchelloCommon_sku", "SKU")}: <code>${item.sku}</code></span>`
+                              : nothing}
+                          </li>
+                        `,
+                      )}
                     </ul>
                   `
-                : nothing}
+                : this._preview.sampleProductIds.length > 0
+                  ? html`
+                      <p class="hint">
+                        ${localizeTerm(
+                          this,
+                          "merchelloFeeds_sampleProductsOpenValidationHint",
+                          "%0% sample product(s) matched. Open Validate feed to inspect full product titles and attributes.",
+                          this._preview.sampleProductIds.length,
+                        )}
+                      </p>
+                    `
+                  : nothing}
             `
           : html`<p class="hint">
               ${localizeTerm(this, "merchelloFeeds_runPreviewHint", "Run preview to inspect generated output and warnings.")}
@@ -4432,6 +4858,8 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             label=${localizeTerm(this, "merchelloFeeds_labelFeedName", "Feed name")}
             .value=${this._feed.name}
             ?required=${true}
+            ?readonly=${!this._canWrite}
+            ?disabled=${!this._canWrite}
             ?invalid=${!!this._validationErrors.name}
             @input=${(event: Event) => this._handleNameInput((event.target as HTMLInputElement).value)}
             placeholder=${this._isNew
@@ -4441,7 +4869,13 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
           <uui-tag color="default">
             ${this._isOpenAiChannel()
               ? localizeTerm(this, "merchelloFeeds_channelOpenAi", "OpenAI")
-              : localizeTerm(this, "merchelloFeeds_channelGoogleShort", "Google")}
+              : this._feed.channel === "meta"
+                ? localizeTerm(this, "merchelloFeeds_channelMeta", "Meta")
+                : this._feed.channel === "tiktok"
+                  ? localizeTerm(this, "merchelloFeeds_channelTikTok", "TikTok")
+                  : this._feed.channel === "pinterest"
+                    ? localizeTerm(this, "merchelloFeeds_channelPinterest", "Pinterest")
+                    : localizeTerm(this, "merchelloFeeds_channelGoogleShort", "Google")}
           </uui-tag>
           <uui-tag color="default">
             ${(this._feed.format || "xml").toUpperCase()}
@@ -4933,15 +5367,86 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
       font-size: var(--uui-type-small-size);
     }
 
-    input[type="datetime-local"] {
+    input[type="datetime-local"],
+    .time-input {
       width: 100%;
       padding: var(--uui-size-space-3) var(--uui-size-space-4);
       border: 1px solid var(--uui-color-border);
       border-radius: var(--uui-border-radius);
       font-size: var(--uui-type-default-size);
+      font-family: inherit;
       box-sizing: border-box;
       background: var(--uui-color-surface);
       color: var(--uui-color-text);
+    }
+
+    .status-grid-banner {
+      padding-bottom: var(--uui-size-space-3);
+      border-bottom: 1px solid var(--uui-color-border);
+    }
+
+    .advanced-disclosure {
+      margin-top: var(--uui-size-space-4);
+      padding-top: var(--uui-size-space-3);
+      border-top: 1px solid var(--uui-color-border);
+    }
+
+    .advanced-disclosure > summary {
+      cursor: pointer;
+      font-weight: 600;
+      color: var(--uui-color-text-alt);
+      user-select: none;
+      padding: var(--uui-size-space-1) 0;
+    }
+
+    .advanced-disclosure > summary:hover {
+      color: var(--uui-color-text);
+    }
+
+    .advanced-disclosure-body {
+      margin-top: var(--uui-size-space-4);
+    }
+
+    .country-picker {
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-3);
+    }
+
+    .country-picker-row {
+      display: flex;
+      gap: var(--uui-size-space-2);
+      align-items: center;
+    }
+
+    .country-picker-row uui-select {
+      flex: 1;
+    }
+
+    .country-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--uui-size-space-2);
+    }
+
+    .country-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--uui-size-space-1);
+      padding: 2px 4px 2px 10px;
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface-alt);
+      border: 1px solid var(--uui-color-border);
+      font-size: var(--uui-type-small-size);
+    }
+
+    .sample-product-list li {
+      margin-bottom: var(--uui-size-space-1);
+    }
+
+    .sample-sku {
+      color: var(--uui-color-text-alt);
+      font-size: var(--uui-type-small-size);
     }
 
     @media (max-width: 900px) {

@@ -1,29 +1,65 @@
 @model MerchelloProductViewModel
+@using System.Globalization
+@using Merchello.Core.Products.Dtos
+@using Merchello.Core.Products.Models
+@using Merchello.Core.Subscriptions.Models
+@using Merchello.Site.Shared.Helpers
+@using Merchello.Widgets
+@inject Umbraco.Cms.Core.PublishedCache.IPublishedMediaCache MediaCache
+@inject Merchello.Core.Shared.Services.Interfaces.ICurrencyService CurrencyService
 @{
     var settings = (Merchello.Core.Shared.Models.MerchelloSettings)ViewData["Settings"]!;
     var displayContext = (Merchello.Core.Storefront.Models.StorefrontDisplayContext)ViewData["DisplayContext"]!;
+    var selectedDisplayPrice = ViewData["SelectedDisplayPrice"] as ProductDisplayPrice;
+    var currencySymbol = selectedDisplayPrice?.CurrencySymbol ?? displayContext.CurrencySymbol;
+    var decimalPlaces = selectedDisplayPrice?.DecimalPlaces ?? displayContext.DecimalPlaces;
     var includesTax = (bool)(ViewData["IncludesTax"] ?? false);
     var taxRate = (decimal)(ViewData["TaxRate"] ?? 0m);
+    var incTaxRateTemplate = (ViewData["IncTaxRateTemplate"] as string) is { Length: > 0 } tmpl ? tmpl : "inc. {0}% tax";
+    var ssrTaxNote = taxRate > 0m
+        ? string.Format(CultureInfo.InvariantCulture, incTaxRateTemplate, taxRate.ToString("0.##", CultureInfo.InvariantCulture))
+        : "";
     var ssrTrackStock = (bool)(ViewData["SsrTrackStock"] ?? false);
     var ssrTotalStock = (int)(ViewData["SsrTotalStock"] ?? 0);
     var ssrCanShipToLocation = (bool)(ViewData["SsrCanShipToLocation"] ?? false);
     var ssrIsLowStock = (bool)(ViewData["SsrIsLowStock"] ?? false);
     var ssrInStock = (bool)(ViewData["SsrInStock"] ?? false);
+    var ssrIsBackorder = (bool)(ViewData["SsrIsBackorder"] ?? false);
+    var ssrIsPreOrder = (bool)(ViewData["SsrIsPreOrder"] ?? false);
+    var ssrAvailabilityMessage = (string)(ViewData["SsrAvailabilityMessage"] ?? "");
     var ssrDisplayPrice = (decimal)(ViewData["SsrDisplayPrice"] ?? 0m);
     var ssrDisplayPreviousPrice = ViewData["SsrDisplayPreviousPrice"] is decimal price ? price : (decimal?)null;
     var priceFormat = (string)(ViewData["PriceFormat"] ?? "N2");
     var googleAutoDiscount = ViewData["GoogleAutoDiscount"] as Merchello.Core.ProductFeeds.Dtos.GoogleAutoDiscountActiveDto;
     var hasGoogleAutoDiscount = googleAutoDiscount != null;
+    var selectedPriceTiers = ViewData["SelectedPriceTiers"] as IReadOnlyList<ProductDisplayPriceTier> ?? [];
+    var selectedBundleComponents = ViewData["SelectedBundleComponents"] as List<ProductBundleComponentDto> ?? [];
     var usps = ViewData["Usps"] as List<string> ?? [];
-    var ssrEffectivePrice = ssrDisplayPrice;
-    if (hasGoogleAutoDiscount)
-    {
-        var gadMatchesCurrency = !string.IsNullOrWhiteSpace(googleAutoDiscount!.CurrencyCode) &&
-            string.Equals(googleAutoDiscount.CurrencyCode, displayContext.CurrencyCode, StringComparison.OrdinalIgnoreCase);
-        ssrEffectivePrice = gadMatchesCurrency
-            ? googleAutoDiscount.DiscountedPrice
-            : Math.Round(ssrDisplayPrice * (1m - (googleAutoDiscount.DiscountPercentage / 100m)), displayContext.DecimalPlaces, MidpointRounding.AwayFromZero);
-    }
+    var ssrEffectivePrice = ViewData["SsrEffectivePrice"] is decimal effPrice ? effPrice : ssrDisplayPrice;
+    var ssrIsOnSale = Model.OnSale || (ssrDisplayPreviousPrice.HasValue && ssrDisplayPreviousPrice.Value > ssrDisplayPrice);
+    var localizedStrings = ViewData["LocalizedStrings"] as Dictionary<string, string>;
+    string T(string key, string fallback) =>
+        localizedStrings != null && localizedStrings.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val)
+            ? val
+            : fallback;
+    var preOrderFallback = T("checkout.preOrder", "Pre-Order");
+    var availableOnBackorderFallback = T("checkout.availableOnBackorder", "Available on Backorder");
+    var preOrderCtaLabel = T("widget.preOrderCta", "Pre-Order");
+    var backorderCtaLabel = T("widget.backorderCta", "Backorder");
+    var addToCartCtaLabel = T("widget.addToCart", "Add to Basket");
+    var backInStockEnabled = (bool)(ViewData["BackInStockEnabled"] ?? true);
+    var signedInEmail = (string)(ViewData["SignedInEmail"] ?? "");
+    var backInStockHeading = T("widget.backInStockHeading", "Notify me when back in stock");
+    var backInStockDescription = T("widget.backInStockDescription", "Enter your email and we'll send a one-time alert as soon as this item is restocked.");
+    var backInStockEmailPlaceholder = T("widget.backInStockEmailPlaceholder", "you@example.com");
+    var backInStockCta = T("widget.backInStockCta", "Notify Me");
+    var backInStockSubmitting = T("widget.backInStockSubmitting", "Saving...");
+    var productSellingPlans = ViewData["ProductSellingPlans"] as Merchello.Core.Subscriptions.Dtos.ProductSellingPlansDto;
+    var activeSellingPlanGroups = productSellingPlans?.AssignedGroups
+        .Where(g => g.IsActive && g.SellingPlans.Count > 0)
+        .ToList() ?? [];
+    var hasSellingPlans = activeSellingPlanGroups.Count > 0;
+    var allowOneTimePurchase = !hasSellingPlans || (productSellingPlans?.AllowOneTimePurchase ?? true);
 }
 
 <div class="col-lg-6">
@@ -37,37 +73,296 @@
             {
                 <span class="product-badge product-badge-digital">Digital Download</span>
             }
+            @if (Model.ProductRoot.IsSubscriptionProduct)
+            {
+                <span class="product-badge product-badge-subscription">Subscription</span>
+            }
+            <span class="product-badge product-badge-bundle"
+                  x-show="isBundle"
+                  @(Model.SelectedVariant.IsBundle ? "" : "x-cloak")>Bundle</span>
         </div>
 
-        <h1 class="product-title">@Model.ProductRoot.RootName</h1>
+        <h1 class="product-title">@Model.LocalizedRootName</h1>
+
+        <div class="product-rating-summary">
+            @await Component.InvokeAsync("MerchelloStarRating", new
+            {
+                productRootId = Model.ProductRoot.Id,
+                hideIfEmpty = true,
+                scrollTo = "#product-reviews",
+                culture = Model.Culture
+            })
+        </div>
 
         <p class="product-sku">
             SKU <span x-text="sku">@Model.SelectedVariant.Sku</span>
         </p>
 
         <div class="product-pricing">
-            <span class="product-price-current" x-text="formattedDisplayTotalPrice">@displayContext.CurrencySymbol@ssrEffectivePrice.ToString(priceFormat)</span>
+            <span class="product-price-current" x-text="isZeroUpfrontTrialActive ? formattedDueTodayLabel : formattedDisplayTotalPrice">@CurrencyService.FormatWithSymbol(ssrEffectivePrice, currencySymbol, decimalPlaces)</span>
+            @if (Model.ProductRoot.IsSubscriptionProduct && !hasSellingPlans)
+            {
+                var intervalCount = Math.Max(1, Model.ProductRoot.SubscriptionBillingIntervalCount ?? 1);
+                var cadenceSuffix = (Model.ProductRoot.SubscriptionBillingInterval ?? BillingInterval.Monthly) switch
+                {
+                    BillingInterval.Daily => intervalCount == 1 ? "/ day" : $"/ {intervalCount} days",
+                    BillingInterval.Weekly => intervalCount == 1 ? "/ week" : $"/ {intervalCount} weeks",
+                    BillingInterval.Yearly => intervalCount == 1 ? "/ year" : $"/ {intervalCount} years",
+                    _ => intervalCount == 1 ? "/ month" : $"/ {intervalCount} months"
+                };
+                <span class="product-subscription-cadence">@cadenceSuffix</span>
+                if (Model.ProductRoot.SubscriptionTrialDays is > 0)
+                {
+                    <span class="product-badge product-badge-trial">@Model.ProductRoot.SubscriptionTrialDays-day free trial</span>
+                }
+            }
+            @if (hasSellingPlans)
+            {
+                <span class="product-subscription-cadence"
+                      x-show="purchaseMode === 'subscribe' && activeSellingPlan && !isZeroUpfrontTrialActive"
+                      x-text="activeSellingPlanCadenceLabel"
+                      x-cloak></span>
+                <span class="product-subscription-cadence"
+                      x-show="isZeroUpfrontTrialActive && activeSellingPlanPrice"
+                      x-text="formattedZeroUpfrontRecurringLabel"
+                      x-cloak></span>
+                <span class="product-badge product-badge-trial"
+                      x-show="purchaseMode === 'subscribe' && activeSellingPlan && activeSellingPlan.trialDays > 0"
+                      x-text="activeSellingPlanTrialBadgeLabel"
+                      x-cloak></span>
+                <span class="product-price-compare"
+                      x-show="purchaseMode === 'subscribe' && hasSellingPlanDiscount && !isZeroUpfrontTrialActive"
+                      x-text="formattedSubscriptionComparePrice"
+                      x-cloak></span>
+                <span class="volume-tier-savings"
+                      x-show="purchaseMode === 'subscribe' && hasSellingPlanDiscount"
+                      x-text="formattedActiveSellingPlanSavings"
+                      x-cloak></span>
+            }
             <span class="product-price-compare"
-                  x-show="(onSale && displayPreviousPrice) || hasGoogleAutoDiscount"
-                  x-text="hasGoogleAutoDiscount ? formattedOriginalPrice : formattedDisplayPreviousPrice"
-                  @(Model.OnSale && Model.PreviousPrice.HasValue || hasGoogleAutoDiscount ? "" : "x-cloak")>@(hasGoogleAutoDiscount ? $"{displayContext.CurrencySymbol}{ssrDisplayPrice.ToString(priceFormat)}" : Model.OnSale && ssrDisplayPreviousPrice.HasValue ? $"{displayContext.CurrencySymbol}{ssrDisplayPreviousPrice.Value.ToString(priceFormat)}" : "")</span>
+                  x-show="purchaseMode !== 'subscribe' && ((onSale && displayPreviousPrice) || hasGoogleAutoDiscount || hasVolumeDiscount)"
+                  x-text="hasGoogleAutoDiscount ? formattedOriginalPrice : (hasVolumeDiscount ? formattedBaseUnitPrice : formattedDisplayPreviousPrice)"
+                  @((ssrIsOnSale && ssrDisplayPreviousPrice.HasValue) || hasGoogleAutoDiscount ? "" : "x-cloak")>@(hasGoogleAutoDiscount ? CurrencyService.FormatWithSymbol(ssrDisplayPrice, currencySymbol, decimalPlaces) : ssrIsOnSale && ssrDisplayPreviousPrice.HasValue ? CurrencyService.FormatWithSymbol(ssrDisplayPreviousPrice.Value, currencySymbol, decimalPlaces) : "")</span>
             <span class="product-badge product-badge-sale"
-                  x-show="onSale && !hasGoogleAutoDiscount"
-                  @(Model.OnSale && !hasGoogleAutoDiscount ? "" : "x-cloak")>Sale</span>
+                  x-show="purchaseMode !== 'subscribe' && onSale && !hasGoogleAutoDiscount && !hasVolumeDiscount"
+                  @(ssrIsOnSale && !hasGoogleAutoDiscount ? "" : "x-cloak")>Sale</span>
             <span class="product-badge product-badge-promo"
-                  x-show="hasGoogleAutoDiscount"
+                  x-show="purchaseMode !== 'subscribe' && hasGoogleAutoDiscount"
                   @(hasGoogleAutoDiscount ? "" : "x-cloak")>
                 <span x-text="googleAutoDiscountLabel">@(hasGoogleAutoDiscount ? $"{googleAutoDiscount!.DiscountPercentage}% off" : "")</span>
             </span>
-            @if (includesTax)
-            {
-                <span class="product-tax-note" x-show="includesTax">inc. @taxRate.ToString("0.##")% VAT</span>
-            }
+            <span class="volume-tier-savings"
+                  x-show="purchaseMode !== 'subscribe' && hasVolumeDiscount"
+                  x-text="activePriceTier ? 'Save ' + activePriceTier.savingsPercentage + '%' : ''"
+                  x-cloak></span>
+            <span class="product-tax-note"
+                  x-show="includesTax && effectiveTaxRate > 0"
+                  x-text="formattedTaxNote"
+                  @(includesTax && taxRate > 0m ? "" : "x-cloak")>@ssrTaxNote</span>
         </div>
+
+        <p class="product-line-total-summary"
+           x-show="quantity > 1 && !isZeroUpfrontTrialActive"
+           x-cloak>
+            <span x-text="formattedDisplayTotalPrice + ' each'"></span>
+            <span aria-hidden="true"> &middot; </span>
+            <strong>Total <span x-text="formattedLineTotal"></span></strong>
+        </p>
+
+        @if (hasSellingPlans)
+        {
+            <p class="product-line-total-summary"
+               x-show="quantity > 1 && isZeroUpfrontTrialActive"
+               x-cloak>
+                <strong x-text="formattedDueTodayLineTotalLabel"></strong>
+                <span aria-hidden="true"> &middot; </span>
+                <span x-text="formattedZeroUpfrontRecurringLineTotalLabel"></span>
+            </p>
+        }
+
+        @if (Model.ProductRoot.IsSubscriptionProduct && !hasSellingPlans)
+        {
+            <p class="product-subscription-note text-muted small mb-3">
+                Auto-renews until cancelled. Sign in or create an account at checkout to manage your subscription anytime.
+            </p>
+        }
+
+        <section class="product-volume-pricing"
+                 aria-label="Volume pricing tiers"
+                 x-show="priceTiers.length > 0 && purchaseMode !== 'subscribe'"
+                 @(selectedPriceTiers.Count > 0 ? "" : "x-cloak")>
+            <h2 class="product-subpanel-heading">Volume Pricing</h2>
+            @if (selectedPriceTiers.Count > 0)
+            {
+                <noscript>
+                    <table class="table table-sm product-volume-table mb-0">
+                        <thead>
+                            <tr>
+                                <th scope="col">Quantity</th>
+                                <th scope="col">Unit Price</th>
+                                <th scope="col" class="text-end">Savings</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var tier in selectedPriceTiers)
+                            {
+                                var qtyLabel = tier.MaxQuantity.HasValue
+                                    ? (tier.MinQuantity == tier.MaxQuantity.Value ? $"{tier.MinQuantity}" : $"{tier.MinQuantity}–{tier.MaxQuantity.Value}")
+                                    : $"{tier.MinQuantity}+";
+                                <tr>
+                                    <td>@qtyLabel</td>
+                                    <td class="fw-semibold">@tier.FormattedUnitPrice</td>
+                                    <td class="text-end">
+                                        @if (tier.SavingsPercentage is > 0)
+                                        {
+                                            <span class="volume-tier-savings">Save @tier.SavingsPercentage%</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="text-muted">&mdash;</span>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </noscript>
+            }
+            <table class="table table-sm product-volume-table mb-0" x-cloak>
+                <thead>
+                    <tr>
+                        <th scope="col">Quantity</th>
+                        <th scope="col">Unit Price</th>
+                        <th scope="col" class="text-end">Savings</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <template x-for="tier in priceTiers" :key="tier.minQuantity">
+                        <tr :class="{ 'is-active-tier': activePriceTier && activePriceTier.minQuantity === tier.minQuantity, 'is-tier-unavailable': !isTierAvailable(tier) }">
+                            <td>
+                                <button type="button"
+                                        class="volume-tier-qty-btn"
+                                        :disabled="!isTierAvailable(tier)"
+                                        :aria-disabled="!isTierAvailable(tier) ? 'true' : null"
+                                        :title="!isTierAvailable(tier) ? 'Exceeds available stock' : null"
+                                        :aria-pressed="activePriceTier && activePriceTier.minQuantity === tier.minQuantity ? 'true' : 'false'"
+                                        @@click="selectPriceTier(tier.minQuantity)"
+                                        x-text="formatTierRange(tier)"></button>
+                                <span class="volume-tier-stock-note"
+                                      x-show="trackStock && !allowBackorder && tier.minQuantity > stockCount"
+                                      x-cloak>Exceeds available stock</span>
+                            </td>
+                            <td class="fw-semibold" x-text="tier.formattedUnitPrice"></td>
+                            <td class="text-end">
+                                <template x-if="tier.savingsPercentage && tier.savingsPercentage > 0">
+                                    <span class="volume-tier-savings" x-text="'Save ' + tier.savingsPercentage + '%'"></span>
+                                </template>
+                                <template x-if="!tier.savingsPercentage || tier.savingsPercentage <= 0">
+                                    <span class="text-muted">&mdash;</span>
+                                </template>
+                            </td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
+        </section>
+
+        <section class="product-bundle-contents"
+                 aria-label="Included in this bundle"
+                 x-show="isBundle && bundleComponents.length > 0"
+                 @(Model.SelectedVariant.IsBundle && selectedBundleComponents.Count > 0 ? "" : "x-cloak")>
+            <h2 class="product-subpanel-heading">What&rsquo;s Included</h2>
+            @if (selectedBundleComponents.Count > 0)
+            {
+                <noscript>
+                    <ul class="product-bundle-list mb-0">
+                        @foreach (var comp in selectedBundleComponents)
+                        {
+                            var compUrl = StorefrontSiteHelper.ResolveStorePrefixedPath(Model.StorePathPrefix, comp.ComponentProductUrl);
+                            var compImageUrl = StorefrontSiteHelper.ResolveMediaOrSafeUrl(comp.ComponentImageUrl, MediaCache, cropWidth: 120);
+                            var compDisplayName = !string.IsNullOrWhiteSpace(comp.ComponentName) ? comp.ComponentName : (comp.ComponentProductRootName ?? "Item");
+                            var compUnavailable = !comp.ComponentAvailableForPurchase || !comp.ComponentInStock;
+                            <li class="product-bundle-item">
+                                <div class="product-bundle-thumb" aria-hidden="true">
+                                    @if (!string.IsNullOrWhiteSpace(compImageUrl))
+                                    {
+                                        <img src="@compImageUrl" alt="" loading="lazy" />
+                                    }
+                                    else
+                                    {
+                                        <span>@compDisplayName.Substring(0, Math.Min(2, compDisplayName.Length)).ToUpperInvariant()</span>
+                                    }
+                                </div>
+                                <span class="product-bundle-qty">@(comp.Quantity)&times;</span>
+                                <div class="product-bundle-info">
+                                    @if (!string.IsNullOrWhiteSpace(compUrl))
+                                    {
+                                        <a href="@compUrl" class="product-bundle-link">@compDisplayName</a>
+                                    }
+                                    else
+                                    {
+                                        <span class="product-bundle-name">@compDisplayName</span>
+                                    }
+                                    @if (comp.IsOptional)
+                                    {
+                                        <span class="product-bundle-badge product-bundle-badge-optional">Optional</span>
+                                    }
+                                    @if (compUnavailable)
+                                    {
+                                        <span class="product-bundle-badge product-bundle-badge-unavailable">@(comp.ComponentAvailableForPurchase ? "Out of stock" : "Unavailable")</span>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(comp.ComponentSku))
+                                    {
+                                        <span class="product-bundle-sku">@comp.ComponentSku</span>
+                                    }
+                                </div>
+                            </li>
+                        }
+                    </ul>
+                </noscript>
+            }
+            <ul class="product-bundle-list mb-0" x-cloak>
+                <template x-for="comp in bundleComponents" :key="comp.componentProductId">
+                    <li class="product-bundle-item">
+                        <div class="product-bundle-thumb" aria-hidden="true">
+                            <template x-if="comp.imageUrl">
+                                <img :src="comp.imageUrl" alt="" loading="lazy" />
+                            </template>
+                            <template x-if="!comp.imageUrl">
+                                <span x-text="(comp.name || 'IT').slice(0, 2).toUpperCase()"></span>
+                            </template>
+                        </div>
+                        <span class="product-bundle-qty" x-text="comp.quantity + '×'"></span>
+                        <div class="product-bundle-info">
+                            <template x-if="isSafeProductUrl(comp.url)">
+                                <a :href="comp.url" class="product-bundle-link" x-text="comp.name"></a>
+                            </template>
+                            <template x-if="!isSafeProductUrl(comp.url)">
+                                <span class="product-bundle-name" x-text="comp.name"></span>
+                            </template>
+                            <template x-if="comp.isOptional">
+                                <span class="product-bundle-badge product-bundle-badge-optional">Optional</span>
+                            </template>
+                            <template x-if="comp.availableForPurchase === false || comp.inStock === false">
+                                <span class="product-bundle-badge product-bundle-badge-unavailable"
+                                      x-text="comp.availableForPurchase === false ? 'Unavailable' : 'Out of stock'"></span>
+                            </template>
+                            <template x-if="comp.sku">
+                                <span class="product-bundle-sku" x-text="comp.sku"></span>
+                            </template>
+                        </div>
+                    </li>
+                </template>
+            </ul>
+        </section>
 
         <div class="stock-status" role="status" aria-live="polite">
             <noscript>
-                @if (ssrInStock && ssrIsLowStock && settings.ShowStockLevels)
+                @if (ssrInStock && (ssrIsPreOrder || ssrIsBackorder))
+                {
+                    <span class="stock-pill stock-pill-warning">@(!string.IsNullOrWhiteSpace(ssrAvailabilityMessage) ? ssrAvailabilityMessage : (ssrIsPreOrder ? preOrderFallback : availableOnBackorderFallback))</span>
+                }
+                else if (ssrInStock && ssrIsLowStock && settings.ShowStockLevels)
                 {
                     <span class="stock-pill stock-pill-warning">Low Stock &mdash; Only @ssrTotalStock left</span>
                 }
@@ -86,8 +381,18 @@
             </noscript>
 
             <span class="stock-pill stock-pill-warning"
-                  x-show="inStock && trackStock && showStockLevels && stockCount <= lowStockThreshold"
-                  @(ssrInStock && ssrIsLowStock && settings.ShowStockLevels ? "" : "x-cloak")>
+                  x-show="inStock && (isPreOrder || isEffectiveBackorder)"
+                  @(ssrInStock && (ssrIsPreOrder || ssrIsBackorder) ? "" : "x-cloak")>
+                <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9" />
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 7v5l3 2" />
+                </svg>
+                <span x-text="(!isPreOrder && !isBackorder && isEffectiveBackorder) ? localizedStrings.availableOnBackorder : (availabilityMessage || (isPreOrder ? localizedStrings.preOrder : localizedStrings.availableOnBackorder))">@(!string.IsNullOrWhiteSpace(ssrAvailabilityMessage) ? ssrAvailabilityMessage : (ssrIsPreOrder ? preOrderFallback : availableOnBackorderFallback))</span>
+            </span>
+
+            <span class="stock-pill stock-pill-warning"
+                  x-show="inStock && !isPreOrder && !isEffectiveBackorder && trackStock && showStockLevels && stockCount <= lowStockThreshold"
+                  @(ssrInStock && !ssrIsPreOrder && !ssrIsBackorder && ssrIsLowStock && settings.ShowStockLevels ? "" : "x-cloak")>
                 <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 4h.01M10.3 3.8 2.4 17.6A2 2 0 0 0 4.1 20.5h15.8a2 2 0 0 0 1.7-2.9L13.7 3.8a2 2 0 0 0-3.4 0Z" />
                 </svg>
@@ -95,8 +400,8 @@
             </span>
 
             <span class="stock-pill stock-pill-success"
-                  x-show="inStock && trackStock && showStockLevels && stockCount > lowStockThreshold"
-                  @(ssrInStock && ssrTrackStock && settings.ShowStockLevels && !ssrIsLowStock ? "" : "x-cloak")>
+                  x-show="inStock && !isPreOrder && !isEffectiveBackorder && trackStock && showStockLevels && stockCount > lowStockThreshold"
+                  @(ssrInStock && !ssrIsPreOrder && !ssrIsBackorder && ssrTrackStock && settings.ShowStockLevels && !ssrIsLowStock ? "" : "x-cloak")>
                 <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" d="m5 13 4 4L19 7" />
                 </svg>
@@ -104,8 +409,8 @@
             </span>
 
             <span class="stock-pill stock-pill-success"
-                  x-show="inStock && (!trackStock || !showStockLevels)"
-                  @(ssrInStock && (!ssrTrackStock || !settings.ShowStockLevels) ? "" : "x-cloak")>
+                  x-show="inStock && !isPreOrder && !isEffectiveBackorder && (!trackStock || !showStockLevels)"
+                  @(ssrInStock && !ssrIsPreOrder && !ssrIsBackorder && (!ssrTrackStock || !settings.ShowStockLevels) ? "" : "x-cloak")>
                 <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" d="m5 13 4 4L19 7" />
                 </svg>
@@ -154,6 +459,67 @@
             </div>
         }
 
+        @if (hasSellingPlans)
+        {
+            <fieldset class="product-selling-plans border rounded p-3 mb-3" data-testid="selling-plan-selector">
+                <legend class="product-subpanel-heading fs-6 fw-semibold mb-2">@T("widget.purchaseOptions", "Purchase Options")</legend>
+
+                @if (allowOneTimePurchase)
+                {
+                    <label class="d-flex justify-content-between align-items-center p-2 border rounded mb-2"
+                           :class="purchaseMode === 'one-time' ? 'border-primary bg-light' : ''"
+                           style="cursor: pointer;">
+                        <span class="d-flex align-items-center gap-2">
+                            <input type="radio"
+                                   name="purchaseMode"
+                                   value="one-time"
+                                   x-model="purchaseMode" />
+                            <span class="fw-medium">@T("widget.oneTimePurchase", "One-time purchase")</span>
+                        </span>
+                        <span class="fw-semibold" x-text="formattedDisplayPrice">@CurrencyService.FormatWithSymbol(ssrEffectivePrice, currencySymbol, decimalPlaces)</span>
+                    </label>
+                }
+
+                <div class="p-2 border rounded"
+                     :class="purchaseMode === 'subscribe' ? 'border-primary bg-light' : ''">
+                    <label class="d-flex justify-content-between align-items-center" style="cursor: pointer;">
+                        <span class="d-flex align-items-center gap-2">
+                            <input type="radio"
+                                   name="purchaseMode"
+                                   value="subscribe"
+                                   x-model="purchaseMode" />
+                            <span class="fw-medium">@T("widget.subscribeAndSave", "Subscribe & Save")</span>
+                            <span class="volume-tier-savings"
+                                  x-show="maxSellingPlanSavingsPct > 0"
+                                  x-text="formattedSaveUpToBadge"
+                                  x-cloak></span>
+                        </span>
+                        <span class="fw-semibold" x-text="formattedSelectedSellingPlanPrice"></span>
+                    </label>
+
+                    <div class="mt-2 ps-4" x-show="purchaseMode === 'subscribe'" x-cloak>
+                        <label class="form-label small text-muted mb-1" for="sellingPlanSelect">@T("widget.deliveryFrequency", "Delivery frequency")</label>
+                        <select id="sellingPlanSelect"
+                                class="form-select form-select-sm"
+                                style="max-width: 100%; padding-inline-end: 2.5rem; overflow: hidden; text-overflow: ellipsis;"
+                                x-model="selectedSellingPlanId">
+                            <template x-for="plan in allSellingPlans" :key="plan.id">
+                                <option :value="plan.id" x-text="formatSellingPlanOptionLabel(plan)"></option>
+                            </template>
+                        </select>
+                        <p class="small text-muted mt-2 mb-0" x-show="activeSellingPlanPrice && activeSellingPlanPrice.isZeroUpfrontTrial" x-cloak>
+                            <strong x-text="formattedDueTodayLabel"></strong> &mdash;
+                            <span x-text="formattedTrialHeroSummary"></span>.
+                            @T("widget.subscriptionCancelAnytime", "Cancel or skip anytime in your account.")
+                        </p>
+                        <p class="small text-muted mt-2 mb-0" x-show="!activeSellingPlanPrice || !activeSellingPlanPrice.isZeroUpfrontTrial">
+                            @T("widget.subscriptionAutoRenews", "Auto-renews until cancelled. Skip deliveries, update quantity, or cancel anytime.")
+                        </p>
+                    </div>
+                </div>
+            </fieldset>
+        }
+
         <div class="add-to-cart-section">
             <div class="add-to-cart-row">
                 <div class="add-to-cart-qty">
@@ -200,7 +566,7 @@
                                 <path stroke-linecap="round" stroke-linejoin="round" d="M6 7h12l1 13H5L6 7Z" />
                                 <path stroke-linecap="round" stroke-linejoin="round" d="M9 7a3 3 0 0 1 6 0" />
                             </svg>
-                            <span>Add to Basket</span>
+                            <span x-text="addToCartCtaLabel">@(ssrIsPreOrder ? preOrderCtaLabel : (ssrIsBackorder ? backorderCtaLabel : addToCartCtaLabel))</span>
                         </span>
                         <span class="add-to-cart-btn-state"
                               x-show="!isLoading && !inStock && canShipToLocation"
@@ -220,6 +586,55 @@
                 </div>
             </div>
         </div>
+
+        @if (backInStockEnabled)
+        {
+            <section class="product-back-in-stock card bg-light border mt-3 p-3"
+                     aria-label="@backInStockHeading"
+                     data-testid="pdp-back-in-stock-form"
+                     x-show="backInStockEnabled && !inStock && canShipToLocation"
+                     @(!ssrInStock && ssrCanShipToLocation ? "" : "x-cloak")>
+                <h2 class="h6 fw-semibold mb-1">@backInStockHeading</h2>
+                <p class="small text-muted mb-2">@backInStockDescription</p>
+
+                <template x-if="backInStockSuccess">
+                    <div class="alert alert-success py-2 px-3 small mb-0" role="status" x-text="backInStockSuccess"></div>
+                </template>
+
+                <form x-show="!backInStockSuccess" @@submit.prevent="subscribeBackInStock()" novalidate>
+                    <input type="text"
+                           name="website"
+                           tabindex="-1"
+                           autocomplete="off"
+                           aria-hidden="true"
+                           class="visually-hidden"
+                           x-model="backInStockTrap" />
+                    <div class="input-group">
+                        <label class="visually-hidden" for="backInStockEmail">@T("widget.backInStockEmailLabel", "Email address")</label>
+                        <input id="backInStockEmail"
+                               type="email"
+                               class="form-control"
+                               autocomplete="email"
+                               required
+                               placeholder="@backInStockEmailPlaceholder"
+                               value="@signedInEmail"
+                               x-model="backInStockEmail"
+                               :disabled="backInStockSubmitting" />
+                        <button type="submit"
+                                class="btn btn-dark"
+                                :disabled="backInStockSubmitting">
+                            <span x-show="!backInStockSubmitting">@backInStockCta</span>
+                            <span x-show="backInStockSubmitting" x-cloak>@backInStockSubmitting</span>
+                        </button>
+                    </div>
+                    <div class="text-danger small mt-2"
+                         role="alert"
+                         x-show="backInStockError"
+                         x-text="backInStockError"
+                         x-cloak></div>
+                </form>
+            </section>
+        }
 
         @if (Model.ProductRoot.IsDigitalProduct)
         {

@@ -63,8 +63,10 @@ public class AuditBatchB39bAnalyzerHardeningTests
         var content = File.ReadAllText(editorConfigPath);
         string[] requiredErrors =
         [
-            "MERCH011", "MERCH012", "MERCH021", "MERCH031", "MERCH033",
-            "MERCH034", "MERCH035", "MERCH036", "MERCH037", "MERCH038", "MERCH039", "MERCH040"
+            "MERCH008", "MERCH011", "MERCH012", "MERCH013", "MERCH019", "MERCH020", "MERCH021",
+            "MERCH031", "MERCH033", "MERCH034", "MERCH035", "MERCH036", "MERCH037", "MERCH038",
+            "MERCH039", "MERCH040", "MERCH041", "MERCH042", "MERCH043", "MERCH044", "MERCH045",
+            "MERCH046", "MERCH047"
         ];
 
         foreach (var id in requiredErrors)
@@ -796,23 +798,32 @@ public class AuditBatchB39bAnalyzerHardeningTests
                     public HttpClient BadBare() => new HttpClient();
                     public HttpClient BadDefaultHandler() => new HttpClient(new HttpClientHandler());
                     public HttpClient BadBareSocketsHandler() => new HttpClient(new SocketsHttpHandler());
-                    public HttpClient GoodPooledSocketsHandler()
+                    public HttpClient BadUnderHardenedSocketsHandler()
                         => new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) });
+                    public HttpClient GoodPooledSocketsHandler()
+                        => new HttpClient(new SocketsHttpHandler
+                        {
+                            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+                            UseProxy = false,
+                            AllowAutoRedirect = false
+                        });
                 }
             }
             """;
 
         var diags = await RunAnalyzerAsync(new NoDirectHttpClientWithoutSafeHandlerAnalyzer(), code);
         var merch039 = diags.Where(d => d.Id == "MERCH039").ToList();
-        merch039.Count.ShouldBe(3);
+        merch039.Count.ShouldBe(4);
         merch039.ShouldContain(d => d.GetMessage().Contains("SampleHttpConsumer.BadBare'"));
         merch039.ShouldContain(d => d.GetMessage().Contains("BadDefaultHandler"));
         merch039.ShouldContain(d => d.GetMessage().Contains("BadBareSocketsHandler"));
+        merch039.ShouldContain(d => d.GetMessage().Contains("BadUnderHardenedSocketsHandler"));
         DiagnosticLines(merch039).ShouldBe(
         [
             LineOf(code, "BadBare()"),
             LineOf(code, "BadDefaultHandler()"),
-            LineOf(code, "BadBareSocketsHandler()")
+            LineOf(code, "BadBareSocketsHandler()"),
+            LineOf(code, "=> new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) });")
         ]);
     }
 
@@ -876,6 +887,395 @@ public class AuditBatchB39bAnalyzerHardeningTests
             LineOf(code, "if (!storeContext.IsMultiStoreActive)"),
             LineOf(code, "if (storeContext is { IsMultiStoreActive: false })")
         ]);
+    }
+
+    [Fact]
+    public async Task PostAudit_Merch031_ResolveStoreScopeTargetWithoutBeginDoesNotSuppressDiagnostic()
+    {
+        const string code = """
+            using System;
+            using System.Threading.Tasks;
+
+            namespace Merchello.Core.Settings.Services.Interfaces
+            {
+                public interface IStoreContext
+                {
+                    IDisposable BeginScope(Guid storeId);
+                }
+            }
+
+            namespace Merchello.Core.Settings.Extensions
+            {
+                using Merchello.Core.Settings.Services.Interfaces;
+                public static class StoreScopeFilterExtensions
+                {
+                    public static Task<(Guid, string?, bool)?> ResolveStoreScopeTargetAsync(this IStoreContext? ctx, Guid? id)
+                        => Task.FromResult<(Guid, string?, bool)?>(null);
+                    public static IDisposable? BeginResolvedStoreScope(this IStoreContext? ctx, (Guid, string?, bool)? target)
+                        => null;
+                }
+            }
+
+            namespace Merchello.Core.Accounting.Models { public class Invoice { public Guid? StoreId { get; set; } } }
+            namespace Merchello.Core.Tax.Providers.Interfaces { public interface ITaxProviderManager { Task<object?> GetShippingTaxConfigurationAsync(); } }
+
+            namespace Merchello.Core.Upsells.Services
+            {
+                using Merchello.Core.Accounting.Models;
+                using Merchello.Core.Settings.Extensions;
+                using Merchello.Core.Settings.Services.Interfaces;
+                using Merchello.Core.Tax.Providers.Interfaces;
+
+                public class PostPurchaseUpsellService(IStoreContext storeContext, ITaxProviderManager taxProviderManager)
+                {
+                    public async Task BadResolveOnlyAsync(Invoice invoice)
+                    {
+                        var target = await storeContext.ResolveStoreScopeTargetAsync(invoice.StoreId);
+                        _ = await taxProviderManager.GetShippingTaxConfigurationAsync();
+                    }
+
+                    public async Task GoodResolveAndBeginAsync(Invoice invoice)
+                    {
+                        var target = await storeContext.ResolveStoreScopeTargetAsync(invoice.StoreId);
+                        using var scope = storeContext.BeginResolvedStoreScope(target);
+                        _ = await taxProviderManager.GetShippingTaxConfigurationAsync();
+                    }
+                }
+            }
+            """;
+
+        var diags = await RunAnalyzerAsync(new RequireStoreScopeOnProviderManagerCallForEntityAnalyzer(), code);
+        var merch031 = diags.Where(d => d.Id == "MERCH031").ToList();
+        merch031.Count.ShouldBe(1);
+        merch031[0].GetMessage().ShouldContain("BadResolveOnlyAsync");
+    }
+
+    [Fact]
+    public async Task PostAudit_Merch036_FlagsLocalVariableIndirectionForUnboundedIdempotencyKey()
+    {
+        const string code = """
+            using System;
+
+            namespace Merchello.Core.Sample.Services
+            {
+                public class PaymentReq { public string? IdempotencyKey { get; set; } }
+                public static class KeyHelper { public static string Normalize(string k) => k; }
+
+                public class SamplePaymentCaller
+                {
+                    public void BadLocalComposite(Guid a, Guid b, string attempt)
+                    {
+                        var txRef = $"gc-chk-{a:N}-{b:N}-{attempt}";
+                        var req = new PaymentReq { IdempotencyKey = txRef };
+                    }
+
+                    public void GoodNormalized(Guid a, Guid b, string attempt)
+                    {
+                        var txRef = $"gc-chk-{a:N}-{b:N}-{attempt}";
+                        var req = new PaymentReq { IdempotencyKey = KeyHelper.Normalize(txRef) };
+                    }
+                }
+            }
+            """;
+
+        var diags = await RunAnalyzerAsync(new NoUnboundedCompositeKeyAssignmentAnalyzer(), code);
+        var merch036 = diags.Where(d => d.Id == "MERCH036").ToList();
+        merch036.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task PostAudit_Merch038_FlagsTaskWhenAllOverProviderManagerCalls()
+    {
+        const string code = """
+            using System.Threading.Tasks;
+
+            namespace Merchello.Core.ExchangeRates.Providers.Interfaces
+            {
+                public interface IExchangeRateProviderManager
+                {
+                    Task<string> GetActiveProviderAsync();
+                }
+            }
+
+            namespace Merchello.Core.Sample.Controllers
+            {
+                using Merchello.Core.ExchangeRates.Providers.Interfaces;
+
+                public class SampleController(IExchangeRateProviderManager manager)
+                {
+                    public Task<string[]> BadParallelManagerAsync()
+                    {
+                        return Task.WhenAll(manager.GetActiveProviderAsync(), manager.GetActiveProviderAsync());
+                    }
+                }
+            }
+            """;
+
+        var diags = await RunAnalyzerAsync(new NoTaskWhenAllOverDbTouchingServicesAnalyzer(), code);
+        var merch038 = diags.Where(d => d.Id == "MERCH038").ToList();
+        merch038.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task S14_05_Merch031_CoversReviewProviderManagerAndReviewEntities()
+    {
+        const string code = """
+            using System;
+            using System.Threading.Tasks;
+
+            namespace Merchello.Core.Settings.Services.Interfaces
+            {
+                public interface IStoreContext
+                {
+                    IDisposable BeginScope(Guid storeId);
+                }
+            }
+
+            namespace Merchello.Core.Reviews.Models
+            {
+                public class ProductReview { public Guid? StoreId { get; set; } }
+                public class ReviewInvitation { public Guid? StoreId { get; set; } }
+            }
+
+            namespace Merchello.Core.Reviews.Providers.Interfaces
+            {
+                public interface IReviewProviderManager
+                {
+                    Task<object?> GetActiveProviderAsync();
+                }
+            }
+
+            namespace Merchello.Core.Reviews.Services
+            {
+                using Merchello.Core.Reviews.Models;
+                using Merchello.Core.Reviews.Providers.Interfaces;
+                using Merchello.Core.Settings.Services.Interfaces;
+
+                public class ReviewService(IReviewProviderManager reviewProviderManager, IStoreContext storeContext)
+                {
+                    public async Task BadMissingScopeAsync(ReviewInvitation invitation)
+                    {
+                        _ = await reviewProviderManager.GetActiveProviderAsync();
+                    }
+
+                    public async Task GoodScopedAsync(ProductReview review)
+                    {
+                        using var scope = storeContext.BeginScope(review.StoreId ?? Guid.Empty);
+                        _ = await reviewProviderManager.GetActiveProviderAsync();
+                    }
+                }
+            }
+            """;
+
+        var diags = await RunAnalyzerAsync(new RequireStoreScopeOnProviderManagerCallForEntityAnalyzer(), code);
+        var merch031 = diags.Where(d => d.Id == "MERCH031").ToList();
+        merch031.Count.ShouldBe(1);
+        merch031[0].GetMessage().ShouldContain("BadMissingScopeAsync");
+    }
+
+    [Fact]
+    public async Task S14_05_Merch003_FlagsReviewEntitiesOutsideFactory()
+    {
+        const string code = """
+            namespace Merchello.Core.Reviews.Models
+            {
+                public class ProductReview { }
+                public class ReviewInvitation { }
+                public class ReviewVote { }
+            }
+
+            namespace Merchello.Core.Reviews.Services
+            {
+                using Merchello.Core.Reviews.Models;
+
+                public class BadReviewService
+                {
+                    public ProductReview MakeReview() => new ProductReview();
+                    public ReviewInvitation MakeInvitation() => new ReviewInvitation();
+                    public ReviewVote MakeVote() => new ReviewVote();
+                }
+            }
+
+            namespace Merchello.Core.Reviews.Factories
+            {
+                using Merchello.Core.Reviews.Models;
+
+                public class ReviewFactory
+                {
+                    public ProductReview CreateReview() => new ProductReview();
+                    public ReviewInvitation CreateInvitation() => new ReviewInvitation();
+                    public ReviewVote CreateVote() => new ReviewVote();
+                }
+            }
+            """;
+
+        var diags = await RunAnalyzerAsync(new EntityCreationViaFactoryAnalyzer(), code);
+        diags.Count(d => d.Id == "MERCH003").ShouldBe(3);
+    }
+
+    [Fact]
+    public async Task S14_05_Merch033_FlagsSecondUnscopedQueryInSameMethodAndCoversFetchPrefix()
+    {
+        const string code = """
+            using System;
+            using System.Collections.Generic;
+            using System.Linq;
+            using System.Threading.Tasks;
+
+            namespace Merchello.Core.Settings.Services.Interfaces { public interface IStoreContext { Guid CurrentStoreId { get; } } }
+            namespace Merchello.Core.Accounting.Models
+            {
+                public class Invoice { public Guid Id { get; set; } public Guid? StoreId { get; set; } }
+                public class Order { public Guid Id { get; set; } public Guid? StoreId { get; set; } }
+            }
+            namespace Microsoft.EntityFrameworkCore
+            {
+                using System.Collections;
+                using System.Linq.Expressions;
+
+                public class DbSet<T> : IQueryable<T>
+                {
+                    private readonly IQueryable<T> _inner = Array.Empty<T>().AsQueryable();
+                    public Type ElementType => _inner.ElementType;
+                    public Expression Expression => _inner.Expression;
+                    public IQueryProvider Provider => _inner.Provider;
+                    public IEnumerator<T> GetEnumerator() => _inner.GetEnumerator();
+                    IEnumerator IEnumerable.GetEnumerator() => _inner.GetEnumerator();
+                }
+            }
+            namespace Merchello.Core.Data
+            {
+                using Merchello.Core.Accounting.Models;
+                using Microsoft.EntityFrameworkCore;
+
+                public class MerchelloDbContext
+                {
+                    public DbSet<Invoice> Invoices { get; } = new();
+                    public DbSet<Order> Orders { get; } = new();
+                }
+            }
+            namespace Merchello.Core.Shared.Extensions
+            {
+                using Merchello.Core.Settings.Services.Interfaces;
+                public static class StoreScopeExtensions
+                {
+                    public static IQueryable<T> ApplyStoreScope<T>(this IQueryable<T> query, IStoreContext ctx, Func<T, Guid?> selector) => query;
+                    public static Task<List<T>> ToListAsync<T>(this IQueryable<T> query) => Task.FromResult(query.ToList());
+                }
+            }
+
+            namespace Merchello.Core.Accounting.Services
+            {
+                using Merchello.Core.Accounting.Models;
+                using Merchello.Core.Data;
+                using Merchello.Core.Settings.Services.Interfaces;
+                using Merchello.Core.Shared.Extensions;
+
+                public class MultiQueryService(MerchelloDbContext db, IStoreContext storeContext)
+                {
+                    public async Task<(List<Order>, List<Invoice>)> QueryOneScopedOneUnscopedAsync()
+                    {
+                        var orders = await db.Orders.ApplyStoreScope(storeContext, o => o.StoreId).ToListAsync();
+                        var invoices = await db.Invoices.ToListAsync();
+                        return (orders, invoices);
+                    }
+
+                    public async Task<List<Invoice>> FetchUnscopedAsync()
+                    {
+                        return await db.Invoices.ToListAsync();
+                    }
+
+                    public async Task<(List<Order>, List<Invoice>)> QueryBothScopedViaReassignedLocalAsync()
+                    {
+                        var ordersQuery = db.Orders.AsQueryable();
+                        ordersQuery = ordersQuery.ApplyStoreScope(storeContext, o => o.StoreId);
+                        var orders = await ordersQuery.ToListAsync();
+
+                        var invoices = await db.Invoices.ApplyStoreScope(storeContext, i => i.StoreId).ToListAsync();
+                        return (orders, invoices);
+                    }
+                }
+            }
+            """;
+
+        var diags = await RunAnalyzerAsync(new RequireStoreIdQueryFilterOrScopeAnalyzer(), code);
+        var merch033 = diags.Where(d => d.Id == "MERCH033").ToList();
+        merch033.Count.ShouldBe(2);
+        merch033.ShouldContain(d => d.GetMessage().Contains("QueryOneScopedOneUnscopedAsync") && d.GetMessage().Contains("Invoices"));
+        merch033.ShouldContain(d => d.GetMessage().Contains("FetchUnscopedAsync") && d.GetMessage().Contains("Invoices"));
+    }
+
+    [Fact]
+    public async Task S14_05_Merch027_CoversProductReviewsAndNonServiceFiles()
+    {
+        const string code = """
+            using System;
+            using System.Collections.Generic;
+            using System.Linq;
+            using System.Threading.Tasks;
+
+            namespace Merchello.Core.Reviews.Models { public class ProductReview { public Guid Id { get; set; } } }
+            namespace Microsoft.EntityFrameworkCore
+            {
+                using System.Collections;
+                using System.Linq.Expressions;
+
+                public class DbSet<T> : IQueryable<T>
+                {
+                    private readonly IQueryable<T> _inner = Array.Empty<T>().AsQueryable();
+                    public Type ElementType => _inner.ElementType;
+                    public Expression Expression => _inner.Expression;
+                    public IQueryProvider Provider => _inner.Provider;
+                    public IEnumerator<T> GetEnumerator() => _inner.GetEnumerator();
+                    IEnumerator IEnumerable.GetEnumerator() => _inner.GetEnumerator();
+                }
+
+                public static class EntityFrameworkQueryableExtensions
+                {
+                    public static Task<List<T>> ToListAsync<T>(this IQueryable<T> source) => Task.FromResult(source.ToList());
+                }
+            }
+            namespace Merchello.Core.Data
+            {
+                using Merchello.Core.Reviews.Models;
+                using Microsoft.EntityFrameworkCore;
+
+                public class MerchelloDbContext
+                {
+                    public DbSet<ProductReview> ProductReviews { get; } = new();
+                }
+            }
+
+            namespace Merchello.Core.HealthChecks.BuiltIn
+            {
+                using Merchello.Core.Data;
+                using Merchello.Core.Reviews.Models;
+                using Microsoft.EntityFrameworkCore;
+
+                public class ReviewHealthCheck(MerchelloDbContext db)
+                {
+                    public async Task<List<ProductReview>> BadHandlerInMemoryPagingAsync(int skip, int take)
+                    {
+                        var all = await db.ProductReviews.ToListAsync();
+                        return all.Skip(skip).Take(take).ToList();
+                    }
+
+                    public async Task<List<ProductReview>> GoodSqlPagingAsync(int skip, int take)
+                    {
+                        return await db.ProductReviews.Skip(skip).Take(take).ToListAsync();
+                    }
+                }
+            }
+            """;
+
+        var diags = await RunAnalyzerAsync(
+            new NoInMemoryPagingAfterToListAsyncAnalyzer(),
+            code,
+            filePath: "ReviewHealthCheck.cs");
+        var merch027 = diags.Where(d => d.Id == "MERCH027").ToList();
+        merch027.Count.ShouldBe(1);
+        merch027[0].GetMessage().ShouldContain("BadHandlerInMemoryPagingAsync");
+        merch027[0].GetMessage().ShouldContain("ProductReviews");
     }
 
     private static int LineOf(string code, string marker)

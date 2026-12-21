@@ -15,6 +15,7 @@ public class UpdateDocumentTemplateDto
     public DocumentOutputFormat OutputFormat { get; set; } = DocumentOutputFormat.Pdf;
     public string? ViewPath { get; set; }
     public string? TemplateContent { get; set; }
+    public DocumentTemplatePdfSettingsDto? PdfSettings { get; set; }
     public bool IsDefault { get; set; }
     public bool IsEnabled { get; set; } = true;
     public int SortOrder { get; set; }

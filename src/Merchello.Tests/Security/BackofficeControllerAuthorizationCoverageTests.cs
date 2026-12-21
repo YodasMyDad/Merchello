@@ -1,6 +1,7 @@
 using System.Reflection;
 using Merchello.Authorization;
 using Merchello.Controllers;
+using Merchello.Core.Authorization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Routing;
@@ -76,6 +77,57 @@ public class BackofficeControllerAuthorizationCoverageTests
         "LocalizationApiController.GetLanguages",
     };
 
+    private static readonly HashSet<string> ReadOnlyGranularPolicies = new(StringComparer.Ordinal)
+    {
+        MerchelloAuthorizationPolicies.CatalogRead,
+        MerchelloAuthorizationPolicies.OrdersRead,
+        MerchelloAuthorizationPolicies.DiscountsRead,
+        MerchelloAuthorizationPolicies.CustomersRead,
+        MerchelloAuthorizationPolicies.ReportsRead,
+        MerchelloAuthorizationPolicies.SettingsRead,
+        MerchelloAuthorizationPolicies.ReviewsRead,
+        MerchelloAuthorizationPolicies.CatalogReadOrOrdersRead,
+        MerchelloAuthorizationPolicies.OrdersReadOrReportsRead,
+        MerchelloAuthorizationPolicies.OrdersReadOrCustomersRead,
+        MerchelloAuthorizationPolicies.DiscountsReadOrReportsRead,
+        MerchelloAuthorizationPolicies.SettingsReadOrCatalogReadOrOrdersRead,
+        MerchelloAuthorizationPolicies.ReportsReadOrSettingsRead,
+        MerchelloAuthorizationPolicies.AuditExport,
+        MerchelloAuthorizationPolicies.BackofficeGlobalSearch,
+    };
+
+    /// <summary>
+    /// Explicitly audited POST actions that perform read-only diagnostic execution, batch lookup, validation,
+    /// rendering, or preview calculation without mutating persisted state, and therefore legitimately inherit
+    /// or declare a read-only policy. Never add PUT, DELETE, PATCH, or state-mutating POST actions here.
+    /// </summary>
+    private static readonly HashSet<string> AuditedReadOnlyMutatingVerbActions = new(StringComparer.Ordinal)
+    {
+        "AuditTrailApiController.Export",
+        "ConfigSyncApiController.PreviewImport",
+        "CustomerSegmentsApiController.PreviewCriteria",
+        "CustomerSegmentsApiController.ValidateCriteria",
+        "DocumentTemplatesApiController.PreviewDocumentTemplate",
+        "EmailConfigurationApiController.PreviewDraft",
+        "HealthChecksApiController.RunCheck",
+        "McpAdminApiController.RunSelfTest",
+        "OrdersApiController.BatchPrintOrders",
+        "ProductFeedsApiController.Validate",
+        "ProductSyncApiController.ValidateImport",
+        "ProductsApiController.GetVariantsByIds",
+        "ProductsApiController.PreviewAddonPrice",
+        "ProductsApiController.PreviewSmartCollectionRules",
+        "TaxApiController.PreviewCustomItemTax",
+    };
+
+    private static readonly HashSet<string> MutatingHttpMethods = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "POST",
+        "PUT",
+        "DELETE",
+        "PATCH",
+    };
+
     /// <summary>
     /// Explicitly audited public webhook receivers mounted under <c>umbraco/merchello/webhooks/*</c>
     /// that authenticate via cryptographic webhook signatures rather than backoffice cookie sessions.
@@ -93,7 +145,8 @@ public class BackofficeControllerAuthorizationCoverageTests
         "Merchello.AI",
         "Merchello.Automate",
         "Merchello.uSync",
-        "Merchello.Deploy"
+        "Merchello.Deploy",
+        "Merchello.Search"
     ];
 
     [Fact]
@@ -202,6 +255,87 @@ public class BackofficeControllerAuthorizationCoverageTests
     }
 
     [Fact]
+    public void AllMutatingBackofficeControllerActions_MustNotRelySolelyOnReadOnlyPolicies()
+    {
+        var assemblies = MerchelloAssemblyNames
+            .Select(Assembly.Load)
+            .Distinct()
+            .ToList();
+
+        var controllers = assemblies
+            .SelectMany(a => a.GetTypes())
+            .Where(t => !t.IsAbstract && typeof(MerchelloApiControllerBase).IsAssignableFrom(t))
+            .OrderBy(t => t.Name, StringComparer.Ordinal)
+            .ToList();
+
+        var readOnlyMutatingActions = new List<string>();
+        var discoveredMutatingActionKeys = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var controller in controllers)
+        {
+            var classPolicies = controller
+                .GetCustomAttributes<AuthorizeAttribute>(inherit: true)
+                .Select(a => a.Policy)
+                .Where(p => !string.IsNullOrWhiteSpace(p) &&
+                            !string.Equals(p, MerchelloAuthorizationPolicies.SectionAccessMerchello, StringComparison.Ordinal))
+                .ToList();
+
+            var actions = controller
+                .GetMethods(BindingFlags.Public | BindingFlags.Instance)
+                .Where(m => !m.IsSpecialName &&
+                            m.DeclaringType != typeof(ControllerBase) &&
+                            m.DeclaringType != typeof(object) &&
+                            m.GetCustomAttributes(inherit: true).OfType<IActionHttpMethodProvider>().Any());
+
+            foreach (var action in actions)
+            {
+                var methods = action
+                    .GetCustomAttributes(inherit: true)
+                    .OfType<IActionHttpMethodProvider>()
+                    .SelectMany(p => p.HttpMethods)
+                    .ToList();
+
+                if (!methods.Any(MutatingHttpMethods.Contains))
+                {
+                    continue;
+                }
+
+                var actionKey = $"{controller.Name}.{action.Name}";
+                discoveredMutatingActionKeys.Add(actionKey);
+
+                if (AuditedAllowlist.Contains(actionKey) ||
+                    AuditedReadOnlyMutatingVerbActions.Contains(actionKey))
+                {
+                    continue;
+                }
+
+                var actionPolicies = action
+                    .GetCustomAttributes<AuthorizeAttribute>(inherit: true)
+                    .Select(a => a.Policy)
+                    .Where(p => !string.IsNullOrWhiteSpace(p) &&
+                                !string.Equals(p, MerchelloAuthorizationPolicies.SectionAccessMerchello, StringComparison.Ordinal))
+                    .ToList();
+
+                var granularPolicies = classPolicies.Concat(actionPolicies).Distinct(StringComparer.Ordinal).ToList();
+                if (granularPolicies.Count > 0 && granularPolicies.All(p => ReadOnlyGranularPolicies.Contains(p!)))
+                {
+                    readOnlyMutatingActions.Add($"{actionKey} [{string.Join(",", methods)}] -> {string.Join(", ", granularPolicies)}");
+                }
+            }
+        }
+
+        var staleReadOnlyAllowlist = AuditedReadOnlyMutatingVerbActions
+            .Where(entry => !discoveredMutatingActionKeys.Contains(entry))
+            .OrderBy(x => x, StringComparer.Ordinal)
+            .ToList();
+
+        readOnlyMutatingActions.ShouldBeEmpty(
+            $"Mutating backoffice actions must not rely solely on *Read policies: {string.Join("; ", readOnlyMutatingActions)}");
+        staleReadOnlyAllowlist.ShouldBeEmpty(
+            $"AuditedReadOnlyMutatingVerbActions contains stale entries: {string.Join(", ", staleReadOnlyAllowlist)}");
+    }
+
+    [Fact]
     public void AllBackofficeRouteControllersAndSignalRHubsAcrossMerchelloAssemblies_EnforceMerchelloSectionPolicy()
     {
         var assemblies = MerchelloAssemblyNames
@@ -271,5 +405,256 @@ public class BackofficeControllerAuthorizationCoverageTests
             $"SignalR hubs must enforce SectionAccessMerchello: {string.Join(", ", unprotectedHubs)}");
         anonymousHubMembers.ShouldBeEmpty(
             $"SignalR hubs/methods must never carry [AllowAnonymous]: {string.Join(", ", anonymousHubMembers)}");
+    }
+
+    /// <summary>
+    /// Explicitly audited mutating actions guarded by <see cref="MerchelloAuthorizationPolicies.AnyMerchelloCapability"/>
+    /// that enforce exact per-scope / per-proposal permissions inside the action/service layer (MCP OAuth consent &
+    /// proposal execution/rejection/handoff).
+    /// </summary>
+    private static readonly HashSet<string> AuditedDynamicCapabilityMutatingActions = new(StringComparer.Ordinal)
+    {
+        "McpAdminApiController.ApproveAuthorizeRequest",
+        "McpAdminApiController.DenyAuthorizeRequest",
+        "McpProposalsApiController.ExecuteProposal",
+        "McpProposalsApiController.CancelProposal"
+    };
+
+    [Fact]
+    public void S14_03_AllMutatingBackofficeActions_MustNotBeSatisfiableByReadOnlyPermissions()
+    {
+        // Evaluate actual registered AuthorizationOptions policies against a synthetic read-only principal
+        // holding EVERY *.Read capability verb (catches mixed OR policies like SettingsReadOrProvidersManage,
+        // OrdersWriteOrCustomersRead, or AnyMerchelloCapability accidentally applied to mutating actions).
+        var authOptions = new AuthorizationOptions();
+        MerchelloAuthorizationPolicies.Register(authOptions);
+
+        var readOnlyVerbs = MerchelloPermissions.All
+            .Where(p => p.EndsWith(".Read", StringComparison.Ordinal))
+            .ToHashSet(StringComparer.Ordinal);
+        readOnlyVerbs.ShouldNotBeEmpty();
+
+        var assemblies = MerchelloAssemblyNames
+            .Select(Assembly.Load)
+            .Distinct()
+            .ToList();
+
+        var controllers = assemblies
+            .SelectMany(a => a.GetTypes())
+            .Where(t => !t.IsAbstract && typeof(MerchelloApiControllerBase).IsAssignableFrom(t))
+            .OrderBy(t => t.Name, StringComparer.Ordinal)
+            .ToList();
+
+        var readOnlyBypassableMutations = new List<string>();
+        var discoveredMutatingActionKeys = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var controller in controllers)
+        {
+            var classPolicies = controller
+                .GetCustomAttributes<AuthorizeAttribute>(inherit: true)
+                .Select(a => a.Policy)
+                .Where(p => !string.IsNullOrWhiteSpace(p) &&
+                            !string.Equals(p, MerchelloAuthorizationPolicies.SectionAccessMerchello, StringComparison.Ordinal))
+                .ToList();
+
+            var actions = controller
+                .GetMethods(BindingFlags.Public | BindingFlags.Instance)
+                .Where(m => !m.IsSpecialName &&
+                            m.DeclaringType != typeof(ControllerBase) &&
+                            m.DeclaringType != typeof(object) &&
+                            m.GetCustomAttributes(inherit: true).OfType<IActionHttpMethodProvider>().Any());
+
+            foreach (var action in actions)
+            {
+                var methods = action
+                    .GetCustomAttributes(inherit: true)
+                    .OfType<IActionHttpMethodProvider>()
+                    .SelectMany(p => p.HttpMethods)
+                    .ToList();
+
+                if (!methods.Any(MutatingHttpMethods.Contains))
+                {
+                    continue;
+                }
+
+                var actionKey = $"{controller.Name}.{action.Name}";
+                discoveredMutatingActionKeys.Add(actionKey);
+
+                if (AuditedAllowlist.Contains(actionKey) ||
+                    AuditedReadOnlyMutatingVerbActions.Contains(actionKey) ||
+                    AuditedDynamicCapabilityMutatingActions.Contains(actionKey))
+                {
+                    continue;
+                }
+
+                var actionPolicies = action
+                    .GetCustomAttributes<AuthorizeAttribute>(inherit: true)
+                    .Select(a => a.Policy)
+                    .Where(p => !string.IsNullOrWhiteSpace(p) &&
+                                !string.Equals(p, MerchelloAuthorizationPolicies.SectionAccessMerchello, StringComparison.Ordinal))
+                    .ToList();
+
+                var appliedGranularPolicies = classPolicies.Concat(actionPolicies).Distinct(StringComparer.Ordinal).ToList();
+                appliedGranularPolicies.Count.ShouldBeGreaterThan(0, $"{actionKey} must declare a granular policy");
+
+                // All applied [Authorize(Policy=...)] attributes are AND-combined by ASP.NET Core.
+                // A read-only principal bypasses the route if EVERY applied policy is satisfied by readOnlyVerbs.
+                var satisfiedByReadOnly = appliedGranularPolicies.All(policyName =>
+                {
+                    var policy = authOptions.GetPolicy(policyName!);
+                    policy.ShouldNotBeNull($"Registered policy '{policyName}' not found for {actionKey}");
+                    var permReqs = policy!.Requirements.OfType<MerchelloPermissionRequirement>().ToList();
+                    return permReqs.Count > 0 && permReqs.All(req =>
+                        req.RequireAll
+                            ? req.RequiredPermissions.All(readOnlyVerbs.Contains)
+                            : req.RequiredPermissions.Any(readOnlyVerbs.Contains));
+                });
+
+                if (satisfiedByReadOnly)
+                {
+                    readOnlyBypassableMutations.Add(
+                        $"{actionKey} [{string.Join(",", methods)}] -> {string.Join(" & ", appliedGranularPolicies)}");
+                }
+            }
+        }
+
+        var staleDynamicAllowlist = AuditedDynamicCapabilityMutatingActions
+            .Where(entry => !discoveredMutatingActionKeys.Contains(entry))
+            .OrderBy(x => x, StringComparer.Ordinal)
+            .ToList();
+
+        readOnlyBypassableMutations.ShouldBeEmpty(
+            $"Mutating backoffice actions must NOT be satisfiable by a read-only principal holding *.Read verbs: {string.Join("; ", readOnlyBypassableMutations)}");
+        staleDynamicAllowlist.ShouldBeEmpty(
+            $"AuditedDynamicCapabilityMutatingActions contains stale entries: {string.Join(", ", staleDynamicAllowlist)}");
+    }
+
+    [Fact]
+    public void S14_03_AllProviderTestEndpoints_IncludingGet_MustRequireProvidersManage()
+    {
+        var assemblies = MerchelloAssemblyNames
+            .Select(Assembly.Load)
+            .Distinct()
+            .ToList();
+
+        var controllers = assemblies
+            .SelectMany(a => a.GetTypes())
+            .Where(t => !t.IsAbstract && typeof(MerchelloApiControllerBase).IsAssignableFrom(t))
+            .OrderBy(t => t.Name, StringComparer.Ordinal)
+            .ToList();
+
+        var violations = new List<string>();
+        var discoveredCount = 0;
+
+        foreach (var controller in controllers)
+        {
+            var isProviderController = controller.Name.EndsWith("ProvidersApiController", StringComparison.Ordinal);
+            var classPolicies = controller
+                .GetCustomAttributes<AuthorizeAttribute>(inherit: true)
+                .Select(a => a.Policy)
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .ToHashSet(StringComparer.Ordinal);
+
+            var actions = controller
+                .GetMethods(BindingFlags.Public | BindingFlags.Instance)
+                .Where(m => !m.IsSpecialName &&
+                            m.DeclaringType != typeof(ControllerBase) &&
+                            m.DeclaringType != typeof(object));
+
+            foreach (var action in actions)
+            {
+                var templates = action
+                    .GetCustomAttributes(inherit: true)
+                    .OfType<IRouteTemplateProvider>()
+                    .Select(r => r.Template)
+                    .Where(t => !string.IsNullOrWhiteSpace(t))
+                    .Cast<string>()
+                    .ToList();
+
+                var matchingTestTemplates = templates
+                    .Where(t => t.Contains("/test/", StringComparison.OrdinalIgnoreCase) ||
+                                t.Contains("-test/", StringComparison.OrdinalIgnoreCase) ||
+                                (isProviderController && t.EndsWith("/test", StringComparison.OrdinalIgnoreCase)))
+                    .ToList();
+
+                if (matchingTestTemplates.Count == 0)
+                {
+                    continue;
+                }
+
+                discoveredCount++;
+
+                var actionPolicies = action
+                    .GetCustomAttributes<AuthorizeAttribute>(inherit: true)
+                    .Select(a => a.Policy)
+                    .Where(p => !string.IsNullOrWhiteSpace(p))
+                    .ToHashSet(StringComparer.Ordinal);
+
+                var allPolicies = classPolicies.Union(actionPolicies, StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal);
+                if (!allPolicies.Contains(MerchelloAuthorizationPolicies.ProvidersManage))
+                {
+                    violations.Add($"{controller.Name}.{action.Name} ({string.Join(", ", matchingTestTemplates)}) -> [{string.Join(", ", allPolicies)}]");
+                }
+            }
+        }
+
+        discoveredCount.ShouldBeGreaterThanOrEqualTo(20);
+        violations.ShouldBeEmpty(
+            $"All provider and UCP test endpoints (including GET) must require ProvidersManage: {string.Join("; ", violations)}");
+    }
+
+    [Fact]
+    public void S14_03_AllSavedPaymentMethodDeletionRoutes_MustRequireConsistentCustomersErasePolicy()
+    {
+        var assemblies = MerchelloAssemblyNames
+            .Select(Assembly.Load)
+            .Distinct()
+            .ToList();
+
+        var controllers = assemblies
+            .SelectMany(a => a.GetTypes())
+            .Where(t => !t.IsAbstract && typeof(MerchelloApiControllerBase).IsAssignableFrom(t))
+            .OrderBy(t => t.Name, StringComparer.Ordinal)
+            .ToList();
+
+        var violations = new List<string>();
+        var discoveredRoutes = new List<string>();
+
+        foreach (var controller in controllers)
+        {
+            var actions = controller
+                .GetMethods(BindingFlags.Public | BindingFlags.Instance)
+                .Where(m => !m.IsSpecialName &&
+                            m.GetCustomAttributes<HttpDeleteAttribute>(inherit: true).Any());
+
+            foreach (var action in actions)
+            {
+                var templates = action
+                    .GetCustomAttributes<HttpDeleteAttribute>(inherit: true)
+                    .Select(a => a.Template ?? string.Empty)
+                    .Where(t => t.Contains("payment-method", StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+
+                if (templates.Count == 0)
+                {
+                    continue;
+                }
+
+                discoveredRoutes.Add($"{controller.Name}.{action.Name}");
+                var policies = action
+                    .GetCustomAttributes<AuthorizeAttribute>(inherit: true)
+                    .Select(a => a.Policy)
+                    .ToHashSet(StringComparer.Ordinal);
+
+                if (!policies.Contains(MerchelloAuthorizationPolicies.CustomersErase))
+                {
+                    violations.Add($"{controller.Name}.{action.Name} ({string.Join(", ", templates)}) -> [{string.Join(", ", policies)}]");
+                }
+            }
+        }
+
+        discoveredRoutes.Count.ShouldBeGreaterThanOrEqualTo(2, "Expected both CustomersApiController and SavedPaymentMethodsApiController revoke routes");
+        violations.ShouldBeEmpty(
+            $"All backoffice saved payment method revocation/deletion routes must enforce CustomersErase: {string.Join("; ", violations)}");
     }
 }

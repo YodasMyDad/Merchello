@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using Merchello.Core.Data;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -23,7 +24,8 @@ namespace Merchello.Core.Payments.Services;
 public class WebhookSecurityService(
     IEFCoreScopeProvider<MerchelloDbContext> scopeProvider,
     IRateLimiter rateLimiter,
-    ILogger<WebhookSecurityService> logger) : IWebhookSecurityService
+    ILogger<WebhookSecurityService> logger,
+    IStoreContext? storeContext = null) : IWebhookSecurityService
 {
     /// <summary>
     /// Maximum webhook requests per provider per IP per minute.
@@ -166,7 +168,7 @@ public class WebhookSecurityService(
             return false;
         }
 
-        var markerKey = $"webhook_processing_{providerAlias}_{webhookEventId}";
+        var markerKey = BuildProcessingMarkerKey(providerAlias, webhookEventId);
         var now = DateTime.UtcNow;
         var expiry = now.Add(ProcessingMarkerTtl);
 
@@ -217,8 +219,16 @@ public class WebhookSecurityService(
         ClearProcessingMarker(providerAlias, webhookEventId);
     }
 
-    private static string BuildProcessedMarkerKey(string providerAlias, string webhookEventId) =>
-        $"webhook_processed_{providerAlias}_{webhookEventId}";
+    private string ResolveStoreScopeSegment() =>
+        storeContext != null && !storeContext.IsAllStoresScope && storeContext.CurrentStoreId != Guid.Empty
+            ? storeContext.CurrentStoreId.ToString("N")
+            : "global";
+
+    private string BuildProcessingMarkerKey(string providerAlias, string webhookEventId) =>
+        $"webhook_processing_{ResolveStoreScopeSegment()}_{providerAlias}_{webhookEventId}";
+
+    private string BuildProcessedMarkerKey(string providerAlias, string webhookEventId) =>
+        $"webhook_processed_{ResolveStoreScopeSegment()}_{providerAlias}_{webhookEventId}";
 
     private static void EvictExpiredOrOldestProcessedMarkers(DateTime now)
     {
@@ -247,7 +257,7 @@ public class WebhookSecurityService(
     /// <inheritdoc />
     public void ClearProcessingMarker(string providerAlias, string webhookEventId)
     {
-        var markerKey = $"webhook_processing_{providerAlias}_{webhookEventId}";
+        var markerKey = BuildProcessingMarkerKey(providerAlias, webhookEventId);
         _processingMarkers.TryRemove(markerKey, out _);
     }
 

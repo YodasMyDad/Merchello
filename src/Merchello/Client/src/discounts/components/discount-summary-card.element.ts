@@ -60,6 +60,22 @@ export class MerchelloDiscountSummaryCardElement extends UmbElementMixin(LitElem
     if (!this.discount) return "";
 
     if (this.discount.category === DiscountCategory.FreeShipping) {
+      if (this.discount.valueType === DiscountValueType.Percentage) {
+        return localizeTerm(
+          this,
+          "merchelloDiscounts_summaryShippingPercentOff",
+          "%0% off shipping",
+          `${formatNumber(this.discount.value ?? 0, 2)}%`,
+        );
+      }
+      if (this.discount.valueType === DiscountValueType.FixedAmount) {
+        return localizeTerm(
+          this,
+          "merchelloDiscounts_summaryShippingFixedOff",
+          "%0% off shipping",
+          formatCurrency(this.discount.value ?? 0, this._currencyCode, this._currencySymbol),
+        );
+      }
       return localizeTerm(this, "merchelloDiscounts_categoryFreeShipping", "Free shipping");
     }
 
@@ -182,7 +198,11 @@ export class MerchelloDiscountSummaryCardElement extends UmbElementMixin(LitElem
             ? html`
                 <div class="code-display">
                   <uui-icon name="icon-barcode"></uui-icon>
-                  <span class="code-value">${this.discount.code || localizeTerm(this, "merchelloDiscounts_noCodeSet", "No code set")}</span>
+                  <span class="code-value">
+                    ${this.discount.isBulkCodePool && !this.discount.code
+                      ? localizeTerm(this, "merchelloDiscounts_codeModeBulkPool", "Unique bulk code pool")
+                      : this.discount.code || localizeTerm(this, "merchelloDiscounts_noCodeSet", "No code set")}
+                  </span>
                 </div>
               `
             : html`
@@ -250,6 +270,61 @@ export class MerchelloDiscountSummaryCardElement extends UmbElementMixin(LitElem
 
           ${this.discount.endsAt
             ? this._renderSummaryItem(localizeTerm(this, "merchelloDiscounts_ends", "Ends"), this._formatDate(this.discount.endsAt), "icon-calendar")
+            : nothing}
+
+          ${this.discount.maxDiscountAmount != null && this.discount.maxDiscountAmount > 0
+            ? this._renderSummaryItem(
+                localizeTerm(this, "merchelloDiscounts_maxDiscountCapSummaryLabel", "Max Discount Cap"),
+                formatCurrency(this.discount.maxDiscountAmount, this._currencyCode, this._currencySymbol),
+                "icon-coin",
+              )
+            : nothing}
+
+          ${this.discount.firstOrderOnly
+            ? this._renderSummaryItem(
+                localizeTerm(this, "merchelloDiscounts_firstOrderOnlySummaryLabel", "Eligibility"),
+                localizeTerm(this, "merchelloDiscounts_firstOrderOnlyLabel", "First-order customers only"),
+                "icon-user",
+              )
+            : nothing}
+
+          ${this.discount.allowedChannels?.length
+            ? this._renderSummaryItem(
+                localizeTerm(this, "merchelloDiscounts_allowedChannelsLabel", "Allowed Sales Channels"),
+                this.discount.allowedChannels
+                  .map((ch) => {
+                    const lower = ch.trim().toLowerCase();
+                    if (lower === "web") return localizeTerm(this, "merchelloDiscounts_channelWeb", "Web Storefront");
+                    if (lower === "ucp") return localizeTerm(this, "merchelloDiscounts_channelUcp", "UCP / Agentic Commerce");
+                    if (lower === "draft") return localizeTerm(this, "merchelloDiscounts_channelDraft", "Draft Orders / B2B Quotes");
+                    if (lower === "api") return localizeTerm(this, "merchelloDiscounts_channelApi", "Headless / API");
+                    if (lower === "pos") return localizeTerm(this, "merchelloDiscounts_channelPos", "Point of Sale (POS)");
+                    if (lower === "mobile") return localizeTerm(this, "merchelloDiscounts_channelMobile", "Mobile App");
+                    return ch;
+                  })
+                  .join(", "),
+                "icon-globe",
+              )
+            : nothing}
+
+          ${this.discount.allowedMarketIds?.length
+            ? this._renderSummaryItem(
+                localizeTerm(this, "merchelloDiscounts_allowedMarketsLabel", "Allowed Markets"),
+                this.discount.allowedMarketIds.length === 1
+                  ? localizeTerm(
+                      this,
+                      "merchelloDiscounts_marketsCountSingular",
+                      "%0% market",
+                      formatNumber(this.discount.allowedMarketIds.length, 0),
+                    )
+                  : localizeTerm(
+                      this,
+                      "merchelloDiscounts_marketsCountPlural",
+                      "%0% markets",
+                      formatNumber(this.discount.allowedMarketIds.length, 0),
+                    ),
+                "icon-map",
+              )
             : nothing}
         </div>
 

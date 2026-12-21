@@ -73,8 +73,8 @@ public class MerchelloAutomatePhase2Tests
             .Where(t => !t.IsAbstract && typeof(IAction).IsAssignableFrom(t))
             .ToList();
 
-        triggers.Count.ShouldBe(36);
-        actions.Count.ShouldBe(30);
+        triggers.Count.ShouldBe(45);
+        actions.Count.ShouldBe(32);
 
         var financialActions = actions
             .Where(a => a.GetCustomAttribute<MerchelloRequiredPermissionAttribute>()?.RequiresFinancialMutation == true)
@@ -179,6 +179,8 @@ public class MerchelloAutomatePhase2Tests
     {
         var user = new Mock<IUser>();
         user.SetupGet(u => u.Username).Returns("automate-admin");
+        user.SetupGet(u => u.IsApproved).Returns(true);
+        user.SetupGet(u => u.IsLockedOut).Returns(false);
 
         var evaluator = new Mock<IMerchelloPermissionEvaluator>();
         evaluator.Setup(e => e.HasSectionAccess(user.Object)).Returns(true);

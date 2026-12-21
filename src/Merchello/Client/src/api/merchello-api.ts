@@ -1,3 +1,68 @@
+import type {
+  BackofficeGlobalSearchQueryParams,
+  BackofficeGlobalSearchResultDto,
+} from "@search/types/global-search.types.js";
+import type {
+  CommerceApiKeyDto,
+  CommerceApiKeyListDto,
+  CommerceApiKeyPermissionOptionDto,
+  CreateCommerceApiKeyDto,
+  CreateCommerceApiKeyResultDto,
+  UpdateCommerceApiKeyDto,
+} from "@api-keys/types/api-keys.types.js";
+import type {
+  AuditTrailEntryDto,
+  AuditTrailExportRequestDto,
+  AuditTrailFilterOptionsDto,
+  AuditTrailPageDto,
+  AuditTrailQueryParams,
+} from "@audit-trail/types/audit-trail.types.js";
+import { ExportFormat } from "@audit-trail/types/audit-trail.types.js";
+import type {
+  ReviewAdminDto,
+  ReviewAdminPageDto,
+  ReviewProviderDto,
+  ReviewProviderFieldDto,
+  ReviewQueryParams,
+  ReviewStatusValue,
+  StoreConfigurationReviewsDto,
+  StoreReviewSummaryDto,
+  TestReviewProviderResultDto,
+} from "@reviews/types/review.types.js";
+import type {
+  ActivateRedirectFromHistoryDto,
+  CreateUrlRedirectDto,
+  ProductSitemapSummaryDto,
+  ProductUrlChangeResolution,
+  ProductUrlHistoryItemDto,
+  ProductUrlHistoryPageDto,
+  ProductUrlHistoryQueryParams,
+  UpdateUrlRedirectDto,
+  UrlRedirectCsvImportResultDto,
+  UrlRedirectDto,
+  UrlRedirectPageDto,
+  UrlRedirectQueryParams,
+} from "@products/types/product-seo.types.js";
+import type {
+  ApproveReturnDto,
+  CancelReturnDto,
+  CreateReturnReasonDto,
+  CreateReturnRequestDto,
+  MarkReturnInTransitDto,
+  ProcessReturnRefundDto,
+  ReceiveReturnDto,
+  RejectReturnDto,
+  RestockReturnItemsDto,
+  ReturnDetailDto,
+  ReturnEligibilityDto,
+  ReturnListItemDto,
+  ReturnPageDto,
+  ReturnQueryParams,
+  ReturnReasonDto,
+  ReturnStatsDto,
+  UpdateReturnReasonDto,
+} from "@returns/types/return.types.js";
+
 // Simple API service - no code generation needed
 
 const API_BASE = '/umbraco/api/v1';
@@ -35,7 +100,7 @@ export function isApiAuthReady(): boolean {
   return true;
 }
 
-async function getHeaders(): Promise<HeadersInit> {
+async function getHeaders(storeIdOverride?: string): Promise<HeadersInit> {
   const headers: HeadersInit = {
     'Content-Type': 'application/json',
   };
@@ -48,8 +113,11 @@ async function getHeaders(): Promise<HeadersInit> {
     }
   }
 
-  // Propagate active Backoffice store context when operating in multi-store mode
-  if (apiConfig.storeId) {
+  // Propagate explicit store override or active Backoffice store context when operating in multi-store mode
+  const explicitStore = storeIdOverride?.trim();
+  if (explicitStore) {
+    headers['X-Merchello-Store'] = explicitStore;
+  } else if (apiConfig.storeId) {
     const storeId = apiConfig.storeId();
     if (storeId && storeId.trim()) {
       headers['X-Merchello-Store'] = storeId.trim();
@@ -137,10 +205,20 @@ async function extractApiErrorMessage(response: Response): Promise<string> {
       }
     }
   } catch {
-    // Plain text response body
+    // Plain text or HTML response body (never surface raw HTML pages, stack traces, or request headers in UI toasts)
   }
 
-  return rawText;
+  if (
+    rawText.startsWith('<') ||
+    rawText.includes('\nHEADERS\n') ||
+    rawText.includes('\r\nHEADERS\r\n') ||
+    rawText.includes('=======') ||
+    /\r?\n\s+at\s+\S/.test(rawText)
+  ) {
+    return fallback;
+  }
+
+  return rawText.length > 300 ? `${rawText.slice(0, 297)}...` : rawText;
 }
 
 function extractFilenameFromContentDisposition(
@@ -168,7 +246,10 @@ function extractFilenameFromContentDisposition(
   return candidate || fallback;
 }
 
-async function apiGet<T>(endpoint: string): Promise<{ data?: T; error?: Error; statusCode?: number }> {
+async function apiGet<T>(
+  endpoint: string,
+  options?: { signal?: AbortSignal },
+): Promise<{ data?: T; error?: Error; statusCode?: number; aborted?: boolean }> {
   try {
     const headers = await getHeaders();
     const baseUrl = apiConfig.baseUrl || '';
@@ -176,6 +257,7 @@ async function apiGet<T>(endpoint: string): Promise<{ data?: T; error?: Error; s
       method: 'GET',
       credentials: apiConfig.credentials,
       headers,
+      signal: options?.signal,
     });
 
     if (!response.ok) {
@@ -193,13 +275,23 @@ async function apiGet<T>(endpoint: string): Promise<{ data?: T; error?: Error; s
     }
     return { data };
   } catch (error) {
+    if (
+      (error instanceof DOMException && error.name === 'AbortError') ||
+      (error instanceof Error && error.name === 'AbortError')
+    ) {
+      return { aborted: true };
+    }
     return { error: error instanceof Error ? error : new Error(String(error)) };
   }
 }
 
-async function apiPost<T>(endpoint: string, body?: unknown): Promise<{ data?: T; error?: Error }> {
+async function apiPost<T>(
+  endpoint: string,
+  body?: unknown,
+  options?: { storeIdOverride?: string },
+): Promise<{ data?: T; error?: Error }> {
   try {
-    const headers = await getHeaders();
+    const headers = await getHeaders(options?.storeIdOverride);
     const baseUrl = apiConfig.baseUrl || '';
     const response = await fetch(`${baseUrl}${API_BASE}/${endpoint}`, {
       method: 'POST',
@@ -497,8 +589,22 @@ import type {
   DocumentTemplateDto,
   CreateDocumentTemplateDto,
   UpdateDocumentTemplateDto,
+  PreviewDocumentTemplateDto,
+  DocumentTemplateTokenDto,
   BatchPrintOrdersDto,
   BatchExportOrdersDto,
+  OrderEmailDeliveryDto,
+  OrderFilterOptionsDto,
+  ResendOrderEmailDto,
+  ResendOrderEmailResultDto,
+  DuplicateOrderResultDto,
+  BulkOrderTagsDto,
+  BulkOrderArchiveDto,
+  BulkOrderFulfillDto,
+  BulkOrderCaptureDto,
+  BulkOrderCustomStatusDto,
+  BulkOrderCancelDto,
+  BulkOrderActionResultDto,
 } from '@orders/types/order.types.js';
 import type { OutstandingBalanceDto } from '@outstanding/types/outstanding.types.js';
 
@@ -579,8 +685,15 @@ import type {
   ProductListParams,
   ProductTypeDto,
   ProductCollectionDto,
+  ProductCollectionDetailDto,
   CreateProductCollectionDto,
   UpdateProductCollectionDto,
+  CollectionSortOrder,
+  CollectionProductsPageDto,
+  CollectionProductMutationResultDto,
+  PreviewSmartCollectionRulesDto,
+  SmartCollectionPreviewResultDto,
+  SmartCollectionRefreshResultDto,
   ProductRootDetailDto,
   ProductOptionSettingsDto,
   DescriptionEditorSettingsDto,
@@ -596,6 +709,10 @@ import type {
   ShippingOptionExclusionDto,
   UpdateShippingExclusionsDto,
   VariantLookupDto,
+  ProductTagDto,
+  CloneProductDto,
+  BulkEditProductsDto,
+  BulkEditProductsResultDto,
 } from '@products/types/product.types.js';
 
 // Import product feed types
@@ -645,6 +762,7 @@ import type {
   SetWarehouseStockDto,
   AdjustWarehouseStockDto,
   TransferWarehouseStockDto,
+  CrossLocationInventoryParams,
 } from '@warehouses/types/warehouses.types.js';
 
 // Import supplier types
@@ -662,18 +780,29 @@ import type { CurrentUserPermissionsDto } from '@permissions/types/permissions.t
 
 // Import customer types
 import type {
+  BulkCustomerActionResultDto,
+  BulkCustomerSegmentDto,
+  BulkCustomerTagsDto,
+  CreateCustomerAddressDto,
   CreateCustomerDto,
   CustomerAddressDto,
+  CustomerDetailDto,
   CustomerErasureResultDto,
+  CustomerFilterOptionsDto,
   CustomerListItemDto,
   CustomerMergePreviewDto,
+  AccountActivationInviteResultDto,
+  AccountActivationSummaryDto,
   CustomerMergeResultDto,
   CustomerPageDto,
   CustomerListParams,
   CustomerPrivacySummaryDto,
   EraseCustomerDto,
+  ExportCustomersRequestDto,
   MergeCustomersDto,
   MergeCustomersPreviewRequestDto,
+  SendAccountActivationInvitesDto,
+  UpdateCustomerAddressDto,
   UpdateCustomerDto,
 } from '@customers/types/customer.types.js';
 
@@ -713,6 +842,9 @@ import type {
   CriteriaValidationResultDto,
   SegmentCriteriaDto,
   CustomerSegmentBadgeDto,
+  SegmentCriteriaOptionsDto,
+  PreviewSegmentCriteriaRequestDto,
+  SegmentCriteriaPreviewResponseDto,
 } from '@customers/types/segment.types.js';
 
 // Import health check types
@@ -740,6 +872,11 @@ import type {
   SearchProviderInfoDto,
   SearchIndexStatsDto,
   ProductBundleConfigDto,
+  SellingPlanGroupDto,
+  CreateSellingPlanGroupDto,
+  UpdateSellingPlanGroupDto,
+  ProductSellingPlansDto,
+  SubscriptionAddressDto,
 } from '@subscriptions/types/subscription.types.js';
 import type {
   StoreConfigSnapshotDto,
@@ -760,7 +897,20 @@ import type {
   AnalyticsSummaryDto,
   TimeSeriesDataPointDto,
   TimeSeriesResultDto,
+  TimeSeriesGranularity,
   SalesBreakdownDto,
+  BestSellersReportDto,
+  TaxLiabilityReportDto,
+  ProductPerformanceGroupBy,
+  ProductPerformanceReportDto,
+  SalesDimension,
+  DimensionalSalesReportDto,
+  PaymentReconciliationReportDto,
+  InventoryHealthFilter,
+  InventoryValuationReportDto,
+  CustomerCohortReportDto,
+  ReportExportFormat,
+  ReportExportType,
 } from '@analytics/types/analytics.types.js';
 
 // Import tax types
@@ -812,6 +962,8 @@ import type {
   CreateFilterDto,
   UpdateFilterDto,
   AssignFiltersDto,
+  ProductRootFiltersSummaryDto,
+  BatchUpdateProductRootFiltersDto,
 } from '@filters/types/filters.types.js';
 
 // Import discount types
@@ -887,6 +1039,7 @@ import type {
   EmailTemplateDto,
   EmailPreviewDto,
   PreviewEmailDraftDto,
+  EmailStarterCopyDto,
   EmailSendTestResultDto,
   EmailAttachmentDto,
   EmailDeliveryDto,
@@ -1044,6 +1197,8 @@ export interface StoreSettingsDto {
   enableCrossBorderDynamicVat?: boolean;
   /** Home country ISO-2 code used for embedded gross VAT rate lookup. */
   homeTaxCountryCode?: string | null;
+  /** Discount conflict arbitration mode ("Priority" or "BestDiscountWins"). */
+  discountSelectionMode?: "Priority" | "BestDiscountWins" | number;
 }
 
 export interface InvoiceNumberPreviewDto {
@@ -1068,6 +1223,8 @@ export interface StoreConfigurationStorePanelDto {
   phone?: string | null;
   websiteUrl?: string | null;
   address: string;
+  taxRegistrationNumber?: string | null;
+  documentFooterNotes?: string | null;
   logoMediaKey?: string | null;
   logoUrl?: string | null;
   displayPricesIncTax: boolean;
@@ -1079,6 +1236,7 @@ export interface StoreConfigurationStorePanelDto {
   storeMode: StoreModeValue;
   defaultWarehouseId?: string | null;
   setupCompleted: boolean;
+  discountSelectionMode?: "Priority" | "BestDiscountWins" | number;
 }
 
 export interface StoreConfigurationInvoiceRemindersDto {
@@ -1091,8 +1249,12 @@ export interface StoreConfigurationInvoiceRemindersDto {
 export interface StoreConfigurationPoliciesDto {
   termsContent?: string | null;
   privacyContent?: string | null;
+  refundPolicyContent?: string | null;
+  shippingPolicyContent?: string | null;
   termsUrl?: string | null;
   privacyUrl?: string | null;
+  refundPolicyUrl?: string | null;
+  shippingPolicyUrl?: string | null;
 }
 
 export interface StoreConfigurationOrderTermsDto {
@@ -1115,6 +1277,16 @@ export interface StoreConfigurationCheckoutDto {
   headingFontFamily: string;
   bodyFontFamily: string;
   billingPhoneRequired: boolean;
+  guestCheckoutPolicy?: string;
+  companyFieldMode?: string;
+  showAddressTwoField?: boolean;
+  showMarketingOptIn?: boolean;
+  defaultMarketingOptIn?: boolean;
+  hideGiftCardInputWhenUnused?: boolean;
+  showOrderNotes?: boolean;
+  showDeliveryInstructions?: boolean;
+  showGiftOptions?: boolean;
+  requireMarketingDoubleOptIn?: boolean;
   confirmationRedirectUrl?: string | null;
   customScriptUrl?: string | null;
   orderTerms: StoreConfigurationOrderTermsDto;
@@ -1141,10 +1313,21 @@ export interface StoreConfigurationEmailThemeDto {
   contentBackgroundColor: string;
 }
 
+export interface StoreConfigurationEmailSocialLinkDto {
+  platform: string;
+  label?: string | null;
+  url: string;
+}
+
 export interface StoreConfigurationEmailDto {
   defaultFromAddress?: string | null;
   defaultFromName?: string | null;
   defaultReplyToAddress?: string | null;
+  headerLogoMediaKey?: string | null;
+  headerBackgroundColor?: string | null;
+  logoMaxWidth?: number;
+  defaultFooterText?: string | null;
+  socialLinks?: StoreConfigurationEmailSocialLinkDto[];
   theme: StoreConfigurationEmailThemeDto;
 }
 
@@ -1166,6 +1349,73 @@ export interface StoreConfigurationUcpDto {
   webhookTimeoutSeconds?: number | null;
 }
 
+export interface StoreConfigurationReturnsDto {
+  enableCustomerSelfServiceReturns: boolean;
+  returnWindowDays: number;
+  requireShippedForSelfService: boolean;
+  defaultRestockingFeePercentage: number;
+  allowRefundResolution: boolean;
+  allowStoreCreditResolution: boolean;
+  allowExchangeResolution: boolean;
+  autoRestockResellableByDefault: boolean;
+  returnAddressOverride?: string | null;
+}
+
+export interface StoreConfigurationBackInStockDto {
+  enabled: boolean;
+  minimumAvailableStock: number;
+  notificationBatchSize: number;
+  maxNotificationsPerRun: number;
+  expireAfterDays: number;
+}
+
+export interface BackInStockSubscriptionDto {
+  id: string;
+  productId: string;
+  productRootId: string;
+  productName: string;
+  variantName?: string | null;
+  sku?: string | null;
+  email: string;
+  customerId?: string | null;
+  culture?: string | null;
+  status: "Active" | "Notified" | "Unsubscribed" | "Expired" | string;
+  statusLabel: string;
+  statusCssClass: string;
+  dateCreatedUtc: string;
+  notifiedAtUtc?: string | null;
+  unsubscribedAtUtc?: string | null;
+  expiredAtUtc?: string | null;
+  notificationAttempts: number;
+  lastError?: string | null;
+}
+
+export interface BackInStockSubscriptionPageDto {
+  items: BackInStockSubscriptionDto[];
+  pageIndex: number;
+  totalItems: number;
+  totalPages: number;
+}
+
+export interface BackInStockWaitingProductDto {
+  productId: string;
+  productRootId: string;
+  productName: string;
+  variantName?: string | null;
+  sku?: string | null;
+  activeSubscriberCount: number;
+  oldestSubscriptionUtc: string;
+}
+
+export interface BackInStockSummaryDto {
+  isEnabled: boolean;
+  hasEnabledEmailTemplate?: boolean;
+  activeCount: number;
+  notifiedLast30DaysCount: number;
+  uniqueProductsWaitingCount: number;
+  topWaitingProducts: BackInStockWaitingProductDto[];
+}
+
 export interface StoreConfigurationDto {
   storeKey: string;
   store: StoreConfigurationStorePanelDto;
@@ -1176,7 +1426,12 @@ export interface StoreConfigurationDto {
   email: StoreConfigurationEmailDto;
   ucp: StoreConfigurationUcpDto;
   mcp?: StoreConfigurationMcpDto;
+  reviews?: StoreConfigurationReviewsDto;
+  returns?: StoreConfigurationReturnsDto;
+  backInStock?: StoreConfigurationBackInStockDto;
 }
+
+export type { StoreConfigurationReviewsDto };
 
 export interface UcpFlowDiagnosticsDto {
   protocolVersion: string;
@@ -1379,12 +1634,14 @@ function buildAnalyticsUrl(
   compareMode?: string,
   comparisonStartDate?: string,
   comparisonEndDate?: string,
+  granularity?: TimeSeriesGranularity,
 ): string {
-  let url = `reporting/${endpoint}?startDate=${startDate}&endDate=${endDate}`;
-  if (compareMode) url += `&compareMode=${compareMode}`;
-  if (comparisonStartDate) url += `&comparisonStartDate=${comparisonStartDate}`;
-  if (comparisonEndDate) url += `&comparisonEndDate=${comparisonEndDate}`;
-  return url;
+  const params = new URLSearchParams({ startDate, endDate });
+  if (compareMode) params.set('compareMode', compareMode);
+  if (comparisonStartDate) params.set('comparisonStartDate', comparisonStartDate);
+  if (comparisonEndDate) params.set('comparisonEndDate', comparisonEndDate);
+  if (granularity) params.set('granularity', granularity);
+  return `reporting/${endpoint}?${params.toString()}`;
 }
 
 // API methods
@@ -1534,6 +1791,74 @@ export const MerchelloApi = {
     apiPost<TestTaxProviderResultDto>(`tax-providers/${alias}/test`),
 
   // ============================================
+  // Reviews & Review Providers API
+  // ============================================
+
+  /** Query reviews for backoffice moderation */
+  getReviews: (params?: ReviewQueryParams) => {
+    const query = new URLSearchParams();
+    if (params?.status !== undefined) query.set("status", String(params.status));
+    if (params?.productRootId) query.set("productRootId", params.productRootId);
+    if (params?.rating !== undefined) query.set("rating", String(params.rating));
+    if (params?.verifiedOnly) query.set("verifiedOnly", "true");
+    if (params?.withPhotosOnly) query.set("withPhotosOnly", "true");
+    if (params?.search) query.set("search", params.search);
+    if (params?.sortBy) query.set("sortBy", params.sortBy);
+    if (params?.page !== undefined) query.set("page", String(params.page));
+    if (params?.pageSize !== undefined) query.set("pageSize", String(params.pageSize));
+    const qs = query.toString();
+    return apiGet<ReviewAdminPageDto>(qs ? `reviews?${qs}` : "reviews");
+  },
+
+  /** Get store-wide review moderation KPI summary */
+  getReviewsSummary: () =>
+    apiGet<StoreReviewSummaryDto>("reviews/summary"),
+
+  /** Get a single review by ID */
+  getReview: (id: string) =>
+    apiGet<ReviewAdminDto>(`reviews/${id}`),
+
+  /** Update a single review's moderation status */
+  moderateReview: (id: string, status: ReviewStatusValue) =>
+    apiPut<ReviewAdminDto>(`reviews/${id}/status`, { status }),
+
+  /** Bulk update moderation status */
+  bulkModerateReviews: (reviewIds: string[], status: ReviewStatusValue) =>
+    apiPost<{ updatedCount: number }>("reviews/bulk-status", { reviewIds, status }),
+
+  /** Save or clear a public merchant reply on a review */
+  saveReviewReply: (id: string, request: { reply?: string | null; authorName?: string | null }) =>
+    apiPut<ReviewAdminDto>(`reviews/${id}/reply`, request),
+
+  /** Delete a single review */
+  deleteReview: (id: string) =>
+    apiDelete<void>(`reviews/${id}`),
+
+  /** Bulk delete reviews */
+  bulkDeleteReviews: (reviewIds: string[]) =>
+    apiPost<{ deletedCount: number }>("reviews/bulk-delete", { reviewIds }),
+
+  /** Get all discovered review providers */
+  getReviewProviders: () =>
+    apiGet<ReviewProviderDto[]>("review-providers"),
+
+  /** Get configuration fields for a review provider */
+  getReviewProviderFields: (alias: string) =>
+    apiGet<ReviewProviderFieldDto[]>(`review-providers/${alias}/fields`),
+
+  /** Activate a review provider */
+  activateReviewProvider: (alias: string) =>
+    apiPut<{ message: string }>(`review-providers/${alias}/activate`),
+
+  /** Save encrypted settings for a review provider */
+  saveReviewProviderSettings: (alias: string, settings: { configuration: Record<string, string> }) =>
+    apiPut<{ message: string }>(`review-providers/${alias}/settings`, settings),
+
+  /** Test review provider connectivity */
+  testReviewProvider: (alias: string) =>
+    apiPost<TestReviewProviderResultDto>(`review-providers/${alias}/test`),
+
+  // ============================================
   // Shipping Tax Overrides API
   // ============================================
 
@@ -1650,6 +1975,8 @@ export const MerchelloApi = {
   updateCustomOrderStatus: (id: string, data: UpdateCustomOrderStatusDto) =>
     apiPut<CustomOrderStatusDto>(`custom-order-statuses/${id}`, data),
   deleteCustomOrderStatus: (id: string) => apiDelete(`custom-order-statuses/${id}`),
+  reorderCustomOrderStatuses: (orderedIds: string[]) =>
+    apiPut<void>('custom-order-statuses/reorder', { orderedIds }),
   assignOrderCustomStatus: (orderId: string, data: AssignCustomOrderStatusDto) =>
     apiPut<CustomOrderStatusDto | undefined>(`orders/${orderId}/custom-status`, data),
 
@@ -1658,10 +1985,18 @@ export const MerchelloApi = {
     const qs = templateType !== undefined ? `?templateType=${templateType}` : '';
     return apiGet<DocumentTemplateDto[]>(`document-templates${qs}`);
   },
+  getDocumentTemplateTokens: () =>
+    apiGet<DocumentTemplateTokenDto[]>('document-templates/tokens'),
+  getDocumentTemplateCsvColumns: () =>
+    apiGet<string[]>('document-templates/csv-columns'),
   createDocumentTemplate: (data: CreateDocumentTemplateDto) =>
     apiPost<DocumentTemplateDto>('document-templates', data),
   updateDocumentTemplate: (id: string, data: UpdateDocumentTemplateDto) =>
     apiPut<DocumentTemplateDto>(`document-templates/${id}`, data),
+  resetDocumentTemplate: (alias: string) =>
+    apiPost<DocumentTemplateDto>(`document-templates/${encodeURIComponent(alias)}/reset`),
+  previewDocumentTemplate: (data: PreviewDocumentTemplateDto) =>
+    apiDownloadBlob('POST', 'document-templates/preview', 'Document-Preview.pdf', data),
   deleteDocumentTemplate: (id: string) => apiDelete(`document-templates/${id}`),
 
   /** Soft-delete multiple orders/invoices */
@@ -1674,6 +2009,38 @@ export const MerchelloApi = {
       `orders/${invoiceId}/cancel`,
       { reason }
     ),
+
+  // Order Ops Cockpit API
+  getOrderFilterOptions: () => apiGet<OrderFilterOptionsDto>('orders/filter-options'),
+  getOrderTags: (search?: string, limit: number = 50) => {
+    const params = new URLSearchParams();
+    if (search) params.set('search', search);
+    if (limit > 0) params.set('limit', String(limit));
+    const qs = params.toString();
+    return apiGet<string[]>(`orders/tags${qs ? `?${qs}` : ''}`);
+  },
+  updateOrderTags: (invoiceId: string, tags: string[]) =>
+    apiPut<string[]>(`orders/${invoiceId}/tags`, { tags }),
+  archiveOrder: (invoiceId: string, isArchived: boolean) =>
+    apiPut<{ isArchived: boolean; archivedAtUtc?: string | null }>(`orders/${invoiceId}/archive`, { isArchived }),
+  getOrderEmailDeliveries: (invoiceId: string) =>
+    apiGet<OrderEmailDeliveryDto[]>(`orders/${invoiceId}/email-deliveries`),
+  resendOrderEmail: (invoiceId: string, request: ResendOrderEmailDto) =>
+    apiPost<ResendOrderEmailResultDto>(`orders/${invoiceId}/resend-email`, request),
+  duplicateOrder: (invoiceId: string) =>
+    apiPost<DuplicateOrderResultDto>(`orders/${invoiceId}/duplicate`, {}),
+  bulkUpdateOrderTags: (request: BulkOrderTagsDto) =>
+    apiPost<BulkOrderActionResultDto>('orders/bulk/tags', request),
+  bulkArchiveOrders: (request: BulkOrderArchiveDto) =>
+    apiPost<BulkOrderActionResultDto>('orders/bulk/archive', request),
+  bulkFulfillOrders: (request: BulkOrderFulfillDto) =>
+    apiPost<BulkOrderActionResultDto>('orders/bulk/fulfill', request),
+  bulkCaptureOrders: (request: BulkOrderCaptureDto) =>
+    apiPost<BulkOrderActionResultDto>('orders/bulk/capture', request),
+  bulkAssignOrderCustomStatus: (request: BulkOrderCustomStatusDto) =>
+    apiPost<BulkOrderActionResultDto>('orders/bulk/custom-status', request),
+  bulkCancelOrders: (request: BulkOrderCancelDto) =>
+    apiPost<BulkOrderActionResultDto>('orders/bulk/cancel', request),
 
   // Invoice Editing API
   /** Get invoice data prepared for editing */
@@ -1859,8 +2226,16 @@ export const MerchelloApi = {
     apiPut<void>('payment-providers/reorder', { orderedIds }),
 
   /** Test a payment provider configuration */
-  testPaymentProvider: (settingId: string, request: TestPaymentProviderDto) =>
-    apiPost<TestPaymentProviderResultDto>(`payment-providers/${settingId}/test`, request),
+  testPaymentProvider: (
+    settingId: string,
+    request: TestPaymentProviderDto,
+    storeIdOverride?: string,
+  ) =>
+    apiPost<TestPaymentProviderResultDto>(
+      `payment-providers/${settingId}/test`,
+      request,
+      storeIdOverride ? { storeIdOverride } : undefined,
+    ),
 
   /** Process a test payment (for hosted fields/widget integration types) */
   processTestPayment: (settingId: string, request: ProcessTestPaymentDto) =>
@@ -2058,17 +2433,60 @@ export const MerchelloApi = {
   /** Get all product collections with product counts */
   getProductCollections: () => apiGet<ProductCollectionDto[]>('products/collections'),
 
+  /** Get full detail for a single product collection */
+  getProductCollectionDetail: (id: string) =>
+    apiGet<ProductCollectionDetailDto>(`products/collections/${id}`),
+
   /** Create a new product collection */
   createProductCollection: (data: CreateProductCollectionDto) =>
-    apiPost<ProductCollectionDto>('products/collections', data),
+    apiPost<ProductCollectionDetailDto>('products/collections', data),
 
   /** Update a product collection */
   updateProductCollection: (id: string, data: UpdateProductCollectionDto) =>
-    apiPut<ProductCollectionDto>(`products/collections/${id}`, data),
+    apiPut<ProductCollectionDetailDto>(`products/collections/${id}`, data),
 
   /** Delete a product collection */
   deleteProductCollection: (id: string) =>
     apiDelete(`products/collections/${id}`),
+
+  /** Get paginated products belonging to a collection */
+  getCollectionProducts: (
+    id: string,
+    params?: {
+      page?: number;
+      pageSize?: number;
+      search?: string;
+      sortOrder?: CollectionSortOrder;
+    },
+  ) => {
+    const query = new URLSearchParams();
+    if (params?.page) query.set("page", String(params.page));
+    if (params?.pageSize) query.set("pageSize", String(params.pageSize));
+    if (params?.search?.trim()) query.set("search", params.search.trim());
+    if (params?.sortOrder) query.set("sortOrder", params.sortOrder);
+    const qs = query.toString();
+    return apiGet<CollectionProductsPageDto>(`products/collections/${id}/products${qs ? `?${qs}` : ""}`);
+  },
+
+  /** Add product roots to a manual collection */
+  addProductsToCollection: (id: string, productRootIds: string[]) =>
+    apiPost<CollectionProductMutationResultDto>(`products/collections/${id}/products`, { productRootIds }),
+
+  /** Remove a single product root from a manual collection */
+  removeProductFromCollection: (id: string, productRootId: string) =>
+    apiDelete<CollectionProductMutationResultDto>(`products/collections/${id}/products/${productRootId}`),
+
+  /** Persist manual Featured sort order for products inside a collection */
+  reorderCollectionProducts: (id: string, orderedProductRootIds: string[]) =>
+    apiPut<void>(`products/collections/${id}/products/reorder`, { orderedProductRootIds }),
+
+  /** Preview matching products for smart collection rules before saving */
+  previewSmartCollectionRules: (data: PreviewSmartCollectionRulesDto) =>
+    apiPost<SmartCollectionPreviewResultDto>('products/collections/preview-rules', data),
+
+  /** Refresh materialized memberships for an automated collection */
+  refreshSmartCollection: (id: string) =>
+    apiPost<SmartCollectionRefreshResultDto>(`products/collections/${id}/refresh`, {}),
 
   /** Get product option settings (available type and UI aliases) */
   getProductOptionSettings: () => apiGet<ProductOptionSettingsDto>('settings/product-options'),
@@ -2109,6 +2527,28 @@ export const MerchelloApi = {
 
   /** Delete product root and all variants */
   deleteProduct: (id: string) => apiDelete(`products/${id}`),
+
+  /** Deep-clone a product root into a new Draft product */
+  cloneProduct: (id: string, request?: CloneProductDto) =>
+    apiPost<ProductRootDetailDto>(`products/${id}/clone`, request ?? {}),
+
+  /** Apply bulk catalog edits across multiple product roots */
+  bulkEditProducts: (request: BulkEditProductsDto) =>
+    apiPost<BulkEditProductsResultDto>('products/bulk-edit', request),
+
+  /** Get normalized product tags with usage counts for autocomplete and filtering */
+  getProductTags: (search?: string, limit = 50) => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (search) params.set('search', search);
+    return apiGet<ProductTagDto[]>(`products/tags?${params.toString()}`);
+  },
+
+  /** Get distinct product vendors for autocomplete and filtering */
+  getProductVendors: (search?: string, limit = 50) => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (search) params.set('search', search);
+    return apiGet<string[]>(`products/vendors?${params.toString()}`);
+  },
 
   // Variant operations
   /** Get a specific variant */
@@ -2611,6 +3051,39 @@ export const MerchelloApi = {
   // Warehouse Stock & Inventory Ledger API
   // ============================================
 
+  /** Get paginated cross-location variant inventory levels (Simple Mode and Enterprise Mode) */
+  getCrossLocationInventory: (options?: CrossLocationInventoryParams) => {
+    const params = new URLSearchParams({
+      page: String(options?.page ?? 1),
+      pageSize: String(options?.pageSize ?? 25),
+    });
+    if (options?.warehouseId) params.set('warehouseId', options.warehouseId);
+    if (options?.search) params.set('search', options.search);
+    if (options?.stockStatus && options.stockStatus !== 'all') params.set('stockStatus', options.stockStatus);
+    if (options?.lowStockOnly) params.set('lowStockOnly', 'true');
+    return apiGet<WarehouseInventoryPageDto>(`inventory?${params.toString()}`);
+  },
+
+  /** Get paginated cross-location inventory movement history */
+  getCrossLocationInventoryMovements: (options?: {
+    warehouseId?: string;
+    productId?: string;
+    movementType?: number;
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  }) => {
+    const params = new URLSearchParams({
+      page: String(options?.page ?? 1),
+      pageSize: String(options?.pageSize ?? 25),
+    });
+    if (options?.warehouseId) params.set('warehouseId', options.warehouseId);
+    if (options?.productId) params.set('productId', options.productId);
+    if (options?.movementType !== undefined) params.set('movementType', String(options.movementType));
+    if (options?.search) params.set('search', options.search);
+    return apiGet<InventoryMovementPageDto>(`inventory/movements?${params.toString()}`);
+  },
+
   /** Get paginated variant inventory levels for a warehouse */
   getWarehouseInventory: (warehouseId: string, page = 1, pageSize = 25, search?: string, lowStockOnly = false) => {
     const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
@@ -2716,9 +3189,79 @@ export const MerchelloApi = {
   /** Get a single customer by ID */
   getCustomer: (id: string) => apiGet<CustomerListItemDto>(`customers/${id}`),
 
+  /** Get unified Customer Detail profile for the Customer Detail workspace */
+  getCustomerDetail: (id: string) => apiGet<CustomerDetailDto>(`customers/${id}/detail`),
+
+  /** Get paginated orders for a customer by ID */
+  getCustomerOrdersById: (id: string, page = 1, pageSize = 20) =>
+    apiGet<OrderPageDto>(`customers/${id}/orders?page=${page}&pageSize=${pageSize}`),
+
+  /** Get dynamic filter options for Customers list (tags, countries, active segments) */
+  getCustomerFilterOptions: () => apiGet<CustomerFilterOptionsDto>('customers/filter-options'),
+
+  /** Revoke a vaulted saved payment method belonging to a customer */
+  revokeCustomerPaymentMethod: (customerId: string, paymentMethodId: string) =>
+    apiDelete(`customers/${customerId}/payment-methods/${paymentMethodId}`),
+
+  /** Bulk add/remove tags on up to 200 customers */
+  bulkUpdateCustomerTags: (data: BulkCustomerTagsDto) =>
+    apiPost<BulkCustomerActionResultDto>('customers/bulk-tags', data),
+
+  /** Bulk add/remove up to 200 customers from a manual segment */
+  bulkUpdateCustomerSegments: (data: BulkCustomerSegmentDto) =>
+    apiPost<BulkCustomerActionResultDto>('customers/bulk-segments', data),
+
+  /** Export selected or filtered customers as CSV */
+  exportCustomersCsv: async (
+    request?: ExportCustomersRequestDto,
+  ): Promise<{ blob?: Blob; filename?: string; error?: Error }> => {
+    try {
+      const headers = await getHeaders();
+      const baseUrl = apiConfig.baseUrl || '';
+      const response = await fetch(`${baseUrl}${API_BASE}/customers/export`, {
+        method: 'POST',
+        credentials: apiConfig.credentials,
+        headers,
+        body: JSON.stringify(request ?? {}),
+      });
+
+      if (!response.ok) {
+        const message = await extractApiErrorMessage(response);
+        return { error: new Error(message) };
+      }
+
+      const blob = await response.blob();
+      const filename = extractFilenameFromContentDisposition(
+        response.headers.get('content-disposition'),
+        `merchello-customers-${new Date().toISOString().slice(0, 10)}.csv`,
+      );
+      return { blob, filename };
+    } catch (error) {
+      return { error: error instanceof Error ? error : new Error(String(error)) };
+    }
+  },
+
   /** Update an existing customer */
   updateCustomer: (id: string, data: UpdateCustomerDto) =>
     apiPut<CustomerListItemDto>(`customers/${id}`, data),
+
+  /** Re-send marketing double-opt-in confirmation email for a pending customer */
+  resendMarketingConfirmation: (id: string) =>
+    apiPost<CustomerListItemDto>(`customers/${id}/resend-marketing-confirmation`, {}),
+
+  /** Get store-scoped customer account activation readiness summary */
+  getAccountActivationSummary: () =>
+    apiGet<AccountActivationSummaryDto>('customers/account-activation/summary'),
+
+  /** Send signed single-use account activation invites in bulk (explicit IDs, segment, or eligible wave) */
+  sendAccountActivationInvites: (data: SendAccountActivationInvitesDto) =>
+    apiPost<AccountActivationInviteResultDto>('customers/account-activation/send', data),
+
+  /** Send or resend a signed single-use account activation invite for a single customer */
+  sendCustomerAccountActivationInvite: (id: string, expiryDays?: number) => {
+    const query = expiryDays ? `?expiryDays=${encodeURIComponent(String(expiryDays))}` : '';
+    return apiPost<AccountActivationInviteResultDto>(`customers/${id}/send-account-activation${query}`, {});
+  },
 
   /** Permanently delete a customer with zero financial or legal history */
   deleteCustomer: (id: string) => apiDelete(`customers/${id}`),
@@ -2788,6 +3331,18 @@ export const MerchelloApi = {
   getCustomerAddresses: (id: string) =>
     apiGet<CustomerAddressDto[]>(`customers/${id}/addresses`),
 
+  /** Create a saved address for a customer */
+  createCustomerAddress: (id: string, data: CreateCustomerAddressDto) =>
+    apiPost<CustomerAddressDto>(`customers/${id}/addresses`, data),
+
+  /** Update a saved address for a customer */
+  updateCustomerAddress: (id: string, addressId: string, data: UpdateCustomerAddressDto) =>
+    apiPut<CustomerAddressDto>(`customers/${id}/addresses/${addressId}`, data),
+
+  /** Delete a saved address for a customer */
+  deleteCustomerAddress: (id: string, addressId: string) =>
+    apiDelete(`customers/${id}/addresses/${addressId}`),
+
   /** Get segments that a customer belongs to (by email) */
   getCustomerSegmentBadges: (email: string) =>
     apiGet<CustomerSegmentBadgeDto[]>(`customers/segments?email=${encodeURIComponent(email)}`),
@@ -2839,6 +3394,42 @@ export const MerchelloApi = {
       `customer-segments/${segmentId}/preview?page=${page}&pageSize=${pageSize}`
     ),
 
+  /** Live pre-save preview for unsaved automated segment criteria */
+  previewSegmentCriteria: (request: PreviewSegmentCriteriaRequestDto) =>
+    apiPost<SegmentCriteriaPreviewResponseDto>('customer-segments/preview', request),
+
+  /** 1-click CSV export of all customers in a segment */
+  exportSegmentCsv: async (
+    segmentId: string,
+  ): Promise<{ blob?: Blob; filename?: string; error?: Error }> => {
+    try {
+      const headers = await getHeaders();
+      const requestHeaders = { ...(headers as Record<string, string>) };
+      delete requestHeaders['Content-Type'];
+      delete requestHeaders['content-type'];
+      const baseUrl = apiConfig.baseUrl || '';
+      const response = await fetch(`${baseUrl}${API_BASE}/customer-segments/${segmentId}/export`, {
+        method: 'GET',
+        credentials: apiConfig.credentials,
+        headers: requestHeaders,
+      });
+
+      if (!response.ok) {
+        const message = await extractApiErrorMessage(response);
+        return { error: new Error(message) };
+      }
+
+      const blob = await response.blob();
+      const filename = extractFilenameFromContentDisposition(
+        response.headers.get('content-disposition'),
+        `merchello-segment-${segmentId}.csv`,
+      );
+      return { blob, filename };
+    } catch (error) {
+      return { error: error instanceof Error ? error : new Error(String(error)) };
+    }
+  },
+
   /** Get statistics for a segment */
   getSegmentStatistics: (segmentId: string) =>
     apiGet<SegmentStatisticsDto>(`customer-segments/${segmentId}/statistics`),
@@ -2846,6 +3437,10 @@ export const MerchelloApi = {
   /** Get available criteria fields for automated segments */
   getCriteriaFields: () =>
     apiGet<CriteriaFieldMetadataDto[]>('customer-segments/criteria/fields'),
+
+  /** Get lookup options for segment criteria dropdowns and autocomplete */
+  getSegmentCriteriaOptions: () =>
+    apiGet<SegmentCriteriaOptionsDto>('customer-segments/criteria/options'),
 
   /** Validate criteria rules */
   validateCriteria: (criteria: SegmentCriteriaDto[]) =>
@@ -2876,34 +3471,183 @@ export const MerchelloApi = {
   // ============================================
 
   /** Get analytics summary for KPI cards */
-  getAnalyticsSummary: (startDate: string, endDate: string, compareMode?: string, comparisonStartDate?: string, comparisonEndDate?: string) =>
-    apiGet<AnalyticsSummaryDto>(buildAnalyticsUrl("summary", startDate, endDate, compareMode, comparisonStartDate, comparisonEndDate)),
+  getAnalyticsSummary: (
+    startDate: string,
+    endDate: string,
+    compareMode?: string,
+    comparisonStartDate?: string,
+    comparisonEndDate?: string,
+    granularity?: TimeSeriesGranularity,
+  ) =>
+    apiGet<AnalyticsSummaryDto>(
+      buildAnalyticsUrl("summary", startDate, endDate, compareMode, comparisonStartDate, comparisonEndDate, granularity),
+    ),
 
   /** Get daily sales time series data */
   getSalesTimeSeries: (startDate: string, endDate: string) =>
     apiGet<TimeSeriesDataPointDto[]>(`reporting/sales-timeseries?startDate=${startDate}&endDate=${endDate}`),
 
   /**
-   * Get daily sales time series data with backend-calculated totals and percent change.
+   * Get sales time series data with backend-calculated totals, percent change, and granularity.
    * Preferred over getSalesTimeSeries - avoids frontend calculation of aggregates.
    */
-  getSalesTimeSeriesWithTotals: (startDate: string, endDate: string, compareMode?: string, comparisonStartDate?: string, comparisonEndDate?: string) =>
-    apiGet<TimeSeriesResultDto>(buildAnalyticsUrl("sales-timeseries-with-totals", startDate, endDate, compareMode, comparisonStartDate, comparisonEndDate)),
+  getSalesTimeSeriesWithTotals: (
+    startDate: string,
+    endDate: string,
+    compareMode?: string,
+    comparisonStartDate?: string,
+    comparisonEndDate?: string,
+    granularity?: TimeSeriesGranularity,
+  ) =>
+    apiGet<TimeSeriesResultDto>(
+      buildAnalyticsUrl("sales-timeseries-with-totals", startDate, endDate, compareMode, comparisonStartDate, comparisonEndDate, granularity),
+    ),
 
   /** Get daily average order value time series data */
   getAovTimeSeries: (startDate: string, endDate: string) =>
     apiGet<TimeSeriesDataPointDto[]>(`reporting/aov-timeseries?startDate=${startDate}&endDate=${endDate}`),
 
   /**
-   * Get daily AOV time series data with backend-calculated totals and percent change.
+   * Get AOV time series data with backend-calculated totals, percent change, and granularity.
    * Preferred over getAovTimeSeries - avoids frontend calculation of aggregates.
    */
-  getAovTimeSeriesWithTotals: (startDate: string, endDate: string, compareMode?: string, comparisonStartDate?: string, comparisonEndDate?: string) =>
-    apiGet<TimeSeriesResultDto>(buildAnalyticsUrl("aov-timeseries-with-totals", startDate, endDate, compareMode, comparisonStartDate, comparisonEndDate)),
+  getAovTimeSeriesWithTotals: (
+    startDate: string,
+    endDate: string,
+    compareMode?: string,
+    comparisonStartDate?: string,
+    comparisonEndDate?: string,
+    granularity?: TimeSeriesGranularity,
+  ) =>
+    apiGet<TimeSeriesResultDto>(
+      buildAnalyticsUrl("aov-timeseries-with-totals", startDate, endDate, compareMode, comparisonStartDate, comparisonEndDate, granularity),
+    ),
 
-  /** Get sales breakdown (gross, discounts, returns, net, shipping, taxes) */
-  getSalesBreakdown: (startDate: string, endDate: string, compareMode?: string, comparisonStartDate?: string, comparisonEndDate?: string) =>
-    apiGet<SalesBreakdownDto>(buildAnalyticsUrl("breakdown", startDate, endDate, compareMode, comparisonStartDate, comparisonEndDate)),
+  /** Get sales breakdown (gross, discounts, returns, net, shipping, taxes, COGS, gross profit, margin) */
+  getSalesBreakdown: (
+    startDate: string,
+    endDate: string,
+    compareMode?: string,
+    comparisonStartDate?: string,
+    comparisonEndDate?: string,
+    granularity?: TimeSeriesGranularity,
+  ) =>
+    apiGet<SalesBreakdownDto>(
+      buildAnalyticsUrl("breakdown", startDate, endDate, compareMode, comparisonStartDate, comparisonEndDate, granularity),
+    ),
+
+  /** Get best-selling products report */
+  getBestSellersReport: (startDate: string, endDate: string, take = 10) =>
+    apiGet<BestSellersReportDto>(`reporting/best-sellers?${buildQueryString({ startDate, endDate, take })}`),
+
+  /** Get Tax Liability report */
+  getTaxLiabilityReport: (query: {
+    startDate: string;
+    endDate: string;
+    countryCode?: string;
+    regionCode?: string;
+    taxGroupId?: string;
+    taxStatus?: string;
+    sortBy?: string;
+    sortDir?: string;
+    page?: number;
+    pageSize?: number;
+  }) =>
+    apiGet<TaxLiabilityReportDto>(`reporting/tax-liability?${buildQueryString(query)}`),
+
+  /** Get Product & SKU Performance report */
+  getProductPerformanceReport: (query: {
+    startDate: string;
+    endDate: string;
+    groupBy?: ProductPerformanceGroupBy;
+    search?: string;
+    sortBy?: string;
+    sortDir?: string;
+    page?: number;
+    pageSize?: number;
+  }) =>
+    apiGet<ProductPerformanceReportDto>(`reporting/product-performance?${buildQueryString(query)}`),
+
+  /** Get Dimensional Sales report */
+  getDimensionalSalesReport: (query: {
+    startDate: string;
+    endDate: string;
+    dimension?: SalesDimension;
+    sortBy?: string;
+    sortDir?: string;
+    page?: number;
+    pageSize?: number;
+  }) =>
+    apiGet<DimensionalSalesReportDto>(`reporting/sales-by-dimension?${buildQueryString(query)}`),
+
+  /** Get Payment, Refund & Settlement FX Reconciliation report */
+  getPaymentReconciliationReport: (query: {
+    startDate: string;
+    endDate: string;
+    paymentProviderAlias?: string;
+    currencyCode?: string;
+    sortBy?: string;
+    sortDir?: string;
+    page?: number;
+    pageSize?: number;
+  }) =>
+    apiGet<PaymentReconciliationReportDto>(`reporting/payment-reconciliation?${buildQueryString(query)}`),
+
+  /** Get Inventory Valuation, Sell-Through, Low Stock & Dead Stock report */
+  getInventoryValuationReport: (query: {
+    startDate: string;
+    endDate: string;
+    warehouseId?: string;
+    filter?: InventoryHealthFilter;
+    deadStockDays?: number;
+    search?: string;
+    sortBy?: string;
+    sortDir?: string;
+    page?: number;
+    pageSize?: number;
+  }) =>
+    apiGet<InventoryValuationReportDto>(`reporting/inventory-valuation?${buildQueryString(query)}`),
+
+  /** Get Customer LTV & Monthly Cohort Retention report */
+  getCustomerCohortReport: (query: {
+    startDate: string;
+    endDate: string;
+    maxCohortMonths?: number;
+  }) =>
+    apiGet<CustomerCohortReportDto>(`reporting/customer-cohorts?${buildQueryString(query)}`),
+
+  /** Download any analytics report as streaming CSV or XLSX */
+  downloadAnalyticsReportExport: (query: {
+    reportType: ReportExportType;
+    format: ReportExportFormat;
+    startDate: string;
+    endDate: string;
+    compareMode?: string;
+    comparisonStartDate?: string;
+    comparisonEndDate?: string;
+    granularity?: TimeSeriesGranularity;
+    take?: number;
+    countryCode?: string;
+    regionCode?: string;
+    taxGroupId?: string;
+    taxStatus?: string;
+    groupBy?: ProductPerformanceGroupBy;
+    dimension?: SalesDimension;
+    paymentProviderAlias?: string;
+    currencyCode?: string;
+    warehouseId?: string;
+    filter?: InventoryHealthFilter;
+    deadStockDays?: number;
+    maxCohortMonths?: number;
+    search?: string;
+    sortBy?: string;
+    sortDir?: string;
+  }) => {
+    const { reportType, ...rest } = query;
+    const qs = buildQueryString(rest);
+    const fallback = `merchello-${reportType.toLowerCase()}-${query.startDate}-to-${query.endDate}.${query.format}`;
+    return apiDownloadBlob('GET', `reporting/export/${encodeURIComponent(reportType)}?${qs}`, fallback);
+  },
 
   // ============================================
   // Exchange Rate Providers API
@@ -3028,6 +3772,14 @@ export const MerchelloApi = {
   /** Get filters assigned to a product */
   getFiltersForProduct: (productId: string) =>
     apiGet<ProductFilterDto[]>(`products/${productId}/filters`),
+
+  /** Get aggregated filter assignment counts across all variants of a product root */
+  getProductRootFiltersSummary: (productRootId: string) =>
+    apiGet<ProductRootFiltersSummaryDto>(`products/${productRootId}/variant-filters`),
+
+  /** Batch-apply or remove filters across variants of a product root */
+  batchUpdateProductRootFilters: (productRootId: string, data: BatchUpdateProductRootFiltersDto) =>
+    apiPut<ProductRootFiltersSummaryDto>(`products/${productRootId}/variant-filters`, data),
 
   // ============================================
   // Discounts API
@@ -3229,6 +3981,10 @@ export const MerchelloApi = {
   getTopicTokens: (topic: string) =>
     apiGet<TokenInfoDto[]>(`emails/topics/${encodeURIComponent(topic)}/tokens`),
 
+  /** Get suggested starter copy for a specific topic in the no-code email customizer */
+  getEmailTopicStarterCopy: (topic: string) =>
+    apiGet<EmailStarterCopyDto>(`emails/topics/${encodeURIComponent(topic)}/starter-copy`),
+
   /** Get all available email templates */
   getEmailTemplates: () =>
     apiGet<EmailTemplateDto[]>('emails/templates'),
@@ -3362,8 +4118,8 @@ export const MerchelloApi = {
     apiPost<RegenerateRecoveryLinkResultDto>(`abandoned-checkouts/${id}/regenerate-link`),
 
   /** Get recovery email delivery history for an abandoned checkout */
-  getAbandonedCheckoutDeliveries: (id: string, page = 1, pageSize = 20) =>
-    apiGet<EmailDeliveryPageDto>(`abandoned-checkouts/${id}/deliveries?page=${page}&pageSize=${pageSize}`),
+  getAbandonedCheckoutDeliveries: (id: string) =>
+    apiGet<EmailDeliveryDto[]>(`abandoned-checkouts/${encodeURIComponent(id)}/deliveries`),
 
   /** Manually expire/dismiss an abandoned checkout */
   expireAbandonedCheckout: (id: string) =>
@@ -3618,11 +4374,58 @@ export const MerchelloApi = {
   revokeDiscountBulkCode: (discountId: string, codeId: string) =>
     apiDelete(`discounts/${encodeURIComponent(discountId)}/bulk-codes/${encodeURIComponent(codeId)}`),
 
+  exportDiscountBulkCodes: (
+    discountId: string,
+    params?: { batchName?: string; redeemedOnly?: boolean },
+  ) => {
+    const queryString = buildQueryString(params as Record<string, unknown>);
+    return apiDownloadBlob(
+      'GET',
+      `discounts/${encodeURIComponent(discountId)}/bulk-codes/export${queryString ? `?${queryString}` : ''}`,
+      `discount-${discountId}-codes.csv`,
+    );
+  },
+
+  // ============================================
+  // Back-in-Stock Waitlist API
+  // ============================================
+
+  getBackInStockSubscriptions: (params?: {
+    productId?: string;
+    productRootId?: string;
+    status?: string;
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  }) => {
+    const queryString = buildQueryString(params as Record<string, unknown>);
+    return apiGet<BackInStockSubscriptionPageDto>(
+      `back-in-stock${queryString ? `?${queryString}` : ''}`,
+    );
+  },
+
+  getBackInStockSummary: () =>
+    apiGet<BackInStockSummaryDto>('back-in-stock/summary'),
+
+  deleteBackInStockSubscription: (id: string) =>
+    apiDelete(`back-in-stock/${encodeURIComponent(id)}`),
+
+  processBackInStockNow: () =>
+    apiPost<{ notifiedCount: number }>('back-in-stock/process', {}),
+
   // ============================================
   // Gift Cards API
   // ============================================
 
-  getGiftCards: (params?: { status?: number | string; search?: string; page?: number; pageSize?: number }) => {
+  getGiftCards: (params?: {
+    status?: number | string;
+    cardType?: number | string;
+    search?: string;
+    batchNumber?: string;
+    customerId?: string;
+    page?: number;
+    pageSize?: number;
+  }) => {
     const queryString = buildQueryString(params as Record<string, unknown>);
     return apiGet<GiftCardPageDto>(`gift-cards${queryString ? `?${queryString}` : ''}`);
   },
@@ -3889,6 +4692,39 @@ export const MerchelloApi = {
   updateSubscriptionQuantity: (id: string, quantity: number) =>
     apiPut<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/quantity`, { quantity }),
 
+  syncSubscription: (id: string) =>
+    apiPost<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/sync`),
+
+  updateSubscriptionShippingAddress: (id: string, shippingAddress: SubscriptionAddressDto) =>
+    apiPut<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/shipping-address`, { shippingAddress }),
+
+  skipSubscriptionNextDelivery: (id: string) =>
+    apiPost<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/skip`),
+
+  updateSubscriptionPaymentMethod: (id: string, savedPaymentMethodId: string) =>
+    apiPut<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/payment-method`, { savedPaymentMethodId }),
+
+  getSellingPlanGroups: (includeInactive = true) =>
+    apiGet<SellingPlanGroupDto[]>(`selling-plans?includeInactive=${includeInactive ? 'true' : 'false'}`),
+
+  getSellingPlanGroup: (id: string) =>
+    apiGet<SellingPlanGroupDto>(`selling-plans/${encodeURIComponent(id)}`),
+
+  createSellingPlanGroup: (body: CreateSellingPlanGroupDto) =>
+    apiPost<SellingPlanGroupDto>('selling-plans', body),
+
+  updateSellingPlanGroup: (id: string, body: UpdateSellingPlanGroupDto) =>
+    apiPut<SellingPlanGroupDto>(`selling-plans/${encodeURIComponent(id)}`, body),
+
+  deleteSellingPlanGroup: (id: string) =>
+    apiDelete<void>(`selling-plans/${encodeURIComponent(id)}`),
+
+  getProductSellingPlans: (productRootId: string) =>
+    apiGet<ProductSellingPlansDto>(`products/${encodeURIComponent(productRootId)}/selling-plans`),
+
+  saveProductSellingPlans: (productRootId: string, sellingPlanGroupIds: string[]) =>
+    apiPut<ProductSellingPlansDto>(`products/${encodeURIComponent(productRootId)}/selling-plans`, { sellingPlanGroupIds }),
+
   getProductBundleConfig: (productId: string, warehouseId?: string) =>
     apiGet<ProductBundleConfigDto>(
       `products/${encodeURIComponent(productId)}/bundle-components${warehouseId ? `?warehouseId=${encodeURIComponent(warehouseId)}` : ''}`,
@@ -3920,4 +4756,253 @@ export const MerchelloApi = {
 
   importStoreConfig: (request: ConfigSyncImportRequestDto) =>
     apiPost<ConfigSyncDiffResultDto>('config-sync/import', request),
+
+  // ============================================
+  // Returns / RMA API (Phase 5)
+  // ============================================
+
+  getReturns: (params?: ReturnQueryParams) => {
+    const queryString = buildQueryString(params as Record<string, unknown>);
+    return apiGet<ReturnPageDto>(`returns${queryString ? `?${queryString}` : ''}`);
+  },
+
+  getReturnStats: () =>
+    apiGet<ReturnStatsDto>('returns/stats'),
+
+  getReturn: (id: string) =>
+    apiGet<ReturnDetailDto>(`returns/${encodeURIComponent(id)}`),
+
+  updateReturnNotes: (id: string, staffNotes: string | null) =>
+    apiPut<ReturnDetailDto>(`returns/${encodeURIComponent(id)}/notes`, { staffNotes }),
+
+  getReturnByRmaNumber: (rmaNumber: string) =>
+    apiGet<ReturnDetailDto>(`returns/by-rma/${encodeURIComponent(rmaNumber)}`),
+
+  getInvoiceReturns: (invoiceId: string) =>
+    apiGet<ReturnListItemDto[]>(`invoices/${encodeURIComponent(invoiceId)}/returns`),
+
+  getReturnEligibility: (invoiceId: string) =>
+    apiGet<ReturnEligibilityDto>(`invoices/${encodeURIComponent(invoiceId)}/return-eligibility`),
+
+  createReturn: (invoiceId: string, dto: CreateReturnRequestDto) =>
+    apiPost<ReturnDetailDto>(`invoices/${encodeURIComponent(invoiceId)}/returns`, dto),
+
+  approveReturn: (id: string, dto?: ApproveReturnDto) =>
+    apiPost<ReturnDetailDto>(`returns/${encodeURIComponent(id)}/approve`, dto ?? {}),
+
+  rejectReturn: (id: string, dto: RejectReturnDto) =>
+    apiPost<ReturnDetailDto>(`returns/${encodeURIComponent(id)}/reject`, dto),
+
+  markReturnInTransit: (id: string, dto: MarkReturnInTransitDto) =>
+    apiPost<ReturnDetailDto>(`returns/${encodeURIComponent(id)}/in-transit`, dto),
+
+  receiveReturn: (id: string, dto: ReceiveReturnDto) =>
+    apiPost<ReturnDetailDto>(`returns/${encodeURIComponent(id)}/receive`, dto),
+
+  processReturnRefund: (id: string, dto?: ProcessReturnRefundDto) =>
+    apiPost<ReturnDetailDto>(`returns/${encodeURIComponent(id)}/refund`, dto ?? {}),
+
+  restockReturnItems: (id: string, dto?: RestockReturnItemsDto) =>
+    apiPost<ReturnDetailDto>(`returns/${encodeURIComponent(id)}/restock`, dto ?? {}),
+
+  cancelReturn: (id: string, dto: CancelReturnDto) =>
+    apiPost<ReturnDetailDto>(`returns/${encodeURIComponent(id)}/cancel`, dto),
+
+  getReturnReasons: (activeOnly = false) =>
+    apiGet<ReturnReasonDto[]>(`return-reasons${activeOnly ? '?activeOnly=true' : ''}`),
+
+  createReturnReason: (dto: CreateReturnReasonDto) =>
+    apiPost<ReturnReasonDto>('return-reasons', dto),
+
+  updateReturnReason: (id: string, dto: UpdateReturnReasonDto) =>
+    apiPut<ReturnReasonDto>(`return-reasons/${encodeURIComponent(id)}`, dto),
+
+  reorderReturnReasons: (orderedIds: string[]) =>
+    apiPut<void>('return-reasons/reorder', { orderedIds }),
+
+  deleteReturnReason: (id: string) =>
+    apiDelete(`return-reasons/${encodeURIComponent(id)}`),
+
+  // ============================================
+  // Product SEO: URL Change History, Redirects & Sitemap API (Phase 12)
+  // ============================================
+
+  getProductSitemapSummary: () =>
+    apiGet<ProductSitemapSummaryDto>('products/seo/sitemap-summary'),
+
+  getProductUrlHistory: (productRootId: string, resolution?: ProductUrlChangeResolution) => {
+    const queryString = buildQueryString({ resolution });
+    return apiGet<ProductUrlHistoryItemDto[]>(
+      `products/${encodeURIComponent(productRootId)}/url-history${queryString ? `?${queryString}` : ''}`,
+    );
+  },
+
+  queryProductUrlHistory: (params?: ProductUrlHistoryQueryParams) => {
+    const queryString = buildQueryString(params as Record<string, unknown>);
+    return apiGet<ProductUrlHistoryPageDto>(`products/url-history${queryString ? `?${queryString}` : ''}`);
+  },
+
+  exportProductUrlHistoryCsv: (params?: {
+    resolution?: ProductUrlChangeResolution | '';
+    productRootId?: string;
+    search?: string;
+  }) => {
+    const queryString = buildQueryString(params as Record<string, unknown>);
+    return apiDownloadBlob(
+      'GET',
+      `products/url-history/export${queryString ? `?${queryString}` : ''}`,
+      'product-url-changes.csv',
+    );
+  },
+
+  dismissProductUrlChange: (historyId: string) =>
+    apiPost<{ dismissedCount: number }>(`products/url-history/${encodeURIComponent(historyId)}/dismiss`),
+
+  dismissAllProductUrlChanges: (productRootId: string) =>
+    apiPost<{ dismissedCount: number }>(`products/${encodeURIComponent(productRootId)}/url-history/dismiss-all`),
+
+  activateRedirectFromHistory: (historyId: string, dto?: ActivateRedirectFromHistoryDto) =>
+    apiPost<UrlRedirectDto>(
+      `products/url-history/${encodeURIComponent(historyId)}/activate-redirect`,
+      dto ?? { statusCode: 301 },
+    ),
+
+  queryUrlRedirects: (params?: UrlRedirectQueryParams) => {
+    const queryString = buildQueryString(params as Record<string, unknown>);
+    return apiGet<UrlRedirectPageDto>(`products/redirects${queryString ? `?${queryString}` : ''}`);
+  },
+
+  getUrlRedirect: (id: string) =>
+    apiGet<UrlRedirectDto>(`products/redirects/${encodeURIComponent(id)}`),
+
+  createUrlRedirect: (dto: CreateUrlRedirectDto) =>
+    apiPost<UrlRedirectDto>('products/redirects', dto),
+
+  updateUrlRedirect: (id: string, dto: UpdateUrlRedirectDto) =>
+    apiPut<UrlRedirectDto>(`products/redirects/${encodeURIComponent(id)}`, dto),
+
+  deleteUrlRedirect: (id: string) =>
+    apiDelete(`products/redirects/${encodeURIComponent(id)}`),
+
+  exportUrlRedirectsCsv: (params?: {
+    search?: string;
+    productRootId?: string;
+    culture?: string;
+    statusCode?: number;
+    isFromHistory?: boolean;
+  }) => {
+    const queryString = buildQueryString(params as Record<string, unknown>);
+    return apiDownloadBlob(
+      'GET',
+      `products/redirects/export${queryString ? `?${queryString}` : ''}`,
+      'product-url-redirects.csv',
+    );
+  },
+
+  importUrlRedirectsCsv: (file: File, overwriteExisting = false) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const queryString = buildQueryString({ overwriteExisting });
+    return apiPostMultipart<UrlRedirectCsvImportResultDto>(
+      `products/redirects/import${queryString ? `?${queryString}` : ''}`,
+      formData,
+    );
+  },
+
+  searchBackofficeGlobal: (
+    params: BackofficeGlobalSearchQueryParams,
+    options?: { signal?: AbortSignal },
+  ) => {
+    const queryParts: string[] = [];
+    if (params.query.trim()) {
+      queryParts.push(`query=${encodeURIComponent(params.query.trim())}`);
+    }
+    if (typeof params.skip === 'number' && params.skip > 0) {
+      queryParts.push(`skip=${encodeURIComponent(String(params.skip))}`);
+    }
+    if (typeof params.take === 'number' && params.take > 0) {
+      queryParts.push(`take=${encodeURIComponent(String(params.take))}`);
+    }
+    if (params.entityTypes && params.entityTypes.length > 0) {
+      for (const entityType of params.entityTypes) {
+        if (entityType.trim()) {
+          queryParts.push(`entityTypes=${encodeURIComponent(entityType.trim())}`);
+        }
+      }
+    }
+    const queryString = queryParts.join('&');
+    return apiGet<BackofficeGlobalSearchResultDto>(
+      `search/global${queryString ? `?${queryString}` : ''}`,
+      options,
+    );
+  },
+
+  // ============================================
+  // M2M Admin API Keys
+  // ============================================
+
+  getCommerceApiKeys: () =>
+    apiGet<CommerceApiKeyListDto>('api-keys'),
+
+  getCommerceApiKey: (id: string) =>
+    apiGet<CommerceApiKeyDto>(`api-keys/${encodeURIComponent(id)}`),
+
+  getCommerceApiKeyPermissions: () =>
+    apiGet<CommerceApiKeyPermissionOptionDto[]>('api-keys/permissions'),
+
+  createCommerceApiKey: (dto: CreateCommerceApiKeyDto) =>
+    apiPost<CreateCommerceApiKeyResultDto>('api-keys', dto),
+
+  updateCommerceApiKey: (id: string, dto: UpdateCommerceApiKeyDto) =>
+    apiPut<CommerceApiKeyDto>(`api-keys/${encodeURIComponent(id)}`, dto),
+
+  rotateCommerceApiKey: (id: string) =>
+    apiPost<CreateCommerceApiKeyResultDto>(`api-keys/${encodeURIComponent(id)}/rotate`),
+
+  revokeCommerceApiKey: (id: string) =>
+    apiPost<{ revoked: boolean }>(`api-keys/${encodeURIComponent(id)}/revoke`),
+
+  deleteCommerceApiKey: (id: string) =>
+    apiDelete(`api-keys/${encodeURIComponent(id)}`),
+
+  // ============================================
+  // Compliance Audit Trail
+  // ============================================
+
+  queryAuditTrail: (params?: AuditTrailQueryParams) => {
+    const queryString = buildQueryString(params as Record<string, unknown>);
+    return apiGet<AuditTrailPageDto>(`audit${queryString ? `?${queryString}` : ''}`);
+  },
+
+  getAuditTrailEntry: (id: string) =>
+    apiGet<AuditTrailEntryDto>(`audit/${encodeURIComponent(id)}`),
+
+  getAuditTrailFilterOptions: () =>
+    apiGet<AuditTrailFilterOptionsDto>('audit/filter-options'),
+
+  getAuditEntityHistory: (entityType: string, entityId: string) =>
+    apiGet<AuditTrailEntryDto[]>(
+      `audit/entity/${encodeURIComponent(entityType)}/${encodeURIComponent(entityId)}`,
+    ),
+
+  getAuditUserActivity: (userId: string, from?: string, to?: string) => {
+    const queryString = buildQueryString({ from, to });
+    return apiGet<AuditTrailEntryDto[]>(
+      `audit/user/${encodeURIComponent(userId)}${queryString ? `?${queryString}` : ''}`,
+    );
+  },
+
+  getAuditByCorrelationId: (correlationId: string) =>
+    apiGet<AuditTrailEntryDto[]>(`audit/correlation/${encodeURIComponent(correlationId)}`),
+
+  exportAuditTrail: (request: AuditTrailExportRequestDto) => {
+    const ext =
+      request.format === ExportFormat.Json
+        ? 'json'
+        : request.format === ExportFormat.Pdf
+          ? 'pdf'
+          : 'csv';
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    return apiDownloadBlob('POST', 'audit/export', `audit-trail-${dateStamp}.${ext}`, request);
+  },
 };

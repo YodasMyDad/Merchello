@@ -4,6 +4,7 @@ using Merchello.Core.Email.Attachments;
 using Merchello.Core.Email.Interfaces;
 using Merchello.Core.Email.Dtos;
 using Merchello.Core.Email.Extensions;
+using Merchello.Core.Email.Services;
 using Merchello.Core.Email.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -151,5 +152,21 @@ public class EmailMetadataApiController(
             .ToList();
 
         return Ok(attachments);
+    }
+
+    /// <summary>
+    /// Get suggested no-code starter copy (heading, body, CTA, footer) for a specific topic.
+    /// </summary>
+    [HttpGet("emails/topics/{topic}/starter-copy")]
+    [ProducesResponseType<EmailStarterCopyDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public IActionResult GetStarterCopyForTopic(string topic)
+    {
+        if (!topicRegistry.TopicExists(topic))
+        {
+            return NotFound($"Topic '{topic}' not found.");
+        }
+
+        return Ok(EmailStarterCopyProvider.GetStarterCopy(topic));
     }
 }

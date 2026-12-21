@@ -173,6 +173,24 @@ const entityPermissionDefinitions: Array<{
     label: "#merchelloPermissions_providersManageLabel",
     description: "#merchelloPermissions_providersManageDescription",
   },
+
+  // Reviews
+  {
+    alias: "Merchello.EntityUserPermission.Reviews.Read",
+    name: "Merchello View Reviews Permission",
+    verb: MERCHELLO_PERMISSIONS.reviewsRead,
+    group: "merchelloReviews",
+    label: "#merchelloPermissions_reviewsReadLabel",
+    description: "#merchelloPermissions_reviewsReadDescription",
+  },
+  {
+    alias: "Merchello.EntityUserPermission.Reviews.Write",
+    name: "Merchello Moderate & Reply to Reviews Permission",
+    verb: MERCHELLO_PERMISSIONS.reviewsWrite,
+    group: "merchelloReviews",
+    label: "#merchelloPermissions_reviewsWriteLabel",
+    description: "#merchelloPermissions_reviewsWriteDescription",
+  },
 ];
 
 export const manifests: Array<UmbExtensionManifest> = [

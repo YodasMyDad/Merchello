@@ -1,5 +1,5 @@
 ---
-description: Understand how Merchello fits into an Umbraco 17 LTS, 18, or 19 site, what lives in Umbraco vs Merchello, architecture boundaries, and all 17 pluggable extension points.
+description: Understand how Merchello fits into an Umbraco 17 LTS, 18, or 19 site, what lives in Umbraco vs Merchello, architecture boundaries, and all 18 pluggable extension points.
 ---
 
 # How Merchello Works
@@ -18,13 +18,13 @@ flowchart TB
     Host --> CMS
     Host --> Merch
 
-    CMS["<b>What Lives in Umbraco</b><br/>• Editorial &amp; landing pages (/)<br/>• Category pages (Collection Picker)<br/>• Media Library (product images)<br/>• Members (customer accounts)<br/>• Backoffice shell &amp; user groups"]
+    CMS["What Lives in Umbraco\n• Editorial & landing pages (/)\n• Category pages (Collection Picker)\n• Media Library (product images)\n• Members (customer accounts)\n• Backoffice shell & user groups"]
 
-    Merch["<b>What Lives in Merchello</b><br/>• Stores, Markets, Price Lists &amp; Translations<br/>• Products, variants, bundles, subscriptions &amp; stock<br/>• Virtual product pages (/{slug})<br/>• 21 Drop-In Widgets &amp; Headless REST APIs<br/>• Built-in /checkout/* (Light-DOM Lit)<br/>• Orders, Draft Orders, Payments, Shipping &amp; Tax"]
+    Merch["What Lives in Merchello\n• Stores, Markets, Price Lists & Translations\n• Products, variants, bundles, subscriptions & stock\n• Virtual product pages (/{slug})\n• 30 Drop-In Widgets & Headless REST APIs\n• Built-in /checkout/* (Light-DOM Lit)\n• Orders, Returns/RMA, Draft Orders, Reviews, Payments, Shipping & Tax"]
 
     CMS <-->|"Collection Picker · Media GUIDs · Members"| Merch
 
-    CMS --> DB[("<b>Shared Umbraco Database</b><br/>SQLite or SQL Server<br/>Umbraco tables + 86 merchello* EF Core tables")]
+    CMS --> DB[("Shared Umbraco Database\nSQLite or SQL Server\nUmbraco tables + 101 merchello* EF Core tables")]
     Merch --> DB
 ```
 
@@ -55,13 +55,13 @@ flowchart TB
 </div>
 
 - **No content-node bloat:** Products live in normalized EF Core tables (`merchelloProductRoots`, `merchelloProducts`, etc.) rendered via `ProductContentFinder` without creating thousands of Umbraco nodes—while still supporting Umbraco **Element Type** properties and **Media Library** images.
-- **Full frontend flexibility:** Use the Starter Site template, drop in **9 Web Components + 12 overridable Razor Widgets**, write bespoke Razor templates, or run fully headless with Next.js/Nuxt/Astro via `/api/merchello/*` ([Choose Your Storefront Approach](./ways-to-build.md)).
+- **Full frontend flexibility:** Use the Starter Site template, drop in **13 Web Components + 17 overridable Razor Widgets (30 widgets)**, write bespoke Razor templates, or run fully headless with Next.js/Nuxt/Astro via `/api/merchello/*` ([Choose Your Storefront Approach](./ways-to-build.md)).
 
 ## Architecture Principles
 
-### Clean Layering &amp; Single Source of Truth
+### Clean Layering & Single Source of Truth
 
-Dependencies flow strictly inward: `Your Site → Merchello (Web RCL) → Merchello.Core` (enforced by 29 Roslyn analyzers in `Merchello.ArchitectureAnalyzers`).
+Dependencies flow strictly inward: `Your Site → Merchello (Web RCL) → Merchello.Core` (enforced by 47 Roslyn analyzers `MERCH001`–`MERCH047` in `Merchello.ArchitectureAnalyzers`).
 
 <div class="grid cards" markdown="1">
 
@@ -81,7 +81,7 @@ Dependencies flow strictly inward: `Your Site → Merchello (Web RCL) → Merche
 
     ---
 
-    All domain entity construction flows through **50 singleton domain factories**, never `new Entity {}` directly ([Factories](../advanced/factories.md)).
+    All domain entity construction flows through **60 singleton factories** (58 domain factories + 2 helper factories), never `new Entity {}` directly ([Factories](../advanced/factories.md)).
 
 </div>
 
@@ -102,9 +102,9 @@ if (!result.Success)
 }
 ```
 
-### 17 Pluggable Extension Points
+### 18 Pluggable Extension Points
 
-`ExtensionManager` auto-discovers **17 plugin interfaces** across loaded assemblies via `Startup.DiscoverProviderAssemblies()` (pass unloaded external assemblies via `AddMerchello(pluginAssemblies)`):
+`ExtensionManager` auto-discovers **18 plugin interfaces** across loaded assemblies via `Startup.DiscoverProviderAssemblies()` (pass unloaded external assemblies via `AddMerchello(pluginAssemblies)`):
 
 | Interface | Built-in Implementations |
 | --- | --- |
@@ -112,32 +112,33 @@ if (!result.Success)
 | `IShippingProvider` | **6:** Flat Rate, FedEx, UPS, DHL Express, EasyPost, Shipmondo |
 | `ITaxProvider` | **4:** Manual, Avalara AvaTax, Stripe Tax, TaxJar |
 | `IFulfilmentProvider` | **2:** ShipBob, Supplier Direct |
-| `ISearchProvider` | **2:** Database, Lucene (BM25) |
+| `ISearchProvider` | **2 built-in:** Database, Lucene (BM25) + optional `UmbracoSearchProvider` via `Umbraco.Community.Merchello.Search` |
+| `IReviewProvider` | **4:** Merchello Native, Reviews.io, Trustpilot, Feefo ([Product Reviews](../products/product-reviews.md)) |
 | `IExchangeRateProvider` | **1:** Frankfurter (ECB) |
-| `IAddressLookupProvider` | **1:** getAddress.io |
+| `IAddressLookupProvider` | **2:** getAddress.io, Google Places |
 | `IOrderGroupingStrategy` | `DefaultOrderGroupingStrategy` (warehouse-based; custom strategies pluggable) |
 | `ICommerceProtocolAdapter` | `UCPProtocolAdapter` (Universal Commerce Protocol `v2026-08-25`) |
-| `IProductFeedValueResolver` | **18** built-in Google Shopping &amp; OpenAI feed resolvers |
+| `IProductFeedValueResolver` | **18** built-in Google Shopping, OpenAI, Meta, TikTok & Pinterest feed resolvers |
 | `IDiscountRuleProvider` | **5** built-in composable discount rule providers (`ALL`/`ANY`/`FUNNEL`) |
-| `IPriceAdjuster` / `IAmountAdjuster` | Pluggable pre-tax &amp; post-tax adjusters (`IPriceAdjusterPipeline`) |
-| `IImportSourceAdapter` | **4** built-in DataSync source adapters (Generic CSV, Shopify CSV, Merchello Extended CSV, Shopify Admin API) |
+| `IPriceAdjuster` / `IAmountAdjuster` | Pluggable pre-tax & post-tax adjusters (`IPriceAdjusterPipeline`) |
+| `IImportSourceAdapter` | **5** built-in DataSync source adapters (Generic CSV, Shopify CSV, Merchello Extended CSV, Shopify Admin API, Reviews CSV) |
 | `IEmailAttachment` | **3** built-in (`invoice-saved-pdf`, `order-invoice-pdf`, `order-line-items-csv`) |
-| `IHealthCheck` | **6** built-in store configuration &amp; catalog diagnostics |
+| `IHealthCheck` | **6** built-in store configuration & catalog diagnostics |
 | `IMerchelloAction` | Custom backoffice contextual admin actions (`Merchello.ActionExamples`: 15 examples) |
 
-Optional companion packages add **`Umbraco.Community.Merchello.AI`** (6 `IAIEntityAdapter`s, 25 RBAC Copilot tools across 7 scopes, `MerchelloKnowledgeSet`; see [Umbraco.AI Integration](../ai/umbraco-ai.md)) and **`Umbraco.Community.Merchello.Automate`** (36 store-aware triggers, 30 actions; see [Automation](../automation/index.md)).
+Optional companion packages add **`Umbraco.Community.Merchello.AI`** (8 `IAIEntityAdapter`s, 28 RBAC Copilot tools across 7 scopes, 3 Context Resource Types, `MerchelloKnowledgeSet`; see [Umbraco.AI Integration](../ai/umbraco-ai.md)), **`Umbraco.Community.Merchello.Automate`** (45 store-aware triggers, 32 actions, 22 Backoffice pickers; see [Automation](../automation/index.md)), and **`Umbraco.Community.Merchello.Search`** (native `Umbraco.Cms.Search.Core` provider).
 
 ## Where Your Code Goes
 
 Never fork `Merchello.Core` or `Merchello`; keep all customizations in your web project or plugin library:
 
-- **Storefront pages &amp; widgets:** Drop in `<merchello-*>` widgets, override RCL widget templates under `~/Views/Shared/Merchello/Widgets/`, or write Umbraco `RenderController`s injecting `IProductService`, `IStorefrontContextService`, and `ICheckoutService`.
+- **Storefront pages & widgets:** Drop in `<merchello-*>` widgets, override RCL widget templates under `~/Views/Shared/Merchello/Widgets/`, or write Umbraco `RenderController`s injecting `IProductService`, `IStorefrontContextService`, and `ICheckoutService`.
 - **Product templates:** `.cshtml` files under `~/Views/Products/` (default `Default.cshtml` or per-product `ViewAlias`).
-- **Checkout customization:** Backoffice branding &amp; Live Checkout Preview, `data-checkout-slot` snippets, or view overrides ([Customizing Checkout Views](../checkout/checkout-razor.md)).
-- **Business extensions:** Implement any of the 17 plugin interfaces or register [Notification Handlers](../notifications/notification-system.md).
+- **Checkout customization:** Backoffice branding & Live Checkout Preview, `data-checkout-slot` snippets, or view overrides ([Customizing Checkout Views](../checkout/checkout-razor.md)).
+- **Business extensions:** Implement any of the 18 plugin interfaces or register [Notification Handlers](../notifications/notification-system.md).
 
 !!! info "Contributing to Merchello or inspecting the full repository tree?"
-    See **[Solution &amp; Repository Layout](../advanced/solution-layout.md)** for the full 14-project solution table, 46 `Merchello.Core/` feature folders, and `Merchello/` web layer map, or **[Entity Relationships](../advanced/entity-relationships.md)** for all 86 database tables.
+    See **[Solution & Repository Layout](../advanced/solution-layout.md)** for the full 15-project solution table, 49 `Merchello.Core/` feature folders, and `Merchello/` web layer map, or **[Entity Relationships](../advanced/entity-relationships.md)** for all 101 database tables (`99` `DbSet`s).
 
 ## Next Steps
 

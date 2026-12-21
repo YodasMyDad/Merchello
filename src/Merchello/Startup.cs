@@ -13,6 +13,7 @@ using Merchello.Core.HealthChecks.Interfaces;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.ProductFeeds.Services.Interfaces;
 using Merchello.Core.Protocols.Interfaces;
+using Merchello.Core.Reviews.Providers.Interfaces;
 using Merchello.Core.Shared.Reflection;
 using Merchello.Core.Shipping.Providers.Interfaces;
 using Merchello.Core.Tax.Providers.Interfaces;
@@ -68,6 +69,7 @@ public static class Startup
 
         assembliesToScan.Add(typeof(Startup).Assembly);
         assembliesToScan.Add(typeof(MerchelloDbContext).Assembly);
+        assembliesToScan.AddRange(AssemblyManager.GetRegisteredPluginAssemblies());
         assembliesToScan.AddRange(DiscoverProviderAssemblies());
 
         AssemblyManager.SetAssemblies(assembliesToScan.Distinct().ToArray());
@@ -96,6 +98,7 @@ public static class Startup
         var priceAdjusterType = typeof(IPriceAdjuster);
         var amountAdjusterType = typeof(IAmountAdjuster);
         var searchProviderType = typeof(Merchello.Core.Search.Providers.Interfaces.ISearchProvider);
+        var reviewProviderType = typeof(IReviewProvider);
 
         HashSet<Assembly> discoveredAssemblies = [];
 
@@ -132,7 +135,8 @@ public static class Startup
                      discountRuleProviderType.IsAssignableFrom(t) ||
                      priceAdjusterType.IsAssignableFrom(t) ||
                      amountAdjusterType.IsAssignableFrom(t) ||
-                     searchProviderType.IsAssignableFrom(t)));
+                     searchProviderType.IsAssignableFrom(t) ||
+                     reviewProviderType.IsAssignableFrom(t)));
 
                 if (hasProviders)
                 {

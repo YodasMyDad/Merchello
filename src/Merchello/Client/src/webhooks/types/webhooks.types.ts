@@ -38,6 +38,10 @@ export interface WebhookSubscriptionDto {
   authTypeDisplay: string;
   successCount: number;
   failureCount: number;
+  consecutiveFailures: number;
+  autoDisabledAtUtc: string | null;
+  autoDisabledReason: string | null;
+  isAutoDisabled: boolean;
   lastTriggeredUtc: string | null;
   lastSuccessUtc: string | null;
   lastErrorMessage: string | null;

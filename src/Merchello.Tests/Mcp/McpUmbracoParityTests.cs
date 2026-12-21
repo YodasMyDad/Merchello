@@ -708,13 +708,22 @@ public class McpUmbracoParityTests : IClassFixture<ServiceTestFixture>
         var taxGroup = builder.CreateTaxGroup("Standard", 20m);
         var productType = builder.CreateProductType("Goods", "goods");
         var root = builder.CreateProductRoot("Coffee Grinder", taxGroup, productType);
+        var optionId = Guid.NewGuid();
+        var optionValueId = Guid.NewGuid();
+        root.ProductOptions.Add(new ProductOption
+        {
+            Id = optionId,
+            Name = "Color",
+            ProductOptionValues =
+            [
+                new ProductOptionValue { Id = optionValueId, Name = "Black", FullName = "Matte Black" }
+            ]
+        });
         builder.CreateProduct("Grinder Default", root, price: 99m);
         await builder.SaveChangesAsync();
 
         var localizationService = _fixture.GetService<ICatalogLocalizationService>();
         var productService = _fixture.GetService<IProductService>();
-        var optionId = Guid.NewGuid();
-        var optionValueId = Guid.NewGuid();
 
         var seedSave = await localizationService.SaveProductRootTranslationAsync(new ProductRootTranslationDto
         {

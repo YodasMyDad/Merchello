@@ -19,6 +19,7 @@ public class ProductFeedResolvedItem
     public List<string> AdditionalImageLinks { get; set; } = [];
 
     public string Availability { get; set; } = "out_of_stock";
+    public string? AvailabilityDate { get; set; }
     public int? SellableStock { get; set; }
     public string Condition { get; set; } = "new";
     public string? Brand { get; set; }
@@ -32,6 +33,7 @@ public class ProductFeedResolvedItem
     public bool HasValidSale { get; set; }
     public string? SalePriceFormatted { get; set; }
     public decimal? SalePriceConverted { get; set; }
+    public string? SalePriceEffectiveDate { get; set; }
 
     public string? CostOfGoodsFormatted { get; set; }
     public string? AutoPricingMinPriceFormatted { get; set; }

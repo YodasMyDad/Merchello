@@ -3,6 +3,7 @@ using Merchello.Core.AddressLookup.Providers.Interfaces;
 using Merchello.Core.AddressLookup.Providers.Models;
 using System.Collections.Concurrent;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Reflection;
@@ -23,10 +24,13 @@ public class AddressLookupProviderManager(
     IProviderSettingsProtector? providerSettingsProtector = null,
     IStoreContext? storeContext = null) : IAddressLookupProviderManager, IDisposable
 {
+    private static readonly TimeSpan RetiredSlotGracePeriod = TimeSpan.FromMinutes(1);
     private readonly IProviderSettingsProtector _settingsProtector =
         providerSettingsProtector ?? new PassthroughProviderSettingsProtector();
     private readonly SemaphoreSlim _cacheLock = new(1, 1);
     private readonly ConcurrentDictionary<Guid, ProviderStoreScopeHelper.CacheSlot<RegisteredAddressLookupProvider>> _storeCaches = new();
+    private readonly ConcurrentQueue<(ProviderStoreScopeHelper.CacheSlot<RegisteredAddressLookupProvider> Slot, DateTime RetiredAtUtc)> _retiredSlots = new();
+    private long _cacheVersion;
     private int _disposed;
 
     public async Task<IReadOnlyCollection<RegisteredAddressLookupProvider>> GetProvidersAsync(
@@ -50,6 +54,8 @@ public class AddressLookupProviderManager(
                 return cachedSlot.Providers;
             }
 
+            DrainExpiredRetiredSlots();
+            var versionBeforeLoad = Volatile.Read(ref _cacheVersion);
             var newScope = serviceScopeFactory.CreateScope();
             List<RegisteredAddressLookupProvider> registeredProviders = [];
             try
@@ -68,7 +74,7 @@ public class AddressLookupProviderManager(
 
                 var providerInstances = extensionManager.GetInstances<IAddressLookupProvider>(
                         predicate: null,
-                        useCaching: true,
+                        useCaching: cacheKey == Guid.Empty,
                         serviceProvider: newScope.ServiceProvider)
                     .Where(p => p != null)
                     .Cast<IAddressLookupProvider>()
@@ -124,7 +130,21 @@ public class AddressLookupProviderManager(
                     registeredProviders.Add(new RegisteredAddressLookupProvider(provider, setting));
                 }
 
-                _storeCaches[cacheKey] = new ProviderStoreScopeHelper.CacheSlot<RegisteredAddressLookupProvider>(registeredProviders, newScope);
+                var newSlot = new ProviderStoreScopeHelper.CacheSlot<RegisteredAddressLookupProvider>(registeredProviders, newScope);
+                if (Volatile.Read(ref _cacheVersion) == versionBeforeLoad)
+                {
+                    if (_storeCaches.TryGetValue(cacheKey, out var previousSlot))
+                    {
+                        RetireSlot(previousSlot);
+                    }
+
+                    _storeCaches[cacheKey] = newSlot;
+                }
+                else
+                {
+                    RetireSlot(newSlot);
+                }
+
                 return registeredProviders;
             }
             catch
@@ -167,7 +187,7 @@ public class AddressLookupProviderManager(
         async Task<bool> PersistAsync()
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            var saved = await scope.ExecuteWithContextAsync(async db =>
+            var saved = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var allSettings = await db.ProviderConfigurations
                     .OfType<AddressLookupProviderSetting>()
@@ -199,7 +219,8 @@ public class AddressLookupProviderManager(
                             {
                                 StoreId = targetStoreId,
                                 ProviderKey = globalSetting.ProviderKey,
-                                SettingsJson = globalSetting.SettingsJson,
+                                // Never clone global credentials into a store shadow or override row.
+                                SettingsJson = null,
                                 IsEnabled = false,
                                 CreateDate = DateTime.UtcNow,
                                 UpdateDate = DateTime.UtcNow
@@ -220,17 +241,12 @@ public class AddressLookupProviderManager(
 
                 if (target == null)
                 {
-                    var inheritedGlobal = targetStoreId.HasValue
-                        ? await db.ProviderConfigurations
-                            .OfType<AddressLookupProviderSetting>()
-                            .AsNoTracking()
-                            .FirstOrDefaultAsync(s => s.StoreId == null && s.ProviderKey == normalizedAlias, cancellationToken)
-                        : null;
                     target = new AddressLookupProviderSetting
                     {
                         StoreId = targetStoreId,
                         ProviderKey = normalizedAlias,
-                        SettingsJson = inheritedGlobal?.SettingsJson,
+                        // Never clone global credentials into a store shadow or override row.
+                        SettingsJson = null,
                         IsEnabled = true,
                         CreateDate = DateTime.UtcNow,
                         UpdateDate = DateTime.UtcNow
@@ -263,7 +279,7 @@ public class AddressLookupProviderManager(
 
         if (success)
         {
-            RefreshCache();
+            await RefreshCacheAsync(targetStoreId, CancellationToken.None);
         }
 
         return success;
@@ -276,7 +292,7 @@ public class AddressLookupProviderManager(
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            success = await scope.ExecuteWithContextAsync(async db =>
+            success = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var allSettings = await db.ProviderConfigurations
                     .OfType<AddressLookupProviderSetting>()
@@ -305,7 +321,8 @@ public class AddressLookupProviderManager(
                             {
                                 StoreId = targetStoreId,
                                 ProviderKey = globalSetting.ProviderKey,
-                                SettingsJson = globalSetting.SettingsJson,
+                                // Never clone global credentials into a disabled store shadow row.
+                                SettingsJson = null,
                                 IsEnabled = false,
                                 CreateDate = DateTime.UtcNow,
                                 UpdateDate = DateTime.UtcNow
@@ -334,7 +351,7 @@ public class AddressLookupProviderManager(
 
         if (success)
         {
-            RefreshCache();
+            await RefreshCacheAsync(targetStoreId, CancellationToken.None);
         }
 
         return success;
@@ -359,7 +376,7 @@ public class AddressLookupProviderManager(
         async Task<bool> PersistAsync()
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            var saved = await scope.ExecuteWithContextAsync(async db =>
+            var saved = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var allSettings = await db.ProviderConfigurations
                     .OfType<AddressLookupProviderSetting>()
@@ -413,7 +430,7 @@ public class AddressLookupProviderManager(
 
         if (success)
         {
-            RefreshCache();
+            await RefreshCacheAsync(targetStoreId, CancellationToken.None);
         }
 
         return success;
@@ -451,9 +468,16 @@ public class AddressLookupProviderManager(
     {
         if (Volatile.Read(ref _disposed) != 0) return;
 
+        EvictAndRetireSlots(storeId: null);
+    }
+
+    private async Task RefreshCacheAsync(Guid? storeId, CancellationToken cancellationToken)
+    {
+        if (Volatile.Read(ref _disposed) != 0) return;
+
         try
         {
-            _cacheLock.Wait();
+            await _cacheLock.WaitAsync(cancellationToken);
         }
         catch (ObjectDisposedException)
         {
@@ -463,7 +487,7 @@ public class AddressLookupProviderManager(
         try
         {
             if (Volatile.Read(ref _disposed) != 0) return;
-            DisposeProviders();
+            EvictAndRetireSlots(storeId);
         }
         finally
         {
@@ -478,15 +502,68 @@ public class AddressLookupProviderManager(
         }
     }
 
+    private void EvictAndRetireSlots(Guid? storeId)
+    {
+        Interlocked.Increment(ref _cacheVersion);
+
+        if (storeId.HasValue && storeId.Value != Guid.Empty)
+        {
+            if (_storeCaches.TryRemove(storeId.Value, out var evictedSlot))
+            {
+                RetireSlot(evictedSlot);
+            }
+        }
+        else
+        {
+            foreach (var key in _storeCaches.Keys.ToList())
+            {
+                if (_storeCaches.TryRemove(key, out var evictedSlot))
+                {
+                    RetireSlot(evictedSlot);
+                }
+            }
+        }
+
+        DrainExpiredRetiredSlots();
+    }
+
+    private void RetireSlot(ProviderStoreScopeHelper.CacheSlot<RegisteredAddressLookupProvider> slot)
+    {
+        _retiredSlots.Enqueue((slot, DateTime.UtcNow));
+    }
+
+    private void DrainExpiredRetiredSlots()
+    {
+        var cutoffUtc = DateTime.UtcNow - RetiredSlotGracePeriod;
+        while (_retiredSlots.TryPeek(out var oldest) && oldest.RetiredAtUtc <= cutoffUtc)
+        {
+            if (_retiredSlots.TryDequeue(out var dequeued))
+            {
+                DisposeSlot(dequeued.Slot);
+            }
+        }
+    }
+
     private void DisposeProviders()
     {
-        var slots = _storeCaches.Values.ToList();
-        _storeCaches.Clear();
-        foreach (var slot in slots)
+        foreach (var key in _storeCaches.Keys.ToList())
         {
-            DisposeProviderList(slot.Providers);
-            slot.ServiceScope.Dispose();
+            if (_storeCaches.TryRemove(key, out var slot))
+            {
+                DisposeSlot(slot);
+            }
         }
+
+        while (_retiredSlots.TryDequeue(out var retired))
+        {
+            DisposeSlot(retired.Slot);
+        }
+    }
+
+    private void DisposeSlot(ProviderStoreScopeHelper.CacheSlot<RegisteredAddressLookupProvider> slot)
+    {
+        DisposeProviderList(slot.Providers);
+        slot.ServiceScope.Dispose();
     }
 
     private void DisposeProviderList(IReadOnlyCollection<RegisteredAddressLookupProvider>? providers)
@@ -518,12 +595,9 @@ public class AddressLookupProviderManager(
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
-        _cacheLock.Wait();
-        try
-        {
-            DisposeProviders();
-        }
-        finally
+        DisposeProviders();
+
+        if (_cacheLock.Wait(0))
         {
             _cacheLock.Release();
             _cacheLock.Dispose();

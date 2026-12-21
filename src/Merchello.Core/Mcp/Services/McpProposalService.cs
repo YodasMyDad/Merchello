@@ -1,8 +1,10 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using Merchello.Core.Auditing.Models;
 using Merchello.Core.Authorization;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Mcp.Dtos;
 using Merchello.Core.Mcp.Factories;
 using Merchello.Core.Mcp.Models;
@@ -20,6 +22,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Models.Membership;
+using Umbraco.Cms.Core.Services;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.Mcp.Services;
@@ -40,8 +43,11 @@ public class McpProposalService(
     IOptionsMonitor<McpOptions> mcpOptions,
     ILogger<McpProposalService> logger,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : IMcpProposalService
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IUserService? userService = null) : IMcpProposalService
 {
+    private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> StoreExecutionLocks = new();
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -50,6 +56,25 @@ public class McpProposalService(
 
     private readonly Dictionary<McpActionKind, IMcpProposalHandler> _handlersByKind =
         handlers.ToDictionary(h => h.ActionKind);
+
+    internal static bool IsWriteProposalAllowed(
+        McpOptions opts,
+        MerchelloStoreRuntimeSettings runtime,
+        string? credentialKind)
+    {
+        if (!opts.AllowEnable)
+        {
+            return false;
+        }
+
+        var isCopilot = string.Equals(credentialKind, "copilot", StringComparison.OrdinalIgnoreCase);
+        if (isCopilot && opts.AllowCopilotWriteProposals)
+        {
+            return true;
+        }
+
+        return runtime.Mcp.Enabled && runtime.Mcp.AllowWriteProposals;
+    }
 
     public async Task<CrudResult<McpProposalDetailDto>> StageAsync(
         McpActionKind actionKind,
@@ -62,10 +87,9 @@ public class McpProposalService(
 
         var opts = mcpOptions.CurrentValue;
         var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-        var isCopilot = string.Equals(context.CredentialKind, "copilot", StringComparison.OrdinalIgnoreCase);
 
-        // Layer 9: Double kill-switch check
-        if (!opts.AllowEnable || (!isCopilot && (!runtime.Mcp.Enabled || !runtime.Mcp.AllowWriteProposals)))
+        // Layer 9: Double kill-switch & Copilot write-policy check
+        if (!IsWriteProposalAllowed(opts, runtime, context.CredentialKind))
         {
             result.AddErrorMessage("AI write proposals are currently disabled.");
             return result;
@@ -85,6 +109,41 @@ public class McpProposalService(
         {
             result.AddErrorMessage($"Action kind '{actionKind}' is not registered or supported.");
             return result;
+        }
+
+        // Layer 8: Enforce Administrator and Multi-Store global-resource gates before staging
+        var requiresAdmin = handler.RequiresAdministrator;
+        var requiresGlobal = handler.RequiresGlobalResourceAuthorization(arguments, storeContext);
+        if (requiresAdmin || requiresGlobal)
+        {
+            var canEvaluateStageUser = context.CurrentUser != null || userService != null || multiStoreService != null;
+            if (canEvaluateStageUser)
+            {
+                var stagingUser = context.CurrentUser;
+                if (stagingUser == null && context.UserKey.HasValue && userService != null)
+                {
+                    stagingUser = await userService.GetAsync(context.UserKey.Value);
+                }
+
+                if (stagingUser == null)
+                {
+                    result.AddErrorMessage("Unable to verify acting user privileges for this privileged/global action.");
+                    return result;
+                }
+
+                if (requiresAdmin && !permissionEvaluator.IsAdministrator(stagingUser))
+                {
+                    result.AddErrorMessage("An Umbraco Administrator session is required to stage this action.");
+                    return result;
+                }
+
+                if (requiresGlobal && !await CanUserMutateGlobalResourceAsync(stagingUser, ct))
+                {
+                    result.AddErrorMessage(
+                        "Modifying global cross-store resources or shared global provider configurations requires Administrator privileges or access to all active stores.");
+                    return result;
+                }
+            }
         }
 
         var stageResult = await handler.StageAsync(context, arguments, ct);
@@ -171,7 +230,7 @@ public class McpProposalService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync(async db =>
+            await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 db.McpActionProposals.Add(proposal);
                 await db.SaveChangesAsync(ct);
@@ -199,7 +258,8 @@ public class McpProposalService(
             }
         }, ct);
 
-        result.ResultObject = MapToDetailDto(proposal, now);
+        var stagedStore = await ResolveProposalStoreAsync(proposal.StoreId, ct);
+        result.ResultObject = MapToDetailDto(proposal, now, stagedStore);
         return result;
     }
 
@@ -221,26 +281,23 @@ public class McpProposalService(
             return McpProposalExecutionResult.Fail(404, "proposal_not_found", "Proposal not found.");
         }
 
-        var targetStore = await ResolveProposalStoreAsync(proposal.StoreId, ct);
-        if (targetStore != null && !permissionEvaluator.HasStoreAccess(currentUser, targetStore))
+        var (targetStore, storeError) = await ValidateProposalStoreAsync(proposal.StoreId, currentUser, requireActive: true, ct);
+        if (storeError != null)
         {
-            return McpProposalExecutionResult.Fail(
-                403,
-                "forbidden",
-                $"Your Umbraco user group does not have access to store '{targetStore.DisplayName}'.");
+            return storeError;
         }
 
-        // Enter the proposal's owning store scope BEFORE evaluating per-store kill-switches and handlers
+        // Enter the proposal's owning store scope BEFORE evaluating per-store kill-switches, baseUrl, and handlers
         using var proposalStoreScope = targetStore != null && storeContext != null
             ? storeContext.BeginScope(targetStore.Id, targetStore.StoreKey, targetStore.IsDefault)
             : null;
 
         var opts = mcpOptions.CurrentValue;
         var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-        var isCopilot = string.Equals(proposal.CredentialKind, "copilot", StringComparison.OrdinalIgnoreCase);
+        var effectiveBaseUrl = ResolveEffectiveBaseUrl(runtime, baseUrl);
 
-        // Layer 9: Kill-switch takes effect immediately even for pending proposals
-        if (!opts.AllowEnable || (!isCopilot && (!runtime.Mcp.Enabled || !runtime.Mcp.AllowWriteProposals)))
+        // Layer 9: Kill-switch & Copilot write-policy take effect immediately even for pending proposals
+        if (!IsWriteProposalAllowed(opts, runtime, proposal.CredentialKind))
         {
             return McpProposalExecutionResult.Fail(409, "mcp_disabled", "AI write proposals are currently disabled.");
         }
@@ -282,7 +339,12 @@ public class McpProposalService(
                 MapToDetailDto(proposal, now));
         }
 
-        // Layer 8: Live Backoffice RBAC re-check for EVERY required permission + store access
+        if (!_handlersByKind.TryGetValue(proposal.ActionKind, out var handler))
+        {
+            return McpProposalExecutionResult.Fail(400, "unsupported_action", $"No handler registered for '{proposal.ActionKind}'.");
+        }
+
+        // Layer 8: Live Backoffice RBAC re-check for EVERY required permission, Administrator & Global-Resource scope
         var requiredPermissions = DeserializeStringList(proposal.RequiredPermissionsJson);
         if (!permissionEvaluator.HasSectionAccess(currentUser) ||
             (requiredPermissions.Count > 0 && !permissionEvaluator.HasAllPermissions(currentUser, requiredPermissions)))
@@ -291,6 +353,24 @@ public class McpProposalService(
                 403,
                 "forbidden",
                 "Your Umbraco user group lacks one or more required Merchello permissions to apply this proposal.");
+        }
+
+        using var payloadDoc = JsonDocument.Parse(string.IsNullOrWhiteSpace(proposal.PayloadJson) ? "{}" : proposal.PayloadJson);
+        if (handler.RequiresAdministrator && !permissionEvaluator.IsAdministrator(currentUser))
+        {
+            return McpProposalExecutionResult.Fail(
+                403,
+                "forbidden",
+                "An Umbraco Administrator session is required to execute this proposal.");
+        }
+
+        if (handler.RequiresGlobalResourceAuthorization(payloadDoc.RootElement, storeContext) &&
+            !await CanUserMutateGlobalResourceAsync(currentUser, ct))
+        {
+            return McpProposalExecutionResult.Fail(
+                403,
+                "forbidden",
+                "Modifying global cross-store resources requires Administrator privileges or access to all active stores.");
         }
 
         // Layer 5: Server-verified typed confirmation
@@ -307,21 +387,8 @@ public class McpProposalService(
             }
         }
 
-        // Layer 9: Velocity & daily blast-radius caps
-        var capError = await CheckVelocityCapsAsync(proposal.AffectedCount, opts, now, ct);
-        if (capError != null)
-        {
-            return capError;
-        }
-
-        if (!_handlersByKind.TryGetValue(proposal.ActionKind, out var handler))
-        {
-            return McpProposalExecutionResult.Fail(400, "unsupported_action", $"No handler registered for '{proposal.ActionKind}'.");
-        }
-
         // Layer 6: Recompute SnapshotHash for optimistic concurrency
         var targetIds = DeserializeStringList(proposal.TargetIdsJson);
-        using var payloadDoc = JsonDocument.Parse(string.IsNullOrWhiteSpace(proposal.PayloadJson) ? "{}" : proposal.PayloadJson);
         var currentSnapshotHash = await handler.ComputeSnapshotHashAsync(payloadDoc.RootElement, targetIds, ct);
         if (!McpCryptoHelper.FixedTimeEquals(currentSnapshotHash, proposal.SnapshotHash))
         {
@@ -329,28 +396,35 @@ public class McpProposalService(
                 409,
                 "proposal_stale",
                 "Store data changed after this proposal was staged. Ask your AI assistant for a fresh preview.",
-                MapToDetailDto(proposal, now));
+                MapToDetailDto(proposal, now, targetStore));
         }
 
-        // Layer 7: Atomic CAS transition Pending -> Executing (identical on SQLite & SQL Server)
+        // Layer 7 + Layer 9: Serialized per-store velocity/blast-radius check + atomic CAS transition Pending -> Executing
         var userName = !string.IsNullOrWhiteSpace(currentUser.Username)
             ? currentUser.Username
             : (currentUser.Name ?? currentUser.Key.ToString("N"));
 
-        var acquired = await TryTransitionPendingToExecutingAsync(proposalId, currentUser.Key, userName, now, ct);
-        if (!acquired)
+        var lockKey = targetStore?.Id ?? proposal.StoreId ?? Guid.Empty;
+        var claimFailure = await TryCheckVelocityCapsAndClaimExecutingAsync(
+            lockKey,
+            proposalId,
+            proposal.AffectedCount,
+            opts,
+            currentUser.Key,
+            userName,
+            now,
+            "Proposal was already executed, cancelled, or expired by another request.",
+            ct);
+        if (claimFailure != null)
         {
-            return McpProposalExecutionResult.Fail(
-                409,
-                "proposal_not_pending",
-                "Proposal was already executed, cancelled, or expired by another request.");
+            return claimFailure;
         }
 
         var execContext = new McpProposalExecuteContext
         {
             UserKey = currentUser.Key,
             UserName = userName,
-            BaseUrl = baseUrl,
+            BaseUrl = effectiveBaseUrl,
             CurrentUser = currentUser
         };
 
@@ -427,13 +501,10 @@ public class McpProposalService(
             return McpProposalExecutionResult.Fail(404, "proposal_not_found", "Proposal not found.");
         }
 
-        var cancelStore = await ResolveProposalStoreAsync(proposal.StoreId, ct);
-        if (cancelStore != null && !permissionEvaluator.HasStoreAccess(currentUser, cancelStore))
+        var (cancelStore, cancelStoreError) = await ValidateProposalStoreAsync(proposal.StoreId, currentUser, requireActive: true, ct);
+        if (cancelStoreError != null)
         {
-            return McpProposalExecutionResult.Fail(
-                403,
-                "forbidden",
-                $"Your Umbraco user group does not have access to store '{cancelStore.DisplayName}'.");
+            return cancelStoreError;
         }
 
         var requiredPermissions = DeserializeStringList(proposal.RequiredPermissionsJson);
@@ -457,7 +528,7 @@ public class McpProposalService(
         int updated;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            updated = await scope.ExecuteWithContextAsync(async db =>
+            updated = await scope.ExecuteWriteWithContextAsync(async db =>
                 await db.McpActionProposals
                     .Where(p => p.Id == proposalId && p.Status == McpProposalStatus.Pending)
                     .ExecuteUpdateAsync(s => s
@@ -506,13 +577,10 @@ public class McpProposalService(
             return McpProposalExecutionResult.Fail(404, "proposal_not_found", "Proposal not found.");
         }
 
-        var handoffStore = await ResolveProposalStoreAsync(proposal.StoreId, ct);
-        if (handoffStore != null && !permissionEvaluator.HasStoreAccess(currentUser, handoffStore))
+        var (handoffStore, handoffStoreError) = await ValidateProposalStoreAsync(proposal.StoreId, currentUser, requireActive: true, ct);
+        if (handoffStoreError != null)
         {
-            return McpProposalExecutionResult.Fail(
-                403,
-                "forbidden",
-                $"Your Umbraco user group does not have access to store '{handoffStore.DisplayName}'.");
+            return handoffStoreError;
         }
 
         if (proposal.Mode != McpProposalMode.ProviderSecretHandoff || proposal.ActionKind != McpActionKind.ProviderHandoff)
@@ -526,8 +594,8 @@ public class McpProposalService(
 
         var opts = mcpOptions.CurrentValue;
         var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-        var isCopilot = string.Equals(proposal.CredentialKind, "copilot", StringComparison.OrdinalIgnoreCase);
-        if (!opts.AllowEnable || (!isCopilot && (!runtime.Mcp.Enabled || !runtime.Mcp.AllowWriteProposals)))
+        var effectiveBaseUrl = ResolveEffectiveBaseUrl(runtime, baseUrl);
+        if (!IsWriteProposalAllowed(opts, runtime, proposal.CredentialKind))
         {
             return McpProposalExecutionResult.Fail(409, "mcp_disabled", "AI write proposals are currently disabled.");
         }
@@ -544,6 +612,32 @@ public class McpProposalService(
             return McpProposalExecutionResult.Fail(409, "proposal_expired", "Provider handoff link has expired. Ask your AI assistant to stage a fresh handoff.");
         }
 
+        if (!_handlersByKind.TryGetValue(McpActionKind.ProviderHandoff, out var handler) ||
+            handler is not IMcpProviderHandoffCompleter completer)
+        {
+            return McpProposalExecutionResult.Fail(400, "handler_unavailable", "Provider handoff completer is not registered.");
+        }
+
+        using var payloadDoc = JsonDocument.Parse(string.IsNullOrWhiteSpace(proposal.PayloadJson) ? "{}" : proposal.PayloadJson);
+        if (handler.RequiresAdministrator && !permissionEvaluator.IsAdministrator(currentUser))
+        {
+            return McpProposalExecutionResult.Fail(
+                403,
+                "forbidden",
+                "An Umbraco Administrator session is required to complete this provider handoff.");
+        }
+
+        var targetsGlobalProvider = handoffStore != null && storeContext == null
+            ? handoffStore.IsDefault
+            : handler.RequiresGlobalResourceAuthorization(payloadDoc.RootElement, storeContext);
+        if (targetsGlobalProvider && !await CanUserMutateGlobalResourceAsync(currentUser, ct))
+        {
+            return McpProposalExecutionResult.Fail(
+                403,
+                "forbidden",
+                "Modifying shared Global provider credentials requires Administrator privileges or access to all active stores.");
+        }
+
         if (proposal.RequiresTypedConfirm && !string.IsNullOrWhiteSpace(proposal.ConfirmationPhrase))
         {
             var normalizedProvided = (request?.TypedConfirmation ?? string.Empty).Trim().ToUpperInvariant();
@@ -557,21 +651,7 @@ public class McpProposalService(
             }
         }
 
-        // Layer 9: Velocity & daily blast-radius caps (also enforced for provider handoffs)
-        var capError = await CheckVelocityCapsAsync(proposal.AffectedCount, opts, now, ct);
-        if (capError != null)
-        {
-            return capError;
-        }
-
-        if (!_handlersByKind.TryGetValue(McpActionKind.ProviderHandoff, out var handler) ||
-            handler is not IMcpProviderHandoffCompleter completer)
-        {
-            return McpProposalExecutionResult.Fail(400, "handler_unavailable", "Provider handoff completer is not registered.");
-        }
-
         var targetIds = DeserializeStringList(proposal.TargetIdsJson);
-        using var payloadDoc = JsonDocument.Parse(string.IsNullOrWhiteSpace(proposal.PayloadJson) ? "{}" : proposal.PayloadJson);
         var currentSnapshotHash = await handler.ComputeSnapshotHashAsync(payloadDoc.RootElement, targetIds, ct);
         if (!McpCryptoHelper.FixedTimeEquals(currentSnapshotHash, proposal.SnapshotHash))
         {
@@ -585,17 +665,28 @@ public class McpProposalService(
             ? currentUser.Username
             : (currentUser.Name ?? currentUser.Key.ToString("N"));
 
-        var acquired = await TryTransitionPendingToExecutingAsync(proposalId, currentUser.Key, userName, now, ct);
-        if (!acquired)
+        // Layer 7 + Layer 9: Serialized per-store velocity/blast-radius check + atomic CAS transition Pending -> Executing
+        var lockKey = handoffStore?.Id ?? proposal.StoreId ?? Guid.Empty;
+        var claimFailure = await TryCheckVelocityCapsAndClaimExecutingAsync(
+            lockKey,
+            proposalId,
+            proposal.AffectedCount,
+            opts,
+            currentUser.Key,
+            userName,
+            now,
+            "Provider handoff was already completed or cancelled.",
+            ct);
+        if (claimFailure != null)
         {
-            return McpProposalExecutionResult.Fail(409, "proposal_not_pending", "Provider handoff was already completed or cancelled.");
+            return claimFailure;
         }
 
         var execContext = new McpProposalExecuteContext
         {
             UserKey = currentUser.Key,
             UserName = userName,
-            BaseUrl = baseUrl,
+            BaseUrl = effectiveBaseUrl,
             CurrentUser = currentUser
         };
 
@@ -800,7 +891,8 @@ public class McpProposalService(
             return null;
         }
 
-        return MapToDetailDto(entity, DateTime.UtcNow);
+        var targetStore = await ResolveProposalStoreAsync(entity.StoreId, ct);
+        return MapToDetailDto(entity, DateTime.UtcNow, targetStore);
     }
 
     public async Task<McpProposalDetailDto?> GetProposalForUserAsync(
@@ -820,16 +912,14 @@ public class McpProposalService(
         }
 
         // Authorize directly against proposal.StoreId (matching ExecuteAsync/CancelAsync) so
-        // cross-store ?mcpProposal= deep links open cleanly for authorized users while blocking unauthorized stores.
-        var targetStore = await ResolveProposalStoreAsync(entity.StoreId, ct);
-        if (targetStore != null)
+        // cross-store ?mcpProposal= deep links open cleanly for authorized users while blocking unauthorized or archived stores.
+        var (targetStore, storeError) = await ValidateProposalStoreAsync(entity.StoreId, currentUser, requireActive: true, ct);
+        if (storeError != null)
         {
-            if (!permissionEvaluator.HasStoreAccess(currentUser, targetStore))
-            {
-                return null;
-            }
+            return null;
         }
-        else if (!entity.StoreId.MatchesStoreScope(storeContext))
+
+        if (targetStore == null && !entity.StoreId.MatchesStoreScope(storeContext))
         {
             return null;
         }
@@ -839,7 +929,29 @@ public class McpProposalService(
             return null;
         }
 
-        return MapToDetailDto(entity, DateTime.UtcNow);
+        return MapToDetailDto(entity, DateTime.UtcNow, targetStore);
+    }
+
+    private async Task<bool> CanUserMutateGlobalResourceAsync(IUser currentUser, CancellationToken ct)
+    {
+        if (permissionEvaluator.IsAdministrator(currentUser))
+        {
+            return true;
+        }
+
+        if (multiStoreService == null)
+        {
+            return false;
+        }
+
+        var allStores = await multiStoreService.GetAllStoresAsync(includeInactive: false, ct);
+        if (allStores.Count <= 1)
+        {
+            return true;
+        }
+
+        var accessible = permissionEvaluator.FilterAccessibleStores(currentUser, allStores);
+        return accessible.Count >= allStores.Count;
     }
 
     private bool CanUserReadProposalPermissions(string? requiredPermissionsJson, IUser currentUser)
@@ -855,6 +967,155 @@ public class McpProposalService(
             await db.McpActionProposals.AsNoTracking().FirstOrDefaultAsync(p => p.Id == proposalId, ct));
         scope.Complete();
         return entity;
+    }
+
+    private async Task<(MerchelloStore? Store, McpProposalExecutionResult? Error)> ValidateProposalStoreAsync(
+        Guid? proposalStoreId,
+        IUser currentUser,
+        bool requireActive,
+        CancellationToken ct)
+    {
+        if (multiStoreService == null)
+        {
+            return (null, null);
+        }
+
+        var hasExplicitStoreId = proposalStoreId.HasValue && proposalStoreId.Value != Guid.Empty;
+        var targetStore = await ResolveProposalStoreAsync(proposalStoreId, ct);
+        if (targetStore == null)
+        {
+            if (hasExplicitStoreId)
+            {
+                return (null, McpProposalExecutionResult.Fail(404, "store_not_found", "The target store for this proposal no longer exists."));
+            }
+
+            var anyStores = await multiStoreService.GetAllStoresAsync(includeInactive: true, ct);
+            if (anyStores.Count > 0)
+            {
+                return (null, McpProposalExecutionResult.Fail(404, "store_not_found", "The target store for this proposal no longer exists."));
+            }
+
+            return (null, null);
+        }
+
+        if (requireActive && !targetStore.IsActive)
+        {
+            return (null, McpProposalExecutionResult.Fail(
+                409,
+                "store_archived",
+                $"Store '{targetStore.DisplayName}' is archived. Proposals cannot be executed against an archived store."));
+        }
+
+        if (!permissionEvaluator.HasStoreAccess(currentUser, targetStore))
+        {
+            return (null, McpProposalExecutionResult.Fail(
+                403,
+                "forbidden",
+                $"Your Umbraco user group does not have access to store '{targetStore.DisplayName}'."));
+        }
+
+        return (targetStore, null);
+    }
+
+    private static string ResolveEffectiveBaseUrl(MerchelloStoreRuntimeSettings runtime, string? fallbackBaseUrl)
+    {
+        string? scheme = null;
+        string? host = null;
+        string? pathBase = null;
+        if (!string.IsNullOrWhiteSpace(fallbackBaseUrl) &&
+            Uri.TryCreate(fallbackBaseUrl.Trim(), UriKind.Absolute, out var fallbackUri) &&
+            !string.IsNullOrWhiteSpace(fallbackUri.Host))
+        {
+            scheme = fallbackUri.Scheme;
+            host = fallbackUri.IsDefaultPort ? fallbackUri.Host : $"{fallbackUri.Host}:{fallbackUri.Port}";
+            pathBase = fallbackUri.AbsolutePath == "/" ? null : fallbackUri.AbsolutePath;
+        }
+
+        return McpUrlHelper.ResolveBaseUrl(runtime, scheme, host, pathBase);
+    }
+
+    private async Task<McpProposalExecutionResult?> TryCheckVelocityCapsAndClaimExecutingAsync(
+        Guid lockKey,
+        Guid proposalId,
+        int proposalAffectedCount,
+        McpOptions opts,
+        Guid userKey,
+        string userName,
+        DateTime now,
+        string notPendingMessage,
+        CancellationToken ct)
+    {
+        var oneHourAgo = now.AddHours(-1);
+        var oneDayAgo = now.AddHours(-24);
+        var maxExecutionsPerHour = Math.Max(1, opts.MaxExecutionsPerHour);
+        var maxAffectedPerDay = Math.Max(1, opts.MaxAffectedRecordsPerDay);
+        var semaphore = StoreExecutionLocks.GetOrAdd(lockKey, static _ => new SemaphoreSlim(1, 1));
+
+        await semaphore.WaitAsync(ct);
+        try
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            var failure = await scope.ExecuteWriteWithContextAsync<McpProposalExecutionResult?>(async db =>
+            {
+                var storeProposals = db.McpActionProposals
+                    .AsNoTracking()
+                    .ApplyStoreScope(storeContext, p => p.StoreId);
+
+                var hourlyExecutions = await storeProposals
+                    .CountAsync(p => (p.Status == McpProposalStatus.Executed &&
+                                      p.ExecutedAtUtc != null &&
+                                      p.ExecutedAtUtc >= oneHourAgo) ||
+                                     (p.Status == McpProposalStatus.Executing &&
+                                      (p.ConfirmedAtUtc ?? p.DateUpdatedUtc) >= oneHourAgo), ct);
+
+                if (hourlyExecutions >= maxExecutionsPerHour)
+                {
+                    return McpProposalExecutionResult.Fail(
+                        429,
+                        "velocity_cap_exceeded",
+                        $"Hourly proposal execution cap ({maxExecutionsPerHour}/hour) reached. Try again later.");
+                }
+
+                var dailyRows = await storeProposals
+                    .Where(p => (p.Status == McpProposalStatus.Executed &&
+                                 p.ExecutedAtUtc != null &&
+                                 p.ExecutedAtUtc >= oneDayAgo) ||
+                                (p.Status == McpProposalStatus.Executing &&
+                                 (p.ConfirmedAtUtc ?? p.DateUpdatedUtc) >= oneDayAgo))
+                    .Select(p => p.AffectedCount)
+                    .ToListAsync(ct);
+
+                if (dailyRows.Sum() + Math.Max(0, proposalAffectedCount) > maxAffectedPerDay)
+                {
+                    return McpProposalExecutionResult.Fail(
+                        429,
+                        "blast_radius_cap_exceeded",
+                        $"Executing this proposal would exceed the daily affected-record safety cap ({maxAffectedPerDay}/day).");
+                }
+
+                var rows = await db.McpActionProposals
+                    .Where(p => p.Id == proposalId && p.Status == McpProposalStatus.Pending && p.ExpiresAtUtc > now)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(p => p.Status, McpProposalStatus.Executing)
+                        .SetProperty(p => p.ConfirmedByUserKey, userKey)
+                        .SetProperty(p => p.ConfirmedByUserName, userName)
+                        .SetProperty(p => p.ConfirmedAtUtc, now)
+                        .SetProperty(p => p.DateUpdatedUtc, now), ct);
+
+                if (rows != 1)
+                {
+                    return McpProposalExecutionResult.Fail(409, "proposal_not_pending", notPendingMessage);
+                }
+
+                return null;
+            });
+            scope.Complete();
+            return failure;
+        }
+        finally
+        {
+            semaphore.Release();
+        }
     }
 
     private async Task<MerchelloStore?> ResolveProposalStoreAsync(Guid? proposalStoreId, CancellationToken ct)
@@ -877,34 +1138,13 @@ public class McpProposalService(
     private async Task MarkExpiredIfPendingAsync(Guid proposalId, DateTime now, CancellationToken ct)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync(async db =>
+        await scope.ExecuteWriteWithContextAsync(async db =>
             await db.McpActionProposals
                 .Where(p => p.Id == proposalId && p.Status == McpProposalStatus.Pending && p.ExpiresAtUtc <= now)
                 .ExecuteUpdateAsync(s => s
                     .SetProperty(p => p.Status, McpProposalStatus.Expired)
                     .SetProperty(p => p.DateUpdatedUtc, now), ct));
         scope.Complete();
-    }
-
-    private async Task<bool> TryTransitionPendingToExecutingAsync(
-        Guid proposalId,
-        Guid userKey,
-        string userName,
-        DateTime now,
-        CancellationToken ct)
-    {
-        using var scope = efCoreScopeProvider.CreateScope();
-        var rows = await scope.ExecuteWithContextAsync(async db =>
-            await db.McpActionProposals
-                .Where(p => p.Id == proposalId && p.Status == McpProposalStatus.Pending && p.ExpiresAtUtc > now)
-                .ExecuteUpdateAsync(s => s
-                    .SetProperty(p => p.Status, McpProposalStatus.Executing)
-                    .SetProperty(p => p.ConfirmedByUserKey, userKey)
-                    .SetProperty(p => p.ConfirmedByUserName, userName)
-                    .SetProperty(p => p.ConfirmedAtUtc, now)
-                    .SetProperty(p => p.DateUpdatedUtc, now), ct));
-        scope.Complete();
-        return rows == 1;
     }
 
     private async Task FinalizeProposalAsync(
@@ -917,7 +1157,7 @@ public class McpProposalService(
         CancellationToken ct)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync(async db =>
+        await scope.ExecuteWriteWithContextAsync(async db =>
             await db.McpActionProposals
                 .Where(p => p.Id == proposalId)
                 .ExecuteUpdateAsync(s => s
@@ -927,63 +1167,6 @@ public class McpProposalService(
                     .SetProperty(p => p.ErrorCode, errorCode)
                     .SetProperty(p => p.DateUpdatedUtc, updatedAtUtc), ct));
         scope.Complete();
-    }
-
-    private async Task<McpProposalExecutionResult?> CheckVelocityCapsAsync(
-        int proposalAffectedCount,
-        McpOptions opts,
-        DateTime now,
-        CancellationToken ct)
-    {
-        var oneHourAgo = now.AddHours(-1);
-        var oneDayAgo = now.AddHours(-24);
-        var maxExecutionsPerHour = Math.Max(1, opts.MaxExecutionsPerHour);
-        var maxAffectedPerDay = Math.Max(1, opts.MaxAffectedRecordsPerDay);
-
-        using var scope = efCoreScopeProvider.CreateScope();
-        var (hourlyExecutions, dailyAffected) = await scope.ExecuteWithContextAsync(async db =>
-        {
-            var storeProposals = db.McpActionProposals
-                .AsNoTracking()
-                .ApplyStoreScope(storeContext, p => p.StoreId);
-
-            var hourly = await storeProposals
-                .CountAsync(p => (p.Status == McpProposalStatus.Executed &&
-                                  p.ExecutedAtUtc != null &&
-                                  p.ExecutedAtUtc >= oneHourAgo) ||
-                                 (p.Status == McpProposalStatus.Executing &&
-                                  (p.ConfirmedAtUtc ?? p.DateUpdatedUtc) >= oneHourAgo), ct);
-
-            var dailyRows = await storeProposals
-                .Where(p => (p.Status == McpProposalStatus.Executed &&
-                             p.ExecutedAtUtc != null &&
-                             p.ExecutedAtUtc >= oneDayAgo) ||
-                            (p.Status == McpProposalStatus.Executing &&
-                             (p.ConfirmedAtUtc ?? p.DateUpdatedUtc) >= oneDayAgo))
-                .Select(p => p.AffectedCount)
-                .ToListAsync(ct);
-
-            return (hourly, dailyRows.Sum());
-        });
-        scope.Complete();
-
-        if (hourlyExecutions >= maxExecutionsPerHour)
-        {
-            return McpProposalExecutionResult.Fail(
-                429,
-                "velocity_cap_exceeded",
-                $"Hourly proposal execution cap ({maxExecutionsPerHour}/hour) reached. Try again later.");
-        }
-
-        if (dailyAffected + Math.Max(0, proposalAffectedCount) > maxAffectedPerDay)
-        {
-            return McpProposalExecutionResult.Fail(
-                429,
-                "blast_radius_cap_exceeded",
-                $"Executing this proposal would exceed the daily affected-record safety cap ({maxAffectedPerDay}/day).");
-        }
-
-        return null;
     }
 
     private Task RecordLifecycleAuditAsync(
@@ -1052,7 +1235,10 @@ public class McpProposalService(
         };
     }
 
-    private static McpProposalDetailDto MapToDetailDto(McpActionProposal entity, DateTime now)
+    private static McpProposalDetailDto MapToDetailDto(
+        McpActionProposal entity,
+        DateTime now,
+        MerchelloStore? targetStore = null)
     {
         var baseItem = MapToListItemDto(entity, now);
         McpProposalPreview? preview = null;
@@ -1071,6 +1257,9 @@ public class McpProposalService(
         return new McpProposalDetailDto
         {
             Id = baseItem.Id,
+            StoreId = targetStore?.Id ?? entity.StoreId,
+            StoreKey = targetStore?.StoreKey,
+            StoreDisplayName = targetStore?.DisplayName,
             ActionKind = baseItem.ActionKind,
             Mode = baseItem.Mode,
             Status = baseItem.Status,

@@ -17,8 +17,31 @@ public class CustomerFactory
     /// <param name="billingAddress">Optional billing address to extract name from.</param>
     /// <param name="acceptsMarketing">Whether the customer accepts marketing communications.</param>
     public Customer CreateFromEmail(string email, Address? billingAddress = null, bool acceptsMarketing = false)
+        => CreateFromEmail(
+            email,
+            billingAddress,
+            acceptsMarketing,
+            marketingConsentSource: null,
+            marketingOptInLevel: null,
+            recordMarketingTimestamp: acceptsMarketing);
+
+    /// <summary>
+    /// Creates a new Customer from an email address with explicit GDPR marketing consent metadata.
+    /// </summary>
+    public Customer CreateFromEmail(
+        string email,
+        Address? billingAddress,
+        bool acceptsMarketing,
+        string? marketingConsentSource,
+        MarketingOptInLevel? marketingOptInLevel,
+        bool recordMarketingTimestamp)
     {
         var now = DateTime.UtcNow;
+        var resolvedOptInLevel = marketingOptInLevel ?? (acceptsMarketing
+            ? MarketingOptInLevel.SingleOptIn
+            : MarketingOptInLevel.Unknown);
+        var normalizedSource = NormalizeConsentSource(marketingConsentSource);
+
         return new Customer
         {
             Id = GuidExtensions.NewSequentialGuid,
@@ -26,6 +49,13 @@ public class CustomerFactory
             FirstName = ExtractFirstName(billingAddress?.Name),
             LastName = ExtractLastName(billingAddress?.Name),
             AcceptsMarketing = acceptsMarketing,
+            AcceptsMarketingUpdatedAtUtc = recordMarketingTimestamp || resolvedOptInLevel != MarketingOptInLevel.Unknown
+                ? now
+                : null,
+            MarketingConsentSource = recordMarketingTimestamp || resolvedOptInLevel != MarketingOptInLevel.Unknown
+                ? normalizedSource
+                : null,
+            MarketingOptInLevel = resolvedOptInLevel,
             DateCreated = now,
             DateUpdated = now
         };
@@ -37,6 +67,13 @@ public class CustomerFactory
     public Customer Create(CreateCustomerParameters parameters)
     {
         var now = DateTime.UtcNow;
+        var resolvedOptInLevel = parameters.MarketingOptInLevel ?? (parameters.AcceptsMarketing
+            ? MarketingOptInLevel.SingleOptIn
+            : MarketingOptInLevel.Unknown);
+        var hasConsentMetadata = parameters.AcceptsMarketing ||
+                                 resolvedOptInLevel != MarketingOptInLevel.Unknown ||
+                                 !string.IsNullOrWhiteSpace(parameters.MarketingConsentSource);
+
         var customer = new Customer
         {
             Id = GuidExtensions.NewSequentialGuid,
@@ -50,8 +87,14 @@ public class CustomerFactory
             TaxExemptionNumber = string.IsNullOrWhiteSpace(parameters.TaxExemptionNumber)
                 ? null
                 : parameters.TaxExemptionNumber.Trim(),
+            PreferredCulture = NormalizePreferredCulture(parameters.PreferredCulture),
             IsFlagged = parameters.IsFlagged,
             AcceptsMarketing = parameters.AcceptsMarketing,
+            AcceptsMarketingUpdatedAtUtc = hasConsentMetadata ? now : null,
+            MarketingConsentSource = hasConsentMetadata
+                ? NormalizeConsentSource(parameters.MarketingConsentSource)
+                : null,
+            MarketingOptInLevel = resolvedOptInLevel,
             HasAccountTerms = parameters.HasAccountTerms,
             PaymentTermsDays = parameters.PaymentTermsDays,
             CreditLimit = parameters.CreditLimit,
@@ -78,6 +121,14 @@ public class CustomerFactory
     public Customer CreateForImport(ImportCustomerCreationParameters parameters)
     {
         var createdAtUtc = parameters.DateCreatedUtc ?? DateTime.UtcNow;
+        var resolvedOptInLevel = parameters.MarketingOptInLevel ?? (parameters.AcceptsMarketing
+            ? MarketingOptInLevel.SingleOptIn
+            : MarketingOptInLevel.Unknown);
+        var hasConsentMetadata = parameters.AcceptsMarketing ||
+                                 parameters.AcceptsMarketingUpdatedAtUtc.HasValue ||
+                                 !string.IsNullOrWhiteSpace(parameters.MarketingConsentSource) ||
+                                 resolvedOptInLevel != MarketingOptInLevel.Unknown;
+
         var customer = new Customer
         {
             Id = GuidExtensions.NewSequentialGuid,
@@ -90,7 +141,15 @@ public class CustomerFactory
             TaxExemptionNumber = string.IsNullOrWhiteSpace(parameters.TaxExemptionNumber)
                 ? null
                 : parameters.TaxExemptionNumber.Trim(),
+            PreferredCulture = NormalizePreferredCulture(parameters.PreferredCulture),
             AcceptsMarketing = parameters.AcceptsMarketing,
+            AcceptsMarketingUpdatedAtUtc = hasConsentMetadata
+                ? parameters.AcceptsMarketingUpdatedAtUtc ?? createdAtUtc
+                : null,
+            MarketingConsentSource = hasConsentMetadata
+                ? NormalizeConsentSource(parameters.MarketingConsentSource ?? Constants.MarketingConsentSources.Import)
+                : null,
+            MarketingOptInLevel = resolvedOptInLevel,
             IsFlagged = parameters.IsFlagged,
             DateCreated = createdAtUtc,
             DateUpdated = parameters.DateUpdatedUtc ?? createdAtUtc,
@@ -105,6 +164,28 @@ public class CustomerFactory
         }
 
         return customer;
+    }
+
+    private static string? NormalizeConsentSource(string? source)
+    {
+        if (string.IsNullOrWhiteSpace(source))
+        {
+            return null;
+        }
+
+        var trimmed = source.Trim();
+        return trimmed.Length > 100 ? trimmed[..100] : trimmed;
+    }
+
+    private static string? NormalizePreferredCulture(string? culture)
+    {
+        if (string.IsNullOrWhiteSpace(culture))
+        {
+            return null;
+        }
+
+        var trimmed = culture.Trim();
+        return trimmed.Length > 20 ? trimmed[..20] : trimmed;
     }
 
     private static string? ExtractFirstName(string? fullName)

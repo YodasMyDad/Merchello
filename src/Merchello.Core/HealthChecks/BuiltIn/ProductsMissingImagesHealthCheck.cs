@@ -116,64 +116,78 @@ public class ProductsMissingImagesHealthCheck(
         using var scope = efCoreScopeProvider.CreateScope();
         var (items, totalCount) = await scope.ExecuteWithContextAsync(async db =>
         {
-            // Load root images (JSON column) and filter in memory
-            var roots = await db.RootProducts
-                .AsNoTracking()
-                .Select(pr => new { pr.Id, pr.RootName, pr.RootImages })
-                .ToListAsync(ct);
+            var paged = new List<HealthCheckDetailItem>(pageSize);
+            var total = 0;
+            var offset = 0;
 
-            var noImageRoots = roots
-                .Where(r => (allowedProductRootIds == null || allowedProductRootIds.Contains(r.Id)) &&
-                            r.RootImages.Count == 0)
-                .ToList();
-
-            if (noImageRoots.Count == 0)
-                return (new List<HealthCheckDetailItem>(), 0);
-
-            var noImageRootIds = noImageRoots.Select(r => r.Id).ToHashSet();
-
-            // Load variant images for those roots (chunked for SQLite parameter limit safety)
-            var rootsWithVariantImages = new HashSet<Guid>();
-            foreach (var chunk in noImageRootIds.Chunk(MaxInClauseBatchSize))
+            // Stream roots in SQL-ordered chunks because RootImages/Images are JSON-serialized columns.
+            while (true)
             {
-                var chunkIds = chunk.ToList();
-                var variants = await db.Products
+                var chunk = await db.RootProducts
                     .AsNoTracking()
-                    .Where(p => chunkIds.Contains(p.ProductRootId))
-                    .Select(p => new { p.ProductRootId, p.Images })
+                    .OrderBy(pr => pr.RootName)
+                    .ThenBy(pr => pr.Id)
+                    .Skip(offset)
+                    .Take(MaxInClauseBatchSize)
+                    .Select(pr => new { pr.Id, pr.RootName, pr.RootImages })
                     .ToListAsync(ct);
 
-                foreach (var v in variants)
+                if (chunk.Count == 0)
                 {
-                    if (v.Images.Count > 0)
+                    break;
+                }
+
+                offset += chunk.Count;
+
+                var noImageRoots = chunk
+                    .Where(r => (allowedProductRootIds == null || allowedProductRootIds.Contains(r.Id)) &&
+                                r.RootImages.Count == 0)
+                    .ToList();
+
+                if (noImageRoots.Count > 0)
+                {
+                    var noImageRootIds = noImageRoots.Select(r => r.Id).ToList();
+                    var variants = await db.Products
+                        .AsNoTracking()
+                        .Where(p => noImageRootIds.Contains(p.ProductRootId))
+                        .Select(p => new { p.ProductRootId, p.Images })
+                        .ToListAsync(ct);
+
+                    var rootsWithVariantImages = new HashSet<Guid>();
+                    foreach (var v in variants)
                     {
-                        rootsWithVariantImages.Add(v.ProductRootId);
+                        if (v.Images.Count > 0)
+                        {
+                            rootsWithVariantImages.Add(v.ProductRootId);
+                        }
+                    }
+
+                    foreach (var root in noImageRoots)
+                    {
+                        if (rootsWithVariantImages.Contains(root.Id))
+                        {
+                            continue;
+                        }
+
+                        if (total >= skipLong && paged.Count < pageSize)
+                        {
+                            paged.Add(new HealthCheckDetailItem
+                            {
+                                Id = root.Id.ToString(),
+                                Name = root.RootName ?? "Unnamed product",
+                                EditPath = $"section/merchello/workspace/merchello-products/edit/products/{root.Id}",
+                            });
+                        }
+
+                        total++;
                     }
                 }
-            }
 
-            var filtered = noImageRoots
-                .Where(r => !rootsWithVariantImages.Contains(r.Id))
-                .OrderBy(r => r.RootName)
-                .ThenBy(r => r.Id)
-                .ToList();
-
-            var total = filtered.Count;
-            if (skipLong >= total)
-            {
-                return (new List<HealthCheckDetailItem>(), total);
-            }
-
-            var paged = filtered
-                .Skip((int)skipLong)
-                .Take(pageSize)
-                .Select(pr => new HealthCheckDetailItem
+                if (chunk.Count < MaxInClauseBatchSize)
                 {
-                    Id = pr.Id.ToString(),
-                    Name = pr.RootName ?? "Unnamed product",
-                    EditPath = $"section/merchello/workspace/merchello-products/edit/products/{pr.Id}",
-                })
-                .ToList();
+                    break;
+                }
+            }
 
             return (paged, total);
         });

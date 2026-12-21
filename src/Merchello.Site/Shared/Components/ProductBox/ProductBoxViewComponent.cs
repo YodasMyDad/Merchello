@@ -78,15 +78,16 @@ public class ProductBoxViewComponent(
 
         var normalizedHeadingTag = headingTag is "h2" or "h3" or "h4" ? headingTag : "h3";
 
+        var effectiveSale = product.GetEffectiveSalePricing();
         var model = new ProductBoxViewModel
         {
             ProductId = product.Id,
             Name = product.ProductRoot?.RootName ?? product.Name ?? "Unknown Product",
             ProductTypeName = product.ProductRoot?.ProductType?.Name,
             IsDigitalProduct = product.ProductRoot?.IsDigitalProduct ?? false,
-            Price = product.Price,
-            PreviousPrice = product.OnSale ? product.PreviousPrice : null,
-            OnSale = product.OnSale,
+            Price = effectiveSale.EffectivePrice,
+            PreviousPrice = effectiveSale.IsOnSale ? effectiveSale.CompareAtPrice : null,
+            OnSale = effectiveSale.IsOnSale,
             DiscountPercentage = discountPercentage,
             ImageUrl = imageUrl,
             ProductUrl = productUrl,

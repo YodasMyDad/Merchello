@@ -125,7 +125,7 @@ public class ManualPaymentProvider(IInvoiceService invoiceService) : PaymentProv
             FieldType = CheckoutFieldType.Text,
             IsRequired = true,
             Placeholder = "e.g., PO-12345",
-            ValidationMessage = "Purchase order number is required"
+            ValidationMessage = "Purchase order number is required."
         }
     ];
 

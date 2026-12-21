@@ -32,6 +32,9 @@ public partial class NetsEasyPaymentProvider(
     private static readonly Lazy<HttpClient> FallbackHttpClient = new(() => new HttpClient(new SocketsHttpHandler
     {
         PooledConnectionLifetime = TimeSpan.FromMinutes(15),
+        UseProxy = false,
+        Proxy = null,
+        AllowAutoRedirect = false,
         AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
     })
     {
@@ -744,7 +747,13 @@ public partial class NetsEasyPaymentProvider(
                 remainingToRefund -= sliceMinor;
             }
 
-            return RefundResult.Successful(string.Join(",", refundedIds), quantizedAmount);
+            return new RefundResult
+            {
+                Success = true,
+                RefundTransactionId = string.Join(",", refundedIds),
+                AmountRefunded = quantizedAmount,
+                ComponentRefundTransactionIds = refundedIds.Count > 1 ? refundedIds : null
+            };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

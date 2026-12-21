@@ -1,0 +1,74 @@
+@model Merchello.Models.MarketingConsentConfirmViewModel
+@using System.Globalization
+@using Merchello.Core.Localization.Services.Interfaces
+@{
+    Layout = Model.LayoutViewName;
+
+    var localizedStrings = Model.LocalizedStrings;
+    if (localizedStrings.Count == 0 &&
+        Context?.RequestServices?.GetService(typeof(ICheckoutLocalizationService)) is ICheckoutLocalizationService localizationService)
+    {
+        var effectiveCulture = !string.IsNullOrWhiteSpace(CultureInfo.CurrentUICulture.Name)
+            ? CultureInfo.CurrentUICulture.Name
+            : (string.IsNullOrWhiteSpace(Model.Culture) ? "en" : Model.Culture);
+        localizedStrings = await localizationService.GetLocalizedStringsAsync(effectiveCulture, Context.RequestAborted);
+    }
+
+    string T(string key, string fallback) =>
+        localizedStrings.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val) ? val : fallback;
+
+    var localizedMessage = !string.IsNullOrWhiteSpace(Model.MessageKey)
+        ? T(Model.MessageKey, Model.Message)
+        : Model.Message;
+}
+
+<div class="w-full max-w-lg mx-auto my-12 rounded-xl border border-gray-200 bg-surface p-8 shadow-sm text-center">
+    @if (!Model.IsProcessed)
+    {
+        <h1 class="font-heading text-xl font-semibold text-gray-900">@T("checkout.marketingConfirmHeading", "Confirm your subscription")</h1>
+        <p class="mt-2 text-sm text-gray-600">@localizedMessage</p>
+        <form method="post" action="@Model.ConfirmActionUrl" class="mt-6 space-y-3">
+            @Html.AntiForgeryToken()
+            <input type="hidden" name="token" value="@Model.Token" />
+            <button type="submit" class="checkout-button-primary w-full sm:w-auto px-6 py-2.5 text-sm font-medium">
+                @T("checkout.marketingConfirmButton", "Confirm subscription")
+            </button>
+        </form>
+    }
+    else if (Model.IsSuccess)
+    {
+        <div class="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-green-50 text-green-600">
+            <svg class="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
+            </svg>
+        </div>
+        <h1 class="font-heading text-xl font-semibold text-gray-900">@T("checkout.marketingConfirmedHeading", "Subscription confirmed")</h1>
+        <p class="mt-2 text-sm text-gray-600">
+            @localizedMessage
+            @if (!string.IsNullOrWhiteSpace(Model.MaskedEmail))
+            {
+                <span class="block mt-1 font-medium text-gray-800">(@Model.MaskedEmail)</span>
+            }
+        </p>
+        <div class="mt-6">
+            <a href="@Model.StoreHomeUrl" class="checkout-button-secondary inline-flex items-center justify-center px-5 py-2.5 text-sm font-medium">
+                @T("checkout.returnToStore", "Return to store")
+            </a>
+        </div>
+    }
+    else
+    {
+        <div class="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-amber-50 text-amber-600">
+            <svg class="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+            </svg>
+        </div>
+        <h1 class="font-heading text-xl font-semibold text-gray-900">@T("checkout.marketingConfirmFailedHeading", "Unable to confirm subscription")</h1>
+        <p class="mt-2 text-sm text-gray-600">@localizedMessage</p>
+        <div class="mt-6">
+            <a href="@Model.StoreHomeUrl" class="checkout-button-secondary inline-flex items-center justify-center px-5 py-2.5 text-sm font-medium">
+                @T("checkout.returnToStore", "Return to store")
+            </a>
+        </div>
+    }
+</div>

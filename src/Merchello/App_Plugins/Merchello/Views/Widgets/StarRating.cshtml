@@ -1,0 +1,13 @@
+@model MerchelloStarRatingViewModel
+@if (Model.IncludeScript)
+{
+    <script type="module" src="/App_Plugins/Merchello/js/storefront/star-rating.js"></script>
+}
+<merchello-star-rating class="@Model.CssClass"
+                       product-root-id="@Model.ProductRootId"
+                       api-base="@Model.ApiBase"
+                       hide-if-empty="@(Model.HideIfEmpty ? "true" : "false")"
+                       compact="@(Model.Compact ? "true" : "false")"
+                       scroll-to="@Model.ScrollTo"
+                       store-key="@Model.StoreKey"
+                       culture="@Model.Culture"></merchello-star-rating>

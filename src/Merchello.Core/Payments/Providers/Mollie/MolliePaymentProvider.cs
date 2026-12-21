@@ -88,7 +88,10 @@ public class MolliePaymentProvider(
 
     private static readonly Lazy<HttpClient> FallbackHttpClient = new(() => new HttpClient(new SocketsHttpHandler
     {
-        PooledConnectionLifetime = TimeSpan.FromMinutes(15)
+        PooledConnectionLifetime = TimeSpan.FromMinutes(15),
+        UseProxy = false,
+        Proxy = null,
+        AllowAutoRedirect = false
     })
     {
         Timeout = TimeSpan.FromSeconds(30)
@@ -481,17 +484,17 @@ public class MolliePaymentProvider(
                 return PaymentResult.Failed(errorMessage ?? "Failed to retrieve Mollie payment.", errorCode);
             }
 
-            // Validate invoice correlation if metadata contains invoiceId
+            // Validate invoice correlation — fail closed if invoiceId metadata is missing or mismatched (S05-03)
             if (request.InvoiceId != Guid.Empty)
             {
                 var metadataInvoiceId = TryExtractInvoiceId(payment.Metadata);
-                if (metadataInvoiceId.HasValue && metadataInvoiceId.Value != request.InvoiceId)
+                if (!metadataInvoiceId.HasValue || metadataInvoiceId.Value != request.InvoiceId)
                 {
                     logger.LogWarning(
-                        "Mollie payment {PaymentId} invoiceId mismatch. Expected {ExpectedInvoiceId}, got {ActualInvoiceId}.",
+                        "Mollie payment {PaymentId} invoiceId mismatch or missing. Expected {ExpectedInvoiceId}, got {ActualInvoiceId}.",
                         payment.Id,
                         request.InvoiceId,
-                        metadataInvoiceId.Value);
+                        metadataInvoiceId);
                     return PaymentResult.Failed("Mollie payment does not match this invoice.", "invoice_mismatch");
                 }
             }
@@ -511,7 +514,32 @@ public class MolliePaymentProvider(
             }
 
             var resolvedId = string.IsNullOrWhiteSpace(payment.Id) ? paymentId : payment.Id;
-            var amount = ParseMollieAmount(payment.Amount?.Value) ?? request.Amount ?? 0m;
+            var parsedAmount = ParseMollieAmount(payment.Amount?.Value);
+
+            // Validate amount correlation when requested — fail closed on missing or mismatched payment amount (S05-03)
+            if (request.Amount.HasValue)
+            {
+                var roundingCurrency = !string.IsNullOrWhiteSpace(paymentCurrency)
+                    ? paymentCurrency
+                    : (!string.IsNullOrWhiteSpace(request.CurrencyCode) ? request.CurrencyCode : "EUR");
+                var expectedRounded = currencyService.Round(request.Amount.Value, roundingCurrency);
+                var actualRounded = parsedAmount.HasValue
+                    ? currencyService.Round(parsedAmount.Value, roundingCurrency)
+                    : (decimal?)null;
+
+                if (!actualRounded.HasValue || actualRounded.Value != expectedRounded)
+                {
+                    logger.LogWarning(
+                        "Mollie payment {PaymentId} amount mismatch. Expected {ExpectedAmount} {Currency}, got {ActualAmount}.",
+                        payment.Id,
+                        expectedRounded,
+                        roundingCurrency,
+                        actualRounded);
+                    return PaymentResult.Failed("Mollie payment amount does not match invoice amount.", "amount_mismatch");
+                }
+            }
+
+            var amount = parsedAmount ?? request.Amount ?? 0m;
             var status = payment.Status?.Trim().ToLowerInvariant();
 
             return status switch
@@ -636,6 +664,11 @@ public class MolliePaymentProvider(
             var capturedAmount = ParseMollieAmount(capture?.Amount?.Value) ?? amount ?? 0m;
             var captureResponseId = capture?.Id;
             var captureId = !string.IsNullOrWhiteSpace(captureResponseId) ? captureResponseId : transactionId;
+
+            if (string.Equals(capture?.Status, "pending", StringComparison.OrdinalIgnoreCase))
+            {
+                return PaymentCaptureResult.Pending(captureId, capturedAmount);
+            }
 
             return PaymentCaptureResult.Successful(captureId, capturedAmount);
         }

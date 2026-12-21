@@ -4,7 +4,7 @@ Post-parity enterprise ecommerce backend capabilities (benchmarked against Shopi
 
 All Pre-v19 Umbraco Commerce parity milestones (`P1`–`P7`), baseline `2.x` capabilities (Manual Capture, Webhook Reconciliation, `Customer.TaxExempt`, Multi-Node Job Safety, Basket Cleanup, `InventoryMovement` Ledger, Granular RBAC & Refund Caps, GDPR/Customer Merge), Built-In MCP, `Umbraco.AI`, and `Umbraco.Automate` (superseding a proprietary workflow engine) are **already shipped in `2.x`/`3.x`** — see [architecture.md](../internal/architecture.md) and [multi-store-pricing-and-commerce.md](../internal/subsystems/multi-store-pricing-and-commerce.md).
 
-Companion `4.x` blueprints in `docs/future/`: [returns-rma.md](returns-rma.md), [audit-trail.md](audit-trail.md), [rate-limiting-v2.md](rate-limiting-v2.md). Follow all architectural invariants in [AGENTS.md](../../AGENTS.md).
+Companion unbuilt blueprint in `docs/future/`: [rate-limiting-v2.md](rate-limiting-v2.md) (Returns/RMA and Compliance Audit Trail are shipped and documented in [returns-and-rma.md](../documentation/orders/returns-and-rma.md) and [audit-trail.md](../documentation/store-configuration/audit-trail.md)). Follow all architectural invariants in [AGENTS.md](../../AGENTS.md).
 
 ---
 
@@ -12,23 +12,23 @@ Companion `4.x` blueprints in `docs/future/`: [returns-rma.md](returns-rma.md), 
 
 | Wave | Domain | Capability | Existing Foundation (`2.x`/`3.x`) |
 | --- | --- | --- | --- |
-| **Wave 1** | Reporting | Deep Financial/Operational Reporting & CSV/XLSX Exports (§1.1) | 6 summary endpoints; `CostInStoreCurrency`, `Settlement*`, `InventoryMovement` persisted |
-| **Wave 1** | Auditing | Domain-Wide Compliance Audit Trail ([audit-trail.md](audit-trail.md)) | `merchelloAuditTrailEntries` & `AuditTrailEntryFactory` active for MCP/GDPR/Merge |
-| **Wave 1** | Catalog | First-Class Product `Vendor`/`ProductTag`, Cloning & Bulk Edit (§2.1) | Tags/Vendor only in `ExtendedData`; no clone/bulk APIs |
-| **Wave 1** | Catalog | Automatic 301 URL Redirects & Virtual Product Sitemap (§2.2) | `ProductContentFinder` virtual routing; no redirect table or sitemap |
-| **Wave 1** | Inventory | Backorders & Pre-Orders (§3.1) | `OrderStatus.AwaitingStock` exists; no `AllowBackorder`/FIFO promotion |
-| **Wave 1** | Orders | Order Tags, Archiving, Bulk Ops, Structured Holds & Warehouse Reassignment (§4.1) | Dispute hold exists; no tags/archive/bulk/rerouting |
-| **Wave 1** | Orders | Checkout Order Notes, Delivery Instructions & Gift Mode (§4.2) | Custom line-item inputs shipped (`P5.3`); checkout note/gift fields unbuilt |
-| **Wave 2** | Catalog | Automated / Smart Collections (§2.3) | `ProductCollection` is manual only |
+| **Wave 1** | Reporting | Deep Financial/Operational Reporting & CSV/XLSX Exports (§1.1) | **Shipped in `2.x` (Phase 7):** `IFinancialReportingService`, `IReportExportService`, 7-tab Analytics UI, streaming CSV/OpenXML XLSX *(scheduled email digest optional future follow-up)* |
+| **Wave 1** | Auditing | Domain-Wide Compliance Audit Trail ([docs](../documentation/store-configuration/audit-trail.md)) | **Shipped in `2.x`:** `AuditTrailEntry.StoreId`, `AuditTrailOptions`, `IAuditTrailService`, `IAuditChangeDetector` + `[NotAudited]`, `AuditTrailHandler` (55 notifications), `AuditTrailCleanupJob`, `AuditTrailApiController` (CSV/JSON/PDF export), and Backoffice Audit Trail UI |
+| **Wave 1** | Catalog | First-Class Product `Vendor`/`ProductTag`, Cloning & Bulk Edit (§2.1) | **Shipped in `2.x` (Phase 8):** Indexed `ProductRoot.Vendor`, normalized `ProductTag`/`ProductRootTag` (+ startup backfill), `IProductCatalogOpsService`, `/products/{tags,vendors,{id}/clone,bulk-edit}`, Backoffice Clone/Bulk Edit modals & inline Variants grid |
+| **Wave 1** | Catalog | Product URL Change History, Explicit 301/302 Redirects & Virtual Product Sitemap (§2.2) | **Shipped in `2.x` (Phase 12):** `ProductUrlHistory` immutable `Pending` change flags (zero automatic 301s by design), `UrlRedirect` explicit opt-in & manual 301/302 redirects (cached O(1) `ProductContentFinder` fallback, chain flattening, CSV import/export), `IProductSitemapService` + `/sitemap-products.xml` (50k index pagination, `hreflang`, `ETag`/`304`), Backoffice SEO view & Product SEO tab panel |
+| **Wave 1** | Inventory | Backorders & Pre-Orders (§3.1) | **Shipped in `2.x` (Phase 8):** `ProductWarehouse.{AllowBackorder,BackorderLimit}`, `Product.{IsPreOrder,ExpectedReleaseDateUtc}`, negative reservation up to limit, `OrderStatus.AwaitingStock` routing + 3PL block, storefront/email expected dates, `IBackorderPromotionService` strict FIFO promotion, and dedicated Inventory workspace for both Simple & Enterprise modes |
+| **Wave 1** | Orders | Order Tags, Archiving, Bulk Ops, Structured Holds & Warehouse Reassignment (§4.1) | **Tags, Archiving, Bulk Ops, Partial-Shipment Editing & Duplicate/Resend shipped in `2.x`**; structured holds & warehouse reassignment remain optional backlog |
+| **Wave 1** | Orders | Checkout Order Notes, Delivery Instructions & Gift Mode (§4.2) | **Shipped in `2.x`:** `CustomerNote`, `DeliveryInstructions`, `IsGift`, `GiftMessage` wired across checkout, packing slips, emails, and 3PL payloads |
+| **Wave 2** | Catalog | Automated / Smart Collections (§2.3) | **Shipped in `2.x` (Phase 9):** Rich `ProductCollection` (`Slug`, `Description`, `ImageMediaKey`, SEO, `DefaultSortOrder`, `CollectionType`, `RuleMatchMode`, `RulesJson`, `LastEvaluatedAtUtc`), explicit `ProductRootCollection` (`SortOrder` Featured ordering + `IsAutomatic`), `ISmartCollectionService` + `CollectionRuleEvaluator` (9 fields × 6 operators), `SmartCollectionSyncNotificationHandler` (1600), `SmartCollectionReconciliationJob`, `EnsureProductCollectionSlugBackfillHandler`, full Backoffice Collection Detail Workspace (rules builder, live preview, drag/keyboard Featured reorder), headless `/collections/{slug}` & `<merchello-product-grid show-collection-header>` |
 | **Wave 2** | Inventory | Extended Inventory States (`Incoming`/`Unavailable`) & Cycle Counts (§3.2) | `Stock`, `ReservedStock`, `InventoryMovement` live |
 | **Wave 2** | Inventory | Purchase Orders / Inbound Supplier Replenishment (§3.3) | `Supplier`, `ReorderPoint`, `ReorderQuantity` exist |
-| **Wave 2** | Inventory | Local Pickup (BOPIS) & Local Delivery (§3.4) | Parcel flat-rate & live carriers only |
+| **Wave 2** | Inventory | Local Pickup (BOPIS) & Local Delivery (§3.4) | Click & Collect Local Pickup shipped in `2.x` Phase 15; local delivery slots intentionally omitted |
 | **Wave 2** | Fulfilment | In-House Carrier Labels, CN22/CN23 Customs & Carrier Tracking Sync (§4.3) | `IShippingProvider` quotes rates only |
-| **Wave 2** | Discounts | First-Order Eligibility & Channel/Market Scoping (§5.1) | Customer/segment/rule eligibility live |
-| **Wave 2** | Credits | Native Store Credit Wallet with FIFO Expiring Grants (§5.2) | Gift cards (`GiftCardType.StoreCredit`) live (`P2`) |
+| **Wave 2** | Discounts | First-Order Eligibility & Channel/Market Scoping (§5.1) | **Shipped in `2.x`:** `FirstOrderOnly`, `MaxDiscountAmount`, `AllowedChannelsJson`, `AllowedMarketIdsJson`, `BestDiscountWins`, scheduled sales & streaming coupon CSV |
+| **Wave 2** | Credits | Native Store Credit Wallet with FIFO Expiring Grants (§5.2) | **1-Click Store Credit shipped in `2.x`** reusing reloadable `GiftCardType.StoreCredit` (no separate wallet ledger needed) |
 | **Wave 2** | Security | Fraud Prevention & Risk Rules Engine (§6.1) | `Payment.RiskScore`, `Customer.IsFlagged`, dispute hold exist |
-| **Wave 2** | Platform | Scoped M2M Admin API Keys, Back-in-Stock Waitlist & Server-Side CAPI (§6.2) | Headless Catalog API live (`P5.4`); M2M keys MCP-only |
-| **Wave 2** | Operations | Returns / RMA ([returns-rma.md](returns-rma.md)) & Rate Limiting v2 ([rate-limiting-v2.md](rate-limiting-v2.md)) | Schema/core primitives exist |
+| **Wave 2** | Platform | Scoped M2M Admin API Keys, Back-in-Stock Waitlist & Server-Side CAPI (§6.2) | **M2M Admin API Keys (`CommerceApiKey`, Phase 21) & Back-in-Stock Waitlist (`BackInStockSubscription`, Phase 19) shipped in `2.x`**; Server-Side CAPI deferred on-demand |
+| **Wave 2** | Operations | Returns / RMA ([docs](../documentation/orders/returns-and-rma.md)) & Rate Limiting v2 ([rate-limiting-v2.md](rate-limiting-v2.md)) | **Returns / RMA shipped in `2.x`**; Rate Limiting v2 unbuilt |
 | **Wave 3** | B2B | Enterprise B2B Suite: Companies, MOQ, Credit Holds, VIES VAT & Deposits (§6.3) | Customer terms, soft `CreditLimit`, `TaxExempt`, Price Lists, Draft Orders live |
 | **Wave 3** | Global | Cross-Border Duties & Import Taxes / DDP Landed Cost (§6.4) | `Product.HsCode`, Markets & Gross Pricing live; no `CountryOfOrigin` on `ProductRoot`/`Product` or duties engine |
 
@@ -36,26 +36,27 @@ Companion `4.x` blueprints in `docs/future/`: [returns-rma.md](returns-rma.md), 
 
 ## Wave 1: Reporting, Catalog & Order Operations
 
-### 1.1 Deep Financial & Operational Reporting + Exports
-Expand `IReportingService` & `ReportingApiController` (concrete `*PageDto`/`*ReportDto`, SQLite-safe in-memory aggregation — no EF `Min()`/`Max()`):
-1. **Tax Liability Report:** Net/taxable/exempt sales & tax collected by Country, Region, Tax Group, Rate, and VAT Reverse-Charge status.
-2. **Product Performance & Margin:** Units sold, gross/net revenue, discounts, COGS (`LineItem.CostInStoreCurrency`), gross profit/margin %, and return rate by SKU, ProductRoot, Collection, Vendor.
-3. **Payment, Refund, Settlement & FX Variance Reconciliation:** Captured/refunded/disputed totals, `Payment.SettlementAmount`, and realized FX variance (`SettlementExchangeRate` vs `PricingExchangeRate`) by provider & currency.
-4. **Inventory Valuation, Sell-Through, Low Stock & Dead Stock:** On-hand × `CostOfGoods` per warehouse, sell-through rate, reorder alerts, zero-sales aged stock.
-5. **Customer LTV, Cohort Retention & Dimensional Breakdowns:** First-time vs returning, cohort retention matrix, LTV percentiles, sliced by Channel (`Invoice.Source`), Store, Market, Country, Currency, Discount Code, Vendor.
-- Add streaming `format=csv|xlsx` export on all reports + optional scheduled email delivery (`SchedulingPublisher` job).
+### 1.1 Deep Financial & Operational Reporting + Exports *(Shipped in `2.x` Phase 7)*
+Implemented via companion services `IFinancialReportingService` & `IReportExportService`, extended `ReportingService` (`TimeSeriesGranularity`), `ReportingApiController` (concrete OpenAPI-safe `*ReportDto`s, SQLite-safe in-memory aggregation), pure-BCL streaming CSV + OpenXML `.xlsx` (`OpenXmlWorkbookWriter`), and the 7-tab Backoffice Analytics workspace:
+1. **Tax Liability Report:** Net/taxable/exempt/zero-rated sales & tax collected by Country, Region, Tax Group, Rate, and VAT Reverse-Charge status (with shipping tax reconciliation).
+2. **Product Performance & Margin + Best Sellers:** Units sold, gross/net revenue, discounts, COGS (`LineItem.CostInStoreCurrency`), gross profit/margin %, and RMA return rate by SKU, ProductRoot, Collection, Vendor.
+3. **Payment, Refund, Settlement & FX Variance Reconciliation:** Captured/authorized/refunded/charged-back/disputed totals, `Payment.SettlementAmount`, and realized FX variance (`SettlementAmount` vs expected store currency) by provider & currency.
+4. **Inventory Valuation, Sell-Through, Low Stock & Dead Stock:** On-hand × `CostOfGoods` & retail value per warehouse, sell-through rate, days of inventory remaining, reorder alerts, zero-sales aged stock (with multi-store catalog/warehouse isolation).
+5. **Customer LTV, Cohort Retention & Dimensional Breakdowns:** First-time vs returning, monthly cohort retention matrix, LTV percentiles (P50/P75/P90), plus 8-dimension sales breakdown (`Channel`, `Store`, `Market`, `Country`, `Currency`, `PaymentProvider`, `DiscountCode`, `Vendor`).
+- Streaming `format=csv|xlsx` export on all report endpoints + unified `/reporting/export/{reportType}` with UTF-8 BOM & formula-injection sanitization *(optional scheduled email digest delivery remains a future follow-up)*.
 
-### 2.1 First-Class Product `Vendor`/`ProductTag`, Cloning & Bulk Edit
+### 2.1 First-Class Product `Vendor`/`ProductTag`, Cloning & Bulk Edit *(Shipped in `2.x` Phase 8)*
 - Promote indexed `Vendor` (`string(200)?`) onto `ProductRoot` (backfilling from `ExtendedData["Vendor"|"VendorId"]`) and add normalized `ProductTag` + `ProductRootTag` tables.
 - **Clone (`POST /umbraco/api/v1/products/{id}/clone`):** Deep-clones `ProductRoot`, options/values, variants, packages, warehouse links (optional zeroed stock), collections, and media refs into `Draft` with unique SKUs/slug.
 - **Bulk Edit (`POST /umbraco/api/v1/products/bulk-edit`):** Sync batch (≤200) or background job for larger sets: price/compare-at adjustments, status, tax group, vendor, add/remove tags/collections, warehouse assignment.
 
-### 2.2 Automatic 301 URL Redirects & Virtual Product Sitemap
-- Add `UrlRedirect` (`StoreId`, `Culture?`, unique `SourcePath` per store/culture, `TargetPath`, `StatusCode = 301`, `ProductRootId?`, `IsAutomatic`, `DateCreatedUtc`).
-- On `ProductSavedNotification`, auto-create `301` redirect when `RootUrl` or localized slug changes, flatten chains (`A→B→C` ⇒ `A→C`), prevent loops. Check cached redirects in middleware/`ProductContentFinder`; provide Backoffice CRUD + CSV import/export.
-- Add `IProductSitemapService` & `/sitemap-products.xml` (50k-URL index pagination, `hreflang` alternates, excludes `Draft`/`Archived`/`NoIndex`).
+### 2.2 Product URL Change History, Explicit 301/302 Redirects & Virtual Product Sitemap *(Shipped in `2.x` Phase 12)*
+- Added `UrlRedirect` (`StoreId`, `Culture?`, `CultureKey`, paired filtered unique indexes on `(StoreId, CultureKey, SourcePath)`, `TargetPath`, `StatusCode = 301|302`, `ProductRootId?`, `IsFromHistory`) and `ProductUrlHistory` (`ProductRootId`, `ProductId?`, `Culture?`, `PreviousPath`, `NewPath`, `ChangeKind`, `Resolution`: `Pending|RedirectActive|Dismissed`, `UrlRedirectId?` with `NoAction` FK).
+- On `ProductSavedNotification`, `ProductUrlHistoryNotificationHandler` (`1650`) records immutable `Pending` URL change history and flags the product in Backoffice **without** auto-creating 301 redirects; merchants explicitly **Activate 301/302**, **Dismiss**, or **Export CSV** (plus manual redirect CRUD & CSV import/export with two-way chain flattening, loop/open-redirect guards, and cached O(1) `ProductContentFinder` fallback execution after live content/products).
+- Added `IProductSitemapService` & `ProductSitemapController` (`/sitemap-products.xml`, store-prefixed & 50k-URL index pagination, `hreflang` alternates + `x-default`, `ETag`/`304`, rate limited, excluding `Draft`/`Archived`/scheduled-unpublished/`NoIndex`/missing-URL products).
+- *Intentional design decision (do NOT add automatic 301s):* Automatic 301 creation on product save was explicitly omitted by product decision so typo fixes, draft/staging edits, or external redirect layers never silently cache unwanted permanent redirects.
 
-### 3.1 Backorders & Pre-Orders
+### 3.1 Backorders & Pre-Orders *(Shipped in `2.x` Phase 8)*
 - Add `AllowBackorder` (`false`), `BackorderLimit` (`int?`) on `ProductWarehouse` (with product defaults), plus `IsPreOrder` (`bool`) and `ExpectedReleaseDateUtc` (`DateTime?`) on `Product`.
 - Allow `IInventoryService.ReserveStockAsync()` to reserve below zero up to `BackorderLimit` (with `InventoryMovement` records), route orders to `OrderStatus.AwaitingStock`, surface expected dates in availability/emails, and promote oldest `AwaitingStock` orders (FIFO) to `ReadyToFulfill` on replenishment.
 
@@ -74,9 +75,9 @@ Expand `IReportingService` & `ReportingApiController` (concrete `*PageDto`/`*Rep
 
 ## Wave 2: Shopify Plus Operations & Growth Depth
 
-### 2.3 Automated / Smart Collections
-- Extend `ProductCollection` with `CollectionType` (`Manual=0`, `Automated=10`), `RuleMatchMode` (`All=0`, `Any=10`), and `CollectionRule` (`Field`: `Price`, `CompareAtPrice`, `OnSale`, `InStock`, `Tag`, `Vendor`, `ProductType`, `Title`, `DateCreated`; `Operator`: `Equals`, `NotEquals`, `GreaterThan`, `LessThan`, `Contains`, `StartsWith`; `Value`).
-- Materialize system-managed rows into the collection join table for O(1) indexed storefront reads; refresh incrementally on `ProductSaved`/`StockAdjusted`/`ProductStatusChanged` + periodic `SchedulingPublisher` reconciliation.
+### 2.3 Automated / Smart Collections *(Shipped in `2.x` Phase 9)*
+- Extended `ProductCollection` with rich merchandising metadata (`Slug` with filtered unique index + idempotent startup backfill, `Description`, `ImageMediaKey`, `PageTitle`, `MetaDescription`, `NoIndex`, `DefaultSortOrder`), `CollectionType` (`Manual=0`, `Automated=10`), `RuleMatchMode` (`All=0`, `Any=10`), `RulesJson` (`CollectionRule` across 9 fields × 6 operators), and `LastEvaluatedAtUtc`; upgraded `merchelloProductRootCollections` to explicit `ProductRootCollection` with `SortOrder` (manual `"Featured"` merchandising order) and `IsAutomatic`.
+- Materialized system-managed rows into `merchelloProductRootCollections` via `ISmartCollectionService` + pure SQLite-safe `CollectionRuleEvaluator` for O(1) indexed storefront reads; refreshed incrementally by `SmartCollectionSyncNotificationHandler` (priority `1600`, walking `ExplodeComponents` parent bundles) + periodic scheduling-node `SmartCollectionReconciliationJob`. Built the routable Backoffice Collection Detail Workspace (rules builder, pre-save preview, drag/keyboard Featured reordering, read-only Automated indicator on Product Detail) and headless `/collections/{slug}` + `<merchello-product-grid>` support.
 
 ### 3.2 Extended Inventory States & Cycle Counts
 - Extend `ProductWarehouse` with `IncomingStock` (open POs) and unavailable buckets (`UnavailableDamaged`, `UnavailableQualityControl`, `UnavailableSafetyStock`, `UnavailableOther` or normalized `InventoryUnavailableBucket`).
@@ -87,9 +88,9 @@ Expand `IReportingService` & `ReportingApiController` (concrete `*PageDto`/`*Rep
 - Add `PurchaseOrder` (`PoNumber`, `SupplierId`, `DestinationWarehouseId`, `Status`: `Draft|Ordered|PartiallyReceived|Received|Cancelled`, `CurrencyCode`, `PaymentTerms`, `ExpectedArrivalUtc`, `ShippingCost`, `CustomsCost`, `Notes`) & `PurchaseOrderLineItem` (`ProductId`, `SupplierSku`, `QuantityOrdered/Received/Rejected`, `UnitCost`, `TaxRate`, `LandedUnitCost`).
 - `Draft → Ordered` increments `IncomingStock` and optionally emails PO PDF; receiving decrements `IncomingStock`, increments `Stock`, logs `InventoryMovement` (`PurchaseOrderReceived`), optionally updates `Product.CostOfGoods`, and triggers FIFO backorder promotion (§3.1). Add 1-click Low-Stock Reorder Suggestions grouped by Supplier + Warehouse.
 
-### 3.4 Local Pickup (BOPIS) & Local Delivery
-- Extend `Warehouse` with `AllowLocalPickup`, `PickupInstructions`, `ExpectedReadyTimeLabel`, `PickupOperatingHoursJson`, `AllowLocalDelivery`, `LocalDeliveryRadiusKm`/`PostalCodes`, `LocalDeliveryFee`, `LocalDeliveryMinOrderAmount`, delivery slot windows.
-- Expose via `IShippingService.GetShippingOptionsForBasket()` using keys `pickup:{warehouseId}` and `local:{warehouseId}` (validating stock at chosen location). Add `ShipmentType` (`Parcel|LocalPickup|LocalDelivery`) + `ReadyForPickup`/`PickedUp` statuses, email topic, and staff pickup confirmation.
+### 3.4 Local Pickup (BOPIS) & Local Delivery *(Local Pickup shipped in `2.x` Phase 15)*
+- **Shipped (`AddLocalPickupAndOrderStatusSecret`):** Extended `Warehouse` with `AllowLocalPickup`, `PickupInstructions`, `ExpectedReadyTimeLabel`, and `PickupOperatingHoursJson`; exposed `pickup:{warehouseId}` via `IShippingService.GetShippingOptionsForBasket()` / `DefaultOrderGroupingStrategy` with stock/backorder/multi-store validation; added `Order.FulfillmentType` & `Shipment.ShipmentType` (`Parcel | LocalPickup`), 3PL submission guard, `ShipmentStatus.{ReadyForPickup,PickedUp}`, `shipment.ready_for_pickup` / `shipment.picked_up` MJML emails & starter presets, Checkout Ship-vs-Pickup selector with local warehouse tax jurisdiction, and Backoffice staff pickup confirmation UI.
+- *Intentionally omitted to stay lean:* Local delivery radius/time-slot scheduling (`AllowLocalDelivery`, `local:{warehouseId}`).
 
 ### 4.3 In-House Carrier Labels, Customs & Tracking Sync
 - Non-breaking companion interfaces on shipping providers:
@@ -103,18 +104,18 @@ Expand `IReportingService` & `ReportingApiController` (concrete `*PageDto`/`*Rep
 
 ### 5.2 Native Store Credit Wallet
 - Add `StoreCreditAccount` (unique `(StoreId, CustomerId, CurrencyCode)`, `Balance`, `RowVersion`) + immutable `StoreCreditTransaction` ledger (`Grant`, `RefundCredit`, `CheckoutDebit`, `CheckoutReversal`, `ManualAdjustment`, `Expiry`; `ExpiresAtUtc?`, `RemainingAmount?`, `InvoiceId?`, `ReturnId?`).
-- Support FIFO consumption of expiring grants first, scheduled expiry job, 1-click authenticated checkout application, and direct integration with [returns-rma.md](returns-rma.md).
+- Support FIFO consumption of expiring grants first, scheduled expiry job, 1-click authenticated checkout application, and direct integration with [Returns & Exchanges (RMA)](../documentation/orders/returns-and-rma.md).
 
 ### 6.1 Fraud Prevention & Risk Rules Engine
 - Add `FraudRule` (`Name`, `IsEnabled`, `Priority`, `ConditionsJson`, `Action`: `AddRiskPoints|FlagForReview|HoldFulfilment|RequireManualCapture|AutoCancel|NotifyStaff`) and `FraudBlocklistEntry` (`Email|EmailDomain|IpAddress|IpCidr|ShippingAddressHash|CardFingerprint`, `Value`, `Reason`, `ExpiresAtUtc?`).
 - Evaluate provider `RiskScore`/AVS/CVV, billing/shipping/IP mismatch, high-value first orders, sliding-window velocity, blocklists, and `Customer.IsFlagged` at checkout / `PaymentCreatedNotification` (priority 500–1000).
 - Persist `FraudAssessment` (`CompositeRiskScore`, `RiskLevel`, `TriggeredRulesJson`, `ReviewStatus`) and add Backoffice **Fraud Review Queue** (Approve releases `OrderHoldReason.FraudReview` & optionally captures; Reject voids/refunds, cancels, optionally blocklists).
 
-### 6.2 Scoped M2M Admin API Keys, Waitlist & Server-Side CAPI
+### 6.2 Scoped M2M Admin API Keys, Waitlist & Server-Side CAPI *(API Keys shipped in Phase 21; Waitlist shipped in Phase 19)*
 *(Public Headless Catalog API already shipped in `P5.4`.)*
-- **M2M Admin API Keys (`CommerceApiKey`):** `StoreId?`, `KeyPrefix` (`mk_live_...`), salted hash, RBAC `Scopes`, `RateLimitPolicy`, `ExpiresAtUtc?`, `IsRevoked`; custom auth handler (`X-Merchello-Api-Key` / `Bearer mk_...`) on `/umbraco/api/v1/*` attributing `ActorName` in `InventoryMovement`/`AuditTrailEntry`.
-- **Back-in-Stock Waitlist (`BackInStockSubscription`):** Unique active `(ProductId, Email)`, rate-limited public subscribe/unsubscribe, batched restock emails when available stock crosses `<= 0` → `> 0`.
-- **Server-Side Conversion Tracking (`IConversionTrackingProvider`, `ExtensionManager`):** Built-in **Meta CAPI** & **GA4 Measurement Protocol**, triggered on `PaymentCreatedNotification` (`2200`, never throwing) via `OutboundDelivery` with shared `CheckoutSession` `EventId` echoed by `analytics.js` for deduplication, honoring consent.
+- **M2M Admin API Keys (`CommerceApiKey`, Shipped in Phase 21):** `StoreId?`, `KeyPrefix` (`mk_live_...`), per-key salted HMAC-SHA256 hash, RBAC `Permissions`, per-key `RateLimitPerMinute`, optional IP/CIDR allowlist, `ExpiresAtUtc?`, `IsRevoked`; `CommerceApiKeyMiddleware` + `CommerceApiKeyAuthenticationHandler` (`X-Merchello-Api-Key` / `Bearer mk_...`) on `/umbraco/api/v1/*`, attributing `API Key: <Name> (<Prefix>)` (`Source = "API"`) in `AuditTrailEntry`, plus Backoffice `API Keys` workspace.
+- **Back-in-Stock Waitlist (`BackInStockSubscription`, Shipped in Phase 19):** Unique active `(StoreId, ProductId, NormalizedEmail)`, rate-limited public subscribe/unsubscribe, batched restock emails when available stock crosses `<= 0` → `> 0`.
+- **Server-Side Conversion Tracking (`IConversionTrackingProvider`, `ExtensionManager` — Deferred on-demand):** Built-in **Meta CAPI** & **GA4 Measurement Protocol**, triggered on `PaymentCreatedNotification` (`2200`, never throwing) via `OutboundDelivery` with shared `CheckoutSession` `EventId` echoed by `analytics.js` for deduplication, honoring consent.
 
 ---
 

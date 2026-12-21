@@ -22,7 +22,8 @@ public class MerchelloGiftCardBalanceViewComponent(
         string? storeKey = null,
         bool includeScript = false,
         string? cssClass = null,
-        string? viewName = null)
+        string? viewName = null,
+        string? culture = null)
     {
         var model = new MerchelloGiftCardBalanceViewModel
         {
@@ -34,6 +35,8 @@ public class MerchelloGiftCardBalanceViewComponent(
             IncludeScript = includeScript,
             CssClass = cssClass
         };
+
+        ViewData["Culture"] = ResolveCulture(culture);
 
         return View(ResolveWidgetViewPath("GiftCardBalance", viewName), model);
     }

@@ -3,8 +3,10 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.DataSync.Adapters;
 using Merchello.Core.DataSync.Adapters.Interfaces;
 using Merchello.Core.DataSync.Dtos;
@@ -44,7 +46,8 @@ public class DataSyncService(
     ILogger<DataSyncService> logger,
     IStoreContext? storeContext = null,
     IMerchelloMultiStoreService? multiStoreService = null,
-    ICustomerService? customerService = null) : IDataSyncService
+    ICustomerService? customerService = null,
+    ICacheService? cacheService = null) : IDataSyncService
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -103,11 +106,22 @@ public class DataSyncService(
 
             var warehouses = await warehouseQuery.OrderBy(w => w.Name).Select(w => w.Id).ToListAsync(cancellationToken);
 
+            var shippingOptionQuery = db.ShippingOptions.AsNoTracking();
+            if (allowedWarehouseIds != null)
+            {
+                shippingOptionQuery = allowedWarehouseIds.Count == 0
+                    ? shippingOptionQuery.Where(_ => false)
+                    : shippingOptionQuery.Where(o => allowedWarehouseIds.Contains(o.WarehouseId));
+            }
+
+            var shippingOptionCount = await shippingOptionQuery.CountAsync(cancellationToken);
+
             var scopedInvoices = db.Invoices.AsNoTracking().ApplyStoreScope(storeContext, i => i.StoreId);
             var totalInvoiceCount = await scopedInvoices.CountAsync(cancellationToken);
 
             int customerCount;
             int addressCount;
+            List<(string Email, Dictionary<string, object> ExtendedData)> unlinkedCustomers;
             if (isRestrictedStoreScope)
             {
                 var storeInvoiceCustomerIds = scopedInvoices
@@ -129,12 +143,30 @@ public class DataSyncService(
                     .Where(a => storeInvoiceCustomerIds.Contains(a.CustomerId) ||
                                 storeCreatedCustomerIds.Contains(a.CustomerId))
                     .CountAsync(cancellationToken);
+                unlinkedCustomers = (await db.Customers.AsNoTracking()
+                    .Where(c => !c.IsAnonymized &&
+                                c.MemberKey == null &&
+                                (storeInvoiceCustomerIds.Contains(c.Id) ||
+                                 storeCreatedCustomerIds.Contains(c.Id)))
+                    .Select(c => new { c.Email, c.ExtendedData })
+                    .ToListAsync(cancellationToken))
+                    .Select(c => (c.Email, c.ExtendedData))
+                    .ToList();
             }
             else
             {
                 customerCount = await db.Customers.AsNoTracking().CountAsync(c => !c.IsAnonymized, cancellationToken);
                 addressCount = await db.CustomerAddresses.AsNoTracking().CountAsync(cancellationToken);
+                unlinkedCustomers = (await db.Customers.AsNoTracking()
+                    .Where(c => !c.IsAnonymized && c.MemberKey == null)
+                    .Select(c => new { c.Email, c.ExtendedData })
+                    .ToListAsync(cancellationToken))
+                    .Select(c => (c.Email, c.ExtendedData))
+                    .ToList();
             }
+
+            var pendingActivationCustomerCount = unlinkedCustomers.Count(c =>
+                IsInvitableActivationEmail(c.Email, c.ExtendedData));
 
             var scopedRuns = db.DataSyncRuns.AsNoTracking().ApplyStoreScope(storeContext, r => r.StoreId);
             var recentRuns = await scopedRuns
@@ -151,6 +183,10 @@ public class DataSyncService(
                 .Distinct()
                 .CountAsync(cancellationToken);
 
+            var reviewCount = await db.ProductReviews.AsNoTracking()
+                .ApplyStoreScope(storeContext, r => r.StoreId)
+                .CountAsync(cancellationToken);
+
             var activeRunEntity = recentRuns.FirstOrDefault(r => r.Status is DataSyncRunStatus.Running or DataSyncRunStatus.Queued);
 
             return new DataSyncMigrationOverviewDto
@@ -158,10 +194,13 @@ public class DataSyncService(
                 ProductRootCount = rootCount,
                 VariantCount = variantCount,
                 WarehouseCount = warehouses.Count,
+                ShippingOptionCount = shippingOptionCount,
                 CustomerCount = customerCount,
                 CustomerAddressCount = addressCount,
+                PendingActivationCustomerCount = pendingActivationCustomerCount,
                 TotalInvoiceCount = totalInvoiceCount,
                 ImportedInvoiceCount = importedInvoiceCount,
+                ReviewCount = reviewCount,
                 StoreCurrencyCode = storeSettings.Merchello.StoreCurrencyCode,
                 InvoiceNumberPrefix = storeSettings.Merchello.InvoiceNumberPrefix,
                 IsSimpleMode = warehouses.Count <= 1,
@@ -335,6 +374,12 @@ public class DataSyncService(
             return result;
         }
 
+        if (session.Status == DataSyncSessionStatus.Committed)
+        {
+            result.AddErrorMessage("Cannot modify a session that has already been committed.");
+            return result;
+        }
+
         var entityChanged = request.EntityType.HasValue && request.EntityType.Value != session.EntityType;
         var adapterChanged = !string.IsNullOrWhiteSpace(request.SourceAdapterAlias) &&
                              !string.Equals(request.SourceAdapterAlias, session.SourceAdapterAlias, StringComparison.OrdinalIgnoreCase);
@@ -374,18 +419,14 @@ public class DataSyncService(
         }
 
         await RevalidateAndPersistSessionAsync(session, document, mappings, options, overrides, cancellationToken);
-        using (var writeScope = efCoreScopeProvider.CreateScope())
+        var updatedSession = await TryPersistMutableSessionUpdateAsync(sessionId, session, cancellationToken);
+        if (updatedSession == null)
         {
-            await writeScope.ExecuteWithContextAsync(async db =>
-            {
-                db.DataSyncSessions.Update(session);
-                await db.SaveChangesAsync(cancellationToken);
-                return true;
-            });
-            writeScope.Complete();
+            result.AddErrorMessage("Cannot modify a session that has already been committed.");
+            return result;
         }
 
-        result.ResultObject = MapSessionDto(session);
+        result.ResultObject = MapSessionDto(updatedSession);
         return result;
     }
 
@@ -410,6 +451,12 @@ public class DataSyncService(
         if (session == null)
         {
             result.AddErrorMessage("Session not found.");
+            return result;
+        }
+
+        if (session.Status == DataSyncSessionStatus.Committed)
+        {
+            result.AddErrorMessage("Cannot modify a session that has already been committed.");
             return result;
         }
 
@@ -446,18 +493,14 @@ public class DataSyncService(
         }
 
         await RevalidateAndPersistSessionAsync(session, document, mappings, options, overrides, cancellationToken);
-        using (var writeScope = efCoreScopeProvider.CreateScope())
+        var updatedSession = await TryPersistMutableSessionUpdateAsync(sessionId, session, cancellationToken);
+        if (updatedSession == null)
         {
-            await writeScope.ExecuteWithContextAsync(async db =>
-            {
-                db.DataSyncSessions.Update(session);
-                await db.SaveChangesAsync(cancellationToken);
-                return true;
-            });
-            writeScope.Complete();
+            result.AddErrorMessage("Cannot modify a session that has already been committed.");
+            return result;
         }
 
-        result.ResultObject = MapSessionDto(session);
+        result.ResultObject = MapSessionDto(updatedSession);
         return result;
     }
 
@@ -487,6 +530,12 @@ public class DataSyncService(
         if (session == null)
         {
             result.AddErrorMessage("Session not found.");
+            return result;
+        }
+
+        if (session.Status == DataSyncSessionStatus.Committed)
+        {
+            result.AddErrorMessage("Cannot modify a session that has already been committed.");
             return result;
         }
 
@@ -520,18 +569,14 @@ public class DataSyncService(
         }
 
         await RevalidateAndPersistSessionAsync(session, document, mappings, options, overrides, cancellationToken);
-        using (var writeScope = efCoreScopeProvider.CreateScope())
+        var updatedSession = await TryPersistMutableSessionUpdateAsync(sessionId, session, cancellationToken);
+        if (updatedSession == null)
         {
-            await writeScope.ExecuteWithContextAsync(async db =>
-            {
-                db.DataSyncSessions.Update(session);
-                await db.SaveChangesAsync(cancellationToken);
-                return true;
-            });
-            writeScope.Complete();
+            result.AddErrorMessage("Cannot modify a session that has already been committed.");
+            return result;
         }
 
-        result.ResultObject = MapSessionDto(session);
+        result.ResultObject = MapSessionDto(updatedSession);
         return result;
     }
 
@@ -578,6 +623,8 @@ public class DataSyncService(
             DataSyncEntityType.Inventory => "Sku",
             DataSyncEntityType.Customers => "Email",
             DataSyncEntityType.Orders => "OrderNumber",
+            DataSyncEntityType.Shipping => "OptionName",
+            DataSyncEntityType.Reviews => "ProductHandle",
             _ => "Handle"
         };
 
@@ -731,14 +778,22 @@ public class DataSyncService(
             return result;
         }
 
-        var run = runFactory.CreateImportRun(session, session.OptionsJson, requestedByUserId, requestedByUserName);
+        var committedSnapshotJson = JsonSerializer.Serialize(
+            new DataSyncCommittedRunSnapshot(
+                IsSnapshot: true,
+                Options: options,
+                ColumnMappings: mappings,
+                CellOverrides: overrides),
+            JsonOptions);
+
+        var run = runFactory.CreateImportRun(session, committedSnapshotJson, requestedByUserId, requestedByUserName);
         run.StoreId ??= storeContext?.GetStampStoreId();
         var nowUtc = DateTime.UtcNow;
 
         bool committed;
         using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            committed = await writeScope.ExecuteWithContextAsync(async db =>
+            committed = await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var updatedRows = await db.DataSyncSessions
                     .ApplyStoreScope(storeContext, s => s.StoreId)
@@ -799,7 +854,7 @@ public class DataSyncService(
             storeId: storeContext?.GetStampStoreId());
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync(async db =>
+        await scope.ExecuteWriteWithContextAsync(async db =>
         {
             db.DataSyncRuns.Add(run);
             await db.SaveChangesAsync(cancellationToken);
@@ -941,7 +996,7 @@ public class DataSyncService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            run = await scope.ExecuteWithContextAsync(async db =>
+            run = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var tracked = await db.DataSyncRuns
                     .ApplyStoreScope(storeContext, r => r.StoreId)
@@ -1010,7 +1065,7 @@ public class DataSyncService(
 
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                (run, records, revertClaimedInDb) = await scope.ExecuteWithContextAsync(async db =>
+                (run, records, revertClaimedInDb) = await scope.ExecuteWriteWithContextAsync(async db =>
                 {
                     var r = await db.DataSyncRuns
                         .ApplyStoreScope(storeContext, x => x.StoreId)
@@ -1103,7 +1158,7 @@ public class DataSyncService(
             tally.Skip(
                 "created record(s) of a kind that cannot be reverted",
                 records.Count(r => r.Action == DataSyncRecordAction.Created &&
-                                   r.EntityKind is not ("Invoice" or "Customer" or "ProductRoot")));
+                                   r.EntityKind is not ("Invoice" or "Customer" or "ProductRoot" or "ShippingOption" or "Warehouse" or "ProductReview" or "PriceList")));
 
             // 1. Revert created Invoices first (cascades Orders, LineItems, Shipments and the payments the import created).
             //    An invoice that gained payments, shipments, returns or subscription links after the import is kept:
@@ -1119,7 +1174,7 @@ public class DataSyncService(
                 int keptInvoices;
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    (removedInvoices, keptInvoices) = await scope.ExecuteWithContextAsync(async db =>
+                    (removedInvoices, keptInvoices) = await scope.ExecuteWriteWithContextAsync(async db =>
                     {
                         var removed = 0;
                         var kept = 0;
@@ -1530,12 +1585,273 @@ public class DataSyncService(
                 tally.Note("HS codes and package dimensions set by the import are not restored.");
             }
 
+            // 5. Revert created ShippingOptions (only when no Order references them)
+            var createdShippingOptionIds = records
+                .Where(r => r.EntityKind == "ShippingOption" && r.Action == DataSyncRecordAction.Created)
+                .Select(r => r.EntityId)
+                .Distinct()
+                .ToList();
+
+            var removedAnyShippingOption = false;
+            if (createdShippingOptionIds.Count > 0)
+            {
+                int removedOptions;
+                int keptOptions;
+                using (var scope = efCoreScopeProvider.CreateScope())
+                {
+                    (removedOptions, keptOptions) = await scope.ExecuteWriteWithContextAsync(async db =>
+                    {
+                        var removed = 0;
+                        var kept = 0;
+                        foreach (var chunk in createdShippingOptionIds.Chunk(100))
+                        {
+                            var referencedIds = (await db.Orders.AsNoTracking()
+                                    .Where(o => chunk.Contains(o.ShippingOptionId))
+                                    .Select(o => o.ShippingOptionId)
+                                    .Distinct()
+                                    .ToListAsync(cancellationToken))
+                                .ToHashSet();
+
+                            var optionsToCheck = await db.ShippingOptions
+                                .Where(o => chunk.Contains(o.Id))
+                                .ToListAsync(cancellationToken);
+
+                            foreach (var opt in optionsToCheck)
+                            {
+                                if (referencedIds.Contains(opt.Id))
+                                {
+                                    kept++;
+                                    continue;
+                                }
+
+                                db.ShippingOptions.Remove(opt);
+                                removed++;
+                            }
+                        }
+
+                        await db.SaveChangesAsync(cancellationToken);
+                        return (removed, kept);
+                    });
+                    scope.Complete();
+                }
+
+                removedAnyShippingOption = removedOptions > 0;
+                tally.Reverted += removedOptions;
+                tally.Skip("imported shipping option(s) already referenced by orders", keptOptions);
+                claimRefreshedUtc = await KeepRevertClaimAliveAsync(runId, claimRefreshedUtc, cancellationToken);
+            }
+
+            // 6. Revert auto-created Warehouses (only when zero shipping options, stock, product links, or orders reference them)
+            var createdWarehouseIds = records
+                .Where(r => r.EntityKind == "Warehouse" && r.Action == DataSyncRecordAction.Created)
+                .Select(r => r.EntityId)
+                .Distinct()
+                .ToList();
+
+            if (createdWarehouseIds.Count > 0)
+            {
+                int removedWarehouses;
+                int keptWarehouses;
+                using (var scope = efCoreScopeProvider.CreateScope())
+                {
+                    (removedWarehouses, keptWarehouses) = await scope.ExecuteWriteWithContextAsync(async db =>
+                    {
+                        var removed = 0;
+                        var kept = 0;
+                        foreach (var chunk in createdWarehouseIds.Chunk(100))
+                        {
+                            var protectedIds = new HashSet<Guid>();
+                            foreach (var id in await db.ShippingOptions.AsNoTracking()
+                                .Where(o => chunk.Contains(o.WarehouseId))
+                                .Select(o => o.WarehouseId).Distinct().ToListAsync(cancellationToken))
+                            {
+                                protectedIds.Add(id);
+                            }
+
+                            foreach (var id in await db.Orders.AsNoTracking()
+                                .Where(o => chunk.Contains(o.WarehouseId))
+                                .Select(o => o.WarehouseId).Distinct().ToListAsync(cancellationToken))
+                            {
+                                protectedIds.Add(id);
+                            }
+
+                            foreach (var id in await db.ProductWarehouses.AsNoTracking()
+                                .Where(pw => chunk.Contains(pw.WarehouseId))
+                                .Select(pw => pw.WarehouseId).Distinct().ToListAsync(cancellationToken))
+                            {
+                                protectedIds.Add(id);
+                            }
+
+                            foreach (var id in await db.ProductRootWarehouses.AsNoTracking()
+                                .Where(prw => chunk.Contains(prw.WarehouseId))
+                                .Select(prw => prw.WarehouseId).Distinct().ToListAsync(cancellationToken))
+                            {
+                                protectedIds.Add(id);
+                            }
+
+                            var warehousesToCheck = await db.Warehouses
+                                .Where(w => chunk.Contains(w.Id))
+                                .ToListAsync(cancellationToken);
+
+                            foreach (var wh in warehousesToCheck)
+                            {
+                                if (protectedIds.Contains(wh.Id))
+                                {
+                                    kept++;
+                                    continue;
+                                }
+
+                                db.Warehouses.Remove(wh);
+                                removed++;
+                            }
+                        }
+
+                        await db.SaveChangesAsync(cancellationToken);
+                        return (removed, kept);
+                    });
+                    scope.Complete();
+                }
+
+                tally.Reverted += removedWarehouses;
+                tally.Skip("auto-created warehouse(s) still referenced by shipping options, products, or orders", keptWarehouses);
+                claimRefreshedUtc = await KeepRevertClaimAliveAsync(runId, claimRefreshedUtc, cancellationToken);
+            }
+
+            if (removedAnyShippingOption && cacheService != null)
+            {
+                await cacheService.RemoveByTagAsync(Constants.CacheTags.ShippingQuotes, cancellationToken);
+            }
+
+            // 7. Revert created ProductReviews
+            var createdReviewIds = records
+                .Where(r => r.EntityKind == "ProductReview" && r.Action == DataSyncRecordAction.Created)
+                .Select(r => r.EntityId)
+                .Distinct()
+                .ToList();
+
+            if (createdReviewIds.Count > 0)
+            {
+                int removedReviews;
+                using (var scope = efCoreScopeProvider.CreateScope())
+                {
+                    removedReviews = await scope.ExecuteWriteWithContextAsync(async db =>
+                    {
+                        var removed = 0;
+                        foreach (var chunk in createdReviewIds.Chunk(100))
+                        {
+                            var reviewsToRemove = await db.ProductReviews
+                                .Where(r => chunk.Contains(r.Id))
+                                .ToListAsync(cancellationToken);
+                            if (reviewsToRemove.Count > 0)
+                            {
+                                db.ProductReviews.RemoveRange(reviewsToRemove);
+                                removed += reviewsToRemove.Count;
+                            }
+                        }
+
+                        await db.SaveChangesAsync(cancellationToken);
+                        return removed;
+                    });
+                    scope.Complete();
+                }
+
+                tally.Reverted += removedReviews;
+                if (removedReviews > 0 && cacheService != null)
+                {
+                    await cacheService.RemoveByTagAsync(Constants.CacheTags.Reviews, cancellationToken);
+                }
+
+                claimRefreshedUtc = await KeepRevertClaimAliveAsync(runId, claimRefreshedUtc, cancellationToken);
+            }
+
+            // 8. Revert auto-created PriceLists (only if they have no remaining entries for surviving products)
+            var createdPriceListIds = records
+                .Where(r => r.EntityKind == "PriceList" && r.Action == DataSyncRecordAction.Created)
+                .Select(r => r.EntityId)
+                .Distinct()
+                .ToList();
+
+            if (createdPriceListIds.Count > 0)
+            {
+                int removedPriceLists;
+                int keptPriceLists;
+                int removedOrphanedEntries;
+                using (var scope = efCoreScopeProvider.CreateScope())
+                {
+                    (removedPriceLists, keptPriceLists, removedOrphanedEntries) = await scope.ExecuteWriteWithContextAsync(async db =>
+                    {
+                        var removed = 0;
+                        var kept = 0;
+                        var orphanedRemoved = 0;
+                        var priceLists = await db.PriceLists
+                            .Include(pl => pl.Entries)
+                            .Where(pl => createdPriceListIds.Contains(pl.Id))
+                            .ToListAsync(cancellationToken);
+
+                        var allProductIds = priceLists
+                            .SelectMany(pl => pl.Entries.Select(e => e.ProductId))
+                            .Distinct()
+                            .ToList();
+                        var existingProductIds = new HashSet<Guid>();
+                        foreach (var chunk in allProductIds.Chunk(500))
+                        {
+                            var chunkIds = chunk.ToList();
+                            var foundIds = await db.Products.AsNoTracking()
+                                .Where(p => chunkIds.Contains(p.Id))
+                                .Select(p => p.Id)
+                                .ToListAsync(cancellationToken);
+                            foreach (var id in foundIds)
+                            {
+                                existingProductIds.Add(id);
+                            }
+                        }
+
+                        foreach (var pl in priceLists)
+                        {
+                            if (pl.Entries.Any(e => existingProductIds.Contains(e.ProductId)))
+                            {
+                                // Clean up orphaned PriceListEntries belonging to products deleted during this revert
+                                var orphanedEntries = pl.Entries.Where(e => !existingProductIds.Contains(e.ProductId)).ToList();
+                                if (orphanedEntries.Count > 0)
+                                {
+                                    db.PriceListEntries.RemoveRange(orphanedEntries);
+                                    orphanedRemoved += orphanedEntries.Count;
+                                }
+
+                                kept++;
+                                continue;
+                            }
+
+                            db.PriceLists.Remove(pl);
+                            removed++;
+                        }
+
+                        await db.SaveChangesAsync(cancellationToken);
+                        return (removed, kept, orphanedRemoved);
+                    });
+                    scope.Complete();
+                }
+
+                tally.Reverted += removedPriceLists;
+                if (keptPriceLists > 0)
+                {
+                    tally.Skip("price list(s) with active entries on surviving products", keptPriceLists);
+                }
+
+                if ((removedPriceLists > 0 || removedOrphanedEntries > 0) && cacheService != null)
+                {
+                    await cacheService.RemoveByTagAsync(Constants.CacheTags.PriceLists, cancellationToken);
+                }
+
+                claimRefreshedUtc = await KeepRevertClaimAliveAsync(runId, claimRefreshedUtc, cancellationToken);
+            }
+
             // Update run status to Reverted. There is no "partially reverted" status, so the stage message and the
             // summary carry the truth: how many records were rolled back and how many could not be, and why.
             var stageMessage = tally.BuildStageMessage();
             using (var updateScope = efCoreScopeProvider.CreateScope())
             {
-                await updateScope.ExecuteWithContextAsync(async db =>
+                await updateScope.ExecuteWriteWithContextAsync(async db =>
                 {
                     var tracked = await db.DataSyncRuns.FirstAsync(r => r.Id == runId, cancellationToken);
                     tracked.Status = DataSyncRunStatus.Reverted;
@@ -1569,7 +1885,7 @@ public class DataSyncService(
                 try
                 {
                     using var resetScope = efCoreScopeProvider.CreateScope();
-                    await resetScope.ExecuteWithContextAsync(async db =>
+                    await resetScope.ExecuteWriteWithContextAsync(async db =>
                     {
                         await db.DataSyncRuns
                             .Where(x => x.Id == runId && x.Status != DataSyncRunStatus.Reverted)
@@ -1636,6 +1952,16 @@ public class DataSyncService(
         DataSyncEntityType? entityType,
         CancellationToken cancellationToken = default)
     {
+        Guid? defaultStoreId = null;
+        if (storeContext is { IsAllStoresScope: true } && multiStoreService != null)
+        {
+            var filter = storeContext.GetScopeFilter();
+            if (!filter.IsUnrestrictedAllStores && filter.AllowedStoreIds != null)
+            {
+                defaultStoreId = (await multiStoreService.GetDefaultStoreAsync(cancellationToken))?.Id;
+            }
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var presets = await scope.ExecuteWithContextAsync(async db =>
         {
@@ -1650,7 +1976,7 @@ public class DataSyncService(
         scope.Complete();
 
         return presets
-            .Where(p => MatchesPresetStoreScope(p.Name, storeContext))
+            .Where(p => MatchesPresetStoreScope(p.Name, storeContext, defaultStoreId))
             .Select(p => new DataSyncMappingPresetDto
             {
                 Id = p.Id,
@@ -1682,6 +2008,12 @@ public class DataSyncService(
         }
 
         var trimmedName = request.Name.Trim();
+        if (TryParsePresetStoreOwner(trimmedName, out _))
+        {
+            result.AddErrorMessage("Preset name cannot start with a reserved store prefix.");
+            return result;
+        }
+
         var scopedStorageName = ApplyPresetStorePrefix(trimmedName, storeContext);
         if (scopedStorageName.Length > 200)
         {
@@ -1693,7 +2025,7 @@ public class DataSyncService(
         var optionsJson = request.Options != null ? JsonSerializer.Serialize(request.Options, JsonOptions) : null;
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var saved = await scope.ExecuteWithContextAsync(async db =>
+        var saved = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var existing = await db.DataSyncMappingPresets
                 .FirstOrDefaultAsync(p => p.EntityType == request.EntityType && p.Name == scopedStorageName, cancellationToken);
@@ -1738,7 +2070,7 @@ public class DataSyncService(
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var deleted = await scope.ExecuteWithContextAsync(async db =>
+        var deleted = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var preset = await db.DataSyncMappingPresets.FirstOrDefaultAsync(p => p.Id == presetId, cancellationToken);
             if (preset == null || !MatchesPresetStoreScope(preset.Name, storeContext))
@@ -1781,11 +2113,24 @@ public class DataSyncService(
                Guid.TryParseExact(storageName.AsSpan(2, 32), "N", out storeId);
     }
 
-    private static bool MatchesPresetStoreScope(string storageName, IStoreContext? ctx)
+    private static bool MatchesPresetStoreScope(string storageName, IStoreContext? ctx, Guid? defaultStoreId = null)
     {
         if (ctx is { IsAllStoresScope: true })
         {
-            return true;
+            var filter = ctx.GetScopeFilter();
+            if (filter.IsUnrestrictedAllStores || filter.AllowedStoreIds == null)
+            {
+                return true;
+            }
+
+            if (TryParsePresetStoreOwner(storageName, out var ownerStoreId))
+            {
+                return filter.AllowedStoreIds.Contains(ownerStoreId);
+            }
+
+            // Unprefixed presets belong to the default store
+            return filter.AllowedIncludesDefault ||
+                   (defaultStoreId.HasValue && filter.AllowedStoreIds.Contains(defaultStoreId.Value));
         }
 
         var prefix = ResolvePresetStorePrefix(ctx);
@@ -1805,8 +2150,16 @@ public class DataSyncService(
         return prefix != null ? $"{prefix}{clean}" : clean;
     }
 
-    private static string StripPresetStorePrefix(string storageName) =>
-        TryParsePresetStoreOwner(storageName, out _) ? storageName[35..] : storageName;
+    private static string StripPresetStorePrefix(string storageName)
+    {
+        var current = storageName;
+        while (TryParsePresetStoreOwner(current, out _))
+        {
+            current = current[35..];
+        }
+
+        return current;
+    }
 
     public (byte[] Bytes, string FileName) GenerateTemplateCsv(DataSyncEntityType entityType)
     {
@@ -1904,6 +2257,71 @@ public class DataSyncService(
                 },
                 "merchello-customers-template.csv"),
 
+            DataSyncEntityType.Shipping => (
+                new[]
+                {
+                    "Shipping Option", "Warehouse / Location", "Profile", "Zone", "Country Code", "State / Province Code",
+                    "Rate Type", "Rate", "Currency", "Rate Mode",
+                    "Min Order Value", "Max Order Value", "Min Weight (kg)", "Max Weight (kg)",
+                    "Min Quantity", "Max Quantity", "Min Delivery Days", "Max Delivery Days",
+                    "Next Day", "Enabled", "Provider", "Service Code", "Description"
+                },
+                new Dictionary<string, string?>
+                {
+                    ["Shipping Option"] = "Standard Shipping",
+                    ["Warehouse / Location"] = "Main Warehouse",
+                    ["Profile"] = "General profile",
+                    ["Zone"] = "Domestic",
+                    ["Country Code"] = "GB",
+                    ["State / Province Code"] = "",
+                    ["Rate Type"] = "flat",
+                    ["Rate"] = "4.99",
+                    ["Currency"] = "GBP",
+                    ["Rate Mode"] = "fixed",
+                    ["Min Order Value"] = "",
+                    ["Max Order Value"] = "",
+                    ["Min Weight (kg)"] = "",
+                    ["Max Weight (kg)"] = "",
+                    ["Min Quantity"] = "",
+                    ["Max Quantity"] = "",
+                    ["Min Delivery Days"] = "2",
+                    ["Max Delivery Days"] = "4",
+                    ["Next Day"] = "false",
+                    ["Enabled"] = "true",
+                    ["Provider"] = "flat-rate",
+                    ["Service Code"] = "",
+                    ["Description"] = "2-4 business days"
+                },
+                "merchello-shipping-template.csv"),
+
+            DataSyncEntityType.Reviews => (
+                new[]
+                {
+                    "title", "body", "rating", "review_date", "source", "curated",
+                    "reviewer_name", "reviewer_email", "product_id", "product_handle",
+                    "reply", "reply_date", "picture_urls", "location", "metaobject_handle", "status"
+                },
+                new Dictionary<string, string?>
+                {
+                    ["title"] = "Outstanding quality and fast delivery",
+                    ["body"] = "Fits perfectly and arrived the very next day. Highly recommended!",
+                    ["rating"] = "5",
+                    ["review_date"] = "2025-02-10 14:30:00 UTC",
+                    ["source"] = "email",
+                    ["curated"] = "ok",
+                    ["reviewer_name"] = "Alex Morgan",
+                    ["reviewer_email"] = "alex.morgan@example.com",
+                    ["product_id"] = "",
+                    ["product_handle"] = "sample-product",
+                    ["reply"] = "Thank you for the wonderful feedback, Alex!",
+                    ["reply_date"] = "2025-02-11 09:00:00 UTC",
+                    ["picture_urls"] = "",
+                    ["location"] = "London, UK",
+                    ["metaobject_handle"] = "review-sample-001",
+                    ["status"] = "Published"
+                },
+                "merchello-reviews-template.csv"),
+
             _ => (
                 new[]
                 {
@@ -1996,7 +2414,7 @@ public class DataSyncService(
         Guid? claimedRunId;
         using (var claimScope = efCoreScopeProvider.CreateScope())
         {
-            claimedRunId = await claimScope.ExecuteWithContextAsync(async db =>
+            claimedRunId = await claimScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var queuedRuns = await db.DataSyncRuns
                     .AsNoTracking()
@@ -2097,7 +2515,7 @@ public class DataSyncService(
         var cutoff = DateTime.UtcNow.AddMinutes(-Math.Max(10, _settings.StaleRunTimeoutMinutes));
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var count = await scope.ExecuteWithContextAsync(async db =>
+        var count = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var stale = await db.DataSyncRuns
                 .Where(r => r.Status == DataSyncRunStatus.Running &&
@@ -2133,7 +2551,7 @@ public class DataSyncService(
         int removed;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            removed = await scope.ExecuteWithContextAsync(async db =>
+            removed = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var expiredSessions = await db.DataSyncSessions
                     .Where(s => s.DateUpdatedUtc < sessionCutoff && s.Status != DataSyncSessionStatus.Committed)
@@ -2283,7 +2701,7 @@ public class DataSyncService(
         await RevalidateAndPersistSessionAsync(session, document, mappings, defaultOptions, [], cancellationToken);
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync(async db =>
+        await scope.ExecuteWriteWithContextAsync(async db =>
         {
             db.DataSyncSessions.Add(session);
             await db.SaveChangesAsync(cancellationToken);
@@ -2318,9 +2736,60 @@ public class DataSyncService(
         session.FileHealthJson = JsonSerializer.Serialize(document.FileHealth, JsonOptions);
         session.LastValidationJson = JsonSerializer.Serialize(validation, JsonOptions);
         session.DryRunPreviewJson = JsonSerializer.Serialize(preview, JsonOptions);
-        session.Status = DataSyncSessionStatus.Validated;
+        if (session.Status != DataSyncSessionStatus.Committed)
+        {
+            session.Status = DataSyncSessionStatus.Validated;
+        }
+
         session.DateUpdatedUtc = DateTime.UtcNow;
     }
+
+    private async Task<DataSyncSession?> TryPersistMutableSessionUpdateAsync(
+        Guid sessionId,
+        DataSyncSession updatedState,
+        CancellationToken cancellationToken)
+    {
+        using var writeScope = efCoreScopeProvider.CreateScope();
+        var persisted = await writeScope.ExecuteWriteWithContextAsync(async db =>
+        {
+            var tracked = await db.DataSyncSessions
+                .ApplyStoreScope(storeContext, s => s.StoreId)
+                .FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken);
+
+            if (tracked == null || tracked.Status == DataSyncSessionStatus.Committed)
+            {
+                return null;
+            }
+
+            tracked.EntityType = updatedState.EntityType;
+            tracked.SourceAdapterAlias = updatedState.SourceAdapterAlias;
+            tracked.DetectedEncoding = updatedState.DetectedEncoding;
+            tracked.HasBom = updatedState.HasBom;
+            tracked.DetectedDelimiter = updatedState.DetectedDelimiter;
+            tracked.TotalRows = updatedState.TotalRows;
+            tracked.DistinctEntityCount = updatedState.DistinctEntityCount;
+            tracked.HeadersJson = updatedState.HeadersJson;
+            tracked.ColumnMappingsJson = updatedState.ColumnMappingsJson;
+            tracked.CellOverridesJson = updatedState.CellOverridesJson;
+            tracked.OptionsJson = updatedState.OptionsJson;
+            tracked.FileHealthJson = updatedState.FileHealthJson;
+            tracked.LastValidationJson = updatedState.LastValidationJson;
+            tracked.DryRunPreviewJson = updatedState.DryRunPreviewJson;
+            tracked.Status = updatedState.Status;
+            tracked.DateUpdatedUtc = updatedState.DateUpdatedUtc;
+
+            await db.SaveChangesAsync(cancellationToken);
+            return tracked;
+        });
+        writeScope.Complete();
+        return persisted;
+    }
+
+    private sealed record DataSyncCommittedRunSnapshot(
+        bool IsSnapshot,
+        DataSyncImportOptionsDto? Options,
+        List<DataSyncColumnMappingDto>? ColumnMappings,
+        List<DataSyncCellOverrideDto>? CellOverrides);
 
     private async Task ExecuteImportRunAsync(DataSyncRun run, CancellationToken ct)
     {
@@ -2339,9 +2808,22 @@ public class DataSyncService(
             scope.Complete();
         }
 
-        var options = DeserializeOrDefault<DataSyncImportOptionsDto>(session?.OptionsJson ?? run.OptionsJson) ?? new DataSyncImportOptionsDto();
-        var overrides = DeserializeOrDefault<List<DataSyncCellOverrideDto>>(session?.CellOverridesJson) ?? [];
-        var mappings = DeserializeOrDefault<List<DataSyncColumnMappingDto>>(session?.ColumnMappingsJson) ?? [];
+        var committedSnapshot = DeserializeOrDefault<DataSyncCommittedRunSnapshot>(run.OptionsJson);
+        DataSyncImportOptionsDto options;
+        List<DataSyncCellOverrideDto> overrides;
+        List<DataSyncColumnMappingDto> mappings;
+        if (committedSnapshot is { IsSnapshot: true })
+        {
+            options = committedSnapshot.Options ?? new DataSyncImportOptionsDto();
+            overrides = committedSnapshot.CellOverrides ?? [];
+            mappings = committedSnapshot.ColumnMappings ?? [];
+        }
+        else
+        {
+            options = DeserializeOrDefault<DataSyncImportOptionsDto>(session?.OptionsJson ?? run.OptionsJson) ?? new DataSyncImportOptionsDto();
+            overrides = DeserializeOrDefault<List<DataSyncCellOverrideDto>>(session?.CellOverridesJson) ?? [];
+            mappings = DeserializeOrDefault<List<DataSyncColumnMappingDto>>(session?.ColumnMappingsJson) ?? [];
+        }
 
         var document = await LoadAndParseSessionDocumentAsync(run.InputFilePath ?? session?.ArtifactFilePath, options, overrides, ct);
         if (document == null)
@@ -2456,7 +2938,7 @@ public class DataSyncService(
 
         using (var saveScope = efCoreScopeProvider.CreateScope())
         {
-            await saveScope.ExecuteWithContextAsync(async db =>
+            await saveScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var tracked = await db.DataSyncRuns.FirstAsync(r => r.Id == run.Id, ct);
                 tracked.Status = finalStatus;
@@ -2565,7 +3047,7 @@ public class DataSyncService(
 
         using (var saveScope = efCoreScopeProvider.CreateScope())
         {
-            await saveScope.ExecuteWithContextAsync(async db =>
+            await saveScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var tracked = await db.DataSyncRuns.FirstAsync(r => r.Id == run.Id, ct);
                 tracked.Status = DataSyncRunStatus.Completed;
@@ -2602,7 +3084,7 @@ public class DataSyncService(
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync(async db =>
+            await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var tracked = await db.DataSyncRuns.FirstOrDefaultAsync(r => r.Id == progress.RunId, ct);
                 if (tracked == null || tracked.Status != DataSyncRunStatus.Running)
@@ -2639,7 +3121,7 @@ public class DataSyncService(
         DataSyncRun? run;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            run = await scope.ExecuteWithContextAsync(async db =>
+            run = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var tracked = await db.DataSyncRuns.FirstOrDefaultAsync(r => r.Id == runId, ct);
                 if (tracked == null)
@@ -2868,7 +3350,7 @@ public class DataSyncService(
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync(async db => await db.DataSyncRuns
+        await scope.ExecuteWriteWithContextAsync(async db => await db.DataSyncRuns
             .Where(x => x.Id == runId && x.Status != DataSyncRunStatus.Reverted)
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.RevertedAtUtc, nowUtc), cancellationToken));
         scope.Complete();
@@ -2888,6 +3370,10 @@ public class DataSyncService(
         "Customer" => "customer",
         "ProductRoot" => "product",
         "Invoice" => "invoice",
+        "ShippingOption" => "shipping option",
+        "Warehouse" => "warehouse",
+        "ProductReview" => "product review",
+        "PriceList" => "price list",
         _ => entityKind
     };
 
@@ -3094,7 +3580,7 @@ public class DataSyncService(
                 .ToList();
 
             using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync(async db =>
+            await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var existingIds = (await db.DataSyncRunRecords
                     .AsNoTracking()
@@ -3118,5 +3604,33 @@ public class DataSyncService(
         {
             logger.LogWarning(ex, "Failed to persist partial rollback records for DataSync run {RunId}.", runId);
         }
+    }
+
+    private static bool IsInvitableActivationEmail(string? email, Dictionary<string, object>? extendedData)
+    {
+        if (string.IsNullOrWhiteSpace(email) || !DataSyncHelpers.IsValidEmail(email))
+        {
+            return false;
+        }
+
+        var trimmed = email.Trim();
+        if (trimmed.EndsWith("@imported.local", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.EndsWith(".invalid", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (extendedData != null &&
+            extendedData.TryGetValue("DataSync:SynthesizedEmail", out var synRaw))
+        {
+            var unwrapped = synRaw.UnwrapJsonElement();
+            if (unwrapped is true ||
+                (unwrapped is string s && s.Equals("true", StringComparison.OrdinalIgnoreCase)))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

@@ -9,6 +9,9 @@ export interface StoreConfigSettingsSnapshotDto {
   pricesIncludeTax: boolean;
   shippingPricesIncludeTax: boolean;
   freezeBasketPrices: boolean;
+  priceFreezeDurationMinutes?: number | null;
+  enableCrossBorderDynamicVat?: boolean | null;
+  homeTaxCountryCode?: string | null;
   showStockLevels: boolean;
   lowStockThreshold: number;
   invoiceNumberPrefix: string;
@@ -16,7 +19,17 @@ export interface StoreConfigSettingsSnapshotDto {
   orderRoundingMode: string;
   taxCalculationSource: string;
   measurementSystem: string;
-  headlessCatalogRequireApiKey: boolean;
+  discountSelectionMode?: string | null;
+  storeMode?: string | null;
+  headlessCatalogRequireApiKey?: boolean | null;
+  checkout?: Record<string, unknown> | null;
+  policies?: Record<string, unknown> | null;
+  abandonedCheckout?: Record<string, unknown> | null;
+  invoiceReminders?: Record<string, unknown> | null;
+  reviews?: Record<string, unknown> | null;
+  returns?: Record<string, unknown> | null;
+  backInStock?: Record<string, unknown> | null;
+  emailBranding?: Record<string, unknown> | null;
 }
 
 export interface StoreConfigSnapshotDto {
@@ -27,6 +40,7 @@ export interface StoreConfigSnapshotDto {
   taxGroups: unknown[];
   markets: unknown[];
   customOrderStatuses: unknown[];
+  returnReasons?: unknown[];
   documentTemplates: unknown[];
   emailTemplates: unknown[];
   providerMetadata: Array<{
@@ -65,6 +79,7 @@ export interface ConfigSyncImportRequestDto {
   includeCustomOrderStatuses?: boolean;
   includeDocumentTemplates?: boolean;
   includeEmailTemplates?: boolean;
+  includeReturnReasons?: boolean;
 }
 
 export function getDiffBadgeColor(changeType: string): "positive" | "warning" | "default" {

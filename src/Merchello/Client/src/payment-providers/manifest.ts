@@ -1,6 +1,24 @@
 
+import { MERCHELLO_PROVIDER_PAYMENTS_WORKSPACE_ALIAS } from "@providers/types/provider-category.types.js";
+import { MERCHELLO_PROVIDER_PAYMENTS_ENTITY_TYPE } from "@tree/types/tree.types.js";
+
 export const manifests: Array<UmbExtensionManifest> = [
-  // Workspace view for payment providers (under Providers workspace)
+  // Child workspace for payment providers (under Providers subtree)
+  {
+    type: "workspace",
+    kind: "routable",
+    alias: MERCHELLO_PROVIDER_PAYMENTS_WORKSPACE_ALIAS,
+    name: "Merchello Payment Providers Workspace",
+    api: () =>
+      import("@providers/contexts/provider-category-workspaces.js").then((m) => ({
+        api: m.MerchelloPaymentProvidersWorkspaceContext,
+      })),
+    meta: {
+      entityType: MERCHELLO_PROVIDER_PAYMENTS_ENTITY_TYPE,
+    },
+  },
+
+  // Workspace view for payment providers
   {
     type: "workspaceView",
     alias: "Merchello.Providers.PaymentProviders.View",
@@ -15,7 +33,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     conditions: [
       {
         alias: "Umb.Condition.WorkspaceAlias",
-        match: "Merchello.Providers.Workspace",
+        match: MERCHELLO_PROVIDER_PAYMENTS_WORKSPACE_ALIAS,
       },
     ],
   },

@@ -27,6 +27,8 @@ export const MERCHELLO_EVENTS = {
   OPEN_CART: "merchello:open-cart",
   COUNTRY_CHANGED: "merchello:country-changed",
   CURRENCY_CHANGED: "merchello:currency-changed",
+  SIGNED_OUT: "merchello:signed-out",
+  VAULT_SETUP_READY: "merchello:vault-setup-ready",
 } as const;
 
 export interface MerchelloStoreWindowConfig {
@@ -135,17 +137,15 @@ export function formatWidgetString(
 
 export function shouldFetchWidgetLocalization(explicitCulture?: string | null): boolean {
   if (explicitCulture?.trim()) return true;
-  const windowCulture = getWindowStoreConfig()?.culture?.trim();
-  if (windowCulture) {
-    const lc = windowCulture.toLowerCase();
-    return lc !== "en" && lc !== "en-gb";
+  const windowConfig = getWindowStoreConfig();
+  if (windowConfig?.strings && typeof windowConfig.strings === "object" && !Array.isArray(windowConfig.strings)) {
+    return true;
   }
-  if (typeof document !== "undefined") {
-    const docLang = document.documentElement?.lang?.trim();
-    if (docLang) {
-      const lc = docLang.toLowerCase();
-      return lc !== "en" && lc !== "en-gb";
-    }
+  if (windowConfig?.culture?.trim()) {
+    return true;
+  }
+  if (typeof document !== "undefined" && document.documentElement?.lang?.trim()) {
+    return true;
   }
   return false;
 }
@@ -154,6 +154,9 @@ export function resolveStorefrontLocalizationBase(apiBase: string): string {
   const base = apiBase.replace(/\/+$/, "");
   if (/\/storefront\/catalog$/i.test(base)) {
     return base.replace(/\/catalog$/i, "");
+  }
+  if (/\/storefront\/reviews$/i.test(base)) {
+    return base.replace(/\/reviews$/i, "");
   }
   if (/\/account$/i.test(base)) {
     return base.replace(/\/account$/i, "/storefront");
@@ -207,7 +210,10 @@ export async function fetchWidgetLocalization(
   const task = (async (): Promise<WidgetLocalizationResult | null> => {
     try {
       const res = await fetch(url, buildRequestInit(storeKey, credentials));
-      if (!res.ok) return null;
+      if (!res.ok) {
+        localizationCache.delete(cacheKey);
+        return null;
+      }
       const data = (await res.json().catch(() => null)) as {
         culture?: unknown;
         direction?: unknown;
@@ -221,6 +227,7 @@ export async function fetchWidgetLocalization(
         typeof data.strings !== "object" ||
         Array.isArray(data.strings)
       ) {
+        localizationCache.delete(cacheKey);
         return null;
       }
       const resolvedCulture = typeof data.culture === "string" && data.culture.trim() ? data.culture.trim() : targetCulture;
@@ -238,6 +245,7 @@ export async function fetchWidgetLocalization(
         strings: data.strings as Record<string, string>,
       };
     } catch {
+      localizationCache.delete(cacheKey);
       return null;
     }
   })();
@@ -404,6 +412,53 @@ export function resolveSafeUrl(url: string | null | undefined, allowRelative = t
   return resolveSafeExternalUrl(trimmed);
 }
 
+export function resolveSafeSameOriginUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.includes("\\") || /[\u0000-\u001F\u007F]/.test(trimmed)) {
+    return null;
+  }
+
+  const currentOrigin =
+    typeof window !== "undefined" && window.location?.origin && window.location.origin !== "null"
+      ? window.location.origin
+      : null;
+
+  if (trimmed.startsWith("/")) {
+    if (trimmed.startsWith("//")) return null;
+    const baseOrigin = currentOrigin ?? "https://merchello.local";
+    try {
+      const parsed = new URL(trimmed, baseOrigin);
+      if (parsed.origin !== baseOrigin || parsed.username || parsed.password) {
+        return null;
+      }
+      return trimmed;
+    } catch {
+      return null;
+    }
+  }
+
+  if (!currentOrigin) {
+    return null;
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      parsed.origin === currentOrigin &&
+      !parsed.username &&
+      !parsed.password
+    ) {
+      return parsed.href;
+    }
+  } catch {
+    // Invalid URL
+  }
+
+  return null;
+}
+
 export function resolveSafeImageUrl(url: string | null | undefined): string | null {
   if (!url) return null;
   const trimmed = url.trim();
@@ -454,6 +509,99 @@ export function dispatchMerchelloEvent<T = Record<string, unknown>>(name: string
   window.dispatchEvent(detail === undefined ? new CustomEvent(name) : new CustomEvent<T>(name, { detail }));
 }
 
+const externalScriptPromises = new Map<string, Promise<void>>();
+
+export function loadExternalScript(src: string, isReady?: () => boolean): Promise<void> {
+  const safeSrc = resolveSafeExternalUrl(src);
+  if (!safeSrc || !safeSrc.startsWith("https://")) {
+    return Promise.reject(new Error("Only HTTPS script URLs are supported."));
+  }
+
+  if (isReady?.()) {
+    return Promise.resolve();
+  }
+
+  const cached = externalScriptPromises.get(safeSrc);
+  if (cached) {
+    return cached;
+  }
+
+  if (typeof document === "undefined") {
+    return Promise.reject(new Error("Document is unavailable."));
+  }
+
+  const existing = Array.from(document.querySelectorAll<HTMLScriptElement>("script[src]")).find(
+    (s) => s.src === safeSrc || s.getAttribute("src") === safeSrc,
+  );
+  if (existing) {
+    if (existing.dataset.merchelloLoaded === "true") {
+      return Promise.resolve();
+    }
+
+    const pendingExisting = new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => {
+        existing.removeEventListener("load", onLoad);
+        existing.removeEventListener("error", onError);
+        if (timeoutId !== undefined) {
+          globalThis.clearTimeout(timeoutId);
+        }
+      };
+      const onLoad = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        existing.dataset.merchelloLoaded = "true";
+        delete existing.dataset.merchelloLoading;
+        resolve();
+      };
+      const onError = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        externalScriptPromises.delete(safeSrc);
+        delete existing.dataset.merchelloLoading;
+        reject(new Error(`Failed to load script: ${safeSrc}`));
+      };
+      const timeoutId = globalThis.setTimeout(() => {
+        if (settled) return;
+        if (isReady?.()) {
+          onLoad();
+          return;
+        }
+        onError();
+      }, 15_000);
+
+      existing.addEventListener("load", onLoad, { once: true });
+      existing.addEventListener("error", onError, { once: true });
+    });
+
+    externalScriptPromises.set(safeSrc, pendingExisting);
+    return pendingExisting;
+  }
+
+  const promise = new Promise<void>((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = safeSrc;
+    script.async = true;
+    script.dataset.merchelloLoading = "true";
+    script.onload = () => {
+      script.dataset.merchelloLoaded = "true";
+      delete script.dataset.merchelloLoading;
+      resolve();
+    };
+    script.onerror = () => {
+      externalScriptPromises.delete(safeSrc);
+      script.remove();
+      reject(new Error(`Failed to load script: ${safeSrc}`));
+    };
+    document.head.appendChild(script);
+  });
+
+  externalScriptPromises.set(safeSrc, promise);
+  return promise;
+}
+
 export function formatCurrencyFallback(
   amount: number,
   currencyCode?: string | null,
@@ -469,6 +617,33 @@ export function formatCurrencyFallback(
   } catch {
     return `${code} ${amount}`;
   }
+}
+
+const OPAQUE_UPLOAD_TOKEN_REGEX = /^[0-9a-f]{32}\.([a-z0-9]{1,10})$/i;
+
+export function formatCustomPropertyKey(key: string | null | undefined): string {
+  const raw = (key ?? "").trim();
+  if (!raw) {
+    return "";
+  }
+
+  // Keep already human-formatted labels containing spaces intact
+  if (/\s/.test(raw) && !raw.includes("_") && !raw.includes("-")) {
+    return raw;
+  }
+
+  const spaced = raw
+    .replace(/[_-]+/g, " ")
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/([A-Za-z])(\d)/g, "$1 $2")
+    .replace(/(\d)([A-Za-z])/g, "$1 $2")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  return spaced
+    .split(" ")
+    .map((word) => (word.length > 0 ? word.charAt(0).toUpperCase() + word.slice(1) : ""))
+    .join(" ");
 }
 
 export function formatCustomPropertyValue(
@@ -487,6 +662,12 @@ export function formatCustomPropertyValue(
     const candidate = colonIdx >= 0 ? rest.slice(colonIdx + 1) : rest;
     const filename = candidate.split(/[\\/]/).pop()?.trim();
     return filename || fallbackLabel;
+  }
+
+  const opaqueMatch = OPAQUE_UPLOAD_TOKEN_REGEX.exec(raw);
+  if (opaqueMatch) {
+    const ext = opaqueMatch[1]?.toUpperCase();
+    return ext ? `${fallbackLabel} (${ext})` : fallbackLabel;
   }
 
   return raw;

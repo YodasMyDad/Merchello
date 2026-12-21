@@ -12,6 +12,7 @@ public static class RichTextExtensions
     /// <param name="richTextJson">The RichTextEditorValue JSON string (or legacy markup)</param>
     /// <param name="renderer">The rich text renderer service</param>
     /// <returns>HTML-encoded string safe for Razor rendering</returns>
+    [Obsolete("Use ToTipTapHtmlAsync instead to avoid sync-over-async blocking.")]
     public static IHtmlEncodedString ToTipTapHtml(
         this string? richTextJson,
         IRichTextRenderer renderer)

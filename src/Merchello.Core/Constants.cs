@@ -35,6 +35,7 @@ public static class Constants
         public const string Root = "merchello-root";
         public const string Orders = "merchello-orders";
         public const string Products = "merchello-products";
+        public const string Inventory = "merchello-inventory";
         public const string Customers = "merchello-customers";
         public const string Collections = "merchello-collections";
         public const string Filters = "merchello-filters";
@@ -57,6 +58,10 @@ public static class Constants
         public const string DraftOrders = "merchello-draft-orders";
         public const string Subscriptions = "merchello-subscriptions";
         public const string Markets = "merchello-markets";
+        public const string Reviews = "merchello-reviews";
+        public const string Returns = "merchello-returns";
+        public const string ApiKeys = "merchello-api-keys";
+        public const string AuditTrail = "merchello-audit-trail";
     }
 
     public static class Cookies
@@ -66,6 +71,8 @@ public static class Constants
         public const string ShippingRegion = "Merchello.ShippingRegion";
         public const string Currency = "Merchello.Currency";
         public const string ConfirmationToken = "Merchello.ConfirmationToken";
+        public const string PendingDiscountCode = "Merchello.PendingDiscount";
+        public const string OrderAttribution = "Merchello.Attribution";
     }
 
     public static class ExtendedDataKeys
@@ -82,6 +89,8 @@ public static class Constants
         public const string DiscountName = "DiscountName";
         public const string DiscountCategory = "DiscountCategory";
         public const string ApplyAfterTax = "ApplyAfterTax";
+        public const string IsNonTaxReducingDiscount = "IsNonTaxReducingDiscount";
+        public const string PostTaxAdjustmentsAmount = "PostTaxAdjustmentsAmount";
 
         // Product metadata for discount matching
         public const string ProductRootId = "ProductRootId";
@@ -109,6 +118,7 @@ public static class Constants
         public const string TaxGroupId = "TaxGroupId";
         public const string TaxGroupName = "TaxGroupName";
         public const string IsTaxExempt = "IsTaxExempt";
+        public const string IsReverseCharge = "IsReverseCharge";
         public const string TaxExemptionNumber = "TaxExemptionNumber";
         public const string EffectiveShippingTaxRate = "EffectiveShippingTaxRate";
         public const string TaxProviderAlias = "TaxProviderAlias";
@@ -152,6 +162,7 @@ public static class Constants
         public const string GiftCardPersonalMessage = "GiftCardPersonalMessage";
         public const string DraftOrderId = "DraftOrderId";
         public const string DraftOrderNumber = "DraftOrderNumber";
+        public const string DraftOrderQuoteRevision = "DraftOrderQuoteRevision";
         public const string DraftShippingAmount = "DraftShippingAmount";
         public const string DraftCurrencyCode = "DraftCurrencyCode";
         public const string DraftPricesLocked = "DraftPricesLocked";
@@ -173,6 +184,27 @@ public static class Constants
         public const string SubscriptionTrialDays = "SubscriptionTrialDays";
         public const string SubscriptionTaxIncludedInRenewal = "SubscriptionTaxIncludedInRenewal";
         public const string SubscriptionInitialLineItemId = "SubscriptionInitialLineItemId";
+        public const string SubscriptionApprovalRedirectUrl = "ApprovalRedirectUrl";
+        public const string SubscriptionPaymentFailureCount = "SubscriptionPaymentFailureCount";
+        public const string SubscriptionLastPaymentFailedAtUtc = "SubscriptionLastPaymentFailedAtUtc";
+        public const string SubscriptionLastPaymentFailureReason = "SubscriptionLastPaymentFailureReason";
+        public const string SubscriptionPendingQuantity = "SubscriptionPendingQuantity";
+        public const string SubscriptionWarehouseId = "SubscriptionWarehouseId";
+        public const string SubscriptionShippingOptionId = "SubscriptionShippingOptionId";
+        public const string SubscriptionShippingProviderKey = "SubscriptionShippingProviderKey";
+        public const string SubscriptionShippingServiceCode = "SubscriptionShippingServiceCode";
+        public const string SubscriptionShippingServiceName = "SubscriptionShippingServiceName";
+        public const string SubscriptionShippingCost = "SubscriptionShippingCost";
+        public const string SubscriptionSellingPlanId = "SubscriptionSellingPlanId";
+        public const string SubscriptionSellingPlanName = "SubscriptionSellingPlanName";
+        public const string SubscriptionSellingPlanDiscountType = "SubscriptionSellingPlanDiscountType";
+        public const string SubscriptionSellingPlanDiscountValue = "SubscriptionSellingPlanDiscountValue";
+        public const string SubscriptionRecurringUnitAmount = "SubscriptionRecurringUnitAmount";
+        public const string SubscriptionRecurringPresentmentUnitAmount = "SubscriptionRecurringPresentmentUnitAmount";
+        public const string SubscriptionIsZeroUpfrontTrial = "SubscriptionIsZeroUpfrontTrial";
+        public const string SubscriptionStripePriceId = "SubscriptionStripePriceId";
+        public const string SubscriptionPayPalPlanId = "SubscriptionPayPalPlanId";
+        public const string SubscriptionBraintreePlanId = "SubscriptionBraintreePlanId";
         public const string StripePriceId = "Stripe:PriceId";
         public const string PayPalPlanId = "PayPal:PlanId";
         public const string BraintreePlanId = "Braintree:PlanId";
@@ -196,16 +228,34 @@ public static class Constants
         // StoreId and no marker pre-dates the StoreId column, so the store scope it was vaulted under is unknown.
         public const string SavedPaymentMethodStoreScopeStamped = "merchello:storeScopeStamped";
 
+        // Saved payment methods (stored in SavedPaymentMethod.ExtendedData): comma-separated earlier provider tokens
+        // of the same card. Saving a card that is already saved moves the record to the new token instead of adding
+        // a duplicate; the earlier tokens are kept here so deleting the record revokes them at the provider too.
+        public const string SavedPaymentMethodSupersededProviderMethodIds = "merchello:supersededProviderMethodIds";
+
         // Basket raw shipping quote metadata (stored in Basket.ProtectedExtendedDataJson)
         public const string RawQuotedShippingAmount = "RawQuotedShippingAmount";
         public const string RawQuotedTaxableShippingAmount = "RawQuotedTaxableShippingAmount";
         public const string RawQuotedShippingAdjustedAmount = "RawQuotedShippingAdjustedAmount";
         public const string RawQuotedShippingContextSignature = "RawQuotedShippingContextSignature";
         public const string RawQuotedShippingIsExplicitSelection = "RawQuotedShippingIsExplicitSelection";
+        public const string PickupOriginWarehouseId = "PickupOriginWarehouseId";
+        public const string CheckoutChannel = "CheckoutChannel";
 
         // Order raw pre-VAT-adjusted shipping metadata (stored in Order.ExtendedData so invoice recalculations never double-strip VAT)
         public const string RawOrderShippingCost = "RawOrderShippingCost";
         public const string AdjustedOrderShippingCost = "AdjustedOrderShippingCost";
+
+        // Backorders & Pre-Orders
+        public const string IsBackorder = "IsBackorder";
+        public const string IsPreOrder = "IsPreOrder";
+        public const string ExpectedReleaseDateUtc = "ExpectedReleaseDateUtc";
+
+        // Migrated customer account activation (stored in Customer.ExtendedData; NonceHash is auto-stripped by DSAR because it contains "hash")
+        public const string CustomerAccountActivationNonceHash = "AccountActivation:NonceHash";
+        public const string CustomerAccountActivationInviteSentAtUtc = "AccountActivation:InviteSentAtUtc";
+        public const string CustomerAccountActivationInviteExpiresAtUtc = "AccountActivation:InviteExpiresAtUtc";
+        public const string CustomerAccountActivationActivatedAtUtc = "AccountActivation:ActivatedAtUtc";
     }
 
     /// <summary>
@@ -244,6 +294,9 @@ public static class Constants
         public const string TranslationsPrefix = "merchello:translations:";
         public const string CatalogPrefix = "merchello:catalog:";
         public const string SearchPrefix = "merchello:search:";
+        public const string ReviewsPrefix = "merchello:reviews:";
+        public const string RedirectsPrefix = "merchello:redirects:";
+        public const string SitemapPrefix = "merchello:sitemap:";
         public const string CheckoutSessionPrefix = "MerchelloCheckout_";
         public const string BasketSessionKey = "Basket";
     }
@@ -262,6 +315,9 @@ public static class Constants
         public const string Translations = "merchello:translations";
         public const string Catalog = "merchello:catalog";
         public const string Search = "merchello:search";
+        public const string Reviews = "merchello:reviews";
+        public const string Redirects = "merchello:redirects";
+        public const string Sitemap = "merchello:sitemap";
     }
 
     public static class MultiStore
@@ -440,6 +496,7 @@ public static class Constants
         public const string SubscriptionCreated = "subscription.created";
         public const string SubscriptionRenewed = "subscription.renewed";
         public const string SubscriptionPaymentFailed = "subscription.payment_failed";
+        public const string SubscriptionTrialEnding = "subscription.trial_ending";
         public const string SubscriptionCancelled = "subscription.cancelled";
         public const string SubscriptionPaused = "subscription.paused";
         public const string SubscriptionResumed = "subscription.resumed";
@@ -496,6 +553,28 @@ public static class Constants
         public const string DraftOrderLinkSent = "draft_order.link_sent";
         public const string DraftOrderConverted = "draft_order.converted";
         public const string DraftOrderExpired = "draft_order.expired";
+
+        // Returns (RMA)
+        public const string ReturnRequested = "return.requested";
+        public const string ReturnApproved = "return.approved";
+        public const string ReturnRejected = "return.rejected";
+        public const string ReturnReceived = "return.received";
+        public const string ReturnRefunded = "return.refunded";
+        public const string ReturnStatusChanged = "return.status_changed";
+
+        // Payments
+        public const string PaymentAuthorized = "payment.authorized";
+        public const string PaymentCaptured = "payment.captured";
+        public const string PaymentFailed = "payment.failed";
+        public const string PaymentDisputeOpened = "payment.dispute.opened";
+        public const string PaymentDisputeResolved = "payment.dispute.resolved";
+
+        // Reviews
+        public const string ReviewCreated = "review.created";
+        public const string ReviewApproved = "review.approved";
+        public const string ReviewStatusChanged = "review.status_changed";
+        public const string ReviewReplied = "review.replied";
+        public const string ReviewDeleted = "review.deleted";
     }
 
     public static class EmailTopics
@@ -524,16 +603,21 @@ public static class Constants
         public const string ShipmentUpdated = "shipment.updated";
         public const string ShipmentPreparing = "shipment.preparing";
         public const string ShipmentShipped = "shipment.shipped";
+        public const string ShipmentReadyForPickup = "shipment.ready_for_pickup";
         public const string ShipmentDelivered = "shipment.delivered";
+        public const string ShipmentPickedUp = "shipment.picked_up";
         public const string ShipmentCancelled = "shipment.cancelled";
 
         // Customers
         public const string CustomerCreated = "customer.created";
         public const string CustomerUpdated = "customer.updated";
         public const string CustomerPasswordReset = "customer.password_reset";
+        public const string CustomerMarketingConfirmation = "customer.marketing_confirmation";
+        public const string CustomerAccountActivation = "customer.account_activation";
 
         // Inventory
         public const string InventoryLowStock = "inventory.low_stock";
+        public const string InventoryBackInStock = "inventory.back_in_stock";
 
         // Checkout
         public const string CheckoutAbandoned = "checkout.abandoned";
@@ -555,6 +639,28 @@ public static class Constants
 
         // Fulfilment
         public const string FulfilmentSupplierOrder = "fulfilment.supplier_order";
+
+        // Reviews
+        public const string ReviewRequest = "review.request";
+        public const string ReviewReminder = "review.reminder";
+
+        // Returns (RMA)
+        public const string ReturnRequested = "return.requested";
+        public const string ReturnApproved = "return.approved";
+        public const string ReturnRejected = "return.rejected";
+        public const string ReturnReceived = "return.received";
+        public const string ReturnRefunded = "return.refunded";
+        public const string ReturnStatusChanged = "return.status_changed";
+
+        // Subscriptions
+        public const string SubscriptionCreated = "subscription.created";
+        public const string SubscriptionRenewed = "subscription.renewed";
+        public const string SubscriptionPaymentFailed = "subscription.payment_failed";
+        public const string SubscriptionTrialEnding = "subscription.trial_ending";
+        public const string SubscriptionPaused = "subscription.paused";
+        public const string SubscriptionResumed = "subscription.resumed";
+        public const string SubscriptionCancelled = "subscription.cancelled";
+        public const string SubscriptionEnded = "subscription.ended";
     }
 
     public static class StatusLabels
@@ -573,6 +679,7 @@ public static class Constants
             public const string PartiallyPaid = "Partially Paid";
             public const string PartiallyRefunded = "Partially Refunded";
             public const string Refunded = "Refunded";
+            public const string ChargedBack = "Charged Back";
             public const string AwaitingPayment = "Awaiting Payment";
             public const string Unpaid = "Unpaid";
         }
@@ -728,6 +835,9 @@ public static class Constants
     {
         public const string GoogleShopping = "google-shopping";
         public const string OpenAi = "openai";
+        public const string Meta = "meta";
+        public const string TikTok = "tiktok";
+        public const string Pinterest = "pinterest";
     }
 
     /// <summary>
@@ -740,5 +850,78 @@ public static class Constants
         public const string Json = "json";
         public const string Csv = "csv";
         public const string Tsv = "tsv";
+    }
+
+    /// <summary>
+    /// Well-known marketing consent audit sources recorded on <c>Customer.MarketingConsentSource</c>.
+    /// </summary>
+    public static class MarketingConsentSources
+    {
+        public const string Checkout = "checkout";
+        public const string ExpressCheckout = "express_checkout";
+        public const string AccountPortal = "account_portal";
+        public const string Backoffice = "backoffice";
+        public const string AbandonedCheckoutUnsubscribe = "abandoned_checkout_unsubscribe";
+        public const string DoubleOptInConfirmation = "double_opt_in_confirmation";
+        public const string Import = "import";
+        public const string Ucp = "ucp";
+        public const string Merge = "merge";
+        public const string GdprErasure = "gdpr_erasure";
+        public const string Api = "api";
+    }
+
+    /// <summary>
+    /// Built-in review provider aliases.
+    /// </summary>
+    public static class ReviewProviders
+    {
+        public static class Aliases
+        {
+            public const string Merchello = "merchello";
+            public const string ReviewsIo = "reviews-io";
+            public const string Trustpilot = "trustpilot";
+            public const string Feefo = "feefo";
+        }
+    }
+
+    /// <summary>
+    /// Well-known keys stored in <c>MerchelloNotification.State</c> for cross-handler metadata.
+    /// </summary>
+    public static class NotificationStateKeys
+    {
+        public const string PreviousRootUrl = "merchello:seo:previousRootUrl";
+        public const string PreviousLocalizedRootUrl = "merchello:seo:previousLocalizedRootUrl";
+        public const string CurrentLocalizedRootUrl = "merchello:seo:currentLocalizedRootUrl";
+        public const string LocalizedCulture = "merchello:seo:localizedCulture";
+        public const string ChangedVariantId = "merchello:seo:changedVariantId";
+        public const string PreviousVariantUrl = "merchello:seo:previousVariantUrl";
+        public const string CurrentVariantUrl = "merchello:seo:currentVariantUrl";
+        public const string OrderStatusUrl = "merchello:email:orderStatusUrl";
+    }
+
+    /// <summary>
+    /// Shipping provider &amp; fulfillment constants.
+    /// </summary>
+    public static class Shipping
+    {
+        /// <summary>
+        /// Provider key stored on orders and options for Click &amp; Collect local pickup.
+        /// </summary>
+        public const string LocalPickupProviderKey = "local-pickup";
+
+        /// <summary>
+        /// ExtendedData key carrying requested fulfillment mode ("ship" | "pickup") in OrderGroupingContext.
+        /// </summary>
+        public const string FulfillmentModeContextKey = "Merchello:FulfillmentMode";
+
+        /// <summary>
+        /// ExtendedData key carrying selected pickup warehouse ID in OrderGroupingContext.
+        /// </summary>
+        public const string SelectedPickupWarehouseIdContextKey = "Merchello:SelectedPickupWarehouseId";
+
+        /// <summary>
+        /// ExtendedData key carrying active store's allowed warehouse IDs (HashSet&lt;Guid&gt;) in OrderGroupingContext.
+        /// </summary>
+        public const string AllowedWarehouseIdsContextKey = "Merchello:AllowedWarehouseIds";
     }
 }

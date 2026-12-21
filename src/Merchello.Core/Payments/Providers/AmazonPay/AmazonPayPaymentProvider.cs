@@ -737,6 +737,13 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                     captureResponse.StatusDetails?.ReasonCode);
             }
 
+            if (state is "captureinitiated" or "pending")
+            {
+                return PaymentCaptureResult.Pending(
+                    transactionId: captureResponse.ChargeId ?? transactionId.Trim(),
+                    amount: captureResponse.CaptureAmount?.Amount ?? roundedAmount);
+            }
+
             return PaymentCaptureResult.Successful(
                 transactionId: captureResponse.ChargeId ?? transactionId.Trim(),
                 amount: captureResponse.CaptureAmount?.Amount ?? roundedAmount);

@@ -1,6 +1,6 @@
 @model MerchelloProductViewModel
 @{
-    var productName = Model.ProductRoot.RootName ?? "Product";
+    var productName = !string.IsNullOrWhiteSpace(Model.LocalizedRootName) ? Model.LocalizedRootName : "Product";
     var productTypeName = Model.ProductRoot.ProductType?.Name;
     var initials = string.Concat(
         productName

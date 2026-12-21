@@ -1,6 +1,8 @@
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Product;
+using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Factories;
 using Merchello.Core.Products.Models;
@@ -105,7 +107,7 @@ public class ProductFilterService(
         var filterGroup = productFilterGroupFactory.Create(name);
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             db.ProductFilterGroups.Add(filterGroup);
             await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
@@ -133,7 +135,7 @@ public class ProductFilterService(
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             // Get the current filter count for sort order
             var filterCount = await db.ProductFilters
@@ -194,7 +196,7 @@ public class ProductFilterService(
         var result = new CrudResult<ProductFilterGroup>();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var filterGroup = await db.ProductFilterGroups
                 .Include(fg => fg.Filters)
@@ -226,7 +228,7 @@ public class ProductFilterService(
         var result = new CrudResult<bool>();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var filterGroup = await db.ProductFilterGroups
                 .Include(fg => fg.Filters)
@@ -268,7 +270,7 @@ public class ProductFilterService(
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var filterGroups = await db.ProductFilterGroups
                     .Where(fg => idList.Contains(fg.Id))
@@ -341,7 +343,7 @@ public class ProductFilterService(
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var filter = await db.ProductFilters
                 .FirstOrDefaultAsync(f => f.Id == parameters.FilterId, cancellationToken);
@@ -374,7 +376,7 @@ public class ProductFilterService(
         var result = new CrudResult<bool>();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var filter = await db.ProductFilters
                 .FirstOrDefaultAsync(f => f.Id == filterId, cancellationToken);
@@ -412,7 +414,7 @@ public class ProductFilterService(
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var filters = await db.ProductFilters
                     .Where(f => f.ProductFilterGroupId == filterGroupId && idList.Contains(f.Id))
@@ -469,7 +471,7 @@ public class ProductFilterService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var product = await db.Products
                     .Include(p => p.Filters)
@@ -512,7 +514,7 @@ public class ProductFilterService(
                     await db.RootProducts
                         .AsNoTracking()
                         .Include(pr => pr.Products)
-                        .FirstOrDefaultAsync(pr => pr.Id == productRootId.Value, cancellationToken));
+                        .FirstOrDefaultAsync(pr => pr.Id == productRootId.Value, CancellationToken.None));
                 readScope.Complete();
             }
 
@@ -520,7 +522,7 @@ public class ProductFilterService(
             {
                 await notificationPublisher.PublishAsync(
                     new ProductSavedNotification(savedRoot),
-                    cancellationToken);
+                    CancellationToken.None);
             }
         }
 
@@ -682,5 +684,192 @@ public class ProductFilterService(
         });
         scope.Complete();
         return counts;
+    }
+
+    /// <inheritdoc />
+    public async Task<ProductRootFiltersSummaryDto?> GetProductRootFilterSummaryAsync(
+        Guid productRootId,
+        CancellationToken cancellationToken = default)
+    {
+        var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, cancellationToken);
+        if (allowedProductRootIds != null && !allowedProductRootIds.Contains(productRootId))
+        {
+            return null;
+        }
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var summary = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var rootExists = await db.RootProducts
+                .AsNoTracking()
+                .AnyAsync(pr => pr.Id == productRootId, cancellationToken);
+            if (!rootExists)
+            {
+                return null;
+            }
+
+            var variantFilters = await db.Products
+                .AsNoTracking()
+                .Where(p => p.ProductRootId == productRootId)
+                .Select(p => new
+                {
+                    p.Id,
+                    FilterIds = p.Filters.Select(f => f.Id).ToList()
+                })
+                .ToListAsync(cancellationToken);
+
+            var countsByFilter = new Dictionary<Guid, int>();
+            foreach (var variant in variantFilters)
+            {
+                foreach (var filterId in variant.FilterIds.Distinct())
+                {
+                    countsByFilter[filterId] = countsByFilter.GetValueOrDefault(filterId) + 1;
+                }
+            }
+
+            return new ProductRootFiltersSummaryDto
+            {
+                ProductRootId = productRootId,
+                TotalVariantCount = variantFilters.Count,
+                FilterAssignments = countsByFilter
+                    .Select(kvp => new ProductRootFilterAssignmentDto
+                    {
+                        FilterId = kvp.Key,
+                        AssignedVariantCount = kvp.Value
+                    })
+                    .ToList()
+            };
+        });
+        scope.Complete();
+        return summary;
+    }
+
+    /// <inheritdoc />
+    public async Task<CrudResult<bool>> BatchUpdateProductRootFiltersAsync(
+        BatchUpdateProductRootFiltersParameters parameters,
+        CancellationToken cancellationToken = default)
+    {
+        var result = new CrudResult<bool>();
+        var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, cancellationToken);
+        if (allowedProductRootIds != null && !allowedProductRootIds.Contains(parameters.ProductRootId))
+        {
+            result.AddErrorMessage($"Product with ID {parameters.ProductRootId} not found");
+            return result;
+        }
+
+        var addIds = (parameters.AddFilterIds ?? []).Distinct().ToList();
+        var removeSet = (parameters.RemoveFilterIds ?? []).Distinct().ToHashSet();
+        // If a filter appears in both lists, remove wins deterministically rather than oscillating
+        addIds = addIds.Where(id => !removeSet.Contains(id)).ToList();
+
+        var targetVariantIds = parameters.VariantIds is { Count: > 0 }
+            ? parameters.VariantIds.Distinct().ToHashSet()
+            : null;
+
+        var anyChanges = false;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
+            {
+                var rootExists = await db.RootProducts
+                    .AsNoTracking()
+                    .AnyAsync(pr => pr.Id == parameters.ProductRootId, cancellationToken);
+                if (!rootExists)
+                {
+                    result.AddErrorMessage($"Product with ID {parameters.ProductRootId} not found");
+                    return false;
+                }
+
+                if (addIds.Count == 0 && removeSet.Count == 0)
+                {
+                    result.ResultObject = true;
+                    return true;
+                }
+
+                var variantsQuery = db.Products
+                    .Include(p => p.Filters)
+                    .Where(p => p.ProductRootId == parameters.ProductRootId);
+
+                if (targetVariantIds != null)
+                {
+                    variantsQuery = variantsQuery.Where(p => targetVariantIds.Contains(p.Id));
+                }
+
+                var variants = await variantsQuery.ToListAsync(cancellationToken);
+                if (variants.Count == 0)
+                {
+                    result.ResultObject = true;
+                    return true;
+                }
+
+                var filtersToAdd = addIds.Count > 0
+                    ? await db.ProductFilters
+                        .Where(f => addIds.Contains(f.Id))
+                        .ToListAsync(cancellationToken)
+                    : [];
+
+                foreach (var variant in variants)
+                {
+                    if (removeSet.Count > 0)
+                    {
+                        var toRemove = variant.Filters.Where(f => removeSet.Contains(f.Id)).ToList();
+                        foreach (var filter in toRemove)
+                        {
+                            variant.Filters.Remove(filter);
+                            anyChanges = true;
+                        }
+                    }
+
+                    if (filtersToAdd.Count > 0)
+                    {
+                        var existingIds = variant.Filters.Select(f => f.Id).ToHashSet();
+                        foreach (var filter in filtersToAdd)
+                        {
+                            if (existingIds.Add(filter.Id))
+                            {
+                                variant.Filters.Add(filter);
+                                anyChanges = true;
+                            }
+                        }
+                    }
+                }
+
+                if (anyChanges)
+                {
+                    await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                }
+
+                result.ResultObject = result.Success;
+                return result.Success;
+            });
+
+            if (ok)
+            {
+                scope.Complete();
+            }
+        }
+
+        if (result.Success && anyChanges && notificationPublisher != null)
+        {
+            ProductRoot? savedRoot;
+            using (var readScope = efCoreScopeProvider.CreateScope())
+            {
+                savedRoot = await readScope.ExecuteWithContextAsync(async db =>
+                    await db.RootProducts
+                        .AsNoTracking()
+                        .Include(pr => pr.Products)
+                        .FirstOrDefaultAsync(pr => pr.Id == parameters.ProductRootId, CancellationToken.None));
+                readScope.Complete();
+            }
+
+            if (savedRoot != null)
+            {
+                await notificationPublisher.PublishAsync(
+                    new ProductSavedNotification(savedRoot),
+                    CancellationToken.None);
+            }
+        }
+
+        return result;
     }
 }

@@ -31,7 +31,9 @@ var result = await checkoutService.AddProductWithAddonsAsync(new AddProductWithA
 {
     ProductId = variantId, // Purchasable Product (variant) ID, not ProductRoot.Id
     Quantity = 1,
-    Addons = [new AddonSelectionDto { OptionId = giftWrapOptionId, ValueId = yesValueId }]
+    Addons = [new AddonSelectionDto { OptionId = giftWrapOptionId, ValueId = yesValueId }],
+    CustomProperties = new Dictionary<string, string> { ["engraving"] = "J. Smith" }, // distinct sets prevent merging
+    SellingPlanId = monthlyPlanId // optional Subscribe & Save / recurring subscription plan
 }, ct);
 // result.Success -> result.Basket, result.ProductLineItem; else result.ErrorMessage
 ```
@@ -41,12 +43,13 @@ var result = await checkoutService.AddProductWithAddonsAsync(new AddProductWithA
 Only use low-level helpers for non-catalog custom items or already-loaded basket instances:
 
 ```csharp
+var basket = await checkoutService.CreateBasketAsync(currency: null, currencySymbol: null, customerId: null, ct);
 var lineItem = checkoutService.CreateLineItem(product, quantity: 2);
 await checkoutService.AddToBasket(new AddToBasketParameters { ItemToAdd = lineItem }, ct); // persists + sets cookie
 await checkoutService.AddToBasketAsync(basket, lineItem, countryCode, ct);                 // in-memory; caller calls SaveBasketAsync
 ```
 
-## Updating, Removing, Currency & Digital Checks
+## Updating, Removing, Currency & Digital / Subscription Checks
 
 ```csharp
 // Quantity update (recalculates totals & discounts; quantity <= 0 removes only that row)
@@ -64,10 +67,28 @@ await checkoutService.DeleteBasket(basketId, ct);
 var fx = await checkoutService.ConvertBasketCurrencyAsync(
     new ConvertBasketCurrencyParameters { NewCurrencyCode = "EUR" }, ct);
 
-// Check whether basket contains digital products (disables guest checkout)
+// Check whether basket contains digital products (disables guest checkout; recurring subscriptions also require auth)
 bool hasDigital = await checkoutService.BasketHasDigitalProductsAsync(
     new BasketHasDigitalProductsParameters { Basket = basket }, ct);
 ```
+
+!!! note "Digital products & subscriptions require authentication"
+    Both **digital products** (`BasketHasDigitalProductsAsync`) and **subscription line items** (added with a `SellingPlanId`) disable guest checkout and require an authenticated Umbraco Member at checkout regardless of the store's `GuestCheckoutPolicy`.
+
+### Additional `ICheckoutService` Operations
+
+| Method | Purpose |
+|--------|---------|
+| `CreateBasketAsync(currency?, currencySymbol?, customerId?, ct)` | Async basket creation resolving store currency settings without sync-over-async blocking |
+| `SetFulfillmentModeAsync(parameters, ct)` | Switches checkout between `"ship"` and Click & Collect `"pickup"`, updating destination, tax, and shipping options |
+| `SaveOrderNotesAsync(parameters, ct)` | Saves `CustomerNote`, `DeliveryInstructions`, `IsGift`, and `GiftMessage` onto the basket, session, and any unpaid checkout invoice |
+| `RefreshBasketMarketPricingAsync(basket, countryCode, currencyCode, ct)` | Re-resolves Market and fixed `PriceList` line item pricing when shipping country or presentment currency changes (no-op for draft-locked baskets) |
+| `ResolveLineItemPriceAsync(basket, lineItem, product, countryCode, ct)` | Resolves Market / `PriceList` pricing (including `PresentmentUnitPriceOverride` and `PricesIncludeTax`) for a newly created line item |
+| `RefreshRecoveredBasketAsync(basket, ct)` | Refreshes catalog prices, totals, and discounts on an abandoned-cart recovery basket, returning customer-facing warning notices |
+| `CloneRecoveredBasketForGuestAsync(sourceBasket, ct)` | Clones a customer-owned recovered basket into an anonymous guest basket with country/region-only addresses (never leaking saved PII or `TaxExempt` privileges) |
+
+!!! warning "CSRF protection on `POST /basket/clear` and `POST /custom-uploads`"
+    When calling `POST /api/merchello/storefront/basket/clear` or `POST /api/merchello/storefront/custom-uploads` from custom browser JS or headless SPAs, send a `StorefrontCsrfValidator` header (`X-Requested-With: fetch` or `X-Merchello-Csrf`) from a trusted `Origin`; requests without it are rejected with `403 Forbidden`.
 
 ## SSR Basket Page Example (Starter Site)
 
@@ -81,11 +102,23 @@ public async Task<IActionResult> Basket(
     var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
     var currencySymbol = (await storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.CurrencySymbol;
 
-    ViewBag.BasketData = basket == null || basket.LineItems.Count == 0
-        ? storefrontDtoMapper.MapBasket(null, displayContext, currencySymbol)
-        : storefrontDtoMapper.MapBasket(
-            basket, displayContext, currencySymbol,
-            await storefrontContext.GetBasketAvailabilityAsync(basket.LineItems, ct: ct));
+    if (basket == null || basket.LineItems.Count == 0)
+    {
+        var emptyDto = storefrontDtoMapper.MapBasket(null, displayContext, currencySymbol);
+        emptyDto.PendingDiscountCode = pendingDiscountCodeService?.GetPendingCode();
+        ViewBag.BasketData = emptyDto;
+    }
+    else
+    {
+        var availability = await storefrontContext.GetBasketAvailabilityAsync(basket.LineItems, ct: ct);
+        var basketDto = storefrontDtoMapper.MapBasket(basket, displayContext, currencySymbol, availability);
+        var pending = pendingDiscountCodeService?.GetPendingCode();
+        basketDto.PendingDiscountCode = !string.IsNullOrWhiteSpace(pending) &&
+            !(basketDto.AppliedDiscounts?.Any(d => string.Equals(d.Code, pending, StringComparison.OrdinalIgnoreCase)) ?? false)
+            ? pending
+            : null;
+        ViewBag.BasketData = basketDto;
+    }
 
     return CurrentTemplate(model);
 }

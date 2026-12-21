@@ -24,6 +24,18 @@ public class ProductDbMapping : IEntityTypeConfiguration<Product>
         builder.Property(x => x.CostOfGoods).IsRequired().HasPrecision(18, 4);
         builder.Property(x => x.Price).IsRequired().HasPrecision(18, 4);
         builder.Property(x => x.PreviousPrice).HasPrecision(18, 4);
+        builder.Property(x => x.SaleStartUtc)
+            .IsRequired(false)
+            .HasConversion(
+                v => v,
+                v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : null);
+        builder.Property(x => x.SaleEndUtc)
+            .IsRequired(false)
+            .HasConversion(
+                v => v,
+                v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : null);
+        builder.HasIndex(x => new { x.OnSale, x.SaleStartUtc, x.SaleEndUtc })
+            .HasDatabaseName("IX_merchelloProducts_OnSale_SaleWindow");
 
         builder.Property(x => x.AvailableForPurchase).IsRequired();
         builder.Property(x => x.CanPurchase).IsRequired();
@@ -81,6 +93,16 @@ public class ProductDbMapping : IEntityTypeConfiguration<Product>
         builder.Property(x => x.BundleFulfilmentMode)
             .IsRequired()
             .HasDefaultValue(BundleFulfilmentMode.PrePacked);
+
+        // Pre-order / expected release date (Phase 8)
+        builder.Property(x => x.IsPreOrder)
+            .IsRequired()
+            .HasDefaultValue(false);
+        builder.Property(x => x.ExpectedReleaseDateUtc)
+            .IsRequired(false)
+            .HasConversion(
+                v => v,
+                v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : null);
 
         // Configure many-to-many relationship for AllowedShippingOptions
         builder.HasMany(p => p.AllowedShippingOptions)

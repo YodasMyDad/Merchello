@@ -59,7 +59,14 @@
     "estimatedAbbrev": "예상",
     "calculatedAtCheckout": "결제 시 계산됨",
     "addSelected": "선택 항목 추가",
-    "addSelectedCount": "선택 항목 추가 (%0%)"
+    "addSelectedCount": "선택 항목 추가 (%0%)",
+    "searchEntityProduct": "상품",
+    "searchEntityOrder": "주문",
+    "searchEntityCustomer": "고객",
+    "searchEntityDiscount": "할인",
+    "searchEntityDraftOrder": "임시 주문",
+    "searchFailedHeadline": "검색 실패",
+    "searchFailedMessage": "지금 Merchello를 검색할 수 없습니다."
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "스토어 개요를 불러오지 못했습니다.",
@@ -443,7 +450,10 @@
     "colWebhookUrl": "스토어 웹훅 URL",
     "storeOverride": "스토어 재정의",
     "inheritsGlobal": "전역 상속",
-    "copyWebhookUrl": "웹훅 URL 복사"
+    "copyWebhookUrl": "웹훅 URL 복사",
+    "discardInspectorUnsavedContent": "%0%에 저장되지 않은 변경 사항이 있습니다. 계속하면 변경 사항이 취소됩니다.",
+    "domainRowValidationError": "각 도메인 바인딩에는 호스트 이름, 경로 접두사 또는 Umbraco 사이트 루트 중 하나 이상을 지정해야 합니다. 저장하기 전에 비어 있거나 문화권만 지정된 행을 제거하세요.",
+    "unnamedWarehouse": "이름 없는 창고"
   },
   "merchelloHealthChecks": {
     "notChecked": "확인되지 않음",

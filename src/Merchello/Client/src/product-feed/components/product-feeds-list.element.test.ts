@@ -142,6 +142,66 @@ function createSampleFeeds(): ProductFeedListItemDto[] {
       hasProductSnapshot: false,
       hasPromotionsSnapshot: false,
     },
+    {
+      id: "feed-meta",
+      name: "Meta US Catalog",
+      slug: "gh78-meta-us",
+      isEnabled: true,
+      channel: "meta",
+      channelLabel: "Meta (Facebook / Instagram)",
+      format: "csv",
+      formatLabel: "CSV (.csv)",
+      endpointPath: "/api/merchello/feeds/gh78-meta-us.csv",
+      supportsPromotions: false,
+      countryCode: "US",
+      currencyCode: "USD",
+      languageCode: "en",
+      includeTaxInPrice: false,
+      lastGeneratedUtc: "2026-12-19T08:00:00Z",
+      lastGenerationError: null,
+      hasProductSnapshot: true,
+      hasPromotionsSnapshot: false,
+    },
+    {
+      id: "feed-tiktok",
+      name: "TikTok UK Catalog",
+      slug: "ij90-tiktok-uk",
+      isEnabled: true,
+      channel: "tiktok",
+      channelLabel: "TikTok Catalog",
+      format: "tsv",
+      formatLabel: "TSV (.tsv)",
+      endpointPath: "/api/merchello/feeds/ij90-tiktok-uk.tsv",
+      supportsPromotions: false,
+      countryCode: "GB",
+      currencyCode: "GBP",
+      languageCode: "en",
+      includeTaxInPrice: true,
+      lastGeneratedUtc: "2026-12-19T08:01:00Z",
+      lastGenerationError: null,
+      hasProductSnapshot: true,
+      hasPromotionsSnapshot: false,
+    },
+    {
+      id: "feed-pinterest",
+      name: "Pinterest EU Catalog",
+      slug: "kl12-pinterest-eu",
+      isEnabled: true,
+      channel: "pinterest",
+      channelLabel: "Pinterest Catalog",
+      format: "xml",
+      formatLabel: "XML (RSS 2.0)",
+      endpointPath: "/api/merchello/feeds/kl12-pinterest-eu.xml",
+      supportsPromotions: false,
+      countryCode: "DE",
+      currencyCode: "EUR",
+      languageCode: "de",
+      includeTaxInPrice: true,
+      lastGeneratedUtc: "2026-12-19T08:02:00Z",
+      lastGenerationError: null,
+      hasProductSnapshot: true,
+      hasPromotionsSnapshot: false,
+    },
   ];
 }
 
@@ -182,11 +242,12 @@ describe("product feed types and list", () => {
     expect(defaults.openAi.shippingFormat).toBe("both");
   });
 
-  it("filters feeds by Google Shopping, OpenAI, enabled, disabled, and format search", async () => {
+  it("filters feeds by status tabs, channel selector (Google Shopping, Meta, TikTok, Pinterest, OpenAI), and format search", async () => {
     const element = new MerchelloProductFeedsListElement() as unknown as {
       connectedCallback: () => void;
       disconnectedCallback: () => void;
-      _setFilter: (tab: "all" | "google-shopping" | "openai" | "enabled" | "disabled") => void;
+      _setFilter: (tab: "all" | "enabled" | "disabled") => void;
+      _channelFilter: "all" | "google-shopping" | "meta" | "tiktok" | "pinterest" | "openai";
       _search: string;
       _getFilteredFeeds: () => ProductFeedListItemDto[];
     };
@@ -199,15 +260,32 @@ describe("product feed types and list", () => {
       "feed-google",
       "feed-openai",
       "feed-openai-disabled",
+      "feed-meta",
+      "feed-tiktok",
+      "feed-pinterest",
     ]);
 
-    element._setFilter("google-shopping");
+    element._channelFilter = "google-shopping";
     expect(element._getFilteredFeeds().map((f) => f.id)).toEqual(["feed-google"]);
 
-    element._setFilter("openai");
+    element._channelFilter = "meta";
+    expect(element._getFilteredFeeds().map((f) => f.id)).toEqual(["feed-meta"]);
+
+    element._channelFilter = "tiktok";
+    expect(element._getFilteredFeeds().map((f) => f.id)).toEqual(["feed-tiktok"]);
+
+    element._channelFilter = "pinterest";
+    expect(element._getFilteredFeeds().map((f) => f.id)).toEqual(["feed-pinterest"]);
+
+    element._channelFilter = "openai";
     expect(element._getFilteredFeeds().map((f) => f.id)).toEqual(["feed-openai", "feed-openai-disabled"]);
 
+    // Orthogonal composition: OpenAI + Disabled
     element._setFilter("disabled");
+    expect(element._getFilteredFeeds().map((f) => f.id)).toEqual(["feed-openai-disabled"]);
+
+    // All channels + Disabled
+    element._channelFilter = "all";
     expect(element._getFilteredFeeds().map((f) => f.id)).toEqual(["feed-openai-disabled"]);
 
     element._setFilter("all");

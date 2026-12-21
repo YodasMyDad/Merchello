@@ -49,8 +49,8 @@ public class MerchelloPermissionEvaluatorTests
     [Fact]
     public void All18Permissions_AreRegisteredWithMerchelloPrefix()
     {
-        MerchelloPermissions.All.Count.ShouldBe(18);
-        MerchelloPermissions.All.Distinct(StringComparer.OrdinalIgnoreCase).Count().ShouldBe(18);
+        MerchelloPermissions.All.Count.ShouldBe(20);
+        MerchelloPermissions.All.Distinct(StringComparer.OrdinalIgnoreCase).Count().ShouldBe(20);
         MerchelloPermissions.All.ShouldAllBe(p => MerchelloPermissions.IsMerchelloPermission(p));
     }
 
@@ -80,7 +80,7 @@ public class MerchelloPermissionEvaluatorTests
         evaluator.IsAdministrator(user).ShouldBeTrue();
         evaluator.HasPermission(user, MerchelloPermissions.Settings.Write).ShouldBeTrue();
         evaluator.HasPermission(user, MerchelloPermissions.Customers.Erase).ShouldBeTrue();
-        evaluator.GetEffectivePermissions(user).Count.ShouldBe(18);
+        evaluator.GetEffectivePermissions(user).Count.ShouldBe(20);
         evaluator.GetEffectiveRefundCap(user).IsUnlimited.ShouldBeTrue();
     }
 

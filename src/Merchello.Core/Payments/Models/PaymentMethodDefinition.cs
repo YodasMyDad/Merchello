@@ -51,6 +51,16 @@ public class PaymentMethodDefinition
     public required PaymentIntegrationType IntegrationType { get; init; }
 
     /// <summary>
+    /// Applies to <see cref="PaymentIntegrationType.DirectForm"/> methods.
+    /// When <c>false</c> (default, e.g., Purchase Order), invoice creation is deferred until form submission
+    /// and <c>CreatePaymentSessionAsync</c> receives <see cref="Guid.Empty"/> with zero amount.
+    /// When <c>true</c>, checkout validates addresses and stock, creates/reuses an unpaid invoice up front,
+    /// passes the real invoice ID, balance due, and currency to <c>CreatePaymentSessionAsync</c>,
+    /// and re-initializes the form if totals change (required for invoice-bound instructions such as crypto or bank references).
+    /// </summary>
+    public bool RequiresInvoiceBeforeSession { get; init; }
+
+    /// <summary>
     /// Whether this is an express checkout method (Apple Pay, Google Pay, PayPal).
     /// Express checkout methods appear at the start of checkout and collect customer data from the provider.
     /// </summary>

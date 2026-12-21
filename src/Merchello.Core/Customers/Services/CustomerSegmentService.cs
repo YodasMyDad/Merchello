@@ -5,6 +5,7 @@ using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.CustomerSegmentNotifications;
@@ -13,6 +14,7 @@ using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
@@ -30,7 +32,8 @@ public class CustomerSegmentService(
     ILogger<CustomerSegmentService> logger,
     IStoreContext? storeContext = null,
     IExchangeRateCache? exchangeRateCache = null,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : ICustomerSegmentService
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    ICurrencyService? currencyService = null) : ICustomerSegmentService
 {
     private const int SqlInClauseChunkSize = 500;
     private const int AutomatedStatsPageSize = 1000;
@@ -150,7 +153,7 @@ public class CustomerSegmentService(
         var duplicateDetected = false;
         using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            duplicateDetected = await writeScope.ExecuteWithContextAsync(async db =>
+            duplicateDetected = await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
                 if (await db.CustomerSegments.AsNoTracking().AnyAsync(s => s.Name == segment.Name, ct))
                 {
@@ -250,7 +253,7 @@ public class CustomerSegmentService(
         string? writeError;
         using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            writeError = await writeScope.ExecuteWithContextAsync(async db =>
+            writeError = await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
                 if (trimmedName != null &&
                     await db.CustomerSegments.AsNoTracking().AnyAsync(s => s.Name == trimmedName && s.Id != segmentId, ct))
@@ -317,7 +320,7 @@ public class CustomerSegmentService(
         bool deleted;
         using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            deleted = await writeScope.ExecuteWithContextAsync(async db =>
+            deleted = await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var tracked = await db.CustomerSegments.FirstOrDefaultAsync(s => s.Id == segmentId, ct);
                 if (tracked == null)
@@ -411,7 +414,7 @@ public class CustomerSegmentService(
 
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                await scope.ExecuteWithContextAsync(async db =>
+                await scope.ExecuteWriteWithContextAsync(async db =>
                 {
                     // Verify segment exists and is manual
                     var segment = await db.CustomerSegments.AsNoTracking()
@@ -519,7 +522,7 @@ public class CustomerSegmentService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            removedCount = await scope.ExecuteWithContextAsync(async db =>
+            removedCount = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 // Verify segment exists and is manual
                 var segment = await db.CustomerSegments.AsNoTracking()
@@ -711,29 +714,157 @@ public class CustomerSegmentService(
             return [];
 
         var distinctIds = customerIds.Distinct().ToList();
-        using var scope = efCoreScopeProvider.CreateScope();
-        // Fetch data in chunks and aggregate client-side to avoid SQLite ef_sum and SQL Server 2100-param limits
-        var totals = await scope.ExecuteWithContextAsync(async db =>
-        {
-            Dictionary<Guid, decimal> spends = [];
-            foreach (var chunk in distinctIds.Chunk(SqlInClauseChunkSize))
-            {
-                var chunkIds = chunk.ToList();
-                var invoiceData = await db.Invoices
-                    .AsNoTracking()
-                    .Where(i => chunkIds.Contains(i.CustomerId) && !i.IsDeleted && !i.IsCancelled)
-                    .Select(i => new { i.CustomerId, Total = i.TotalInStoreCurrency ?? i.Total })
-                    .ToListAsync(ct);
 
-                foreach (var group in invoiceData.GroupBy(i => i.CustomerId))
+        Dictionary<Guid, Dictionary<string, decimal>> spendByCustomerAndCurrency;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            // Fetch data in chunks and aggregate client-side to avoid SQLite ef_sum and SQL Server 2100-param limits
+            spendByCustomerAndCurrency = await scope.ExecuteWithContextAsync(async db =>
+            {
+                Dictionary<Guid, Dictionary<string, decimal>> perCustomer = [];
+                foreach (var chunk in distinctIds.Chunk(SqlInClauseChunkSize))
                 {
-                    spends[group.Key] = spends.GetValueOrDefault(group.Key, 0m) + group.Sum(i => i.Total);
+                    var chunkIds = chunk.ToList();
+                    var invoiceData = await db.Invoices
+                        .AsNoTracking()
+                        .ApplyStoreScope(storeContext, i => i.StoreId)
+                        .Where(i => chunkIds.Contains(i.CustomerId) && !i.IsDeleted && !i.IsCancelled)
+                        .Select(i => new
+                        {
+                            i.Id,
+                            i.CustomerId,
+                            i.Total,
+                            i.TotalInStoreCurrency,
+                            i.StoreCurrencyCode,
+                            i.CurrencyCode
+                        })
+                        .ToListAsync(ct);
+
+                    if (invoiceData.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    var refundsByInvoice = await CustomerSpendMathHelper.LoadRefundsByInvoiceIdAsync(
+                        db,
+                        invoiceData.Select(i => i.Id).ToList(),
+                        ct);
+
+                    foreach (var item in invoiceData)
+                    {
+                        refundsByInvoice.TryGetValue(item.Id, out var refunds);
+                        var netTotal = CustomerSpendMathHelper.ComputeNetInvoiceSpend(
+                            item.Total,
+                            item.TotalInStoreCurrency,
+                            item.StoreCurrencyCode,
+                            item.CurrencyCode,
+                            refunds);
+                        var currency = CustomerSpendMathHelper.ResolveInvoiceSpendCurrency(
+                            item.TotalInStoreCurrency.HasValue,
+                            item.StoreCurrencyCode,
+                            item.CurrencyCode);
+
+                        if (!perCustomer.TryGetValue(item.CustomerId, out var byCurrency))
+                        {
+                            byCurrency = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+                            perCustomer[item.CustomerId] = byCurrency;
+                        }
+
+                        byCurrency[currency] = byCurrency.TryGetValue(currency, out var current)
+                            ? current + netTotal
+                            : netTotal;
+                    }
+                }
+
+                return perCustomer;
+            });
+            scope.Complete();
+        }
+
+        if (spendByCustomerAndCurrency.Count == 0)
+        {
+            return [];
+        }
+
+        Dictionary<Guid, decimal> totals = new(spendByCustomerAndCurrency.Count);
+
+        string? targetCurrency = null;
+        if (storeSettingsService != null)
+        {
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+            if (!string.IsNullOrWhiteSpace(runtime.Merchello.StoreCurrencyCode))
+            {
+                targetCurrency = runtime.Merchello.StoreCurrencyCode.Trim().ToUpperInvariant();
+            }
+        }
+
+        var distinctCurrencies = spendByCustomerAndCurrency.Values
+            .SelectMany(d => d.Keys)
+            .Where(k => !string.IsNullOrEmpty(k))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        targetCurrency ??= distinctCurrencies.FirstOrDefault();
+        var decimalPlaces = !string.IsNullOrEmpty(targetCurrency) && currencyService != null
+            ? currencyService.GetDecimalPlaces(targetCurrency)
+            : 2;
+
+        var isConcreteStoreScope = storeContext != null && !storeContext.IsAllStoresScope;
+        var needsConversion = !string.IsNullOrEmpty(targetCurrency) &&
+            (distinctCurrencies.Count > 1 ||
+             (!isConcreteStoreScope && distinctCurrencies.Any(c => !string.Equals(c, targetCurrency, StringComparison.OrdinalIgnoreCase))));
+
+        Dictionary<string, decimal?> conversionRates = new(StringComparer.OrdinalIgnoreCase);
+        if (needsConversion && exchangeRateCache != null)
+        {
+            foreach (var currency in distinctCurrencies)
+            {
+                if (string.Equals(currency, targetCurrency, StringComparison.OrdinalIgnoreCase))
+                {
+                    conversionRates[currency] = 1m;
+                    continue;
+                }
+
+                var rate = await exchangeRateCache.GetRateAsync(currency, targetCurrency!, ct);
+                if (rate is > 0m)
+                {
+                    conversionRates[currency] = rate.Value;
+                }
+                else
+                {
+                    conversionRates[currency] = null;
+                    logger.LogWarning(
+                        "Unable to convert customer spend from {FromCurrency} to {ToCurrency}: exchange rate unavailable; excluding unconvertible foreign spend.",
+                        currency,
+                        targetCurrency);
+                }
+            }
+        }
+
+        foreach (var (customerId, byCurrency) in spendByCustomerAndCurrency)
+        {
+            if (!needsConversion || exchangeRateCache == null)
+            {
+                totals[customerId] = Math.Round(byCurrency.Values.Sum(), decimalPlaces, MidpointRounding.AwayFromZero);
+                continue;
+            }
+
+            decimal sum = 0m;
+            foreach (var (currency, amount) in byCurrency)
+            {
+                if (string.IsNullOrEmpty(currency) ||
+                    string.Equals(currency, targetCurrency, StringComparison.OrdinalIgnoreCase))
+                {
+                    sum += amount;
+                }
+                else if (conversionRates.TryGetValue(currency, out var rate) && rate.HasValue)
+                {
+                    sum += amount * rate.Value;
                 }
             }
 
-            return spends;
-        });
-        scope.Complete();
+            totals[customerId] = Math.Round(sum, decimalPlaces, MidpointRounding.AwayFromZero);
+        }
 
         return totals;
     }
@@ -751,7 +882,7 @@ public class CustomerSegmentService(
         }
 
         var availableFields = criteriaEvaluator.GetAvailableFields();
-        var fieldNames = availableFields.Select(f => f.Field.ToString()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var fieldLookup = availableFields.ToDictionary(f => f.Field.ToString(), StringComparer.OrdinalIgnoreCase);
 
         foreach (var criterion in criteria)
         {
@@ -763,7 +894,7 @@ public class CustomerSegmentService(
                 continue;
             }
 
-            if (!fieldNames.Contains(criterion.Field))
+            if (!fieldLookup.TryGetValue(criterion.Field, out var fieldMeta))
             {
                 result.IsValid = false;
                 result.Errors.Add($"Unknown field: {criterion.Field}");
@@ -785,17 +916,106 @@ public class CustomerSegmentService(
             var requiresValue = criterion.Operator != SegmentCriteriaOperator.IsEmpty &&
                                criterion.Operator != SegmentCriteriaOperator.IsNotEmpty;
 
-            if (requiresValue && criterion.Value == null)
+            var unwrappedValue = criterion.Value.UnwrapJsonElement();
+            if (requiresValue && (unwrappedValue == null || string.IsNullOrWhiteSpace(unwrappedValue.ToString())))
             {
                 result.IsValid = false;
                 result.Errors.Add($"Value is required for operator '{criterion.Operator}'.");
+                continue;
             }
 
             // Validate second value for Between
-            if (criterion.Operator == SegmentCriteriaOperator.Between && criterion.Value2 == null)
+            var unwrappedValue2 = criterion.Value2.UnwrapJsonElement();
+            var isBetween = criterion.Operator == SegmentCriteriaOperator.Between;
+            if (isBetween && (unwrappedValue2 == null || string.IsNullOrWhiteSpace(unwrappedValue2.ToString())))
             {
                 result.IsValid = false;
                 result.Errors.Add("Second value is required for 'Between' operator.");
+                continue;
+            }
+
+            if (requiresValue)
+            {
+                if (fieldMeta.ValueType == CriteriaValueType.Boolean)
+                {
+                    if (!SegmentCriteriaEvaluator.TryConvertToBool(unwrappedValue, out _))
+                    {
+                        result.IsValid = false;
+                        result.Errors.Add($"Field '{criterion.Field}' requires a boolean value (true or false).");
+                    }
+                }
+                else if (fieldMeta.ValueType == CriteriaValueType.Number)
+                {
+                    var validVal1 = SegmentCriteriaEvaluator.TryParseIntValue(unwrappedValue, out var intVal1);
+                    if (!validVal1)
+                    {
+                        result.IsValid = false;
+                        result.Errors.Add($"Field '{criterion.Field}' requires a valid whole number.");
+                    }
+                    else if (isBetween)
+                    {
+                        if (!SegmentCriteriaEvaluator.TryParseIntValue(unwrappedValue2, out var intVal2))
+                        {
+                            result.IsValid = false;
+                            result.Errors.Add($"Field '{criterion.Field}' requires a valid whole number for the upper bound.");
+                        }
+                        else if (intVal1 > intVal2)
+                        {
+                            result.IsValid = false;
+                            result.Errors.Add($"Field '{criterion.Field}' range minimum ({intVal1}) must be less than or equal to maximum ({intVal2}).");
+                        }
+                    }
+                }
+                else if (fieldMeta.ValueType == CriteriaValueType.Currency)
+                {
+                    var validVal1 = SegmentCriteriaEvaluator.TryConvertToDecimal(unwrappedValue, out var decVal1);
+                    if (!validVal1)
+                    {
+                        result.IsValid = false;
+                        result.Errors.Add($"Field '{criterion.Field}' requires a valid numeric amount.");
+                    }
+                    else if (isBetween)
+                    {
+                        if (!SegmentCriteriaEvaluator.TryConvertToDecimal(unwrappedValue2, out var decVal2))
+                        {
+                            result.IsValid = false;
+                            result.Errors.Add($"Field '{criterion.Field}' requires a valid numeric amount for the upper bound.");
+                        }
+                        else if (decVal1 > decVal2)
+                        {
+                            result.IsValid = false;
+                            result.Errors.Add($"Field '{criterion.Field}' range minimum ({decVal1}) must be less than or equal to maximum ({decVal2}).");
+                        }
+                    }
+                }
+                else if (fieldMeta.ValueType == CriteriaValueType.Date)
+                {
+                    var validVal1 = SegmentCriteriaEvaluator.TryConvertToDateTime(unwrappedValue, out var dateVal1);
+                    if (!validVal1)
+                    {
+                        result.IsValid = false;
+                        result.Errors.Add($"Field '{criterion.Field}' requires a valid date.");
+                    }
+                    else if (isBetween)
+                    {
+                        if (!SegmentCriteriaEvaluator.TryConvertToDateTime(unwrappedValue2, out var dateVal2))
+                        {
+                            result.IsValid = false;
+                            result.Errors.Add($"Field '{criterion.Field}' requires a valid end date.");
+                        }
+                        else if (dateVal1.Date > dateVal2.Date)
+                        {
+                            result.IsValid = false;
+                            result.Errors.Add($"Field '{criterion.Field}' start date must be on or before the end date.");
+                        }
+                    }
+                }
+                else if (field is SegmentCriteriaField.PurchasedProduct or SegmentCriteriaField.PurchasedCollection &&
+                         !SegmentCriteriaEvaluator.TryConvertToGuid(unwrappedValue, out _))
+                {
+                    result.IsValid = false;
+                    result.Errors.Add($"Field '{criterion.Field}' requires a valid selection.");
+                }
             }
         }
 
@@ -912,13 +1132,79 @@ public class CustomerSegmentService(
     }
 
     /// <inheritdoc />
+    public async Task<List<Guid>> GetAllMatchingCustomerIdsAsync(Guid segmentId, CancellationToken ct = default)
+    {
+        var segment = await GetByIdAsync(segmentId, ct);
+        if (segment == null)
+            return [];
+
+        if (segment.SegmentType == CustomerSegmentType.Manual)
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            var ids = await scope.ExecuteWithContextAsync(async db =>
+                await (
+                    from m in db.CustomerSegmentMembers.AsNoTracking()
+                    join c in db.Customers.AsNoTracking() on m.CustomerId equals c.Id
+                    where m.SegmentId == segmentId && !c.IsAnonymized
+                    orderby m.DateAdded descending
+                    select m.CustomerId)
+                    .ToListAsync(ct));
+            scope.Complete();
+            return ids;
+        }
+
+        var criteriaSet = ParseCriteria(segment);
+        if (criteriaSet.Criteria.Count == 0)
+            return [];
+
+        return await CollectAllMatchingIdsForCriteriaAsync(criteriaSet, ct);
+    }
+
+    /// <inheritdoc />
+    /// <inheritdoc />
+    public async Task<SegmentStatisticsDto> GetStatisticsForCriteriaAsync(
+        SegmentCriteriaSet criteriaSet,
+        CancellationToken ct = default)
+    {
+        if (criteriaSet.Criteria.Count == 0)
+            return new SegmentStatisticsDto { TotalMembers = 0 };
+
+        var memberIds = await CollectAllMatchingIdsForCriteriaAsync(criteriaSet, ct);
+        return await ComputeStatisticsForMemberIdsAsync(memberIds, memberIds.Count, ct);
+    }
+
+    /// <inheritdoc />
+    public async Task<(PaginatedList<Guid> Page, SegmentStatisticsDto Statistics)> PreviewCriteriaAsync(
+        SegmentCriteriaSet criteriaSet,
+        int page = 1,
+        int pageSize = 50,
+        CancellationToken ct = default)
+    {
+        page = Math.Max(1, page);
+        pageSize = Math.Clamp(pageSize, 1, 200);
+
+        if (criteriaSet.Criteria.Count == 0)
+        {
+            return (new PaginatedList<Guid>([], 0, page, pageSize), new SegmentStatisticsDto { TotalMembers = 0 });
+        }
+
+        var memberIds = await CollectAllMatchingIdsForCriteriaAsync(criteriaSet, ct);
+        var stats = await ComputeStatisticsForMemberIdsAsync(memberIds, memberIds.Count, ct);
+        var pageItems = memberIds
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .ToList();
+
+        return (new PaginatedList<Guid>(pageItems, memberIds.Count, page, pageSize), stats);
+    }
+
+    /// <inheritdoc />
     public async Task<SegmentStatisticsDto> GetStatisticsAsync(Guid segmentId, CancellationToken ct = default)
     {
         var segment = await GetByIdAsync(segmentId, ct);
         if (segment == null)
             return new SegmentStatisticsDto();
 
-        // Get all member IDs based on segment type (paging automated segments so statistics are never silently truncated)
         List<Guid> memberIds;
         int totalMembers;
 
@@ -933,47 +1219,56 @@ public class CustomerSegmentService(
             if (criteriaSet.Criteria.Count == 0)
                 return new SegmentStatisticsDto { TotalMembers = 0 };
 
-            memberIds = [];
-            var page = 1;
-            int totalPages;
-            totalMembers = 0;
-
-            do
-            {
-                var matchResult = await criteriaEvaluator.QueryMatchingCustomersAsync(
-                    criteriaSet,
-                    page,
-                    AutomatedStatsPageSize,
-                    ct);
-
-                if (page == 1)
-                {
-                    totalMembers = matchResult.TotalItems;
-                }
-
-                memberIds.AddRange(matchResult.Items);
-                totalPages = matchResult.TotalPages;
-                page++;
-            } while (page <= totalPages);
+            memberIds = await CollectAllMatchingIdsForCriteriaAsync(criteriaSet, ct);
+            totalMembers = memberIds.Count;
         }
 
+        return await ComputeStatisticsForMemberIdsAsync(memberIds, totalMembers, ct);
+    }
+
+    private async Task<List<Guid>> CollectAllMatchingIdsForCriteriaAsync(
+        SegmentCriteriaSet criteriaSet,
+        CancellationToken ct)
+    {
+        List<Guid> memberIds = [];
+        var page = 1;
+        int totalPages;
+
+        do
+        {
+            var matchResult = await criteriaEvaluator.QueryMatchingCustomersAsync(
+                criteriaSet,
+                page,
+                AutomatedStatsPageSize,
+                ct);
+
+            memberIds.AddRange(matchResult.Items);
+            totalPages = matchResult.TotalPages;
+            page++;
+        } while (page <= totalPages);
+
+        return memberIds;
+    }
+
+    private async Task<SegmentStatisticsDto> ComputeStatisticsForMemberIdsAsync(
+        List<Guid> memberIds,
+        int totalMembers,
+        CancellationToken ct)
+    {
         if (totalMembers == 0 || memberIds.Count == 0)
             return new SegmentStatisticsDto { TotalMembers = totalMembers };
 
         // Fetch invoice data in chunks and aggregate client-side to avoid SQLite ef_sum and SQL Server 2100-param limits
         var distinctMemberIds = memberIds.Distinct().ToList();
-        var isConcreteStoreScope = storeContext != null && !storeContext.IsAllStoresScope;
 
-        Dictionary<string, decimal> revenueByCurrency;
-        int orderCount;
+        Dictionary<string, (decimal Amount, int OrderCount)> revenueByCurrency;
         int activeCustomers;
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            (revenueByCurrency, orderCount, activeCustomers) = await scope.ExecuteWithContextAsync(async db =>
+            (revenueByCurrency, activeCustomers) = await scope.ExecuteWithContextAsync(async db =>
             {
-                Dictionary<string, decimal> byCurrency = new(StringComparer.OrdinalIgnoreCase);
-                var orders = 0;
+                Dictionary<string, (decimal Amount, int OrderCount)> byCurrency = new(StringComparer.OrdinalIgnoreCase);
                 HashSet<Guid> activeIds = [];
 
                 foreach (var chunk in distinctMemberIds.Chunk(SqlInClauseChunkSize))
@@ -981,81 +1276,99 @@ public class CustomerSegmentService(
                     var chunkIds = chunk.ToList();
                     var invoiceQuery = db.Invoices
                         .AsNoTracking()
+                        .ApplyStoreScope(storeContext, i => i.StoreId)
                         .Where(i => chunkIds.Contains(i.CustomerId) && !i.IsDeleted && !i.IsCancelled);
-
-                    if (isConcreteStoreScope)
-                    {
-                        invoiceQuery = invoiceQuery.ApplyStoreScope(storeContext, i => i.StoreId);
-                    }
 
                     var invoiceData = await invoiceQuery
                         .Select(i => new
                         {
+                            i.Id,
                             i.CustomerId,
-                            Total = i.TotalInStoreCurrency ?? i.Total,
+                            i.Total,
+                            i.TotalInStoreCurrency,
                             i.StoreCurrencyCode,
                             i.CurrencyCode
                         })
                         .ToListAsync(ct);
 
+                    if (invoiceData.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    var refundsByInvoice = await CustomerSpendMathHelper.LoadRefundsByInvoiceIdAsync(
+                        db,
+                        invoiceData.Select(i => i.Id).ToList(),
+                        ct);
+
                     foreach (var item in invoiceData)
                     {
-                        var currency = !string.IsNullOrWhiteSpace(item.StoreCurrencyCode)
-                            ? item.StoreCurrencyCode.Trim().ToUpperInvariant()
-                            : (!string.IsNullOrWhiteSpace(item.CurrencyCode)
-                                ? item.CurrencyCode.Trim().ToUpperInvariant()
-                                : string.Empty);
+                        refundsByInvoice.TryGetValue(item.Id, out var refunds);
+                        var netTotal = CustomerSpendMathHelper.ComputeNetInvoiceSpend(
+                            item.Total,
+                            item.TotalInStoreCurrency,
+                            item.StoreCurrencyCode,
+                            item.CurrencyCode,
+                            refunds);
+                        var currency = CustomerSpendMathHelper.ResolveInvoiceSpendCurrency(
+                            item.TotalInStoreCurrency.HasValue,
+                            item.StoreCurrencyCode,
+                            item.CurrencyCode);
 
                         byCurrency[currency] = byCurrency.TryGetValue(currency, out var current)
-                            ? current + item.Total
-                            : item.Total;
-                        orders++;
+                            ? (current.Amount + netTotal, current.OrderCount + 1)
+                            : (netTotal, 1);
                         activeIds.Add(item.CustomerId);
                     }
                 }
 
-                return (byCurrency, orders, activeIds.Count);
+                return (byCurrency, activeIds.Count);
             });
             scope.Complete();
         }
 
-        decimal totalRevenue = 0m;
-        if (isConcreteStoreScope || revenueByCurrency.Count == 0)
+        string? targetCurrency = null;
+        if (storeSettingsService != null)
         {
-            totalRevenue = revenueByCurrency.Values.Sum();
-        }
-        else
-        {
-            string? targetCurrency = null;
-            if (storeSettingsService != null)
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+            if (!string.IsNullOrWhiteSpace(runtime.Merchello.StoreCurrencyCode))
             {
-                var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-                if (!string.IsNullOrWhiteSpace(runtime.Merchello.StoreCurrencyCode))
-                {
-                    targetCurrency = runtime.Merchello.StoreCurrencyCode.Trim().ToUpperInvariant();
-                }
+                targetCurrency = runtime.Merchello.StoreCurrencyCode.Trim().ToUpperInvariant();
             }
+        }
 
-            targetCurrency ??= revenueByCurrency.Keys.FirstOrDefault(k => !string.IsNullOrEmpty(k));
+        targetCurrency ??= revenueByCurrency.Keys.FirstOrDefault(k => !string.IsNullOrEmpty(k));
+        var decimalPlaces = !string.IsNullOrEmpty(targetCurrency) && currencyService != null
+            ? currencyService.GetDecimalPlaces(targetCurrency)
+            : 2;
+
+        decimal totalRevenue = 0m;
+        int convertibleOrderCount = 0;
+
+        if (revenueByCurrency.Count > 0)
+        {
+            var isConcreteStoreScope = storeContext != null && !storeContext.IsAllStoresScope;
             var needsConversion = !string.IsNullOrEmpty(targetCurrency) &&
                 (revenueByCurrency.Count > 1 ||
-                 revenueByCurrency.Keys.Any(k => !string.IsNullOrEmpty(k) && !string.Equals(k, targetCurrency, StringComparison.OrdinalIgnoreCase)));
+                 (!isConcreteStoreScope && revenueByCurrency.Keys.Any(k => !string.IsNullOrEmpty(k) && !string.Equals(k, targetCurrency, StringComparison.OrdinalIgnoreCase))));
 
             if (needsConversion && exchangeRateCache != null)
             {
-                foreach (var (currency, amount) in revenueByCurrency)
+                foreach (var (currency, entry) in revenueByCurrency)
                 {
                     if (string.IsNullOrEmpty(currency) ||
                         string.Equals(currency, targetCurrency, StringComparison.OrdinalIgnoreCase))
                     {
-                        totalRevenue += amount;
+                        totalRevenue += entry.Amount;
+                        convertibleOrderCount += entry.OrderCount;
                         continue;
                     }
 
                     var rate = await exchangeRateCache.GetRateAsync(currency, targetCurrency!, ct);
                     if (rate is > 0m)
                     {
-                        totalRevenue += amount * rate.Value;
+                        totalRevenue += entry.Amount * rate.Value;
+                        convertibleOrderCount += entry.OrderCount;
                     }
                     else
                     {
@@ -1068,18 +1381,22 @@ public class CustomerSegmentService(
             }
             else
             {
-                totalRevenue = revenueByCurrency.Values.Sum();
+                totalRevenue = revenueByCurrency.Values.Sum(v => v.Amount);
+                convertibleOrderCount = revenueByCurrency.Values.Sum(v => v.OrderCount);
             }
         }
+
+        var roundedTotalRevenue = Math.Round(totalRevenue, decimalPlaces, MidpointRounding.AwayFromZero);
+        var roundedAov = convertibleOrderCount > 0
+            ? Math.Round(totalRevenue / convertibleOrderCount, decimalPlaces, MidpointRounding.AwayFromZero)
+            : 0m;
 
         return new SegmentStatisticsDto
         {
             TotalMembers = totalMembers,
             ActiveMembers = activeCustomers,
-            TotalRevenue = totalRevenue,
-            AverageOrderValue = orderCount > 0
-                ? (totalRevenue / orderCount)
-                : 0
+            TotalRevenue = roundedTotalRevenue,
+            AverageOrderValue = roundedAov
         };
     }
 

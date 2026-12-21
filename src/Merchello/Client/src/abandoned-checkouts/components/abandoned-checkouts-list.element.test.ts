@@ -82,6 +82,10 @@ vi.mock("@permissions/controllers/permissions.controller.js", () => ({
   },
 }));
 
+vi.mock("@stores/services/active-store.store.js", () => ({
+  MERCHELLO_STORE_CHANGED_EVENT: "merchello:store-changed",
+}));
+
 vi.mock("@shared/components/pagination.element.js", () => ({}));
 vi.mock("@shared/components/merchello-empty-state.element.js", () => ({}));
 vi.mock("@shared/components/merchello-status-badge.element.js", () => ({}));

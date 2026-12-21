@@ -12,8 +12,10 @@ using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Shipping.Models;
 using Merchello.Core.Storefront.Models;
 using Merchello.Core.Storefront.Services.Interfaces;
+using Merchello.Core.Subscriptions.Extensions;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.PropertyEditors;
 using Umbraco.Cms.Core.PublishedCache;
@@ -46,6 +48,38 @@ public class CheckoutDtoMapper(
     {
         var dto = MapBasketToDto(basket, displayContext);
         await PopulateLineItemImagesAsync(dto.LineItems, ct);
+
+        // Enrich checkout line items with live backorder / pre-order disclosure before payment
+        if (basket.LineItems.Any(li => li.ProductId.HasValue))
+        {
+            var countryCode = !string.IsNullOrWhiteSpace(basket.ShippingAddress?.CountryCode)
+                ? basket.ShippingAddress.CountryCode
+                : null;
+            var regionCode = !string.IsNullOrWhiteSpace(basket.ShippingAddress?.CountyState?.RegionCode)
+                ? basket.ShippingAddress.CountyState.RegionCode
+                : null;
+
+            var availability = await storefrontContext.GetBasketAvailabilityAsync(
+                basket.LineItems,
+                countryCode,
+                regionCode,
+                ct);
+
+            if (availability?.Items is { Count: > 0 })
+            {
+                var availByLineId = availability.Items.ToDictionary(i => i.LineItemId);
+                foreach (var lineDto in dto.LineItems)
+                {
+                    if (availByLineId.TryGetValue(lineDto.Id, out var itemAvail))
+                    {
+                        lineDto.IsBackorder = itemAvail.IsBackorder || lineDto.IsBackorder;
+                        lineDto.IsPreOrder = itemAvail.IsPreOrder || lineDto.IsPreOrder;
+                        lineDto.ExpectedReleaseDateUtc ??= itemAvail.ExpectedReleaseDateUtc;
+                    }
+                }
+            }
+        }
+
         return dto;
     }
 
@@ -140,9 +174,14 @@ public class CheckoutDtoMapper(
                                      basket.LineItems.Any(li =>
                                          li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon &&
                                          li.IsTaxable && li.TaxRate > 0m));
-        var effectiveCatalogPricesIncludeTax = basket.MarketId.HasValue
-            ? basket.PricesIncludeTax
-            : (basket.PricesIncludeTax || displayContext.CatalogPricesIncludeTax);
+        var parsedPricesOverride = false;
+        var hasPricesIncludeTaxOverride = protectedData.TryGetValue(Constants.ExtendedDataKeys.PricesIncludeTaxOverride, out var rawPricesOverride) &&
+                                          bool.TryParse(rawPricesOverride, out parsedPricesOverride);
+        var effectiveCatalogPricesIncludeTax = hasPricesIncludeTaxOverride
+            ? parsedPricesOverride
+            : (basket.MarketId.HasValue
+                ? basket.PricesIncludeTax
+                : (basket.PricesIncludeTax || displayContext.CatalogPricesIncludeTax));
         var effectiveContext = displayContext with
         {
             CatalogPricesIncludeTax = effectiveCatalogPricesIncludeTax,
@@ -192,6 +231,37 @@ public class CheckoutDtoMapper(
                                         int.TryParse(subCntObj.UnwrapJsonElement()?.ToString(), out var parsedSubCnt)
                     ? parsedSubCnt
                     : null;
+                int? subTrialDays = isSubscription &&
+                                    li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.SubscriptionTrialDays, out var subTrialObj) &&
+                                    int.TryParse(subTrialObj.UnwrapJsonElement()?.ToString(), out var parsedTrialDays) &&
+                                    parsedTrialDays > 0
+                    ? parsedTrialDays
+                    : null;
+
+                var sellingPlanId = isSubscription ? li.GetSellingPlanId() : null;
+                var sellingPlanName = isSubscription ? li.GetSellingPlanName() : null;
+                var isZeroUpfrontTrial = isSubscription && li.IsZeroUpfrontTrialLine();
+                decimal? displayRecurringUnitPrice = null;
+                decimal? displayRecurringLineTotal = null;
+                if (isSubscription && li.GetSubscriptionRecurringUnitAmount() is decimal recurringStoreUnit)
+                {
+                    var hasPresentmentRecurring = DisplayCurrencyExtensions.HasMatchingPresentmentOverride(li, effectiveContext.CurrencyCode) &&
+                                                  li.GetSubscriptionRecurringPresentmentUnitAmount().HasValue;
+                    var rawDisplayRecurring = hasPresentmentRecurring
+                        ? li.GetSubscriptionRecurringPresentmentUnitAmount()!.Value
+                        : recurringStoreUnit * effectiveContext.ExchangeRate;
+                    if (effectiveContext.DisplayPricesIncTax && !effectiveContext.CatalogPricesIncludeTax && li.IsTaxable && li.TaxRate > 0m)
+                    {
+                        rawDisplayRecurring *= 1m + (li.TaxRate / 100m);
+                    }
+                    else if (!effectiveContext.DisplayPricesIncTax && effectiveContext.CatalogPricesIncludeTax && li.IsTaxable && li.TaxRate > 0m)
+                    {
+                        rawDisplayRecurring /= 1m + (li.TaxRate / 100m);
+                    }
+
+                    displayRecurringUnitPrice = currencyService.Round(rawDisplayRecurring, effectiveContext.CurrencyCode);
+                    displayRecurringLineTotal = currencyService.Round(displayRecurringUnitPrice.Value * li.Quantity, effectiveContext.CurrencyCode);
+                }
 
                 return new CheckoutLineItemDto
                 {
@@ -230,7 +300,22 @@ public class CheckoutDtoMapper(
                     CustomProperties = customProps.Count > 0 ? customProps : null,
                     IsSubscription = isSubscription,
                     SubscriptionBillingInterval = subInterval,
-                    SubscriptionBillingIntervalCount = subIntervalCount
+                    SubscriptionBillingIntervalCount = subIntervalCount,
+                    SubscriptionTrialDays = subTrialDays,
+                    SellingPlanId = sellingPlanId,
+                    SellingPlanName = sellingPlanName,
+                    IsZeroUpfrontTrial = isZeroUpfrontTrial,
+                    DisplayRecurringUnitPrice = displayRecurringUnitPrice,
+                    FormattedDisplayRecurringUnitPrice = displayRecurringUnitPrice.HasValue
+                        ? currencyService.FormatWithSymbol(displayRecurringUnitPrice.Value, displayCurrencySymbol, displayDecimalPlaces)
+                        : null,
+                    DisplayRecurringLineTotal = displayRecurringLineTotal,
+                    FormattedDisplayRecurringLineTotal = displayRecurringLineTotal.HasValue
+                        ? currencyService.FormatWithSymbol(displayRecurringLineTotal.Value, displayCurrencySymbol, displayDecimalPlaces)
+                        : null,
+                    IsBackorder = li.GetIsBackorder(),
+                    IsPreOrder = li.GetIsPreOrder(),
+                    ExpectedReleaseDateUtc = li.GetExpectedReleaseDateUtc()
                 };
             })
             .ToList();
@@ -456,7 +541,16 @@ public class CheckoutDtoMapper(
                     MaxDeliveryDate = opt.MaxDeliveryDate,
                     NextDayCutOffTime = opt.NextDayCutOffTime?.ToString(@"hh\:mm"),
                     AllowedDaysOfWeek = opt.AllowedDaysOfWeek,
-                    IsDeliveryDateGuaranteed = opt.IsDeliveryDateGuaranteed
+                    IsDeliveryDateGuaranteed = opt.IsDeliveryDateGuaranteed,
+                    IsLocalPickup = opt.IsLocalPickup,
+                    PickupWarehouseId = opt.PickupWarehouseId,
+                    PickupAddressSummary = opt.PickupAddressSummary,
+                    PickupInstructions = opt.PickupInstructions,
+                    ExpectedReadyTimeLabel = opt.ExpectedReadyTimeLabel,
+                    PickupOperatingHours = opt.PickupOperatingHours,
+                    IsAvailable = opt.IsAvailable,
+                    UnavailableReason = opt.UnavailableReason,
+                    HasBackorderedItems = opt.HasBackorderedItems
                 };
             }).ToList(),
             SelectedShippingOptionId = selectedOptions?.TryGetValue(group.GroupId, out var selectedId) == true
@@ -466,6 +560,38 @@ public class CheckoutDtoMapper(
                 ? deliveryDate
                 : null,
             HasFallbackRates = group.AvailableShippingOptions.Any(o => o.IsFallbackRate)
+        }).ToList();
+    }
+
+    public List<CheckoutShippingOptionDto> MapPickupLocationsToDto(
+        IEnumerable<ShippingOptionInfo>? pickupLocations,
+        StorefrontDisplayContext displayContext)
+    {
+        if (pickupLocations == null)
+        {
+            return [];
+        }
+
+        var zeroFormatted = currencyService.FormatWithSymbol(0m, displayContext.CurrencySymbol, displayContext.DecimalPlaces);
+        return pickupLocations.Select(opt => new CheckoutShippingOptionDto
+        {
+            Id = Guid.Empty,
+            Name = opt.Name,
+            Cost = 0m,
+            FormattedCost = zeroFormatted,
+            DeliveryDescription = opt.DeliveryTimeDescription,
+            ProviderKey = opt.ProviderKey,
+            SelectionKey = opt.SelectionKey,
+            ServiceCode = opt.ServiceCode,
+            IsLocalPickup = true,
+            PickupWarehouseId = opt.PickupWarehouseId,
+            PickupAddressSummary = opt.PickupAddressSummary,
+            PickupInstructions = opt.PickupInstructions,
+            ExpectedReadyTimeLabel = opt.ExpectedReadyTimeLabel,
+            PickupOperatingHours = opt.PickupOperatingHours,
+            IsAvailable = opt.IsAvailable,
+            UnavailableReason = opt.UnavailableReason,
+            HasBackorderedItems = opt.HasBackorderedItems
         }).ToList();
     }
 

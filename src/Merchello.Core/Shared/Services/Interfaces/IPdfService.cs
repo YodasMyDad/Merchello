@@ -26,6 +26,12 @@ public interface IPdfService
     (PdfPage Page, XGraphics Graphics) AddPage(PdfDocument document);
 
     /// <summary>
+    /// Adds a new page with an explicit paper size to the document.
+    /// </summary>
+    (PdfPage Page, XGraphics Graphics) AddPage(PdfDocument document, PdfPageSize pageSize) =>
+        AddPage(document);
+
+    /// <summary>
     /// Draws a standard document header with company branding.
     /// </summary>
     /// <param name="graphics">Graphics context.</param>
@@ -37,6 +43,18 @@ public interface IPdfService
     double DrawHeader(XGraphics graphics, PdfPage page, string title, string companyName, string? companyAddress = null);
 
     /// <summary>
+    /// Draws a branded document header with optional store logo, VAT/tax registration number, and status stamp.
+    /// </summary>
+    double DrawHeader(
+        XGraphics graphics,
+        PdfPage page,
+        string title,
+        string companyName,
+        string? companyAddress,
+        PdfHeaderBranding? branding) =>
+        DrawHeader(graphics, page, title, companyName, companyAddress);
+
+    /// <summary>
     /// Draws a standard document footer with page numbers.
     /// </summary>
     /// <param name="graphics">Graphics context.</param>
@@ -45,6 +63,25 @@ public interface IPdfService
     /// <param name="totalPages">Total number of pages.</param>
     /// <param name="generatedDate">Date the document was generated.</param>
     void DrawFooter(XGraphics graphics, PdfPage page, int pageNumber, int totalPages, DateTime generatedDate);
+
+    /// <summary>
+    /// Draws a document footer with optional wrapped merchant footer notes above the page-number bar.
+    /// </summary>
+    void DrawFooter(
+        XGraphics graphics,
+        PdfPage page,
+        int pageNumber,
+        int totalPages,
+        DateTime generatedDate,
+        string? footerNotes) =>
+        DrawFooter(graphics, page, pageNumber, totalPages, generatedDate);
+
+    /// <summary>
+    /// Measures the reserved vertical height (in points) required at the bottom of a page for the footer
+    /// and optional wrapped merchant footer notes, including breathing room above the divider.
+    /// </summary>
+    double MeasureFooterHeight(XGraphics graphics, PdfPage page, string? footerNotes = null) =>
+        Margins.Bottom + 10.0;
 
     /// <summary>
     /// Draws a simple table with headers and rows.
@@ -61,6 +98,66 @@ public interface IPdfService
         IReadOnlyList<PdfTableColumn> columns,
         IReadOnlyList<string[]> rows,
         double leftMargin = 40);
+
+    /// <summary>
+    /// Draws a table with an optional hex brand accent color for the header band.
+    /// </summary>
+    double DrawTable(
+        XGraphics graphics,
+        double startY,
+        IReadOnlyList<PdfTableColumn> columns,
+        IReadOnlyList<string[]> rows,
+        double leftMargin,
+        string? accentColorHex) =>
+        DrawTable(graphics, startY, columns, rows, leftMargin);
+
+    /// <summary>
+    /// Draws a table that automatically paginates onto continuation pages before colliding with the reserved footer area,
+    /// repeating the table header on each continuation page.
+    /// </summary>
+    (PdfPage Page, XGraphics Graphics, double NextY) DrawPaginatedTable(
+        PdfDocument document,
+        PdfPage page,
+        XGraphics graphics,
+        double startY,
+        IReadOnlyList<PdfTableColumn> columns,
+        IReadOnlyList<string[]> rows,
+        double leftMargin,
+        string? accentColorHex,
+        double footerReservedHeight,
+        Func<PdfPage, XGraphics, double> drawContinuationHeader,
+        Action<PdfPage>? onPageAdded = null)
+    {
+        var nextY = DrawTable(graphics, startY, columns, rows, leftMargin, accentColorHex);
+        return (page, graphics, nextY);
+    }
+
+    /// <summary>
+    /// Measures the height (in points) required to render wrapped multi-line text within <paramref name="maxWidth"/>.
+    /// </summary>
+    double MeasureWrappedTextHeight(
+        XGraphics graphics,
+        string text,
+        double maxWidth,
+        XFont? font = null,
+        double lineHeight = 14.0) => lineHeight;
+
+    /// <summary>
+    /// Draws word-wrapped multi-line text within <paramref name="maxWidth"/> and returns the Y position below the text.
+    /// </summary>
+    double DrawWrappedText(
+        XGraphics graphics,
+        string text,
+        double x,
+        double startY,
+        double maxWidth,
+        XFont? font = null,
+        XBrush? brush = null,
+        double lineHeight = 14.0)
+    {
+        DrawText(graphics, text, x, startY, font, brush);
+        return startY + lineHeight;
+    }
 
     /// <summary>
     /// Draws text at the specified position.

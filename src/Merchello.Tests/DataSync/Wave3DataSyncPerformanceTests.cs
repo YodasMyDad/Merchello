@@ -86,6 +86,7 @@ public class Wave3DataSyncPerformanceTests : IClassFixture<ServiceTestFixture>
         var dataBuilder = _fixture.CreateDataBuilder();
         var warehouse = dataBuilder.CreateWarehouse("Export Warehouse");
         var taxGroup = dataBuilder.CreateTaxGroup("Standard VAT", 20m);
+        var reviewFactory = _fixture.GetService<Core.Reviews.Factories.ReviewFactory>();
 
         for (var i = 1; i <= 5; i++)
         {
@@ -100,6 +101,18 @@ public class Wave3DataSyncPerformanceTests : IClassFixture<ServiceTestFixture>
             invoice.InvoiceNumber = $"EXP-INV-{i:D3}";
             var order = dataBuilder.CreateOrder(invoice, warehouse);
             dataBuilder.CreateLineItem(order, product, quantity: 1);
+
+            var review = reviewFactory.CreateReview(
+                productRootId: root.Id,
+                authorName: $"Reviewer {i}",
+                rating: 5,
+                body: $"Great product #{i}",
+                status: Core.Reviews.Models.ReviewStatus.Approved,
+                authorEmail: customer.Email,
+                customerId: customer.Id,
+                invoiceId: invoice.Id,
+                isVerifiedBuyer: true);
+            _fixture.DbContext.ProductReviews.Add(review);
         }
 
         await dataBuilder.SaveChangesAsync();
@@ -117,6 +130,7 @@ public class Wave3DataSyncPerformanceTests : IClassFixture<ServiceTestFixture>
                 case OrderDataSyncProcessor o: o.ExportBatchSize = 2; break;
                 case CustomerDataSyncProcessor c: c.ExportBatchSize = 2; break;
                 case InventoryDataSyncProcessor inv: inv.ExportBatchSize = 2; break;
+                case ReviewDataSyncProcessor rev: rev.ExportBatchSize = 2; break;
             }
 
             var req = new StartDataSyncExportDto

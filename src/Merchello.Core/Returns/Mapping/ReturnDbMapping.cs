@@ -13,6 +13,9 @@ public class ReturnDbMapping : IEntityTypeConfiguration<Return>
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).IsRequired();
 
+        // Multi-Store scoping
+        builder.Property(x => x.StoreId).IsRequired(false);
+
         // RMA tracking
         builder.Property(x => x.RmaNumber).IsRequired().HasMaxLength(50);
 
@@ -23,6 +26,7 @@ public class ReturnDbMapping : IEntityTypeConfiguration<Return>
         // Processing
         builder.Property(x => x.ApprovedBy).HasMaxLength(255);
         builder.Property(x => x.RejectionReason).HasMaxLength(1000);
+        builder.Property(x => x.CancellationReason).HasMaxLength(1000);
         builder.Property(x => x.TrackingNumber).HasMaxLength(200);
         builder.Property(x => x.Carrier).HasMaxLength(200);
 
@@ -34,6 +38,19 @@ public class ReturnDbMapping : IEntityTypeConfiguration<Return>
 
         // Extended data
         builder.Property(x => x.ExtendedData).ToJsonConversion(null);
+
+        // Optimistic concurrency token for multi-node settlement/transition safety
+        builder.Property(x => x.ConcurrencyStamp)
+            .IsRequired()
+            .HasMaxLength(64)
+            .HasDefaultValue("")
+            .IsConcurrencyToken();
+
+        // Dates
+        builder.Property(x => x.DateInTransit)
+            .HasConversion(
+                v => v,
+                v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : null);
 
         // Relationships
         builder.HasOne(x => x.Invoice)
@@ -51,10 +68,19 @@ public class ReturnDbMapping : IEntityTypeConfiguration<Return>
             .HasForeignKey(x => x.RefundPaymentId)
             .OnDelete(DeleteBehavior.SetNull);
 
-        // Indexes
-        builder.HasIndex(x => x.RmaNumber).IsUnique();
+        // Indexes (paired filtered unique indexes for nullable StoreId)
+        builder.HasIndex(x => x.StoreId);
+        builder.HasIndex(x => x.RmaNumber)
+            .IsUnique()
+            .HasFilter("[StoreId] IS NULL")
+            .HasDatabaseName("IX_merchelloReturns_RmaNumber_Global");
+        builder.HasIndex(x => new { x.StoreId, x.RmaNumber })
+            .IsUnique()
+            .HasFilter("[StoreId] IS NOT NULL")
+            .HasDatabaseName("IX_merchelloReturns_StoreId_RmaNumber");
         builder.HasIndex(x => x.CustomerId);
         builder.HasIndex(x => x.Status);
         builder.HasIndex(x => x.InvoiceId);
+        builder.HasIndex(x => x.ExchangeInvoiceId);
     }
 }

@@ -1,6 +1,8 @@
 @using Merchello.Core.Email.Models
 @using Merchello.Core.Notifications.Shipment
+@using Merchello.Core.Shipping.Models
 @using Merchello.Email.Extensions
+@using Merchello.Email.Services
 @model EmailModel<ShipmentStatusChangedNotification>
 @{
     var shipment = Model.Notification.Shipment;
@@ -9,20 +11,38 @@
     var customerName = !string.IsNullOrWhiteSpace(shipment.Address?.Name)
         ? shipment.Address.Name
         : (!string.IsNullOrWhiteSpace(invoice?.BillingAddress?.Name) ? invoice.BillingAddress.Name : "there");
+    var isLocalPickup = shipment.Order?.FulfillmentType == ShipmentType.LocalPickup;
+    var isGift = invoice?.IsGift == true;
+    var warehouse = shipment.Warehouse;
+    var destinationAddress = isLocalPickup ? (warehouse?.Address ?? shipment.Address) : shipment.Address;
+    var mjml = Html.Mjml() as MjmlHelper;
+    var emailTitle = isLocalPickup
+        ? $"Your Order #{orderNumber} Has Been Collected"
+        : $"Your Order #{orderNumber} Has Been Delivered";
+    var emailPreview = isLocalPickup
+        ? "Thank you for collecting your order"
+        : "Your package has arrived";
 }
 
-@Html.Mjml().EmailStart(
-    $"Your Order #{orderNumber} Has Been Delivered",
-    "Your package has arrived")
+@(mjml != null
+    ? mjml.EmailStart(emailTitle, emailPreview, invoice?.Culture)
+    : Html.Mjml().EmailStart(emailTitle, emailPreview))
 
 @Html.Mjml().Header(Model.Store)
 
 <mj-section>
   <mj-column>
-    @Html.Mjml().Heading("Your Order Has Arrived!")
+    @Html.Mjml().Heading(isLocalPickup ? "Your Order Has Been Collected!" : "Your Order Has Arrived!")
     @Html.Mjml().Text($"Hi {customerName},")
     <mj-text>
-      Your shipment for order <strong>#@orderNumber</strong> has been delivered. We hope you love your items!
+      @if (isLocalPickup)
+      {
+        <text>Thank you for collecting your order <strong>#@orderNumber</strong>@if (!string.IsNullOrWhiteSpace(warehouse?.Name)) { <text> at <strong>@warehouse!.Name</strong></text> }. We hope you love your items!</text>
+      }
+      else
+      {
+        <text>Your shipment for order <strong>#@orderNumber</strong> has been delivered. We hope you love your items!</text>
+      }
     </mj-text>
   </mj-column>
 </mj-section>
@@ -31,17 +51,28 @@
 {
 <mj-section padding="0 20px">
   <mj-column>
-    @Html.Mjml().Heading("Delivered Items", level: 2)
-    @Html.Mjml().LineItemsTable(shipment.LineItems, invoice?.CurrencyCode, invoice?.CurrencySymbol)
+    @Html.Mjml().Heading(isLocalPickup ? "Collected Items" : "Delivered Items", level: 2)
+    @(mjml != null
+        ? mjml.LineItemsTable(shipment.LineItems, invoice?.CurrencyCode, invoice?.CurrencySymbol, isGift, invoice?.Culture)
+        : Html.Mjml().LineItemsTable(shipment.LineItems, invoice?.CurrencyCode, invoice?.CurrencySymbol))
   </mj-column>
 </mj-section>
 }
 
-@if (shipment.Address != null)
+@if (destinationAddress != null)
 {
 <mj-section>
   <mj-column>
-    @Html.Mjml().AddressBlock(shipment.Address, "Delivered To")
+    @Html.Mjml().AddressBlock(destinationAddress, isLocalPickup ? (!string.IsNullOrWhiteSpace(warehouse?.Name) ? $"Picked Up At — {warehouse.Name}" : "Picked Up At") : "Delivered To")
+  </mj-column>
+</mj-section>
+}
+
+@if (!string.IsNullOrWhiteSpace(Model.OrderStatusUrl))
+{
+<mj-section>
+  <mj-column>
+    @Html.Mjml().Button("View Order Details", Model.OrderStatusUrl)
   </mj-column>
 </mj-section>
 }

@@ -365,4 +365,71 @@ internal static class DiagnosticDescriptors
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         description: "IStoreContext.IsMultiStoreActive is an HTTP middleware hint that defaults to false in background jobs, webhooks, and programmatic scopes. Never use it to bypass tenant isolation.");
+
+    public static readonly DiagnosticDescriptor RequireWriteScopeForEfCoreMutations = new(
+        id: DiagnosticIds.RequireWriteScopeForEfCoreMutations,
+        title: "Use ExecuteWriteWithContextAsync for EFCoreScope mutations",
+        messageFormat: "EFCoreScope mutation in '{0}' uses ExecuteWithContextAsync without SQLite write promotion. Use ExecuteWriteWithContextAsync() so SQLite deferred transactions cannot hit 30s SQLITE_BUSY_SNAPSHOT lock timeouts.",
+        category: CategoryArchitecture,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "Umbraco wraps SQLite connections with BEGIN DEFERRED. Mutating inside ExecuteWithContextAsync without promoting the transaction before the first SELECT causes 30-second SQLITE_BUSY_SNAPSHOT lock timeouts under WAL concurrency.",
+        customTags: WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor RequireGlobalResourceAuthOnGlobalMutations = new(
+        id: DiagnosticIds.RequireGlobalResourceAuthOnGlobalMutations,
+        title: "Global resource mutations must verify GlobalResourceAuthorizationHelper",
+        messageFormat: "Mutating backoffice action '{0}' on global-resource controller '{1}' does not invoke GlobalResourceAuthorizationHelper (CanMutateGlobalResourceAsync / IsAdministrator / RequiresGlobal*Authorization)",
+        category: CategoryArchitecture,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Backoffice endpoints mutating global cross-store resources (providers, tax groups, filters, search providers, upgrades) must enforce GlobalResourceAuthorizationHelper checks so store-restricted users cannot mutate shared configuration.",
+        customTags: WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor RequireSafeSocketsHttpHandlerProperties = new(
+        id: DiagnosticIds.RequireSafeSocketsHttpHandlerProperties,
+        title: "SocketsHttpHandler must explicitly configure pooling, proxy bypass, and redirect handling",
+        messageFormat: "Direct 'new SocketsHttpHandler' in '{0}' is missing required hardening property '{1}'. Set PooledConnectionLifetime, UseProxy = false, and AllowAutoRedirect = false (or use UrlSecurityValidator.CreateSafeSocketsHttpHandler).",
+        category: CategoryArchitecture,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Unconfigured SocketsHttpHandler instances inherit default system proxies (bypassing ConnectCallback SSRF validation), follow redirects across trust boundaries, or hold stale pooled DNS connections.");
+
+    public static readonly DiagnosticDescriptor RequireConcurrencyTokenAutoRotation = new(
+        id: DiagnosticIds.RequireConcurrencyTokenAutoRotation,
+        title: "Entities with IsConcurrencyToken must auto-rotate in MerchelloDbContext.UpdateConcurrencyTokens",
+        messageFormat: "Entity '{0}' configures IsConcurrencyToken() in '{1}' but is not handled in MerchelloDbContext.UpdateConcurrencyTokens()",
+        category: CategoryArchitecture,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Every EF Core entity declaring IsConcurrencyToken() must have its token automatically rotated in MerchelloDbContext.UpdateConcurrencyTokens() on Added/Modified saves so optimistic concurrency works reliably on both SQLite and SQL Server.",
+        customTags: WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor NoFailOpenControllerSecurityGuard = new(
+        id: DiagnosticIds.NoFailOpenControllerSecurityGuard,
+        title: "Security guards in controllers and services must fail closed when dependencies are null",
+        messageFormat: "Security guard in '{0}' skips rejection when '{1}' is null (fail-open). Fail closed when security, RBAC, store-scope, CSRF, or host-environment dependencies are unavailable.",
+        category: CategoryArchitecture,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Checking 'if (securityService != null && !securityService.IsAllowed()) return Forbid();' silently bypasses authorization if the dependency is omitted or null. Always fail closed with 'if (securityService == null || !...)'.");
+
+    public static readonly DiagnosticDescriptor RequireStorefrontCsrfOnMutatingAction = new(
+        id: DiagnosticIds.RequireStorefrontCsrfOnMutatingAction,
+        title: "Mutating storefront actions must enforce CSRF validation",
+        messageFormat: "Mutating storefront action '{0}' does not invoke StorefrontCsrfValidator.ValidateAsync or antiforgery validation",
+        category: CategoryArchitecture,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Cookie-authenticated and simple-POST-eligible storefront mutation actions must enforce StorefrontCsrfValidator.ValidateAsync or ASP.NET Core antiforgery validation.",
+        customTags: WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor RequireProvidersManageOnProviderTestEndpoints = new(
+        id: DiagnosticIds.RequireProvidersManageOnProviderTestEndpoints,
+        title: "Provider and protocol test endpoints must require ProvidersManage policy",
+        messageFormat: "Test endpoint '{0}' (route '{1}') must declare [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]",
+        category: CategoryArchitecture,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "All backoffice provider and UCP test endpoints (including GET routes under '/test/' or '-test/') must require the ProvidersManage policy rather than read-only or OR-composed settings policies.");
 }

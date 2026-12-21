@@ -178,6 +178,8 @@ export interface DiscountListItemDto {
   canCombineWithOrderDiscounts: boolean;
   canCombineWithShippingDiscounts: boolean;
   applyAfterTax: boolean;
+  firstOrderOnly?: boolean;
+  maxDiscountAmount?: number | null;
   dateCreated: string;
 }
 
@@ -228,6 +230,10 @@ export interface DiscountDetailDto {
   tiers?: DiscountTier[] | null;
   isBulkCodePool?: boolean;
   rewardType?: DiscountRewardType;
+  maxDiscountAmount?: number | null;
+  firstOrderOnly?: boolean;
+  allowedChannels?: string[] | null;
+  allowedMarketIds?: string[] | null;
 }
 
 /** Discount target rule DTO */
@@ -353,6 +359,10 @@ export interface CreateDiscountDto {
   tiers?: DiscountTier[] | null;
   isBulkCodePool?: boolean;
   rewardType?: DiscountRewardType;
+  maxDiscountAmount?: number | null;
+  firstOrderOnly?: boolean;
+  allowedChannels?: string[] | null;
+  allowedMarketIds?: string[] | null;
 }
 
 /** Update discount request DTO */
@@ -365,6 +375,9 @@ export interface UpdateDiscountDto extends CreateDiscountDto {
   clearRuleTree?: boolean;
   clearCurrencyValues?: boolean;
   clearTiers?: boolean;
+  clearMaxDiscountAmount?: boolean;
+  clearAllowedChannels?: boolean;
+  clearAllowedMarketIds?: boolean;
 }
 
 // ============================================

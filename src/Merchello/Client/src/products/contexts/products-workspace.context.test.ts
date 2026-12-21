@@ -117,4 +117,29 @@ describe("MerchelloProductsWorkspaceContext (Umbraco 17 & AI contract)", () => {
     expect(unknownResult.success).toBe(false);
     await expect(context.requestSubmit()).rejects.toThrow(/not mounted/i);
   });
+
+  it("patchVariants updates saved variants in place without wiping unsaved root draft edits", async () => {
+    const context = new MerchelloProductsWorkspaceContext({} as never);
+    const baseProduct = {
+      id: "prod-root-2",
+      rootName: "Original Jacket",
+      variants: [
+        { id: "v-1", sku: "JKT-S", price: 99 },
+        { id: "v-2", sku: "JKT-M", price: 99 },
+      ],
+      productOptions: [],
+    } as unknown as ProductRootDetailDto;
+
+    context.updateProduct(baseProduct);
+    context.syncDraft({ rootName: "Unsaved Renamed Jacket" });
+
+    // Inline save updates only v-1
+    context.patchVariants([{ id: "v-1", sku: "JKT-S-NEW", price: 109 } as never]);
+
+    const merged = context.getData();
+    expect(merged?.rootName).toBe("Unsaved Renamed Jacket");
+    expect(merged?.variants.find((v) => v.id === "v-1")?.sku).toBe("JKT-S-NEW");
+    expect(merged?.variants.find((v) => v.id === "v-1")?.price).toBe(109);
+    expect(merged?.variants.find((v) => v.id === "v-2")?.sku).toBe("JKT-M");
+  });
 });

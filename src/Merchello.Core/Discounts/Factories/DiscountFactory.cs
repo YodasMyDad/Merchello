@@ -46,6 +46,8 @@ public class DiscountFactory
             TotalUsageLimit = parameters.TotalUsageLimit,
             PerCustomerUsageLimit = parameters.PerCustomerUsageLimit,
             PerOrderUsageLimit = parameters.PerOrderUsageLimit,
+            MaxDiscountAmount = parameters.MaxDiscountAmount,
+            FirstOrderOnly = parameters.FirstOrderOnly,
             RequirementType = parameters.RequirementType,
             RequirementValue = parameters.RequirementValue,
             CanCombineWithProductDiscounts = parameters.CanCombineWithProductDiscounts,
@@ -63,6 +65,8 @@ public class DiscountFactory
         discount.SetRuleTree(parameters.RuleTree);
         discount.SetCurrencyValues(parameters.CurrencyValues);
         discount.SetTiers(parameters.Tiers);
+        discount.SetAllowedChannels(parameters.AllowedChannels);
+        discount.SetAllowedMarketIds(parameters.AllowedMarketIds);
         return discount;
     }
 

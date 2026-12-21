@@ -371,7 +371,10 @@ describe("Shop Pay Payment Adapter", () => {
       "/api/merchello/checkout/shoppay/capture-order",
       expect.objectContaining({
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Requested-With": "fetch",
+        },
       }),
     );
 

@@ -664,6 +664,110 @@ public class SavedPaymentMethodServiceTests : IClassFixture<ServiceTestFixture>
         updatedOld!.IsDefault.ShouldBeFalse();
     }
 
+    private static SavePaymentMethodFromCheckoutParameters CardFromCheckout(
+        Guid customerId,
+        string providerMethodId,
+        string? identityKey,
+        string? identity,
+        string providerAlias = "stripe",
+        int expiryYear = 2026,
+        bool setAsDefault = false) => new()
+    {
+        CustomerId = customerId,
+        ProviderAlias = providerAlias,
+        ProviderMethodId = providerMethodId,
+        ProviderCustomerId = "cus_test456",
+        MethodType = SavedPaymentMethodType.Card,
+        CardBrand = "visa",
+        Last4 = "4242",
+        ExpiryMonth = 12,
+        ExpiryYear = expiryYear,
+        SetAsDefault = setAsDefault,
+        ExtendedData = identityKey == null ? null : new Dictionary<string, object> { [identityKey] = identity ?? string.Empty }
+    };
+
+    [Fact]
+    public async Task SaveFromCheckoutAsync_SameCardAgain_UpdatesTheExistingRecordInsteadOfAddingADuplicate()
+    {
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var customer = dataBuilder.CreateCustomer();
+        var otherCustomer = dataBuilder.CreateCustomer(email: "other.card.holder@example.com");
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var first = await _service.SaveFromCheckoutAsync(CardFromCheckout(customer.Id, "pm_first", "fingerprint", "fp_card_a"));
+        first.Success.ShouldBeTrue();
+
+        // The provider issues a new token every time the card is typed; the card itself is the same (reissued expiry).
+        var second = await _service.SaveFromCheckoutAsync(
+            CardFromCheckout(customer.Id, "pm_second", "fingerprint", "fp_card_a", expiryYear: 2029, setAsDefault: true));
+        second.Success.ShouldBeTrue();
+        second.ResultObject!.Id.ShouldBe(first.ResultObject!.Id);
+        second.ResultObject.ProviderMethodId.ShouldBe("pm_second");
+        second.ResultObject.ExpiryYear.ShouldBe(2029);
+        second.ResultObject.IsDefault.ShouldBeTrue();
+
+        var third = await _service.SaveFromCheckoutAsync(CardFromCheckout(customer.Id, "pm_third", "fingerprint", "fp_card_a"));
+        third.ResultObject!.Id.ShouldBe(first.ResultObject.Id);
+
+        _fixture.DbContext.ChangeTracker.Clear();
+        var methods = (await _service.GetCustomerPaymentMethodsAsync(customer.Id)).ToList();
+        methods.Count.ShouldBe(1);
+        methods[0].ProviderMethodId.ShouldBe("pm_third");
+        methods[0].IsDefault.ShouldBeTrue();
+        methods[0].ExtendedData[Merchello.Core.Constants.ExtendedDataKeys.SavedPaymentMethodSupersededProviderMethodIds]
+            .ToString().ShouldBe("pm_first,pm_second");
+
+        // A different card that merely looks the same (brand, last four, expiry) stays a separate record...
+        await _service.SaveFromCheckoutAsync(CardFromCheckout(customer.Id, "pm_card_b", "fingerprint", "fp_card_b", expiryYear: 2029));
+        // ...and without a provider card identifier nothing is ever merged on looks alone.
+        await _service.SaveFromCheckoutAsync(CardFromCheckout(customer.Id, "pm_no_identity_1", null, null, expiryYear: 2029));
+        await _service.SaveFromCheckoutAsync(CardFromCheckout(customer.Id, "pm_no_identity_2", "fingerprint", "", expiryYear: 2029));
+        // Another provider's record of the same identifier value is not this provider's card.
+        await _service.SaveFromCheckoutAsync(CardFromCheckout(customer.Id, "bt_token_1", "uniqueNumberIdentifier", "fp_card_a", providerAlias: "braintree"));
+        await _service.SaveFromCheckoutAsync(CardFromCheckout(customer.Id, "bt_token_2", "uniqueNumberIdentifier", "fp_card_a", providerAlias: "braintree"));
+        // Someone else's record of the same card is never touched.
+        await _service.SaveFromCheckoutAsync(CardFromCheckout(otherCustomer.Id, "pm_other_customer", "fingerprint", "fp_card_a"));
+
+        _fixture.DbContext.ChangeTracker.Clear();
+        methods = (await _service.GetCustomerPaymentMethodsAsync(customer.Id)).ToList();
+        methods.Select(m => m.ProviderMethodId).OrderBy(id => id, StringComparer.Ordinal).ShouldBe(
+            ["bt_token_2", "pm_card_b", "pm_no_identity_1", "pm_no_identity_2", "pm_third"]);
+        (await _service.GetCustomerPaymentMethodsAsync(otherCustomer.Id)).Single().ProviderMethodId.ShouldBe("pm_other_customer");
+    }
+
+    [Fact]
+    public async Task DeleteAsync_RevokesEarlierProviderTokensOfTheSameCard()
+    {
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var customer = dataBuilder.CreateCustomer();
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var provider = new Mock<IPaymentProvider>();
+        provider
+            .Setup(p => p.DeleteVaultedMethodAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        var providerManager = new Mock<IPaymentProviderManager>();
+        providerManager
+            .Setup(m => m.GetProviderAsync("stripe", It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredPaymentProvider(
+                provider.Object,
+                new PaymentProviderSetting { ProviderAlias = "stripe", DisplayName = "Stripe", IsEnabled = true, IsVaultingEnabled = true }));
+        var service = CreateServiceWithMocks(providerManager: providerManager.Object);
+
+        await service.SaveFromCheckoutAsync(CardFromCheckout(customer.Id, "pm_first", "fingerprint", "fp_card_a"));
+        var latest = await service.SaveFromCheckoutAsync(CardFromCheckout(customer.Id, "pm_second", "fingerprint", "fp_card_a"));
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var deleted = await service.DeleteAsync(latest.ResultObject!.Id);
+
+        deleted.Success.ShouldBeTrue();
+        provider.Verify(p => p.DeleteVaultedMethodAsync("pm_second", "cus_test456", It.IsAny<CancellationToken>()), Times.Once);
+        provider.Verify(p => p.DeleteVaultedMethodAsync("pm_first", "cus_test456", It.IsAny<CancellationToken>()), Times.Once);
+        (await service.GetCustomerPaymentMethodsAsync(customer.Id)).ShouldBeEmpty();
+    }
+
     #endregion
 
     #region GetOrCreateProviderCustomerIdAsync Tests

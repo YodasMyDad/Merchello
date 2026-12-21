@@ -105,4 +105,42 @@ public class EmailConfiguration
     /// e.g., ["invoice-saved-pdf", "order-line-items-csv"]
     /// </summary>
     public List<string> AttachmentAliases { get; set; } = [];
+
+    /// <summary>
+    /// When true, renders the merchant-edited custom copy (Heading, Body, CTA, Footer) via the
+    /// built-in responsive MJML theme instead of rendering the Razor .cshtml file directly.
+    /// Defaults to false so existing templates and host /Views/Emails/*.cshtml overrides remain unchanged.
+    /// </summary>
+    public bool UseCustomCopy { get; set; }
+
+    /// <summary>
+    /// Editable heading expression shown at the top of the email body. Supports {{token}} syntax.
+    /// </summary>
+    public string? HeadingExpression { get; set; }
+
+    /// <summary>
+    /// Editable rich-text / HTML body content. Supports {{token}} syntax and is strictly sanitized server-side.
+    /// </summary>
+    public string? BodyContent { get; set; }
+
+    /// <summary>
+    /// Optional CTA button label expression. Supports {{token}} syntax.
+    /// </summary>
+    public string? CtaLabelExpression { get; set; }
+
+    /// <summary>
+    /// Optional CTA button destination URL expression (must resolve to http://, https://, or a safe store-relative path).
+    /// </summary>
+    public string? CtaUrlExpression { get; set; }
+
+    /// <summary>
+    /// Optional per-email footer copy expression rendered above the branded store footer. Supports {{token}} syntax.
+    /// </summary>
+    public string? FooterCopyExpression { get; set; }
+
+    /// <summary>
+    /// When UseCustomCopy is enabled, automatically appends structured topic details (e.g., Order Summary,
+    /// Shipment tracking, Abandoned Cart items, or Return summary) when available on the notification.
+    /// </summary>
+    public bool IncludeOrderSummary { get; set; } = true;
 }

@@ -18,6 +18,7 @@ vi.mock("@umbraco-cms/backoffice/external/lit", () => {
     html: renderTemplate,
     css: (..._args: unknown[]) => "",
     nothing: null,
+    live: (value: unknown) => value,
     customElement: (tagName: string) => (target: CustomElementConstructor) => {
       if (!customElements.get(tagName)) {
         customElements.define(tagName, target);
@@ -47,6 +48,10 @@ vi.mock("@shared/utils/navigation.js", () => ({
 
 vi.mock("@shared/styles/badge.styles.js", () => ({
   badgeStyles: "",
+}));
+
+vi.mock("@shared/styles/table.styles.js", () => ({
+  merchelloTableStyles: "",
 }));
 
 vi.mock("@shared/components/warning-popover.element.js", () => ({}));
@@ -171,5 +176,46 @@ describe("product table sorting and inline indicators", () => {
     expect(cellMarkup).toContain("merchello-product-image");
     expect(cellMarkup).toContain("Digital");
     expect(cellMarkup).not.toContain("merchello-warning-popover");
+  });
+
+  it("Phase 3: renders Draft, Active, and Archived badges in the status column and labels purchaseable as Availability", () => {
+    const element = new MerchelloProductTableElement();
+    element.columns = ["rootName", "sku", "status", "purchaseable"];
+
+    const statusHeader = (
+      element as unknown as { _renderHeaderCell(column: "status"): string }
+    )._renderHeaderCell("status");
+    const purchaseableHeader = (
+      element as unknown as { _renderHeaderCell(column: "purchaseable"): string }
+    )._renderHeaderCell("purchaseable");
+
+    expect(statusHeader).toContain("Status");
+    expect(purchaseableHeader).toContain("Availability");
+
+    const draftCell = (
+      element as unknown as { _renderCell(product: ProductListItemDto, column: "status"): string }
+    )._renderCell(
+      { ...createProduct(), status: "Draft", statusLabel: "Draft", statusCssClass: "badge-warning" } as ProductListItemDto,
+      "status",
+    );
+    const archivedCell = (
+      element as unknown as { _renderCell(product: ProductListItemDto, column: "status"): string }
+    )._renderCell(
+      { ...createProduct(), status: "Archived", statusLabel: "Archived", statusCssClass: "badge-default" } as ProductListItemDto,
+      "status",
+    );
+    const activeCell = (
+      element as unknown as { _renderCell(product: ProductListItemDto, column: "status"): string }
+    )._renderCell(
+      { ...createProduct(), status: "Active", statusLabel: "Active", statusCssClass: "badge-positive" } as ProductListItemDto,
+      "status",
+    );
+
+    expect(draftCell).toContain("badge-warning");
+    expect(draftCell).toContain("Draft");
+    expect(archivedCell).toContain("badge-default");
+    expect(archivedCell).toContain("Archived");
+    expect(activeCell).toContain("badge-positive");
+    expect(activeCell).toContain("Active");
   });
 });

@@ -416,6 +416,42 @@ describe("Checkout deep audit regression suite (Waves 1-3)", () => {
     await termsExpress.updateComplete;
     expect(termsExpress.querySelector('input[type="checkbox"]')).not.toBeNull();
     expect(termsExpress.querySelector("[data-express-container]")).toBeNull();
+
+    // Terms ticked beside the Pay button while this block is scrolled out of view above: its box must not
+    // change (that would move the Pay button under the shopper's pointer), so the wallets wait until it is seen.
+    const observer: { callback: ((entries: Array<{ isIntersecting: boolean }>) => void) | null } = { callback: null };
+    class FakeIntersectionObserver {
+      public constructor(callback: (entries: Array<{ isIntersecting: boolean }>) => void) {
+        observer.callback = callback;
+      }
+      public observe(): void {}
+      public disconnect(): void {}
+    }
+    vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
+    const termsPanel = termsExpress.firstElementChild as HTMLElement;
+    vi.spyOn(termsPanel, "getBoundingClientRect").mockReturnValue({
+      top: -400,
+      bottom: -340,
+      height: 60,
+      width: 600,
+      left: 0,
+      right: 600,
+      x: 0,
+      y: -400,
+      toJSON: () => ({}),
+    });
+    termsEngine.setAcceptedTerms(true);
+    await termsExpress.updateComplete;
+    expect(termsExpress.querySelector<HTMLInputElement>("#express-accept-terms")?.checked).toBe(true);
+    expect(termsExpress.querySelector("#express-buttons-container")).toBeNull();
+    expect(observer.callback).not.toBeNull();
+
+    // Scrolled back into view: the wallets load in place of the prompt
+    observer.callback?.([{ isIntersecting: true }]);
+    await termsExpress.updateComplete;
+    expect(termsExpress.querySelector("#express-accept-terms")).toBeNull();
+    expect(termsExpress.querySelector("#express-buttons-container")).not.toBeNull();
+    vi.unstubAllGlobals();
     termsEngine.dispose();
   });
 

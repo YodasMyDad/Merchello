@@ -44,6 +44,7 @@ public static class ProviderBrandLogoCatalog
     public const string Deliverr = """<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" fill="#6366F1"/></svg>""";
     public const string Flexport = """<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="9" fill="none" stroke="#0066FF" stroke-width="1.5"/><path d="M3 12h18M12 3c-2.5 3-4 6-4 9s1.5 6 4 9c2.5-3 4-6 4-9s-1.5-6-4-9z" fill="none" stroke="#0066FF" stroke-width="1.5"/></svg>""";
     public const string RedStag = """<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M12 4c-1 2-2 3-2 5s1 3 2 4c1-1 2-2 2-4s-1-3-2-5zM8 6c-2-1-4-1-5 0 1 2 3 3 5 3M16 6c2-1 4-1 5 0-1 2-3 3-5 3M12 13v8M8 17l4 4 4-4" stroke="#C41E3A" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>""";
+    public const string GooglePlaces = """<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7z" fill="#EA4335"/><path d="M12 2c-1.93 0-3.68.78-4.95 2.05L12 9V2z" fill="#4285F4"/><path d="M7.05 4.05A6.97 6.97 0 0 0 5 9c0 1.74.66 3.55 1.66 5.23L12 9 7.05 4.05z" fill="#FBBC05"/><path d="M6.66 14.23C8.4 17.16 12 22 12 22s3.6-4.84 5.34-7.77L12 9l-5.34 5.23z" fill="#34A853"/><circle cx="12" cy="9" r="2.75" fill="#FFFFFF"/></svg>""";
 
     private static readonly IReadOnlyDictionary<string, string> PaymentProviderIcons =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -361,6 +362,25 @@ public static class ProviderBrandLogoCatalog
         if (Contains(normalized, "deliverr")) return Deliverr;
         if (Contains(normalized, "flexport")) return Flexport;
         if (Contains(normalized, "stag")) return RedStag;
+
+        return null;
+    }
+
+    /// <summary>
+    /// Gets a branded icon for address lookup provider metadata.
+    /// </summary>
+    public static string? GetAddressLookupProviderIconSvg(string? providerAlias)
+    {
+        var normalized = Normalize(providerAlias);
+        if (string.IsNullOrEmpty(normalized))
+        {
+            return null;
+        }
+
+        if (Contains(normalized, "google"))
+        {
+            return GooglePlaces;
+        }
 
         return null;
     }

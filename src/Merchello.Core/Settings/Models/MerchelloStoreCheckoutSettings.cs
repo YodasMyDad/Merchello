@@ -28,6 +28,26 @@ public class MerchelloStoreCheckoutSettings
 
     public bool BillingPhoneRequired { get; set; } = true;
 
+    public bool RequireMarketingDoubleOptIn { get; set; }
+
+    public GuestCheckoutPolicy GuestCheckoutPolicy { get; set; } = GuestCheckoutPolicy.AllowGuest;
+
+    public CheckoutFieldRequirement CompanyFieldMode { get; set; } = CheckoutFieldRequirement.Optional;
+
+    public bool ShowAddressTwoField { get; set; } = true;
+
+    public bool ShowMarketingOptIn { get; set; } = true;
+
+    public bool DefaultMarketingOptIn { get; set; }
+
+    public bool HideGiftCardInputWhenUnused { get; set; }
+
+    public bool ShowOrderNotes { get; set; }
+
+    public bool ShowDeliveryInstructions { get; set; }
+
+    public bool ShowGiftOptions { get; set; }
+
     public string? ConfirmationRedirectUrl { get; set; }
 
     public string? CustomScriptUrl { get; set; }

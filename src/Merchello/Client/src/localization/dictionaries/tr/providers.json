@@ -35,7 +35,34 @@
     "providersDiscoveredHint": "Sağlayıcılar yüklü paketlerden otomatik olarak algılanır.",
     "saved": "Kaydedildi",
     "unexpectedError": "Beklenmeyen hata",
-    "unexpectedErrorOccurred": "Beklenmeyen bir hata oluştu."
+    "unexpectedErrorOccurred": "Beklenmeyen bir hata oluştu.",
+    "hideNamed": "%0% öğesini gizle",
+    "restrictedAllStoresBody": "Hesabınızın genel sağlayıcı varsayılanlarına erişimi yok. Mağazaya özel sağlayıcı geçersiz kılmalarını görüntülemek veya yapılandırmak için aşağıdan size atanan mağazalardan birini seçin.",
+    "showNamed": "%0% öğesini göster",
+    "storeOverrideSecretsHeadline": "Mağaza geçersiz kılması oluşturuluyor",
+    "storeOverrideSecretsMessage": "Devralınan genel gizli anahtarlar hiçbir zaman mağaza geçersiz kılmalarına kopyalanmaz. Kaydetmeden önce bu mağaza için kimlik bilgilerini girin.",
+    "overviewHeadline": "Sağlayıcı Kategorileri",
+    "overviewIntro": "Entegrasyonları, kimlik bilgilerini ve durum testlerini yapılandırmak için aşağıdan bir kategori seçin veya kenar çubuğunda Sağlayıcılar'ı genişletin.",
+    "overviewPaymentsDesc": "Ödeme geçitlerini, hızlı ödeme cüzdanlarını, kart saklamayı ve ödeme yöntemlerini bağlayın.",
+    "overviewShippingDesc": "FedEx, UPS gibi canlı kargo ücreti sağlayıcılarını veya sabit ücret eklentilerini yapılandırın.",
+    "overviewTaxDesc": "Yerleşik manuel vergi tabloları veya gerçek zamanlı vergi hesaplama sağlayıcıları arasında seçim yapın.",
+    "overviewExchangeRatesDesc": "Çoklu para birimi fiyatlandırması ve raporlama için döviz kurlarını otomatikleştirin.",
+    "overviewAddressLookupDesc": "Ödeme ekranında adres otomatik tamamlama ve posta kodu doğrulamayı etkinleştirin.",
+    "overviewFulfilmentDesc": "3PL depolarını, tedarikçi sevkiyat akışlarını ve otomatik gönderi webhook'larını entegre edin.",
+    "overviewReviewsDesc": "Yerleşik Merchello ürün incelemelerini seçin veya üçüncü taraf inceleme platformlarıyla senkronize edin.",
+    "overviewSearchDesc": "Vitrin katalog arama motorlarını, dizinleme durumunu ve yeniden oluşturma tetikleyicilerini yapılandırın.",
+    "overviewActiveSingle": "Aktif: %0%",
+    "overviewEnabledList": "%0% etkin (%1%)",
+    "overviewEnabledListMore": "%0% etkin (%1% +%2%)",
+    "scopeGlobal": "Genel",
+    "scopeStoreOverride": "Mağaza Geçersiz Kılma",
+    "scopeInheritsGlobal": "Genelden Devralır",
+    "categoryGlobalHeadline": "%0% — Genel",
+    "categoryStoreOverridesHeadline": "%0% — %1% (Mağaza Geçersiz Kılmaları)",
+    "categoryGlobalDefaultsHeadline": "%0% — Genel Varsayılanlar",
+    "enterpriseModeRequiredHeadline": "Kurumsal Mod Gerekli",
+    "enterpriseModeRequiredBody": "Lojistik sağlayıcıları Kurumsal (Çoklu Depo) mağaza modunda kullanılabilir. Mağaza Ayarları'ndan Kurumsal Mod'a geçin veya başka bir kategori seçin.",
+    "backToProviders": "Tüm Sağlayıcılar"
   },
   "merchelloPayments": {
     "loadingProviders": "Ödeme sağlayıcıları yükleniyor...",
@@ -421,6 +448,9 @@
     "requiresCredentials": "Kimlik bilgileri gerektirir",
     "noCredentialsRequired": "Kimlik bilgisi gerekmez",
     "connectionSuccess": "Sağlayıcı bağlantısı başarılı",
-    "testInstructions": "Bu sağlayıcının bağlanabildiğini ve adres önerileri döndürebildiğini doğrulamak için bir test çalıştırın. Bu işlem hiçbir müşteri verisini saklamaz."
+    "testInstructions": "Bu sağlayıcının bağlanabildiğini ve adres önerileri döndürebildiğini doğrulamak için bir test çalıştırın. Bu işlem hiçbir müşteri verisini saklamaz.",
+    "configureBeforeActivatingHeadline": "Yapılandırma gerekli",
+    "configureBeforeActivatingMessage": "Ödeme adımında etkinleştirmeden önce %0% için kimlik bilgilerini yapılandırın.",
+    "setupRequired": "Kurulum gerekli"
   }
 }

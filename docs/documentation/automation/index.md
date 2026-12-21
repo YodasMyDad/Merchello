@@ -1,19 +1,19 @@
 ---
 title: Automation (Umbraco Automate)
-description: Visual no-code/low-code commerce workflow automation for Merchello powered by Umbraco Automate — installation, database setup, RBAC & refund caps, 36 store-aware triggers, 30 actions, and 22 native Backoffice pickers.
+description: Visual no-code/low-code commerce workflow automation for Merchello powered by Umbraco Automate — installation, database setup, RBAC & refund caps, 45 store-aware triggers, 32 actions, and 22 native Backoffice pickers.
 ---
 
 # Automation (Umbraco Automate)
 
-**`Umbraco.Community.Merchello.Automate`** connects Merchello to [Umbraco Automate](https://docs.umbraco.com/umbraco-automate) on Umbraco 17 LTS, Umbraco 18, and Umbraco 19, turning Merchello's domain events and commerce services into a visual workflow builder inside Umbraco Backoffice—complete with **36 store-aware triggers**, **30 actions**, branching outcomes, human-in-the-loop approvals, scheduled digests, and **22 native Backoffice pickers** (plus Umbraco CMS Member and Date pickers) so merchants never have to hunt for or paste raw GUIDs or provider aliases.
+**`Umbraco.Community.Merchello.Automate`** connects Merchello to [Umbraco Automate](https://docs.umbraco.com/umbraco-automate) on Umbraco 17 LTS, Umbraco 18, and Umbraco 19, turning Merchello's domain events and commerce services into a visual workflow builder inside Umbraco Backoffice—complete with **45 store-aware triggers**, **32 actions**, branching outcomes, human-in-the-loop approvals, scheduled digests, and **22 native Backoffice pickers** (plus Umbraco CMS Member and Date pickers) so merchants never have to hunt for or paste raw GUIDs or provider aliases.
 
 <div class="grid cards" markdown="1">
 
--   :material-flash-outline:{ .lg .middle .merch-icon } **36 Triggers & 30 Actions**
+-   :material-flash-outline:{ .lg .middle .merch-icon } **45 Triggers & 32 Actions**
 
     ---
 
-    Store-aware triggers (orders, custom statuses, gift cards, draft orders, subscriptions, payments, fulfilment, stock, catalog, customers, GDPR, abandoned checkouts, discounts, FX) and actions with filters, outcomes, and `${...}` bindings.
+    Store-aware triggers (orders, returns, custom statuses, gift cards, draft orders, subscriptions, payments, disputes, fulfilment, stock, catalog, customers, GDPR, abandoned checkouts, discounts, FX) and actions with filters, outcomes, and `${...}` bindings.
 
     [:octicons-arrow-right-24: Triggers Reference](triggers.md) &nbsp;&middot;&nbsp; [Actions Reference](actions.md)
 
@@ -42,7 +42,7 @@ description: Visual no-code/low-code commerce workflow automation for Merchello 
 Core `Umbraco.Community.Merchello` has **zero runtime dependency** on Umbraco Automate:
 
 1. **`Umbraco.Community.Merchello` (Passive Backoffice Pickers & Modals):** Ships **21** `propertyEditorUi` Lit pickers and **7** searchable sidebar modals in `src/Merchello/Client/src/automate/` (plus `Merchello.PropertyEditorUi.ProductPicker` from core property editors) covering Stores, Warehouses, Customer Segments, Product Feeds, Server-Side Actions, Order Custom Statuses, Payment/Fulfilment/Exchange-Rate Providers, Currencies, Customer Tags, Products (Variants & Roots), Customers, Suppliers, Discounts, Invoices, Draft Orders, Subscriptions, and **2-step Invoice drill-down modals** for Fulfillment Orders, Payments, and Shipments. Every picker works seamlessly with Umbraco Automate's `${...}` dynamic binding toggle (`ua-bindable-editor`) and stores portable GUIDs, keys, or ISO codes compatible with `Umbraco.Deploy.Automate`.
-2. **`Umbraco.Community.Merchello.Automate` (Optional Companion Package):** References only `Umbraco.Automate.Core` contracts, auto-composes via `MerchelloAutomateComposer` (`builder.AddMerchelloAutomate()` with idempotency guard; `IDiscoverable` registers all **36 triggers** and **30 actions** with zero `Program.cs` wiring), and bridges `MerchelloNotificationPublisher` → `IEventAggregator` at **`[NotificationHandlerPriority(2250)]`** (after timeline `2000`, email `2100`, and webhooks `2200`). Short-circuits with **zero DB queries** when `ITriggerSubscriptionRegistry.HasSubscribersAsync(alias)` is `false`, `ISeedDataInstallationState.IsInstalling` is `true`, or `Merchello:Automate:Enabled` is `false`.
+2. **`Umbraco.Community.Merchello.Automate` (Optional Companion Package):** References only `Umbraco.Automate.Core` contracts, auto-composes via `MerchelloAutomateComposer` (`builder.AddMerchelloAutomate()` with idempotency guard; `IDiscoverable` registers all **45 triggers** and **32 actions** with zero `Program.cs` wiring), and bridges `MerchelloNotificationPublisher` → `IEventAggregator` at **`[NotificationHandlerPriority(2250)]`** (after timeline `2000`, email `2100`, and webhooks `2200`). Short-circuits with **zero DB queries** when `ITriggerSubscriptionRegistry.HasSubscribersAsync(alias)` is `false`, `ISeedDataInstallationState.IsInstalling` is `true`, or `Merchello:Automate:Enabled` is `false`.
 
 ---
 
@@ -50,7 +50,7 @@ Core `Umbraco.Community.Merchello` has **zero runtime dependency** on Umbraco Au
 
 | `Umbraco.Community.Merchello.Automate` | Target | Umbraco CMS | `Umbraco.Automate.Core` |
 | --- | --- | --- | --- |
-| **`2.x`** | `net10.0` | `[17.4.0, 18.0.0)` | `[17.6.0, 18.0.0)` |
+| **`2.x`** | `net10.0` | `[17.6.0, 18.0.0)` | `[17.6.0, 18.0.0)` |
 | **`3.x`** | `net10.0` | `[18.0.0, 19.0.0)` | `[18.6.0, 19.0.0)` |
 | **`4.x`** | `net11.0` | `[19.0.0, 20.0.0)` | `[19.0.0, 20.0.0)` |
 
@@ -104,7 +104,7 @@ Core `Umbraco.Community.Merchello` has **zero runtime dependency** on Umbraco Au
 
 1. Create an **Umbraco API User (Service Account)** in **Users** assigned to a User Group with **Merchello** section access and only the granular `Merchello.*` verbs your workflows require.
 2. Create an **Automation Workspace** in **Automation → Workspaces** (e.g., `Merchello Store`) bound to that Service Account.
-3. Open an automation in that workspace and verify the **Merchello** group shows all **36 triggers** and **30 actions**.
+3. Open an automation in that workspace and verify the **Merchello** group shows all **45 triggers** and **32 actions**.
 
 ---
 
@@ -150,5 +150,5 @@ Because Automate persists trigger and action payloads in Run History:
 
 ## Related Guides
 
-- [Triggers Reference (36 Triggers)](triggers.md) · [Actions Reference (30 Actions)](actions.md) · [Recipes, Extending & Loop Prevention](extending-and-loops.md)
+- [Triggers Reference (45 Triggers)](triggers.md) · [Actions Reference (32 Actions)](actions.md) · [Recipes, Extending & Loop Prevention](extending-and-loops.md)
 - [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md) · [Refunds & Refund Caps](../payments/refunds.md) · [GDPR, Privacy & Merging](../customers/gdpr-and-privacy.md)

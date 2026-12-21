@@ -143,10 +143,19 @@ describe("mcp provider handoff modal", () => {
       return {
         data: {
           ...createHandoffProposal(),
+          storeId: "store-b-guid",
+          storeKey: "store-b",
+          storeDisplayName: "Store B",
           status: "Executed",
           statusLabel: "Applied",
           statusCssClass: "positive",
-          resultJson: JSON.stringify({ settingId: "setting-stripe-1", alias: "stripe" }),
+          resultJson: JSON.stringify({
+            category: "payment",
+            providerAlias: "stripe",
+            providerSettingId: "setting-stripe-1",
+            isEnabled: true,
+            isTestMode: true,
+          }),
         },
       };
     });
@@ -217,7 +226,8 @@ describe("mcp provider handoff modal", () => {
     testBtn!.click();
     await flushRender(modal);
 
-    expect(testPaymentProviderMock).toHaveBeenCalledWith("setting-stripe-1", { amount: 10 });
+    expect(modal.shadowRoot?.querySelector('[data-testid="handoff-target-store"]')?.textContent).toContain("Store B");
+    expect(testPaymentProviderMock).toHaveBeenCalledWith("setting-stripe-1", { amount: 10 }, "store-b-guid");
     expect(modal.shadowRoot?.textContent).toContain("cs_test_123");
   });
 });

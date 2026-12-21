@@ -16,6 +16,10 @@
   --merchello-sale: #b91c1c;
   --merchello-success: #0f6d43;
   --merchello-danger: #b91c1c;
+  --merchello-info: #1d4ed8;
+  --merchello-warning: #b45309;
+  --merchello-star-color: #f59e0b;
+  --merchello-star-empty: #d1d5db;
   --merchello-radius: 10px;
   --merchello-radius-pill: 9999px;
   --merchello-grid-gap: 1.25rem;

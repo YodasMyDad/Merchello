@@ -10,7 +10,7 @@ Merchello supports **flat-rate** destination-based shipping and **dynamic real-t
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
   <span class="merch-shot__dots"><span></span><span></span><span></span></span>
-  <span class="merch-shot__url">/umbraco/section/merchello/providers/shipping</span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-provider-shipping/edit/shipping</span>
   <span class="merch-shot__zoom-hint">Click to zoom</span>
 </div>
 
@@ -55,11 +55,11 @@ Merchello supports **flat-rate** destination-based shipping and **dynamic real-t
 
 ### Simple Mode vs Advanced Mode
 
-Configured under **Merchello > Store Settings** ([Store Settings & Modes](../store-configuration/store-settings.md)):
+Configured under **Merchello → Configuration → Store Settings** ([Store Settings & Modes](../store-configuration/store-settings.md)):
 
-- **Simple Mode** (single-warehouse default): manage service regions, flat-rate options, and warehouse carrier settings under **Merchello > Shipping**. Checkout displays a single `"Shipping"` group label.
-- **Advanced Mode** (multi-warehouse, supplier, or 3PL): manage regions, flat-rate options, and per-warehouse `WarehouseProviderConfig` under **Merchello > Warehouses > [Warehouse]**.
-- **Global carrier credentials** always live under **Merchello > Providers > Shipping** in both modes.
+- **Simple Mode** (single-warehouse default): manage **Shipping Rates**, **Destinations**, **Dispatch Address**, and **Click & Collect / Local Pickup** under **Merchello → Logistics → Shipping**. Globally enabled dynamic carriers work automatically in Simple Mode once a Dispatch Address is set. Checkout displays a single `"Shipping"` group label.
+- **Advanced Mode** (multi-warehouse, supplier, or 3PL): manage regions, flat-rate options, multi-location Click & Collect, and per-warehouse `WarehouseProviderConfig` overrides (enable/disable toggles, percentage markups, transit-day overrides, and service exclusions) under **Merchello → Logistics → Warehouses → [Warehouse]**.
+- **Global carrier credentials** always live under **Merchello → Configuration → Providers → Shipping** in both modes.
 
 ### Checkout Prerequisites
 
@@ -68,7 +68,7 @@ If checkout shows *"No shipping options available"*, verify:
 1. **Warehouse origin address:** At least one warehouse has an origin country and postal code (created automatically by the Simple Mode Setup Wizard).
 2. **Service regions enabled:** The warehouse covers the customer's shipping country/state (`Warehouse.CanServeRegion()`).
 3. **Products assigned & packaged:** Each shippable product is linked to that warehouse (in stock or untracked) with package weights/dimensions for weight tiers or live carriers.
-4. **Rates configured:** At least one Flat Rate option **or** a Dynamic Provider enabled both globally (**Merchello > Providers > Shipping**) and on the warehouse (`WarehouseProviderConfig`).
+4. **Rates configured:** At least one Flat Rate option, **Click & Collect / Local Pickup**, **or** a Dynamic Provider enabled globally (**Merchello → Configuration → Providers → Shipping**) with a Dispatch/Origin Address set (and not disabled or excluding all services via per-warehouse `WarehouseProviderConfig` in Advanced Mode).
 
 ## Architecture & Single Sources of Truth
 
@@ -76,14 +76,14 @@ If checkout shows *"No shipping options available"*, verify:
 | --- | --- | --- |
 | `IShippingService` | Basket/product shipping orchestration; resolves and invokes active `IOrderGroupingStrategy` | [IShippingService.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/Interfaces/IShippingService.cs) |
 | `IShippingQuoteService` | Quote retrieval and 10-minute caching (`shipping-quote:` prefix, `shipping-quotes` tag) | [IShippingQuoteService.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/Interfaces/IShippingQuoteService.cs) |
-| `IShippingCostResolver` | Flat-rate base cost and weight-tier resolution | [ShippingCostResolver.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/ShippingCostResolver.cs) |
+| `IShippingCostResolver` | Flat-rate base cost, weight/price/quantity tiers, and postcode rule resolution | [ShippingCostResolver.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/ShippingCostResolver.cs) |
 
 !!! important "Single sources of truth"
     Always enter through `IShippingService.GetShippingOptionsForBasket()` (never call grouping strategies directly), `IShippingQuoteService.GetQuotes*()`, and `IShippingCostResolver.ResolveBaseCost()`. Never reimplement cost-matching logic elsewhere.
 
 ### Flat-Rate Cost Resolution Priority
 
-[`ShippingCostResolver.ResolveBaseCost()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/ShippingCostResolver.cs) evaluates destination costs in strict order: **1. State/Region** (`US` + `CA`) → **2. Country** (`US`, no region) → **3. Universal** (`*`, no region) → **4. `FixedCost` fallback** (normalized to `0` for `flat-rate` when `null`):
+[`ShippingCostResolver.ResolveBaseCost()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Services/ShippingCostResolver.cs) evaluates destination costs in strict order: **1. State/Region** (`US` + `CA`) → **2. Country** (`US`, no region) → **3. Universal** (`*`, no region) → **4. `FixedCost` fallback** (only defaults to `0` for `flat-rate` when the option has zero `ShippingCosts`, zero `PriceTiers`, and zero `QuantityTiers`; otherwise unlisted destinations return `null` and are ineligible):
 
 ```csharp
 decimal? cost = shippingCostResolver.ResolveBaseCost(
@@ -101,12 +101,13 @@ Never mix carrier quoting with warehouse submission. The only bridge is inferred
 
 ## Selection Key Contract & Product Restrictions
 
-Shipping selections use a stable wire-protocol contract parsed by [`SelectionKeyExtensions.TryParse()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Extensions/SelectionKeyExtensions.cs):
+Shipping selections use a stable wire-protocol contract parsed by [`SelectionKeyExtensions`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Extensions/SelectionKeyExtensions.cs) (`TryParse()`, `IsLocalPickup()`, `TryParseLocalPickup()`):
 
 | Type | Format | Example | Parsed Output |
 | --- | --- | --- | --- |
-| Flat-rate | `so:{guid}` | `so:a1b2c3d4-...` | `shippingOptionId` (legacy plain GUID also accepted) |
-| Dynamic | `dyn:{provider}:{serviceCode}` | `dyn:fedex:FEDEX_GROUND` | `providerKey`, `serviceCode` |
+| Flat-rate | `so:{guid}` | `so:a1b2c3d4-...` | `shippingOptionId` via `TryParse()` (legacy plain GUID also accepted) |
+| Dynamic | `dyn:{provider}:{serviceCode}` | `dyn:fedex:FEDEX_GROUND` | `providerKey`, `serviceCode` via `TryParse()` |
+| Local pickup (Click & Collect) | `pickup:{warehouseId}` | `pickup:a1b2c3d4-...` | `warehouseId` via `IsLocalPickup()` / `TryParseLocalPickup()` (sets `Order.FulfillmentType = ShipmentType.LocalPickup`, `ShippingProviderKey = "local-pickup"`) |
 
 During order creation, parsed keys populate `Order.ShippingProviderKey`, `Order.ShippingServiceCode`, and `Order.ShippingServiceName`. Preserve `QuotedCosts` in the checkout session so dynamic rates shown at selection time match what the customer pays.
 
@@ -159,7 +160,7 @@ Activate a custom strategy in `appsettings.json` (`OrderGroupingStrategyResolver
 
 ## Package Configuration and Customs HS Codes
 
-Configure physical box weights and dimensions under **Merchello > Products > [Product]** (stored in metric units on [`ProductPackage`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Models/ProductPackage.cs)):
+Configure physical box weights and dimensions under **Merchello → Catalog & Marketing → Products → [Product]** (stored in metric units on [`ProductPackage`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Models/ProductPackage.cs)):
 
 | Property | Type | Unit | Notes |
 | --- | --- | --- | --- |

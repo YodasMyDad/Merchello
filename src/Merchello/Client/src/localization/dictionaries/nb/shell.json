@@ -59,7 +59,14 @@
     "estimatedAbbrev": "est.",
     "calculatedAtCheckout": "Beregnes i kassen",
     "addSelected": "Legg til valgte",
-    "addSelectedCount": "Legg til valgte (%0%)"
+    "addSelectedCount": "Legg til valgte (%0%)",
+    "searchEntityProduct": "Produkt",
+    "searchEntityOrder": "Ordre",
+    "searchEntityCustomer": "Kunde",
+    "searchEntityDiscount": "Rabatt",
+    "searchEntityDraftOrder": "Ordreutkast",
+    "searchFailedHeadline": "Søk mislyktes",
+    "searchFailedMessage": "Kan ikke søke i Merchello akkurat nå."
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Kunne ikke laste inn butikkoversikten.",
@@ -443,7 +450,10 @@
     "colWebhookUrl": "Butikkens webhook-URL",
     "storeOverride": "Butikkoverstyring",
     "inheritsGlobal": "Arver global",
-    "copyWebhookUrl": "Kopier webhook-URL"
+    "copyWebhookUrl": "Kopier webhook-URL",
+    "discardInspectorUnsavedContent": "Du har ulagrede endringer for %0%. Hvis du fortsetter, blir de forkastet.",
+    "domainRowValidationError": "Hver domenebinding må angi minst et vertsnavn, et stiprefiks eller en Umbraco-nettstedrot. Fjern eventuelle tomme eller kun kulturbaserte rader før du lagrer.",
+    "unnamedWarehouse": "Varelager uten navn"
   },
   "merchelloHealthChecks": {
     "notChecked": "Ikke kontrollert",

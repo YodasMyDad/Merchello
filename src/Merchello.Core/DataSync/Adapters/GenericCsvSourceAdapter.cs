@@ -62,6 +62,9 @@ public class GenericCsvSourceAdapter : IImportSourceAdapter
         ["FinancialStatus"] = ["financialstatus", "paymentstatus", "paidstatus"],
         ["FulfillmentStatus"] = ["fulfillmentstatus", "shippingstatus", "deliverystatus"],
         ["Currency"] = ["currency", "currencycode", "iso"],
+        ["ExchangeRate"] = ["exchangerate", "fxrate", "pricingexchangerate", "conversionrate", "currencyrate"],
+        ["StoreCurrency"] = ["shopcurrency", "storecurrency", "basecurrency", "accountingcurrency"],
+        ["StoreTotal"] = ["shoptotal", "storetotal", "basetotal", "totalinstorecurrency"],
         ["Subtotal"] = ["subtotal", "itemsubtotal"],
         ["Shipping"] = ["shipping", "shippingcost", "shippingtotal", "freight"],
         ["Taxes"] = ["tax", "taxes", "taxtotal", "vat"],
@@ -75,7 +78,50 @@ public class GenericCsvSourceAdapter : IImportSourceAdapter
         ["LineitemQuantity"] = ["lineitemquantity", "quantity", "qty", "itemqty"],
         ["LineitemPrice"] = ["lineitemprice", "unitprice", "itemprice", "price"],
         ["TrackingNumber"] = ["trackingnumber", "tracking", "trackingno", "awb"],
-        ["TrackingCompany"] = ["carrier", "courier", "trackingcompany", "shippingcarrier"]
+        ["TrackingCompany"] = ["carrier", "courier", "trackingcompany", "shippingcarrier"],
+        ["FulfillmentsJson"] = ["fulfillmentsjson", "shipmentsjson", "merchellofulfillmentsjson"],
+
+        // Shipping
+        ["OptionName"] = ["shippingoption", "optionname", "shippingmethod", "ratename", "methodname", "servicename"],
+        ["ProfileName"] = ["profile", "profilename", "shippingprofile", "deliveryprofile"],
+        ["ZoneName"] = ["zone", "zonename", "shippingzone"],
+        ["CountryCode"] = ["countrycode", "country", "destinationcountry", "iso2"],
+        ["RegionCode"] = ["regioncode", "statecode", "provincecode", "stateprovincecode", "state", "province", "region"],
+        ["RateType"] = ["ratetype", "ruletype", "tiertype", "conditiontype"],
+        ["Cost"] = ["rate", "cost", "shippingcost", "shippingrate", "price", "surcharge", "amount"],
+        ["RateMode"] = ["ratemode", "calculationmode", "mode"],
+        ["MinOrderTotal"] = ["minordervalue", "minordertotal", "minprice", "minsubtotal"],
+        ["MaxOrderTotal"] = ["maxordervalue", "maxordertotal", "maxprice", "maxsubtotal"],
+        ["MinWeightKg"] = ["minweightkg", "minweight"],
+        ["MaxWeightKg"] = ["maxweightkg", "maxweight"],
+        ["MinQuantity"] = ["minquantity", "minqty", "minitems"],
+        ["MaxQuantity"] = ["maxquantity", "maxqty", "maxitems"],
+        ["DaysFrom"] = ["mindeliverydays", "daysfrom", "mindays"],
+        ["DaysTo"] = ["maxdeliverydays", "daysto", "maxdays"],
+        ["IsNextDay"] = ["nextday", "isnextday", "nextdaydelivery"],
+        ["IsEnabled"] = ["enabled", "isenabled", "active"],
+        ["ProviderKey"] = ["provider", "providerkey", "shippingprovider"],
+        ["ServiceType"] = ["servicecode", "servicetype", "carrierservice"],
+        ["Description"] = ["description", "notes", "deliverynote"],
+
+        // Reviews
+        ["ProductHandle"] = ["producthandle", "handle", "productslug", "slug"],
+        ["ProductSku"] = ["productsku", "sku", "variantsku", "productsearchcode"],
+        ["ExternalProductId"] = ["productid", "externalproductid"],
+        ["Rating"] = ["rating", "stars", "score", "reviewscore"],
+        ["Body"] = ["body", "review", "reviewcontent", "comments", "content", "text"],
+        ["AuthorName"] = ["reviewername", "author", "authorname", "displayname", "customername", "name"],
+        ["AuthorEmail"] = ["revieweremail", "authoremail", "email"],
+        ["ReviewerLocation"] = ["location", "reviewerlocation"],
+        ["VariantSummary"] = ["variant", "variantsummary", "productvariant"],
+        ["DateReviewedUtc"] = ["reviewdate", "datereviewed", "datecreated", "createdat", "date"],
+        ["Source"] = ["source", "sourceprovider"],
+        ["Curated"] = ["curated"],
+        ["IsVerifiedBuyer"] = ["verified", "verifiedbuyer", "isverifiedbuyer"],
+        ["MerchantReply"] = ["reply", "merchantreply", "replycontent", "response"],
+        ["MerchantReplyDateUtc"] = ["replydate", "merchantreplydate", "repliedat"],
+        ["PictureUrls"] = ["pictureurls", "photourls", "photos", "images", "imageurls"],
+        ["ExternalReviewId"] = ["metaobjecthandle", "externalreviewid", "reviewid"]
     };
 
     public string Alias => AdapterAlias;
@@ -86,7 +132,9 @@ public class GenericCsvSourceAdapter : IImportSourceAdapter
         DataSyncEntityType.Products,
         DataSyncEntityType.Inventory,
         DataSyncEntityType.Customers,
-        DataSyncEntityType.Orders
+        DataSyncEntityType.Orders,
+        DataSyncEntityType.Shipping,
+        DataSyncEntityType.Reviews
     ];
     public bool SupportsApiPull => false;
     public bool SupportsExport => false;
@@ -106,10 +154,26 @@ public class GenericCsvSourceAdapter : IImportSourceAdapter
 
         var normalized = headers.Select(NormalizeToken).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+        if (normalized.Any(h => h is "rating" or "stars" or "reviewscore") &&
+            normalized.Any(h => h is "body" or "review" or "comments" or "reviewcontent" or "reviewername" or "producthandle"))
+        {
+            detectedEntityType = DataSyncEntityType.Reviews;
+            confidence = 0.72;
+            return true;
+        }
+
         if (normalized.Any(h => h is "ordernumber" or "orderid" or "invoicenumber" or "ordertotal" or "lineitemsku"))
         {
             detectedEntityType = DataSyncEntityType.Orders;
             confidence = 0.65;
+            return true;
+        }
+
+        if (normalized.Any(h => h is "shippingoption" or "optionname" or "shippingzone" or "ratetype") &&
+            normalized.Any(h => h is "countrycode" or "country" or "destinationcountry" or "zone" or "zonename"))
+        {
+            detectedEntityType = DataSyncEntityType.Shipping;
+            confidence = 0.70;
             return true;
         }
 

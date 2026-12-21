@@ -4,6 +4,7 @@ using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Core.Upsells.Services.Parameters;
 using Merchello.Core.Upsells.Services;
 using Merchello.Core.Data;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 using Merchello.Tests.TestInfrastructure;
@@ -43,8 +44,14 @@ public class UpsellAnalyticsServiceTests : IClassFixture<ServiceTestFixture>, ID
             DisplayLocation = UpsellDisplayLocation.Checkout,
         });
 
-        // Impressions are buffered; they may not be available immediately
-        // but should not throw
+        await ((IAsyncDisposable)_analyticsService).DisposeAsync();
+
+        await using var db = _fixture.CreateDbContext();
+        var persisted = await db.UpsellEvents
+            .Where(e => e.UpsellRuleId == rule.Id && e.EventType == UpsellEventType.Impression)
+            .ToListAsync();
+        persisted.Count.ShouldBe(1);
+        persisted[0].DisplayLocation.ShouldBe(UpsellDisplayLocation.Checkout);
     }
 
     [Fact]
@@ -60,7 +67,15 @@ public class UpsellAnalyticsServiceTests : IClassFixture<ServiceTestFixture>, ID
             DisplayLocation = UpsellDisplayLocation.Basket,
         });
 
-        // Clicks are buffered; should not throw
+        await ((IAsyncDisposable)_analyticsService).DisposeAsync();
+
+        await using var db = _fixture.CreateDbContext();
+        var persisted = await db.UpsellEvents
+            .Where(e => e.UpsellRuleId == rule.Id && e.EventType == UpsellEventType.Click)
+            .ToListAsync();
+        persisted.Count.ShouldBe(1);
+        persisted[0].ProductId.ShouldBe(productId);
+        persisted[0].DisplayLocation.ShouldBe(UpsellDisplayLocation.Basket);
     }
 
     [Fact]
@@ -144,10 +159,7 @@ public class UpsellAnalyticsServiceTests : IClassFixture<ServiceTestFixture>, ID
             DisplayLocation = UpsellDisplayLocation.Checkout,
         });
 
-        // Conversions are written directly; verify via performance query
-        // Allow time for write
-        await Task.Delay(100);
-
+        // Conversions are written directly before RecordConversionAsync completes.
         var performance = await _analyticsService.GetPerformanceAsync(new GetUpsellPerformanceParameters
         {
             UpsellRuleId = rule.Id,
@@ -175,8 +187,6 @@ public class UpsellAnalyticsServiceTests : IClassFixture<ServiceTestFixture>, ID
                 DisplayLocation = UpsellDisplayLocation.Checkout,
             });
         }
-
-        await Task.Delay(100);
 
         var performance = await _analyticsService.GetPerformanceAsync(new GetUpsellPerformanceParameters
         {
@@ -212,8 +222,6 @@ public class UpsellAnalyticsServiceTests : IClassFixture<ServiceTestFixture>, ID
             DisplayLocation = UpsellDisplayLocation.Basket,
         });
 
-        await Task.Delay(100);
-
         var dashboard = await _analyticsService.GetDashboardAsync(new UpsellDashboardParameters());
 
         dashboard.ShouldNotBeNull();
@@ -234,8 +242,6 @@ public class UpsellAnalyticsServiceTests : IClassFixture<ServiceTestFixture>, ID
             Amount = 25m,
             DisplayLocation = UpsellDisplayLocation.Checkout,
         });
-
-        await Task.Delay(100);
 
         var summary = await _analyticsService.GetSummaryAsync(new UpsellReportParameters());
 

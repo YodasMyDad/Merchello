@@ -776,11 +776,13 @@ public class AgentAuthenticationMiddleware(
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                logger.LogWarning(ex, "Failed to resolve DB UCP AllowedAgents; falling back to appsettings.");
+                // Fail closed on transient DB/settings load failures instead of falling back to wildcard appsettings defaults.
+                logger.LogError(ex, "Failed to resolve DB UCP AllowedAgents; failing closed (deny all agents).");
+                return [];
             }
         }
 
-        return settings.Value.Ucp.AllowedAgents;
+        return settings.Value.Ucp.AllowedAgents ?? [];
     }
 
     private static bool IsAgentAllowed(AgentIdentity agent, List<string> allowedAgents)

@@ -6,6 +6,10 @@ using Merchello.AI.Security;
 using Merchello.Authorization;
 using Merchello.Composers;
 using Merchello.Controllers;
+using Merchello.Core.Data.Handlers;
+using Merchello.Core.Payments.Handlers;
+using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Shared.Services;
 using Merchello.Presence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -13,13 +17,20 @@ using Microsoft.AspNetCore.Mvc.ApiExplorer;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.OpenApi;
 using Moq;
 using Shouldly;
+using Swashbuckle.AspNetCore.SwaggerGen;
 using Umbraco.AI.Core.EntityAdapter;
+using Umbraco.Cms.Core;
 using Umbraco.Cms.Core.Cache;
 using Umbraco.Cms.Core.DependencyInjection;
+using Umbraco.Cms.Core.Events;
+using Umbraco.Cms.Core.Notifications;
 using Umbraco.Cms.Core.Routing;
+using Umbraco.Cms.Core.Services;
 using Umbraco.Cms.Web.Common.Filters;
 using Xunit;
 
@@ -135,30 +146,7 @@ public class StartupAndOpenApiTests
     [Fact]
     public void S14_02_StartupAddMerchello_SingletonRegistrations_HaveZeroCaptiveScopedDependencies()
     {
-        var services = new ServiceCollection();
-        var config = new ConfigurationBuilder().Build();
-        var cacheRefreshers = new CacheRefresherCollectionBuilder();
-        var contentFinders = new ContentFinderCollectionBuilder();
-        contentFinders.Append<ContentFinderByUrlNew>();
-
-        var builder = new Mock<IUmbracoBuilder>();
-        builder.SetupGet(b => b.Services).Returns(services);
-        builder.SetupGet(b => b.Config).Returns(config);
-        builder.Setup(b => b.WithCollectionBuilder<CacheRefresherCollectionBuilder>()).Returns(cacheRefreshers);
-        builder.Setup(b => b.WithCollectionBuilder<ContentFinderCollectionBuilder>()).Returns(contentFinders);
-
-        var previousAssemblies = Merchello.Core.Shared.Reflection.AssemblyManager.Assemblies.ToList();
-        try
-        {
-            builder.Object.AddMerchello();
-        }
-        finally
-        {
-            if (previousAssemblies.Count > 0)
-            {
-                Merchello.Core.Shared.Reflection.AssemblyManager.SetAssemblies(previousAssemblies);
-            }
-        }
+        var services = AddMerchelloToNewServiceCollection();
 
         var scopedServiceTypes = services
             .Where(d => d.Lifetime == ServiceLifetime.Scoped)
@@ -195,6 +183,185 @@ public class StartupAndOpenApiTests
         }
 
         captiveViolations.ShouldBeEmpty(string.Join(Environment.NewLine, captiveViolations));
+    }
+
+    [Fact]
+    public void StartupAddMerchello_RunsBackofficeAccessHandlersBeforeAnyOtherStartupWork()
+    {
+        var services = AddMerchelloToNewServiceCollection();
+
+        // Primary startup pass runs on UmbracoApplicationStartingNotification before Kestrel accepts traffic,
+        // and UmbracoApplicationStartedNotification acts as a retry pass for any incomplete step.
+        // Backoffice access handlers must run first in both queues.
+        var startingHandlers = services
+            .Where(d => d.ServiceType == typeof(INotificationAsyncHandler<UmbracoApplicationStartingNotification>))
+            .Select(d => d.ImplementationType)
+            .ToList();
+
+        startingHandlers.ShouldContain(typeof(RunMerchMigration));
+        startingHandlers.Take(2).ShouldBe(
+        [
+            typeof(EnsureAdminSectionAccessHandler),
+            typeof(EnsureMerchelloPermissionsHandler)
+        ]);
+
+        var startedHandlers = services
+            .Where(d => d.ServiceType == typeof(INotificationAsyncHandler<UmbracoApplicationStartedNotification>))
+            .Select(d => d.ImplementationType)
+            .ToList();
+
+        startedHandlers.ShouldContain(typeof(RunMerchMigration));
+        startedHandlers.Take(2).ShouldBe(
+        [
+            typeof(EnsureAdminSectionAccessHandler),
+            typeof(EnsureMerchelloPermissionsHandler)
+        ]);
+
+        var stoppingHandlers = services
+            .Where(d => d.ServiceType == typeof(INotificationAsyncHandler<UmbracoApplicationStoppingNotification>))
+            .Select(d => d.ImplementationType)
+            .ToList();
+
+        stoppingHandlers.ShouldContain(typeof(ResetMerchelloStartupStateHandler));
+    }
+
+    [Fact]
+    public async Task StartupStepGuard_WhenStepHangsPastTimeout_UnblocksAndAllowsSubsequentStepsToRun()
+    {
+        var logger = new Mock<ILogger>();
+        var nextStepRan = false;
+
+        // Simulate an Umbraco service call that ignores CancellationToken and hangs indefinitely.
+        var hungResult = await StartupStepGuard.ExecuteAsync(
+            "SimulatedHungStep",
+            async _ =>
+            {
+                await Task.Delay(TimeSpan.FromSeconds(10));
+                return true;
+            },
+            logger.Object,
+            CancellationToken.None,
+            timeout: TimeSpan.FromMilliseconds(80));
+
+        var nextResult = await StartupStepGuard.ExecuteAsync(
+            "SubsequentStep",
+            _ =>
+            {
+                nextStepRan = true;
+                return Task.FromResult(true);
+            },
+            logger.Object,
+            CancellationToken.None,
+            timeout: TimeSpan.FromSeconds(5));
+
+        hungResult.ShouldBeFalse();
+        nextResult.ShouldBeTrue();
+        nextStepRan.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task EnsureBuiltInPaymentProvidersHandler_SkipsWhenMigrationFailed_AndRunsWhenRetrySucceeds()
+    {
+        var providerManager = new Mock<IPaymentProviderManager>();
+        providerManager.Setup(x => x.EnsureBuiltInProvidersAsync(It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        var services = new ServiceCollection();
+        services.AddSingleton(providerManager.Object);
+        using var provider = services.BuildServiceProvider();
+
+        var runtimeState = new Mock<IRuntimeState>();
+        runtimeState.SetupGet(x => x.Level).Returns(RuntimeLevel.Run);
+
+        var startupState = new MerchelloStartupState();
+        startupState.MarkMigrationFailed();
+
+        var handler = new EnsureBuiltInPaymentProvidersHandler(
+            provider,
+            new Mock<ILogger<EnsureBuiltInPaymentProvidersHandler>>().Object,
+            runtimeState.Object,
+            startupState);
+
+        await handler.HandleAsync(new UmbracoApplicationStartingNotification(RuntimeLevel.Run, false), CancellationToken.None);
+        providerManager.Verify(x => x.EnsureBuiltInProvidersAsync(It.IsAny<CancellationToken>()), Times.Never);
+        startupState.IsStepCompleted(EnsureBuiltInPaymentProvidersHandler.StepName).ShouldBeFalse();
+
+        // Once the retry migration succeeds, the Started pass runs this step cleanly.
+        startupState.MarkMigrationSucceeded();
+        await handler.HandleAsync(new UmbracoApplicationStartedNotification(false), CancellationToken.None);
+        providerManager.Verify(x => x.EnsureBuiltInProvidersAsync(It.IsAny<CancellationToken>()), Times.Once);
+        startupState.IsStepCompleted(EnsureBuiltInPaymentProvidersHandler.StepName).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void MerchelloOperationSecurityFilter_WhenOperationAlreadyDeclares401And403_DoesNotThrowAndPreservesResponses()
+    {
+        IOperationFilter filter = new MerchelloOperationSecurityFilter();
+        var apiDescription = CreateApiDescription(
+            typeof(FulfilmentProvidersApiController),
+            nameof(FulfilmentProvidersApiController.SimulateWebhook),
+            httpMethod: "POST",
+            relativePath: "umbraco/api/v1/fulfilment-providers/{id}/test/simulate-webhook");
+        apiDescription.GroupName = Core.Constants.ApiName;
+
+        var methodInfo = ((ControllerActionDescriptor)apiDescription.ActionDescriptor).MethodInfo;
+        var context = new OperationFilterContext(
+            apiDescription,
+            Mock.Of<ISchemaGenerator>(),
+            new SchemaRepository(),
+            new OpenApiDocument(),
+            methodInfo);
+
+        var custom401 = new OpenApiResponse { Description = "Custom 401" };
+        var custom403 = new OpenApiResponse { Description = "Custom 403" };
+        var operation = new OpenApiOperation
+        {
+            Responses = new OpenApiResponses
+            {
+                ["200"] = new OpenApiResponse { Description = "OK" },
+                ["401"] = custom401,
+                ["403"] = custom403
+            }
+        };
+
+        Should.NotThrow(() => filter.Apply(operation, context));
+
+        operation.Responses.ShouldContainKey("401");
+        operation.Responses["401"].ShouldBeSameAs(custom401);
+        operation.Responses.ShouldContainKey("403");
+        operation.Responses["403"].ShouldBeSameAs(custom403);
+        operation.Security.ShouldNotBeNull();
+        operation.Security.ShouldNotBeEmpty();
+    }
+
+    private static ServiceCollection AddMerchelloToNewServiceCollection()
+    {
+        var services = new ServiceCollection();
+        var config = new ConfigurationBuilder().Build();
+        var cacheRefreshers = new CacheRefresherCollectionBuilder();
+        var contentFinders = new ContentFinderCollectionBuilder();
+        contentFinders.Append<ContentFinderByUrlNew>();
+
+        var builder = new Mock<IUmbracoBuilder>();
+        builder.SetupGet(b => b.Services).Returns(services);
+        builder.SetupGet(b => b.Config).Returns(config);
+        builder.Setup(b => b.WithCollectionBuilder<CacheRefresherCollectionBuilder>()).Returns(cacheRefreshers);
+        builder.Setup(b => b.WithCollectionBuilder<ContentFinderCollectionBuilder>()).Returns(contentFinders);
+
+        var previousAssemblies = Merchello.Core.Shared.Reflection.AssemblyManager.Assemblies.ToList();
+        try
+        {
+            builder.Object.AddMerchello();
+        }
+        finally
+        {
+            if (previousAssemblies.Count > 0)
+            {
+                Merchello.Core.Shared.Reflection.AssemblyManager.SetAssemblies(previousAssemblies);
+            }
+        }
+
+        return services;
     }
 
     private static ApiDescription CreateApiDescription(

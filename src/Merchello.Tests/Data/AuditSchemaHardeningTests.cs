@@ -136,8 +136,13 @@ public class AuditSchemaHardeningTests(ServiceTestFixture fixture) : IClassFixtu
                 var supplier = await db.Suppliers.AsNoTracking().FirstAsync(s => s.Id == supplierId);
                 supplier.DefaultFulfilmentProviderConfigurationId.ShouldBe(keepId);
 
-                var warehouse = await db.Warehouses.AsNoTracking().FirstAsync(w => w.Id == warehouseId);
-                warehouse.FulfilmentProviderConfigurationId.ShouldBe(keepId);
+                // Project only pre-Phase-15 columns because the DB is pinned at AuditSchemaHardening here
+                var warehouseFulfilmentConfigId = await db.Warehouses
+                    .AsNoTracking()
+                    .Where(w => w.Id == warehouseId)
+                    .Select(w => w.FulfilmentProviderConfigurationId)
+                    .FirstAsync();
+                warehouseFulfilmentConfigId.ShouldBe(keepId);
 
                 var syncLog = await db.FulfilmentSyncLogs.AsNoTracking().FirstAsync(l => l.Id == syncLogId);
                 syncLog.ProviderConfigurationId.ShouldBe(keepId);

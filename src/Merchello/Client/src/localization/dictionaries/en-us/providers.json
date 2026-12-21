@@ -13,5 +13,10 @@
     "regionCodeAria": "State / Province code",
     "regionRateHint": "Optionally set a rate for a specific state or province",
     "regionOverrideHint": "Optionally set an override for a specific state or province"
+  },
+  "merchelloProviders": {
+    "overviewFulfilmentDesc": "Integrate 3PL warehouses, supplier fulfillment pipelines, and automated shipment webhooks.",
+    "overviewSearchDesc": "Configure storefront catalog search backends, indexing status, and rebuild triggers.",
+    "enterpriseModeRequiredBody": "Fulfillment providers are available in Enterprise (Multi-Warehouse) store mode. Switch this store to Enterprise Mode in Store Settings or choose another provider category."
   }
 }

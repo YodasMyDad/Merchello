@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services;
@@ -119,7 +120,7 @@ public class UpsellAnalyticsService(
         };
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var ruleExists = await db.UpsellRules
                 .AsNoTracking()
@@ -744,7 +745,7 @@ public class UpsellAnalyticsService(
             return;
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var existingRuleIds = new HashSet<Guid>();
             foreach (var chunk in candidateRuleIds.Chunk(RuleIdChunkSize))

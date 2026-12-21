@@ -700,6 +700,7 @@ public class McpOnboardingWorkflowTests : IClassFixture<ServiceTestFixture>
         permEvalMock.Setup(e => e.HasSectionAccess(It.IsAny<IUser>())).Returns(true);
         permEvalMock.Setup(e => e.HasPermission(It.IsAny<IUser>(), It.IsAny<string>())).Returns(true);
         permEvalMock.Setup(e => e.HasAllPermissions(It.IsAny<IUser>(), It.IsAny<IEnumerable<string>>())).Returns(true);
+        permEvalMock.Setup(e => e.IsAdministrator(It.IsAny<IUser>())).Returns(true);
 
         var auditFactory = new Core.Auditing.Factories.AuditTrailEntryFactory();
         var auditService = new McpAuditService(scopeProvider, auditFactory, Mock.Of<ILogger<McpAuditService>>());

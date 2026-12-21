@@ -39,7 +39,10 @@ public class WorldPayPaymentProvider : PaymentProviderBase
 {
     private static readonly Lazy<HttpClient> FallbackHttpClient = new(() => new HttpClient(new SocketsHttpHandler
     {
-        PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        UseProxy = false,
+        Proxy = null,
+        AllowAutoRedirect = false
     })
     {
         Timeout = TimeSpan.FromSeconds(30)
@@ -1094,6 +1097,8 @@ public class WorldPayPaymentProvider : PaymentProviderBase
                 var handler = new SocketsHttpHandler
                 {
                     AllowAutoRedirect = false,
+                    UseProxy = false,
+                    Proxy = null,
                     PooledConnectionLifetime = TimeSpan.FromMinutes(2)
                 };
                 handler.SslOptions.ClientCertificates = new X509CertificateCollection { clientCert };

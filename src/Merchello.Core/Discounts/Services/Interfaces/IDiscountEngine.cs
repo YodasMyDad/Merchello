@@ -81,4 +81,15 @@ public interface IDiscountEngine
     /// <param name="discounts">The discounts to filter.</param>
     /// <returns>List of discounts that can be combined together.</returns>
     List<Discount> FilterCombinableDiscounts(List<Discount> discounts);
+
+    /// <summary>
+    /// Selects the winning combinable subset of discounts honoring <see cref="DiscountContext.SelectionMode"/>
+    /// (<see cref="DiscountSelectionMode.Priority"/> greedy or <see cref="DiscountSelectionMode.BestDiscountWins"/> maximum savings).
+    /// Default interface method preserves backward compatibility for custom implementations.
+    /// </summary>
+    Task<List<Discount>> SelectCombinableDiscountsAsync(
+        List<Discount> discounts,
+        DiscountContext context,
+        CancellationToken ct = default) =>
+        Task.FromResult(FilterCombinableDiscounts(discounts));
 }

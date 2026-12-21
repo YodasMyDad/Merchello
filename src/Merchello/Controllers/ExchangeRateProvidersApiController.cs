@@ -1,5 +1,6 @@
 using Asp.Versioning;
 using Merchello.Authorization;
+using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.ExchangeRates.Dtos;
 using Merchello.Core.ExchangeRates.Models;
 using Merchello.Core.ExchangeRates.Providers;
@@ -13,6 +14,8 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
+using Umbraco.Cms.Core.Security;
+using Umbraco.Cms.Core.Security.Authorization;
 
 namespace Merchello.Controllers;
 
@@ -26,9 +29,49 @@ public class ExchangeRateProvidersApiController(
     IExchangeRateCache exchangeRateCache,
     IOptions<MerchelloSettings> merchelloSettings,
     IMerchelloStoreSettingsService? storeSettingsService = null,
-    IStoreContext? storeContext = null) : MerchelloApiControllerBase
+    IStoreContext? storeContext = null,
+    IMerchelloPermissionEvaluator? permissionEvaluator = null,
+    IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null,
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IAuthorizationHelper? authorizationHelper = null) : MerchelloApiControllerBase
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
+
+    private async Task<IActionResult?> EnsureGlobalMutationAllowedAsync(CancellationToken cancellationToken)
+    {
+        if (!GlobalResourceAuthorizationHelper.RequiresGlobalMutationAuthorization(storeContext))
+        {
+            return null;
+        }
+
+        var canMutateGlobal = await GlobalResourceAuthorizationHelper.CanMutateGlobalResourceAsync(
+            permissionEvaluator,
+            backOfficeSecurityAccessor,
+            multiStoreService,
+            authorizationHelper,
+            User,
+            cancellationToken);
+        return canMutateGlobal ? null : Forbid();
+    }
+
+    private async Task<IActionResult?> EnsureProviderScopeAllowedAsync(
+        Guid? existingProviderStoreId,
+        CancellationToken cancellationToken)
+    {
+        if (!GlobalResourceAuthorizationHelper.RequiresGlobalProviderAuthorization(existingProviderStoreId, storeContext))
+        {
+            return null;
+        }
+
+        var canMutateGlobal = await GlobalResourceAuthorizationHelper.CanMutateGlobalResourceAsync(
+            permissionEvaluator,
+            backOfficeSecurityAccessor,
+            multiStoreService,
+            authorizationHelper,
+            User,
+            cancellationToken);
+        return canMutateGlobal ? null : Forbid();
+    }
 
     /// <summary>
     /// Get all available exchange rate providers discovered from assemblies
@@ -96,10 +139,16 @@ public class ExchangeRateProvidersApiController(
     [HttpPut("exchange-rate-providers/{alias}/activate")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> ActivateProvider(string alias, CancellationToken cancellationToken = default)
     {
+        if (await EnsureGlobalMutationAllowedAsync(cancellationToken) is { } forbidden)
+        {
+            return forbidden;
+        }
+
         var providers = await providerManager.GetProvidersAsync(cancellationToken);
         var provider = providers.FirstOrDefault(p =>
             string.Equals(p.Metadata.Alias, alias, StringComparison.OrdinalIgnoreCase));
@@ -127,6 +176,7 @@ public class ExchangeRateProvidersApiController(
     [HttpPut("exchange-rate-providers/{alias}/settings")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> SaveProviderSettings(
@@ -134,6 +184,11 @@ public class ExchangeRateProvidersApiController(
         [FromBody] SaveExchangeRateProviderSettingsDto request,
         CancellationToken cancellationToken = default)
     {
+        if (await EnsureGlobalMutationAllowedAsync(cancellationToken) is { } forbidden)
+        {
+            return forbidden;
+        }
+
         var providers = await providerManager.GetProvidersAsync(cancellationToken);
         var provider = providers.FirstOrDefault(p =>
             string.Equals(p.Metadata.Alias, alias, StringComparison.OrdinalIgnoreCase));
@@ -156,9 +211,28 @@ public class ExchangeRateProvidersApiController(
             existingValues,
             fields);
 
-        if (crossingGlobalToStore && ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys))
+        if (crossingGlobalToStore &&
+            (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
+             ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingValues, sensitiveKeys)))
         {
             return BadRequest("Cannot inherit global provider credentials into a store override. Please enter credentials for this store.");
+        }
+
+        if (crossingGlobalToStore)
+        {
+            var missingRequiredSensitive = fields
+                .Where(f => f.IsRequired && f.IsSensitive && !string.IsNullOrWhiteSpace(f.Key))
+                .Where(f => !filteredSubmitted.TryGetValue(f.Key, out var submittedVal) ||
+                            string.IsNullOrWhiteSpace(submittedVal) ||
+                            ProviderSettingsMaskingHelper.IsMaskedValue(submittedVal))
+                .Select(f => f.Label)
+                .ToList();
+
+            if (missingRequiredSensitive.Count > 0)
+            {
+                return BadRequest(
+                    $"Cannot create a store override without entering store-specific credentials. Required field(s) missing: {string.Join(", ", missingRequiredSensitive)}.");
+            }
         }
 
         if (targetChanged &&
@@ -209,6 +283,7 @@ public class ExchangeRateProvidersApiController(
     [HttpPost("exchange-rate-providers/{alias}/test")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType<TestExchangeRateProviderResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> TestProvider(string alias, CancellationToken cancellationToken = default)
     {
@@ -219,6 +294,11 @@ public class ExchangeRateProvidersApiController(
         if (provider == null)
         {
             return NotFound($"Provider '{alias}' not found.");
+        }
+
+        if (await EnsureProviderScopeAllowedAsync(provider.Setting?.StoreId, cancellationToken) is { } forbidden)
+        {
+            return forbidden;
         }
 
         var runtimeCurrency = storeSettingsService != null
@@ -275,9 +355,17 @@ public class ExchangeRateProvidersApiController(
     [HttpPost("exchange-rate-providers/refresh")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status500InternalServerError)]
     public async Task<IActionResult> RefreshRates(CancellationToken cancellationToken = default)
     {
+        var activeProvider = await providerManager.GetActiveProviderAsync(cancellationToken);
+        if (activeProvider != null &&
+            await EnsureProviderScopeAllowedAsync(activeProvider.Setting?.StoreId, cancellationToken) is { } forbidden)
+        {
+            return forbidden;
+        }
+
         var success = await exchangeRateCache.RefreshAsync(cancellationToken);
         if (!success)
         {
@@ -321,7 +409,7 @@ public class ExchangeRateProvidersApiController(
     // Mapping Helpers
     // ============================================
 
-    private static async Task<ExchangeRateProviderDto> MapToProviderDtoAsync(
+    private async Task<ExchangeRateProviderDto> MapToProviderDtoAsync(
         RegisteredExchangeRateProvider registered,
         CancellationToken cancellationToken)
     {
@@ -336,6 +424,10 @@ public class ExchangeRateProvidersApiController(
             config = ProviderSettingsMaskingHelper.MaskSensitiveValues(parsed, sensitiveKeys);
         }
 
+        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        var isStoreOverride = targetStoreId.HasValue && registered.Setting?.StoreId == targetStoreId.Value;
+        var inheritsGlobal = targetStoreId.HasValue && registered.Setting != null && !registered.Setting.StoreId.HasValue;
+
         return new ExchangeRateProviderDto
         {
             Alias = meta.Alias,
@@ -345,6 +437,8 @@ public class ExchangeRateProvidersApiController(
             SupportsHistoricalRates = meta.SupportsHistoricalRates,
             SupportedCurrencies = meta.SupportedCurrencies,
             IsActive = registered.IsActive,
+            IsStoreOverride = isStoreOverride,
+            InheritsGlobal = inheritsGlobal,
             LastFetchedAt = registered.Setting?.LastFetchedAt,
             Configuration = config
         };

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Search.Dtos;
 using Merchello.Core.Search.Models;
 using Merchello.Core.Search.Providers.BuiltIn;
@@ -75,8 +76,9 @@ public class SearchProviderManager(
 
     private readonly IProviderSettingsProtector _settingsProtector =
         providerSettingsProtector ?? new PassthroughProviderSettingsProtector();
-    private readonly SemaphoreSlim _lock = new(1, 1);
+    private readonly object _stateLock = new();
     private volatile ProviderSnapshot? _snapshot;
+    private long _generation;
     private int _disposed;
 
     public async Task<IReadOnlyList<SearchProviderInfoDto>> GetProvidersAsync(CancellationToken ct = default)
@@ -164,7 +166,7 @@ public class SearchProviderManager(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var all = await db.SearchProviderSettings.ToListAsync(ct);
                 foreach (var s in all)
@@ -195,18 +197,13 @@ public class SearchProviderManager(
             scope.Complete();
         }
 
-        await _lock.WaitAsync(ct);
-        try
+        lock (_stateLock)
         {
             var current = _snapshot;
             if (current != null)
             {
                 current.ActiveKey = match.Metadata.Key;
             }
-        }
-        finally
-        {
-            _lock.Release();
         }
 
         if (cacheService != null)
@@ -296,7 +293,7 @@ public class SearchProviderManager(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var existing = await db.SearchProviderSettings
                     .FirstOrDefaultAsync(s => s.ProviderKey == match.Metadata.Key, ct);
@@ -335,8 +332,7 @@ public class SearchProviderManager(
             }
         }
 
-        await _lock.WaitAsync(ct);
-        try
+        lock (_stateLock)
         {
             var current = _snapshot;
             if (current != null)
@@ -350,10 +346,6 @@ public class SearchProviderManager(
 
                 current.SettingsByKey = updatedSettings;
             }
-        }
-        finally
-        {
-            _lock.Release();
         }
 
         if (cacheService != null)
@@ -384,30 +376,16 @@ public class SearchProviderManager(
         }
 
         ProviderSnapshot? previous;
-        try
+        lock (_stateLock)
         {
-            _lock.Wait();
-        }
-        catch (ObjectDisposedException)
-        {
-            return;
-        }
+            if (_disposed != 0)
+            {
+                return;
+            }
 
-        try
-        {
+            _generation++;
             previous = _snapshot;
             _snapshot = null;
-        }
-        finally
-        {
-            try
-            {
-                _lock.Release();
-            }
-            catch (ObjectDisposedException)
-            {
-                // Disposed concurrently
-            }
         }
 
         previous?.ReleaseRef();
@@ -415,101 +393,147 @@ public class SearchProviderManager(
 
     private async Task<ProviderSnapshot> EnsureLoadedAsync(CancellationToken ct)
     {
-        var current = _snapshot;
-        if (current != null)
+        while (true)
         {
-            return current;
-        }
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+            ct.ThrowIfCancellationRequested();
 
-        await _lock.WaitAsync(ct);
-        try
-        {
-            current = _snapshot;
+            var current = _snapshot;
             if (current != null)
             {
                 return current;
             }
 
-            List<SearchProviderSetting> dbSettings;
-            using (var scope = efCoreScopeProvider.CreateScope())
+            long startGeneration;
+            lock (_stateLock)
             {
-                dbSettings = await scope.ExecuteWithContextAsync(async db =>
-                    await db.SearchProviderSettings.AsNoTracking().ToListAsync(ct));
-                scope.Complete();
+                ObjectDisposedException.ThrowIf(_disposed != 0, this);
+                if (_snapshot != null)
+                {
+                    return _snapshot;
+                }
+
+                startGeneration = _generation;
             }
 
-            IServiceScope? newScope = null;
-            List<ISearchProvider>? instances = null;
-            try
+            // Build candidate snapshot (DB + provider ConfigureAsync I/O) completely outside _stateLock
+            // so RefreshCache() and Dispose() never block on external provider initialization latency.
+            var candidate = await BuildSnapshotAsync(ct);
+
+            ProviderSnapshot? winner = null;
+            var disposedWhileLoading = false;
+            var installed = false;
+            lock (_stateLock)
             {
-                newScope = serviceScopeFactory.CreateScope();
-                instances = extensionManager.GetInstances<ISearchProvider>(
-                        predicate: null,
-                        useCaching: true,
-                        serviceProvider: newScope.ServiceProvider)
-                    .Where(p => p != null)
-                    .Cast<ISearchProvider>()
-                    .DistinctBy(p => p.Metadata.Key, StringComparer.OrdinalIgnoreCase)
-                    .ToList();
-
-                // Ensure built-in providers are always available even if assembly discovery wasn't explicitly seeded in unit tests
-                if (!instances.Any(p => string.Equals(p.Metadata.Key, DatabaseSearchProvider.ProviderKey, StringComparison.OrdinalIgnoreCase)))
+                if (_disposed != 0)
                 {
-                    instances.Insert(0, new DatabaseSearchProvider(efCoreScopeProvider));
+                    disposedWhileLoading = true;
                 }
-                if (!instances.Any(p => string.Equals(p.Metadata.Key, LuceneSearchProvider.ProviderKey, StringComparison.OrdinalIgnoreCase)))
+                else if (_snapshot != null)
                 {
-                    instances.Add(new LuceneSearchProvider(efCoreScopeProvider));
+                    winner = _snapshot;
                 }
-
-                var settingsMap = new Dictionary<string, IReadOnlyDictionary<string, string?>>(StringComparer.OrdinalIgnoreCase);
-                var mutableSettingsMap = new Dictionary<string, Dictionary<string, string?>>(StringComparer.OrdinalIgnoreCase);
-                foreach (var row in dbSettings)
+                else if (_generation == startGeneration)
                 {
-                    if (!string.IsNullOrWhiteSpace(row.SettingsJson))
-                    {
-                        try
-                        {
-                            var plaintext = _settingsProtector.IsProtected(row.SettingsJson)
-                                ? _settingsProtector.Unprotect(row.SettingsJson)
-                                : row.SettingsJson;
-                            var parsed = JsonSerializer.Deserialize<Dictionary<string, string?>>(plaintext);
-                            if (parsed != null)
-                            {
-                                var copied = new Dictionary<string, string?>(parsed, StringComparer.OrdinalIgnoreCase);
-                                mutableSettingsMap[row.ProviderKey] = copied;
-                                settingsMap[row.ProviderKey] = copied;
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            logger.LogWarning(ex, "Failed to deserialize settings JSON for search provider {ProviderKey}", row.ProviderKey);
-                        }
-                    }
+                    _snapshot = candidate;
+                    installed = true;
                 }
-
-                foreach (var provider in instances)
-                {
-                    mutableSettingsMap.TryGetValue(provider.Metadata.Key, out var cfg);
-                    await provider.ConfigureAsync(cfg, ct);
-                }
-
-                var activeSetting = dbSettings.FirstOrDefault(s => s.IsActive);
-                var activeKey = activeSetting?.ProviderKey ?? DatabaseSearchProvider.ProviderKey;
-                var created = new ProviderSnapshot(instances.AsReadOnly(), activeKey, settingsMap, newScope);
-                _snapshot = created;
-                return created;
             }
-            catch
+
+            if (installed)
             {
-                DisposeProviders(instances);
-                newScope?.Dispose();
-                throw;
+                return candidate;
+            }
+
+            candidate.ReleaseRef();
+
+            if (disposedWhileLoading)
+            {
+                throw new ObjectDisposedException(nameof(SearchProviderManager));
+            }
+
+            if (winner != null)
+            {
+                return winner;
             }
         }
-        finally
+    }
+
+    private async Task<ProviderSnapshot> BuildSnapshotAsync(CancellationToken ct)
+    {
+        List<SearchProviderSetting> dbSettings;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            _lock.Release();
+            dbSettings = await scope.ExecuteWithContextAsync(async db =>
+                await db.SearchProviderSettings.AsNoTracking().ToListAsync(ct));
+            scope.Complete();
+        }
+
+        IServiceScope? newScope = null;
+        List<ISearchProvider>? instances = null;
+        try
+        {
+            newScope = serviceScopeFactory.CreateScope();
+            instances = extensionManager.GetInstances<ISearchProvider>(
+                    predicate: null,
+                    useCaching: true,
+                    serviceProvider: newScope.ServiceProvider)
+                .Where(p => p != null)
+                .Cast<ISearchProvider>()
+                .DistinctBy(p => p.Metadata.Key, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            // Ensure built-in providers are always available even if assembly discovery wasn't explicitly seeded in unit tests
+            if (!instances.Any(p => string.Equals(p.Metadata.Key, DatabaseSearchProvider.ProviderKey, StringComparison.OrdinalIgnoreCase)))
+            {
+                instances.Insert(0, new DatabaseSearchProvider(efCoreScopeProvider));
+            }
+            if (!instances.Any(p => string.Equals(p.Metadata.Key, LuceneSearchProvider.ProviderKey, StringComparison.OrdinalIgnoreCase)))
+            {
+                instances.Add(new LuceneSearchProvider(efCoreScopeProvider));
+            }
+
+            var settingsMap = new Dictionary<string, IReadOnlyDictionary<string, string?>>(StringComparer.OrdinalIgnoreCase);
+            var mutableSettingsMap = new Dictionary<string, Dictionary<string, string?>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var row in dbSettings)
+            {
+                if (!string.IsNullOrWhiteSpace(row.SettingsJson))
+                {
+                    try
+                    {
+                        var plaintext = _settingsProtector.IsProtected(row.SettingsJson)
+                            ? _settingsProtector.Unprotect(row.SettingsJson)
+                            : row.SettingsJson;
+                        var parsed = JsonSerializer.Deserialize<Dictionary<string, string?>>(plaintext);
+                        if (parsed != null)
+                        {
+                            var copied = new Dictionary<string, string?>(parsed, StringComparer.OrdinalIgnoreCase);
+                            mutableSettingsMap[row.ProviderKey] = copied;
+                            settingsMap[row.ProviderKey] = copied;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogWarning(ex, "Failed to deserialize settings JSON for search provider {ProviderKey}", row.ProviderKey);
+                    }
+                }
+            }
+
+            foreach (var provider in instances)
+            {
+                mutableSettingsMap.TryGetValue(provider.Metadata.Key, out var cfg);
+                await provider.ConfigureAsync(cfg, ct);
+            }
+
+            var activeSetting = dbSettings.FirstOrDefault(s => s.IsActive);
+            var activeKey = activeSetting?.ProviderKey ?? DatabaseSearchProvider.ProviderKey;
+            return new ProviderSnapshot(instances.AsReadOnly(), activeKey, settingsMap, newScope);
+        }
+        catch
+        {
+            DisposeProviders(instances);
+            newScope?.Dispose();
+            throw;
         }
     }
 
@@ -521,19 +545,14 @@ public class SearchProviderManager(
         }
 
         ProviderSnapshot? previous;
-        _lock.Wait();
-        try
+        lock (_stateLock)
         {
+            _generation++;
             previous = _snapshot;
             _snapshot = null;
         }
-        finally
-        {
-            _lock.Release();
-        }
 
         previous?.ReleaseRef();
-        _lock.Dispose();
     }
 
     private static void DisposeSnapshot(ProviderSnapshot? snapshot)

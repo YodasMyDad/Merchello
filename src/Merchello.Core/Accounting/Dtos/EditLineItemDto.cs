@@ -1,3 +1,5 @@
+using System.ComponentModel.DataAnnotations;
+
 namespace Merchello.Core.Accounting.Dtos;
 
 /// <summary>
@@ -13,6 +15,7 @@ public class EditLineItemDto
     /// <summary>
     /// New quantity (null = no change)
     /// </summary>
+    [Range(1, Constants.Basket.MaxLineItemQuantity)]
     public int? Quantity { get; set; }
 
     /// <summary>

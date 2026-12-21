@@ -97,11 +97,11 @@ Browse the shopper journey shipped out of the box with `dotnet new merchello-sta
 
 ```mermaid
 flowchart LR
-    Req["Incoming HTTP Request"] --> Home["/ (Home node)<br/>HomeController → Home.cshtml"]
-    Req --> Cat["/clothing (Category node)<br/>CategoryController → Category.cshtml"]
-    Req --> Prod["/classic-cotton-tee (Virtual)<br/>ProductContentFinder → Products/Default.cshtml"]
-    Req --> Bsk["/basket (Basket node)<br/>BasketController → Basket.cshtml"]
-    Req --> Chk["/checkout/* (Virtual)<br/>CheckoutContentFinder → Built-in RCL SinglePage.cshtml"]
+    Req["Incoming HTTP Request"] --> Home["/ (Home node)\nHomeController → Home.cshtml"]
+    Req --> Cat["/clothing (Category node)\nCategoryController → Category.cshtml"]
+    Req --> Prod["/classic-cotton-tee (Virtual)\nProductContentFinder → Products/Default.cshtml"]
+    Req --> Bsk["/basket (Basket node)\nBasketController → Basket.cshtml"]
+    Req --> Chk["/checkout/* (Virtual)\nCheckoutContentFinder → Built-in RCL SinglePage.cshtml"]
 ```
 
 | URL | Resolved By | Controller | Razor View | Data Source |
@@ -117,15 +117,16 @@ flowchart LR
 Instead of hand-coding header search, currency dropdowns, or mini-cart drawers, the Starter Site demonstrates Merchello's native [Storefront Widgets](../widgets/index.md):
 
 - **`Views/Website.cshtml` (`<head>`):** `<merchello-storefront-head home-url="..." basket-url="..." checkout-url="..." path-prefix="..." />` loads `widgets.css`, `widgets.js`, `<meta name="merchello-store">`, `window.merchelloStore`, and `window.merchelloCurrency` automatically.
-- **Header Utilities:** `MerchelloCountrySwitcher` (desktop topbar + mobile compact), `MerchelloProductSearch` (desktop header + mobile drawer), and `MerchelloMiniCart` (header badge + slide-over drawer).
-- **Product Cards (`Views/Home.cshtml` &amp; `Views/Category.cshtml`):** `<merchello-product-card product="product" ... />` using the Starter Site's custom Razor override at `Views/Shared/Merchello/Widgets/ProductCard.cshtml` (which adds sale %, Digital, Subscription, and Bundle badges plus optional `<merchello-add-to-cart>`).
+- **Header Utilities & Footer (`Views/Website.cshtml`):** `MerchelloCountrySwitcher` (desktop topbar + mobile compact), `MerchelloProductSearch` (desktop header + mobile drawer), `MerchelloMiniCart` (header badge + slide-over drawer), and a **Customer Care → Track Order** link (`/checkout/order-lookup`) in the footer for persistent guest order tracking.
+- **Product Cards (`Views/Home.cshtml` & `Views/Category.cshtml`):** `<merchello-product-card product="product" ... />` using the Starter Site's custom Razor override at `Views/Shared/Merchello/Widgets/ProductCard.cshtml` (which adds sale %, Digital, Subscription, and Bundle badges plus optional `<merchello-add-to-cart>`).
+- **Product Detail Reviews (`Views/Products/Default.cshtml` & `_ProductPurchasePanel.cshtml`):** `MerchelloReviewSchema` (JSON-LD in `<head>`), `MerchelloStarRating` (aggregate rating summary link), and `MerchelloProductReviews` (full review list, histogram, photo gallery, verified-buyer badges, and submission form).
 
 ## Starter-Specific First-Run Notes
 
-Follow [Installing Merchello](./installation.md#first-run-quickstart) to boot and complete the Setup Wizard — Step 5 can automatically import the starter storefront uSync package (`uSync/v17/`, `uSync/v18/`, or `uSync/v19/` matching your Umbraco major line) along with sample store data. If you skip auto-import in the wizard, run **Import** from the **uSync** dashboard (**Settings &rarr; uSync** on Umbraco 17/18, or the top-level **Synchronisation** section on Umbraco 19) to load `Home`, `Clothing`, `Headwear`, `Bags & Totes`, `Drinkware`, `Accessories`, `Digital Products`, and `Basket`. When you install [Seed Data](./seed-data.md):
+Follow [Installing Merchello](./installation.md#first-run-quickstart) to boot and complete the Setup Wizard — Step 5 can automatically import the starter storefront uSync package (`uSync/v17/`, `uSync/v18/`, or `uSync/v19/` matching your Umbraco major line) along with sample store data. If you skip auto-import in the wizard, run **Import** from the **uSync** dashboard (**Settings → uSync** on Umbraco 17/18, or the top-level **Synchronisation** section on Umbraco 19) to load `Home`, `Clothing`, `Headwear`, `Bags & Totes`, `Drinkware`, `Accessories`, `Digital Products`, and `Basket`. When you install [Seed Data](./seed-data.md):
 
 - Seeded collections use deterministic IDs matching all six uSync category nodes so `/clothing`, `/headwear`, `/bags-totes`, `/drinkware`, `/accessories`, and `/digital-products` populate automatically.
-- On first boot after seeding, `StarterProductMediaSyncService` imports bundled photography from `wwwroot/images/starter/products/` into **Media &rarr; Starter Products**, upgrades seeded Color/Size dropdowns to visual swatches and pills, and links Umbraco Media keys to product roots and color variants once—leaving merchants in full control afterward.
+- On first boot after seeding, `StarterProductMediaSyncService` imports bundled photography from `wwwroot/images/starter/products/` into **Media → Starter Products**, upgrades seeded Color/Size dropdowns to visual swatches and pills, and links Umbraco Media keys to product roots and color variants once—leaving merchants in full control afterward.
 
 !!! info "Why does the starter site use Alpine.js alongside Merchello Widgets?"
     The starter site uses **Alpine.js** for lightweight HTML-first interactivity on the product detail and basket pages with **zero frontend build step** in your web project, syncing seamlessly with `<merchello-mini-cart>` over the `merchello:cart-updated` browser event. Alpine is strictly a starter convenience—Merchello's widgets and REST APIs work identically with vanilla JS, HTMX, React, Vue, or Razor posts.
@@ -144,7 +145,7 @@ Merchello.Site/
     Components/ # Active ViewComponents: PriceRangeSlider, ProductFilters, SortDropdown,
                 # Pagination, ProductOptionSelector, ProductAddonSelector
   wwwroot/
-    images/starter/   # Hero, category, and 38 color-variant studio JPGs
+    images/starter/   # Hero, category, and 39 color-variant studio JPGs
     scripts/          # merchello-api.js + Alpine storefront modules (synced with merchello:cart-updated)
     js/checkout-analytics.js  # Sample GA4/Meta Pixel listener for window.MerchelloCheckout
   Views/
@@ -153,9 +154,9 @@ Merchello.Site/
     Shared/Merchello/Widgets/ProductCard.cshtml  # Custom override of Merchello's built-in ProductCard widget
 ```
 
-## Controllers &amp; Views
+## Controllers & Views
 
-### `BaseController` &amp; `HomeController`
+### `BaseController` & `HomeController`
 
 Storefront controllers inherit [BaseController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Shared/Controllers/BaseController.cs) (`SurfaceController`, `IRenderController`) which exposes `CurrentTemplate<T>(model, viewName)`.
 
@@ -182,7 +183,7 @@ var products = await productService.QueryProducts(new ProductQueryParameters
 ```
 
 - `FilterKeyGroups` applies **OR within each filter group** (`Black` OR `Navy`) and **AND across groups** (`Size: XS` AND `Color: Black`).
-- `ProductOrderBy`: `PriceAsc`, `PriceDesc`, `ProductRoot`, `ProductRootDesc`, `Popularity`, `DateCreated`, `DateUpdated`, `WarehousePriority`.
+- `ProductOrderBy`: `PriceAsc`, `PriceDesc`, `ProductRoot`, `ProductRootDesc`, `Popularity`, `DateCreated`, `DateUpdated`, `WarehousePriority`, `Featured`.
 
 ### `BasketController`
 
@@ -209,11 +210,17 @@ public async Task<IActionResult> Basket(Basket model, CancellationToken ct = def
 }
 ```
 
-### Product Pages &amp; Integrated Checkout
+### Product Pages & Integrated Checkout
 
 `ProductContentFinder` resolves `/{root-url}` (and `/{root-url}/{variant-url}`) to virtual `MerchelloPublishedProduct`, and `MerchelloProductController` renders `ProductRoot.ViewAlias` (default `Default.cshtml`) from `ProductViewLocations` ([Configuration Reference](./configuration-reference.md#top-level-infrastructure-merchello)).
 
-[Views/Products/Default.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Products/Default.cshtml) demonstrates variant galleries (`_ProductGallery.cshtml`), multi-currency/tax-inclusive display pricing (`GetDisplayContextAsync()`, `ITaxService`, `ICurrencyService`), variant/add-on selectors, availability, Google Auto Discount banners (`_ProductPurchasePanel.cshtml`), upsells (`_ProductUpsells.cshtml`), TipTap HTML (`Description.ToTipTapHtml(RichTextRenderer)`), and Schema.org JSON-LD.
+[Views/Products/Default.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Products/Default.cshtml) and [Partials/_ProductPurchasePanel.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Products/Partials/_ProductPurchasePanel.cshtml) demonstrate:
+
+- **Variant Galleries, Swatches & Add-Ons:** `_ProductGallery.cshtml`, color-switching photography, variant/add-on selectors, and upsells (`_ProductUpsells.cshtml`).
+- **Pricing, Volume Tiers & Bundles:** Multi-currency/tax-inclusive display pricing (`GetDisplayContextAsync()`, `ITaxService`, `ICurrencyService`, `IPriceResolutionService`), interactive **Volume Price Tiers** table (`ResolveDisplayPricesWithTiersBatchAsync`), **Bundle Components** ("What's Included" via `IProductBundleService`), and Google Auto Discount banners.
+- **Selling Plans & `$0` Free Trials:** One-time vs. **Subscribe & Save** delivery-frequency selector (`ISellingPlanService`) with `$0` due-today free-trial summaries and savings badges.
+- **Pre-Order, Backorder & Back-in-Stock Waitlist:** Dynamic **Pre-Order** and **Backorder** status pills/CTAs plus an automatic **Back-in-Stock Waitlist** email signup form when a variant is out of stock (`BackInStock.Enabled`).
+- **Product Reviews & SEO:** `MerchelloReviewSchema` (JSON-LD in `<head>` alongside Product Schema.org and `hreflang`), `MerchelloStarRating` summary badge, `MerchelloProductReviews` review section (`#product-reviews`), and async TipTap rendering (`await productRootDescription.ToTipTapHtmlAsync(RichTextRenderer)`).
 
 <div class="merch-gallery" markdown="1">
 <figure class="merch-shot" markdown="1">
@@ -245,13 +252,13 @@ public async Task<IActionResult> Basket(Basket model, CancellationToken ct = def
 
 - **Add a Customer Account Page:** Create an Umbraco `/account` page and drop in `@await Component.InvokeAsync("MerchelloAccountPortal", new { loginUrl = "/login" })` (see [Customer Account Portal](../storefront/drop-in-widgets.md)).
 - **Add Gift Card Balance Lookup:** Drop `@await Component.InvokeAsync("MerchelloGiftCardBalance")` onto a `/gift-cards` page (see [Gift Cards](../products/gift-cards.md)).
-- **Custom Pages &amp; Product Templates:** Inherit `BaseController` for new document types; drop custom `.cshtml` files into `~/Views/Products/` and assign `ViewAlias`.
-- **Checkout &amp; Multi-Store:** Customize branding/terms in **Configuration &amp; Developer &rarr; Store Settings &rarr; Checkout**, inject snippets via `data-checkout-slot` ([Customizing Checkout Views](../checkout/checkout-razor.md)), or bind regional stores via `StorefrontSiteHelper` ([Multi-Store Storefront](../global-commerce/multi-store-storefront.md)).
+- **Custom Pages & Product Templates:** Inherit `BaseController` for new document types; drop custom `.cshtml` files into `~/Views/Products/` and assign `ViewAlias`.
+- **Checkout & Multi-Store:** Customize branding/terms in **Configuration → Store Settings → Checkout**, inject snippets via `data-checkout-slot` ([Customizing Checkout Views](../checkout/checkout-razor.md)), or bind regional stores via `StorefrontSiteHelper` ([Multi-Store Storefront](../global-commerce/multi-store-storefront.md)).
 
 !!! tip "Keep storefront controllers thin"
     Never query `MerchelloDbContext` directly or re-implement basket totals, tax, shipping, or payment status math in controllers or JS—always delegate to `ICheckoutService`, `ITaxService`, `IStorefrontContextService`, `IShippingQuoteService`, and `IPaymentService`.
 
 ## Next Steps
 
-- [Choose Your Storefront Approach](./ways-to-build.md) &middot; [Widgets Overview](../widgets/index.md) &middot; [Add a Store to an Existing Site](./build-your-store.md)
-- [Product Routing](../products/product-routing.md) &middot; [Building Product Views](../products/product-views.md) &middot; [Checkout Flow](../checkout/checkout-flow.md)
+- [Choose Your Storefront Approach](./ways-to-build.md) · [Widgets Overview](../widgets/index.md) · [Add a Store to an Existing Site](./build-your-store.md)
+- [Product Routing](../products/product-routing.md) · [Building Product Views](../products/product-views.md) · [Checkout Flow](../checkout/checkout-flow.md)

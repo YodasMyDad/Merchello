@@ -1,15 +1,18 @@
 ---
-description: Configure, validate, and serve cached Google Shopping (XML, Promotions, Auto Discount PV2) and OpenAI ChatGPT Shopping (JSONL, JSON, CSV, TSV, Gzip) product feeds with 18 built-in value resolvers.
+description: Configure, validate, and serve cached Google Shopping (XML, Promotions, Auto Discount PV2), Meta (Facebook/Instagram), TikTok Catalog, Pinterest Catalog, and OpenAI ChatGPT Shopping product feeds with 18 built-in value resolvers.
 ---
 
-# Product Feeds (Google Shopping & OpenAI)
+# Product Feeds (Google, Meta, TikTok, Pinterest & OpenAI)
 
-Merchello generates multi-channel commerce feeds from backoffice-configured definitions (**Merchello > Product Feed**):
+Merchello generates multi-channel commerce feeds from backoffice-configured definitions (**Merchello → Catalog & Marketing → Products → Product Feeds**):
 
 - **Google Shopping (`google-shopping`):** RSS 2.0 XML product feeds (`{slug}.xml`), Google Merchant Promotions XML (`{slug}/promotions.xml`), and Google Automatic Discounts (`?pv2=<jwt>`).
+- **Meta Commerce Manager (`meta`):** Facebook & Instagram catalog feeds in **CSV (`.csv`, default)**, **TSV (`.tsv`)**, and **RSS 2.0 XML (`.xml`)** plus `.gz` archives with plain-text descriptions, space-separated availability (`in stock`, `out of stock`, `preorder`, `available for order`), and `inventory` stock counts.
+- **TikTok Catalog (`tiktok`):** TikTok Ads Manager catalog feeds in **CSV (`.csv`, default)**, **TSV (`.tsv`)**, and **RSS 2.0 XML (`.xml`)** plus `.gz` archives emitting item identifiers in TikTok's required **`sku_id`** field, space-separated availability (`in stock`, `out of stock`, `preorder`), `inventory`, and shipping dimensions.
+- **Pinterest Catalog (`pinterest`):** Pinterest catalog feeds in **CSV (`.csv`, default)**, **TSV (`.tsv`)**, and **RSS 2.0 XML (`.xml`)** plus `.gz` archives emitting plain-text descriptions, space-separated availability (`in stock`, `out of stock`, `preorder`, `back order`), `inventory_quantity`, and strict positive-price validation.
 - **OpenAI / ChatGPT Shopping (`openai`):** OpenAI Agentic Commerce feeds in **JSON Lines (`.jsonl`, recommended)**, **JSON array (`.json`)**, **CSV (`.csv`)**, and **TSV (`.tsv`)**, plus `.gz` compressed archives.
 
-Snapshots stream in keyset-paged batches to disk artifacts (inline DB fallback up to 1 MB), refresh on schedule, and serve at public URLs with fallback to the last successful snapshot on rebuild failure. Core generators: [`GoogleProductFeedGenerator.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/GoogleProductFeedGenerator.cs), [`GooglePromotionFeedGenerator.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/GooglePromotionFeedGenerator.cs), [`OpenAiProductFeedGenerator.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/OpenAiProductFeedGenerator.cs), and [`ProductFeedCatalogPipeline.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/ProductFeedCatalogPipeline.cs).
+Snapshots stream in keyset-paged batches to disk artifacts (inline DB fallback up to 1 MB), refresh on schedule, and serve at public URLs with fallback to the last successful snapshot on rebuild failure. Core generators: [`GoogleProductFeedGenerator.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/GoogleProductFeedGenerator.cs), [`GooglePromotionFeedGenerator.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/GooglePromotionFeedGenerator.cs), [`OpenAiProductFeedGenerator.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/OpenAiProductFeedGenerator.cs), [`SocialProductFeedGenerator.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/SocialProductFeedGenerator.cs), and [`ProductFeedCatalogPipeline.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/ProductFeedCatalogPipeline.cs).
 
 ## Public Feed URLs
 
@@ -17,12 +20,12 @@ Served by [`ProductFeedsPublicController.cs`](https://github.com/YodasMyDad/Merc
 
 | URL | Content-Type / Response | Description |
 | --- | --- | --- |
-| `GET /api/merchello/feeds/{slug}.xml` | `application/xml; charset=utf-8` | Google Shopping XML feed (`404` if missing, disabled, or format mismatch) |
+| `GET /api/merchello/feeds/{slug}.xml` | `application/xml; charset=utf-8` | RSS 2.0 XML feed (`google-shopping`, `meta`, `tiktok`, `pinterest`; `404` if missing, disabled, or format mismatch) |
 | `GET /api/merchello/feeds/{slug}/promotions.xml` | `application/xml; charset=utf-8` | Google Merchant Promotions XML feed (Google channel only) |
 | `GET /api/merchello/feeds/{slug}.jsonl` | `application/x-ndjson; charset=utf-8` | OpenAI JSON Lines feed (recommended) |
 | `GET /api/merchello/feeds/{slug}.json` | `application/json; charset=utf-8` | OpenAI JSON array feed |
-| `GET /api/merchello/feeds/{slug}.csv` | `text/csv; charset=utf-8` | OpenAI RFC 4180 CSV feed |
-| `GET /api/merchello/feeds/{slug}.tsv` | `text/tab-separated-values; charset=utf-8` | OpenAI TSV feed |
+| `GET /api/merchello/feeds/{slug}.csv` | `text/csv; charset=utf-8` | RFC 4180 CSV feed (`meta`, `tiktok`, `pinterest`, `openai`) with formula-injection neutralization |
+| `GET /api/merchello/feeds/{slug}.tsv` | `text/tab-separated-values; charset=utf-8` | TSV feed (`meta`, `tiktok`, `pinterest`, `openai`) |
 | `GET /api/merchello/feeds/{slug}.{format}.gz` | `application/gzip` | Gzip archive for any configured format (`xml`, `jsonl`, `json`, `csv`, `tsv`) |
 | `GET /api/merchello/feeds/auto-discount/active` | `200 JSON` or `204 No Content` | Active Google Auto Discount payload (`GoogleAutoDiscountActiveDto`) for current session |
 
@@ -33,7 +36,7 @@ Core properties on [`ProductFeed.cs`](https://github.com/YodasMyDad/Merchello/bl
 | Property | Default | Notes |
 | --- | --- | --- |
 | `Name` / `Slug` | `""` | `Slug` is prefixed with an 8-character random token on creation to avoid predictable URLs |
-| `Channel` / `Format` | `"google-shopping"` / `"xml"` | `"google-shopping"` (`xml`) or `"openai"` (`jsonl`, `json`, `csv`, `tsv`) |
+| `Channel` / `Format` | `"google-shopping"` / `"xml"` | `"google-shopping"` (`xml`), `"meta"` / `"tiktok"` / `"pinterest"` (`csv`, `tsv`, `xml`), or `"openai"` (`jsonl`, `json`, `csv`, `tsv`) |
 | `CountryCode` / `CurrencyCode` / `LanguageCode` | `"US"` / `"USD"` / `"en"` | ISO 3166-1 alpha-2, ISO 4217 (converted via `IExchangeRateCache`), ISO 639-1 |
 | `IncludeTaxInPrice` | `null` | When `null`, auto-detects (`false` for `US`/`CA`, `true` otherwise) |
 | `IsEnabled` | `true` | Enables public serving and scheduled refresh |
@@ -50,15 +53,15 @@ Core properties on [`ProductFeed.cs`](https://github.com/YodasMyDad/Merchello/bl
 
 | Option | Default | Behavior |
 | --- | --- | --- |
-| `ProductIdSource` | `"productId"` | Variant GUID (`"productId"`) or SKU (`"sku"`, GUID fallback) as `g:id` / `item_id` |
+| `ProductIdSource` | `"productId"` | Variant GUID (`"productId"`) or SKU (`"sku"`, GUID fallback) as `g:id` / `id` / `sku_id` (TikTok) / `item_id` (OpenAI) |
 | `MpnSource` | `"supplierSku"` | `"supplierSku"`, `"sku"`, `"supplierSkuOrSku"`, or `"none"` |
 | `TitleFormat` / `TitlePrefix` / `TitleSuffix` | `"rootAndVariant"` / `null` | Fallback when `ShoppingFeedTitle` is blank: `"rootAndVariant"`, `"rootOnly"`, `"variantOnly"` |
 | `DefaultBrand` / `FallbackBrandToStoreName` | `null` / `true` | Hierarchy: Variant → Root → Default Brand → Supplier → Store Name |
 | `DefaultCondition` / `DefaultProductCategory` | `"new"` / `null` | `"new"`, `"refurbished"`, `"used"`; fallback when `ProductRoot.GoogleShoppingFeedCategory` is blank |
-| `StripHtmlFromDescription` / `TruncateLongFields` | `true` / `true` | Unwraps TipTap JSON + strips HTML (**always enforced** for OpenAI); word-boundary cap 150-char title / 5,000-char description |
+| `StripHtmlFromDescription` / `TruncateLongFields` | `true` / `true` | Unwraps TipTap JSON + strips HTML (**always enforced** for OpenAI, Meta, TikTok & Pinterest); word-boundary length enforcement per channel spec |
 | `IncludeSalePrice` | `true` | Emits `PreviousPrice` as regular price and current price as `sale_price` when on sale |
 | `IncludeAdditionalImages` / `MaxAdditionalImages` | `true` / `10` | Up to 0–10 gallery images (batch-preloaded via `IProductFeedMediaUrlResolver.PreloadMediaUrls`) |
-| `ScopeStockToTargetCountry` / `IncludeInventoryQuantity` | `true` / `true` | Restrict stock to warehouses serving `CountryCode`; emit tracked sellable quantity (`inventory_quantity`) |
+| `ScopeStockToTargetCountry` / `IncludeInventoryQuantity` | `true` / `true` | Restrict stock to warehouses serving `CountryCode`; emit tracked sellable quantity (`inventory` for Meta/TikTok, `inventory_quantity` for Pinterest/OpenAI) |
 | `IncludeShippingRates` / `IncludeTaxInShipping` | `false` (`true` new OpenAI) / `null` | Flat-rate shipping via `IShippingCostResolver` + shipping tax via `ITaxProviderManager.GetShippingTaxConfigurationAsync` (honors `Product.ShippingRestrictionMode`) |
 | `IncludeShippingLabel` | `true` | Emits `g:shipping_label` from highest-priority eligible option (`AllowExternalCarrierShipping = false` blocks dynamic carriers) |
 | `IncludeShippingWeight` / `WeightUnit` | `true` / `"kg"` | Converts stored kg to `"kg"`, `"g"`, `"lb"`, or `"oz"` |
@@ -90,14 +93,14 @@ Core properties on [`ProductFeed.cs`](https://github.com/YodasMyDad/Merchello/bl
 
 - **Promotions feed (`/{slug}/promotions.xml`, Google only):** Emits active `Discount` records with `ShowInFeed = true` plus feed-level `ManualPromotions`. Enforces `<g:generic_redemption_code>` for coupons, 183-day max effective duration (180-day default if `EndsAtUtc` is omitted), 60-char `long_title` limit, currency conversion, and `<g:promotion_destination>`.
 
-### Google Auto Discount (`?pv2=<jwt>`)
+### Google Auto Discount (`?pv2=<jwt>`) { #google-auto-discount-pv2jwt }
 
 Configure per enabled Google feed via `AutoDiscountConfigJson` (Merchant Center ID + auto-discount settings). The feed emits `g:cost_of_goods_sold` and `g:auto_pricing_min_price` whenever `0.05 <= COGS / Price <= 0.95`.
 
 `MerchelloStartupFilter` automatically registers `GoogleAutoDiscountMiddleware` (`app.UseGoogleAutoDiscount()`):
 
-1. Shopper clicks Google listing (`?pv2=<jwt>`). Middleware reads enabled feed merchant IDs via `IProductFeedService.GetAutoDiscountMerchantIdsAsync()` (no separate merchant ID config needed).
-2. `IGoogleAutoDiscountService.ValidateAndParseAsync(pv2Token, expectedMerchantId)` verifies 3-part JWT structure, `m == expectedMerchantId`, future `exp`, and **ES256** signature (supports JWK `keys[0]` and PEM; P1363 64-byte and DER signatures). Google's public key is fetched from `Merchello:ProductFeeds:GoogleAutoDiscountPublicKeyUrl` (default `https://www.gstatic.com/shopping/merchant/auto_discount/signing_key.json`) via named `HttpClient` `"GoogleAutoDiscount"` and cached **24 hours** under key `merchello:google-auto-discount:public-key` (tag `merchello:google-auto-discount`). Parsed claims: `p` (`DiscountedPrice`, required), `dp` (`DiscountPercentage`), `dc` (`DiscountCode`), `c` (`CurrencyCode`), `o` (`OfferId`).
+1. Shopper clicks Google listing (`?pv2=<jwt>`). Middleware enforces a per-IP rate limit of **30 requests/min per IP** (`google-auto-discount-pv2:{ip}`; excess requests skip token validation and continue the pipeline cleanly so normal browsing is never blocked) and reads enabled feed merchant IDs via `IProductFeedService.GetAutoDiscountMerchantIdsAsync()` (no separate merchant ID config needed).
+2. `IGoogleAutoDiscountService.ValidateAndParseAsync(pv2Token, expectedMerchantId)` verifies 3-part JWT structure, `m == expectedMerchantId`, future `exp`, and **ES256** signature (supports JWK `keys[0]` / `kid` matching with 5-minute cooldown key-rotation refresh and PEM; P1363 64-byte and DER signatures). Google's public keys are fetched from `Merchello:ProductFeeds:GoogleAutoDiscountPublicKeyUrl` (default `https://www.gstatic.com/shopping/merchant/auto_discount/signing_key.json`) via named `HttpClient` `"GoogleAutoDiscount"` and cached **24 hours** under key `merchello:google-auto-discount:public-keys` (tag `merchello:google-auto-discount`). Parsed claims: `p` (`DiscountedPrice`, required), `dp` (`DiscountPercentage`), `dc` (`DiscountCode`), `c` (`CurrencyCode`), `o` (`OfferId`).
 3. Middleware stores `GoogleAutoDiscountActiveDto` in `HttpContext.Items["MerchelloGoogleAutoDiscount"]` and Data-Protection-encrypted cookie **`merchello_gad`** (purpose `"MerchelloGoogleAutoDiscount"`, `HttpOnly = true`, `Secure = true`, `IsEssential = true`, `SameSite = Lax` by default respecting `Merchello:Cookies` via `StorefrontCookieHelper` with `Secure = true` enforced for `SameSite = None`, `Expires = CheckoutExpiryUtc`), then issues a `302` redirect stripping `pv2` while preserving other query parameters.
 4. **Expiry windows** (each capped at `min(now + window, jwtExpiry)`): `PageExpiryUtc` = **30 minutes** (product-page display); `CheckoutExpiryUtc` = **48 hours** (add-to-basket and checkout; cookie deleted on expiry).
 5. **Application & consumption:** `POST /api/merchello/storefront/basket/add` (`StorefrontApiController`) checks `HttpContext.Items["MerchelloGoogleAutoDiscount"]` and, when unexpired and `OfferId == ProductId`, calls `ICheckoutDiscountService.ApplyGoogleAutoDiscountAsync(...)`. SPAs call `GET /api/merchello/feeds/auto-discount/active` with `credentials: "include"` (`200 OK` with `GoogleAutoDiscountActiveDto` or `204 No Content`). Server-side Razor/C# can inspect `httpContext.Items["MerchelloGoogleAutoDiscount"] is GoogleAutoDiscountActiveDto d` (`d.PageExpiryUtc > DateTime.UtcNow`, `d.CheckoutExpiryUtc > DateTime.UtcNow`).
@@ -120,17 +123,17 @@ See [Creating Product Feed Value Resolvers](../extending/creating-product-feed-r
 
 [`ProductFeedRefreshJob`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/ProductFeedRefreshJob.cs) rebuilds enabled feeds periodically (2-minute startup delay, minimum 1-hour interval, skips during seed installation). `appsettings.json` (`Merchello:ProductFeeds` → [`ProductFeedSettings`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/ProductFeedSettings.cs)): `AutoRefreshEnabled` (`true`), `RefreshIntervalHours` (`3`), `ArtifactStoragePath` (`"App_Data/ProductFeeds"`), `GoogleAutoDiscountPublicKeyUrl` (`"https://www.gstatic.com/shopping/merchant/auto_discount/signing_key.json"`). See [Configuration Reference](../getting-started/configuration-reference.md).
 
-Backoffice API ([`ProductFeedsApiController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/ProductFeedsApiController.cs)) under `/umbraco/api/v1/product-feeds`:
+Backoffice API ([`ProductFeedsApiController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/ProductFeedsApiController.cs)) under `/umbraco/api/v1/product-feeds` requires `MerchelloAuthorizationPolicies.SectionAccessMerchello` plus `CatalogRead`, `CatalogWrite`, or `CatalogDelete`:
 
-| Method | Route | Description |
-| --- | --- | --- |
-| `GET` / `POST` | `/product-feeds` | List all feeds across channels / create feed |
-| `GET` / `PUT` / `DELETE` | `/product-feeds/{id}` | Get, update, or delete feed (cleans up disk artifacts) |
-| `GET` | `/product-feeds/metadata` | Channel descriptors, formats, allowed attributes, and registered resolvers |
-| `POST` | `/product-feeds/{id}/rebuild` | Force immediate rebuild |
-| `GET` | `/product-feeds/{id}/preview` | Preview item counts, warnings, and sample IDs |
-| `POST` | `/product-feeds/{id}/validate` | Validate against Google/OpenAI spec rules (GS1 GTIN check digit, HTML rules, checkout policy checks, previews) |
-| `GET` | `/product-feeds/resolvers` | List registered value resolvers |
+| Method | Route | Policy | Description |
+| --- | --- | --- | --- |
+| `GET` / `POST` | `/product-feeds` | `CatalogRead` / `CatalogWrite` | List all feeds across channels / create feed |
+| `GET` / `PUT` / `DELETE` | `/product-feeds/{id}` | `CatalogRead` / `CatalogWrite` / `CatalogDelete` | Get, update, or delete feed (cleans up disk artifacts) |
+| `GET` | `/product-feeds/metadata` | `CatalogRead` | Channel descriptors, formats, allowed attributes, and registered resolvers |
+| `POST` | `/product-feeds/{id}/rebuild` | `CatalogWrite` | Force immediate rebuild |
+| `GET` | `/product-feeds/{id}/preview` | `CatalogRead` | Preview item counts, warnings, and sample IDs |
+| `POST` | `/product-feeds/{id}/validate` | `CatalogRead` | Validate against Google/Meta/TikTok/Pinterest/OpenAI spec rules (GS1 GTIN check digit, space-separated availability, TikTok `sku_id` & required brand, Pinterest positive price & no-HTML rules, OpenAI checkout checks, live previews) |
+| `GET` | `/product-feeds/resolvers` | `CatalogRead` | List registered value resolvers |
 
 ## Related Topics
 

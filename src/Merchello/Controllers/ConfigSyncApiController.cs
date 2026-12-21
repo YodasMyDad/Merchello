@@ -25,7 +25,8 @@ public class ConfigSyncApiController(
     IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null,
     IMerchelloMultiStoreService? multiStoreService = null,
     IAuthorizationHelper? authorizationHelper = null,
-    IStoreContext? storeContext = null) : MerchelloApiControllerBase
+    IStoreContext? storeContext = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : MerchelloApiControllerBase
 {
     private Task<bool> CanMutateGlobalTaxGroupsAsync(CancellationToken ct) =>
         GlobalResourceAuthorizationHelper.CanMutateGlobalResourceAsync(
@@ -61,7 +62,8 @@ public class ConfigSyncApiController(
             IncludeMarkets = request.IncludeMarkets,
             IncludeCustomOrderStatuses = request.IncludeCustomOrderStatuses,
             IncludeDocumentTemplates = request.IncludeDocumentTemplates,
-            IncludeEmailTemplates = request.IncludeEmailTemplates
+            IncludeEmailTemplates = request.IncludeEmailTemplates,
+            IncludeReturnReasons = request.IncludeReturnReasons
         };
 
         var result = await configSyncService.ImportAsync(dryRequest, ct);
@@ -96,6 +98,35 @@ public class ConfigSyncApiController(
             !await CanMutateGlobalTaxGroupsAsync(ct))
         {
             return Forbid();
+        }
+
+        // Modifying Checkout.CustomScriptUrl injects executable JS onto PCI checkout pages and requires an
+        // authenticated human Umbraco Administrator (rejects non-admin Settings.Write users and all M2M API keys).
+        if (!request.DryRun &&
+            request.IncludeStoreSettings &&
+            request.Snapshot?.StoreSettings?.Checkout != null)
+        {
+            string? existingScriptUrl;
+            if (storeSettingsService != null)
+            {
+                existingScriptUrl = (await storeSettingsService.GetStoreConfigurationAsync(ct))?.Checkout?.CustomScriptUrl;
+            }
+            else
+            {
+                existingScriptUrl = (await configSyncService.ExportAsync(ct))?.StoreSettings?.Checkout?.CustomScriptUrl;
+            }
+
+            var currentNormalized = (existingScriptUrl ?? string.Empty).Trim();
+            var requestedNormalized = (request.Snapshot.StoreSettings.Checkout.CustomScriptUrl ?? string.Empty).Trim();
+            if (!string.Equals(currentNormalized, requestedNormalized, StringComparison.Ordinal) &&
+                !GlobalResourceAuthorizationHelper.IsAdministrator(
+                    permissionEvaluator,
+                    backOfficeSecurityAccessor,
+                    authorizationHelper,
+                    User))
+            {
+                return Forbid();
+            }
         }
 
         var result = await configSyncService.ImportAsync(request, ct);

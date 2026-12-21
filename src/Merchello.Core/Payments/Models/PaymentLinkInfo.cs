@@ -58,6 +58,16 @@ public class PaymentLinkInfo
     public bool IsCancelled { get; init; }
 
     /// <summary>
+    /// Whether the invoice has been fully refunded.
+    /// </summary>
+    public bool IsRefunded { get; init; }
+
+    /// <summary>
+    /// Whether the invoice has a lost chargeback.
+    /// </summary>
+    public bool IsChargedBack { get; init; }
+
+    /// <summary>
     /// Whether the current invoice balance differs from the amount locked into this payment link.
     /// </summary>
     public bool IsAmountStale { get; init; }
@@ -65,5 +75,5 @@ public class PaymentLinkInfo
     /// <summary>
     /// Whether there is an active payment link.
     /// </summary>
-    public bool HasActiveLink => !string.IsNullOrEmpty(PaymentUrl) && !IsPaid && !IsCancelled;
+    public bool HasActiveLink => !string.IsNullOrEmpty(PaymentUrl) && !IsPaid && !IsCancelled && !IsRefunded && !IsChargedBack;
 }

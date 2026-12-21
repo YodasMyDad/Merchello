@@ -4,6 +4,7 @@ using System.Text;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.DigitalProducts.Extensions;
 using Merchello.Core.DigitalProducts.Factories;
 using Merchello.Core.DigitalProducts.Models;
@@ -17,9 +18,11 @@ using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
+using Merchello.Core.Subscriptions.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -177,7 +180,7 @@ public class DigitalProductService(
 
         using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            await writeScope.ExecuteWithContextAsync<bool>(async db =>
+            await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 await db.DownloadLinks.AddRangeAsync(newLinks, ct);
                 await db.SaveChangesAsync(ct);
@@ -235,24 +238,31 @@ public class DigitalProductService(
             return result;
         }
 
-        // Load the download link alongside its owning invoice + payments to enforce cancel/refund revocation
+        // Load the download link alongside its owning invoice + payments and subscription entitlement state
         DownloadLink? link;
         Invoice? owningInvoice = null;
+        var isRevokedBySubscription = false;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            (link, owningInvoice) = await scope.ExecuteWithContextAsync(async db =>
+            (link, owningInvoice, isRevokedBySubscription) = await scope.ExecuteWithContextAsync(async db =>
             {
                 var foundLink = await db.DownloadLinks.AsNoTracking().FirstOrDefaultAsync(l => l.Id == linkId, ct);
                 if (foundLink == null)
                 {
-                    return ((DownloadLink?)null, (Invoice?)null);
+                    return ((DownloadLink?)null, (Invoice?)null, false);
                 }
 
                 var inv = await db.Invoices
                     .AsNoTracking()
                     .Include(i => i.Payments)
                     .FirstOrDefaultAsync(i => i.Id == foundLink.InvoiceId, ct);
-                return (foundLink, inv);
+
+                var revokedSubIds = await GetRevokedSubscriptionDownloadLinkIdsAsync(
+                    db,
+                    [(foundLink.Id, foundLink.InvoiceId, foundLink.LineItemId)],
+                    ct);
+
+                return (foundLink, inv, revokedSubIds.Contains(foundLink.Id));
             });
             scope.Complete();
         }
@@ -289,6 +299,20 @@ public class DigitalProductService(
             {
                 ResultMessageType = ResultMessageType.Error,
                 Message = "Download access has been revoked because the order was cancelled or refunded"
+            });
+            return result;
+        }
+
+        // Revoke access if the linked digital subscription is no longer entitled (cancelled, ended, paused, or unpaid)
+        if (isRevokedBySubscription)
+        {
+            logger.LogWarning(
+                "Blocked download access for link {LinkId}: linked subscription on invoice {InvoiceId} is no longer active.",
+                linkId, link.InvoiceId);
+            result.Messages.Add(new ResultMessage
+            {
+                ResultMessageType = ResultMessageType.Error,
+                Message = "Download access has been revoked because the associated subscription is no longer active"
             });
             return result;
         }
@@ -363,12 +387,12 @@ public class DigitalProductService(
         string? errorMessage;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            errorMessage = await scope.ExecuteWithContextAsync(async db =>
+            errorMessage = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var linkMeta = await db.DownloadLinks
                     .AsNoTracking()
                     .Where(l => l.Id == downloadLinkId)
-                    .Select(l => new { l.Id, l.InvoiceId, l.ExpiresUtc, l.MaxDownloads, l.DownloadCount })
+                    .Select(l => new { l.Id, l.InvoiceId, l.LineItemId, l.ExpiresUtc, l.MaxDownloads, l.DownloadCount })
                     .FirstOrDefaultAsync(ct);
 
                 if (linkMeta == null)
@@ -384,6 +408,15 @@ public class DigitalProductService(
                 if (IsInvoiceDownloadRevoked(owningInvoice))
                 {
                     return "Download access has been revoked because the order was cancelled or refunded";
+                }
+
+                var revokedSubIds = await GetRevokedSubscriptionDownloadLinkIdsAsync(
+                    db,
+                    [(linkMeta.Id, linkMeta.InvoiceId, linkMeta.LineItemId)],
+                    ct);
+                if (revokedSubIds.Contains(linkMeta.Id))
+                {
+                    return "Download access has been revoked because the associated subscription is no longer active";
                 }
 
                 var rowsAffected = await db.DownloadLinks
@@ -442,6 +475,7 @@ public class DigitalProductService(
             customerId: parameters.CustomerId,
             invoiceId: null,
             includeExpired: parameters.IncludeExpired,
+            filterRevokedSubscriptions: true,
             orderBy: q => q.OrderByDescending(l => l.DateCreated),
             ct);
     }
@@ -453,6 +487,7 @@ public class DigitalProductService(
             customerId: null,
             invoiceId: invoiceId,
             includeExpired: true,
+            filterRevokedSubscriptions: false,
             orderBy: q => q.OrderBy(l => l.FileName),
             ct);
     }
@@ -496,6 +531,22 @@ public class DigitalProductService(
 
         using var invoiceLock = await AcquireInvoiceLockAsync(parameters.InvoiceId, ct);
 
+        Guid? invoiceStoreId = null;
+        if (storeContext != null)
+        {
+            using var storeLookupScope = efCoreScopeProvider.CreateScope();
+            invoiceStoreId = await storeLookupScope.ExecuteWithContextAsync(async db =>
+                await db.Invoices
+                    .AsNoTracking()
+                    .Where(i => i.Id == parameters.InvoiceId)
+                    .Select(i => i.StoreId)
+                    .FirstOrDefaultAsync(ct));
+            storeLookupScope.Complete();
+        }
+
+        var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(invoiceStoreId, multiStoreService, ct);
+        using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+
         // Validate configuration and build replacement links BEFORE deleting any existing links
         var buildResult = await BuildDownloadLinksForInvoiceAsync(
             parameters.InvoiceId,
@@ -515,7 +566,7 @@ public class DigitalProductService(
         var invalidatedCount = 0;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            invalidatedCount = await scope.ExecuteWithContextAsync(async db =>
+            invalidatedCount = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var oldLinks = await db.DownloadLinks
                     .Where(l => l.InvoiceId == parameters.InvoiceId)
@@ -691,6 +742,7 @@ public class DigitalProductService(
         Guid? customerId,
         Guid? invoiceId,
         bool includeExpired,
+        bool filterRevokedSubscriptions,
         Func<IQueryable<DownloadLink>, IOrderedQueryable<DownloadLink>> orderBy,
         CancellationToken ct)
     {
@@ -741,8 +793,18 @@ public class DigitalProductService(
                     .Where(i => invoiceIds.Contains(i.Id))
                     .ToDictionaryAsync(i => i.Id, ct);
 
+                var revokedSubLinkIds = filterRevokedSubscriptions
+                    ? await GetRevokedSubscriptionDownloadLinkIdsAsync(
+                        db,
+                        candidateLinks.Select(l => (l.Id, l.InvoiceId, l.LineItemId)).ToList(),
+                        ct)
+                    : [];
+
                 return candidateLinks
-                    .Where(l => owningInvoices.TryGetValue(l.InvoiceId, out var inv) && !IsInvoiceDownloadRevoked(inv))
+                    .Where(l =>
+                        owningInvoices.TryGetValue(l.InvoiceId, out var inv) &&
+                        !IsInvoiceDownloadRevoked(inv) &&
+                        !revokedSubLinkIds.Contains(l.Id))
                     .ToList();
             });
             scope.Complete();
@@ -750,6 +812,110 @@ public class DigitalProductService(
 
         await PopulateDownloadUrlsAsync(links, ct);
         return links;
+    }
+
+    private static async Task<HashSet<Guid>> GetRevokedSubscriptionDownloadLinkIdsAsync(
+        MerchelloDbContext db,
+        IReadOnlyList<(Guid LinkId, Guid InvoiceId, Guid LineItemId)> links,
+        CancellationToken ct)
+    {
+        var revoked = new HashSet<Guid>();
+        if (links.Count == 0)
+        {
+            return revoked;
+        }
+
+        var invoiceIds = links.Select(l => l.InvoiceId).Distinct().ToList();
+        var subLinks = await db.SubscriptionInvoices
+            .AsNoTracking()
+            .Where(si => invoiceIds.Contains(si.InvoiceId) && si.Subscription != null)
+            .Select(si => new
+            {
+                si.InvoiceId,
+                ProductId = si.Subscription!.ProductId,
+                Status = si.Subscription!.Status,
+                ExtendedData = si.Subscription!.ExtendedData
+            })
+            .ToListAsync(ct);
+
+        if (subLinks.Count == 0)
+        {
+            return revoked;
+        }
+
+        var subInvoiceIdSet = subLinks.Select(s => s.InvoiceId).ToHashSet();
+        var candidateLineItemIds = links
+            .Where(l => subInvoiceIdSet.Contains(l.InvoiceId) && l.LineItemId != Guid.Empty)
+            .Select(l => l.LineItemId)
+            .Distinct()
+            .ToList();
+
+        var lineItemsById = candidateLineItemIds.Count > 0
+            ? await db.LineItems
+                .AsNoTracking()
+                .Where(li => candidateLineItemIds.Contains(li.Id))
+                .Select(li => new { li.Id, li.ProductId, li.ExtendedData })
+                .ToDictionaryAsync(li => li.Id, ct)
+            : [];
+
+        var subsByInvoice = subLinks
+            .GroupBy(s => s.InvoiceId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        foreach (var (linkId, invId, lineItemId) in links)
+        {
+            if (!subsByInvoice.TryGetValue(invId, out var invoiceSubs) || invoiceSubs.Count == 0)
+            {
+                continue;
+            }
+
+            // On mixed carts (one-time digital product + digital subscription), only revoke links belonging to subscription line items
+            if (!lineItemsById.TryGetValue(lineItemId, out var lineItem) || !IsSubscriptionLineItem(lineItem.ExtendedData))
+            {
+                continue;
+            }
+
+            var matchingSubs = invoiceSubs.Where(s =>
+                (s.ExtendedData != null &&
+                 s.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.SubscriptionInitialLineItemId, out var rawLineId) &&
+                 Guid.TryParse(rawLineId.UnwrapJsonElement()?.ToString(), out var initialLineId) &&
+                 initialLineId == lineItemId) ||
+                (lineItem.ProductId.HasValue && s.ProductId == lineItem.ProductId.Value))
+                .ToList();
+
+            if (matchingSubs.Count == 0)
+            {
+                matchingSubs = invoiceSubs;
+            }
+
+            // Preserve access while Active (including CancelAtPeriodEnd until period ends), Trialing, or PastDue (dunning grace)
+            var hasEntitledSubscription = matchingSubs.Any(s =>
+                s.Status is SubscriptionStatus.Active or SubscriptionStatus.Trialing or SubscriptionStatus.PastDue);
+
+            if (!hasEntitledSubscription)
+            {
+                revoked.Add(linkId);
+            }
+        }
+
+        return revoked;
+    }
+
+    private static bool IsSubscriptionLineItem(Dictionary<string, object>? extendedData)
+    {
+        if (extendedData == null ||
+            !extendedData.TryGetValue(Constants.ExtendedDataKeys.IsSubscription, out var raw))
+        {
+            return false;
+        }
+
+        var unwrapped = raw.UnwrapJsonElement();
+        return unwrapped switch
+        {
+            bool b => b,
+            string s when bool.TryParse(s, out var parsed) => parsed,
+            _ => false
+        };
     }
 
     private bool IsInvoiceDownloadRevoked(Invoice? invoice)
@@ -773,7 +939,7 @@ public class DigitalProductService(
                 InvoiceTotal = invoice.Total,
                 CurrencyCode = invoice.CurrencyCode
             });
-            return paymentStatus.Status == InvoicePaymentStatus.Refunded;
+            return paymentStatus.Status is InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack;
         }
 
         var totalPaid = payments
@@ -781,12 +947,12 @@ public class DigitalProductService(
                         p.PaymentType == PaymentType.Payment &&
                         p.CaptureStatus == PaymentCaptureStatus.Captured)
             .Sum(p => p.Amount);
-        var totalRefunded = payments
+        var totalReversed = payments
             .Where(p => p.PaymentSuccess &&
-                        p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund)
+                        p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund or PaymentType.Chargeback)
             .Sum(p => Math.Abs(p.Amount));
 
-        return totalRefunded > 0m && (totalPaid - totalRefunded) <= 0m;
+        return totalReversed > 0m && (totalPaid - totalReversed) <= 0m;
     }
 
     /// <summary>

@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations.Schema;
+using Merchello.Core.Discounts.Models;
 using Merchello.Core.Shared.Extensions;
 
 namespace Merchello.Core.Settings.Models;
@@ -53,6 +54,8 @@ public class MerchelloStore
 
     public OrderRoundingMode OrderRoundingMode { get; set; } = OrderRoundingMode.Default;
 
+    public DiscountSelectionMode DiscountSelectionMode { get; set; } = DiscountSelectionMode.Priority;
+
     public TaxCalculationSource TaxCalculationSource { get; set; } = TaxCalculationSource.Destination;
 
     public MeasurementSystem MeasurementSystem { get; set; } = MeasurementSystem.Metric;
@@ -101,11 +104,24 @@ public class MerchelloStore
 
     public MerchelloStoreMcpSettings Mcp { get; set; } = new();
 
+    public MerchelloStoreReviewsSettings Reviews { get; set; } = new();
+
+    public MerchelloStoreReturnsSettings Returns { get; set; } = new();
+
+    public MerchelloStoreBackInStockSettings BackInStock { get; set; } = new();
+
     /// <summary>
     /// When true, Public Headless Storefront Catalog API endpoints require a valid X-Merchello-Api-Key header (P5.4).
     /// Defaults to false so public headless storefronts work out of the box.
     /// </summary>
     public bool HeadlessCatalogRequireApiKey { get; set; }
+
+    /// <summary>
+    /// Auto-generated persistent HMAC signing secret used for persistent guest order status URLs
+    /// when <c>Merchello:OrderStatusTokenSecret</c> is not configured in appsettings.json.
+    /// Never exposed in public/backoffice DTOs or ConfigSync exports.
+    /// </summary>
+    public string? OrderStatusSigningSecret { get; set; }
 
     public DateTime DateCreatedUtc { get; set; } = DateTime.UtcNow;
 

@@ -6,14 +6,20 @@ import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
 import {
-  DocumentEntityType,
   DocumentOutputFormat,
   DocumentTemplateType,
+  PdfPageSize,
   type DocumentTemplateDto,
 } from "@orders/types/order.types.js";
+import {
+  MERCHELLO_DOCUMENT_TEMPLATE_MODAL,
+  type DocumentTemplateModalTab,
+} from "@settings/modals/document-template-modal.token.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
+import { badgeStyles } from "@shared/styles/badge.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-document-templates-tab")
@@ -21,27 +27,14 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
   #permissions = new MerchelloPermissionsController(this);
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
+  #isConnected = false;
+  #loadRequestId = 0;
 
   @state() private _templates: DocumentTemplateDto[] = [];
   @state() private _isLoading = true;
-  @state() private _showForm = false;
-  @state() private _editingId: string | null = null;
-  @state() private _alias = "";
-  @state() private _name = "";
-  @state() private _description = "";
-  @state() private _templateType: DocumentTemplateType = DocumentTemplateType.Print;
-  @state() private _entityType: DocumentEntityType = DocumentEntityType.Order;
-  @state() private _outputFormat: DocumentOutputFormat = DocumentOutputFormat.Pdf;
-  @state() private _viewPath = "";
-  @state() private _templateContent: string | null = null;
-  @state() private _isDefault = false;
-  @state() private _isEnabled = true;
-  @state() private _sortOrder = "50";
-  @state() private _isSaving = false;
+  @state() private _errorMessage: string | null = null;
 
   #onStoreChanged = (): void => {
-    this._showForm = false;
-    this._editingId = null;
     void this._loadTemplates();
   };
 
@@ -57,11 +50,13 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
 
   override connectedCallback(): void {
     super.connectedCallback();
+    this.#isConnected = true;
     window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#onStoreChanged);
     void this._loadTemplates();
   }
 
   override disconnectedCallback(): void {
+    this.#isConnected = false;
     window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#onStoreChanged);
     super.disconnectedCallback();
   }
@@ -71,11 +66,21 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
   }
 
   private async _loadTemplates(): Promise<void> {
+    const requestId = ++this.#loadRequestId;
     this._isLoading = true;
+    this._errorMessage = null;
     const { data, error } = await MerchelloApi.getDocumentTemplates();
+    if (!this.#isConnected || requestId !== this.#loadRequestId) return;
     if (error) {
+      this._errorMessage =
+        error.message ||
+        localizeTerm(
+          this,
+          "merchelloSettings_docTemplatesLoadError",
+          "Failed to load document templates.",
+        );
       this.#notificationContext?.peek("danger", {
-        data: { headline: localizeTerm(this, "merchelloStatus_error", "Error"), message: error.message },
+        data: { headline: localizeTerm(this, "merchelloStatus_error", "Error"), message: this._errorMessage },
       });
     } else if (data) {
       this._templates = data;
@@ -83,59 +88,54 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
     this._isLoading = false;
   }
 
-  private _openForm(template?: DocumentTemplateDto): void {
-    this._editingId = template && !template.isBuiltIn ? template.id : null;
-    this._alias = template?.alias ?? "";
-    this._name = template?.name ?? "";
-    this._description = template?.description ?? "";
-    this._templateType = template?.templateType ?? DocumentTemplateType.Print;
-    this._entityType = template?.entityType ?? DocumentEntityType.Order;
-    this._outputFormat = template?.outputFormat ?? DocumentOutputFormat.Pdf;
-    this._viewPath = template?.viewPath ?? "";
-    this._templateContent = template?.templateContent ?? null;
-    this._isDefault = template?.isDefault ?? false;
-    this._isEnabled = template?.isEnabled ?? true;
-    this._sortOrder = String(template?.sortOrder ?? 50);
-    this._showForm = true;
+  private async _openCustomizerModal(
+    template?: DocumentTemplateDto,
+    initialTab: DocumentTemplateModalTab = "settings",
+  ): Promise<void> {
+    const modal = this.#modalManager?.open(this, MERCHELLO_DOCUMENT_TEMPLATE_MODAL, {
+      data: {
+        template,
+        readOnly: !this._canWrite,
+        initialTab,
+      },
+    });
+    try {
+      const value = await modal?.onSubmit();
+      if (this.#isConnected && value?.isSaved) {
+        await this._loadTemplates();
+      }
+    } catch {
+      // Modal closed without saving
+    }
   }
 
-  private async _saveTemplate(): Promise<void> {
-    if (this._isSaving || !this._canWrite) return;
-    if (!this._alias.trim() || !this._name.trim()) {
-      this.#notificationContext?.peek("warning", {
-        data: {
-          headline: localizeTerm(this, "merchelloSettings_validationHeadline", "Validation"),
-          message: localizeTerm(
-            this,
-            "merchelloSettings_aliasAndNameRequired",
-            "Both Alias and Name are required.",
-          ),
-        },
-      });
+  private async _resetBuiltInTemplate(template: DocumentTemplateDto): Promise<void> {
+    if (!this._canWrite || !template.isBuiltIn || !template.isCustomized) return;
+    const modal = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
+      data: {
+        headline: localizeTerm(
+          this,
+          "merchelloSettings_resetDocTemplateHeadline",
+          "Reset Built-in Template",
+        ),
+        content: localizeTerm(
+          this,
+          "merchelloSettings_resetDocTemplateContent",
+          'Reset "%0%" back to default Merchello layout and branding settings?',
+          template.name,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloSettings_resetToDefault", "Reset to Default"),
+        color: "danger",
+      },
+    });
+    try {
+      await modal?.onSubmit();
+    } catch {
       return;
     }
 
-    this._isSaving = true;
-    const payload = {
-      alias: this._alias.trim().toLowerCase(),
-      name: this._name.trim(),
-      description: this._description.trim() || null,
-      templateType: this._templateType,
-      entityType: this._entityType,
-      outputFormat: this._outputFormat,
-      viewPath: this._viewPath.trim() || null,
-      templateContent: this._templateContent,
-      isDefault: this._isDefault,
-      isEnabled: this._isEnabled,
-      sortOrder: Number.parseInt(this._sortOrder, 10) || 0,
-    };
-
-    const { error } = this._editingId
-      ? await MerchelloApi.updateDocumentTemplate(this._editingId, payload)
-      : await MerchelloApi.createDocumentTemplate(payload);
-
-    this._isSaving = false;
-
+    const { error } = await MerchelloApi.resetDocumentTemplate(template.alias);
+    if (!this.#isConnected) return;
     if (error) {
       this.#notificationContext?.peek("danger", {
         data: { headline: localizeTerm(this, "merchelloStatus_error", "Error"), message: error.message },
@@ -145,14 +145,14 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
 
     this.#notificationContext?.peek("positive", {
       data: {
-        headline: localizeTerm(this, "merchelloSettings_savedHeadline", "Saved"),
-        message: this._editingId
-          ? localizeTerm(this, "merchelloSettings_docTemplateUpdated", "Document template updated.")
-          : localizeTerm(this, "merchelloSettings_docTemplateCreated", "Document template created."),
+        headline: localizeTerm(this, "merchelloSettings_resetDoneHeadline", "Template Reset"),
+        message: localizeTerm(
+          this,
+          "merchelloSettings_docTemplateResetSuccess",
+          "Restored built-in template defaults.",
+        ),
       },
     });
-    this._showForm = false;
-    this._editingId = null;
     await this._loadTemplates();
   }
 
@@ -182,6 +182,7 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
     }
 
     const { error } = await MerchelloApi.deleteDocumentTemplate(template.id);
+    if (!this.#isConnected) return;
     if (error) {
       this.#notificationContext?.peek("danger", {
         data: { headline: localizeTerm(this, "merchelloStatus_error", "Error"), message: error.message },
@@ -197,7 +198,7 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
       case DocumentOutputFormat.Pdf:
         return "PDF";
       case DocumentOutputFormat.Html:
-        return localizeTerm(this, "merchelloSettings_formatHtmlRazor", "HTML (Razor)");
+        return "HTML";
       case DocumentOutputFormat.Csv:
         return "CSV";
       case DocumentOutputFormat.Xml:
@@ -209,31 +210,20 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
     }
   }
 
-  override render() {
-    const typeOptions = [
-      {
-        name: localizeTerm(this, "merchelloSettings_templateTypePrintDocument", "Print Document"),
-        value: String(DocumentTemplateType.Print),
-        selected: this._templateType === DocumentTemplateType.Print,
-      },
-      {
-        name: localizeTerm(this, "merchelloSettings_templateTypeDataExport", "Data Export"),
-        value: String(DocumentTemplateType.Export),
-        selected: this._templateType === DocumentTemplateType.Export,
-      },
-    ];
-    const formatOptions = [
-      { name: "PDF", value: String(DocumentOutputFormat.Pdf), selected: this._outputFormat === DocumentOutputFormat.Pdf },
-      {
-        name: localizeTerm(this, "merchelloSettings_formatHtmlRazorView", "HTML (Razor View)"),
-        value: String(DocumentOutputFormat.Html),
-        selected: this._outputFormat === DocumentOutputFormat.Html,
-      },
-      { name: "CSV", value: String(DocumentOutputFormat.Csv), selected: this._outputFormat === DocumentOutputFormat.Csv },
-      { name: "XML", value: String(DocumentOutputFormat.Xml), selected: this._outputFormat === DocumentOutputFormat.Xml },
-      { name: "JSON", value: String(DocumentOutputFormat.Json), selected: this._outputFormat === DocumentOutputFormat.Json },
-    ];
+  private _getPaperSizeLabel(paperSize?: PdfPageSize): string | null {
+    switch (paperSize) {
+      case PdfPageSize.A4:
+        return "A4";
+      case PdfPageSize.Letter:
+        return "Letter";
+      case PdfPageSize.Legal:
+        return "Legal";
+      default:
+        return null;
+    }
+  }
 
+  override render() {
     return html`
       <uui-box
         headline=${localizeTerm(
@@ -244,13 +234,29 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
         <p class="intro">
           ${localizeTerm(
             this,
-            "merchelloSettings_docTemplatesIntroPrefix",
-            "Manage built-in PDF invoices, packing slips, warehouse pick lists, and order exports (CSV, XML, JSON), or register custom Razor templates under",
+            "merchelloSettings_docTemplatesCustomizerIntro",
+            "Customize built-in PDF invoices, packing slips, and pick lists (paper size, logo, bank details, columns, and custom HTML-to-PDF layouts), manage CSV/XML/JSON exports, or register custom Razor views under",
           )}
           <code>~/Views/Merchello/Print/</code>
           ${localizeTerm(this, "merchelloSettings_docTemplatesIntroOr", "or")}
           <code>~/Views/Merchello/Export/</code>.
         </p>
+
+        <div class="precedence-callout" role="note">
+          <uui-icon name="icon-info"></uui-icon>
+          <span>
+            <strong>${localizeTerm(
+              this,
+              "merchelloSettings_docTemplatesPrecedenceTitle",
+              "Rendering precedence:",
+            )}</strong>
+            ${localizeTerm(
+              this,
+              "merchelloSettings_docTemplatesPrecedenceBody",
+              "1. Custom Razor View path (highest) → 2. Custom HTML Content with {{tokens}} → 3. Built-in Native PDF Settings & Layout (paper size, logo, columns, bank details).",
+            )}
+          </span>
+        </div>
 
         ${this._canWrite
           ? html`
@@ -262,7 +268,7 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
                     "merchelloSettings_addCustomTemplate",
                     "Add Custom Template",
                   )}
-                  @click=${() => this._openForm()}>
+                  @click=${() => void this._openCustomizerModal()}>
                   <uui-icon name="icon-add"></uui-icon>
                   ${localizeTerm(this, "merchelloSettings_addCustomTemplate", "Add Custom Template")}
                 </uui-button>
@@ -270,299 +276,281 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
             `
           : nothing}
 
-        ${this._showForm && this._canWrite
-          ? html`
-              <div class="editor-card">
-                <h4>
-                  ${this._editingId
-                    ? localizeTerm(
-                        this,
-                        "merchelloSettings_editDocTemplateTitle",
-                        "Edit Document Template",
-                      )
-                    : localizeTerm(
-                        this,
-                        "merchelloSettings_newDocTemplateTitle",
-                        "New Custom Document Template",
-                      )}
-                </h4>
-                <div class="form-grid">
-                  <uui-form-layout-item>
-                    <uui-label slot="label" required>
-                      ${localizeTerm(this, "merchelloCommon_name", "Name")}
-                    </uui-label>
-                    <uui-input
-                      label=${localizeTerm(this, "merchelloSettings_templateNameAria", "Template name")}
-                      .value=${this._name}
-                      placeholder=${localizeTerm(
-                        this,
-                        "merchelloSettings_templateNamePlaceholder",
-                        "ERP XML Export",
-                      )}
-                      @input=${(e: Event) => (this._name = (e.target as HTMLInputElement).value)}
-                    ></uui-input>
-                  </uui-form-layout-item>
-                  <uui-form-layout-item>
-                    <uui-label slot="label" required>
-                      ${localizeTerm(this, "merchelloCommon_alias", "Alias")}
-                    </uui-label>
-                    <uui-input
-                      label=${localizeTerm(this, "merchelloSettings_templateAliasAria", "Template alias")}
-                      .value=${this._alias}
-                      placeholder="erp-orders-xml"
-                      @input=${(e: Event) => (this._alias = (e.target as HTMLInputElement).value)}
-                    ></uui-input>
-                  </uui-form-layout-item>
-                  <uui-form-layout-item>
-                    <uui-label slot="label">
-                      ${localizeTerm(this, "merchelloSettings_templateTypeLabel", "Template Type")}
-                    </uui-label>
-                    <uui-select
-                      label=${localizeTerm(this, "merchelloSettings_templateTypeLabel", "Template Type")}
-                      .options=${typeOptions}
-                      @change=${(e: Event) =>
-                        (this._templateType = Number((e.target as HTMLSelectElement).value) as DocumentTemplateType)}
-                    ></uui-select>
-                  </uui-form-layout-item>
-                  <uui-form-layout-item>
-                    <uui-label slot="label">
-                      ${localizeTerm(this, "merchelloSettings_outputFormatLabel", "Output Format")}
-                    </uui-label>
-                    <uui-select
-                      label=${localizeTerm(this, "merchelloSettings_outputFormatLabel", "Output Format")}
-                      .options=${formatOptions}
-                      @change=${(e: Event) =>
-                        (this._outputFormat = Number((e.target as HTMLSelectElement).value) as DocumentOutputFormat)}
-                    ></uui-select>
-                  </uui-form-layout-item>
-                  <uui-form-layout-item>
-                    <uui-label slot="label">
+        ${this._isLoading
+          ? html`<div class="loading"><uui-loader></uui-loader></div>`
+          : this._errorMessage
+            ? html`
+                <div class="error-banner" role="alert">
+                  <div class="error-banner-text">
+                    <uui-icon name="icon-alert"></uui-icon>
+                    <span>${this._errorMessage}</span>
+                  </div>
+                  <uui-button
+                    compact
+                    look="secondary"
+                    label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                    @click=${() => void this._loadTemplates()}>
+                    ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                  </uui-button>
+                </div>
+              `
+            : this._templates.length === 0
+              ? html`
+                  <div class="empty-state">
+                    <p>
                       ${localizeTerm(
                         this,
-                        "merchelloSettings_optionalRazorViewPathLabel",
-                        "Optional Razor View Path",
+                        "merchelloSettings_docTemplatesEmpty",
+                        "No document templates are configured for this store yet.",
                       )}
-                    </uui-label>
-                    <uui-input
-                      label=${localizeTerm(
-                        this,
-                        "merchelloSettings_razorViewPathAria",
-                        "Razor view path",
-                      )}
-                      .value=${this._viewPath}
-                      placeholder="~/Views/Merchello/Export/ErpOrders.cshtml"
-                      @input=${(e: Event) => (this._viewPath = (e.target as HTMLInputElement).value)}
-                    ></uui-input>
-                  </uui-form-layout-item>
-                  <uui-form-layout-item>
-                    <uui-label slot="label">
-                      ${localizeTerm(this, "merchelloCommon_description", "Description")}
-                    </uui-label>
-                    <uui-input
-                      label=${localizeTerm(
-                        this,
-                        "merchelloSettings_templateDescriptionAria",
-                        "Template description",
-                      )}
-                      .value=${this._description}
-                      placeholder=${localizeTerm(
-                        this,
-                        "merchelloSettings_optionalDescriptionPlaceholder",
-                        "Optional description",
-                      )}
-                      @input=${(e: Event) => (this._description = (e.target as HTMLInputElement).value)}
-                    ></uui-input>
-                  </uui-form-layout-item>
-                </div>
-                <div class="editor-footer">
-                  <div class="toggles">
-                    <uui-toggle
-                      label=${localizeTerm(this, "merchelloCommon_enabled", "Enabled")}
-                      .checked=${this._isEnabled}
-                      @change=${(e: Event) => (this._isEnabled = (e.target as HTMLInputElement).checked)}
-                    ></uui-toggle>
-                    <uui-toggle
-                      label=${localizeTerm(this, "merchelloCommon_default", "Default")}
-                      .checked=${this._isDefault}
-                      @change=${(e: Event) => (this._isDefault = (e.target as HTMLInputElement).checked)}
-                    ></uui-toggle>
+                    </p>
                   </div>
-                  <div class="editor-buttons">
-                    <uui-button
-                      look="secondary"
-                      label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
-                      @click=${() => (this._showForm = false)}>
-                      ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
-                    </uui-button>
-                    <uui-button
-                      look="primary"
-                      color="positive"
-                      label=${localizeTerm(this, "merchelloSettings_saveTemplateAria", "Save Template")}
-                      ?disabled=${this._isSaving}
-                      @click=${this._saveTemplate}
-                    >
-                      ${this._editingId
-                        ? localizeTerm(this, "merchelloSettings_updateTemplateButton", "Update Template")
-                        : localizeTerm(this, "merchelloSettings_createTemplateButton", "Create Template")}
-                    </uui-button>
-                  </div>
-                </div>
+                `
+              : html`
+              <div class="table-container">
+                <uui-table>
+                  <uui-table-head>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloSettings_colTemplate", "Template")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_alias", "Alias")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_category", "Category")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloSettings_colFormat", "Format")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
+                    <uui-table-head-cell class="actions-col">${localizeTerm(
+                      this,
+                      "merchelloCommon_actions",
+                      "Actions",
+                    )}</uui-table-head-cell>
+                  </uui-table-head>
+                  ${this._templates.map((tpl) => {
+                    const paperSize =
+                      tpl.templateType === DocumentTemplateType.Print &&
+                      tpl.outputFormat === DocumentOutputFormat.Pdf
+                        ? this._getPaperSizeLabel(tpl.pdfSettings?.paperSize)
+                        : null;
+                    const supportsPreview =
+                      tpl.templateType === DocumentTemplateType.Print ||
+                      (tpl.templateType === DocumentTemplateType.Export &&
+                        tpl.outputFormat === DocumentOutputFormat.Csv);
+                    return html`
+                      <uui-table-row>
+                        <uui-table-cell>
+                          <div class="tpl-name">
+                            <strong>${tpl.name}</strong>
+                            ${tpl.isBuiltIn
+                              ? html`<uui-tag look="secondary">${localizeTerm(
+                                  this,
+                                  "merchelloSettings_builtInTag",
+                                  "Built-in",
+                                )}</uui-tag>`
+                              : nothing}
+                            ${tpl.isCustomized
+                              ? html`<uui-tag color="positive" look="outline">${localizeTerm(
+                                  this,
+                                  "merchelloSettings_customizedTag",
+                                  "Customized",
+                                )}</uui-tag>`
+                              : nothing}
+                            ${tpl.isDefault
+                              ? html`<uui-tag color="positive" look="secondary">${localizeTerm(
+                                  this,
+                                  "merchelloCommon_default",
+                                  "Default",
+                                )}</uui-tag>`
+                              : nothing}
+                          </div>
+                          ${tpl.description ? html`<div class="tpl-desc">${tpl.description}</div>` : nothing}
+                        </uui-table-cell>
+                        <uui-table-cell class="nowrap-col"><code>${tpl.alias}</code></uui-table-cell>
+                        <uui-table-cell class="nowrap-col">
+                          ${tpl.templateType === DocumentTemplateType.Print
+                            ? localizeTerm(this, "merchelloSettings_categoryPrint", "Print")
+                            : localizeTerm(this, "merchelloCommon_export", "Export")}
+                        </uui-table-cell>
+                        <uui-table-cell class="nowrap-col">
+                          <span>${this._getFormatLabel(tpl.outputFormat)}</span>
+                          ${paperSize ? html` <uui-tag look="outline">${paperSize}</uui-tag>` : nothing}
+                        </uui-table-cell>
+                        <uui-table-cell class="nowrap-col">
+                          <span class="badge ${tpl.isEnabled ? "positive" : "default"}">
+                            ${tpl.isEnabled
+                              ? localizeTerm(this, "merchelloCommon_enabled", "Enabled")
+                              : localizeTerm(this, "merchelloCommon_disabled", "Disabled")}
+                          </span>
+                        </uui-table-cell>
+                        <uui-table-cell class="actions-col">
+                          <div class="actions-cell">
+                            ${supportsPreview
+                              ? html`
+                                  <uui-button
+                                    compact
+                                    look="secondary"
+                                    label=${localizeTerm(
+                                      this,
+                                      "merchelloSettings_previewNamedTemplate",
+                                      "Preview %0%",
+                                      tpl.name,
+                                    )}
+                                    @click=${() => void this._openCustomizerModal(tpl, "preview")}>
+                                    <uui-icon name="icon-eye"></uui-icon>
+                                  </uui-button>
+                                `
+                              : nothing}
+                            ${this._canWrite
+                              ? html`
+                                  <uui-button
+                                    compact
+                                    look="secondary"
+                                    label=${tpl.isBuiltIn
+                                      ? localizeTerm(
+                                          this,
+                                          "merchelloSettings_customizeBuiltInTitle",
+                                          "Customise %0%",
+                                          tpl.name,
+                                        )
+                                      : localizeTerm(
+                                          this,
+                                          "merchelloSettings_editReasonAria",
+                                          "Edit %0%",
+                                          tpl.name,
+                                        )}
+                                    @click=${() => void this._openCustomizerModal(tpl, "settings")}>
+                                    <uui-icon name="icon-edit"></uui-icon>
+                                  </uui-button>
+                                  ${tpl.isBuiltIn && tpl.isCustomized
+                                    ? html`
+                                        <uui-button
+                                          compact
+                                          look="secondary"
+                                          color="danger"
+                                          label=${localizeTerm(
+                                            this,
+                                            "merchelloSettings_resetNamedTemplate",
+                                            "Reset %0% to Default",
+                                            tpl.name,
+                                          )}
+                                          @click=${() => void this._resetBuiltInTemplate(tpl)}>
+                                          <uui-icon name="icon-undo"></uui-icon>
+                                          ${localizeTerm(this, "merchelloSettings_resetToDefault", "Reset to Default")}
+                                        </uui-button>
+                                      `
+                                    : !tpl.isBuiltIn
+                                      ? html`
+                                          <uui-button
+                                            compact
+                                            look="secondary"
+                                            color="danger"
+                                            label=${localizeTerm(
+                                              this,
+                                              "merchelloSettings_deleteReasonAria",
+                                              "Delete %0%",
+                                              tpl.name,
+                                            )}
+                                            @click=${() => void this._deleteTemplate(tpl)}>
+                                            <uui-icon name="icon-trash"></uui-icon>
+                                            ${localizeTerm(this, "merchelloCommon_delete", "Delete")}
+                                          </uui-button>
+                                        `
+                                      : nothing}
+                                `
+                              : nothing}
+                          </div>
+                        </uui-table-cell>
+                      </uui-table-row>
+                    `;
+                  })}
+                </uui-table>
               </div>
-            `
-          : nothing}
-
-        ${this._isLoading
-          ? html`<uui-loader></uui-loader>`
-          : html`
-              <uui-table>
-                <uui-table-head>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloSettings_colTemplate", "Template")}</uui-table-head-cell>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_alias", "Alias")}</uui-table-head-cell>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_category", "Category")}</uui-table-head-cell>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloSettings_colFormat", "Format")}</uui-table-head-cell>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
-                  ${this._canWrite
-                    ? html`<uui-table-head-cell class="actions-col">${localizeTerm(
-                        this,
-                        "merchelloCommon_actions",
-                        "Actions",
-                      )}</uui-table-head-cell>`
-                    : nothing}
-                </uui-table-head>
-                ${this._templates.map(
-                  (tpl) => html`
-                    <uui-table-row>
-                      <uui-table-cell>
-                        <div class="tpl-name">
-                          <strong>${tpl.name}</strong>
-                          ${tpl.isBuiltIn
-                            ? html`<uui-tag look="secondary">${localizeTerm(
-                                this,
-                                "merchelloSettings_builtInTag",
-                                "Built-in",
-                              )}</uui-tag>`
-                            : nothing}
-                          ${tpl.isDefault
-                            ? html`<uui-tag color="positive" look="secondary">${localizeTerm(
-                                this,
-                                "merchelloCommon_default",
-                                "Default",
-                              )}</uui-tag>`
-                            : nothing}
-                        </div>
-                        ${tpl.description ? html`<div class="tpl-desc">${tpl.description}</div>` : nothing}
-                      </uui-table-cell>
-                      <uui-table-cell><code>${tpl.alias}</code></uui-table-cell>
-                      <uui-table-cell>
-                        ${tpl.templateType === DocumentTemplateType.Print
-                          ? localizeTerm(this, "merchelloSettings_categoryPrint", "Print")
-                          : localizeTerm(this, "merchelloCommon_export", "Export")}
-                      </uui-table-cell>
-                      <uui-table-cell>${this._getFormatLabel(tpl.outputFormat)}</uui-table-cell>
-                      <uui-table-cell>
-                        ${tpl.isEnabled
-                          ? localizeTerm(this, "merchelloCommon_enabled", "Enabled")
-                          : localizeTerm(this, "merchelloCommon_disabled", "Disabled")}
-                      </uui-table-cell>
-                      ${this._canWrite
-                        ? html`
-                            <uui-table-cell class="actions-col">
-                              ${!tpl.isBuiltIn
-                                ? html`
-                                    <uui-button
-                                      compact
-                                      look="secondary"
-                                      label=${localizeTerm(this, "merchelloCommon_edit", "Edit")}
-                                      @click=${() => this._openForm(tpl)}>
-                                      <uui-icon name="icon-edit"></uui-icon>
-                                    </uui-button>
-                                    <uui-button
-                                      compact
-                                      look="secondary"
-                                      color="danger"
-                                      label=${localizeTerm(this, "merchelloCommon_delete", "Delete")}
-                                      @click=${() => this._deleteTemplate(tpl)}>
-                                      <uui-icon name="icon-trash"></uui-icon>
-                                    </uui-button>
-                                  `
-                                : html`<span class="muted">${localizeTerm(
-                                    this,
-                                    "merchelloSettings_systemLabel",
-                                    "System",
-                                  )}</span>`}
-                            </uui-table-cell>
-                          `
-                        : nothing}
-                    </uui-table-row>
-                  `
-                )}
-              </uui-table>
             `}
       </uui-box>
     `;
   }
 
-  static override readonly styles = css`
-    :host {
-      display: block;
-    }
-    .intro {
-      margin: 0 0 var(--uui-size-space-4) 0;
-      color: var(--uui-color-text-alt);
-      font-size: 0.875rem;
-    }
-    .toolbar {
-      margin-bottom: var(--uui-size-space-4);
-    }
-    .editor-card {
-      background: var(--uui-color-surface-alt);
-      border: 1px solid var(--uui-color-border);
-      border-radius: var(--uui-border-radius);
-      padding: var(--uui-size-space-4);
-      margin-bottom: var(--uui-size-space-4);
-    }
-    .editor-card h4 {
-      margin: 0 0 var(--uui-size-space-3) 0;
-    }
-    .form-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: var(--uui-size-space-3);
-    }
-    .editor-footer {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-top: var(--uui-size-space-4);
-      gap: var(--uui-size-space-3);
-      flex-wrap: wrap;
-    }
-    .toggles,
-    .editor-buttons {
-      display: flex;
-      gap: var(--uui-size-space-3);
-      align-items: center;
-    }
-    .tpl-name {
-      display: flex;
-      align-items: center;
-      gap: var(--uui-size-space-2);
-      flex-wrap: wrap;
-    }
-    .tpl-desc {
-      font-size: 0.8125rem;
-      color: var(--uui-color-text-alt);
-      margin-top: 2px;
-    }
-    .actions-col {
-      width: 110px;
-      text-align: end;
-    }
-    .muted {
-      color: var(--uui-color-text-alt);
-      font-size: 0.8125rem;
-    }
-  `;
+  static override readonly styles = [
+    merchelloTableStyles,
+    badgeStyles,
+    css`
+      :host {
+        display: block;
+        min-width: 0;
+        max-width: 100%;
+      }
+      .intro {
+        margin: 0 0 var(--uui-size-space-3) 0;
+        color: var(--uui-color-text-alt);
+        font-size: 0.875rem;
+      }
+      .precedence-callout {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-3);
+        padding: var(--uui-size-space-3) var(--uui-size-space-4);
+        margin-bottom: var(--uui-size-space-4);
+        border: 1px solid var(--uui-color-border);
+        border-radius: var(--uui-border-radius);
+        background: var(--uui-color-surface-alt);
+        color: var(--uui-color-text);
+        font-size: var(--uui-type-small-size);
+        line-height: 1.45;
+      }
+      .precedence-callout uui-icon {
+        flex-shrink: 0;
+        color: var(--uui-color-interactive);
+      }
+      .loading {
+        display: flex;
+        justify-content: center;
+        padding: var(--uui-size-space-5);
+      }
+      .toolbar {
+        margin-bottom: var(--uui-size-space-4);
+      }
+      .tpl-name {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-2);
+        flex-wrap: wrap;
+      }
+      .tpl-desc {
+        font-size: 0.8125rem;
+        color: var(--uui-color-text-alt);
+        margin-top: 2px;
+      }
+      .actions-cell {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: var(--uui-size-space-1);
+        flex-wrap: wrap;
+      }
+      .error-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--uui-size-space-3);
+        padding: var(--uui-size-space-3) var(--uui-size-space-4);
+        border: 1px solid var(--uui-color-danger);
+        border-radius: var(--uui-border-radius);
+        background: var(--uui-color-danger-surface, var(--uui-color-surface-alt));
+        color: var(--uui-color-danger);
+        font-size: var(--uui-type-small-size);
+      }
+      .error-banner-text {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-2);
+      }
+      .empty-state {
+        padding: var(--uui-size-space-5);
+        text-align: center;
+        color: var(--uui-color-text-alt);
+        border: 1px dashed var(--uui-color-border);
+        border-radius: var(--uui-border-radius);
+      }
+      .empty-state p {
+        margin: 0;
+      }
+    `,
+  ];
 }
 
 declare global {

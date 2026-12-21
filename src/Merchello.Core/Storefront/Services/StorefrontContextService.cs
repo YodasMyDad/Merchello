@@ -1,8 +1,12 @@
+using System.Globalization;
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Services.Interfaces;
+using Merchello.Core.Localization.Services;
+using Merchello.Core.Localization.Services.Interfaces;
 using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
@@ -41,7 +45,8 @@ public class StorefrontContextService(
     IProductBundleService? productBundleService = null,
     IMerchelloMultiStoreService? multiStoreService = null,
     IStoreContext? storeContext = null,
-    IMarketService? marketService = null) : IStorefrontContextService
+    IMarketService? marketService = null,
+    ICheckoutLocalizationService? checkoutLocalizationService = null) : IStorefrontContextService
 {
     private const int CookieExpiryDays = 30;
     private const string ShippingLocationCacheKeyPrefix = "merchello:ShippingLocation";
@@ -138,7 +143,10 @@ public class StorefrontContextService(
         return location;
     }
 
-    public void SetShippingCountry(string countryCode, string? regionCode = null)
+    public void SetShippingCountry(string countryCode, string? regionCode = null) =>
+        SetShippingCountry(countryCode, regionCode, currencyCodeOverride: null);
+
+    public void SetShippingCountry(string countryCode, string? regionCode, string? currencyCodeOverride)
     {
         var httpContext = httpContextAccessor.HttpContext;
         if (httpContext == null) return;
@@ -191,44 +199,46 @@ public class StorefrontContextService(
                     httpOnly: false));
         }
 
-        // Automatically update currency based on the new country
-        var currencyCode = countryCurrencyMapping.GetCurrencyForCountry(countryCode);
+        // Automatically update currency based on explicit override (e.g. Market.CurrencyCode) or country mapping
+        var currencyCode = !string.IsNullOrWhiteSpace(currencyCodeOverride)
+            ? currencyCodeOverride
+            : countryCurrencyMapping.GetCurrencyForCountry(countryCode);
         SetCurrency(currencyCode);
+    }
+
+    public async Task<StorefrontCurrency> ResolveCurrencyForCountryAsync(string countryCode, CancellationToken ct = default)
+    {
+        var normalizedCountry = countryCode?.Trim().ToUpperInvariant() ?? string.Empty;
+        string? candidateCurrency = null;
+
+        if (marketService != null && !string.IsNullOrWhiteSpace(normalizedCountry))
+        {
+            var activeMarket = await marketService.ResolveMarketForCountryAsync(normalizedCountry, ct);
+            if (!string.IsNullOrWhiteSpace(activeMarket?.CurrencyCode))
+            {
+                candidateCurrency = activeMarket.CurrencyCode.Trim().ToUpperInvariant();
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(candidateCurrency) && !string.IsNullOrWhiteSpace(normalizedCountry))
+        {
+            candidateCurrency = countryCurrencyMapping.GetCurrencyForCountry(normalizedCountry);
+        }
+
+        var currencyContext = await ResolveValidatedCurrencyContextAsync(candidateCurrency, ct);
+        return new StorefrontCurrency(
+            currencyContext.CurrencyCode,
+            currencyContext.CurrencySymbol,
+            currencyContext.DecimalPlaces);
     }
 
     public async Task<StorefrontCurrency> GetCurrencyAsync(CancellationToken ct = default)
     {
-        var httpContext = httpContextAccessor.HttpContext;
-        var currencyOverrideKey = ScopeKey(CurrencyOverrideKeyPrefix);
-        string? currencyCode = null;
-
-        if (httpContext?.Items.TryGetValue(currencyOverrideKey, out var overrideCurrency) == true
-            && overrideCurrency is string overrideValue
-            && !string.IsNullOrWhiteSpace(overrideValue))
-        {
-            currencyCode = overrideValue;
-        }
-
-        // Try to read from request cookie when there is no in-request override.
-        if (string.IsNullOrWhiteSpace(currencyCode)
-            && httpContext?.Request.Cookies.TryGetValue(CurrencyCookieName, out var cookieCurrency) == true
-            && !string.IsNullOrWhiteSpace(cookieCurrency))
-        {
-            currencyCode = cookieCurrency;
-        }
-
-        // Validate currency code (must be a 3-letter ISO-4217 alphabetic code)
-        if (!IsValidCurrencyCode(currencyCode))
-        {
-            var effectiveSettings = await GetEffectiveSettingsAsync(ct);
-            currencyCode = effectiveSettings.StoreCurrencyCode;
-        }
-
-        var currencyInfo = currencyService.GetCurrency(currencyCode!);
+        var currencyContext = await GetCurrencyContextAsync(ct);
         return new StorefrontCurrency(
-            currencyInfo.Code,
-            currencyInfo.Symbol,
-            currencyInfo.DecimalPlaces);
+            currencyContext.CurrencyCode,
+            currencyContext.CurrencySymbol,
+            currencyContext.DecimalPlaces);
     }
 
     public void SetCurrency(string currencyCode)
@@ -297,6 +307,125 @@ public class StorefrontContextService(
         }, ct);
     }
 
+    public async Task<Dictionary<Guid, ProductLocationAvailability>> GetProductsAvailabilityAsync(
+        IReadOnlyCollection<Product> products,
+        int quantity = 1,
+        CancellationToken ct = default)
+    {
+        var results = new Dictionary<Guid, ProductLocationAvailability>(products.Count);
+        if (products.Count == 0)
+        {
+            return results;
+        }
+
+        var location = await GetShippingLocationAsync(ct);
+        var countryCode = location.CountryCode;
+        var regionCode = location.RegionCode;
+        var providerCapabilities = await GetEnabledProviderCapabilitiesAsync(ct);
+        var allowedWarehouseIds = await GetAllowedWarehouseIdsAsync(ct);
+        var showStockLevels = await GetShowStockLevelsAsync(ct);
+        var (culture, localizedStrings) = await GetLocalizationContextAsync(ct);
+        string? cachedCountryName = null;
+
+        foreach (var product in products)
+        {
+            if (product == null || results.ContainsKey(product.Id))
+            {
+                continue;
+            }
+
+            var canShipToLocation = CanShipToLocation(product, countryCode, regionCode, providerCapabilities, allowedWarehouseIds);
+            if (!canShipToLocation)
+            {
+                if (cachedCountryName == null)
+                {
+                    var countries = await localityCatalog.GetCountriesAsync(ct);
+                    var country = countries.FirstOrDefault(c => c.Code.Equals(countryCode, StringComparison.OrdinalIgnoreCase));
+                    cachedCountryName = country?.Name ?? countryCode;
+                }
+
+                results[product.Id] = new ProductLocationAvailability(
+                    CanShipToLocation: false,
+                    HasStock: false,
+                    AvailableStock: 0,
+                    StatusMessage: FormatLocalized(
+                        localizedStrings,
+                        culture,
+                        "widget.notAvailableInCountry",
+                        "Not available in {0}",
+                        cachedCountryName),
+                    ShowStockLevels: showStockLevels,
+                    AllowBackorder: false,
+                    MaxOrderableQuantity: 0);
+                continue;
+            }
+
+            var availableStock = await GetAvailableStockForLocationInternalAsync(
+                product,
+                countryCode,
+                regionCode,
+                providerCapabilities,
+                allowedWarehouseIds,
+                ct);
+            var hasUnlimitedStock = availableStock == int.MaxValue;
+            var hasImmediateStock = hasUnlimitedStock || availableStock >= quantity;
+            var (allowBackorder, maxBackorderOrderable) = hasUnlimitedStock
+                ? (false, (int?)null)
+                : await GetBackorderCapacityForLocationAsync(
+                    product,
+                    countryCode,
+                    regionCode,
+                    providerCapabilities,
+                    allowedWarehouseIds,
+                    ct);
+            var isBackorder = false;
+            var hasStock = hasImmediateStock;
+
+            if (!hasImmediateStock &&
+                allowBackorder &&
+                (!maxBackorderOrderable.HasValue || maxBackorderOrderable.Value >= quantity))
+            {
+                hasStock = true;
+                isBackorder = true;
+            }
+
+            int? maxOrderableQuantity = hasUnlimitedStock
+                ? null
+                : allowBackorder
+                    ? (!maxBackorderOrderable.HasValue
+                        ? null
+                        : Math.Max(Math.Max(0, availableStock), maxBackorderOrderable.Value))
+                    : Math.Max(0, availableStock);
+
+            var isPreOrder = product.IsPreOrder;
+            var expectedReleaseUtc = product.ExpectedReleaseDateUtc;
+            var statusMessage = BuildAvailabilityStatusMessage(
+                hasUnlimitedStock,
+                availableStock,
+                quantity,
+                hasStock,
+                isBackorder,
+                isPreOrder,
+                expectedReleaseUtc,
+                culture,
+                localizedStrings);
+
+            results[product.Id] = new ProductLocationAvailability(
+                CanShipToLocation: true,
+                HasStock: hasStock,
+                AvailableStock: hasUnlimitedStock ? 0 : availableStock,
+                StatusMessage: statusMessage,
+                ShowStockLevels: showStockLevels,
+                IsBackorder: isBackorder,
+                IsPreOrder: isPreOrder,
+                ExpectedReleaseDateUtc: expectedReleaseUtc,
+                AllowBackorder: allowBackorder,
+                MaxOrderableQuantity: maxOrderableQuantity);
+        }
+
+        return results;
+    }
+
     public async Task<ProductLocationAvailability> GetProductAvailabilityForLocationAsync(
         ProductAvailabilityParameters parameters,
         CancellationToken ct = default)
@@ -308,6 +437,7 @@ public class StorefrontContextService(
 
         var providerCapabilities = await GetEnabledProviderCapabilitiesAsync(ct);
         var allowedWarehouseIds = await GetAllowedWarehouseIdsAsync(ct);
+        var (culture, localizedStrings) = await GetLocalizationContextAsync(ct);
         var canShipToLocation = CanShipToLocation(product, countryCode, regionCode, providerCapabilities, allowedWarehouseIds);
 
         if (!canShipToLocation)
@@ -321,38 +451,72 @@ public class StorefrontContextService(
                 CanShipToLocation: false,
                 HasStock: false,
                 AvailableStock: 0,
-                StatusMessage: $"Not available in {countryName}",
-                ShowStockLevels: await GetShowStockLevelsAsync(ct));
+                StatusMessage: FormatLocalized(
+                    localizedStrings,
+                    culture,
+                    "widget.notAvailableInCountry",
+                    "Not available in {0}",
+                    countryName),
+                ShowStockLevels: await GetShowStockLevelsAsync(ct),
+                AllowBackorder: false,
+                MaxOrderableQuantity: 0);
         }
 
         var availableStock = await GetAvailableStockForLocationInternalAsync(product, countryCode, regionCode, providerCapabilities, allowedWarehouseIds, ct);
         var hasUnlimitedStock = availableStock == int.MaxValue;
-        var hasStock = hasUnlimitedStock || availableStock >= quantity;
+        var hasImmediateStock = hasUnlimitedStock || availableStock >= quantity;
+        var (allowBackorder, maxBackorderOrderable) = hasUnlimitedStock
+            ? (false, (int?)null)
+            : await GetBackorderCapacityForLocationAsync(
+                product,
+                countryCode,
+                regionCode,
+                providerCapabilities,
+                allowedWarehouseIds,
+                ct);
+        var isBackorder = false;
+        var hasStock = hasImmediateStock;
 
-        string statusMessage;
-        if (hasUnlimitedStock)
+        if (!hasImmediateStock &&
+            allowBackorder &&
+            (!maxBackorderOrderable.HasValue || maxBackorderOrderable.Value >= quantity))
         {
-            statusMessage = "In Stock";
+            hasStock = true;
+            isBackorder = true;
         }
-        else if (availableStock <= 0)
-        {
-            statusMessage = "Out of Stock";
-        }
-        else if (availableStock < quantity)
-        {
-            statusMessage = $"Only {availableStock} available";
-        }
-        else
-        {
-            statusMessage = "In Stock";
-        }
+
+        int? maxOrderableQuantity = hasUnlimitedStock
+            ? null
+            : allowBackorder
+                ? (!maxBackorderOrderable.HasValue
+                    ? null
+                    : Math.Max(Math.Max(0, availableStock), maxBackorderOrderable.Value))
+                : Math.Max(0, availableStock);
+
+        var isPreOrder = product.IsPreOrder;
+        var expectedReleaseUtc = product.ExpectedReleaseDateUtc;
+        var statusMessage = BuildAvailabilityStatusMessage(
+            hasUnlimitedStock,
+            availableStock,
+            quantity,
+            hasStock,
+            isBackorder,
+            isPreOrder,
+            expectedReleaseUtc,
+            culture,
+            localizedStrings);
 
         return new ProductLocationAvailability(
             CanShipToLocation: true,
             HasStock: hasStock,
             AvailableStock: hasUnlimitedStock ? 0 : availableStock, // Don't expose int.MaxValue
             StatusMessage: statusMessage,
-            ShowStockLevels: await GetShowStockLevelsAsync(ct));
+            ShowStockLevels: await GetShowStockLevelsAsync(ct),
+            IsBackorder: isBackorder,
+            IsPreOrder: isPreOrder,
+            ExpectedReleaseDateUtc: expectedReleaseUtc,
+            AllowBackorder: allowBackorder,
+            MaxOrderableQuantity: maxOrderableQuantity);
     }
 
     private async Task<(IReadOnlySet<string>? EnabledProviderKeys, IReadOnlyDictionary<string, bool>? UsesLiveRatesLookup, bool HasAnyLiveRateProvider)>
@@ -497,6 +661,188 @@ public class StorefrontContextService(
         }
 
         return hasUnlimitedStock ? int.MaxValue : totalStock;
+    }
+
+    private async Task<(bool AllowBackorder, int? MaxBackorderOrderable)> GetBackorderCapacityForLocationAsync(
+        Product product,
+        string countryCode,
+        string? regionCode,
+        (IReadOnlySet<string>? EnabledProviderKeys, IReadOnlyDictionary<string, bool>? UsesLiveRatesLookup, bool HasAnyLiveRateProvider) providerCapabilities,
+        IReadOnlySet<Guid>? allowedWarehouseIds,
+        CancellationToken ct)
+    {
+        if (product.IsBundle &&
+            product.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents &&
+            productBundleService != null)
+        {
+            var eligibleWarehouses = product.ProductRoot?.ProductRootWarehouses
+                .Select(prw => prw.Warehouse)
+                .Where(w => w != null && (allowedWarehouseIds == null || allowedWarehouseIds.Contains(w.Id)))
+                .Select(w => w!)
+                .DistinctBy(w => w.Id)
+                .ToList() ?? [];
+
+            if (eligibleWarehouses.Count == 0 && product.ProductWarehouses is { Count: > 0 })
+            {
+                eligibleWarehouses = product.ProductWarehouses
+                    .Select(pw => pw.Warehouse)
+                    .Where(w => w != null && (allowedWarehouseIds == null || allowedWarehouseIds.Contains(w.Id)))
+                    .Select(w => w!)
+                    .DistinctBy(w => w.Id)
+                    .ToList();
+            }
+
+            var allowBundleBackorder = false;
+            var maxBundleOrderable = 0;
+
+            foreach (var warehouse in eligibleWarehouses)
+            {
+                if (!warehouse.CanServeRegion(countryCode, regionCode)) continue;
+                if (!CanWarehouseShipProductToLocation(product, warehouse, countryCode, regionCode, providerCapabilities)) continue;
+
+                var capacity = await productBundleService.CalculateBundleStockCapacityAsync(product.Id, warehouse.Id, ct: ct);
+                if (!capacity.AllowsBackorder)
+                {
+                    continue;
+                }
+
+                allowBundleBackorder = true;
+                if (!capacity.MaxOrderableQuantity.HasValue)
+                {
+                    return (true, null);
+                }
+
+                if (capacity.MaxOrderableQuantity.Value > maxBundleOrderable)
+                {
+                    maxBundleOrderable = capacity.MaxOrderableQuantity.Value;
+                }
+            }
+
+            return allowBundleBackorder ? (true, maxBundleOrderable) : (false, 0);
+        }
+
+        if (product.ProductWarehouses == null || product.ProductWarehouses.Count == 0)
+        {
+            return (false, 0);
+        }
+
+        var rootWarehouseIds = product.ProductRoot?.ProductRootWarehouses is { Count: > 0 }
+            ? product.ProductRoot.ProductRootWarehouses.Select(prw => prw.WarehouseId).ToHashSet()
+            : null;
+
+        var allowBackorder = false;
+        long maxReservable = 0;
+
+        foreach (var pw in product.ProductWarehouses)
+        {
+            if (pw.Warehouse == null || !pw.TrackStock || !pw.AllowBackorder) continue;
+            if (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(pw.WarehouseId)) continue;
+            if (rootWarehouseIds != null && !rootWarehouseIds.Contains(pw.WarehouseId)) continue;
+            if (!pw.Warehouse.CanServeRegion(countryCode, regionCode)) continue;
+            if (!CanWarehouseShipProductToLocation(product, pw.Warehouse, countryCode, regionCode, providerCapabilities)) continue;
+
+            allowBackorder = true;
+            if (!pw.BackorderLimit.HasValue)
+            {
+                return (true, null);
+            }
+
+            var reservable = Math.Max(0L, (long)pw.Stock + pw.BackorderLimit.Value - pw.ReservedStock);
+            if (reservable > maxReservable)
+            {
+                maxReservable = reservable;
+            }
+        }
+
+        return allowBackorder
+            ? (true, (int)Math.Min(int.MaxValue, maxReservable))
+            : (false, 0);
+    }
+
+    private async Task<(CultureInfo Culture, IReadOnlyDictionary<string, string> Strings)> GetLocalizationContextAsync(CancellationToken ct)
+    {
+        var currentCulture = CultureInfo.CurrentUICulture;
+        var culture = currentCulture == null || string.IsNullOrWhiteSpace(currentCulture.Name)
+            ? CultureInfo.InvariantCulture
+            : currentCulture;
+        var cacheKey = $"merchello:StorefrontLocStrings:{culture.Name}";
+        var httpContext = httpContextAccessor.HttpContext;
+        if (httpContext?.Items.TryGetValue(cacheKey, out var cached) == true &&
+            cached is IReadOnlyDictionary<string, string> cachedDict)
+        {
+            return (culture, cachedDict);
+        }
+
+        IReadOnlyDictionary<string, string> strings = checkoutLocalizationService != null
+            ? await checkoutLocalizationService.GetLocalizedStringsAsync(culture.Name, ct)
+            : CheckoutLocalizationService.GetEmbeddedStringsForCulture(culture.Name);
+
+        if (httpContext != null)
+        {
+            httpContext.Items[cacheKey] = strings;
+        }
+
+        return (culture, strings);
+    }
+
+    private static string FormatLocalized(
+        IReadOnlyDictionary<string, string> strings,
+        CultureInfo culture,
+        string key,
+        string fallback,
+        params object[] args)
+    {
+        var template = strings.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val)
+            ? val
+            : fallback;
+        return args.Length > 0 ? string.Format(culture, template, args) : template;
+    }
+
+    private static string BuildAvailabilityStatusMessage(
+        bool hasUnlimitedStock,
+        int availableStock,
+        int requestedQuantity,
+        bool hasStock,
+        bool isBackorder,
+        bool isPreOrder,
+        DateTime? expectedReleaseUtc,
+        CultureInfo culture,
+        IReadOnlyDictionary<string, string> strings)
+    {
+        var formattedRelease = expectedReleaseUtc.HasValue
+            ? LineItemDisplayExtensions.FormatUtcReleaseDate(expectedReleaseUtc.Value, culture)
+            : null;
+
+        if (isPreOrder && hasStock)
+        {
+            return formattedRelease != null
+                ? FormatLocalized(strings, culture, "checkout.preOrderExpected", "Pre-Order — Expected {0}", formattedRelease)
+                : FormatLocalized(strings, culture, "checkout.preOrder", "Pre-Order");
+        }
+
+        if (isBackorder)
+        {
+            return formattedRelease != null
+                ? FormatLocalized(strings, culture, "checkout.backorderExpected", "Backorder — Expected {0}", formattedRelease)
+                : FormatLocalized(strings, culture, "checkout.availableOnBackorder", "Available on Backorder");
+        }
+
+        if (hasUnlimitedStock)
+        {
+            return FormatLocalized(strings, culture, "widget.inStock", "In Stock");
+        }
+
+        if (availableStock <= 0)
+        {
+            return FormatLocalized(strings, culture, "widget.outOfStock", "Out of Stock");
+        }
+
+        if (availableStock < requestedQuantity)
+        {
+            return FormatLocalized(strings, culture, "widget.onlyAvailable", "Only {0} available", availableStock);
+        }
+
+        return FormatLocalized(strings, culture, "widget.inStock", "In Stock");
     }
 
     private bool CanWarehouseShipProductToLocation(
@@ -698,43 +1044,79 @@ public class StorefrontContextService(
 
     public async Task<decimal> GetExchangeRateAsync(CancellationToken ct = default)
     {
-        var customerCurrency = await GetCurrencyAsync(ct);
-        return await GetExchangeRateForCurrencyAsync(customerCurrency.CurrencyCode, ct);
+        var currencyContext = await GetCurrencyContextAsync(ct);
+        return currencyContext.ExchangeRate;
     }
 
     public async Task<decimal> ConvertToCustomerCurrencyAsync(decimal amount, CancellationToken ct = default)
     {
-        var customerCurrency = await GetCurrencyAsync(ct);
-        var rate = await GetExchangeRateForCurrencyAsync(customerCurrency.CurrencyCode, ct);
-
-        if (rate == 1.0m)
+        var currencyContext = await GetCurrencyContextAsync(ct);
+        if (currencyContext.ExchangeRate == 1.0m)
         {
             return amount;
         }
 
-        var converted = amount * rate;
+        var converted = amount * currencyContext.ExchangeRate;
 
-        // Round to the appropriate decimal places for the customer's currency
-        return currencyService.Round(converted, customerCurrency.CurrencyCode);
+        // Round to the appropriate decimal places for the customer's validated currency
+        return currencyService.Round(converted, currencyContext.CurrencyCode);
     }
 
     public async Task<StorefrontCurrencyContext> GetCurrencyContextAsync(CancellationToken ct = default)
     {
-        var customerCurrency = await GetCurrencyAsync(ct);
+        var httpContext = httpContextAccessor.HttpContext;
+        var currencyOverrideKey = ScopeKey(CurrencyOverrideKeyPrefix);
+        string? requestedCurrencyCode = null;
+
+        if (httpContext?.Items.TryGetValue(currencyOverrideKey, out var overrideCurrency) == true
+            && overrideCurrency is string overrideValue
+            && !string.IsNullOrWhiteSpace(overrideValue))
+        {
+            requestedCurrencyCode = overrideValue;
+        }
+
+        if (string.IsNullOrWhiteSpace(requestedCurrencyCode)
+            && httpContext?.Request.Cookies.TryGetValue(CurrencyCookieName, out var cookieCurrency) == true
+            && !string.IsNullOrWhiteSpace(cookieCurrency))
+        {
+            requestedCurrencyCode = cookieCurrency;
+        }
+
+        return await ResolveValidatedCurrencyContextAsync(requestedCurrencyCode, ct);
+    }
+
+    private async Task<StorefrontCurrencyContext> ResolveValidatedCurrencyContextAsync(
+        string? requestedCurrencyCode,
+        CancellationToken ct)
+    {
         var effectiveSettings = await GetEffectiveSettingsAsync(ct);
         var storeCurrencyCode = effectiveSettings.StoreCurrencyCode;
+        var normalizedRequested = IsValidCurrencyCode(requestedCurrencyCode)
+            ? requestedCurrencyCode!.Trim().ToUpperInvariant()
+            : storeCurrencyCode;
 
-        if (customerCurrency.CurrencyCode.Equals(storeCurrencyCode, StringComparison.OrdinalIgnoreCase))
+        if (!normalizedRequested.Equals(storeCurrencyCode, StringComparison.OrdinalIgnoreCase))
         {
+            var supportedCurrencies = currencyService.GetSupportedCurrencies();
+            if (supportedCurrencies is { Count: > 0 } &&
+                !supportedCurrencies.Any(c => string.Equals(c.Code, normalizedRequested, StringComparison.OrdinalIgnoreCase)))
+            {
+                normalizedRequested = storeCurrencyCode;
+            }
+        }
+
+        if (normalizedRequested.Equals(storeCurrencyCode, StringComparison.OrdinalIgnoreCase))
+        {
+            var storeCurrency = currencyService.GetCurrency(storeCurrencyCode);
             return new StorefrontCurrencyContext(
-                customerCurrency.CurrencyCode,
-                customerCurrency.CurrencySymbol,
-                customerCurrency.DecimalPlaces,
+                storeCurrency.Code,
+                storeCurrency.Symbol,
+                storeCurrency.DecimalPlaces,
                 1.0m,
                 storeCurrencyCode);
         }
 
-        var rate = await exchangeRateCache.GetRateAsync(storeCurrencyCode, customerCurrency.CurrencyCode, ct);
+        var rate = await exchangeRateCache.GetRateAsync(storeCurrencyCode, normalizedRequested, ct);
         if (!rate.HasValue || rate.Value <= 0m)
         {
             // No valid exchange rate available — fall back to store currency so store amounts are not shown with a foreign symbol
@@ -747,10 +1129,11 @@ public class StorefrontContextService(
                 storeCurrencyCode);
         }
 
+        var targetCurrency = currencyService.GetCurrency(normalizedRequested);
         return new StorefrontCurrencyContext(
-            customerCurrency.CurrencyCode,
-            customerCurrency.CurrencySymbol,
-            customerCurrency.DecimalPlaces,
+            targetCurrency.Code,
+            targetCurrency.Symbol,
+            targetCurrency.DecimalPlaces,
             rate.Value,
             storeCurrencyCode);
     }
@@ -763,12 +1146,48 @@ public class StorefrontContextService(
         if (httpContext?.Items.TryGetValue(displayContextCacheKey, out var cached) == true && cached is StorefrontDisplayContext cachedContext)
             return cachedContext;
 
-        var currencyContext = await GetCurrencyContextAsync(ct);
         var shippingLocation = await GetShippingLocationAsync(ct);
-
-        var shippingTaxConfiguration = await taxProviderManager.GetShippingTaxConfigurationAsync(
+        var displayContext = await BuildDisplayContextForLocationAsync(
             shippingLocation.CountryCode,
             shippingLocation.RegionCode,
+            ct);
+        httpContext?.Items[displayContextCacheKey] = displayContext;
+        return displayContext;
+    }
+
+    public async Task<StorefrontDisplayContext> GetDisplayContextForLocationAsync(
+        string countryCode,
+        string? regionCode = null,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(countryCode))
+        {
+            return await GetDisplayContextAsync(ct);
+        }
+
+        var normalizedCountry = countryCode.Trim().ToUpperInvariant();
+        var normalizedRegion = string.IsNullOrWhiteSpace(regionCode) ? null : regionCode.Trim().ToUpperInvariant();
+
+        var currentDisplay = await GetDisplayContextAsync(ct);
+        if (string.Equals(currentDisplay.TaxCountryCode, normalizedCountry, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(currentDisplay.TaxRegionCode, normalizedRegion, StringComparison.OrdinalIgnoreCase))
+        {
+            return currentDisplay;
+        }
+
+        return await BuildDisplayContextForLocationAsync(normalizedCountry, normalizedRegion, ct);
+    }
+
+    private async Task<StorefrontDisplayContext> BuildDisplayContextForLocationAsync(
+        string countryCode,
+        string? regionCode,
+        CancellationToken ct)
+    {
+        var currencyContext = await GetCurrencyContextAsync(ct);
+
+        var shippingTaxConfiguration = await taxProviderManager.GetShippingTaxConfigurationAsync(
+            countryCode,
+            regionCode,
             ct) ?? Tax.Providers.Models.ShippingTaxConfigurationResult.NotTaxed();
         var isShippingTaxed = shippingTaxConfiguration.Mode != Tax.Providers.Models.ShippingTaxMode.NotTaxed;
         var shippingTaxRate = shippingTaxConfiguration.Mode == Tax.Providers.Models.ShippingTaxMode.FixedRate
@@ -785,9 +1204,9 @@ public class StorefrontContextService(
             shippingPricesIncludeTax = runtime.Merchello.ShippingPricesIncludeTax;
         }
 
-        if (marketService != null && !string.IsNullOrWhiteSpace(shippingLocation.CountryCode))
+        if (marketService != null && !string.IsNullOrWhiteSpace(countryCode))
         {
-            var activeMarket = await marketService.ResolveMarketForCountryAsync(shippingLocation.CountryCode, ct);
+            var activeMarket = await marketService.ResolveMarketForCountryAsync(countryCode, ct);
             if (activeMarket != null)
             {
                 catalogPricesIncludeTax = activeMarket.PricesIncludeTax ?? catalogPricesIncludeTax;
@@ -795,43 +1214,20 @@ public class StorefrontContextService(
             }
         }
 
-        var displayContext = new StorefrontDisplayContext(
+        return new StorefrontDisplayContext(
             currencyContext.CurrencyCode,
             currencyContext.CurrencySymbol,
             currencyContext.DecimalPlaces,
             currencyContext.ExchangeRate,
             currencyContext.StoreCurrencyCode,
             displayPricesIncTax || catalogPricesIncludeTax,
-            shippingLocation.CountryCode,
-            shippingLocation.RegionCode,
+            countryCode,
+            regionCode,
             IsShippingTaxable: isShippingTaxed,
             ShippingTaxRate: shippingTaxRate,
             ShippingTaxMode: shippingTaxConfiguration.Mode,
             CatalogPricesIncludeTax: catalogPricesIncludeTax,
             ShippingPricesIncludeTax: shippingPricesIncludeTax);
-        httpContext?.Items[displayContextCacheKey] = displayContext;
-        return displayContext;
-    }
-
-    /// <summary>
-    /// Gets the exchange rate from store currency to the specified target currency.
-    /// </summary>
-    private async Task<decimal> GetExchangeRateForCurrencyAsync(string targetCurrencyCode, CancellationToken ct)
-    {
-        var effectiveSettings = await GetEffectiveSettingsAsync(ct);
-        var storeCurrencyCode = effectiveSettings.StoreCurrencyCode;
-
-        // Same currency - no conversion needed
-        if (targetCurrencyCode.Equals(storeCurrencyCode, StringComparison.OrdinalIgnoreCase))
-        {
-            return 1.0m;
-        }
-
-        // Fetch exchange rate from cache
-        var rate = await exchangeRateCache.GetRateAsync(storeCurrencyCode, targetCurrencyCode, ct);
-
-        // Return rate if valid, otherwise 1.0 (no conversion)
-        return rate is > 0m ? rate.Value : 1.0m;
     }
 
     private async Task<MerchelloSettings> GetEffectiveSettingsAsync(CancellationToken ct)
@@ -900,10 +1296,13 @@ public class StorefrontContextService(
 
         var providerCapabilities = await GetEnabledProviderCapabilitiesAsync(ct);
         var allowedWarehouseIds = await GetAllowedWarehouseIdsAsync(ct);
+        var (culture, localizedStrings) = await GetLocalizationContextAsync(ct);
         string? resolvedCountryName = null;
 
-        // Track remaining available stock per ProductId across multiple basket lines sharing the same variant
+        // Track remaining immediate stock and cumulative requested quantities across multiple lines sharing the same variant
         var remainingStockByProductId = new Dictionary<Guid, int>();
+        var cumulativeQuantityByProductId = new Dictionary<Guid, int>();
+        var backorderCapacityByProductId = new Dictionary<Guid, (bool AllowBackorder, int? MaxBackorderOrderable)>();
         var canShipByProductId = new Dictionary<Guid, bool>();
 
         List<BasketItemLocationAvailability> items = [];
@@ -944,7 +1343,12 @@ public class StorefrontContextService(
                     ProductId: productId,
                     CanShipToLocation: false,
                     HasStock: false,
-                    StatusMessage: $"Not available in {resolvedCountryName}"));
+                    StatusMessage: FormatLocalized(
+                        localizedStrings,
+                        culture,
+                        "widget.notAvailableInCountry",
+                        "Not available in {0}",
+                        resolvedCountryName)));
                 allAvailable = false;
                 continue;
             }
@@ -955,26 +1359,49 @@ public class StorefrontContextService(
                 remainingStockByProductId[productId] = remainingStock;
             }
 
-            var hasUnlimitedStock = remainingStock == int.MaxValue;
-            var hasStock = hasUnlimitedStock || remainingStock >= lineItem.Quantity;
+            var cumulativeQuantity = cumulativeQuantityByProductId.GetValueOrDefault(productId) + lineItem.Quantity;
+            cumulativeQuantityByProductId[productId] = cumulativeQuantity;
 
-            string statusMessage;
-            if (hasUnlimitedStock)
+            var hasUnlimitedStock = remainingStock == int.MaxValue;
+            var hasImmediateStock = hasUnlimitedStock || remainingStock >= lineItem.Quantity;
+            var hasStock = hasImmediateStock;
+            var isBackorder = false;
+
+            if (!hasImmediateStock)
             {
-                statusMessage = "In Stock";
+                if (!backorderCapacityByProductId.TryGetValue(productId, out var backorderCapacity))
+                {
+                    backorderCapacity = await GetBackorderCapacityForLocationAsync(
+                        product,
+                        location.CountryCode,
+                        location.RegionCode,
+                        providerCapabilities,
+                        allowedWarehouseIds,
+                        ct);
+                    backorderCapacityByProductId[productId] = backorderCapacity;
+                }
+
+                if (backorderCapacity.AllowBackorder &&
+                    (!backorderCapacity.MaxBackorderOrderable.HasValue ||
+                     backorderCapacity.MaxBackorderOrderable.Value >= cumulativeQuantity))
+                {
+                    hasStock = true;
+                    isBackorder = true;
+                }
             }
-            else if (remainingStock <= 0)
-            {
-                statusMessage = "Out of Stock";
-            }
-            else if (remainingStock < lineItem.Quantity)
-            {
-                statusMessage = $"Only {remainingStock} available";
-            }
-            else
-            {
-                statusMessage = "In Stock";
-            }
+
+            var isPreOrder = product.IsPreOrder;
+            var expectedReleaseUtc = product.ExpectedReleaseDateUtc;
+            var statusMessage = BuildAvailabilityStatusMessage(
+                hasUnlimitedStock,
+                remainingStock,
+                lineItem.Quantity,
+                hasStock,
+                isBackorder,
+                isPreOrder,
+                expectedReleaseUtc,
+                culture,
+                localizedStrings);
 
             if (!hasUnlimitedStock)
             {
@@ -988,7 +1415,10 @@ public class StorefrontContextService(
                 ProductId: productId,
                 CanShipToLocation: true,
                 HasStock: hasStock,
-                StatusMessage: statusMessage));
+                StatusMessage: statusMessage,
+                IsBackorder: isBackorder,
+                IsPreOrder: isPreOrder,
+                ExpectedReleaseDateUtc: expectedReleaseUtc));
         }
 
         return new BasketLocationAvailability(AllItemsAvailable: allAvailable, Items: items);

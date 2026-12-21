@@ -54,6 +54,9 @@ public class OrderDetailDto
 
     public decimal AmountPaid { get; set; }
     public decimal TotalRefunded { get; set; }
+    public decimal TotalChargedBack { get; set; }
+    public decimal? TotalChargedBackInStoreCurrency { get; set; }
+    public bool HasActiveDispute { get; set; }
     public decimal BalanceDue { get; set; }
     public decimal? AmountPaidInStoreCurrency { get; set; }
     public decimal? BalanceDueInStoreCurrency { get; set; }
@@ -198,4 +201,89 @@ public class OrderDetailDto
     /// Server-only protected extended data keys rendered read-only in Backoffice (never exposed on storefront DTOs).
     /// </summary>
     public Dictionary<string, string> ProtectedExtendedData { get; set; } = [];
+
+    /// <summary>
+    /// Merchant tags assigned to this order/invoice.
+    /// </summary>
+    public List<string> Tags { get; set; } = [];
+
+    /// <summary>
+    /// Whether this order/invoice has been archived.
+    /// </summary>
+    public bool IsArchived { get; set; }
+
+    /// <summary>
+    /// UTC timestamp when this order/invoice was archived.
+    /// </summary>
+    public DateTime? ArchivedAtUtc { get; set; }
+
+    /// <summary>
+    /// Optional customer-provided order note captured at checkout.
+    /// </summary>
+    public string? CustomerNote { get; set; }
+
+    /// <summary>
+    /// Optional delivery instructions captured at checkout.
+    /// </summary>
+    public string? DeliveryInstructions { get; set; }
+
+    /// <summary>
+    /// Whether the customer marked this order as a gift.
+    /// </summary>
+    public bool IsGift { get; set; }
+
+    /// <summary>
+    /// Optional gift message captured at checkout.
+    /// </summary>
+    public string? GiftMessage { get; set; }
+
+    /// <summary>
+    /// Whether this invoice currently has editable unfulfilled orders/line items (backend source of truth).
+    /// </summary>
+    public bool CanEdit { get; set; }
+
+    /// <summary>
+    /// Outbound email delivery log entries associated with this invoice, displayed inline in the timeline.
+    /// </summary>
+    public List<OrderEmailDeliveryDto> EmailDeliveries { get; set; } = [];
+
+    /// <summary>
+    /// Marketing attribution UTM source (e.g., "google", "meta").
+    /// </summary>
+    public string? UtmSource { get; set; }
+
+    /// <summary>
+    /// Marketing attribution UTM medium (e.g., "cpc", "paid_social").
+    /// </summary>
+    public string? UtmMedium { get; set; }
+
+    /// <summary>
+    /// Marketing attribution UTM campaign name.
+    /// </summary>
+    public string? UtmCampaign { get; set; }
+
+    /// <summary>
+    /// Marketing attribution UTM term / keyword.
+    /// </summary>
+    public string? UtmTerm { get; set; }
+
+    /// <summary>
+    /// Marketing attribution UTM content variant.
+    /// </summary>
+    public string? UtmContent { get; set; }
+
+    /// <summary>
+    /// Ad-platform click identifier (e.g., gclid, fbclid, ttclid, epik).
+    /// </summary>
+    public string? ClickId { get; set; }
+
+    /// <summary>
+    /// External referring site URL captured when the shopper arrived on the storefront.
+    /// </summary>
+    public string? ReferringSite { get; set; }
+
+    /// <summary>
+    /// Storefront landing page path where the shopper first arrived.
+    /// </summary>
+    public string? LandingPage { get; set; }
 }

@@ -19,4 +19,10 @@ public class StoreConfigurationDto
     public StoreConfigurationUcpDto Ucp { get; set; } = new();
 
     public StoreConfigurationMcpDto Mcp { get; set; } = new();
+
+    public StoreConfigurationReviewsDto Reviews { get; set; } = new();
+
+    public StoreConfigurationReturnsDto Returns { get; set; } = new();
+
+    public StoreConfigurationBackInStockDto BackInStock { get; set; } = new();
 }

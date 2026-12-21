@@ -218,6 +218,8 @@ const KNOWN_STATUS_KEYS: Record<string, string> = {
   refunded: "merchelloStatus_refunded",
   "partially refunded": "merchelloStatus_partiallyRefunded",
   "partially-refunded": "merchelloStatus_partiallyRefunded",
+  "charged back": "merchelloStatus_chargedBack",
+  "charged-back": "merchelloStatus_chargedBack",
   "payment failed": "merchelloStatus_paymentFailed",
   failed: "merchelloStatus_failed",
   authorized: "merchelloStatus_authorised",
@@ -238,9 +240,16 @@ const KNOWN_STATUS_KEYS: Record<string, string> = {
   shipped: "merchelloStatus_shipped",
   "in transit": "merchelloStatus_inTransit",
   delivered: "merchelloStatus_delivered",
+  "ready for pickup": "merchelloStatus_readyForPickup",
+  "ready-for-pickup": "merchelloStatus_readyForPickup",
+  "picked up": "merchelloStatus_pickedUp",
+  "picked-up": "merchelloStatus_pickedUp",
   completed: "merchelloStatus_completed",
   complete: "merchelloStatus_completed",
   "on hold": "merchelloStatus_onHold",
+  "awaiting stock": "merchelloStatus_awaitingStock",
+  "awaiting-stock": "merchelloStatus_awaitingStock",
+  awaiting: "merchelloStatus_awaitingStock",
   cancelled: "merchelloStatus_cancelled",
   canceled: "merchelloStatus_cancelled",
   // Entity / lifecycle statuses
@@ -270,9 +279,37 @@ const KNOWN_STATUS_KEYS: Record<string, string> = {
   "in stock": "merchelloStatus_inStock",
   "low stock": "merchelloStatus_lowStock",
   "out of stock": "merchelloStatus_outOfStock",
+  "backorder open": "merchelloStatus_backorderOpen",
+  "backorder-open": "merchelloStatus_backorderOpen",
+  backordered: "merchelloStatus_backordered",
+  untracked: "merchelloStatus_untracked",
   "past due": "merchelloStatus_pastDue",
   trialing: "merchelloStatus_trialing",
+  // Return (RMA) statuses
+  requested: "merchelloStatus_requested",
+  approved: "merchelloStatus_approved",
+  rejected: "merchelloStatus_rejected",
+  received: "merchelloStatus_received",
+  // Draft order & customer badge statuses
+  "link sent": "merchelloStatus_linkSent",
+  "link-sent": "merchelloStatus_linkSent",
+  open: "merchelloStatus_open",
+  flagged: "merchelloStatus_flagged",
+  account: "merchelloStatus_account",
+  "tax exempt": "merchelloStatus_taxExempt",
+  "tax-exempt": "merchelloStatus_taxExempt",
 };
+
+const GENERIC_STATUS_CSS_CLASSES = new Set([
+  "warning",
+  "danger",
+  "info",
+  "default",
+  "positive",
+  "secondary",
+  "error",
+  "success",
+]);
 
 /**
  * Translates known built-in backend status labels (payment, fulfilment, order, discount,
@@ -287,9 +324,12 @@ export function localizeStatusLabel(
   if (!trimmed) return "";
 
   const normalizedLabel = trimmed.toLowerCase();
+  const normalizedCss = cssClass?.trim().toLowerCase() ?? "";
   const key =
     KNOWN_STATUS_KEYS[normalizedLabel] ??
-    (cssClass ? KNOWN_STATUS_KEYS[cssClass.trim().toLowerCase()] : undefined);
+    (normalizedCss && !GENERIC_STATUS_CSS_CLASSES.has(normalizedCss)
+      ? KNOWN_STATUS_KEYS[normalizedCss]
+      : undefined);
   if (!key) {
     return trimmed;
   }

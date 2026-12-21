@@ -129,7 +129,9 @@ public class CheckoutMemberService(
         var existingCustomer = await customerService.GetByEmailAsync(parameters.Email, ct);
         if (existingCustomer != null &&
             !existingCustomer.MemberKey.HasValue &&
-            await customerService.HasCustomerHistoryAsync(existingCustomer.Id, ct))
+            await (parameters.CheckoutBasketId is { } checkoutBasketId
+                ? customerService.HasCustomerHistoryOutsideCheckoutAsync(existingCustomer.Id, checkoutBasketId, ct)
+                : customerService.HasCustomerHistoryAsync(existingCustomer.Id, ct)))
         {
             logger.LogWarning(
                 "Blocked unverified member creation for email {Email} because unlinked guest customer record ({CustomerId}) has existing history.",
@@ -462,5 +464,81 @@ public class CheckoutMemberService(
         }
 
         return (keys, names);
+    }
+
+    /// <inheritdoc />
+    public async Task<ChangePasswordResultDto> ChangePasswordAsync(
+        ChangePasswordParameters parameters,
+        CancellationToken ct = default)
+    {
+        if (parameters.MemberKey == Guid.Empty)
+        {
+            return new ChangePasswordResultDto
+            {
+                Success = false,
+                ErrorMessage = "Sign in required."
+            };
+        }
+
+        if (string.IsNullOrWhiteSpace(parameters.CurrentPassword) || string.IsNullOrWhiteSpace(parameters.NewPassword))
+        {
+            return new ChangePasswordResultDto
+            {
+                Success = false,
+                ErrorMessage = "Current password and new password are required."
+            };
+        }
+
+        var passwordValidation = await memberManager.ValidatePasswordAsync(parameters.NewPassword);
+        if (!passwordValidation.Succeeded)
+        {
+            return new ChangePasswordResultDto
+            {
+                Success = false,
+                ErrorMessage = "Password does not meet requirements.",
+                ValidationErrors = passwordValidation.Errors.Select(e => e.Description).ToList()
+            };
+        }
+
+        var member = await memberManager.GetCurrentMemberAsync();
+        if (member == null || member.Key != parameters.MemberKey)
+        {
+            return new ChangePasswordResultDto
+            {
+                Success = false,
+                ErrorMessage = "Sign in required."
+            };
+        }
+
+        var changeResult = await memberManager.ChangePasswordAsync(member, parameters.CurrentPassword, parameters.NewPassword);
+        if (!changeResult.Succeeded)
+        {
+            var isMismatch = changeResult.Errors.Any(e =>
+                string.Equals(e.Code, "PasswordMismatch", StringComparison.OrdinalIgnoreCase));
+            return new ChangePasswordResultDto
+            {
+                Success = false,
+                ErrorMessage = isMismatch
+                    ? "Current password is incorrect."
+                    : changeResult.Errors.FirstOrDefault()?.Description ?? "Unable to change password.",
+                ValidationErrors = isMismatch
+                    ? []
+                    : changeResult.Errors.Select(e => e.Description).ToList()
+            };
+        }
+
+        // Refresh the member authentication cookie so the rotated security stamp does not invalidate the active session.
+        if (memberSignInManager is SignInManager<MemberIdentityUser> signInManager)
+        {
+            await signInManager.RefreshSignInAsync(member);
+        }
+        else
+        {
+            await memberSignInManager.SignInAsync(member, isPersistent: false);
+        }
+
+        logger.LogInformation("Password changed for member {MemberKey}", member.Key);
+
+        return new ChangePasswordResultDto { Success = true };
     }
 }

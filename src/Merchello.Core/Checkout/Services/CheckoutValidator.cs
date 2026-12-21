@@ -37,9 +37,10 @@ public partial class CheckoutValidator(
     /// <inheritdoc />
     public Dictionary<string, string> ValidateAddressRequest(SaveAddressesRequestDto request)
     {
-        var billingPhoneRequired = _storeSettingsService?.TryGetCachedRuntimeSettings()?.Checkout.BillingPhoneRequired
-            ?? _checkoutSettings.BillingPhoneRequired;
-        return ValidateAddressRequestCore(request, billingPhoneRequired);
+        var cachedCheckout = _storeSettingsService?.TryGetCachedRuntimeSettings()?.Checkout;
+        var billingPhoneRequired = cachedCheckout?.BillingPhoneRequired ?? _checkoutSettings.BillingPhoneRequired;
+        var companyFieldMode = cachedCheckout?.CompanyFieldMode ?? _checkoutSettings.CompanyFieldMode;
+        return ValidateAddressRequestCore(request, billingPhoneRequired, companyFieldMode);
     }
 
     /// <inheritdoc />
@@ -47,11 +48,14 @@ public partial class CheckoutValidator(
         SaveAddressesRequestDto request,
         CancellationToken ct = default)
     {
-        var billingPhoneRequired = _storeSettingsService != null
-            ? (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Checkout.BillingPhoneRequired
-            : _checkoutSettings.BillingPhoneRequired;
+        var runtimeCheckout = _storeSettingsService != null
+            ? (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Checkout
+            : _checkoutSettings;
 
-        var errors = ValidateAddressRequestCore(request, billingPhoneRequired);
+        var errors = ValidateAddressRequestCore(
+            request,
+            runtimeCheckout.BillingPhoneRequired,
+            runtimeCheckout.CompanyFieldMode);
 
         // Validate state/region when the destination country has defined regions (H28)
         if (localityCatalog != null)
@@ -68,7 +72,8 @@ public partial class CheckoutValidator(
                 }
             }
 
-            if (!request.ShippingSameAsBilling &&
+            if (!request.IsLocalPickup &&
+                !request.ShippingSameAsBilling &&
                 request.ShippingAddress != null &&
                 !string.IsNullOrWhiteSpace(request.ShippingAddress.CountryCode) &&
                 string.IsNullOrWhiteSpace(request.ShippingAddress.RegionCode) &&
@@ -87,7 +92,8 @@ public partial class CheckoutValidator(
 
     private Dictionary<string, string> ValidateAddressRequestCore(
         SaveAddressesRequestDto request,
-        bool billingPhoneRequired)
+        bool billingPhoneRequired,
+        CheckoutFieldRequirement companyFieldMode = CheckoutFieldRequirement.Optional)
     {
         var errors = new Dictionary<string, string>();
 
@@ -108,15 +114,15 @@ public partial class CheckoutValidator(
         }
         else
         {
-            var billingErrors = ValidateAddressCore(request.BillingAddress, "billing", billingPhoneRequired);
+            var billingErrors = ValidateAddressCore(request.BillingAddress, "billing", billingPhoneRequired, companyFieldMode);
             foreach (var error in billingErrors)
             {
                 errors[error.Key] = error.Value;
             }
         }
 
-        // Shipping address validation (if not same as billing)
-        if (!request.ShippingSameAsBilling)
+        // Shipping address validation (if not same as billing and not local pickup)
+        if (!request.IsLocalPickup && !request.ShippingSameAsBilling)
         {
             if (request.ShippingAddress == null)
             {
@@ -124,7 +130,7 @@ public partial class CheckoutValidator(
             }
             else
             {
-                var shippingErrors = ValidateAddressCore(request.ShippingAddress, "shipping", billingPhoneRequired);
+                var shippingErrors = ValidateAddressCore(request.ShippingAddress, "shipping", billingPhoneRequired, companyFieldMode);
                 foreach (var error in shippingErrors)
                 {
                     errors[error.Key] = error.Value;
@@ -138,15 +144,15 @@ public partial class CheckoutValidator(
     /// <inheritdoc />
     public Dictionary<string, string> ValidateAddress(AddressDto address, string prefix)
     {
-        var billingPhoneRequired = _storeSettingsService?.TryGetCachedRuntimeSettings()?.Checkout.BillingPhoneRequired
-            ?? _checkoutSettings.BillingPhoneRequired;
-        return ValidateAddressCore(address, prefix, billingPhoneRequired);
+        var cachedCheckout = _storeSettingsService?.TryGetCachedRuntimeSettings()?.Checkout ?? _checkoutSettings;
+        return ValidateAddressCore(address, prefix, cachedCheckout.BillingPhoneRequired, cachedCheckout.CompanyFieldMode);
     }
 
     private static Dictionary<string, string> ValidateAddressCore(
         AddressDto address,
         string prefix,
-        bool billingPhoneRequired)
+        bool billingPhoneRequired,
+        CheckoutFieldRequirement companyFieldMode)
     {
         var errors = new Dictionary<string, string>();
 
@@ -159,7 +165,11 @@ public partial class CheckoutValidator(
             errors[$"{prefix}.name"] = "Name must be 200 characters or fewer.";
         }
 
-        if (!string.IsNullOrWhiteSpace(address.Company) && address.Company.Trim().Length > 200)
+        if (companyFieldMode == CheckoutFieldRequirement.Required && string.IsNullOrWhiteSpace(address.Company))
+        {
+            errors[$"{prefix}.company"] = "Company is required.";
+        }
+        else if (!string.IsNullOrWhiteSpace(address.Company) && address.Company.Trim().Length > 200)
         {
             errors[$"{prefix}.company"] = "Company must be 200 characters or fewer.";
         }
@@ -286,7 +296,7 @@ public partial class CheckoutValidator(
     /// <inheritdoc />
     public Dictionary<Guid, string> AugmentShippingSelections(List<OrderGroup> groups, Dictionary<Guid, string> selections)
     {
-        var augmented = new Dictionary<Guid, string>(selections);
+        var augmented = new Dictionary<Guid, string>();
         var warehouseCounts = BuildWarehouseGroupCounts(groups);
         var reservedGroupKeys = BuildReservedGroupKeys(groups);
 

@@ -5,15 +5,15 @@ description: Step-by-step developer guide to adding ecommerce to an existing Umb
 
 # Add a Store to an Existing Umbraco Site
 
-<p class="merch-lead">
-  Once you have <a href="../installation/">installed <code>Umbraco.Community.Merchello</code></a> and called <code>.AddMerchello()</code> in <code>Program.cs</code>, Merchello already provides the <strong>Backoffice</strong>, <strong>REST APIs</strong>, <strong>21 storefront widgets</strong>, <strong>virtual product routing</strong>, and <strong>built-in <code>/checkout/*</code></strong>.
+<p class="merch-lead" markdown="1">
+  Once you have [installed `Umbraco.Community.Merchello`](./installation.md) and called `.AddMerchello()` in `Program.cs`, Merchello already provides the **Backoffice**, **REST APIs**, **30 storefront widgets**, **virtual product routing**, and **built-in `/checkout/*`**.
 </p>
 
-Pick your pace below: **Path A (Drop-In Widgets)** turns an existing Umbraco site into a working shop in ~5 minutes with almost zero boilerplate, while **Path B (Custom Razor)** gives you complete server-rendered markup control. *(Building a Next.js / Nuxt / Astro frontend? See [Headless &amp; SPA Guide](./headless-spa-guide.md). Need help deciding? See [Choose Your Storefront Approach](./ways-to-build.md).)*
+Pick your pace below: **Path A (Drop-In Widgets)** turns an existing Umbraco site into a working shop in ~5 minutes with almost zero boilerplate, while **Path B (Custom Razor)** gives you complete server-rendered markup control. *(Building a Next.js / Nuxt / Astro frontend? See [Headless & SPA Guide](./headless-spa-guide.md). Need help deciding? See [Choose Your Storefront Approach](./ways-to-build.md).)*
 
 ## Step 1: Prepare Catalog Essentials
 
-In **Merchello**, either run **Install Sample Data** for local dev ([Seed Data](./seed-data.md)) or complete the **Setup Wizard** and create a **Collection** (**Catalog &amp; Marketing &rarr; Collections**) plus your first **Product** (**Catalog &amp; Marketing &rarr; Products**: name, URL slug like `classic-cotton-tee`, SKU, price, stock, tax group, collection).
+In **Merchello**, either run **Install Sample Data** for local dev ([Seed Data](./seed-data.md)) or complete the **Setup Wizard** and create a **Collection** (**Catalog & Marketing → Products → Collections**) plus your first **Product** (**Catalog & Marketing → Products**: name, URL slug like `classic-cotton-tee`, SKU, price, stock, tax group, collection).
 
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
@@ -33,7 +33,7 @@ In **Merchello**, either run **Install Sample Data** for local dev ([Seed Data](
 
 Drop Merchello's self-hosted widgets directly into your existing Umbraco layout and templates—no JavaScript plumbing, no CDN dependencies, automatic Multi-Store/Market/Gross-VAT/28-language support, and full `.cshtml` override control whenever you want custom styling.
 
-### 1. Register TagHelpers &amp; Head Bootstrap
+### 1. Register TagHelpers & Head Bootstrap
 
 In `Views/_ViewImports.cshtml`:
 
@@ -50,7 +50,7 @@ In your master layout's `<head>` (e.g. `Views/Layout.cshtml`):
 
 `<merchello-storefront-head />` emits `<meta name="merchello-store">`, `window.merchelloStore`, `window.merchelloCurrency`, `/App_Plugins/Merchello/css/widgets.css`, and `/App_Plugins/Merchello/js/storefront/widgets.js` automatically.
 
-### 2. Add Search, Country Switcher &amp; Slide-Over Mini-Cart to Your Header
+### 2. Add Search, Country Switcher & Slide-Over Mini-Cart to Your Header
 
 ```razor
 <header class="site-header">
@@ -132,9 +132,20 @@ Need bespoke Tailwind or Bootstrap HTML for product cards? Copy one template to 
     showQuantity = true,
     openCart = true
 })
+
+<!-- Optional: Back-in-Stock Waitlist form (renders when out of stock) & Product Reviews -->
+@await Component.InvokeAsync("MerchelloBackInStock", new { productId = Model.SelectedVariant.Id })
+@await Component.InvokeAsync("MerchelloProductReviews", new
+{
+    productRootId = Model.ProductRoot.Id,
+    productId = Model.SelectedVariant.Id
+})
 ```
 
-### 5. Optional: Drop In Customer Account Portal &amp; Gift Card Balance
+!!! tip "Add star ratings & rich-snippet JSON-LD on product pages"
+    Pair `MerchelloProductReviews` with `@await Component.InvokeAsync("MerchelloStarRating", new { productRootId = Model.ProductRoot.Id, hideIfEmpty = true })` near the product title and `@await Component.InvokeAsync("MerchelloReviewSchema", new { productRootId = Model.ProductRoot.Id })` in `<head>` (see [Product Reviews](../products/product-reviews.md)).
+
+### 5. Optional: Drop In Customer Account Portal & Gift Card Balance
 
 Create an Umbraco `/account` page and add one line:
 
@@ -142,7 +153,7 @@ Create an Umbraco `/account` page and add one line:
 @await Component.InvokeAsync("MerchelloAccountPortal", new { loginUrl = "/login" })
 ```
 
-Shoppers can now browse, search, add to cart, open the slide-over mini-cart, and click **Proceed to checkout** (`/checkout`)! See [Storefront Widgets Overview](../widgets/index.md) and [Styling &amp; Copy-Paste Recipes](../widgets/recipes-and-styling.md) for theming with CSS variables and `::part()`.
+Shoppers can now browse, search, add to cart, open the slide-over mini-cart, and click **Proceed to checkout** (`/checkout`)! See [Storefront Widgets Overview](../widgets/index.md) and [Styling & Copy-Paste Recipes](../widgets/recipes-and-styling.md) for theming with CSS variables and `::part()`.
 
 ---
 
@@ -196,17 +207,20 @@ Create a **Category** document type with a `collection` property using Merchello
 
 For facet filtering, price range sliders, and bookmarkable pagination, move queries into a `RenderController` (see [`CategoryController`](./starter-site-walkthrough.md#categorycontroller)).
 
-### Custom "Add to Basket" JavaScript (Multi-Store &amp; Widget-Sync Safe)
+### Custom "Add to Basket" JavaScript (Multi-Store & Widget-Sync Safe)
 
 !!! warning "Pass `SelectedVariant.Id`, never `ProductRoot.Id`"
     `POST /api/merchello/storefront/basket/add` requires the purchasable **variant** GUID (`Model.SelectedVariant.Id`). Even single-option products have a default `Product` variant underneath `ProductRoot`; sending `ProductRoot.Id` returns `400 Bad Request`.
 
-Always forward the active store key (`X-Merchello-Store`) from `<meta name="merchello-store">` and dispatch `merchello:cart-updated` so any `<merchello-mini-cart>` or custom badge stays synchronized:
+Always send `X-Requested-With: XMLHttpRequest` (required by `StorefrontCsrfValidator` on storefront mutations), forward the active store key (`X-Merchello-Store`) from `<meta name="merchello-store">`, and dispatch `merchello:cart-updated` so any `<merchello-mini-cart>` or custom badge stays synchronized:
 
 ```javascript
 async function addToBasket(variantId, quantity = 1) {
     const storeKey = document.querySelector('meta[name="merchello-store"]')?.content;
-    const headers = { "Content-Type": "application/json" };
+    const headers = {
+        "Content-Type": "application/json",
+        "X-Requested-With": "XMLHttpRequest"
+    };
     if (storeKey) headers["X-Merchello-Store"] = storeKey;
 
     const res = await fetch("/api/merchello/storefront/basket/add", {
@@ -231,7 +245,7 @@ If you want a full-page basket in addition to the slide-over mini-cart drawer, c
 
 ## Place Your First Test Order
 
-Add an item to your basket, open `/checkout`, enter contact and shipping details, select **Purchase Order** (e.g. `PO-2026-0042`) or a configured sandbox gateway, and verify both the signed confirmation receipt and the new order under **Merchello &rarr; Sales &rarr; Orders**.
+Add an item to your basket, open `/checkout`, enter contact and shipping details, select **Purchase Order** (e.g. `PO-2026-0042`) or a configured sandbox gateway, and verify both the signed confirmation receipt and the new order under **Merchello → Sales → Orders**.
 
 <div class="merch-gallery" markdown="1">
 <figure class="merch-shot" markdown="1">
@@ -261,5 +275,5 @@ Add an item to your basket, open `/checkout`, enter contact and shipping details
 
 ## Next Steps
 
-- [Storefront Widgets Overview](../widgets/index.md) &middot; [Customizable Razor Widgets](../widgets/razor-widgets.md) &middot; [Price Display](../storefront/price-display.md)
-- [Building Product Views](../products/product-views.md) &middot; [Customizing Checkout Views](../checkout/checkout-razor.md) &middot; [Multi-Store Guide](../global-commerce/multi-store.md) &middot; [Go-Live Checklist](./go-live-checklist.md)
+- [Storefront Widgets Overview](../widgets/index.md) · [Customizable Razor Widgets](../widgets/razor-widgets.md) · [Price Display](../storefront/price-display.md)
+- [Building Product Views](../products/product-views.md) · [Customizing Checkout Views](../checkout/checkout-razor.md) · [Multi-Store Guide](../global-commerce/multi-store.md) · [Go-Live Checklist](./go-live-checklist.md)

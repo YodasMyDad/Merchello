@@ -77,11 +77,19 @@ public static class DisplayCurrencyExtensions
         var effectiveDisplayPricesIncTax = isTaxExemptBasket && !effectiveCatalogPricesIncludeTax
             ? false
             : displayContext.DisplayPricesIncTax;
+        var basketEffectiveShippingTaxRate = basket.EffectiveShippingTaxRate;
+        if (!basketEffectiveShippingTaxRate.HasValue &&
+            protectedData.TryGetValue(Constants.ExtendedDataKeys.EffectiveShippingTaxRate, out var rawEffectiveShippingTaxRate) &&
+            decimal.TryParse(rawEffectiveShippingTaxRate, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var parsedEffectiveShippingTaxRate))
+        {
+            basketEffectiveShippingTaxRate = parsedEffectiveShippingTaxRate;
+        }
+
         var effectiveContext = displayContext with
         {
             DisplayPricesIncTax = effectiveDisplayPricesIncTax,
             IsShippingTaxable = isTaxExemptBasket ? false : displayContext.IsShippingTaxable,
-            ShippingTaxRate = isTaxExemptBasket ? 0m : (displayContext.ShippingTaxRate ?? basket.EffectiveShippingTaxRate),
+            ShippingTaxRate = isTaxExemptBasket ? 0m : (displayContext.ShippingTaxRate ?? basketEffectiveShippingTaxRate),
             CatalogPricesIncludeTax = effectiveCatalogPricesIncludeTax
         };
 
@@ -151,10 +159,18 @@ public static class DisplayCurrencyExtensions
             var maxAllowedDrift = 5m * minorUnitStep * totalQuantity;
             if (subTotalDelta != 0m && Math.Abs(subTotalDelta) <= maxAllowedDrift)
             {
+                var isZeroTotalBasket = basket.Total <= 0m || baseResult.Total <= 0m;
+                var adjustedTotal = isZeroTotalBasket
+                    ? 0m
+                    : Math.Max(0m, currencyService.Round(baseResult.Total + subTotalDelta, effectiveContext.CurrencyCode));
+                var adjustedDiscount = isZeroTotalBasket && baseResult.Discount == baseResult.SubTotal
+                    ? exactDisplaySubTotal
+                    : baseResult.Discount;
                 baseResult = baseResult with
                 {
                     SubTotal = exactDisplaySubTotal,
-                    Total = Math.Max(0m, currencyService.Round(baseResult.Total + subTotalDelta, effectiveContext.CurrencyCode))
+                    Discount = adjustedDiscount,
+                    Total = adjustedTotal
                 };
             }
         }

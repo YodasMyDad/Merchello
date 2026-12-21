@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Protocols.Webhooks.Interfaces;
 using Merchello.Core.Protocols.Webhooks.Models;
 using Merchello.Core.Tax.Providers.Interfaces;
@@ -309,7 +310,7 @@ public class SigningKeyStore(
             ObjectDisposedException.ThrowIf(_disposed, this);
 
             using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 // Mark ALL currently active keys as expiring (prevents lingering extra active keys)
                 var activeKeys = await db.SigningKeys
@@ -536,7 +537,7 @@ public class SigningKeyStore(
                 {
                     using (var writeScope = efCoreScopeProvider.CreateScope())
                     {
-                        await writeScope.ExecuteWithContextAsync<bool>(async db =>
+                        await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
                         {
                             db.SigningKeys.Add(signingKey);
                             await db.SaveChangesAsync(ct);

@@ -1,4 +1,5 @@
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
@@ -17,7 +18,7 @@ public class McpMaintenanceService(
         var cutoff90Days = now.AddDays(-90);
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var result = await scope.ExecuteWithContextAsync(async db =>
+        var result = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var expiredProposals = await db.McpActionProposals
                 .Where(p => p.Status == McpProposalStatus.Pending && p.ExpiresAtUtc <= now)

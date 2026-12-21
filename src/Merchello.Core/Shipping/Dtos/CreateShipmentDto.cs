@@ -26,7 +26,12 @@ public class CreateShipmentDto
     public string? TrackingUrl { get; set; }
 
     /// <summary>
-    /// When true, immediately transitions the created shipment to Shipped status.
+    /// When true, immediately transitions the created shipment to Shipped status (or ReadyForPickup for local pickup orders).
     /// </summary>
     public bool MarkAsShipped { get; set; }
+
+    /// <summary>
+    /// When true on a local pickup order, immediately transitions the created pickup shipment to ReadyForPickup status.
+    /// </summary>
+    public bool MarkAsReadyForPickup { get; set; }
 }

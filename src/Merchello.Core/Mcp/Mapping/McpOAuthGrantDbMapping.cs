@@ -56,6 +56,9 @@ public class McpOAuthGrantDbMapping : IEntityTypeConfiguration<McpOAuthGrant>
 
         builder.HasIndex(x => x.PreviousRefreshTokenHash);
 
+        builder.Property(x => x.RotatedRefreshTokenHashesJson)
+            .IsRequired(false);
+
         builder.Property(x => x.RefreshTokenExpiresAtUtc)
             .HasConversion(v => v, v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
 

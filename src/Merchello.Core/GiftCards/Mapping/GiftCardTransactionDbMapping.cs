@@ -26,5 +26,14 @@ public class GiftCardTransactionDbMapping : IEntityTypeConfiguration<GiftCardTra
             .OnDelete(DeleteBehavior.Cascade);
 
         builder.HasIndex(x => x.GiftCardId);
+        builder.HasIndex(x => x.ReturnId);
+        builder.HasIndex(x => new { x.GiftCardId, x.TransactionType, x.TransactionReference })
+            .IsUnique()
+            .HasFilter("[TransactionReference] IS NOT NULL")
+            .HasDatabaseName("IX_merchelloGiftCardTransactions_Card_Type_Ref");
+        builder.HasIndex(x => new { x.ReturnId, x.TransactionType })
+            .IsUnique()
+            .HasFilter("[ReturnId] IS NOT NULL")
+            .HasDatabaseName("IX_merchelloGiftCardTransactions_ReturnId_Type");
     }
 }

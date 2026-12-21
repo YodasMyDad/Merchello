@@ -1,8 +1,10 @@
 using System.Globalization;
 using Merchello.Core;
 using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Localization.Services.Interfaces;
 using Merchello.Core.Markets.Services.Interfaces;
@@ -24,6 +26,7 @@ using Merchello.Core.Warehouses.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Parameters;
 using Merchello.Routing;
 using Merchello.Services;
+using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -63,10 +66,29 @@ public class StorefrontApiController(
     IMerchelloMultiStoreService? multiStoreService = null,
     IPublishedMediaCache? mediaCache = null,
     IMediaService? mediaService = null,
-    MediaUrlGeneratorCollection? mediaUrlGenerators = null) : ControllerBase
+    MediaUrlGeneratorCollection? mediaUrlGenerators = null,
+    ICustomerService? customerService = null,
+    IPendingDiscountCodeService? pendingDiscountCodeService = null,
+    ICorsPolicyProvider? corsPolicyProvider = null) : ControllerBase
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
+
+    private string? PeekPendingDiscountCode(IEnumerable<string?>? appliedCodes = null)
+    {
+        var pending = pendingDiscountCodeService?.GetPendingCode();
+        if (string.IsNullOrWhiteSpace(pending))
+        {
+            return null;
+        }
+
+        if (appliedCodes != null && appliedCodes.Any(c => string.Equals(c, pending, StringComparison.OrdinalIgnoreCase)))
+        {
+            return null;
+        }
+
+        return pending;
+    }
 
     private async Task<string> GetStoreCurrencySymbolAsync(CancellationToken ct)
     {
@@ -147,7 +169,8 @@ public class StorefrontApiController(
             ProductId = request.ProductId,
             Quantity = request.Quantity,
             Addons = request.Addons.ToList(),
-            CustomProperties = request.CustomProperties
+            CustomProperties = request.CustomProperties,
+            SellingPlanId = request.SellingPlanId
         }, ct);
 
         if (!result.Success)
@@ -198,14 +221,35 @@ public class StorefrontApiController(
             }
         }
 
-        var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
-        return Ok(
-            storefrontDtoMapper.MapBasketOperationResult(
-                true,
-                "Added to basket",
+        // Auto-apply any pending shareable discount code captured via /discount/{code} or ?discount=
+        if (result.Basket != null && pendingDiscountCodeService != null)
+        {
+            var location = await storefrontContext.GetShippingLocationAsync(ct);
+            var countryCode = !string.IsNullOrWhiteSpace(result.Basket.ShippingAddress?.CountryCode)
+                ? result.Basket.ShippingAddress.CountryCode
+                : location?.CountryCode;
+            var discountedBasket = await pendingDiscountCodeService.TryApplyPendingCodeToBasketAsync(
                 result.Basket,
-                await GetStoreCurrencySymbolAsync(ct),
-                displayContext));
+                countryCode,
+                ct);
+            if (discountedBasket != null)
+            {
+                result = AddProductWithAddonsResult.Successful(
+                    discountedBasket,
+                    result.ProductLineItem!,
+                    result.AddonLineItems);
+            }
+        }
+
+        var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
+        var addResultDto = storefrontDtoMapper.MapBasketOperationResult(
+            true,
+            "Added to basket",
+            result.Basket,
+            await GetStoreCurrencySymbolAsync(ct),
+            displayContext);
+        addResultDto.PendingDiscountCode = PeekPendingDiscountCode();
+        return Ok(addResultDto);
     }
 
     /// <summary>
@@ -220,11 +264,43 @@ public class StorefrontApiController(
     {
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
+        var isTaxExempt = await ResolveAuthenticatedBasketTaxExemptionAsync(basket, ct);
 
         if (!includeAvailability || basket == null || basket.LineItems.Count == 0)
         {
-            var dto = storefrontDtoMapper.MapBasket(basket, displayContext, await GetStoreCurrencySymbolAsync(ct));
+            var dto = storefrontDtoMapper.MapBasket(
+                basket,
+                displayContext,
+                await GetStoreCurrencySymbolAsync(ct),
+                availability: null,
+                isTaxExempt: isTaxExempt);
             await PopulateLineItemImagesAsync(basket, dto, ct);
+
+            // Enrich line items with live backorder/pre-order flags even when full availability map is omitted
+            // (so mini-cart and headless consumers display accurate backorder badges without extra query params).
+            if (basket != null && basket.LineItems.Count > 0)
+            {
+                var liveAvailability = await storefrontContext.GetBasketAvailabilityAsync(
+                    basket.LineItems,
+                    countryCode,
+                    regionCode,
+                    ct);
+                if (liveAvailability?.Items != null && liveAvailability.Items.Count > 0)
+                {
+                    var availByLineId = liveAvailability.Items.ToDictionary(i => i.LineItemId);
+                    foreach (var itemDto in dto.Items)
+                    {
+                        if (availByLineId.TryGetValue(itemDto.Id, out var itemAvail))
+                        {
+                            itemDto.IsBackorder = itemAvail.IsBackorder;
+                            itemDto.IsPreOrder = itemAvail.IsPreOrder;
+                            itemDto.ExpectedReleaseDateUtc = itemAvail.ExpectedReleaseDateUtc;
+                        }
+                    }
+                }
+            }
+
+            dto.PendingDiscountCode = PeekPendingDiscountCode(dto.AppliedDiscounts.Select(d => d.Code));
             return Ok(dto);
         }
 
@@ -234,9 +310,54 @@ public class StorefrontApiController(
             regionCode,
             ct);
 
-        var dtoWithAvailability = storefrontDtoMapper.MapBasket(basket, displayContext, await GetStoreCurrencySymbolAsync(ct), availability);
+        var dtoWithAvailability = storefrontDtoMapper.MapBasket(
+            basket,
+            displayContext,
+            await GetStoreCurrencySymbolAsync(ct),
+            availability,
+            isTaxExempt);
         await PopulateLineItemImagesAsync(basket, dtoWithAvailability, ct);
+        dtoWithAvailability.PendingDiscountCode = PeekPendingDiscountCode(dtoWithAvailability.AppliedDiscounts.Select(d => d.Code));
         return Ok(dtoWithAvailability);
+    }
+
+    private async Task<bool?> ResolveAuthenticatedBasketTaxExemptionAsync(
+        Basket? basket,
+        CancellationToken ct)
+    {
+        if (basket == null || basket.LineItems.Count == 0)
+        {
+            return null;
+        }
+
+        var protectedData = basket.GetProtectedExtendedData();
+        if (protectedData.TryGetValue(Core.Constants.ExtendedDataKeys.IsTaxExempt, out var rawExempt) &&
+            bool.TryParse(rawExempt, out var parsedExempt))
+        {
+            return parsedExempt;
+        }
+
+        if (customerService == null ||
+            memberManager == null ||
+            !basket.CustomerId.HasValue ||
+            basket.CustomerId.Value == Guid.Empty)
+        {
+            return null;
+        }
+
+        var member = await memberManager.GetCurrentMemberAsync();
+        if (member == null || member.Key == Guid.Empty)
+        {
+            return null;
+        }
+
+        var customer = await customerService.GetByMemberKeyAsync(member.Key, ct);
+        if (customer == null || customer.Id != basket.CustomerId.Value || customer.IsAnonymized)
+        {
+            return null;
+        }
+
+        return customer.TaxExempt;
     }
 
     private async Task PopulateLineItemImagesAsync(
@@ -329,6 +450,22 @@ public class StorefrontApiController(
         await checkoutService.UpdateLineItemQuantity(request.LineItemId, request.Quantity, null, ct);
 
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
+        if (basket != null && pendingDiscountCodeService != null && basket.Errors.Count == 0)
+        {
+            var location = await storefrontContext.GetShippingLocationAsync(ct);
+            var countryCode = !string.IsNullOrWhiteSpace(basket.ShippingAddress?.CountryCode)
+                ? basket.ShippingAddress.CountryCode
+                : location?.CountryCode;
+            var discountedBasket = await pendingDiscountCodeService.TryApplyPendingCodeToBasketAsync(
+                basket,
+                countryCode,
+                ct);
+            if (discountedBasket != null)
+            {
+                basket = discountedBasket;
+            }
+        }
+
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
         var storeCurrencySymbol = await GetStoreCurrencySymbolAsync(ct);
         var basketError = basket?.Errors.FirstOrDefault(e => e.RelatedLineItemId == request.LineItemId)
@@ -353,6 +490,7 @@ public class StorefrontApiController(
         {
             updateDto.Warnings = updateWarnings;
         }
+        updateDto.PendingDiscountCode = PeekPendingDiscountCode();
         return Ok(updateDto);
     }
 
@@ -400,6 +538,7 @@ public class StorefrontApiController(
         {
             removeDto.Warnings = removeWarnings;
         }
+        removeDto.PendingDiscountCode = PeekPendingDiscountCode();
         return Ok(removeDto);
     }
 
@@ -409,6 +548,11 @@ public class StorefrontApiController(
     [HttpPost("basket/clear")]
     public async Task<IActionResult> ClearBasket(CancellationToken ct)
     {
+        if (await StorefrontCsrfValidator.ValidateAsync(HttpContext, _storeSettingsService, corsPolicyProvider, ct) is { } csrfError)
+        {
+            return csrfError;
+        }
+
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
         if (basket != null)
         {
@@ -416,13 +560,14 @@ public class StorefrontApiController(
         }
 
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
-        return Ok(
-            storefrontDtoMapper.MapBasketOperationResult(
-                true,
-                "Basket cleared",
-                null,
-                await GetStoreCurrencySymbolAsync(ct),
-                displayContext));
+        var clearDto = storefrontDtoMapper.MapBasketOperationResult(
+            true,
+            "Basket cleared",
+            null,
+            await GetStoreCurrencySymbolAsync(ct),
+            displayContext);
+        clearDto.PendingDiscountCode = PeekPendingDiscountCode();
+        return Ok(clearDto);
     }
 
 
@@ -505,6 +650,11 @@ public class StorefrontApiController(
             };
         }
 
+        dto.PendingDiscountCode = PeekPendingDiscountCode(
+            basket?.LineItems
+                .Where(li => li.LineItemType == Core.Accounting.Models.LineItemType.Discount &&
+                             li.ExtendedData.TryGetValue(Core.Constants.ExtendedDataKeys.DiscountCode, out _))
+                .Select(li => li.ExtendedData[Core.Constants.ExtendedDataKeys.DiscountCode].UnwrapJsonElement()?.ToString()));
         return Ok(dto);
     }
 
@@ -572,23 +722,19 @@ public class StorefrontApiController(
             return BadRequest(new { message = "Invalid country code" });
         }
 
-        // This sets the country cookie and tentative currency cookie based on country-to-currency mapping
-        storefrontContext.SetShippingCountry(request.CountryCode, request.RegionCode);
-
-        // Resolve effective currency with exchange-rate validation (falls back to store currency if rate unavailable)
-        var currencyContext = await storefrontContext.GetCurrencyContextAsync(ct);
-        var tentativeCurrency = await storefrontContext.GetCurrencyAsync(ct);
-        if (!string.Equals(currencyContext.CurrencyCode, tentativeCurrency.CurrencyCode, StringComparison.OrdinalIgnoreCase))
+        // Resolve target currency BEFORE writing cookies (honoring Market.CurrencyCode first,
+        // then country-to-currency mapping with supported-currency and FX validation).
+        var currency = await storefrontContext.ResolveCurrencyForCountryAsync(country.Code, ct);
+        if (currency == null)
         {
-            storefrontContext.SetCurrency(currencyContext.CurrencyCode);
+            var fallbackContext = await storefrontContext.GetCurrencyContextAsync(ct);
+            currency = fallbackContext != null
+                ? new StorefrontCurrency(fallbackContext.CurrencyCode, fallbackContext.CurrencySymbol, fallbackContext.DecimalPlaces)
+                : await storefrontContext.GetCurrencyAsync(ct);
         }
 
-        var currency = new StorefrontCurrency(
-            currencyContext.CurrencyCode,
-            currencyContext.CurrencySymbol,
-            currencyContext.DecimalPlaces);
-
-        // Convert basket to new currency (if basket exists and has items)
+        // Convert basket to new currency BEFORE emitting Set-Cookie headers so a rejected/failed
+        // conversion never leaves browser cookies out of sync with the basket.
         var conversionResult = await checkoutService.ConvertBasketCurrencyAsync(
             new ConvertBasketCurrencyParameters { NewCurrencyCode = currency.CurrencyCode },
             ct);
@@ -598,10 +744,25 @@ public class StorefrontApiController(
             return BadRequest(new { message = conversionResult.Messages.FirstOrDefault()?.Message ?? "Currency change failed" });
         }
 
+        // Commit shipping country and validated currency cookies now that basket conversion succeeded
+        storefrontContext.SetShippingCountry(country.Code, request.RegionCode, currency.CurrencyCode);
+
         // Refresh shipping country/region, Market pricing, tax basis, and totals even when currency is unchanged (e.g. FR -> DE)
         var activeBasket = conversionResult.ResultObject ?? await checkoutService.GetBasket(new GetBasketParameters(), ct);
         if (activeBasket != null)
         {
+            // Prune any session gift cards denominated in a different currency so checkout state stays clean
+            if (checkoutSessionService != null)
+            {
+                var session = await checkoutSessionService.GetSessionAsync(activeBasket.Id, ct);
+                var matchingCards = session.AppliedGiftCards
+                    .Where(g => string.Equals(g.CurrencyCode, currency.CurrencyCode, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                if (matchingCards.Count != session.AppliedGiftCards.Count)
+                {
+                    await checkoutSessionService.SaveAppliedGiftCardsAsync(activeBasket.Id, matchingCards, ct);
+                }
+            }
             var normalizedCountry = request.CountryCode.Trim().ToUpperInvariant();
             var normalizedRegion = string.IsNullOrWhiteSpace(request.RegionCode) ? null : request.RegionCode.Trim();
 
@@ -633,6 +794,15 @@ public class StorefrontApiController(
             {
                 Basket = activeBasket
             }, ct);
+
+            // Retry any pending shareable discount link now that the shopper's shipping country/market is updated.
+            if (pendingDiscountCodeService != null)
+            {
+                await pendingDiscountCodeService.TryApplyPendingCodeToBasketAsync(
+                    activeBasket,
+                    normalizedCountry,
+                    ct);
+            }
         }
 
         return Ok(storefrontDtoMapper.MapSetCountryResult(country, currency));
@@ -714,10 +884,34 @@ public class StorefrontApiController(
     [HttpGet("shipping/countries/{countryCode}/regions")]
     public async Task<IActionResult> GetRegions(string countryCode, CancellationToken ct)
     {
+        if (rateLimiter != null)
+        {
+            var clientIp = HttpContext?.Connection?.RemoteIpAddress?.ToString() ?? "unknown";
+            var rateLimitResult = rateLimiter.TryAcquire(
+                $"storefront-regions-ip:{clientIp}",
+                120,
+                TimeSpan.FromMinutes(1));
+            if (!rateLimitResult.IsAllowed)
+            {
+                return StatusCode(
+                    StatusCodes.Status429TooManyRequests,
+                    new { message = "Too many requests. Please try again later." });
+            }
+        }
+
+        var normalizedCountry = countryCode?.Trim().ToUpperInvariant();
+        if (string.IsNullOrEmpty(normalizedCountry) ||
+            normalizedCountry.Length != 2 ||
+            !char.IsAsciiLetter(normalizedCountry[0]) ||
+            !char.IsAsciiLetter(normalizedCountry[1]))
+        {
+            return BadRequest(new { message = "Country code must be a valid 2-letter ISO code." });
+        }
+
         var regions = await locationsService.GetAvailableRegionsAsync(
-            new GetAvailableRegionsParameters { CountryCode = countryCode },
+            new GetAvailableRegionsParameters { CountryCode = normalizedCountry },
             ct);
-        return Ok(storefrontDtoMapper.MapRegions(countryCode, regions));
+        return Ok(storefrontDtoMapper.MapRegions(normalizedCountry, regions));
     }
 
     /// <summary>
@@ -741,14 +935,22 @@ public class StorefrontApiController(
             NoTracking = true
         }, ct);
 
-        if (product == null || !product.AvailableForPurchase || !product.CanPurchase)
+        if (product?.ProductRoot == null ||
+            !product.ProductRoot.IsCurrentlyPublished() ||
+            !product.AvailableForPurchase ||
+            !product.CanPurchase)
         {
             return NotFound(new { message = "Product not found" });
         }
 
-        if (storeContext != null && storeContext.CurrentStoreId != Guid.Empty && multiStoreService != null)
+        if (storeContext is { CurrentStoreId: var activeStoreId } && activeStoreId != Guid.Empty)
         {
-            var allowedProductIds = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct);
+            if (multiStoreService == null)
+            {
+                return NotFound(new { message = "Product not found" });
+            }
+
+            var allowedProductIds = await multiStoreService.GetAllowedProductRootIdsAsync(activeStoreId, ct);
             if (allowedProductIds != null && !allowedProductIds.Contains(product.ProductRootId))
             {
                 return NotFound(new { message = "Product not found" });
@@ -824,7 +1026,8 @@ public class StorefrontApiController(
             return Ok(storefrontDtoMapper.MapEstimatedShippingFailure(result.ErrorMessage));
         }
 
-        var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
+        var displayContext = await storefrontContext.GetDisplayContextForLocationAsync(countryCode, regionCode, ct)
+            ?? await storefrontContext.GetDisplayContextAsync(ct);
         return Ok(storefrontDtoMapper.MapEstimatedShippingSuccess(
             result,
             basket,
@@ -849,9 +1052,16 @@ public class StorefrontApiController(
         [FromQuery] Guid? optionId = null,
         CancellationToken ct = default)
     {
+        if (await StorefrontCsrfValidator.ValidateAsync(HttpContext, _storeSettingsService, corsPolicyProvider, ct) is { } csrfError)
+        {
+            return csrfError;
+        }
+
         if (customLineItemFileService == null)
         {
-            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Custom file upload service is not registered.");
+            return StatusCode(
+                StatusCodes.Status503ServiceUnavailable,
+                CustomFileUploadResult.Failed("Custom file upload service is not registered."));
         }
 
         if (rateLimiter != null)
@@ -861,18 +1071,20 @@ public class StorefrontApiController(
             var hourLimit = rateLimiter.TryAcquire($"custom-upload:hr:{ip}", 50, TimeSpan.FromHours(1));
             if (!minLimit.IsAllowed || !hourLimit.IsAllowed)
             {
-                return StatusCode(StatusCodes.Status429TooManyRequests, new { error = "Upload rate limit exceeded. Please try again later." });
+                return StatusCode(
+                    StatusCodes.Status429TooManyRequests,
+                    CustomFileUploadResult.Failed("Upload rate limit exceeded. Please try again later."));
             }
         }
 
         if (file == null || file.Length == 0)
         {
-            return BadRequest("A non-empty file is required.");
+            return BadRequest(CustomFileUploadResult.Failed("A non-empty file is required."));
         }
 
         if (!productId.HasValue || productId.Value == Guid.Empty)
         {
-            return BadRequest("A valid productId with an active file-upload option is required.");
+            return BadRequest(CustomFileUploadResult.Failed("A valid productId with an active file-upload option is required."));
         }
 
         var product = await productService.GetProduct(new GetProductParameters
@@ -882,19 +1094,37 @@ public class StorefrontApiController(
             NoTracking = true
         }, ct);
 
-        if (product?.ProductRoot == null || !product.AvailableForPurchase || !product.CanPurchase)
+        var isAvailableForUpload = product?.ProductRoot != null
+            && product.ProductRoot.IsCurrentlyPublished()
+            && product.AvailableForPurchase
+            && product.CanPurchase;
+
+        if (isAvailableForUpload &&
+            storeContext != null &&
+            storeContext.CurrentStoreId != Guid.Empty &&
+            multiStoreService != null)
         {
-            return BadRequest("Product is not available for file uploads.");
+            var allowedProductIds = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct);
+            if (allowedProductIds != null && !allowedProductIds.Contains(product!.ProductRootId))
+            {
+                isAvailableForUpload = false;
+            }
         }
 
-        var matchingOption = product.ProductRoot.ProductOptions?
+        if (!isAvailableForUpload)
+        {
+            return BadRequest(CustomFileUploadResult.Failed("Product is not available for file uploads."));
+        }
+
+        var matchingOption = product!.ProductRoot!.ProductOptions?
             .FirstOrDefault(o =>
+                !o.IsVariant &&
                 o.InputType == Core.Products.Models.OptionInputType.FileUpload &&
                 (!optionId.HasValue || o.Id == optionId.Value));
 
         if (matchingOption == null)
         {
-            return BadRequest("This product does not accept custom file uploads.");
+            return BadRequest(CustomFileUploadResult.Failed("Product is not available for file uploads."));
         }
 
         IReadOnlyList<string>? allowedExtensions = matchingOption.AllowedFileExtensions is { Count: > 0 }

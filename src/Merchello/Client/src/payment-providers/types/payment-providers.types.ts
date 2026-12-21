@@ -60,6 +60,10 @@ export interface PaymentProviderSettingDto {
   isTestMode: boolean;
   /** Whether vaulting is enabled for this provider */
   isVaultingEnabled: boolean;
+  /** Whether this setting is a store-specific override */
+  isStoreOverride?: boolean;
+  /** Whether this store inherits the global provider setting */
+  inheritsGlobal?: boolean;
   configuration?: Record<string, string>;
   sortOrder: number;
   dateCreated: string;
@@ -498,6 +502,10 @@ export interface PaymentLinkInfoDto {
   isPaid: boolean;
   /** Whether the invoice is cancelled */
   isCancelled?: boolean;
+  /** Whether the invoice has been fully refunded */
+  isRefunded?: boolean;
+  /** Whether the invoice has a lost chargeback */
+  isChargedBack?: boolean;
   /** Whether current invoice balance differs from the amount locked into this link */
   isAmountStale?: boolean;
   /** Whether there is an active (unpaid, non-cancelled) payment link */

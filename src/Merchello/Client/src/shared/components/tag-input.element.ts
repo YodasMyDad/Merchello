@@ -13,15 +13,23 @@ export class MerchelloTagInputElement extends UmbElementMixin(LitElement) {
   @property({ type: Array }) tags: string[] = [];
   @property({ type: Array }) suggestions: string[] = [];
   @property({ type: String }) placeholder = "";
+  @property({ type: String }) label = "";
+  @property({ type: Boolean, reflect: true }) readonly = false;
+  @property({ type: Boolean, reflect: true }) disabled = false;
 
   @state() private _inputValue = "";
   @state() private _filteredSuggestions: string[] = [];
   @state() private _showSuggestions = false;
   @state() private _selectedSuggestionIndex = -1;
 
-  @query("#tag-input") private _inputElement!: HTMLInputElement;
+  @query("#tag-input") private _inputElement?: HTMLInputElement;
 
   #blurTimer?: ReturnType<typeof setTimeout>;
+  readonly #listboxId = `merchello-tag-listbox-${Math.random().toString(36).slice(2, 10)}`;
+
+  private get _isInteractive(): boolean {
+    return !this.readonly && !this.disabled;
+  }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
@@ -37,20 +45,26 @@ export class MerchelloTagInputElement extends UmbElementMixin(LitElement) {
     this._filterSuggestions();
   }
 
-  private _filterSuggestions(): void {
-    if (!this._inputValue.trim()) {
+  private _filterSuggestions(showAllWhenEmpty = false): void {
+    if (!this._isInteractive) {
       this._filteredSuggestions = [];
       this._showSuggestions = false;
       return;
     }
 
     const searchTerm = this._inputValue.toLowerCase().trim();
-    const existingTagsLower = this.tags.map(t => t.toLowerCase());
+    if (!searchTerm && !showAllWhenEmpty) {
+      this._filteredSuggestions = [];
+      this._showSuggestions = false;
+      return;
+    }
+
+    const existingTagsLower = new Set(this.tags.map((t) => t.toLowerCase()));
 
     this._filteredSuggestions = this.suggestions
-      .filter(s =>
-        s.toLowerCase().includes(searchTerm) &&
-        !existingTagsLower.includes(s.toLowerCase())
+      .filter((s) =>
+        (!searchTerm || s.toLowerCase().includes(searchTerm)) &&
+        !existingTagsLower.has(s.toLowerCase())
       )
       .slice(0, 8);
 
@@ -58,7 +72,42 @@ export class MerchelloTagInputElement extends UmbElementMixin(LitElement) {
     this._selectedSuggestionIndex = -1;
   }
 
+  /**
+   * Commits any pending text currently typed into the input (supporting comma-separated entries)
+   * and returns the updated tag array. Useful before submitting a form or bulk action.
+   */
+  public commitPendingInput(): string[] {
+    const raw = this._inputValue.trim();
+    if (!raw) return this.tags;
+
+    const existingLower = new Set(this.tags.map((t) => t.toLowerCase()));
+    const nextTags = [...this.tags];
+    let changed = false;
+
+    for (const part of raw.split(",")) {
+      const candidate = part.trim();
+      if (!candidate) continue;
+      const lower = candidate.toLowerCase();
+      if (!existingLower.has(lower)) {
+        existingLower.add(lower);
+        nextTags.push(candidate);
+        changed = true;
+      }
+    }
+
+    this._inputValue = "";
+    this._showSuggestions = false;
+    this._filteredSuggestions = [];
+    this._selectedSuggestionIndex = -1;
+
+    if (changed) {
+      this._dispatchTagsChanged(nextTags);
+    }
+    return nextTags;
+  }
+
   private _addTag(tag: string): void {
+    if (!this._isInteractive) return;
     const trimmedTag = tag.trim();
     if (!trimmedTag) return;
 
@@ -76,6 +125,7 @@ export class MerchelloTagInputElement extends UmbElementMixin(LitElement) {
   }
 
   private _removeTag(tag: string): void {
+    if (!this._isInteractive) return;
     const newTags = this.tags.filter(t => t !== tag);
     this._dispatchTagsChanged(newTags);
   }
@@ -89,6 +139,7 @@ export class MerchelloTagInputElement extends UmbElementMixin(LitElement) {
   }
 
   private _handleKeyDown(e: KeyboardEvent): void {
+    if (!this._isInteractive) return;
     if (e.key === "Enter") {
       e.preventDefault();
       if (this._selectedSuggestionIndex >= 0 && this._filteredSuggestions.length > 0) {
@@ -103,12 +154,17 @@ export class MerchelloTagInputElement extends UmbElementMixin(LitElement) {
       }
     } else if (e.key === "Backspace" && !this._inputValue && this.tags.length > 0) {
       this._removeTag(this.tags[this.tags.length - 1]);
-    } else if (e.key === "ArrowDown" && this._showSuggestions) {
-      e.preventDefault();
-      this._selectedSuggestionIndex = Math.min(
-        this._selectedSuggestionIndex + 1,
-        this._filteredSuggestions.length - 1
-      );
+    } else if (e.key === "ArrowDown") {
+      if (!this._showSuggestions) {
+        this._filterSuggestions(true);
+      }
+      if (this._showSuggestions && this._filteredSuggestions.length > 0) {
+        e.preventDefault();
+        this._selectedSuggestionIndex = Math.min(
+          this._selectedSuggestionIndex + 1,
+          this._filteredSuggestions.length - 1
+        );
+      }
     } else if (e.key === "ArrowUp" && this._showSuggestions) {
       e.preventDefault();
       this._selectedSuggestionIndex = Math.max(this._selectedSuggestionIndex - 1, -1);
@@ -119,9 +175,7 @@ export class MerchelloTagInputElement extends UmbElementMixin(LitElement) {
   }
 
   private _handleInputFocus(): void {
-    if (this._inputValue.trim()) {
-      this._filterSuggestions();
-    }
+    this._filterSuggestions(true);
   }
 
   private _handleInputBlur(): void {
@@ -150,42 +204,79 @@ export class MerchelloTagInputElement extends UmbElementMixin(LitElement) {
   override render() {
     const effectivePlaceholder =
       this.placeholder || localizeTerm(this, "merchelloShared_addTagPlaceholder", "Add tag...");
+    const effectiveLabel =
+      this.label || effectivePlaceholder;
+    const isInteractive = this._isInteractive;
+    const activeDescendant =
+      this._showSuggestions && this._selectedSuggestionIndex >= 0
+        ? `${this.#listboxId}-option-${this._selectedSuggestionIndex}`
+        : undefined;
 
     return html`
-      <div class="tag-input-container" @click=${() => this._inputElement?.focus()}>
+      <div
+        class="tag-input-container ${!isInteractive ? "is-readonly" : ""}"
+        @click=${() => {
+          if (isInteractive) {
+            this._inputElement?.focus();
+          }
+        }}>
         <div class="tags-wrapper">
           ${this.tags.map(tag => html`
             <span class="tag-chip">
               <span class="tag-text">${tag}</span>
-              <button
-                type="button"
-                class="tag-remove"
-                @click=${(e: Event) => { e.stopPropagation(); this._removeTag(tag); }}
-                aria-label=${localizeTerm(this, "merchelloShared_removeNamedItem", "Remove %0%", tag)}>
-                <uui-icon name="icon-remove"></uui-icon>
-              </button>
+              ${isInteractive
+                ? html`
+                    <button
+                      type="button"
+                      class="tag-remove"
+                      @click=${(e: Event) => { e.stopPropagation(); this._removeTag(tag); }}
+                      aria-label=${localizeTerm(this, "merchelloShared_removeNamedItem", "Remove %0%", tag)}>
+                      <uui-icon name="icon-remove"></uui-icon>
+                    </button>
+                  `
+                : nothing}
             </span>
           `)}
-          <input
-            id="tag-input"
-            type="text"
-            .value=${this._inputValue}
-            placeholder=${this.tags.length === 0 ? effectivePlaceholder : ""}
-            @input=${this._handleInputChange}
-            @keydown=${this._handleKeyDown}
-            @focus=${this._handleInputFocus}
-            @blur=${this._handleInputBlur}
-            autocomplete="off"
-          />
+          ${isInteractive
+            ? html`
+                <input
+                  id="tag-input"
+                  type="text"
+                  role="combobox"
+                  aria-label=${effectiveLabel}
+                  aria-autocomplete="list"
+                  aria-expanded=${this._showSuggestions ? "true" : "false"}
+                  aria-controls=${this.#listboxId}
+                  aria-activedescendant=${activeDescendant ?? nothing}
+                  .value=${this._inputValue}
+                  placeholder=${this.tags.length === 0 ? effectivePlaceholder : ""}
+                  @input=${this._handleInputChange}
+                  @keydown=${this._handleKeyDown}
+                  @focus=${this._handleInputFocus}
+                  @blur=${this._handleInputBlur}
+                  autocomplete="off"
+                />
+              `
+            : this.tags.length === 0
+              ? html`<span class="empty-readonly-text">${effectivePlaceholder}</span>`
+              : nothing}
         </div>
-        ${this._showSuggestions ? html`
-          <div class="suggestions-dropdown">
+        ${isInteractive && this._showSuggestions ? html`
+          <div
+            id=${this.#listboxId}
+            class="suggestions-dropdown"
+            role="listbox"
+            aria-label=${effectiveLabel}>
             ${this._filteredSuggestions.map((suggestion, index) => html`
-              <div
-                class="suggestion-item ${index === this._selectedSuggestionIndex ? 'selected' : ''}"
-                @mousedown=${() => this._handleSuggestionClick(suggestion)}>
+              <button
+                id="${this.#listboxId}-option-${index}"
+                type="button"
+                role="option"
+                aria-selected=${index === this._selectedSuggestionIndex ? "true" : "false"}
+                class="suggestion-item ${index === this._selectedSuggestionIndex ? "selected" : ""}"
+                @mousedown=${(e: Event) => { e.preventDefault(); this._handleSuggestionClick(suggestion); }}>
                 ${suggestion}
-              </div>
+              </button>
             `)}
           </div>
         ` : nothing}
@@ -272,11 +363,21 @@ export class MerchelloTagInputElement extends UmbElementMixin(LitElement) {
       color: var(--uui-color-text-alt);
     }
 
+    .tag-input-container.is-readonly {
+      background: var(--uui-color-surface-alt);
+      cursor: default;
+    }
+
+    .empty-readonly-text {
+      color: var(--uui-color-text-alt);
+      font-size: 0.875rem;
+      padding: var(--uui-size-space-1);
+    }
+
     .suggestions-dropdown {
       position: absolute;
       top: 100%;
-      left: 0;
-      right: 0;
+      inset-inline: 0;
       z-index: 1000;
       background: var(--uui-color-surface);
       border: 1px solid var(--uui-color-border);
@@ -288,6 +389,12 @@ export class MerchelloTagInputElement extends UmbElementMixin(LitElement) {
     }
 
     .suggestion-item {
+      display: block;
+      width: 100%;
+      text-align: start;
+      background: transparent;
+      border: none;
+      font-family: inherit;
       padding: var(--uui-size-space-3);
       cursor: pointer;
       font-size: 0.875rem;
@@ -297,6 +404,12 @@ export class MerchelloTagInputElement extends UmbElementMixin(LitElement) {
     .suggestion-item:hover,
     .suggestion-item.selected {
       background: var(--uui-color-surface-emphasis);
+    }
+
+    .tag-remove:focus-visible,
+    .suggestion-item:focus-visible {
+      outline: calc(2px * var(--uui-show-focus-outline, 1)) solid var(--uui-color-focus);
+      outline-offset: -2px;
     }
   `;
 }

@@ -21,7 +21,8 @@ public sealed class RequireStoreScopeOnProviderManagerCallForEntityAnalyzer : Di
         "IShippingProviderManager",
         "IExchangeRateProviderManager",
         "IAddressLookupProviderManager",
-        "ISearchProviderManager");
+        "ISearchProviderManager",
+        "IReviewProviderManager");
 
     // Every read on a provider manager is resolved through its per-store cache partition, so every lookup
     // (`Get*`: GetProviderAsync, GetProviderSettingAsync, GetCheckoutPreviewAsync, GetShippingTaxConfigurationAsync, ...;
@@ -36,7 +37,16 @@ public sealed class RequireStoreScopeOnProviderManagerCallForEntityAnalyzer : Di
         "Shipment",
         "Subscription",
         "DraftOrder",
-        "GiftCard");
+        "GiftCard",
+        "ProductReview",
+        "ReviewInvitation",
+        "Return",
+        "Basket",
+        "AbandonedCheckout",
+        "ProductFeed",
+        "DataSyncRun",
+        "ProtocolSession",
+        "WebhookSubscription");
 
     // Only calls on an IStoreContext receiver bind a store (see AnalyzerUtilities.HasStoreContextReceiver):
     // `ILogger.BeginScope` does not, and `BeginAllStoresScope` widens the scope instead of binding the entity's store.
@@ -44,23 +54,43 @@ public sealed class RequireStoreScopeOnProviderManagerCallForEntityAnalyzer : Di
         StringComparer.Ordinal,
         "BeginScope",
         "BeginResolvedStoreScope",
-        "ResolveStoreScopeTargetAsync",
         "ExecuteInStoreScopeAsync",
         "RunInEntityStoreScopeAsync",
         "ForEachStoreAsync");
 
-    // Post-checkout / webhook / handler / background-job service types where ambient store context
-    // may be AllStoresScope or null and must be bound to the loaded entity's StoreId.
-    private static readonly ImmutableHashSet<string> TargetServiceNames = ImmutableHashSet.Create(
+    // Services/types whose ambient HTTP IStoreContext IS the authoritative store scope (active storefront checkout,
+    // provider management, or direct store-scoped configuration endpoints).
+    private static readonly ImmutableHashSet<string> AmbientStoreScopedTypes = ImmutableHashSet.Create(
         StringComparer.Ordinal,
-        "PaymentService",
-        "PaymentLinkService",
-        "FulfilmentService",
-        "FulfilmentSubmissionService",
-        "FulfilmentSyncService",
-        "TaxTransactionLifecycleHandler",
-        "SubscriptionCheckoutHandler",
-        "UcpOrderWebhookHandler");
+        "CheckoutService",
+        "BasketCalculationService",
+        "CheckoutDiscountService",
+        "CheckoutPaymentsOrchestrationService",
+        "CheckoutSavedPaymentService",
+        "CheckoutExpressPaymentService",
+        "CheckoutSessionService",
+        "StorefrontContextService",
+        "StorefrontCatalogService",
+        "ShippingService",
+        "ShippingQuoteService",
+        "TaxOrchestrationService",
+        "ExchangeRateCache",
+        "ProductFeedService",
+        "ProductFeedCatalogPipeline",
+        "DataSyncService",
+        "InvoiceService",
+        "InvoiceEditService",
+        "OrderOpsService",
+        "DraftOrderService",
+        "GiftCardService",
+        "ReturnService",
+        "UcpFlowTestService",
+        "UcpCheckoutService",
+        "UcpProtocolAdapter",
+        "StoreSetupService",
+        "HealthCheckService",
+        "BackInStockService",
+        "AbandonedCheckoutService");
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics
         => [DiagnosticDescriptors.RequireStoreScopeOnProviderManagerCallForEntity];
@@ -85,9 +115,7 @@ public sealed class RequireStoreScopeOnProviderManagerCallForEntityAnalyzer : Di
             return;
         }
 
-        if (!TargetServiceNames.Contains(containingType.Name) &&
-            !IsMerchelloNotificationHandler(containingType) &&
-            !IsBackgroundService(containingType))
+        if (!ShouldInspectType(containingType))
         {
             return;
         }
@@ -96,6 +124,7 @@ public sealed class RequireStoreScopeOnProviderManagerCallForEntityAnalyzer : Di
         var earliestEntityDeclarationPos = hasEntityParameter ? -1 : int.MaxValue;
         var scopeBindings = new List<IInvocationOperation>();
         var providerLookups = new List<(IInvocationOperation Invocation, string TargetName)>();
+        var disposeCalls = new List<(ILocalSymbol Local, IInvocationOperation Invocation)>();
 
         foreach (var root in context.OperationBlocks)
         {
@@ -113,9 +142,16 @@ public sealed class RequireStoreScopeOnProviderManagerCallForEntityAnalyzer : Di
                 {
                     var method = invocation.TargetMethod.ReducedFrom ?? invocation.TargetMethod;
                     if (StoreScopeBindingMethods.Contains(method.Name) &&
-                        AnalyzerUtilities.HasStoreContextReceiver(invocation))
+                        AnalyzerUtilities.HasStoreContextReceiver(invocation) &&
+                        !IsEmptyGuidStoreScopeBinding(invocation, method.Name))
                     {
                         scopeBindings.Add(invocation);
+                    }
+
+                    if (method.Name is "Dispose" or "DisposeAsync" &&
+                        invocation.Instance is ILocalReferenceOperation disposedLocal)
+                    {
+                        disposeCalls.Add((disposedLocal.Local, invocation));
                     }
 
                     if (IsProviderLookupMethodName(method.Name) &&
@@ -140,7 +176,7 @@ public sealed class RequireStoreScopeOnProviderManagerCallForEntityAnalyzer : Di
                 continue;
             }
 
-            if (IsCoveredByActiveStoreScopeBinding(invocation, scopeBindings))
+            if (IsCoveredByActiveStoreScopeBinding(invocation, scopeBindings, disposeCalls))
             {
                 continue;
             }
@@ -153,9 +189,66 @@ public sealed class RequireStoreScopeOnProviderManagerCallForEntityAnalyzer : Di
         }
     }
 
+    private static bool ShouldInspectType(INamedTypeSymbol type)
+    {
+        if (IsProviderManagerType(type) ||
+            type.Name.EndsWith("ProviderManager", StringComparison.Ordinal) ||
+            type.Name.EndsWith("Controller", StringComparison.Ordinal) ||
+            AmbientStoreScopedTypes.Contains(type.Name))
+        {
+            return false;
+        }
+
+        if (IsMerchelloNotificationHandler(type) || IsBackgroundService(type))
+        {
+            return true;
+        }
+
+        // Inspect any Merchello service/processor/helper that injects a *ProviderManager
+        var ns = type.ContainingNamespace?.ToDisplayString() ?? string.Empty;
+        if (!ns.StartsWith("Merchello.", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        foreach (var ctor in type.InstanceConstructors)
+        {
+            if (ctor.Parameters.Any(p => p.Type is INamedTypeSymbol named && IsProviderManagerType(named)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsEmptyGuidStoreScopeBinding(IInvocationOperation invocation, string methodName)
+    {
+        if (methodName != "BeginScope" || invocation.Arguments.Length == 0)
+        {
+            return false;
+        }
+
+        var firstArg = AnalyzerUtilities.UnwrapConversions(invocation.Arguments[0].Value);
+        if (firstArg is IFieldReferenceOperation { Field.Name: "Empty" } fieldRef &&
+            fieldRef.Field.ContainingType?.ToDisplayString() == "System.Guid")
+        {
+            return true;
+        }
+
+        if (firstArg is IDefaultValueOperation defaultVal &&
+            defaultVal.Type?.ToDisplayString() == "System.Guid")
+        {
+            return true;
+        }
+
+        return false;
+    }
+
     private static bool IsCoveredByActiveStoreScopeBinding(
         IInvocationOperation providerLookup,
-        List<IInvocationOperation> scopeBindings)
+        List<IInvocationOperation> scopeBindings,
+        List<(ILocalSymbol Local, IInvocationOperation Invocation)> disposeCalls)
     {
         var lookupPos = providerLookup.Syntax.SpanStart;
 
@@ -179,6 +272,13 @@ public sealed class RequireStoreScopeOnProviderManagerCallForEntityAnalyzer : Di
                 continue;
             }
 
+            // If the binding is assigned to a local that was explicitly disposed before the lookup, it no longer covers the lookup
+            var boundLocal = FindAssignedLocal(binding);
+            if (boundLocal is not null && IsDisposedBeforeLookup(boundLocal, binding.Syntax.SpanStart, providerLookup, disposeCalls))
+            {
+                continue;
+            }
+
             // If the binding is the resource of a braced `using (...) { ... }` block, the lookup MUST be inside that block's span
             var enclosingUsing = FindEnclosingBracedUsingForResource(binding);
             if (enclosingUsing is not null)
@@ -196,6 +296,48 @@ public sealed class RequireStoreScopeOnProviderManagerCallForEntityAnalyzer : Di
             // verify the lookup resides within the same enclosing block
             var bindingBlock = FindEnclosingBlock(binding);
             if (bindingBlock is null || bindingBlock.Syntax.Span.Contains(providerLookup.Syntax.Span))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static ILocalSymbol? FindAssignedLocal(IInvocationOperation binding)
+    {
+        var current = binding.Parent;
+        while (current is IConversionOperation or IParenthesizedOperation or IAwaitOperation)
+        {
+            current = current.Parent;
+        }
+
+        return current switch
+        {
+            IVariableInitializerOperation { Parent: IVariableDeclaratorOperation declarator } => declarator.Symbol,
+            ISimpleAssignmentOperation { Target: ILocalReferenceOperation localRef } => localRef.Local,
+            _ => null
+        };
+    }
+
+    private static bool IsDisposedBeforeLookup(
+        ILocalSymbol boundLocal,
+        int bindingStart,
+        IInvocationOperation providerLookup,
+        List<(ILocalSymbol Local, IInvocationOperation Invocation)> disposeCalls)
+    {
+        var lookupStart = providerLookup.Syntax.SpanStart;
+        foreach (var (local, disposeInv) in disposeCalls)
+        {
+            if (!SymbolEqualityComparer.Default.Equals(local, boundLocal))
+            {
+                continue;
+            }
+
+            var disposeStart = disposeInv.Syntax.SpanStart;
+            if (disposeStart > bindingStart &&
+                disposeStart < lookupStart &&
+                !NoMultipleExecuteWithContextOnSameScopeAnalyzer.AreMutuallyExclusive(disposeInv, providerLookup))
             {
                 return true;
             }

@@ -19,5 +19,21 @@ public enum SegmentCriteriaField
     Country,
 
     // Custom
-    Tag
+    Tag,
+
+    // Expanded segmentation criteria (append-only for enum stability)
+    CountryCode,
+    AcceptsMarketing,
+    TaxExempt,
+    HasAccountTerms,
+    IsFlagged,
+    IsRegisteredMember,
+    PreferredCulture,
+    HasActiveSubscription,
+    HasAbandonedCheckout,
+    PurchasedProduct,
+    PurchasedSku,
+    PurchasedCollection,
+    OrderCurrency,
+    OrderChannel
 }

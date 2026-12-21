@@ -6,6 +6,7 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Strategies;
 using Merchello.Core.Checkout.Strategies.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect.Models;
@@ -65,6 +66,8 @@ public sealed class UpgradeAssistantService(
     private const string NotificationsPublishedKey = "NotificationsPublished";
     private const int MaxProtectedAuthHeaderValueLength = 1_000;
     private const int MaxProtectedHeadersJsonLength = 4_000;
+    private const int LegacyUnpaidStatusProbePageSize = 250;
+    private const int LegacyUnpaidExemptBatchSize = 500;
     private static readonly TimeSpan SftpProbeTimeout = TimeSpan.FromSeconds(10);
 
     private readonly IProviderSettingsProtector _settingsProtector =
@@ -72,11 +75,90 @@ public sealed class UpgradeAssistantService(
 
     public async Task<UpgradeStatusDto> GetStatusAsync(CancellationToken ct = default)
     {
-        var audit = await RunAuditAsync(ct);
+        var state = upgradeStateStore.GetState();
+        var isFreshV2Install = !state.IsV1UpgradeDetected && state.IsFreshV2Install;
+        var isJobPaused = upgradeStateStore.IsLegacyUnpaidInvoiceExpirationPaused();
+
+        // Fast path: fresh v2 installs and completed upgrades never show the wizard or banner,
+        // so return status directly without scanning database tables or host views.
+        if (isFreshV2Install || state.UpgradeCompleted)
+        {
+            return new UpgradeStatusDto
+            {
+                IsV1UpgradeDetected = state.IsV1UpgradeDetected,
+                IsFreshV2Install = isFreshV2Install,
+                SourceVersionLabel = state.SourceVersionLabel,
+                TargetVersionLabel = GetMerchelloAssemblyVersion(),
+                DetectedUtc = state.DetectedUtc,
+                UpgradeCompleted = state.UpgradeCompleted,
+                CompletedUtc = state.CompletedUtc,
+                UpgradeDismissed = state.UpgradeDismissed,
+                LegacyUnpaidInvoiceExpirationPaused = isJobPaused,
+                ShouldShowUpgradeWizard = false,
+                ShouldShowUpgradeBanner = false,
+            };
+        }
+
+        if (!state.IsV1UpgradeDetected)
+        {
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+            if (runtime.SetupCompleted)
+            {
+                return new UpgradeStatusDto
+                {
+                    IsV1UpgradeDetected = false,
+                    IsFreshV2Install = false,
+                    SourceVersionLabel = state.SourceVersionLabel,
+                    TargetVersionLabel = GetMerchelloAssemblyVersion(),
+                    DetectedUtc = state.DetectedUtc,
+                    UpgradeCompleted = false,
+                    CompletedUtc = state.CompletedUtc,
+                    UpgradeDismissed = state.UpgradeDismissed,
+                    LegacyUnpaidInvoiceExpirationPaused = isJobPaused,
+                    ShouldShowUpgradeWizard = false,
+                    ShouldShowUpgradeBanner = false,
+                };
+            }
+
+            bool hasExistingStoreData;
+            using (var scope = efCoreScopeProvider.CreateScope())
+            {
+                hasExistingStoreData = await scope.ExecuteWithContextAsync(async db =>
+                    await db.RootProducts.AsNoTracking().AnyAsync(ct) ||
+                    await db.Warehouses.AsNoTracking().AnyAsync(ct) ||
+                    await db.Suppliers.AsNoTracking().AnyAsync(ct));
+                scope.Complete();
+            }
+
+            if (!hasExistingStoreData)
+            {
+                return new UpgradeStatusDto
+                {
+                    IsV1UpgradeDetected = false,
+                    IsFreshV2Install = false,
+                    SourceVersionLabel = state.SourceVersionLabel,
+                    TargetVersionLabel = GetMerchelloAssemblyVersion(),
+                    DetectedUtc = state.DetectedUtc,
+                    UpgradeCompleted = false,
+                    CompletedUtc = state.CompletedUtc,
+                    UpgradeDismissed = state.UpgradeDismissed,
+                    LegacyUnpaidInvoiceExpirationPaused = isJobPaused,
+                    ShouldShowUpgradeWizard = false,
+                    ShouldShowUpgradeBanner = false,
+                };
+            }
+        }
+
+        var audit = await RunAuditCoreAsync(hydrateAllLegacyUnpaidInvoices: false, ct);
         return audit.Status;
     }
 
-    public async Task<UpgradeAuditReportDto> RunAuditAsync(CancellationToken ct = default)
+    public Task<UpgradeAuditReportDto> RunAuditAsync(CancellationToken ct = default) =>
+        RunAuditCoreAsync(hydrateAllLegacyUnpaidInvoices: true, ct);
+
+    private async Task<UpgradeAuditReportDto> RunAuditCoreAsync(
+        bool hydrateAllLegacyUnpaidInvoices,
+        CancellationToken ct)
     {
         var state = upgradeStateStore.GetState();
         var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
@@ -92,6 +174,7 @@ public sealed class UpgradeAssistantService(
         bool hasDigitalProducts;
         List<string> invoiceCurrencies;
         List<LegacyUnpaidInvoiceProjection> legacyUnpaidInvoices;
+        bool hasAnyLegacyUnpaidInvoices;
         List<ProviderConfigProjection> providerConfigs;
         List<PaymentProviderSetting> paymentProviderSettings;
         List<WebhookProjection> webhooks;
@@ -107,6 +190,7 @@ public sealed class UpgradeAssistantService(
                 hasDigitalProducts,
                 invoiceCurrencies,
                 legacyUnpaidInvoices,
+                hasAnyLegacyUnpaidInvoices,
                 providerConfigs,
                 paymentProviderSettings,
                 webhooks,
@@ -128,31 +212,32 @@ public sealed class UpgradeAssistantService(
                     .Take(25)
                     .ToListAsync(ct);
 
-                var rawUnpaidCandidates = await db.Invoices
-                    .AsNoTracking()
-                    .Include(i => i.Payments)
-                    .Include(i => i.Orders!)
-                    .AsSplitQuery()
-                    .Where(i => i.BasketId != null &&
-                                !i.IsDeleted &&
-                                !i.IsCancelled &&
-                                (i.PurchaseOrder == null || i.PurchaseOrder == "") &&
-                                !i.Payments!.Any())
-                    .OrderBy(i => i.DateCreated)
-                    .Select(i => new LegacyUnpaidInvoiceProjection
-                    {
-                        Id = i.Id,
-                        InvoiceNumber = i.InvoiceNumber,
-                        DateCreated = i.DateCreated,
-                        TotalInStoreCurrency = i.TotalInStoreCurrency ?? i.Total,
-                        ExtendedData = i.ExtendedData,
-                        OrderStatuses = i.Orders!.Select(o => o.Status).ToList(),
-                    })
-                    .ToListAsync(ct);
+                List<LegacyUnpaidInvoiceProjection> eligibleUnpaid;
+                bool anyEligibleUnpaid;
+                if (hydrateAllLegacyUnpaidInvoices)
+                {
+                    var rawUnpaidCandidates = await QueryLegacyUnpaidCandidates(db)
+                        .OrderBy(i => i.DateCreated)
+                        .Select(i => new LegacyUnpaidInvoiceProjection
+                        {
+                            Id = i.Id,
+                            InvoiceNumber = i.InvoiceNumber,
+                            DateCreated = i.DateCreated,
+                            TotalInStoreCurrency = i.TotalInStoreCurrency ?? i.Total,
+                            ExtendedData = i.ExtendedData,
+                        })
+                        .ToListAsync(ct);
 
-                var eligibleUnpaid = rawUnpaidCandidates
-                    .Where(IsEligibleForUnpaidExpiration)
-                    .ToList();
+                    eligibleUnpaid = rawUnpaidCandidates
+                        .Where(IsEligibleForUnpaidExpiration)
+                        .ToList();
+                    anyEligibleUnpaid = eligibleUnpaid.Count > 0;
+                }
+                else
+                {
+                    eligibleUnpaid = [];
+                    anyEligibleUnpaid = await HasAnyEligibleLegacyUnpaidInvoiceAsync(db, ct);
+                }
 
                 var providers = await db.ProviderConfigurations
                     .AsNoTracking()
@@ -213,6 +298,7 @@ public sealed class UpgradeAssistantService(
                     digitalProducts,
                     currencies,
                     eligibleUnpaid,
+                    anyEligibleUnpaid,
                     providers,
                     paymentSettings,
                     webhookRows,
@@ -272,7 +358,9 @@ public sealed class UpgradeAssistantService(
         var isJobPaused = upgradeStateStore.IsLegacyUnpaidInvoiceExpirationPaused();
         var legacyUnpaidSummary = new UpgradeLegacyUnpaidInvoicesSummaryDto
         {
-            Count = legacyUnpaidInvoices.Count,
+            Count = hydrateAllLegacyUnpaidInvoices
+                ? legacyUnpaidInvoices.Count
+                : (hasAnyLegacyUnpaidInvoices ? 1 : 0),
             OldestDateUtc = legacyUnpaidInvoices.Count > 0 ? legacyUnpaidInvoices.Min(i => i.DateCreated) : null,
             TotalAmount = legacyUnpaidInvoices.Sum(i => i.TotalInStoreCurrency),
             CurrencyCode = runtime.Merchello.StoreCurrencyCode,
@@ -469,7 +557,7 @@ public sealed class UpgradeAssistantService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var providerConfigs = await db.ProviderConfigurations.ToListAsync(ct);
                 foreach (var config in providerConfigs)
@@ -622,55 +710,86 @@ public sealed class UpgradeAssistantService(
         if (action == "exempt")
         {
             var now = DateTime.UtcNow;
-            using var scope = efCoreScopeProvider.CreateScope();
-            exemptedCount = await scope.ExecuteWithContextAsync(async db =>
+            var offset = 0;
+
+            while (true)
             {
-                var candidates = await db.Invoices
-                    .Include(i => i.Payments)
-                    .Include(i => i.Orders!)
-                    .AsSplitQuery()
-                    .Where(i => i.BasketId != null &&
-                                !i.IsDeleted &&
-                                !i.IsCancelled &&
-                                (i.PurchaseOrder == null || i.PurchaseOrder == "") &&
-                                !i.Payments!.Any())
-                    .ToListAsync(ct);
-
-                var updated = 0;
-                foreach (var invoice in candidates)
+                List<(Guid Id, Dictionary<string, object> ExtendedData)> page;
+                using (var readScope = efCoreScopeProvider.CreateScope())
                 {
-                    if (invoice.ExtendedData.ContainsKey(NotificationsPublishedKey))
+                    page = await readScope.ExecuteWithContextAsync(async db =>
                     {
-                        continue;
-                    }
+                        var rows = await QueryLegacyUnpaidCandidates(db)
+                            .OrderBy(i => i.DateCreated)
+                            .ThenBy(i => i.Id)
+                            .Skip(offset)
+                            .Take(LegacyUnpaidExemptBatchSize)
+                            .Select(i => new { i.Id, i.ExtendedData })
+                            .ToListAsync(ct);
 
-                    var hasFulfilledOrders = (invoice.Orders ?? []).Any(o =>
-                        o.Status is OrderStatus.Shipped or OrderStatus.PartiallyShipped or OrderStatus.Completed);
-                    if (hasFulfilledOrders)
-                    {
-                        continue;
-                    }
-
-                    invoice.ExtendedData[NotificationsPublishedKey] = true;
-                    invoice.DateUpdated = now;
-                    invoice.Notes.Add(new InvoiceNote
-                    {
-                        DateCreated = now,
-                        Author = "System",
-                        VisibleToCustomer = false,
-                        Description = "Exempted from automatic unpaid checkout invoice expiration during v1 -> v2 upgrade.",
+                        return rows.Select(r => (r.Id, r.ExtendedData)).ToList();
                     });
-                    updated++;
+                    readScope.Complete();
                 }
 
-                if (updated > 0)
+                if (page.Count == 0)
                 {
-                    await db.SaveChangesAsync(ct);
+                    break;
                 }
 
-                return updated;
-            });
-            scope.Complete();
+                offset += page.Count;
+
+                var batchIds = page
+                    .Where(r => !r.ExtendedData.ContainsKey(NotificationsPublishedKey))
+                    .Select(r => r.Id)
+                    .ToList();
+
+                if (batchIds.Count > 0)
+                {
+                    using var writeScope = efCoreScopeProvider.CreateScope();
+                    var batchUpdated = await writeScope.ExecuteWriteWithContextAsync(async db =>
+                    {
+                        var invoices = await db.Invoices
+                            .Where(i => batchIds.Contains(i.Id))
+                            .ToListAsync(ct);
+
+                        var updated = 0;
+                        foreach (var invoice in invoices)
+                        {
+                            if (invoice.ExtendedData.ContainsKey(NotificationsPublishedKey))
+                            {
+                                continue;
+                            }
+
+                            invoice.ExtendedData[NotificationsPublishedKey] = true;
+                            invoice.DateUpdated = now;
+                            invoice.Notes.Add(new InvoiceNote
+                            {
+                                DateCreated = now,
+                                Author = "System",
+                                VisibleToCustomer = false,
+                                Description = "Exempted from automatic unpaid checkout invoice expiration during v1 -> v2 upgrade.",
+                            });
+                            updated++;
+                        }
+
+                        if (updated > 0)
+                        {
+                            await db.SaveChangesAsync(ct);
+                        }
+
+                        return updated;
+                    });
+                    writeScope.Complete();
+
+                    exemptedCount += batchUpdated;
+                }
+
+                if (page.Count < LegacyUnpaidExemptBatchSize)
+                {
+                    break;
+                }
+            }
         }
 
         upgradeStateStore.MarkLegacyUnpaidInvoicesAcknowledged();
@@ -954,7 +1073,7 @@ public sealed class UpgradeAssistantService(
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var updated = await scope.ExecuteWithContextAsync(async db =>
+        var updated = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var supplier = await db.Suppliers.FirstOrDefaultAsync(s => s.Id == request.SupplierId, ct);
             if (supplier == null)
@@ -2282,20 +2401,58 @@ public sealed class UpgradeAssistantService(
         return true;
     }
 
-    private static bool IsEligibleForUnpaidExpiration(LegacyUnpaidInvoiceProjection invoice)
+    private static IQueryable<Invoice> QueryLegacyUnpaidCandidates(MerchelloDbContext db) =>
+        db.Invoices
+            .AsNoTracking()
+            .Where(i => i.BasketId != null &&
+                        !i.IsDeleted &&
+                        !i.IsCancelled &&
+                        (i.PurchaseOrder == null || i.PurchaseOrder == "") &&
+                        !i.Payments!.Any() &&
+                        !i.Orders!.Any(o =>
+                            o.Status == OrderStatus.Shipped ||
+                            o.Status == OrderStatus.PartiallyShipped ||
+                            o.Status == OrderStatus.Completed));
+
+    private static async Task<bool> HasAnyEligibleLegacyUnpaidInvoiceAsync(
+        MerchelloDbContext db,
+        CancellationToken ct)
     {
-        if (invoice.ExtendedData.ContainsKey(NotificationsPublishedKey))
+        var offset = 0;
+        while (true)
         {
-            return false;
-        }
+            var page = await QueryLegacyUnpaidCandidates(db)
+                .OrderBy(i => i.DateCreated)
+                .ThenBy(i => i.Id)
+                .Skip(offset)
+                .Take(LegacyUnpaidStatusProbePageSize)
+                .Select(i => i.ExtendedData)
+                .ToListAsync(ct);
 
-        if (invoice.OrderStatuses.Any(s => s is OrderStatus.Shipped or OrderStatus.PartiallyShipped or OrderStatus.Completed))
-        {
-            return false;
-        }
+            if (page.Count == 0)
+            {
+                return false;
+            }
 
-        return true;
+            if (page.Any(data => !data.ContainsKey(NotificationsPublishedKey)))
+            {
+                return true;
+            }
+
+            if (page.Count < LegacyUnpaidStatusProbePageSize)
+            {
+                return false;
+            }
+
+            offset += page.Count;
+        }
     }
+
+    private static string GetMerchelloAssemblyVersion() =>
+        typeof(UpgradeAssistantService).Assembly.GetName().Version?.ToString(3) ?? "2.0.0";
+
+    private static bool IsEligibleForUnpaidExpiration(LegacyUnpaidInvoiceProjection invoice) =>
+        !invoice.ExtendedData.ContainsKey(NotificationsPublishedKey);
 
     private static bool IsValidFingerprintSyntax(string fingerprint)
     {
@@ -2356,7 +2513,6 @@ public sealed class UpgradeAssistantService(
         public DateTime DateCreated { get; init; }
         public decimal TotalInStoreCurrency { get; init; }
         public Dictionary<string, object> ExtendedData { get; init; } = [];
-        public List<OrderStatus> OrderStatuses { get; init; } = [];
     }
 
     private sealed class ProviderConfigProjection

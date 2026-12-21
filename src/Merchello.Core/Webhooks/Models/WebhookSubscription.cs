@@ -107,6 +107,22 @@ public class WebhookSubscription
     public string? LastErrorMessage { get; set; }
 
     /// <summary>
+    /// Count of consecutive failed non-test deliveries (reset to 0 on any successful delivery or manual re-enable).
+    /// Used by the auto-disable circuit breaker to stop hammering dead endpoints.
+    /// </summary>
+    public int ConsecutiveFailures { get; set; }
+
+    /// <summary>
+    /// UTC timestamp when the circuit breaker automatically disabled this subscription due to repeated failures.
+    /// </summary>
+    public DateTime? AutoDisabledAtUtc { get; set; }
+
+    /// <summary>
+    /// Human-readable reason recorded when the circuit breaker automatically disabled this subscription.
+    /// </summary>
+    public string? AutoDisabledReason { get; set; }
+
+    /// <summary>
     /// When this subscription was created.
     /// </summary>
     public DateTime DateCreated { get; set; } = DateTime.UtcNow;

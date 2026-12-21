@@ -200,7 +200,7 @@ export function parseOrderTermsTokens(
   t: CheckoutTranslator = defaultTranslate,
 ): TermsSegment[] {
   const source = text?.trim() || t("checkout.agreeToTermsDefault", "I agree to the terms and conditions");
-  const regex = /\{(\w+):([^}]+)\}/g;
+  const regex = /\{([\w-]+):([^}]+)\}/g;
   const segments: TermsSegment[] = [];
   let lastIndex = 0;
 
@@ -275,6 +275,7 @@ export function validateDeliveryDateSelection(
   option: CheckoutShippingOptionDto,
   now: Date = new Date(),
   t: CheckoutTranslator = defaultTranslate,
+  locale?: string,
 ): string | null {
   if (!isoDate) {
     return null;
@@ -293,8 +294,16 @@ export function validateDeliveryDateSelection(
       const localDate = new Date(parts[0], parts[1] - 1, parts[2]);
       const dayOfWeek = localDate.getDay();
       if (!constraints.allowedDaysOfWeek.includes(dayOfWeek)) {
-        const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-        const allowedNames = constraints.allowedDaysOfWeek.map((d) => dayNames[d]).join(", ");
+        const fallbackDayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+        let formatter: Intl.DateTimeFormat | null = null;
+        try {
+          formatter = new Intl.DateTimeFormat(locale || undefined, { weekday: "short", timeZone: "UTC" });
+        } catch {
+          formatter = null;
+        }
+        const allowedNames = constraints.allowedDaysOfWeek
+          .map((d) => (formatter ? formatter.format(new Date(Date.UTC(2024, 0, 7 + d))) : fallbackDayNames[d]))
+          .join(", ");
         return t("checkout.deliveryDateAllowedDaysError", "Delivery is available on: {0}.", allowedNames);
       }
     }

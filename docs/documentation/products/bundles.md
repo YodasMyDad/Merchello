@@ -3,7 +3,7 @@ title: Product Bundles & Composite Kits
 description: Sell fixed kits and configurable component bundles with dynamic warehouse floor-stock calculation, atomic component inventory reservation, COGS rollups, cycle validation, and exploded packing slips.
 ---
 
-# Product Bundles &amp; Composite Kits
+# Product Bundles & Composite Kits
 
 <p class="merch-lead">
   Sell gift sets, starter kits, and multi-SKU bundles without overselling individual components. Merchello computes live warehouse availability dynamically from component stock, atomically reserves every component SKU on checkout, rolls up live COGS, and explodes component pick lines onto Packing Slips and Pick Lists.
@@ -21,13 +21,13 @@ description: Sell fixed kits and configurable component bundles with dynamic war
 <figcaption><strong>Product Bundle &amp; Kit Configuration:</strong> Choose <code>Explode Components</code> or <code>Pre-Packed</code>, pick component variants via the built-in Product Picker, and monitor live Component COGS rollup automatically.</figcaption>
 </figure>
 
-## Dynamic Floor-Stock &amp; Fulfilment Flow
+## Dynamic Floor-Stock & Fulfilment Flow
 
 ```mermaid
 flowchart LR
     B["Bundle SKU: Starter Kit<br/>(2x Coffee Bag + 1x Mug)"] --> Stock["Dynamic Stock Calculator<br/>Coffee: 11 avail → floor(11/2) = 5<br/>Mug: 8 avail → floor(8/1) = 8<br/>Bundle Available = min(5, 8) = 5"]
     Stock --> Inv["IInventoryService (ExplodeComponents)<br/>Atomically reserves 2x Coffee + 1x Mug<br/>Emits linked InventoryMovements"]
-    Inv --> Doc["PDF Packing Slip &amp; Pick List<br/>Renders component SKUs + quantities<br/>for warehouse pickers"]
+    Inv --> Doc["PDF Packing Slip & Pick List<br/>Renders component SKUs + quantities<br/>for warehouse pickers"]
 ```
 
 ## Two Fulfilment Modes (`BundleFulfilmentMode`)
@@ -35,16 +35,16 @@ flowchart LR
 | Mode | Enum Value | When to Use | Inventory Behavior |
 | --- | :---: | --- | --- |
 | **`PrePacked`** | `0` | Kits already boxed on the shelf under their own barcode | Tracks stock directly on the bundle SKU's own `ProductWarehouse` rows. |
-| **`ExplodeComponents`** | `1` | Kits picked on demand from individual component bins | Computes available quantity live from component stock across warehouses, atomically reserves/allocates/releases components via `IInventoryService`, and explodes pick lines onto Packing Slips &amp; 3PL payloads. |
+| **`ExplodeComponents`** | `1` | Kits picked on demand from individual component bins | Computes available quantity live from component stock across warehouses, atomically reserves/allocates/releases components via `IInventoryService`, and explodes pick lines onto Packing Slips & 3PL payloads. |
 
 ## Merchant Setup (Backoffice First)
 
-1. Open any product under **Merchello &rarr; Catalog &amp; Marketing &rarr; Products** (select the target variant if the product has multiple variants) and scroll to **Product Bundle &amp; Kit Configuration**.
+1. Open any product under **Merchello → Catalog & Marketing → Products** (select the target variant if the product has multiple variants) and scroll to **Product Bundle & Kit Configuration**.
 2. Enable **This product is a Bundle / Kit** and choose **Pre-Packed** or **Explode Components**.
 3. Click **Select Component Products** to choose component variants from Merchello's built-in Product Picker modal (self and already-added variants are excluded automatically), then set **Qty**, optional **Optional** toggle, and optional **Price Adjustment** per row.
 4. Review the live **Component COGS** rollup and click **Save Bundle Configuration**.
 
-### Graph &amp; Validation Rules
+### Graph & Validation Rules
 
 `ProductBundleService` automatically guards against broken bundle graphs:
 
@@ -52,12 +52,12 @@ flowchart LR
 - Direct self-inclusion (`ComponentProductId == productId`) and indirect cycles (`A -> B -> A`, checked via BFS) are rejected with clear validation messages.
 - Nested leaf resolution (`ResolveLeafComponentQuantitiesAsync`) tracks per-branch paths and caps expansion at `256` nodes.
 
-## Developer Usage (C# &amp; Admin API)
+## Developer Usage (C# & Admin API)
 
 ### Backoffice API (`ProductsApiController`)
 
-- `GET /umbraco/api/v1/products/{productId:guid}/bundle-components?warehouseId={optional}` &rarr; returns `ProductBundleConfigDto` (`ProductId`, `IsBundle`, `FulfilmentMode`, `ComputedComponentCogs`, `ComputedAvailableStock`, `Components`).
-- `PUT /umbraco/api/v1/products/{productId:guid}/bundle-components` with `SaveProductBundleConfigDto` (`IsBundle`, `FulfilmentMode`, `Components`) &rarr; saves and returns the recalculated `ProductBundleConfigDto`.
+- `GET /umbraco/api/v1/products/{productId:guid}/bundle-components?warehouseId={optional}` → returns `ProductBundleConfigDto` (`ProductId`, `IsBundle`, `FulfilmentMode`, `ComputedComponentCogs`, `ComputedAvailableStock`, `Components`).
+- `PUT /umbraco/api/v1/products/{productId:guid}/bundle-components` with `SaveProductBundleConfigDto` (`IsBundle`, `FulfilmentMode`, `Components`) → saves and returns the recalculated `ProductBundleConfigDto`.
 
 ### C# Service (`IProductBundleService`)
 
@@ -93,4 +93,4 @@ var pickLines = await productBundleService.ExplodeBundleAsync(
 
 ## Related Guides
 
-- [Inventory and Stock](inventory-and-stock.md) &middot; [Custom Order Statuses &amp; Print/Export Documents](../orders/custom-statuses-and-documents.md) &middot; [Variants, Options, and Add-ons](variants-and-options.md)
+- [Inventory and Stock](inventory-and-stock.md) · [Custom Order Statuses & Print/Export Documents](../orders/custom-statuses-and-documents.md) · [Variants, Options, and Add-ons](variants-and-options.md)

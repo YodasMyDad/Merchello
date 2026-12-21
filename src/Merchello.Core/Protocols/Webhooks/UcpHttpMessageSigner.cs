@@ -69,6 +69,7 @@ public class UcpHttpMessageSigner(
         AddOptionalHeaderComponent(request, ProtocolHeaders.IdempotencyKey, "idempotency-key", coveredComponents, values);
         AddOptionalHeaderComponent(request, ProtocolHeaders.WebhookId, "webhook-id", coveredComponents, values);
         AddOptionalHeaderComponent(request, ProtocolHeaders.WebhookTimestamp, "webhook-timestamp", coveredComponents, values);
+        AddOptionalHeaderComponent(request, Constants.MultiStore.StoreHeaderName, Constants.MultiStore.StoreHeaderName.ToLowerInvariant(), coveredComponents, values);
 
         if (bodyBytes.Length > 0)
         {
@@ -182,6 +183,11 @@ public class UcpHttpMessageSigner(
         if (TryGetCombinedHeader(request.Headers, ProtocolHeaders.IdempotencyKey, out _))
         {
             requiredComponents.Add("idempotency-key");
+        }
+
+        if (TryGetCombinedHeader(request.Headers, Constants.MultiStore.StoreHeaderName, out _))
+        {
+            requiredComponents.Add(Constants.MultiStore.StoreHeaderName.ToLowerInvariant());
         }
 
         if (hasBody)
@@ -765,12 +771,29 @@ public class UcpHttpMessageSigner(
                 StatusCodes.Status401Unauthorized);
         }
 
-        var rawInputMembers = SplitRawDictionaryMembers(signatureInputHeader);
-        if (rawInputMembers.Count == 0)
+        var rawSignatureMembers = SplitRawDictionaryMembers(signatureHeader);
+        if (rawSignatureMembers.Count == 0 || HasDuplicateDictionaryLabels(rawSignatureMembers))
         {
             return UcpHttpSignatureVerificationResult.Failed(
                 ProtocolErrorCodes.SignatureInvalid,
-                "Empty RFC 9421 Signature-Input dictionary.",
+                "Duplicate or malformed signature label in RFC 9421 Signature header.",
+                StatusCodes.Status401Unauthorized);
+        }
+
+        var rawInputMembers = SplitRawDictionaryMembers(signatureInputHeader);
+        if (rawInputMembers.Count == 0 || HasDuplicateDictionaryLabels(rawInputMembers))
+        {
+            return UcpHttpSignatureVerificationResult.Failed(
+                ProtocolErrorCodes.SignatureInvalid,
+                "Duplicate or malformed signature label in RFC 9421 Signature-Input header.",
+                StatusCodes.Status401Unauthorized);
+        }
+
+        if (rawInputMembers.Count != parsedInputDict.Count || rawSignatureMembers.Count != signatureDict.Count)
+        {
+            return UcpHttpSignatureVerificationResult.Failed(
+                ProtocolErrorCodes.SignatureInvalid,
+                "Inconsistent RFC 9421 signature dictionary member count.",
                 StatusCodes.Status401Unauthorized);
         }
 
@@ -783,7 +806,14 @@ public class UcpHttpMessageSigner(
         // Evaluate all candidate signatures per RFC 9421 §4.3 (succeed if ANY candidate validates)
         foreach (var (label, rawParamsValue) in rawInputMembers)
         {
-            if (!parsedInputDict.TryGetValue(label, out var inputEntry) ||
+            // Re-parse the exact raw member individually so parameter validation and @signature-params hashing
+            // are guaranteed to operate on the identical member with zero parser differential.
+            var memberParseError = SfvParser.ParseDictionary($"{label}={rawParamsValue}", out var memberDict);
+            if (memberParseError != null ||
+                memberDict == null ||
+                memberDict.Count != 1 ||
+                !memberDict.TryGetValue(label, out var inputEntry) ||
+                !parsedInputDict.ContainsKey(label) ||
                 !signatureDict.TryGetValue(label, out var sigEntry) ||
                 sigEntry.Value is not ReadOnlyMemory<byte> rawSigBytes)
             {
@@ -1051,15 +1081,17 @@ public class UcpHttpMessageSigner(
         }
 
         var members = SplitRawDictionaryMembers(rawHeader);
+        string? matchedValue = null;
         foreach (var (memberKey, memberRawVal) in members)
         {
+            // RFC 8941 §4.2.2 dictionary duplicate-key semantics: last-key-wins
             if (string.Equals(memberKey, component.DictionaryKey, StringComparison.Ordinal))
             {
-                return memberRawVal;
+                matchedValue = memberRawVal;
             }
         }
 
-        return null;
+        return matchedValue;
     }
 
     private static string? ResolveResponseComponentValue(
@@ -1083,15 +1115,31 @@ public class UcpHttpMessageSigner(
         }
 
         var members = SplitRawDictionaryMembers(rawHeader);
+        string? matchedValue = null;
         foreach (var (memberKey, memberRawVal) in members)
         {
+            // RFC 8941 §4.2.2 dictionary duplicate-key semantics: last-key-wins
             if (string.Equals(memberKey, component.DictionaryKey, StringComparison.Ordinal))
             {
-                return memberRawVal;
+                matchedValue = memberRawVal;
             }
         }
 
-        return null;
+        return matchedValue;
+    }
+
+    private static bool HasDuplicateDictionaryLabels(List<(string Label, string RawValue)> members)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (label, _) in members)
+        {
+            if (!seen.Add(label))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static void AddOptionalHeaderComponent(

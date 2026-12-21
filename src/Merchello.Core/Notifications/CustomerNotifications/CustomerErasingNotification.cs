@@ -16,4 +16,7 @@ public class CustomerErasingNotification(
     public Customer Customer => Entity;
 
     public EraseCustomerParameters Parameters { get; } = parameters;
+
+    /// <inheritdoc />
+    public override bool FailClosedOnHandlerError => true;
 }

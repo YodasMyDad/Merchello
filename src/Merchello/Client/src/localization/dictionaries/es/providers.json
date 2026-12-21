@@ -35,7 +35,34 @@
     "providersDiscoveredHint": "Los proveedores se detectan automáticamente a partir de los paquetes instalados.",
     "saved": "Guardado",
     "unexpectedError": "Error inesperado",
-    "unexpectedErrorOccurred": "Se ha producido un error inesperado."
+    "unexpectedErrorOccurred": "Se ha producido un error inesperado.",
+    "hideNamed": "Ocultar %0%",
+    "restrictedAllStoresBody": "Tu cuenta no tiene acceso a la configuración global predeterminada de proveedores. Selecciona una de tus tiendas asignadas a continuación para ver o configurar las anulaciones específicas de esa tienda.",
+    "showNamed": "Mostrar %0%",
+    "storeOverrideSecretsHeadline": "Creando una anulación de tienda",
+    "storeOverrideSecretsMessage": "Los secretos globales heredados nunca se copian en las anulaciones de tienda. Introduce las credenciales de esta tienda antes de guardar.",
+    "overviewHeadline": "Categorías de proveedores",
+    "overviewIntro": "Seleccione una categoría de proveedor abajo o despliegue Proveedores en la barra lateral para configurar integraciones, credenciales y pruebas.",
+    "overviewPaymentsDesc": "Conecte pasarelas de pago, monederos exprés, guardado de tarjetas y métodos de pago en el checkout.",
+    "overviewShippingDesc": "Configure proveedores de tarifas de envío en tiempo real como FedEx, UPS o plugins de tarifa plana.",
+    "overviewTaxDesc": "Elija entre tablas fiscales manuales integradas o proveedores de cálculo de impuestos en tiempo real.",
+    "overviewExchangeRatesDesc": "Automatice los tipos de cambio multidivisa para precios de presentación e informes.",
+    "overviewAddressLookupDesc": "Active el autocompletado de direcciones y la validación de códigos postales en el checkout.",
+    "overviewFulfilmentDesc": "Integre almacenes 3PL, flujos de cumplimiento de proveedores y webhooks automáticos de envío.",
+    "overviewReviewsDesc": "Seleccione reseñas nativas de Merchello o sincronice con plataformas de reseñas externas.",
+    "overviewSearchDesc": "Configure motores de búsqueda del catálogo, estado de indexación y reconstrucción del índice.",
+    "overviewActiveSingle": "Activo: %0%",
+    "overviewEnabledList": "%0% habilitados (%1%)",
+    "overviewEnabledListMore": "%0% habilitados (%1% +%2%)",
+    "scopeGlobal": "Global",
+    "scopeStoreOverride": "Anulación de tienda",
+    "scopeInheritsGlobal": "Hereda global",
+    "categoryGlobalHeadline": "%0% — Global",
+    "categoryStoreOverridesHeadline": "%0% — %1% (Anulaciones de tienda)",
+    "categoryGlobalDefaultsHeadline": "%0% — Valores globales",
+    "enterpriseModeRequiredHeadline": "Se requiere el modo Enterprise",
+    "enterpriseModeRequiredBody": "Los proveedores de cumplimiento están disponibles en modo Enterprise (multialmacén). Cambie esta tienda al modo Enterprise en Configuración o elija otra categoría.",
+    "backToProviders": "Todos los proveedores"
   },
   "merchelloPayments": {
     "loadingProviders": "Cargando proveedores de pago...",
@@ -421,6 +448,9 @@
     "requiresCredentials": "Requiere credenciales",
     "noCredentialsRequired": "No requiere credenciales",
     "connectionSuccess": "Conexión con el proveedor realizada correctamente",
-    "testInstructions": "Ejecuta una prueba para confirmar que este proveedor puede conectarse y devolver sugerencias de direcciones. Esto no almacena ningún dato del cliente."
+    "testInstructions": "Ejecuta una prueba para confirmar que este proveedor puede conectarse y devolver sugerencias de direcciones. Esto no almacena ningún dato del cliente.",
+    "configureBeforeActivatingHeadline": "Configuración obligatoria",
+    "configureBeforeActivatingMessage": "Configura las credenciales de %0% antes de activarlo para finalizar compra.",
+    "setupRequired": "Configuración obligatoria"
   }
 }

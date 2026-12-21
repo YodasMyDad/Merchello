@@ -99,6 +99,23 @@ public class CustomOrderStatusesApiController(
         return Ok(MapToDto(result.ResultObject));
     }
 
+    [HttpPut("custom-order-statuses/reorder")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> ReorderCustomOrderStatuses(
+        [FromBody] ReorderCustomOrderStatusesDto dto,
+        CancellationToken ct = default)
+    {
+        var result = await customOrderStatusService.ReorderAsync(dto.OrderedIds ?? [], ct);
+        if (!result.Success)
+        {
+            return BadRequest(result.Messages.FirstOrDefault()?.Message ?? "Unable to reorder custom order statuses.");
+        }
+
+        return NoContent();
+    }
+
     [HttpDelete("custom-order-statuses/{id:guid}")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]

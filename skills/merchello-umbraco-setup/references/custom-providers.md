@@ -1,6 +1,6 @@
 # Custom Provider Templates & Assembly Registration
 
-Merchello auto-discovers 17 plugin interfaces via `ExtensionManager`. If custom plugins live in an external class library not yet loaded at startup, pass an `IEnumerable<Assembly>` in `Program.cs`:
+Merchello auto-discovers 18 plugin interfaces via `ExtensionManager`. If custom plugins live in an external class library not yet loaded at startup, pass an `IEnumerable<Assembly>` in `Program.cs` (or register it from a companion `IComposer` via `AssemblyManager.AddAssembly(assembly)`):
 
 ```csharp
 builder.CreateUmbracoBuilder()
@@ -83,5 +83,6 @@ public class AcmePaymentProvider : PaymentProviderBase
 - **Fulfilment (`IFulfilmentProvider` / `FulfilmentProviderBase`):** Implement `SubmitOrderAsync`, `CancelOrderAsync`, `ValidateWebhookAsync`, and `ProcessWebhookAsync`; webhook deduplication is handled via `IFulfilmentService.TryLogWebhookAsync(...)`.
 - **Discount Rules (`IDiscountRuleProvider`):** Implement `Evaluate(DiscountRuleEvaluationContext)` (set `IsLineItemRule = true` for sequential `FUNNEL` filtering) to add custom predicates to composable `ALL`/`ANY`/`FUNNEL` discount trees.
 - **Price & Amount Adjusters (`IPriceAdjuster` / `IAmountAdjuster`):** Implement `ApplyPriceAdjustmentsAsync` (pre-tax line/subtotal) or `ApplyAmountAdjustmentsAsync` (post-tax payable total) with audit metadata in `IPriceAdjusterPipeline`.
-- **Search (`ISearchProvider` / `SearchProviderBase`):** Implement `SearchAsync`, `SuggestAsync`, `IndexProductAsync`, `RemoveProductAsync`, `RebuildIndexAsync`, and `GetStatsAsync` to plug in Algolia, Meilisearch, Typesense, or Azure AI Search.
-- **DataSync Import (`IImportSourceAdapter`):** Implement `CanDetect`, `SuggestMappings`, and optional `PullFromApiAsync` to ingest external platform exports or APIs into Merchello's staged DataSync workbench.
+- **Search (`ISearchProvider` / `SearchProviderBase`):** Implement `SearchAsync`, `SuggestAsync`, `IndexProductAsync`, `RemoveProductAsync`, `RebuildIndexAsync`, and `GetStatsAsync` to plug in Algolia, Meilisearch, Typesense, or Azure AI Search (Merchello ships Database, Lucene BM25, and optional `Umbraco.Community.Merchello.Search`).
+- **Reviews (`IReviewProvider` / `ReviewProviderBase`):** Implement `GetProductSummaryAsync`, `GetProductReviewsAsync`, `GetStoreReviewsAsync`, `SendInvitationAsync`, and `TestConnectionAsync` to plug in third-party review platforms alongside the 4 built-in providers (`merchello`, `trustpilot`, `reviews-io`, `feefo`).
+- **DataSync Import (`IImportSourceAdapter`):** Implement `CanDetect`, `SuggestMappings`, and optional `PullFromApiAsync` to ingest external platform exports or APIs into Merchello's staged DataSync workbench (5 built-in adapters across 6 entities: Products, Inventory, Customers, Orders, Shipping, Reviews).

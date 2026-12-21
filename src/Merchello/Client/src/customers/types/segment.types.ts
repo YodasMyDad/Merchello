@@ -173,6 +173,41 @@ export interface CriteriaFieldMetadataDto {
   description: string;
   valueType: CriteriaValueType;
   supportedOperators: string[];
+  inputHint?: string | null;
+  category?: string | null;
+  isDeprecated?: boolean;
+}
+
+export interface SegmentLookupOptionDto {
+  value: string;
+  label: string;
+}
+
+export interface SegmentCriteriaOptionsDto {
+  countries: SegmentLookupOptionDto[];
+  tags: string[];
+  collections: SegmentLookupOptionDto[];
+  cultures: SegmentLookupOptionDto[];
+  currencies: string[];
+  channels: string[];
+}
+
+export interface PreviewSegmentCriteriaRequestDto {
+  criteria: SegmentCriteriaDto[];
+  matchMode: SegmentMatchMode;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface SegmentCriteriaPreviewResponseDto {
+  items: CustomerPreviewDto[];
+  statistics: SegmentStatisticsDto;
+  page: number;
+  pageSize: number;
+  totalItems: number;
+  totalPages: number;
+  isValid: boolean;
+  errors: string[];
 }
 
 /**

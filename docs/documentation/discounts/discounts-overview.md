@@ -31,17 +31,18 @@ Merchello supports code-based and automatic discounts across four categories —
 - **`AmountOffProducts`:** Line-by-line via `DiscountTargetRule` (`IsExclusion` supported) across [`DiscountTargetType`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Models/DiscountTargetType.cs): `AllProducts`, `SpecificProducts` (`ProductId`/`ProductRootId`), `Collections`, `ProductFilters`, `ProductTypes`, `Suppliers`, `Warehouses`.
 - **`AmountOffOrder`:** Fixed or percentage off running order subtotal.
 - **`BuyXGetY`:** Evaluated by [`IBuyXGetYCalculator`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Services/Interfaces/IBuyXGetYCalculator.cs) via `DiscountBuyXGetYConfig`: `BuyXTriggerType` (`MinimumQuantity`/`MinimumPurchaseAmount`), buy/get `DiscountTargetType` rules, `DiscountValueType`, `BuyXGetYSelectionMethod` (`Cheapest`/`MostExpensive`), and `PerOrderUsageLimit`.
-- **`FreeShipping`:** Uses `DiscountFreeShippingConfig` (`FreeShippingCountryScope`: `AllCountries`/`SelectedCountries`/`ExcludedCountries`; optional `ExcludeRatesOverAmount`/`ExcludeRatesOverValue`; optional `AllowedShippingOptionIds`). On multi-group baskets, **every** `DiscountContext.SelectedShippingOptionIds` entry must be allowed (no partial match).
-- **Priority &amp; stacking:** Combinable discounts sort by `Priority` (lower runs first, default `1000`) against a running subtotal. Two discounts stack only when **both** permit combining with each other's category (`CanCombineWithProductDiscounts`, `CanCombineWithOrderDiscounts`, `CanCombineWithShippingDiscounts`).
+- **`FreeShipping` (Full, Percentage, Fixed & Multi-Warehouse):** Uses `DiscountFreeShippingConfig` (`FreeShippingCountryScope`: `AllCountries`/`SelectedCountries`/`ExcludedCountries`; optional `ExcludeRatesOverAmount`/`ExcludeRatesOverValue`; optional `AllowedShippingOptionIds`) with `DiscountValueType.Free` (`100%` off), `Percentage` (e.g. `50%` off shipping), or `FixedAmount` (e.g. `$10` off shipping). On multi-warehouse baskets, Merchello evaluates `AllowedShippingOptionIds` and `ExcludeRatesOverAmount` **per shipping group** so eligible warehouse shipments are discounted without all-or-nothing rejection.
+- **Caps, First-Order-Only & Channel/Market Scoping:** Set `MaxDiscountAmount` to cap maximum savings on any category (proportionally scaled across product/BXGY lines), toggle `FirstOrderOnly = true` to restrict promotions to first-time buyers (enforced by both `CustomerId` and normalized guest email while ignoring cancelled/deleted orders and the active basket's unpaid invoice), and optionally scope discounts to `AllowedChannels` (`web`, `ucp`, `draft`, `api`, `pos`) and/or `AllowedMarketIds`.
+- **Priority vs. Best Discount Wins (`MerchelloStore.DiscountSelectionMode`):** Configure conflict resolution in **Merchello → Configuration → Store Settings → General & Policies → Store & Currency**: **`Priority`** *(default)* evaluates compatible discounts by ascending `Priority` (lower runs first, default `1000`); **`BestDiscountWins`** evaluates valid combinable subsets and automatically applies the combination that saves the shopper the most money. Two discounts stack only when **both** permit combining with each other's category (`CanCombineWithProductDiscounts`, `CanCombineWithOrderDiscounts`, `CanCombineWithShippingDiscounts`).
 - **Store-scoped promo codes:** In multi-store setups, discounts are scoped per store so two stores can run identical promo codes (e.g. `WELCOME10`) with completely independent rules and values.
 
-## Composable Rules, Coupon Pools, Tiers &amp; Fee Waivers
+## Composable Rules, Coupon Pools, Tiers & Fee Waivers
 
 Beyond basic product/order/BXGY/free-shipping promotions, Merchello includes enterprise promotion primitives directly on `Discount`:
 
 ### 1. Composable Rule Trees (`DiscountRuleNode` / `DiscountRuleGroupOperator`)
 
-Compose nested **`All` (`0`)**, **`Any` (`1`)**, and **`Funnel` (`2`)** rule groups with optional `Negate` inversion across **5 built-in `IDiscountRuleProvider`s** (`GET /umbraco/api/v1/discounts/rule-providers`): `country`, `line-item-property`, `order-property`, `payment-method`, and `shipping-method`—plus any custom C# rule provider ([Discount Rules, Adjusters &amp; Adapters](../extending/discount-rules-and-adapters.md)):
+Compose nested **`All` (`0`)**, **`Any` (`1`)**, and **`Funnel` (`2`)** rule groups with optional `Negate` inversion across **5 built-in `IDiscountRuleProvider`s** (`GET /umbraco/api/v1/discounts/rule-providers`): `country`, `line-item-property`, `order-property`, `payment-method`, and `shipping-method`—plus any custom C# rule provider ([Discount Rules, Adjusters & Adapters](../extending/discount-rules-and-adapters.md)):
 
 ```json
 {
@@ -56,20 +57,30 @@ Compose nested **`All` (`0`)**, **`Any` (`1`)**, and **`Funnel` (`2`)** rule gro
 
 ### 2. Multi-Bracket Spend / Quantity Tiers (`DiscountTier`)
 
-Configure stepped rewards on `Discount.Tiers` (`TieredConfigJson`) using `MinThreshold`, optional `MaxThreshold`, `ValueType` (`Percentage` or `FixedAmount`), and `Value` (for example, spend `$100` &rarr; 10% off, spend `$250` &rarr; 20% off, spend `$500+` &rarr; 30% off).
+Configure stepped rewards on `Discount.Tiers` (`TieredConfigJson`) using `MinThreshold`, optional `MaxThreshold`, `ValueType` (`Percentage` or `FixedAmount`), and `Value` (for example, spend `$100` → 10% off, spend `$250` → 20% off, spend `$500+` → 30% off).
 
 ### 3. Bulk Single-Use Coupon Pools (`DiscountCouponCode`)
 
 Enable `IsBulkCodePool = true` to generate thousands of unique, single-use promotional codes under one campaign (`DiscountsApiController`):
 
-- `POST /umbraco/api/v1/discounts/{id}/bulk-codes` (`GenerateBulkCouponCodesDto` — prefix, count, length, optional `batchName`)
+- `POST /umbraco/api/v1/discounts/{id}/bulk-codes` (`GenerateBulkCouponCodesDto` — prefix, count, length, `maxRedemptions`, `expiresAtUtc`, optional `batchName`)
 - `GET /umbraco/api/v1/discounts/{id}/bulk-codes?page=&pageSize=&batchName=&redeemedOnly=`
+- `GET /umbraco/api/v1/discounts/{id}/bulk-codes/export?batchName=&redeemedOnly=` *(keyset-streamed UTF-8 BOM CSV with spreadsheet formula neutralization — exports tens of thousands of codes with constant memory)*
 - `DELETE /umbraco/api/v1/discounts/{id}/bulk-codes/{codeId}`
 
-### 4. Payment Method Fee Waivers &amp; Google Feed Promotions
+### 4. Payment Method Fee Waivers & Google Feed Promotions
 
-- **Payment Fee Waivers (`DiscountRewardType.PaymentFee = 10`):** Set `RewardType = DiscountRewardType.PaymentFee` (instead of `Standard = 0`) to waive or reduce a gateway surcharge (`LineItemType.PaymentFee = 50`) for VIP segments or orders above a threshold ([Payment System &amp; Method Fees](../payments/payment-system-overview.md)).
+- **Payment Fee Waivers (`DiscountRewardType.PaymentFee = 10`):** Set `RewardType = DiscountRewardType.PaymentFee` (instead of `Standard = 0`) to waive or reduce a gateway surcharge (`LineItemType.PaymentFee = 50`) for VIP segments or orders above a threshold ([Payment System & Method Fees](../payments/payment-system-overview.md)).
 - **Google Merchant Center Promotions:** Set `ShowInFeed = true` and `FeedPromotionName` to automatically publish eligible discounts into your Google Promotions XML feed ([Product Feeds Overview](../product-feeds/product-feeds-overview.md)).
+
+## Shareable Discount Links
+
+Merchello supports frictionless campaign URLs that capture a promotional code before the shopper even adds items to their basket ([`DiscountLinkController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/DiscountLinkController.cs), [`DiscountLinkMiddleware.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Middleware/DiscountLinkMiddleware.cs), [`PendingDiscountCodeService.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Services/PendingDiscountCodeService.cs)):
+
+- **Dedicated redirect route:** `GET /discount/{code}` (plus store-prefixed `/{storePrefix}/discount/{code}` and `/{storePrefix1}/{storePrefix2}/discount/{code}`) stores the code, applies it immediately if the shopper already has a non-empty basket, and redirects to a validated local `?redirect=` / `?returnUrl=` destination (defaulting to the store home URL). Arbitrary unconfigured prefixes return `404` so CMS routes are never shadowed.
+- **Query-parameter capture (`?discount=CODE`):** `DiscountLinkMiddleware` intercepts `?discount=CODE` on `GET` storefront page requests, persists the code, applies it to any existing basket, and issues a `302` redirect stripping `discount` from the URL while preserving all other query parameters (`Cache-Control: no-store`).
+- **Signed pending cookie & DTO visibility:** Codes are persisted for **7 days** in a Data Protection-signed, store-partitioned `HttpOnly` cookie (`Merchello.PendingDiscount`) and automatically applied as soon as eligible items are added to the basket (permanently invalid/expired/exhausted codes clear automatically; unmet minimum-spend codes remain pending). Active pending codes are exposed as `pendingDiscountCode` on `StorefrontContextDto`, `StorefrontBasketDto`, `CheckoutBasketDto`, `CheckoutStateDto`, `InitializeCheckoutResponseDto`, and `BasketOperationResultDto`.
+- **Rate limiting:** Both `GET /discount/{code}` and `?discount=CODE` middleware capture are rate-limited to **30 requests/min per IP** (`discount-link:{ip}`).
 
 ## Checkout API & Lifecycle
 
@@ -77,10 +88,11 @@ Endpoints on [`CheckoutApiController.cs`](https://github.com/YodasMyDad/Merchell
 
 | Method | Route | Behavior & Status Codes |
 | --- | --- | --- |
-| `POST` | `/api/merchello/checkout/discount/apply` | Applies `{ "code": "SAVE10" }` and refreshes automatic discounts. `200`, `400` (invalid/unmet), or **`429 Too Many Requests`** (**5 attempts/min per basket**). |
-| `DELETE` | `/api/merchello/checkout/discount/{discountId}` | Removes discount by `discountId` and refreshes automatic discounts. |
+| `POST` | `/api/merchello/checkout/promo-code/apply` | Unified promo input accepting `ApplyPromoCodeRequestDto` (`{ "code": "...", "pin": "..." }`, optional `pin` for PIN-protected gift cards) and returning `ApplyPromoCodeResponseDto` (`{ success, appliedType ("discount" \| "gift_card"), message, basket, discountDelta, warnings, giftCardResult }`). Respects `HideGiftCardInputWhenUnused` and draft-locked baskets (gift cards remain allowed while promotional discounts are locked). Rate-limited **15 requests/min per IP** (`discount-code-ip:{ip}`). |
+| `POST` | `/api/merchello/checkout/discount/apply` | Applies `{ "code": "SAVE10" }` and refreshes automatic discounts. Returns `ApplyDiscountResponseDto` (`{ success, message, basket, discountDelta, warnings }`). `200`, `400` (invalid/unmet), or **`429 Too Many Requests`** (**5 attempts/min per basket**). |
+| `DELETE` | `/api/merchello/checkout/discount/{discountId}` | Removes discount by `discountId` and refreshes automatic discounts, returning `ApplyDiscountResponseDto`. |
 
-Both return `ApplyDiscountResponseDto` (`{ success, message, basket, discountDelta, warnings }`, where `discountDelta` is the absolute change in `displayDiscount`).
+For `/discount/apply` and `DELETE /discount/{discountId}`, `discountDelta` is the absolute change in `displayDiscount`. For `/promo-code/apply`, inspect `appliedType` (`"discount"` vs `"gift_card"`) to handle either `basket` / `discountDelta` or `giftCardResult`.
 
 ```javascript
 async function applyDiscountCode(code) {

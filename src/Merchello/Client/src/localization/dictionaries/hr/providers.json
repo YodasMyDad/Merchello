@@ -35,7 +35,34 @@
     "providersDiscoveredHint": "Pružatelji usluga otkrivaju se automatski iz instaliranih paketa.",
     "saved": "Spremljeno",
     "unexpectedError": "Neočekivana pogreška",
-    "unexpectedErrorOccurred": "Došlo je do neočekivane pogreške."
+    "unexpectedErrorOccurred": "Došlo je do neočekivane pogreške.",
+    "hideNamed": "Sakrij %0%",
+    "restrictedAllStoresBody": "Vaš račun nema pristup globalnim zadanim postavkama pružatelja usluga. Odaberite jednu od dodijeljenih trgovina u nastavku za pregled ili konfiguraciju nadjačavanja pružatelja usluga za pojedinu trgovinu.",
+    "showNamed": "Prikaži %0%",
+    "storeOverrideSecretsHeadline": "Izrada nadjačavanja za trgovinu",
+    "storeOverrideSecretsMessage": "Naslijeđene globalne tajne nikada se ne kopiraju u nadjačavanja trgovine. Unesite vjerodajnice za ovu trgovinu prije spremanja.",
+    "overviewHeadline": "Kategorije pružatelja",
+    "overviewIntro": "Odaberite kategoriju pružatelja ispod ili proširite Pružatelje u bočnoj traci za konfiguraciju integracija, vjerodajnica i provjera.",
+    "overviewPaymentsDesc": "Povežite platne prolaze, brze novčanike, pohranu kartica i načine plaćanja na naplati.",
+    "overviewShippingDesc": "Konfigurirajte pružatelje cijena dostave uživo poput FedExa, UPS-a ili dodatke za fiksne tarife.",
+    "overviewTaxDesc": "Odaberite ugrađene ručne porezne tablice ili pružatelje obračuna poreza u stvarnom vremenu.",
+    "overviewExchangeRatesDesc": "Automatizirajte tečajeve za prikaz cijena u više valuta i izvještavanje.",
+    "overviewAddressLookupDesc": "Omogućite automatsko dovršavanje adresa i provjeru poštanskog broja pri naplati.",
+    "overviewFulfilmentDesc": "Integrirajte 3PL skladišta, tokove ispunjenja dobavljača i automatske webhookove za pošiljke.",
+    "overviewReviewsDesc": "Odaberite ugrađene Merchello recenzije proizvoda ili sinkronizaciju s vanjskim platformama.",
+    "overviewSearchDesc": "Konfigurirajte pozadine pretraživanja kataloga, status indeksiranja i ponovnu izgradnju indeksa.",
+    "overviewActiveSingle": "Aktivan: %0%",
+    "overviewEnabledList": "%0% omogućeno (%1%)",
+    "overviewEnabledListMore": "%0% omogućeno (%1% +%2%)",
+    "scopeGlobal": "Globalno",
+    "scopeStoreOverride": "Nadjačavanje trgovine",
+    "scopeInheritsGlobal": "Nasljeđuje globalno",
+    "categoryGlobalHeadline": "%0% — Globalno",
+    "categoryStoreOverridesHeadline": "%0% — %1% (Nadjačavanja trgovine)",
+    "categoryGlobalDefaultsHeadline": "%0% — Globalne zadane postavke",
+    "enterpriseModeRequiredHeadline": "Potreban Enterprise način rada",
+    "enterpriseModeRequiredBody": "Pružatelji ispunjenja dostupni su u Enterprise (višeskladišnom) načinu rada trgovine. Prebacite trgovinu na Enterprise način u Postavkama trgovine ili odaberite drugu kategoriju.",
+    "backToProviders": "Svi pružatelji"
   },
   "merchelloPayments": {
     "loadingProviders": "Učitavanje pružatelja plaćanja...",
@@ -421,6 +448,9 @@
     "requiresCredentials": "Zahtijeva vjerodajnice",
     "noCredentialsRequired": "Vjerodajnice nisu potrebne",
     "connectionSuccess": "Povezivanje s pružateljem uspješno",
-    "testInstructions": "Pokrenite test kako biste potvrdili da se ovaj pružatelj može povezati i vratiti prijedloge adresa. Ovo ne pohranjuje nikakve podatke o kupcima."
+    "testInstructions": "Pokrenite test kako biste potvrdili da se ovaj pružatelj može povezati i vratiti prijedloge adresa. Ovo ne pohranjuje nikakve podatke o kupcima.",
+    "configureBeforeActivatingHeadline": "Potrebna je konfiguracija",
+    "configureBeforeActivatingMessage": "Konfigurirajte vjerodajnice za %0% prije aktivacije na naplati.",
+    "setupRequired": "Potrebno je postavljanje"
   }
 }

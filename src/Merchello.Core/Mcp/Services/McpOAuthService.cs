@@ -2,6 +2,7 @@ using System.Text.Json;
 using Merchello.Core.Auditing.Models;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Mcp.Dtos;
 using Merchello.Core.Mcp.Factories;
 using Merchello.Core.Mcp.Models;
@@ -9,6 +10,7 @@ using Merchello.Core.Mcp.Security;
 using Merchello.Core.Mcp.Services.Interfaces;
 using Merchello.Core.Mcp.Services.Parameters;
 using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -135,7 +137,7 @@ public class McpOAuthService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync(async db =>
+            await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 db.McpOAuthClients.Add(client);
                 await db.SaveChangesAsync(ct);
@@ -308,7 +310,7 @@ public class McpOAuthService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync(async db =>
+            await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 db.McpOAuthAuthorizeRequests.Add(entity);
                 await db.SaveChangesAsync(ct);
@@ -387,14 +389,13 @@ public class McpOAuthService(
 
         if (multiStoreService != null)
         {
-            var targetStore = effectiveStoreId.HasValue && effectiveStoreId.Value != Guid.Empty
-                ? await multiStoreService.GetStoreByIdAsync(effectiveStoreId.Value, ct)
-                : await multiStoreService.GetDefaultStoreAsync(ct);
-            if (targetStore != null && !permissionEvaluator.HasStoreAccess(currentUser, targetStore))
+            var (targetStore, storeError) = await ValidateOAuthStoreAsync(effectiveStoreId, currentUser, ct);
+            if (storeError != null)
             {
-                result.AddErrorMessage($"You do not have permission to access store '{targetStore.DisplayName}'.");
+                result.AddErrorMessage(storeError);
                 return result;
             }
+            _ = targetStore;
         }
 
         var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(ct);
@@ -564,12 +565,10 @@ public class McpOAuthService(
 
         if (multiStoreService != null)
         {
-            var activeStore = stampedStoreId.HasValue && stampedStoreId.Value != Guid.Empty
-                ? await multiStoreService.GetStoreByIdAsync(stampedStoreId.Value, ct)
-                : await multiStoreService.GetDefaultStoreAsync(ct);
-            if (activeStore != null && !permissionEvaluator.HasStoreAccess(currentUser, activeStore))
+            var (_, storeError) = await ValidateOAuthStoreAsync(stampedStoreId, currentUser, ct);
+            if (storeError != null)
             {
-                result.AddErrorMessage($"You do not have permission to approve OAuth access for store '{activeStore.DisplayName}'.");
+                result.AddErrorMessage(storeError);
                 return result;
             }
         }
@@ -585,7 +584,7 @@ public class McpOAuthService(
         McpOAuthAuthorizeRequest? req;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            req = await scope.ExecuteWithContextAsync(async db =>
+            req = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var updated = await db.McpOAuthAuthorizeRequests
                     .Where(r => r.Id == requestId && r.ConsumedAtUtc == null && r.ExpiresAtUtc > now)
@@ -715,12 +714,10 @@ public class McpOAuthService(
 
         if (multiStoreService != null)
         {
-            var targetStore = effectiveStoreId.HasValue && effectiveStoreId.Value != Guid.Empty
-                ? await multiStoreService.GetStoreByIdAsync(effectiveStoreId.Value, ct)
-                : await multiStoreService.GetDefaultStoreAsync(ct);
-            if (targetStore != null && !permissionEvaluator.HasStoreAccess(currentUser, targetStore))
+            var (_, storeError) = await ValidateOAuthStoreAsync(effectiveStoreId, currentUser, ct);
+            if (storeError != null)
             {
-                result.AddErrorMessage($"You do not have permission to deny OAuth access for store '{targetStore.DisplayName}'.");
+                result.AddErrorMessage(storeError);
                 return result;
             }
         }
@@ -729,7 +726,7 @@ public class McpOAuthService(
         McpOAuthAuthorizeRequest? req;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            req = await scope.ExecuteWithContextAsync(async db =>
+            req = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var updated = await db.McpOAuthAuthorizeRequests
                     .Where(r => r.Id == requestId && r.ConsumedAtUtc == null && r.ExpiresAtUtc > now)
@@ -819,56 +816,68 @@ public class McpOAuthService(
 
         var tokenHash = McpCryptoHelper.ComputeSha256Hex(token.Trim());
         var now = DateTime.UtcNow;
-        Guid? revokedGrantId = null;
-        string? revokedClientId = null;
 
-        using (var scope = efCoreScopeProvider.CreateScope())
+        // Phase 1: Read-only lookup so unknown/invalid/already-revoked tokens take zero SQLite write locks
+        McpOAuthGrant? matchedGrant;
+        using (var readScope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync(async db =>
+            matchedGrant = await readScope.ExecuteWithContextAsync(async db =>
             {
-                var grant = await db.McpOAuthGrants.FirstOrDefaultAsync(
-                    g => g.AccessTokenHash == tokenHash ||
-                         g.RefreshTokenHash == tokenHash ||
-                         g.PreviousRefreshTokenHash == tokenHash,
-                    ct);
-
-                if (grant == null)
+                var direct = await db.McpOAuthGrants
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(
+                        g => g.AccessTokenHash == tokenHash ||
+                             g.RefreshTokenHash == tokenHash ||
+                             g.PreviousRefreshTokenHash == tokenHash,
+                        ct);
+                if (direct != null)
                 {
-                    return false;
+                    return direct;
                 }
 
-                if (!string.IsNullOrWhiteSpace(clientId) &&
-                    !string.Equals(grant.ClientId, clientId.Trim(), StringComparison.Ordinal))
-                {
-                    return false;
-                }
+                var historicalCandidates = await db.McpOAuthGrants
+                    .AsNoTracking()
+                    .Where(g => g.RotatedRefreshTokenHashesJson != null &&
+                                g.RotatedRefreshTokenHashesJson.Contains(tokenHash))
+                    .ToListAsync(ct);
 
-                revokedGrantId = grant.Id;
-                revokedClientId = grant.ClientId;
-                if (grant.RevokedAtUtc == null)
-                {
-                    grant.RevokedAtUtc = now;
-                    grant.RevokedReason = "client_revoked";
-                    grant.DateUpdatedUtc = now;
-                    await db.SaveChangesAsync(ct);
-                }
-
-                return true;
+                return historicalCandidates.FirstOrDefault(g => MatchesRotatedRefreshTokenHash(g, tokenHash));
             });
-            scope.Complete();
+            readScope.Complete();
         }
 
-        if (revokedGrantId.HasValue)
+        if (matchedGrant == null)
         {
-            await auditService.RecordAsync(new RecordMcpAuditParameters
-            {
-                EntityType = McpAuditService.EntityTypeOAuthGrant,
-                EntityId = revokedGrantId.Value,
-                EntityReference = revokedClientId,
-                Action = AuditAction.AccessRevoked,
-                ActionDescription = "mcp.oauth.token_revoked"
-            }, ct);
+            return true;
         }
+
+        if (!string.IsNullOrWhiteSpace(clientId) &&
+            !string.Equals(matchedGrant.ClientId, clientId.Trim(), StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (matchedGrant.RevokedAtUtc == null)
+        {
+            using var writeScope = efCoreScopeProvider.CreateScope();
+            await writeScope.ExecuteWriteWithContextAsync(async db =>
+                await db.McpOAuthGrants
+                    .Where(g => g.Id == matchedGrant.Id && g.RevokedAtUtc == null)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(g => g.RevokedAtUtc, now)
+                        .SetProperty(g => g.RevokedReason, "client_revoked")
+                        .SetProperty(g => g.DateUpdatedUtc, now), ct));
+            writeScope.Complete();
+        }
+
+        await auditService.RecordAsync(new RecordMcpAuditParameters
+        {
+            EntityType = McpAuditService.EntityTypeOAuthGrant,
+            EntityId = matchedGrant.Id,
+            EntityReference = matchedGrant.ClientId,
+            Action = AuditAction.AccessRevoked,
+            ActionDescription = "mcp.oauth.token_revoked"
+        }, ct);
 
         return true;
     }
@@ -927,7 +936,7 @@ public class McpOAuthService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var found = await scope.ExecuteWithContextAsync(async db =>
+            var found = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var grant = await db.McpOAuthGrants
                     .ApplyStoreScope(storeContext, g => g.StoreId)
@@ -1047,22 +1056,14 @@ public class McpOAuthService(
         Guid? resolvedGrantStoreId = authCodeStoreId;
         if (multiStoreService != null)
         {
-            var consentedStore = authCodeStoreId.HasValue
-                ? await multiStoreService.GetStoreByIdAsync(authCodeStoreId.Value, ct)
-                : await multiStoreService.GetDefaultStoreAsync(ct);
-
-            if (authCodeStoreId.HasValue && consentedStore == null)
+            var (consentedStore, storeError) = await ValidateOAuthStoreAsync(authCodeStoreId, user, ct);
+            if (storeError != null)
             {
-                return McpOAuthTokenResult.Fail("invalid_grant", "The consented store no longer exists.");
+                return McpOAuthTokenResult.Fail("invalid_grant", storeError);
             }
 
             if (consentedStore != null)
             {
-                if (!permissionEvaluator.HasStoreAccess(user, consentedStore))
-                {
-                    return McpOAuthTokenResult.Fail("invalid_grant", "Authorizing user no longer has access to the consented store.");
-                }
-
                 resolvedGrantStoreId ??= consentedStore.Id;
             }
         }
@@ -1101,7 +1102,7 @@ public class McpOAuthService(
             // Atomic single-use CAS consumption of authorization code
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                var consumed = await scope.ExecuteWithContextAsync(async db =>
+                var consumed = await scope.ExecuteWriteWithContextAsync(async db =>
                 {
                     var updated = await db.McpOAuthAuthorizationCodes
                         .Where(x => x.Id == authCode.Id && x.ConsumedAtUtc == null && x.ExpiresAtUtc > now)
@@ -1166,36 +1167,61 @@ public class McpOAuthService(
         var now = DateTime.UtcNow;
         var ipHash = McpCryptoHelper.HashIpAddress(request.ClientIpAddress);
 
-        // Reuse detection: if an already-rotated previous refresh token is replayed, revoke the entire grant family!
+        // Phase 1: Read-only lookup for active grant OR replayed rotated token (zero SQLite write locks for invalid tokens)
+        McpOAuthGrant? activeGrant;
+        McpOAuthClient? client;
         McpOAuthGrant? replayedGrant;
-        using (var scope = efCoreScopeProvider.CreateScope())
+        using (var readScope = efCoreScopeProvider.CreateScope())
         {
-            replayedGrant = await scope.ExecuteWithContextAsync(async db =>
+            (activeGrant, client, replayedGrant) = await readScope.ExecuteWithContextAsync(async db =>
             {
-                var reused = await db.McpOAuthGrants
+                var g = await db.McpOAuthGrants
                     .AsNoTracking()
-                    .FirstOrDefaultAsync(g => g.PreviousRefreshTokenHash == refreshHash, ct);
-                if (reused == null)
+                    .FirstOrDefaultAsync(x => x.RefreshTokenHash == refreshHash, ct);
+                if (g != null)
                 {
-                    return null;
+                    var cl = await db.McpOAuthClients
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(x => x.ClientId == g.ClientId, ct);
+                    return (g, cl, (McpOAuthGrant?)null);
                 }
 
-                await db.McpOAuthGrants
-                    .Where(g => g.ClientId == reused.ClientId &&
-                                g.UserKey == reused.UserKey &&
-                                g.RevokedAtUtc == null)
-                    .ExecuteUpdateAsync(s => s
-                        .SetProperty(g => g.RevokedAtUtc, now)
-                        .SetProperty(g => g.RevokedReason, "refresh_token_reuse_detected")
-                        .SetProperty(g => g.DateUpdatedUtc, now), ct);
+                var directReused = await db.McpOAuthGrants
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(x => x.PreviousRefreshTokenHash == refreshHash, ct);
+                if (directReused != null)
+                {
+                    return ((McpOAuthGrant?)null, (McpOAuthClient?)null, directReused);
+                }
 
-                return reused;
+                var historicalCandidates = await db.McpOAuthGrants
+                    .AsNoTracking()
+                    .Where(x => x.RotatedRefreshTokenHashesJson != null &&
+                                x.RotatedRefreshTokenHashesJson.Contains(refreshHash))
+                    .ToListAsync(ct);
+                var historicalReused = historicalCandidates.FirstOrDefault(x => MatchesRotatedRefreshTokenHash(x, refreshHash));
+                return ((McpOAuthGrant?)null, (McpOAuthClient?)null, historicalReused);
             });
-            scope.Complete();
+            readScope.Complete();
         }
 
+        // Reuse detection: if an already-rotated previous refresh token is replayed, revoke the entire grant family!
         if (replayedGrant != null)
         {
+            using (var revokeScope = efCoreScopeProvider.CreateScope())
+            {
+                await revokeScope.ExecuteWriteWithContextAsync(async db =>
+                    await db.McpOAuthGrants
+                        .Where(g => g.ClientId == replayedGrant.ClientId &&
+                                    g.UserKey == replayedGrant.UserKey &&
+                                    g.RevokedAtUtc == null)
+                        .ExecuteUpdateAsync(s => s
+                            .SetProperty(g => g.RevokedAtUtc, now)
+                            .SetProperty(g => g.RevokedReason, "refresh_token_reuse_detected")
+                            .SetProperty(g => g.DateUpdatedUtc, now), ct));
+                revokeScope.Complete();
+            }
+
             await auditService.RecordAsync(new RecordMcpAuditParameters
             {
                 EntityType = McpAuditService.EntityTypeOAuthGrant,
@@ -1216,28 +1242,6 @@ public class McpOAuthService(
             return McpOAuthTokenResult.Fail(
                 "invalid_grant",
                 "Refresh token reuse detected. Grant has been revoked for security.");
-        }
-
-        McpOAuthGrant? activeGrant;
-        McpOAuthClient? client;
-        using (var scope = efCoreScopeProvider.CreateScope())
-        {
-            (activeGrant, client) = await scope.ExecuteWithContextAsync(async db =>
-            {
-                var g = await db.McpOAuthGrants
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(x => x.RefreshTokenHash == refreshHash, ct);
-                if (g == null)
-                {
-                    return ((McpOAuthGrant?)null, (McpOAuthClient?)null);
-                }
-
-                var cl = await db.McpOAuthClients
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(x => x.ClientId == g.ClientId, ct);
-                return (g, cl);
-            });
-            scope.Complete();
         }
 
         if (activeGrant == null ||
@@ -1266,12 +1270,10 @@ public class McpOAuthService(
 
         if (multiStoreService != null)
         {
-            var consentedStore = activeGrant.StoreId.HasValue && activeGrant.StoreId.Value != Guid.Empty
-                ? await multiStoreService.GetStoreByIdAsync(activeGrant.StoreId.Value, ct)
-                : await multiStoreService.GetDefaultStoreAsync(ct);
-            if (consentedStore != null && !permissionEvaluator.HasStoreAccess(user, consentedStore))
+            var (_, storeError) = await ValidateOAuthStoreAsync(activeGrant.StoreId, user, ct);
+            if (storeError != null)
             {
-                return McpOAuthTokenResult.Fail("invalid_grant", "Authorizing user no longer has access to the consented store.");
+                return McpOAuthTokenResult.Fail("invalid_grant", storeError);
             }
         }
 
@@ -1294,12 +1296,16 @@ public class McpOAuthService(
         var newRefreshHash = McpCryptoHelper.ComputeSha256Hex(newRefreshToken);
         var newAccessExpires = now.AddMinutes(accessTtlMinutes);
         var newRefreshExpires = now.AddDays(refreshTtlDays);
+        var nextRotatedHashesJson = AppendRotatedRefreshTokenHash(
+            activeGrant.RotatedRefreshTokenHashesJson,
+            activeGrant.PreviousRefreshTokenHash,
+            refreshHash);
 
         // Atomic rotation matching exact current RefreshTokenHash so concurrent refresh races cannot double-issue
         int rotated;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            rotated = await scope.ExecuteWithContextAsync(async db =>
+            rotated = await scope.ExecuteWriteWithContextAsync(async db =>
                 await db.McpOAuthGrants
                     .Where(g => g.Id == activeGrant.Id &&
                                 g.RevokedAtUtc == null &&
@@ -1307,6 +1313,7 @@ public class McpOAuthService(
                                 g.RefreshTokenExpiresAtUtc > now)
                     .ExecuteUpdateAsync(s => s
                         .SetProperty(g => g.PreviousRefreshTokenHash, refreshHash)
+                        .SetProperty(g => g.RotatedRefreshTokenHashesJson, nextRotatedHashesJson)
                         .SetProperty(g => g.AccessTokenPrefix, newAccessPrefix)
                         .SetProperty(g => g.AccessTokenHash, newAccessHash)
                         .SetProperty(g => g.AccessTokenExpiresAtUtc, newAccessExpires)
@@ -1320,17 +1327,17 @@ public class McpOAuthService(
 
         if (rotated != 1)
         {
-            // Concurrent replay race: if another request just rotated this exact refreshHash into PreviousRefreshTokenHash,
+            // Concurrent replay race: if another request just rotated this exact refreshHash into PreviousRefreshTokenHash or history,
             // revoke the entire (ClientId, UserKey) grant family per OAuth 2.1 / RFC 6819 refresh-token reuse detection.
             bool concurrentReuseDetected;
             using (var reuseScope = efCoreScopeProvider.CreateScope())
             {
-                concurrentReuseDetected = await reuseScope.ExecuteWithContextAsync(async db =>
+                concurrentReuseDetected = await reuseScope.ExecuteWriteWithContextAsync(async db =>
                 {
-                    var justRotated = await db.McpOAuthGrants
+                    var latest = await db.McpOAuthGrants
                         .AsNoTracking()
-                        .AnyAsync(g => g.Id == activeGrant.Id && g.PreviousRefreshTokenHash == refreshHash, ct);
-                    if (!justRotated)
+                        .FirstOrDefaultAsync(g => g.Id == activeGrant.Id, ct);
+                    if (latest == null || !MatchesRotatedRefreshTokenHash(latest, refreshHash))
                     {
                         return false;
                     }
@@ -1475,6 +1482,94 @@ public class McpOAuthService(
         }
 
         return ([], null);
+    }
+
+    private const int MaxRotatedRefreshTokenHistory = 64;
+
+    private async Task<(MerchelloStore? Store, string? ErrorMessage)> ValidateOAuthStoreAsync(
+        Guid? storeId,
+        IUser user,
+        CancellationToken ct)
+    {
+        if (multiStoreService == null)
+        {
+            return (null, null);
+        }
+
+        var hasExplicitStoreId = storeId.HasValue && storeId.Value != Guid.Empty;
+        var store = hasExplicitStoreId
+            ? await multiStoreService.GetStoreByIdAsync(storeId!.Value, ct)
+            : await multiStoreService.GetDefaultStoreAsync(ct);
+
+        if (store == null)
+        {
+            if (hasExplicitStoreId)
+            {
+                return (null, "The consented store no longer exists.");
+            }
+
+            var existingStores = await multiStoreService.GetAllStoresAsync(includeInactive: true, ct);
+            if (existingStores.Count > 0)
+            {
+                return (null, "The target store is unavailable or archived.");
+            }
+
+            return (null, null);
+        }
+
+        if (!store.IsActive)
+        {
+            return (null, $"Store '{store.DisplayName}' is archived and cannot be used for MCP OAuth.");
+        }
+
+        if (!permissionEvaluator.HasStoreAccess(user, store))
+        {
+            return (null, $"Authorizing user does not have access to store '{store.DisplayName}'.");
+        }
+
+        return (store, null);
+    }
+
+    private static string AppendRotatedRefreshTokenHash(
+        string? existingHistoryJson,
+        string? previousHash,
+        string newlyRotatedHash)
+    {
+        var hashes = DeserializeStringList(existingHistoryJson);
+        if (!string.IsNullOrWhiteSpace(previousHash) &&
+            !hashes.Contains(previousHash, StringComparer.Ordinal))
+        {
+            hashes.Add(previousHash);
+        }
+
+        if (!string.IsNullOrWhiteSpace(newlyRotatedHash) &&
+            !hashes.Contains(newlyRotatedHash, StringComparer.Ordinal))
+        {
+            hashes.Add(newlyRotatedHash);
+        }
+
+        if (hashes.Count > MaxRotatedRefreshTokenHistory)
+        {
+            hashes = hashes.Skip(hashes.Count - MaxRotatedRefreshTokenHistory).ToList();
+        }
+
+        return JsonSerializer.Serialize(hashes);
+    }
+
+    private static bool MatchesRotatedRefreshTokenHash(McpOAuthGrant grant, string candidateHash)
+    {
+        if (string.Equals(grant.PreviousRefreshTokenHash, candidateHash, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (string.IsNullOrWhiteSpace(grant.RotatedRefreshTokenHashesJson))
+        {
+            return false;
+        }
+
+        var hashes = DeserializeStringList(grant.RotatedRefreshTokenHashesJson);
+        return hashes.Contains(candidateHash, StringComparer.Ordinal);
     }
 
     private static List<string> DeserializeStringList(string? json)

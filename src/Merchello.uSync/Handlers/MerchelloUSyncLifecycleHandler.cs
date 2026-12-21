@@ -1,3 +1,4 @@
+using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.uSync.Models;
 using Merchello.uSync.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
@@ -18,7 +19,8 @@ namespace Merchello.uSync.Handlers;
 public sealed class MerchelloUSyncLifecycleHandler(
     IServiceScopeFactory serviceScopeFactory,
     IOptions<MerchelloUSyncOptions> options,
-    ILogger<MerchelloUSyncLifecycleHandler> logger) :
+    ILogger<MerchelloUSyncLifecycleHandler> logger,
+    IMerchelloStartupState? startupState = null) :
     INotificationAsyncHandler<uSyncExportCompletedNotification>,
     INotificationAsyncHandler<uSyncImportCompletedNotification>
 {
@@ -31,6 +33,14 @@ public sealed class MerchelloUSyncLifecycleHandler(
 
         try
         {
+            // uSync's ExportOnFirstBoot can fire during Umbraco startup before RunMerchMigration creates merchelloStores.
+            if (startupState is { MigrationCompleted: false })
+            {
+                logger.LogDebug(
+                    "Skipping Merchello uSync export after uSyncExportCompletedNotification because Merchello database migrations have not completed yet.");
+                return;
+            }
+
             await using var scope = serviceScopeFactory.CreateAsyncScope();
             var uSyncService = scope.ServiceProvider.GetRequiredService<IMerchelloUSyncService>();
             var summary = await uSyncService.ExportToFolderAsync(ct: cancellationToken);
@@ -54,6 +64,13 @@ public sealed class MerchelloUSyncLifecycleHandler(
 
         try
         {
+            if (startupState is { MigrationCompleted: false })
+            {
+                logger.LogDebug(
+                    "Skipping Merchello uSync import after uSyncImportCompletedNotification because Merchello database migrations have not completed yet.");
+                return;
+            }
+
             await using var scope = serviceScopeFactory.CreateAsyncScope();
             var uSyncService = scope.ServiceProvider.GetRequiredService<IMerchelloUSyncService>();
             var summary = await uSyncService.ImportFromFolderAsync(ct: cancellationToken);

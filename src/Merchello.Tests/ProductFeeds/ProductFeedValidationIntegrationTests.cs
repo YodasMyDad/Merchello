@@ -430,6 +430,14 @@ public class ProductFeedValidationIntegrationTests : IClassFixture<ServiceTestFi
         productGeneratorMock
             .Setup(x => x.GenerateAsync(It.IsAny<ProductFeed>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(productResult);
+        productGeneratorMock
+            .Setup(x => x.GenerateToStreamAsync(It.IsAny<ProductFeed>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
+            .Returns(async (ProductFeed _, Stream stream, CancellationToken ct) =>
+            {
+                var bytes = System.Text.Encoding.UTF8.GetBytes(productResult.Content);
+                await stream.WriteAsync(bytes, ct);
+                return productResult;
+            });
 
         var promotionGeneratorMock = new Mock<IGooglePromotionFeedGenerator>();
         promotionGeneratorMock

@@ -32,6 +32,11 @@ public class WarehouseSelectionResult
     public int AvailableStock { get; set; }
 
     /// <summary>
+    /// True when the selected warehouse satisfies the request via backorder capacity rather than immediate on-hand stock.
+    /// </summary>
+    public bool IsBackorder { get; set; }
+
+    /// <summary>
     /// Multiple warehouse allocations for split fulfillment
     /// Used when no single warehouse can fulfill the full quantity
     /// </summary>

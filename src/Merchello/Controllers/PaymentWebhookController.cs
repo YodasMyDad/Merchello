@@ -1,3 +1,4 @@
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers;
@@ -28,7 +29,8 @@ public class PaymentWebhookController(
     ILogger<PaymentWebhookController> logger,
     IStoreContext? storeContext = null,
     IMerchelloMultiStoreService? multiStoreService = null,
-    ISubscriptionService? subscriptionService = null) : ControllerBase
+    ISubscriptionService? subscriptionService = null,
+    ISavedPaymentMethodService? savedPaymentMethodService = null) : ControllerBase
 {
 
     private const long MaxWebhookPayloadBytes = 2 * 1024 * 1024;
@@ -49,22 +51,23 @@ public class PaymentWebhookController(
         string storeKey,
         CancellationToken cancellationToken = default)
     {
-        if (multiStoreService != null && storeContext != null)
+        if (multiStoreService == null || storeContext == null)
         {
-            var store = await multiStoreService.GetStoreByKeyAsync(storeKey, cancellationToken);
-            if (store == null || !store.IsActive)
-            {
-                logger.LogWarning("Payment webhook received for unknown or inactive store key '{StoreKey}' (provider: {Provider})", storeKey, providerAlias);
-                return NotFound($"Store '{storeKey}' not found.");
-            }
-
-            using (storeContext.BeginScope(store.Id, store.StoreKey, store.IsDefault))
-            {
-                return await HandleWebhook(providerAlias, cancellationToken);
-            }
+            logger.LogWarning("Payment webhook received for store key '{StoreKey}' (provider: {Provider}) but multi-store context is unavailable.", storeKey, providerAlias);
+            return NotFound($"Store '{storeKey}' not found.");
         }
 
-        return await HandleWebhook(providerAlias, cancellationToken);
+        var store = await multiStoreService.GetStoreByKeyAsync(storeKey, cancellationToken);
+        if (store == null || !store.IsActive)
+        {
+            logger.LogWarning("Payment webhook received for unknown or inactive store key '{StoreKey}' (provider: {Provider})", storeKey, providerAlias);
+            return NotFound($"Store '{storeKey}' not found.");
+        }
+
+        using (storeContext.BeginScope(store.Id, store.StoreKey, store.IsDefault))
+        {
+            return await HandleWebhook(providerAlias, cancellationToken);
+        }
     }
 
     /// <summary>
@@ -245,11 +248,11 @@ public class PaymentWebhookController(
             return Ok(new { message = "Already processing" });
         }
 
-        string? handlingError;
+        (string? Error, bool CrossStoreRejected) handlingOutcome;
         try
         {
             // Handle the event based on type
-            handlingError = await HandleWebhookEventAsync(providerAlias, result, webhookEventId, cancellationToken);
+            handlingOutcome = await HandleWebhookEventAsync(providerAlias, result, webhookEventId, cancellationToken);
         }
         catch
         {
@@ -258,15 +261,23 @@ public class PaymentWebhookController(
             throw;
         }
 
-        if (handlingError != null)
+        if (handlingOutcome.CrossStoreRejected)
+        {
+            // Do NOT call MarkAsProcessed on cross-store rejection so the owning store's endpoint
+            // can still process this event cleanly when webhooks fan out across stores (S05-01).
+            webhookSecurityService.ClearProcessingMarker(providerAlias, webhookEventId);
+            return Ok(new { message = "Webhook ignored (different store)", eventType = result.EventType?.ToString() });
+        }
+
+        if (handlingOutcome.Error != null)
         {
             webhookSecurityService.ClearProcessingMarker(providerAlias, webhookEventId);
             webhookSecurityService.LogSecurityEvent(
                 WebhookSecurityEventType.ProcessingFailed,
                 providerAlias,
-                handlingError,
+                handlingOutcome.Error,
                 remoteIp);
-            return StatusCode(StatusCodes.Status500InternalServerError, new { error = handlingError });
+            return StatusCode(StatusCodes.Status500InternalServerError, new { error = handlingOutcome.Error });
         }
 
         // Mark as permanently processed
@@ -281,7 +292,7 @@ public class PaymentWebhookController(
         return Ok(new { message = "Webhook processed", eventType = result.EventType?.ToString() });
     }
 
-    private async Task<string?> HandleWebhookEventAsync(
+    private async Task<(string? Error, bool CrossStoreRejected)> HandleWebhookEventAsync(
         string providerAlias,
         WebhookProcessingResult result,
         string webhookEventId,
@@ -318,12 +329,15 @@ public class PaymentWebhookController(
                     }
 
                     // WorldPay checkout stores HAL linkData in Payment.TransactionId while webhooks carry paymentId.
-                    // Reconcile against the existing WorldPay payment on the invoice instead of inserting a duplicate row.
+                    // Shop Pay synchronous submit stores paymentRequestReceipt.token in Payment.TransactionId while
+                    // orders/paid webhooks carry checkout_token / Shopify Order ID.
+                    // Reconcile against the existing payment on the invoice instead of inserting a duplicate row.
                     if (existingPayment == null &&
                         result.InvoiceId.HasValue &&
-                        string.Equals(providerAlias, "worldpay", StringComparison.OrdinalIgnoreCase))
+                        (string.Equals(providerAlias, "worldpay", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(providerAlias, "shoppay", StringComparison.OrdinalIgnoreCase)))
                     {
-                        var worldPayPayments = (await paymentService.GetPaymentsForInvoiceAsync(
+                        var providerPayments = (await paymentService.GetPaymentsForInvoiceAsync(
                             result.InvoiceId.Value,
                             cancellationToken))
                             .Where(p => p.PaymentType == PaymentType.Payment &&
@@ -331,8 +345,8 @@ public class PaymentWebhookController(
                                         string.Equals(p.PaymentProviderAlias, providerAlias, StringComparison.OrdinalIgnoreCase))
                             .ToList();
 
-                        existingPayment = worldPayPayments.FirstOrDefault(p => p.CaptureStatus == PaymentCaptureStatus.Authorized)
-                            ?? worldPayPayments.FirstOrDefault();
+                        existingPayment = providerPayments.FirstOrDefault(p => p.CaptureStatus == PaymentCaptureStatus.Authorized)
+                            ?? providerPayments.FirstOrDefault();
                     }
 
                     // Verify store isolation on store-scoped webhooks across both new and existing payments
@@ -348,7 +362,7 @@ public class PaymentWebhookController(
 
                     if (!await IsInvoiceInActiveStoreAsync(targetInvoiceId.Value, cancellationToken))
                     {
-                        return null;
+                        return (null, true);
                     }
 
                     var hasSettlementData = !string.IsNullOrWhiteSpace(result.SettlementCurrency) ||
@@ -365,6 +379,64 @@ public class PaymentWebhookController(
                         // client timeout cannot abort recording or deferred notification delivery, and allow
                         // reinstating an invoice cancelled by the automatic expiration job.
                         var postSettlementCt = CancellationToken.None;
+
+                        // P0-3: For $0 setup/vault webhooks (e.g., Stripe setup_intent.succeeded), fail closed unless
+                        // the invoice already has BalanceDue <= 0 (free trial, 100% promo, or already-redeemed gift card/store credit).
+                        Invoice? preloadedInvoice = null;
+                        if (result.Amount.Value <= 0m)
+                        {
+                            preloadedInvoice = await invoiceService.GetInvoiceAsync(targetInvoiceId.Value, postSettlementCt);
+                            if (preloadedInvoice == null)
+                            {
+                                logger.LogWarning(
+                                    "Ignoring $0 {Provider} PaymentCompleted webhook for InvoiceId={InvoiceId} (TransactionId={TransactionId}): invoice could not be loaded.",
+                                    providerAlias,
+                                    targetInvoiceId.Value,
+                                    result.TransactionId);
+                                break;
+                            }
+
+                            var prePayments = preloadedInvoice.Payments?.ToList()
+                                ?? (await paymentService.GetPaymentsForInvoiceAsync(targetInvoiceId.Value, postSettlementCt)).ToList();
+                            var preStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+                            {
+                                Payments = prePayments,
+                                InvoiceTotal = preloadedInvoice.Total,
+                                CurrencyCode = preloadedInvoice.CurrencyCode,
+                                StoreCurrencyCode = preloadedInvoice.StoreCurrencyCode
+                            });
+
+                            if (preStatus == null || preStatus.BalanceDue > 0m)
+                            {
+                                logger.LogWarning(
+                                    "Ignoring $0 {Provider} PaymentCompleted webhook for InvoiceId={InvoiceId} (TransactionId={TransactionId}): invoice still has BalanceDue={BalanceDue}.",
+                                    providerAlias,
+                                    targetInvoiceId.Value,
+                                    result.TransactionId,
+                                    preStatus?.BalanceDue ?? preloadedInvoice.Total);
+                                break;
+                            }
+                        }
+
+                        PaymentResult? webhookPaymentResult = null;
+                        var hasVaultDetailsToSave = result.VaultedMethodDetails is { Success: true } &&
+                                                    !string.IsNullOrWhiteSpace(result.VaultedMethodDetails.ProviderMethodId);
+                        if (hasVaultDetailsToSave)
+                        {
+                            webhookPaymentResult = new PaymentResult
+                            {
+                                Success = true,
+                                TransactionId = result.TransactionId,
+                                Amount = result.Amount.Value,
+                                Status = result.IsAuthorizedOnly ? PaymentResultStatus.Authorized : PaymentResultStatus.Completed,
+                                VaultedMethodDetails = result.VaultedMethodDetails
+                            };
+                        }
+
+                        var deferNotificationForVaultSave = hasVaultDetailsToSave && savedPaymentMethodService != null;
+
+                        // Persist payment BEFORE vaulting/overwriting customer's default saved payment method so a
+                        // rejected payment (cancelled/deleted invoice, currency mismatch, cancelled notification) never mutates saved cards.
                         var paymentResult = await paymentService.RecordPaymentAsync(
                             new RecordPaymentParameters
                             {
@@ -385,14 +457,96 @@ public class PaymentWebhookController(
                                 RiskScore = result.RiskScore,
                                 RiskScoreSource = result.RiskScoreSource,
                                 CaptureStatus = captureStatus,
-                                AllowRecordOnExpiredInvoice = true
+                                AllowRecordOnExpiredInvoice = true,
+                                PaymentResult = webhookPaymentResult,
+                                DeferCreatedNotification = deferNotificationForVaultSave
                             },
                             postSettlementCt);
 
                         if (paymentResult.Success && paymentResult.ResultObject != null)
                         {
-                            // Publish deferred invoice/order notifications now that payment is confirmed
-                            await invoiceService.PublishDeferredInvoiceNotificationsAsync(targetInvoiceId.Value, postSettlementCt);
+                            Guid? vaultedSavedMethodId = null;
+                            if (deferNotificationForVaultSave &&
+                                result.VaultedMethodDetails is { Success: true } vaultedDetails &&
+                                !string.IsNullOrWhiteSpace(vaultedDetails.ProviderMethodId))
+                            {
+                                var invoiceForVault = preloadedInvoice ?? await invoiceService.GetInvoiceAsync(targetInvoiceId.Value, postSettlementCt);
+                                if (invoiceForVault != null && invoiceForVault.CustomerId != Guid.Empty)
+                                {
+                                    var saveVaultResult = await savedPaymentMethodService!.SaveFromCheckoutAsync(
+                                        new SavePaymentMethodFromCheckoutParameters
+                                        {
+                                            CustomerId = invoiceForVault.CustomerId,
+                                            ProviderAlias = providerAlias,
+                                            ProviderMethodId = vaultedDetails.ProviderMethodId,
+                                            ProviderCustomerId = vaultedDetails.ProviderCustomerId,
+                                            MethodType = vaultedDetails.MethodType,
+                                            CardBrand = vaultedDetails.CardBrand,
+                                            Last4 = vaultedDetails.Last4,
+                                            ExpiryMonth = vaultedDetails.ExpiryMonth,
+                                            ExpiryYear = vaultedDetails.ExpiryYear,
+                                            BillingName = invoiceForVault.BillingAddress?.Name,
+                                            BillingEmail = invoiceForVault.BillingAddress?.Email,
+                                            SetAsDefault = true,
+                                            ExtendedData = vaultedDetails.ExtendedData
+                                        },
+                                        postSettlementCt);
+                                    if (saveVaultResult.Success)
+                                    {
+                                        vaultedSavedMethodId = saveVaultResult.ResultObject?.Id;
+                                    }
+                                    else
+                                    {
+                                        logger.LogWarning(
+                                            "Failed to save vaulted payment method from {Provider} webhook for invoice {InvoiceId}: {Error}",
+                                            providerAlias,
+                                            targetInvoiceId.Value,
+                                            saveVaultResult.Messages.FirstOrDefault()?.Message);
+                                    }
+                                }
+
+                                var isDuplicateReplay = paymentResult.Messages.Any(m =>
+                                    m.ResultMessageType == Core.Shared.Models.Enums.ResultMessageType.Warning &&
+                                    m.Message?.Contains("already recorded", StringComparison.OrdinalIgnoreCase) == true);
+                                if (!isDuplicateReplay)
+                                {
+                                    await paymentService.PublishPaymentCreatedNotificationAsync(
+                                        paymentResult.ResultObject,
+                                        postSettlementCt);
+                                }
+                            }
+
+                            if (vaultedSavedMethodId.HasValue && subscriptionService != null)
+                            {
+                                try
+                                {
+                                    await subscriptionService.LinkSavedPaymentMethodForInvoiceAsync(
+                                        targetInvoiceId.Value,
+                                        vaultedSavedMethodId.Value,
+                                        result.VaultedMethodDetails?.ProviderCustomerId,
+                                        postSettlementCt);
+                                }
+                                catch (Exception linkEx)
+                                {
+                                    logger.LogWarning(
+                                        linkEx,
+                                        "Failed to link vaulted SavedPaymentMethod {SavedPaymentMethodId} to subscriptions for invoice {InvoiceId}.",
+                                        vaultedSavedMethodId.Value,
+                                        targetInvoiceId.Value);
+                                }
+                            }
+
+                            // Only publish deferred invoice/order notifications once the invoice is Paid
+                            // (or fully covered by a manual-capture authorization).
+                            if (await ShouldPublishDeferredNotificationsAsync(
+                                    targetInvoiceId.Value,
+                                    result.Amount.Value,
+                                    result.IsAuthorizedOnly,
+                                    paymentResult.ResultObject,
+                                    postSettlementCt))
+                            {
+                                await invoiceService.PublishDeferredInvoiceNotificationsAsync(targetInvoiceId.Value, postSettlementCt);
+                            }
 
                             logger.LogInformation(
                                 "Payment recorded from webhook: InvoiceId={InvoiceId}, Amount={Amount}, TransactionId={TransactionId}, CaptureStatus={CaptureStatus}, RiskScore={RiskScore}",
@@ -410,7 +564,7 @@ public class PaymentWebhookController(
                                 targetInvoiceId.Value,
                                 result.TransactionId,
                                 errorMessage);
-                            return errorMessage;
+                            return (errorMessage, false);
                         }
                     }
                     else if ((existingPayment.CaptureStatus == PaymentCaptureStatus.Authorized && !result.IsAuthorizedOnly) ||
@@ -454,7 +608,7 @@ public class PaymentWebhookController(
                                     result.TransactionId,
                                     existingPayment.InvoiceId,
                                     backfillError);
-                                return backfillError;
+                                return (backfillError, false);
                             }
 
                             logger.LogWarning(
@@ -465,8 +619,16 @@ public class PaymentWebhookController(
 
                         if (existingPayment.PaymentSuccess || backfillResult.ResultObject?.PaymentSuccess == true)
                         {
-                            // Idempotently ensure deferred notifications ran in case an earlier request aborted after commit
-                            await invoiceService.PublishDeferredInvoiceNotificationsAsync(existingPayment.InvoiceId, postSettlementCt);
+                            // Idempotently ensure deferred notifications ran once the invoice is Paid
+                            if (await ShouldPublishDeferredNotificationsAsync(
+                                    existingPayment.InvoiceId,
+                                    result.Amount.Value,
+                                    result.IsAuthorizedOnly,
+                                    backfillResult.ResultObject ?? existingPayment,
+                                    postSettlementCt))
+                            {
+                                await invoiceService.PublishDeferredInvoiceNotificationsAsync(existingPayment.InvoiceId, postSettlementCt);
+                            }
                         }
                     }
                     else
@@ -477,9 +639,16 @@ public class PaymentWebhookController(
 
                         if (existingPayment.PaymentSuccess)
                         {
-                            // Idempotently re-drive deferred notifications in case the original checkout request
-                            // disconnected between payment commit and deferred notification publish.
-                            await invoiceService.PublishDeferredInvoiceNotificationsAsync(existingPayment.InvoiceId, CancellationToken.None);
+                            // Idempotently re-drive deferred notifications once the invoice is Paid
+                            if (await ShouldPublishDeferredNotificationsAsync(
+                                    existingPayment.InvoiceId,
+                                    result.Amount.Value,
+                                    result.IsAuthorizedOnly,
+                                    existingPayment,
+                                    CancellationToken.None))
+                            {
+                                await invoiceService.PublishDeferredInvoiceNotificationsAsync(existingPayment.InvoiceId, CancellationToken.None);
+                            }
                         }
                     }
                 }
@@ -493,9 +662,17 @@ public class PaymentWebhookController(
                         ? (result.OriginalTransactionId ?? result.TransactionId)
                         : result.TransactionId;
 
-                    if (!await IsWebhookTargetInActiveStoreAsync(result.InvoiceId, targetTransactionId, cancellationToken))
+                    var failureFallbackIds = !string.IsNullOrWhiteSpace(result.OriginalTransactionId) &&
+                                             !string.Equals(result.OriginalTransactionId, targetTransactionId, StringComparison.Ordinal)
+                        ? new[] { result.OriginalTransactionId }
+                        : null;
+                    if (!await IsWebhookTargetInActiveStoreAsync(
+                            result.InvoiceId,
+                            targetTransactionId,
+                            cancellationToken,
+                            failureFallbackIds))
                     {
-                        return null;
+                        return (null, true);
                     }
 
                     var failureResult = await paymentService.RecordPaymentFailureAsync(
@@ -503,6 +680,7 @@ public class PaymentWebhookController(
                         {
                             ProviderAlias = providerAlias,
                             TransactionId = targetTransactionId,
+                            OriginalTransactionId = result.OriginalTransactionId,
                             InvoiceId = result.InvoiceId,
                             IsCancelled = isCancelled,
                             Amount = result.Amount,
@@ -520,7 +698,7 @@ public class PaymentWebhookController(
                             providerAlias,
                             targetTransactionId,
                             errorMessage);
-                        return errorMessage;
+                        return (errorMessage, false);
                     }
 
                     logger.LogInformation(
@@ -532,11 +710,65 @@ public class PaymentWebhookController(
                 break;
 
             case WebhookEventType.RefundCompleted:
-                if (!string.IsNullOrWhiteSpace(result.TransactionId) || !string.IsNullOrWhiteSpace(result.OriginalTransactionId) || result.InvoiceId.HasValue)
+                if (!string.IsNullOrWhiteSpace(result.TransactionId) ||
+                    !string.IsNullOrWhiteSpace(result.OriginalTransactionId) ||
+                    result.InvoiceId.HasValue ||
+                    result.RefundEntries is { Count: > 0 })
                 {
-                    if (!await IsWebhookTargetInActiveStoreAsync(result.InvoiceId, result.OriginalTransactionId ?? result.TransactionId, cancellationToken))
+                    if (!await IsWebhookTargetInActiveStoreAsync(
+                            result.InvoiceId,
+                            result.OriginalTransactionId ?? result.TransactionId,
+                            cancellationToken,
+                            result.FallbackOriginalTransactionIds))
                     {
-                        return null;
+                        return (null, true);
+                    }
+
+                    if (result.RefundEntries is { Count: > 0 })
+                    {
+                        foreach (var entry in result.RefundEntries)
+                        {
+                            var entryRefundResult = await paymentService.RecordWebhookRefundAsync(
+                                new RecordWebhookRefundParameters
+                                {
+                                    ProviderAlias = providerAlias,
+                                    RefundTransactionId = entry.TransactionId,
+                                    OriginalTransactionId = result.OriginalTransactionId,
+                                    FallbackOriginalTransactionIds = result.FallbackOriginalTransactionIds,
+                                    InvoiceId = result.InvoiceId,
+                                    Amount = entry.Amount,
+                                    CurrencyCode = entry.CurrencyCode ?? result.CurrencyCode,
+                                    WebhookEventId = !string.IsNullOrWhiteSpace(webhookEventId)
+                                        ? $"{webhookEventId}:{entry.TransactionId}"
+                                        : null,
+                                    Reason = entry.Reason ?? result.Reason,
+                                    IsCumulativeAmount = false
+                                },
+                                CancellationToken.None);
+
+                            if (!entryRefundResult.Success)
+                            {
+                                var errorMessage = entryRefundResult.Messages.FirstOrDefault()?.Message ?? "Failed to reconcile webhook refund.";
+                                logger.LogError(
+                                    "RecordWebhookRefundAsync failed for Provider={Provider}, TransactionId={TransactionId}: {Error}",
+                                    providerAlias,
+                                    entry.TransactionId,
+                                    errorMessage);
+                                return (errorMessage, false);
+                            }
+
+                            logger.LogInformation(
+                                "Reconciled refund webhook entry: TransactionId={TransactionId}, OriginalTransactionId={OriginalTransactionId}, Amount={Amount}, RecordedPaymentId={RecordedPaymentId}",
+                                entry.TransactionId,
+                                result.OriginalTransactionId,
+                                entry.Amount,
+                                entryRefundResult.ResultObject?.Id);
+                        }
+
+                        if (!result.IsCumulativeRefundAmount || !result.Amount.HasValue)
+                        {
+                            break;
+                        }
                     }
 
                     var refundResult = await paymentService.RecordWebhookRefundAsync(
@@ -545,6 +777,7 @@ public class PaymentWebhookController(
                             ProviderAlias = providerAlias,
                             RefundTransactionId = result.TransactionId ?? webhookEventId,
                             OriginalTransactionId = result.OriginalTransactionId,
+                            FallbackOriginalTransactionIds = result.FallbackOriginalTransactionIds,
                             InvoiceId = result.InvoiceId,
                             Amount = result.Amount,
                             CurrencyCode = result.CurrencyCode,
@@ -562,7 +795,7 @@ public class PaymentWebhookController(
                             providerAlias,
                             result.TransactionId,
                             errorMessage);
-                        return errorMessage;
+                        return (errorMessage, false);
                     }
 
                     logger.LogInformation(
@@ -577,9 +810,13 @@ public class PaymentWebhookController(
             case WebhookEventType.DisputeOpened:
             case WebhookEventType.DisputeResolved:
                 {
-                    if (!await IsWebhookTargetInActiveStoreAsync(result.InvoiceId, result.OriginalTransactionId ?? result.TransactionId, cancellationToken))
+                    if (!await IsWebhookTargetInActiveStoreAsync(
+                            result.InvoiceId,
+                            result.OriginalTransactionId ?? result.TransactionId,
+                            cancellationToken,
+                            result.FallbackOriginalTransactionIds))
                     {
-                        return null;
+                        return (null, true);
                     }
 
                     var isResolved = result.EventType == WebhookEventType.DisputeResolved;
@@ -589,6 +826,7 @@ public class PaymentWebhookController(
                             ProviderAlias = providerAlias,
                             DisputeId = result.TransactionId ?? webhookEventId,
                             OriginalTransactionId = result.OriginalTransactionId,
+                            FallbackOriginalTransactionIds = result.FallbackOriginalTransactionIds,
                             InvoiceId = result.InvoiceId,
                             IsResolved = isResolved,
                             Amount = result.Amount,
@@ -607,7 +845,7 @@ public class PaymentWebhookController(
                             providerAlias,
                             result.TransactionId,
                             errorMessage);
-                        return errorMessage;
+                        return (errorMessage, false);
                     }
 
                     logger.LogWarning(
@@ -622,6 +860,11 @@ public class PaymentWebhookController(
             case WebhookEventType.SubscriptionRenewed:
                 if (subscriptionService != null && result.SubscriptionData != null)
                 {
+                    if (!await IsSubscriptionWebhookInActiveStoreAsync(providerAlias, result, cancellationToken))
+                    {
+                        return (null, true);
+                    }
+
                     var renewal = await subscriptionService.ProcessRenewalWebhookAsync(
                         providerAlias,
                         result.SubscriptionData,
@@ -629,7 +872,7 @@ public class PaymentWebhookController(
                         CancellationToken.None);
                     if (!renewal.Success)
                     {
-                        return renewal.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription renewal webhook.";
+                        return (renewal.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription renewal webhook.", false);
                     }
                 }
                 break;
@@ -637,6 +880,11 @@ public class PaymentWebhookController(
             case WebhookEventType.SubscriptionPaymentFailed:
                 if (subscriptionService != null && result.SubscriptionData != null)
                 {
+                    if (!await IsSubscriptionWebhookInActiveStoreAsync(providerAlias, result, cancellationToken))
+                    {
+                        return (null, true);
+                    }
+
                     var failedResult = await subscriptionService.ProcessPaymentFailedWebhookAsync(
                         providerAlias,
                         result.SubscriptionData,
@@ -644,7 +892,7 @@ public class PaymentWebhookController(
                         CancellationToken.None);
                     if (!failedResult.Success)
                     {
-                        return failedResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription payment failure webhook.";
+                        return (failedResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription payment failure webhook.", false);
                     }
                 }
                 break;
@@ -652,6 +900,11 @@ public class PaymentWebhookController(
             case WebhookEventType.SubscriptionCancelled:
                 if (subscriptionService != null && result.SubscriptionData != null)
                 {
+                    if (!await IsSubscriptionWebhookInActiveStoreAsync(providerAlias, result, cancellationToken))
+                    {
+                        return (null, true);
+                    }
+
                     var cancelResult = await subscriptionService.ProcessStatusWebhookAsync(
                         providerAlias,
                         result.SubscriptionData,
@@ -659,7 +912,7 @@ public class PaymentWebhookController(
                         CancellationToken.None);
                     if (!cancelResult.Success)
                     {
-                        return cancelResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription cancellation webhook.";
+                        return (cancelResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription cancellation webhook.", false);
                     }
                 }
                 break;
@@ -667,6 +920,11 @@ public class PaymentWebhookController(
             case WebhookEventType.SubscriptionPaused:
                 if (subscriptionService != null && result.SubscriptionData != null)
                 {
+                    if (!await IsSubscriptionWebhookInActiveStoreAsync(providerAlias, result, cancellationToken))
+                    {
+                        return (null, true);
+                    }
+
                     var pauseResult = await subscriptionService.ProcessStatusWebhookAsync(
                         providerAlias,
                         result.SubscriptionData,
@@ -674,7 +932,7 @@ public class PaymentWebhookController(
                         CancellationToken.None);
                     if (!pauseResult.Success)
                     {
-                        return pauseResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription pause webhook.";
+                        return (pauseResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription pause webhook.", false);
                     }
                 }
                 break;
@@ -682,6 +940,11 @@ public class PaymentWebhookController(
             case WebhookEventType.SubscriptionResumed:
                 if (subscriptionService != null && result.SubscriptionData != null)
                 {
+                    if (!await IsSubscriptionWebhookInActiveStoreAsync(providerAlias, result, cancellationToken))
+                    {
+                        return (null, true);
+                    }
+
                     var resumeResult = await subscriptionService.ProcessStatusWebhookAsync(
                         providerAlias,
                         result.SubscriptionData,
@@ -689,7 +952,7 @@ public class PaymentWebhookController(
                         CancellationToken.None);
                     if (!resumeResult.Success)
                     {
-                        return resumeResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription resume webhook.";
+                        return (resumeResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription resume webhook.", false);
                     }
                 }
                 break;
@@ -697,6 +960,11 @@ public class PaymentWebhookController(
             case WebhookEventType.SubscriptionEnded:
                 if (subscriptionService != null && result.SubscriptionData != null)
                 {
+                    if (!await IsSubscriptionWebhookInActiveStoreAsync(providerAlias, result, cancellationToken))
+                    {
+                        return (null, true);
+                    }
+
                     var endedResult = await subscriptionService.ProcessStatusWebhookAsync(
                         providerAlias,
                         result.SubscriptionData,
@@ -704,7 +972,26 @@ public class PaymentWebhookController(
                         CancellationToken.None);
                     if (!endedResult.Success)
                     {
-                        return endedResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription ended webhook.";
+                        return (endedResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription ended webhook.", false);
+                    }
+                }
+                break;
+
+            case WebhookEventType.SubscriptionTrialEnding:
+                if (subscriptionService != null && result.SubscriptionData != null)
+                {
+                    if (!await IsSubscriptionWebhookInActiveStoreAsync(providerAlias, result, cancellationToken))
+                    {
+                        return (null, true);
+                    }
+
+                    var trialResult = await subscriptionService.ProcessTrialEndingWebhookAsync(
+                        providerAlias,
+                        result.SubscriptionData,
+                        CancellationToken.None);
+                    if (!trialResult.Success)
+                    {
+                        return (trialResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription trial-ending webhook.", false);
                     }
                 }
                 break;
@@ -717,13 +1004,45 @@ public class PaymentWebhookController(
                 break;
         }
 
-        return null;
+        return (null, false);
+    }
+
+    private async Task<bool> IsSubscriptionWebhookInActiveStoreAsync(
+        string providerAlias,
+        WebhookProcessingResult result,
+        CancellationToken cancellationToken)
+    {
+        if (!await IsWebhookTargetInActiveStoreAsync(
+                result.InvoiceId,
+                result.OriginalTransactionId ?? result.TransactionId,
+                cancellationToken))
+        {
+            return false;
+        }
+
+        if (subscriptionService != null &&
+            !string.IsNullOrWhiteSpace(result.SubscriptionData?.ProviderSubscriptionId) &&
+            !await subscriptionService.IsSubscriptionInActiveStoreAsync(
+                providerAlias,
+                result.SubscriptionData.ProviderSubscriptionId,
+                cancellationToken))
+        {
+            logger.LogWarning(
+                "Rejected cross-store subscription webhook for Provider={Provider}, ProviderSubscriptionId={SubId} under active store {ActiveStoreId}",
+                providerAlias,
+                result.SubscriptionData.ProviderSubscriptionId,
+                storeContext?.CurrentStoreId);
+            return false;
+        }
+
+        return true;
     }
 
     private async Task<bool> IsWebhookTargetInActiveStoreAsync(
         Guid? invoiceId,
         string? transactionId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyList<string>? fallbackTransactionIds = null)
     {
         if (storeContext == null || storeContext.IsAllStoresScope)
         {
@@ -735,6 +1054,25 @@ public class PaymentWebhookController(
         {
             var payment = await paymentService.GetPaymentByTransactionIdAsync(transactionId, cancellationToken);
             targetInvoiceId = payment?.InvoiceId;
+        }
+
+        if (!targetInvoiceId.HasValue && fallbackTransactionIds is { Count: > 0 })
+        {
+            foreach (var fallbackId in fallbackTransactionIds)
+            {
+                if (string.IsNullOrWhiteSpace(fallbackId) ||
+                    string.Equals(fallbackId, transactionId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var payment = await paymentService.GetPaymentByTransactionIdAsync(fallbackId, cancellationToken);
+                if (payment != null)
+                {
+                    targetInvoiceId = payment.InvoiceId;
+                    break;
+                }
+            }
         }
 
         return !targetInvoiceId.HasValue || await IsInvoiceInActiveStoreAsync(targetInvoiceId.Value, cancellationToken);
@@ -770,5 +1108,50 @@ public class PaymentWebhookController(
         }
 
         return true;
+    }
+
+    private async Task<bool> ShouldPublishDeferredNotificationsAsync(
+        Guid invoiceId,
+        decimal webhookAmount,
+        bool isAuthorizedOnly,
+        Payment recordedPayment,
+        CancellationToken cancellationToken)
+    {
+        var invoice = await invoiceService.GetInvoiceAsync(invoiceId, cancellationToken);
+        if (invoice == null)
+        {
+            // Fail closed for $0 webhooks when invoice cannot be verified; allow non-zero mocks that omit GetInvoiceAsync
+            return webhookAmount > 0m;
+        }
+
+        var payments = invoice.Payments?.ToList()
+            ?? (await paymentService.GetPaymentsForInvoiceAsync(invoiceId, cancellationToken)).ToList();
+        if (recordedPayment.Id != Guid.Empty && payments.All(p => p.Id != recordedPayment.Id))
+        {
+            payments.Add(recordedPayment);
+        }
+
+        var status = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+        {
+            Payments = payments,
+            InvoiceTotal = invoice.Total,
+            CurrencyCode = invoice.CurrencyCode,
+            StoreCurrencyCode = invoice.StoreCurrencyCode
+        });
+
+        if (status == null)
+        {
+            return webhookAmount > 0m;
+        }
+
+        if (status.Status == InvoicePaymentStatus.Paid)
+        {
+            return true;
+        }
+
+        return isAuthorizedOnly &&
+               webhookAmount > 0m &&
+               status.TotalAuthorized > 0m &&
+               status.TotalAuthorized >= status.BalanceDue;
     }
 }

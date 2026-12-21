@@ -92,6 +92,21 @@ public interface ICheckoutPaymentsOrchestrationService
         Task.FromResult(CheckoutApiResult.BadRequest("Payment method selection is not configured."));
 
     /// <summary>
+    /// Changes the "save payment method" choice on the checkout's current payment session in place, for providers
+    /// that support it (<see cref="Core.Payments.Providers.Interfaces.IPaymentSessionVaultUpdateProvider"/>), so the
+    /// provider's form does not have to be reloaded.
+    /// Default interface implementation preserves backward compatibility.
+    /// </summary>
+    Task<CheckoutApiResult> UpdatePaymentSessionVaultAsync(
+        UpdatePaymentSessionVaultDto request,
+        CancellationToken ct = default) =>
+        Task.FromResult(CheckoutApiResult.BadRequest(new UpdatePaymentSessionVaultResultDto
+        {
+            Success = false,
+            ErrorMessage = "Updating a payment session in place is not configured."
+        }));
+
+    /// <summary>
     /// Re-quotes the active basket server-side and patches an in-progress PayPal Express order.
     /// Default interface implementation preserves backward compatibility.
     /// </summary>

@@ -9,6 +9,7 @@ import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { localizeTerm } from "@localization/utils/localize.js";
 import type { SalesBreakdownDto } from "@analytics/types/analytics.types.js";
 import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 
 interface BreakdownRow {
   label: string;
@@ -16,6 +17,8 @@ interface BreakdownRow {
   change: number;
   isNegative?: boolean;
   isBold?: boolean;
+  isPercent?: boolean;
+  isSectionStart?: boolean;
 }
 
 @customElement("merchello-analytics-breakdown")
@@ -44,48 +47,55 @@ export class MerchelloAnalyticsBreakdown extends UmbElementMixin(LitElement) {
       { label: localizeTerm(this, "merchelloAnalytics_returns", "Returns"), value: this.data.returns, change: this.data.returnsChange, isNegative: true },
       { label: localizeTerm(this, "merchelloAnalytics_netSales", "Net sales"), value: this.data.netSales, change: this.data.netSalesChange, isBold: true },
       { label: localizeTerm(this, "merchelloAnalytics_shippingCharges", "Shipping charges"), value: this.data.shippingCharges, change: this.data.shippingChargesChange },
+      { label: localizeTerm(this, "merchelloAnalytics_paymentFees", "Payment fees"), value: this.data.paymentFees ?? 0, change: this.data.paymentFeesChange ?? 0 },
       { label: localizeTerm(this, "merchelloAnalytics_returnFees", "Return fees"), value: this.data.returnFees, change: this.data.returnFeesChange },
       { label: localizeTerm(this, "merchelloAnalytics_taxes", "Taxes"), value: this.data.taxes, change: this.data.taxesChange },
       { label: localizeTerm(this, "merchelloAnalytics_totalSales", "Total sales"), value: this.data.totalSales, change: this.data.totalSalesChange, isBold: true },
+      { label: localizeTerm(this, "merchelloAnalytics_totalCost", "Cost of goods sold (COGS)"), value: this.data.totalCost ?? 0, change: this.data.totalCostChange ?? 0, isNegative: true, isSectionStart: true },
+      { label: localizeTerm(this, "merchelloAnalytics_grossProfit", "Gross profit"), value: this.data.grossProfit ?? 0, change: this.data.grossProfitChange ?? 0, isBold: true },
+      { label: localizeTerm(this, "merchelloAnalytics_grossProfitMargin", "Gross profit margin"), value: this.data.grossProfitMargin ?? 0, change: this.data.grossProfitMarginChange ?? 0, isPercent: true, isBold: true },
     ];
   }
 
-  private _formatCurrency(value: number, isNegative?: boolean): string {
-    const absValue = Math.abs(value);
-    const formatted = formatCurrency(absValue, this.currencyCode || undefined, this.currencySymbol || undefined);
-    const prefix = isNegative && value > 0 ? "-" : "";
-    return `${prefix}${formatted}`;
+  private _formatValue(row: BreakdownRow): string {
+    if (row.isPercent) {
+      return `${formatNumber(row.value, 2)}%`;
+    }
+
+    const signedValue = row.isNegative && row.value > 0 ? -Math.abs(row.value) : row.value;
+    return formatCurrency(signedValue, this.currencyCode || this.data?.currencyCode || undefined, this.currencySymbol || undefined);
   }
 
-  private _renderChangeIndicator(change: number, invertPolarity = false): unknown {
-    if (change === 0) {
+  private _renderChangeIndicator(row: BreakdownRow): unknown {
+    if (row.change === 0) {
       return html`<span class="change neutral">—</span>`;
     }
 
-    const isUp = change > 0;
-    const isFavorable = invertPolarity ? !isUp : isUp;
-    const absChange = Math.abs(change);
+    const isUp = row.change > 0;
+    const isFavorable = row.isNegative ? !isUp : isUp;
+    const absChange = Math.abs(row.change);
     const formattedChange = formatNumber(absChange, Number.isInteger(absChange) ? 0 : 1);
+    const unit = row.isPercent ? localizeTerm(this, "merchelloAnalytics_percentagePoints", "pp") : "%";
     return html`
       <span class="change ${isFavorable ? "positive" : "negative"}">
-        ${isUp ? "↑" : "↓"} ${formattedChange}%
+        ${isUp ? "↑" : "↓"} ${formattedChange}${unit}
       </span>
     `;
   }
 
   private _renderRow(row: BreakdownRow): unknown {
     return html`
-      <uui-table-row>
+      <uui-table-row class="${row.isSectionStart ? "section-start" : ""}">
         <uui-table-cell class="${row.isBold ? "bold" : ""}">
           ${row.label}
         </uui-table-cell>
-        <uui-table-cell class="value-cell ${row.isBold ? "bold" : ""}">
-          ${this._formatCurrency(row.value, row.isNegative)}
+        <uui-table-cell class="numeric-col ${row.isBold ? "bold" : ""}">
+          ${this._formatValue(row)}
         </uui-table-cell>
         ${this.showChange
           ? html`
               <uui-table-cell class="change-cell">
-                ${this._renderChangeIndicator(row.change, row.isNegative)}
+                ${this._renderChangeIndicator(row)}
               </uui-table-cell>
             `
           : ""}
@@ -105,22 +115,26 @@ export class MerchelloAnalyticsBreakdown extends UmbElementMixin(LitElement) {
           : !this.data
             ? html`<div class="empty">${localizeTerm(this, "merchelloAnalytics_noDataAvailable", "No data available")}</div>`
             : html`
-                <uui-table class="breakdown-table">
-                  <uui-table-head>
-                    <uui-table-head-cell>${localizeTerm(this, "merchelloAnalytics_metric", "Metric")}</uui-table-head-cell>
-                    <uui-table-head-cell class="value-cell">${localizeTerm(this, "merchelloCommon_amount", "Amount")}</uui-table-head-cell>
-                    ${this.showChange
-                      ? html`<uui-table-head-cell class="change-cell">${localizeTerm(this, "merchelloAnalytics_change", "Change")}</uui-table-head-cell>`
-                      : ""}
-                  </uui-table-head>
-                  ${this._getRows().map((row) => this._renderRow(row))}
-                </uui-table>
+                <div class="table-container">
+                  <uui-table class="merchello-table breakdown-table">
+                    <uui-table-head>
+                      <uui-table-head-cell>${localizeTerm(this, "merchelloAnalytics_metric", "Metric")}</uui-table-head-cell>
+                      <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloCommon_amount", "Amount")}</uui-table-head-cell>
+                      ${this.showChange
+                        ? html`<uui-table-head-cell class="change-cell">${localizeTerm(this, "merchelloAnalytics_change", "Change")}</uui-table-head-cell>`
+                        : ""}
+                    </uui-table-head>
+                    ${this._getRows().map((row) => this._renderRow(row))}
+                  </uui-table>
+                </div>
               `}
       </uui-box>
     `;
   }
 
-  static override styles = css`
+  static override styles = [
+    merchelloTableStyles,
+    css`
     :host {
       display: block;
     }
@@ -138,35 +152,26 @@ export class MerchelloAnalyticsBreakdown extends UmbElementMixin(LitElement) {
       color: var(--uui-color-text-alt);
     }
 
+    .table-container {
+      border: none;
+      border-radius: 0;
+    }
+
     .breakdown-table {
       width: 100%;
     }
 
-    uui-table-row {
-      border-bottom: 1px solid var(--uui-color-border);
-    }
-
-    uui-table-row:last-child {
-      border-bottom: none;
-    }
-
-    uui-table-cell {
-      padding: var(--uui-size-space-3) var(--uui-size-space-4);
-      font-size: var(--uui-type-small-size);
+    uui-table-row.section-start {
+      border-top: 2px solid var(--uui-color-border-standalone, var(--uui-color-border));
     }
 
     uui-table-cell.bold {
       font-weight: 600;
     }
 
-    .value-cell {
-      text-align: end;
-      font-variant-numeric: tabular-nums;
-    }
-
     .change-cell {
       text-align: end;
-      width: 80px;
+      width: 90px;
     }
 
     .change {
@@ -190,7 +195,8 @@ export class MerchelloAnalyticsBreakdown extends UmbElementMixin(LitElement) {
     .change.neutral {
       color: var(--uui-color-text-alt);
     }
-  `;
+  `,
+  ];
 }
 
 declare global {

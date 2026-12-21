@@ -5,6 +5,8 @@ export interface CollectionPickerModalData {
   excludeIds?: string[];
   /** Allow selecting multiple collections (default: true) */
   multiSelect?: boolean;
+  /** When true, restricts selectable collections to Manual collections only */
+  manualOnly?: boolean;
 }
 
 export interface CollectionPickerModalValue {

@@ -29,4 +29,13 @@ public class EmailModel<TNotification> where TNotification : MerchelloNotificati
     /// When this email was generated.
     /// </summary>
     public DateTime GeneratedAtUtc { get; init; } = DateTime.UtcNow;
+
+    /// <summary>
+    /// Persistent HMAC-signed order status &amp; tracking URL populated by <c>OrderStatusEmailEnrichmentHandler</c>
+    /// for order, invoice, payment, and shipment notifications (falls back to null for unrelated topics).
+    /// </summary>
+    public string? OrderStatusUrl =>
+        Notification.State.TryGetValue(Constants.NotificationStateKeys.OrderStatusUrl, out var url)
+            ? url?.ToString()
+            : null;
 }

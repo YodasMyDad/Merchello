@@ -35,6 +35,14 @@ describe("sanitize-svg", () => {
     expect(sanitizeIconHtml(undefined)).toBe("");
   });
 
+  it("strips style tags from SVG to prevent shadow-DOM CSS injection (S13-08)", () => {
+    const malicious = '<svg><style>*{display:none !important}</style><path d="M0 0"/></svg>';
+    const sanitized = sanitizeSvg(malicious);
+    expect(sanitized).toContain("<path");
+    expect(sanitized).not.toContain("<style");
+    expect(sanitized).not.toContain("display:none");
+  });
+
   it("sanitizes HTML icon snippets while stripping style and scripts", () => {
     const dirty = '<span class="brand"><style>body{display:none}</style><img src="x" onerror="alert(1)" /></span>';
     const sanitized = sanitizeIconHtml(dirty);

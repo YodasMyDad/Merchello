@@ -45,7 +45,15 @@ public static partial class McpOutputFilter
         "protected_extended_data",
         "downloadtoken",
         "download_token",
-        "hmac"
+        "hmac",
+        "noncehash",
+        "nonce_hash",
+        "keyhash",
+        "key_hash",
+        "keysalt",
+        "key_salt",
+        "unsubscribenonce",
+        "unsubscribe_nonce"
     ];
 
     /// <summary>
@@ -160,7 +168,7 @@ public static partial class McpOutputFilter
     }
 
     [GeneratedRegex(
-        @"(""(?:[^""]*(?:secret|api[_-]?key|password|passwd|passphrase|private[_-]?key|access[_-]?token|refresh[_-]?token|protected[_]?extended[_]?data|download[_]?token|hmac)[^""]*)""\s*:\s*)""(?!\*{8}"")(?:\\.|[^""\\])*""",
+        @"(""(?:[^""]*(?:secret|api[_-]?key|password|passwd|passphrase|private[_-]?key|access[_-]?token|refresh[_-]?token|protected[_]?extended[_]?data|download[_]?token|hmac|nonce[_-]?hash|key[_-]?hash|key[_-]?salt|unsubscribe[_-]?nonce)[^""]*)""\s*:\s*)""(?!\*{8}"")(?:\\.|[^""\\])*""",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex SensitiveJsonPropertyRegex();
 
@@ -175,7 +183,7 @@ public static partial class McpOutputFilter
     private static partial Regex StripeSecretRegex();
 
     [GeneratedRegex(
-        @"\b(?:mch_live|mch_mcp|mch_rt|mch_code|mch_cs)_[A-Za-z0-9_-]{8,}\b",
+        @"\b(?:mch_live|mch_mcp|mch_rt|mch_code|mch_cs|mk_[a-z]+)_[A-Za-z0-9_-]{8,}\b",
         RegexOptions.CultureInvariant)]
     private static partial Regex MerchelloTokenRegex();
 

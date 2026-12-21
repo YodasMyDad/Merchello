@@ -55,200 +55,236 @@ public class AutoAddUpsellHandler(
 
     private async Task EvaluateAutoAddAsync(Basket basket, CancellationToken ct)
     {
+        const int maxConcurrencyRetries = 3;
+        var currentBasket = basket;
         try
         {
-            var existingAutoAddItems = basket.LineItems
-                .Where(li => li.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.AutoAddedByUpsellRule))
-                .ToList();
-
-            // Check if any active auto-add rules exist (early exit if neither active rules nor existing auto-add items)
-            var activeRules = await upsellService.GetActiveUpsellRulesAsync(ct);
-            var autoAddRuleIds = activeRules
-                .Where(r => r.AutoAddToBasket)
-                .Select(r => r.Id)
-                .ToHashSet();
-
-            if (autoAddRuleIds.Count == 0 && existingAutoAddItems.Count == 0)
-                return;
-
-            var hasShippingCountry = !string.IsNullOrWhiteSpace(basket.ShippingAddress?.CountryCode);
-            var hasBillingCountry = !string.IsNullOrWhiteSpace(basket.BillingAddress?.CountryCode);
-            var defaultCountry = storeSettingsService != null
-                ? (await storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.DefaultShippingCountry
-                : merchelloSettings?.Value.DefaultShippingCountry;
-            var countryCode = hasShippingCountry
-                ? basket.ShippingAddress!.CountryCode
-                : hasBillingCountry
-                    ? basket.BillingAddress!.CountryCode
-                    : defaultCountry;
-            var regionCode = hasShippingCountry
-                ? basket.ShippingAddress!.CountyState?.RegionCode
-                : hasBillingCountry
-                    ? basket.BillingAddress!.CountyState?.RegionCode
-                    : null;
-
-            // Evaluate triggers using customer-added items only (exclude previously auto-added items so they cannot self-sustain cart thresholds)
-            var triggerSourceItems = basket.LineItems
-                .Where(li => !li.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.AutoAddedByUpsellRule))
-                .ToList();
-
-            List<UpsellSuggestion> autoAddSuggestions = [];
-            if (autoAddRuleIds.Count > 0 && triggerSourceItems.Count > 0)
+            for (var attempt = 0; attempt < maxConcurrencyRetries; attempt++)
             {
-                var lineItems = await upsellContextBuilder.BuildLineItemsAsync(triggerSourceItems, ct);
-                if (lineItems.Count > 0)
+                if (attempt > 0)
                 {
-                    var context = new UpsellContext
+                    if (basket.Id == Guid.Empty)
                     {
-                        CustomerId = basket.CustomerId,
-                        BasketId = basket.Id,
-                        CountryCode = countryCode,
-                        RegionCode = regionCode,
-                        AutoAddOnly = true,
-                        LineItems = lineItems
-                    };
-
-                    var suggestions = await upsellEngine.GetSuggestionsAsync(context, ct);
-                    autoAddSuggestions = suggestions
-                        .Where(s => autoAddRuleIds.Contains(s.UpsellRuleId))
-                        .ToList();
-                }
-            }
-
-            var basketMutated = false;
-
-            // 1. Remove orphaned auto-added items whose rule is no longer active or no longer triggered
-            var validAutoAddRuleIds = autoAddSuggestions.Select(s => s.UpsellRuleId).ToHashSet();
-            foreach (var existingAutoItem in existingAutoAddItems)
-            {
-                if (!existingAutoItem.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.AutoAddedByUpsellRule, out var ruleIdObj) ||
-                    !Guid.TryParse(ruleIdObj?.UnwrapJsonElement()?.ToString(), out var ownerRuleId) ||
-                    !validAutoAddRuleIds.Contains(ownerRuleId))
-                {
-                    if (basket.LineItems.Remove(existingAutoItem))
-                    {
-                        basketMutated = true;
+                        return;
                     }
+
+                    var reloaded = await checkoutService.GetBasketByIdAsync(
+                        new GetBasketByIdParameters { BasketId = basket.Id }, ct);
+                    if (reloaded == null)
+                    {
+                        return;
+                    }
+
+                    currentBasket = reloaded;
                 }
-            }
 
-            // 2. Add newly matched auto-add products (respecting session suppression)
-            var newImpressions = new List<UpsellImpressionRecord>();
-            if (autoAddSuggestions.Count > 0)
-            {
-                var session = await checkoutSessionService.GetSessionAsync(basket.Id, ct);
-                var suppressedItems = session.RemovedAutoAddUpsells
-                    .Select(r => (r.UpsellRuleId, r.ProductId))
-                    .ToHashSet();
-
-                var basketProductIds = basket.LineItems
-                    .Where(li => li.ProductId.HasValue)
-                    .Select(li => li.ProductId!.Value)
-                    .ToHashSet();
-
-                var candidateProductIds = autoAddSuggestions
-                    .SelectMany(s => s.Products)
-                    .Select(p => p.ProductId)
-                    .Where(id => !basketProductIds.Contains(id))
-                    .Distinct()
+                var existingAutoAddItems = currentBasket.LineItems
+                    .Where(li => li.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.AutoAddedByUpsellRule))
                     .ToList();
 
-                var loadedProducts = await LoadProductsWithMetadataAsync(candidateProductIds, ct);
+                // Check if any active auto-add rules exist (early exit if neither active rules nor existing auto-add items)
+                var activeRules = await upsellService.GetActiveUpsellRulesAsync(ct);
+                var autoAddRuleIds = activeRules
+                    .Where(r => r.AutoAddToBasket)
+                    .Select(r => r.Id)
+                    .ToHashSet();
 
-                foreach (var suggestion in autoAddSuggestions)
+                if (autoAddRuleIds.Count == 0 && existingAutoAddItems.Count == 0)
+                    return;
+
+                var hasShippingCountry = !string.IsNullOrWhiteSpace(currentBasket.ShippingAddress?.CountryCode);
+                var hasBillingCountry = !string.IsNullOrWhiteSpace(currentBasket.BillingAddress?.CountryCode);
+                var defaultCountry = storeSettingsService != null
+                    ? (await storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.DefaultShippingCountry
+                    : merchelloSettings?.Value.DefaultShippingCountry;
+                var countryCode = hasShippingCountry
+                    ? currentBasket.ShippingAddress!.CountryCode
+                    : hasBillingCountry
+                        ? currentBasket.BillingAddress!.CountryCode
+                        : defaultCountry;
+                var regionCode = hasShippingCountry
+                    ? currentBasket.ShippingAddress!.CountyState?.RegionCode
+                    : hasBillingCountry
+                        ? currentBasket.BillingAddress!.CountyState?.RegionCode
+                        : null;
+
+                // Evaluate triggers using customer-added items only (exclude previously auto-added items so they cannot self-sustain cart thresholds)
+                var triggerSourceItems = currentBasket.LineItems
+                    .Where(li => !li.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.AutoAddedByUpsellRule))
+                    .ToList();
+
+                List<UpsellSuggestion> autoAddSuggestions = [];
+                if (autoAddRuleIds.Count > 0 && triggerSourceItems.Count > 0)
                 {
-                    var addedForRule = new List<Guid>();
-                    foreach (var product in suggestion.Products)
+                    var lineItems = await upsellContextBuilder.BuildLineItemsAsync(triggerSourceItems, ct);
+                    if (lineItems.Count > 0)
                     {
-                        if (basketProductIds.Contains(product.ProductId)) continue;
-                        if (suppressedItems.Contains((suggestion.UpsellRuleId, product.ProductId))) continue;
-
-                        LineItem? lineItem;
-                        if (efCoreScopeProvider != null)
+                        var context = new UpsellContext
                         {
-                            if (!loadedProducts.TryGetValue(product.ProductId, out var realProduct) ||
-                                realProduct.ProductRoot == null)
-                            {
-                                continue;
-                            }
+                            CustomerId = currentBasket.CustomerId,
+                            BasketId = currentBasket.Id,
+                            CountryCode = countryCode,
+                            RegionCode = regionCode,
+                            AutoAddOnly = true,
+                            LineItems = lineItems
+                        };
 
-                            // Use CheckoutService.CreateLineItem so IsDigital, CollectionIds, FilterIds, ProductRootId,
-                            // ProductTypeId, TaxGroupId, and TaxRate are all populated consistently.
-                            lineItem = checkoutService.CreateLineItem(realProduct, 1)
-                                ?? lineItemFactory.CreateFromProduct(realProduct, 1);
-                            lineItem.ExtendedData[Constants.ExtendedDataKeys.AutoAddedByUpsellRule] =
-                                suggestion.UpsellRuleId.ToString();
+                        var suggestions = await upsellEngine.GetSuggestionsAsync(context, ct);
+                        autoAddSuggestions = suggestions
+                            .Where(s => autoAddRuleIds.Contains(s.UpsellRuleId))
+                            .ToList();
+                    }
+                }
 
-                            // Resolve Market / Fixed Price List pricing consistently with AddToBasketAsync
-                            await checkoutService.ResolveLineItemPriceAsync(basket, lineItem, realProduct, countryCode, ct);
-                        }
-                        else
+                var basketMutated = false;
+
+                // 1. Remove orphaned auto-added items whose rule is no longer active or no longer triggered
+                var validAutoAddRuleIds = autoAddSuggestions.Select(s => s.UpsellRuleId).ToHashSet();
+                foreach (var existingAutoItem in existingAutoAddItems)
+                {
+                    if (!existingAutoItem.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.AutoAddedByUpsellRule, out var ruleIdObj) ||
+                        !Guid.TryParse(ruleIdObj?.UnwrapJsonElement()?.ToString(), out var ownerRuleId) ||
+                        !validAutoAddRuleIds.Contains(ownerRuleId))
+                    {
+                        if (currentBasket.LineItems.Remove(existingAutoItem))
                         {
-                            // Fallback only when constructed without EF scope provider in isolated unit tests
-                            lineItem = lineItemFactory.CreateAutoAddProductLineItem(
-                                product.ProductId,
-                                product.Name,
-                                product.Sku ?? string.Empty,
-                                product.Price,
-                                new Dictionary<string, object>
-                                {
-                                    [Constants.ExtendedDataKeys.AutoAddedByUpsellRule] = suggestion.UpsellRuleId.ToString()
-                                });
-                        }
-
-                        // Use AddLineItem directly to avoid recursive notification
-                        var errors = lineItemService.AddLineItem(basket.LineItems, lineItem);
-                        if (errors.Count == 0)
-                        {
-                            basketProductIds.Add(product.ProductId);
-                            addedForRule.Add(product.ProductId);
                             basketMutated = true;
                         }
                     }
+                }
 
-                    if (addedForRule.Count > 0)
+                // 2. Add newly matched auto-add products (respecting session suppression)
+                var newImpressions = new List<UpsellImpressionRecord>();
+                if (autoAddSuggestions.Count > 0)
+                {
+                    var session = await checkoutSessionService.GetSessionAsync(currentBasket.Id, ct);
+                    var suppressedItems = session.RemovedAutoAddUpsells
+                        .Select(r => (r.UpsellRuleId, r.ProductId))
+                        .ToHashSet();
+
+                    var basketProductIds = currentBasket.LineItems
+                        .Where(li => li.ProductId.HasValue)
+                        .Select(li => li.ProductId!.Value)
+                        .ToHashSet();
+
+                    var candidateProductIds = autoAddSuggestions
+                        .SelectMany(s => s.Products)
+                        .Select(p => p.ProductId)
+                        .Where(id => !basketProductIds.Contains(id))
+                        .Distinct()
+                        .ToList();
+
+                    var loadedProducts = await LoadProductsWithMetadataAsync(candidateProductIds, ct);
+
+                    foreach (var suggestion in autoAddSuggestions)
                     {
-                        newImpressions.Add(new UpsellImpressionRecord
+                        var addedForRule = new List<Guid>();
+                        foreach (var product in suggestion.Products)
                         {
-                            UpsellRuleId = suggestion.UpsellRuleId,
-                            DisplayLocation = UpsellDisplayLocation.Checkout,
-                            ProductIds = addedForRule,
-                            Timestamp = DateTime.UtcNow
-                        });
+                            if (basketProductIds.Contains(product.ProductId)) continue;
+                            if (suppressedItems.Contains((suggestion.UpsellRuleId, product.ProductId))) continue;
+
+                            LineItem? lineItem;
+                            if (efCoreScopeProvider != null)
+                            {
+                                if (!loadedProducts.TryGetValue(product.ProductId, out var realProduct) ||
+                                    realProduct.ProductRoot == null)
+                                {
+                                    continue;
+                                }
+
+                                // Use CheckoutService.CreateLineItem so IsDigital, CollectionIds, FilterIds, ProductRootId,
+                                // ProductTypeId, TaxGroupId, and TaxRate are all populated consistently.
+                                lineItem = checkoutService.CreateLineItem(realProduct, 1)
+                                    ?? lineItemFactory.CreateFromProduct(realProduct, 1);
+                                lineItem.ExtendedData[Constants.ExtendedDataKeys.AutoAddedByUpsellRule] =
+                                    suggestion.UpsellRuleId.ToString();
+
+                                // Resolve Market / Fixed Price List pricing consistently with AddToBasketAsync
+                                await checkoutService.ResolveLineItemPriceAsync(currentBasket, lineItem, realProduct, countryCode, ct);
+                            }
+                            else
+                            {
+                                // Fallback only when constructed without EF scope provider in isolated unit tests
+                                lineItem = lineItemFactory.CreateAutoAddProductLineItem(
+                                    product.ProductId,
+                                    product.Name,
+                                    product.Sku ?? string.Empty,
+                                    product.Price,
+                                    new Dictionary<string, object>
+                                    {
+                                        [Constants.ExtendedDataKeys.AutoAddedByUpsellRule] = suggestion.UpsellRuleId.ToString()
+                                    });
+                            }
+
+                            // Use AddLineItem directly to avoid recursive notification
+                            var errors = lineItemService.AddLineItem(currentBasket.LineItems, lineItem);
+                            if (errors.Count == 0)
+                            {
+                                basketProductIds.Add(product.ProductId);
+                                addedForRule.Add(product.ProductId);
+                                basketMutated = true;
+                            }
+                        }
+
+                        if (addedForRule.Count > 0)
+                        {
+                            newImpressions.Add(new UpsellImpressionRecord
+                            {
+                                UpsellRuleId = suggestion.UpsellRuleId,
+                                DisplayLocation = UpsellDisplayLocation.Checkout,
+                                ProductIds = addedForRule,
+                                Timestamp = DateTime.UtcNow
+                            });
+                        }
                     }
                 }
-            }
 
-            if (basketMutated)
-            {
-                if (newImpressions.Count > 0 && basket.Id != Guid.Empty)
+                if (!basketMutated)
                 {
-                    await checkoutSessionService.AddUpsellImpressionsAsync(new AddUpsellImpressionsParameters
-                    {
-                        BasketId = basket.Id,
-                        Impressions = newImpressions
-                    }, ct);
+                    return;
                 }
 
                 if (checkoutDiscountService != null)
                 {
-                    await checkoutDiscountService.RefreshPromotionalDiscountsAsync(basket, countryCode, ct);
+                    await checkoutDiscountService.RefreshPromotionalDiscountsAsync(currentBasket, countryCode, ct);
                 }
                 else
                 {
                     await checkoutService.CalculateBasketAsync(
                         new CalculateBasketParameters
                         {
-                            Basket = basket,
+                            Basket = currentBasket,
                             CountryCode = countryCode
                         }, ct);
                 }
 
-                basket.DateUpdated = DateTime.UtcNow;
+                currentBasket.DateUpdated = DateTime.UtcNow;
 
-                // Persist updated basket to DB and update per-request cache so changes survive subsequent requests
-                await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, ct);
-                checkoutSessionService.CacheBasket(basket);
+                try
+                {
+                    // Persist updated basket to DB and update per-request cache so changes survive subsequent requests
+                    await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = currentBasket }, ct);
+                    checkoutSessionService.CacheBasket(currentBasket);
+                }
+                catch (DbUpdateConcurrencyException) when (attempt < maxConcurrencyRetries - 1)
+                {
+                    logger.LogWarning(
+                        "Basket {BasketId} was modified concurrently during auto-add upsell evaluation (attempt {Attempt}). Reloading.",
+                        currentBasket.Id, attempt + 1);
+                    continue;
+                }
+
+                if (newImpressions.Count > 0 && currentBasket.Id != Guid.Empty)
+                {
+                    await checkoutSessionService.AddUpsellImpressionsAsync(new AddUpsellImpressionsParameters
+                    {
+                        BasketId = currentBasket.Id,
+                        Impressions = newImpressions
+                    }, ct);
+                }
+
+                return;
             }
         }
         catch (Exception ex)

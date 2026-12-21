@@ -8,6 +8,7 @@ using Merchello.Core.Upsells.Dtos;
 using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Core.Upsells.Services.Parameters;
 using Merchello.Services;
+using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -39,7 +40,9 @@ public class PostPurchaseUpsellController(
     ICheckoutPaymentGuardService? guardService = null,
     IMediaUrlResolver? mediaUrlResolver = null,
     IStoreContext? storeContext = null,
-    IRateLimiter? rateLimiter = null) : ControllerBase
+    IRateLimiter? rateLimiter = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    ICorsPolicyProvider? corsPolicyProvider = null) : ControllerBase
 {
     /// <summary>
     /// Get available post-purchase upsells for an invoice.
@@ -69,6 +72,9 @@ public class PostPurchaseUpsellController(
     public async Task<ActionResult<PostPurchasePreviewDto>> Preview(
         Guid invoiceId, [FromBody] PreviewPostPurchaseDto request, CancellationToken ct)
     {
+        if (await ValidateCsrfAsync(ct) is { } csrfError)
+            return csrfError;
+
         var rateLimited = CheckRateLimit("preview", invoiceId, maxPerIp: 60, maxPerInvoice: 20, TimeSpan.FromMinutes(1));
         if (rateLimited != null)
             return rateLimited;
@@ -95,6 +101,9 @@ public class PostPurchaseUpsellController(
     public async Task<ActionResult<PostPurchaseResultDto>> AddToOrder(
         Guid invoiceId, [FromBody] AddPostPurchaseUpsellDto request, CancellationToken ct)
     {
+        if (await ValidateCsrfAsync(ct) is { } csrfError)
+            return csrfError;
+
         var rateLimited = CheckRateLimit("add", invoiceId, maxPerIp: 30, maxPerInvoice: 10, TimeSpan.FromMinutes(1));
         if (rateLimited != null)
             return rateLimited;
@@ -123,6 +132,9 @@ public class PostPurchaseUpsellController(
     [HttpPost("{invoiceId:guid}/skip")]
     public async Task<ActionResult> Skip(Guid invoiceId, CancellationToken ct)
     {
+        if (await ValidateCsrfAsync(ct) is { } csrfError)
+            return csrfError;
+
         var rateLimited = CheckRateLimit("skip", invoiceId, maxPerIp: 30, maxPerInvoice: 10, TimeSpan.FromMinutes(1));
         if (rateLimited != null)
             return rateLimited;
@@ -133,6 +145,9 @@ public class PostPurchaseUpsellController(
         var result = await postPurchaseService.SkipUpsellsAsync(invoiceId, ct);
         return result.Success ? NoContent() : BadRequest(result.ErrorMessage);
     }
+
+    private async Task<ActionResult?> ValidateCsrfAsync(CancellationToken ct) =>
+        await StorefrontCsrfValidator.ValidateAsync(HttpContext, storeSettingsService, corsPolicyProvider, ct) as ActionResult;
 
     private ActionResult? CheckRateLimit(string action, Guid invoiceId, int maxPerIp, int maxPerInvoice, TimeSpan window)
     {
@@ -196,7 +211,7 @@ public class PostPurchaseUpsellController(
         }
 
         var invoice = await invoiceService.GetInvoiceAsync(invoiceId, ct);
-        if (invoice != null && guardService != null && !guardService.IsInvoiceInActiveStore(invoice))
+        if (invoice != null && (guardService != null ? !guardService.IsInvoiceInActiveStore(invoice) : invoice.StoreId.HasValue))
         {
             logger.LogWarning(
                 "Cross-store post-purchase API access blocked for invoice {InvoiceId}.",

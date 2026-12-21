@@ -37,11 +37,17 @@ public class InvoiceQueryParameters
 
     /// <summary>
     /// Search text to filter invoices. Searches across:
-    /// - Invoice number
-    /// - Billing address: name, postal code, email
-    /// - Shipping address: name, postal code, email
+    /// - Invoice number and purchase order
+    /// - When <see cref="CanSearchCustomerEmail"/> is true, billing/shipping address name, postal code, and email
     /// </summary>
     public string? Search { get; set; }
+
+    /// <summary>
+    /// When false, restricts <see cref="Search"/> to non-PII fields (invoice number and purchase order)
+    /// so callers without customer-read permission cannot probe masked customer emails/names.
+    /// Defaults to true for backoffice callers.
+    /// </summary>
+    public bool CanSearchCustomerEmail { get; init; } = true;
 
     /// <summary>
     /// Filter by specific customer ID
@@ -80,5 +86,36 @@ public class InvoiceQueryParameters
     /// Defaults to All (both cancelled and non-cancelled invoices).
     /// </summary>
     public InvoiceCancellationStatusFilter CancellationStatusFilter { get; set; } = InvoiceCancellationStatusFilter.All;
+
+    /// <summary>
+    /// Filter by archive status (Active, Archived, or All).
+    /// Defaults to Active (excludes archived orders from active queues).
+    /// </summary>
+    public InvoiceArchiveStatusFilter ArchiveStatusFilter { get; set; } = InvoiceArchiveStatusFilter.Active;
+
+    /// <summary>
+    /// Filter invoices containing at least one order assigned to this custom order status ID.
+    /// </summary>
+    public Guid? CustomOrderStatusId { get; set; }
+
+    /// <summary>
+    /// Filter invoices containing at least one order assigned to this warehouse ID.
+    /// </summary>
+    public Guid? WarehouseId { get; set; }
+
+    /// <summary>
+    /// Filter invoices having at least one payment recorded through this payment provider alias (e.g., "stripe").
+    /// </summary>
+    public string? PaymentProviderAlias { get; set; }
+
+    /// <summary>
+    /// Filter invoices by 3-letter ISO currency code (e.g., "USD", "GBP").
+    /// </summary>
+    public string? CurrencyCode { get; set; }
+
+    /// <summary>
+    /// Filter invoices carrying this exact tag (case-insensitive).
+    /// </summary>
+    public string? Tag { get; set; }
 }
 

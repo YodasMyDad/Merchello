@@ -46,22 +46,23 @@ public class FulfilmentWebhookController(
         string storeKey,
         CancellationToken cancellationToken = default)
     {
-        if (multiStoreService != null && storeContext != null)
+        if (multiStoreService == null || storeContext == null)
         {
-            var store = await multiStoreService.GetStoreByKeyAsync(storeKey, cancellationToken);
-            if (store == null || !store.IsActive)
-            {
-                logger.LogWarning("Fulfilment webhook received for unknown or inactive store key '{StoreKey}' (provider: {Provider})", storeKey, providerKey);
-                return NotFound($"Store '{storeKey}' not found.");
-            }
-
-            using (storeContext.BeginScope(store.Id, store.StoreKey, store.IsDefault))
-            {
-                return await HandleWebhook(providerKey, cancellationToken);
-            }
+            logger.LogWarning("Fulfilment webhook received for store key '{StoreKey}' (provider: {Provider}) but multi-store context is unavailable.", storeKey, providerKey);
+            return NotFound($"Store '{storeKey}' not found.");
         }
 
-        return await HandleWebhook(providerKey, cancellationToken);
+        var store = await multiStoreService.GetStoreByKeyAsync(storeKey, cancellationToken);
+        if (store == null || !store.IsActive)
+        {
+            logger.LogWarning("Fulfilment webhook received for unknown or inactive store key '{StoreKey}' (provider: {Provider})", storeKey, providerKey);
+            return NotFound($"Store '{storeKey}' not found.");
+        }
+
+        using (storeContext.BeginScope(store.Id, store.StoreKey, store.IsDefault))
+        {
+            return await HandleWebhook(providerKey, cancellationToken);
+        }
     }
 
     /// <summary>
@@ -177,37 +178,19 @@ public class FulfilmentWebhookController(
         }
 
         var processingErrors = new List<string>();
+        var authenticatedProviderKey = registeredProvider.Metadata.Key;
 
-        // Apply status updates BEFORE marking webhook complete so failures can be retried
-        foreach (var statusUpdate in result.StatusUpdates)
+        // Apply shipment updates BEFORE status updates so shipment-level stock allocations and
+        // PartiallyShipped vs Shipped status transitions are committed first (prevents 2x allocation
+        // and prevents order.shipped payloads from over-allocating partial shipments).
+        foreach (var rawShipmentUpdate in result.ShipmentUpdates)
         {
-            try
+            var shipmentUpdate = rawShipmentUpdate with
             {
-                var statusResult = await fulfilmentService.ProcessStatusUpdateAsync(statusUpdate, cancellationToken);
-                if (!statusResult.Success)
-                {
-                    var error = string.Join(", ", statusResult.Messages.Select(m => m.Message));
-                    processingErrors.Add($"Status update failed for order '{statusUpdate.ProviderReference}': {error}");
-                    logger.LogWarning("Failed to process status update for order {ProviderReference}: {Error}",
-                        statusUpdate.ProviderReference, error);
-                }
-                else
-                {
-                    logger.LogInformation("Processed status update for order {ProviderReference}: {Status}",
-                        statusUpdate.ProviderReference, statusUpdate.MappedStatus);
-                }
-            }
-            catch (Exception ex)
-            {
-                processingErrors.Add($"Exception processing status update for order '{statusUpdate.ProviderReference}': {ex.Message}");
-                logger.LogError(ex, "Error processing status update for order {ProviderReference}",
-                    statusUpdate.ProviderReference);
-            }
-        }
+                ProviderConfigurationId = providerConfigId,
+                ProviderKey = authenticatedProviderKey
+            };
 
-        // Apply shipment updates BEFORE marking webhook complete
-        foreach (var shipmentUpdate in result.ShipmentUpdates)
-        {
             try
             {
                 var shipmentResult = await fulfilmentService.ProcessShipmentUpdateAsync(shipmentUpdate, cancellationToken);
@@ -229,6 +212,39 @@ public class FulfilmentWebhookController(
                 processingErrors.Add($"Exception processing shipment update for order '{shipmentUpdate.ProviderReference}': {ex.Message}");
                 logger.LogError(ex, "Error processing shipment update for order {ProviderReference}",
                     shipmentUpdate.ProviderReference);
+            }
+        }
+
+        // Apply status updates AFTER shipment updates, bound to the authenticated provider configuration.
+        foreach (var rawStatusUpdate in result.StatusUpdates)
+        {
+            var statusUpdate = rawStatusUpdate with
+            {
+                ProviderConfigurationId = providerConfigId,
+                ProviderKey = authenticatedProviderKey
+            };
+
+            try
+            {
+                var statusResult = await fulfilmentService.ProcessStatusUpdateAsync(statusUpdate, cancellationToken);
+                if (!statusResult.Success)
+                {
+                    var error = string.Join(", ", statusResult.Messages.Select(m => m.Message));
+                    processingErrors.Add($"Status update failed for order '{statusUpdate.ProviderReference}': {error}");
+                    logger.LogWarning("Failed to process status update for order {ProviderReference}: {Error}",
+                        statusUpdate.ProviderReference, error);
+                }
+                else
+                {
+                    logger.LogInformation("Processed status update for order {ProviderReference}: {Status}",
+                        statusUpdate.ProviderReference, statusUpdate.MappedStatus);
+                }
+            }
+            catch (Exception ex)
+            {
+                processingErrors.Add($"Exception processing status update for order '{statusUpdate.ProviderReference}': {ex.Message}");
+                logger.LogError(ex, "Error processing status update for order {ProviderReference}",
+                    statusUpdate.ProviderReference);
             }
         }
 

@@ -31,7 +31,13 @@ public class CreateShipmentParameters
     public string? TrackingUrl { get; set; }
 
     /// <summary>
-    /// When true, immediately marks the created shipment as Shipped.
+    /// When true, immediately marks the created shipment as Shipped (parcel orders) or ReadyForPickup (local pickup orders).
     /// </summary>
     public bool MarkAsShipped { get; set; }
+
+    /// <summary>
+    /// When true on a local pickup order, immediately marks the created pickup shipment as ReadyForPickup
+    /// and triggers the ready-for-pickup customer notification.
+    /// </summary>
+    public bool MarkAsReadyForPickup { get; set; }
 }

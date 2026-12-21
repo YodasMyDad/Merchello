@@ -47,6 +47,11 @@ public sealed class StageStoreSetupTool(
             return MerchelloAIToolResults.Unauthorized(MerchelloPermissions.Settings.Write);
         }
 
+        if (!authorizer.IsAdministrator())
+        {
+            return MerchelloAIToolResults.Unauthorized("Umbraco Administrator");
+        }
+
         var resolvedStore = await MerchelloAIStoreScopeHelper.ResolveStoreScopeAsync(
             scope.ServiceProvider,
             authorizer,
@@ -71,7 +76,8 @@ public sealed class StageStoreSetupTool(
             CredentialId = userKey?.ToString("D") ?? "copilot",
             UserKey = userKey,
             UserName = userName ?? "Umbraco.AI Copilot",
-            BaseUrl = baseUrl
+            BaseUrl = baseUrl,
+            CurrentUser = authorizer.GetCurrentBackOfficeUser()
         };
 
         var payloadElement = JsonSerializer.SerializeToElement(args, JsonOptions);

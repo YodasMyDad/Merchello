@@ -14,4 +14,14 @@ public interface IRefundAuthorizationService
     Task<RefundAuthorizationDecision> AuthorizeRefundAsync(
         AuthorizeRefundParameters parameters,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// Authorizes an invoice-level refund, store credit, or exchange difference settlement against the
+    /// user's refund capability and cumulative per-invoice store-currency cap (counting both payment refunds
+    /// and settled store-credit returns).
+    /// </summary>
+    Task<RefundAuthorizationDecision> AuthorizeInvoiceSettlementAsync(
+        AuthorizeInvoiceSettlementParameters parameters,
+        CancellationToken ct = default)
+        => throw new NotSupportedException("Invoice-level settlement authorization is not implemented by this provider.");
 }

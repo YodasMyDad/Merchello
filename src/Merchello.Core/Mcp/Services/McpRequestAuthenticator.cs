@@ -1,5 +1,6 @@
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
 using Merchello.Core.Mcp.Services.Interfaces;
@@ -221,30 +222,39 @@ public class McpRequestAuthenticator(
         var tokenHash = McpCryptoHelper.ComputeSha256Hex(rawToken);
         var now = DateTime.UtcNow;
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var grant = await scope.ExecuteWithContextAsync(async db =>
+        McpOAuthGrant? entity;
+        using (var readScope = efCoreScopeProvider.CreateScope())
         {
-            var entity = await db.McpOAuthGrants
-                .FirstOrDefaultAsync(g => g.AccessTokenHash == tokenHash, ct);
-            if (entity == null ||
-                entity.RevokedAtUtc != null ||
-                entity.AccessTokenExpiresAtUtc <= now)
-            {
-                return null;
-            }
+            entity = await readScope.ExecuteWithContextAsync(async db =>
+                await db.McpOAuthGrants
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(g => g.AccessTokenHash == tokenHash, ct));
+            readScope.Complete();
+        }
 
-            if (!entity.LastUsedAtUtc.HasValue || (now - entity.LastUsedAtUtc.Value) >= TimeSpan.FromMinutes(1))
-            {
-                entity.LastUsedAtUtc = now;
-                entity.LastUsedIpHash = ipHash;
-                await db.SaveChangesAsync(ct);
-            }
+        if (entity == null ||
+            entity.RevokedAtUtc != null ||
+            entity.AccessTokenExpiresAtUtc <= now)
+        {
+            return null;
+        }
 
-            return entity;
-        });
-        scope.Complete();
+        if (!entity.LastUsedAtUtc.HasValue || (now - entity.LastUsedAtUtc.Value) >= TimeSpan.FromMinutes(1))
+        {
+            using var writeScope = efCoreScopeProvider.CreateScope();
+            await writeScope.ExecuteWriteWithContextAsync(async db =>
+                await db.McpOAuthGrants
+                    .Where(g => g.Id == entity.Id)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(g => g.LastUsedAtUtc, now)
+                        .SetProperty(g => g.LastUsedIpHash, ipHash), ct));
+            writeScope.Complete();
 
-        return grant;
+            entity.LastUsedAtUtc = now;
+            entity.LastUsedIpHash = ipHash;
+        }
+
+        return entity;
     }
 
     private static string? ExtractBearerToken(string? authorizationHeader)

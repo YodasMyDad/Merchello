@@ -5,6 +5,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Settings.Extensions;
@@ -117,7 +118,7 @@ public partial class CustomOrderStatusService(
         entity.StoreId = storeContext?.GetStampStoreId();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var created = await scope.ExecuteWithContextAsync(async db =>
+        var created = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var exists = await db.CustomOrderStatuses
                 .AnyAsync(s => s.Alias == entity.Alias && s.StoreId == entity.StoreId, ct);
@@ -156,7 +157,7 @@ public partial class CustomOrderStatusService(
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var updated = await scope.ExecuteWithContextAsync(async db =>
+        var updated = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var entity = await db.CustomOrderStatuses
                 .ApplyStoreScope(storeContext, s => s.StoreId)
@@ -209,7 +210,7 @@ public partial class CustomOrderStatusService(
         var result = new CrudResult<bool>();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var deleted = await scope.ExecuteWithContextAsync(async db =>
+        var deleted = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var entity = await db.CustomOrderStatuses
                 .ApplyStoreScope(storeContext, s => s.StoreId)
@@ -392,7 +393,7 @@ public partial class CustomOrderStatusService(
 
         using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            updatedOrder = await writeScope.ExecuteWithContextAsync(async db =>
+            updatedOrder = await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var order = await db.Orders
                     .FirstOrDefaultAsync(o => o.Id == parameters.OrderId, ct);
@@ -453,6 +454,63 @@ public partial class CustomOrderStatusService(
         }
 
         result.ResultObject = updatedOrder;
+        return result;
+    }
+
+    /// <inheritdoc />
+    public async Task<CrudResult<bool>> ReorderAsync(List<Guid> orderedIds, CancellationToken ct = default)
+    {
+        var result = new CrudResult<bool>();
+        if (orderedIds == null || orderedIds.Count == 0)
+        {
+            result.AddErrorMessage("At least one custom order status ID is required to reorder.");
+            return result;
+        }
+
+        var distinctIds = orderedIds.Distinct().ToList();
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var reordered = await scope.ExecuteWriteWithContextAsync(async db =>
+        {
+            var statuses = await db.CustomOrderStatuses
+                .ApplyStoreScope(storeContext, s => s.StoreId)
+                .OrderBy(s => s.SortOrder)
+                .ThenBy(s => s.Name)
+                .ToListAsync(ct);
+
+            var byId = statuses.ToDictionary(s => s.Id);
+            var orderedList = new List<CustomOrderStatus>(statuses.Count);
+            var seen = new HashSet<Guid>();
+
+            foreach (var id in distinctIds)
+            {
+                if (byId.TryGetValue(id, out var status) && seen.Add(id))
+                {
+                    orderedList.Add(status);
+                }
+            }
+
+            foreach (var remaining in statuses)
+            {
+                if (seen.Add(remaining.Id))
+                {
+                    orderedList.Add(remaining);
+                }
+            }
+
+            var now = DateTime.UtcNow;
+            for (var i = 0; i < orderedList.Count; i++)
+            {
+                orderedList[i].SortOrder = (i + 1) * 10;
+                orderedList[i].DateUpdated = now;
+            }
+
+            await db.SaveChangesAsync(ct);
+            return true;
+        });
+
+        scope.Complete();
+        result.ResultObject = reordered;
         return result;
     }
 

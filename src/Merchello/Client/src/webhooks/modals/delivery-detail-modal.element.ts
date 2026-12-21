@@ -8,6 +8,8 @@ import type {
 } from "@webhooks/types/webhooks.types.js";
 import { OutboundDeliveryStatus } from "@webhooks/types/webhooks.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 
@@ -21,6 +23,8 @@ export class MerchelloDeliveryDetailModalElement extends UmbModalBaseElement<
   @state() private _delivery: OutboundDeliveryDetailDto | null = null;
   @state() private _errorMessage: string | null = null;
   @state() private _retried = false;
+
+  #permissions = new MerchelloPermissionsController(this);
 
   override connectedCallback(): void {
     super.connectedCallback();
@@ -55,7 +59,7 @@ export class MerchelloDeliveryDetailModalElement extends UmbModalBaseElement<
   }
 
   private async _handleRetry(): Promise<void> {
-    if (!this._delivery) return;
+    if (!this._delivery || !this._canRetry()) return;
 
     this._isRetrying = true;
     this._errorMessage = null;
@@ -120,7 +124,9 @@ export class MerchelloDeliveryDetailModalElement extends UmbModalBaseElement<
   }
 
   private _canRetry(): boolean {
-    if (!this._delivery) return false;
+    if (!this._delivery || !this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)) {
+      return false;
+    }
     return (
       this._delivery.status === OutboundDeliveryStatus.Failed ||
       this._delivery.status === OutboundDeliveryStatus.Abandoned ||
@@ -218,7 +224,11 @@ export class MerchelloDeliveryDetailModalElement extends UmbModalBaseElement<
             ? html`
                 <div class="info-row">
                   <span class="info-label">${localizeTerm(this, "merchelloWebhooks_entityLabel", "Entity")}:</span>
-                  <span class="info-value">${this._delivery.entityType} (${this._delivery.entityId})</span>
+                  <span class="info-value">
+                    ${this._delivery.entityId
+                      ? `${this._delivery.entityType} (${this._delivery.entityId})`
+                      : this._delivery.entityType}
+                  </span>
                 </div>
               `
             : nothing}

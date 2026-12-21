@@ -3,10 +3,13 @@ using Merchello.Core.AddressLookup.Providers.Interfaces;
 using Merchello.Core.Caching;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Email.Models;
 using Merchello.Core.ExchangeRates.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Reviews.Providers.Interfaces;
+using Merchello.Core.Search.Services.Interfaces;
 using Merchello.Core.Settings.Dtos;
 using Merchello.Core.Settings.Factories;
 using Merchello.Core.Settings.Models;
@@ -217,7 +220,7 @@ public class MerchelloMultiStoreService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var ok = await scope.ExecuteWithContextAsync(async db =>
+            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var keyExists = await db.MerchelloStores
                     .AnyAsync(s => s.StoreKey == normalizedKey, ct);
@@ -267,9 +270,19 @@ public class MerchelloMultiStoreService(
                 }
 
                 // Safely clone non-secret templates, custom order statuses, and email configurations (NEVER orders, customers, or provider secrets)
+                var clonedReasonCount = 0;
                 if (cloneSource != null)
                 {
-                    await CloneStoreArtifactsAsync(db, cloneSource, store.Id, ct);
+                    clonedReasonCount = await CloneStoreArtifactsAsync(db, cloneSource, store.Id, ct);
+                }
+
+                // Always ensure a brand-new store starts with active default return reasons immediately (no app restart required)
+                if (clonedReasonCount == 0)
+                {
+                    foreach (var defaultReason in storeFactory.CreateDefaultReturnReasons(store.Id))
+                    {
+                        db.ReturnReasons.Add(defaultReason);
+                    }
                 }
 
                 await db.SaveChangesAsync(ct);
@@ -304,7 +317,7 @@ public class MerchelloMultiStoreService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var ok = await scope.ExecuteWithContextAsync(async db =>
+            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var store = await db.MerchelloStores.FirstOrDefaultAsync(s => s.Id == parameters.StoreId, ct);
                 if (store == null)
@@ -379,7 +392,7 @@ public class MerchelloMultiStoreService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var ok = await scope.ExecuteWithContextAsync(async db =>
+            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var store = await db.MerchelloStores.FirstOrDefaultAsync(s => s.Id == storeId, ct);
                 if (store == null)
@@ -423,7 +436,7 @@ public class MerchelloMultiStoreService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var ok = await scope.ExecuteWithContextAsync(async db =>
+            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var exists = await db.MerchelloStores.AnyAsync(s => s.Id == storeId, ct);
                 if (!exists)
@@ -541,9 +554,12 @@ public class MerchelloMultiStoreService(
         CancellationToken ct = default)
     {
         var result = new CrudResult<bool>();
+        HashSet<Guid> changedProductRootIds = [];
+        var distinctTargetIds = productRootIds.Where(id => id != Guid.Empty).Distinct().ToHashSet();
+
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var ok = await scope.ExecuteWithContextAsync(async db =>
+            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var store = await db.MerchelloStores.FirstOrDefaultAsync(s => s.Id == storeId, ct);
                 if (store == null)
@@ -558,12 +574,17 @@ public class MerchelloMultiStoreService(
                 var existing = await db.MerchelloStoreProducts
                     .Where(sp => sp.StoreId == storeId)
                     .ToListAsync(ct);
+
+                var existingIds = existing.Select(sp => sp.ProductRootId).ToHashSet();
+                changedProductRootIds = existingIds.ToHashSet();
+                changedProductRootIds.SymmetricExceptWith(distinctTargetIds);
+
                 if (existing.Count > 0)
                 {
                     db.MerchelloStoreProducts.RemoveRange(existing);
                 }
 
-                foreach (var productRootId in productRootIds.Where(id => id != Guid.Empty).Distinct())
+                foreach (var productRootId in distinctTargetIds)
                 {
                     db.MerchelloStoreProducts.Add(storeFactory.CreateStoreProduct(storeId, productRootId));
                 }
@@ -581,6 +602,7 @@ public class MerchelloMultiStoreService(
         }
 
         await InvalidateStoreCachesAsync(storeId, ct);
+        await SyncSearchIndexForStoreProductsAsync(changedProductRootIds, ct);
         result.ResultObject = true;
         return result;
     }
@@ -601,7 +623,7 @@ public class MerchelloMultiStoreService(
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            inserted = await scope.ExecuteWithContextAsync(async db =>
+            inserted = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var restrictCatalog = await db.MerchelloStores
                     .AsNoTracking()
@@ -638,6 +660,7 @@ public class MerchelloMultiStoreService(
         if (inserted)
         {
             await InvalidateStoreCachesAsync(storeId, ct);
+            await SyncSearchIndexForStoreProductsAsync([productRootId], ct);
         }
 
         result.ResultObject = true;
@@ -665,7 +688,7 @@ public class MerchelloMultiStoreService(
         var result = new CrudResult<bool>();
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync(async db =>
+            await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var existing = await db.MerchelloStoreProducts
                     .Where(sp => sp.ProductRootId == productRootId)
@@ -687,6 +710,11 @@ public class MerchelloMultiStoreService(
         }
 
         await InvalidateStoreCachesAsync(null, ct);
+        if (productRootId != Guid.Empty)
+        {
+            await SyncSearchIndexForStoreProductsAsync([productRootId], ct);
+        }
+
         result.ResultObject = true;
         return result;
     }
@@ -714,7 +742,7 @@ public class MerchelloMultiStoreService(
         var result = new CrudResult<bool>();
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var ok = await scope.ExecuteWithContextAsync(async db =>
+            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var store = await db.MerchelloStores.FirstOrDefaultAsync(s => s.Id == storeId, ct);
                 if (store == null)
@@ -753,6 +781,7 @@ public class MerchelloMultiStoreService(
         }
 
         await InvalidateStoreCachesAsync(storeId, ct);
+        await cacheService.RemoveByTagAsync(Constants.CacheTags.Search, ct);
         result.ResultObject = true;
         return result;
     }
@@ -835,7 +864,7 @@ public class MerchelloMultiStoreService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var removed = await scope.ExecuteWithContextAsync(async db =>
+            var removed = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var matches = await db.ProviderConfigurations
                     .Where(c => c.StoreId == storeId &&
@@ -900,6 +929,9 @@ public class MerchelloMultiStoreService(
                     break;
                 case ProviderConfigurationTypes.AddressLookup:
                     serviceProvider.GetService<IAddressLookupProviderManager>()?.RefreshCache();
+                    break;
+                case ProviderConfigurationTypes.Review:
+                    serviceProvider.GetService<IReviewProviderManager>()?.RefreshCache();
                     break;
             }
         }
@@ -1022,7 +1054,7 @@ public class MerchelloMultiStoreService(
         bool changed;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            changed = await scope.ExecuteWithContextAsync(async db =>
+            changed = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var existingDefault = await db.MerchelloStores
                     .FirstOrDefaultAsync(s => s.IsDefault, ct);
@@ -1073,7 +1105,7 @@ public class MerchelloMultiStoreService(
         }
     }
 
-    private async Task CloneStoreArtifactsAsync(
+    private async Task<int> CloneStoreArtifactsAsync(
         MerchelloDbContext db,
         MerchelloStore sourceStore,
         Guid newStoreId,
@@ -1081,6 +1113,7 @@ public class MerchelloMultiStoreService(
     {
         var sourceId = sourceStore.Id;
         var sourceIsDefault = sourceStore.IsDefault;
+        var clonedReturnReasons = 0;
 
         try
         {
@@ -1113,11 +1146,24 @@ public class MerchelloMultiStoreService(
             {
                 db.EmailConfigurations.Add(storeFactory.CloneEmailConfiguration(e, newStoreId));
             }
+
+            var reasons = await db.ReturnReasons
+                .AsNoTracking()
+                .Where(r => sourceIsDefault ? (r.StoreId == null || r.StoreId == sourceId) : r.StoreId == sourceId)
+                .ToListAsync(ct);
+
+            foreach (var r in reasons)
+            {
+                db.ReturnReasons.Add(storeFactory.CloneReturnReason(r, newStoreId));
+                clonedReturnReasons++;
+            }
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Partial error cloning non-transactional store artifacts from {SourceStoreId} to {NewStoreId}", sourceId, newStoreId);
         }
+
+        return clonedReturnReasons;
     }
 
     private static bool HasDomainConflict(
@@ -1210,11 +1256,48 @@ public class MerchelloMultiStoreService(
         return candidate;
     }
 
+    private async Task SyncSearchIndexForStoreProductsAsync(
+        IReadOnlyCollection<Guid> changedProductRootIds,
+        CancellationToken ct)
+    {
+        await cacheService.RemoveByTagAsync(Constants.CacheTags.Search, ct);
+
+        if (serviceProvider == null || changedProductRootIds.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var searchService = serviceProvider.GetService<IProductSearchService>();
+            if (searchService == null)
+            {
+                return;
+            }
+
+            if (changedProductRootIds.Count > 100)
+            {
+                await searchService.RebuildIndexAsync(ct);
+                return;
+            }
+
+            foreach (var productRootId in changedProductRootIds)
+            {
+                await searchService.IndexProductAsync(productRootId, ct);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to synchronize search index after store product assignment update.");
+        }
+    }
+
     private async Task InvalidateStoreCachesAsync(Guid? storeId, CancellationToken ct)
     {
         MerchelloStoreSettingsService.ClearRuntimeSnapshotCache();
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreDirectory, ct);
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
+        await cacheService.RemoveByTagAsync(Constants.CacheTags.Sitemap, ct);
         if (storeId.HasValue && storeId.Value != Guid.Empty)
         {
             await cacheService.RemoveByTagAsync(StoreCacheKeyHelper.BuildStoreTag(storeId.Value), ct);

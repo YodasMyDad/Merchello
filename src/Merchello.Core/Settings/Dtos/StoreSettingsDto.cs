@@ -1,3 +1,4 @@
+using Merchello.Core.Discounts.Models;
 using Merchello.Core.Settings.Models;
 
 namespace Merchello.Core.Settings.Dtos;
@@ -61,6 +62,11 @@ public class StoreSettingsDto
     /// Order/line tax rounding mode.
     /// </summary>
     public OrderRoundingMode OrderRoundingMode { get; set; } = OrderRoundingMode.Default;
+
+    /// <summary>
+    /// Controls how conflicting non-combinable discounts are resolved (Priority vs BestDiscountWins).
+    /// </summary>
+    public DiscountSelectionMode DiscountSelectionMode { get; set; } = DiscountSelectionMode.Priority;
 
     /// <summary>
     /// Tax calculation source (Destination or Origin).

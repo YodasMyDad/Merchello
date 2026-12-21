@@ -35,7 +35,34 @@
     "providersDiscoveredHint": "Poskytovatelé jsou automaticky rozpoznáni z nainstalovaných balíčků.",
     "saved": "Uloženo",
     "unexpectedError": "Neočekávaná chyba",
-    "unexpectedErrorOccurred": "Došlo k neočekávané chybě."
+    "unexpectedErrorOccurred": "Došlo k neočekávané chybě.",
+    "hideNamed": "Skrýt %0%",
+    "restrictedAllStoresBody": "Váš účet nemá přístup ke globálním výchozím nastavením poskytovatelů. Níže vyberte jeden z přiřazených obchodů pro zobrazení nebo nastavení přepisů poskytovatelů pro konkrétní obchod.",
+    "showNamed": "Zobrazit %0%",
+    "storeOverrideSecretsHeadline": "Vytvoření přepisu pro obchod",
+    "storeOverrideSecretsMessage": "Zděděné globální tajné údaje se nikdy nekopírují do přepisů pro obchod. Před uložením zadejte přihlašovací údaje pro tento obchod.",
+    "overviewHeadline": "Kategorie poskytovatelů",
+    "overviewIntro": "Vyberte kategorii poskytovatelů níže nebo rozbalte Poskytovatele v postranním panelu a nastavte integrace, přihlašovací údaje a testy.",
+    "overviewPaymentsDesc": "Připojte platební brány, expresní peněženky, ukládání karet a platební metody v pokladně.",
+    "overviewShippingDesc": "Nastavte poskytovatele živých sazeb dopravců jako FedEx, UPS nebo pluginy s pevnými sazbami.",
+    "overviewTaxDesc": "Vyberte mezi vestavěnými manuálními daňovými tabulkami nebo poskytovateli výpočtu daní v reálném čase.",
+    "overviewExchangeRatesDesc": "Automatizujte směnné kurzy více měn pro zobrazení cen a reporty.",
+    "overviewAddressLookupDesc": "Povolte našeptávač adres a ověřování PSČ v pokladně.",
+    "overviewFulfilmentDesc": "Integrujte 3PL sklady, dodavatelské procesy plnění a automatické webhooky zásilek.",
+    "overviewReviewsDesc": "Vyberte nativní recenze produktů Merchello nebo synchronizaci s externími platformami.",
+    "overviewSearchDesc": "Nastavte vyhledávací enginy katalogu obchodu, stav indexace a přestavbu indexu.",
+    "overviewActiveSingle": "Aktivní: %0%",
+    "overviewEnabledList": "%0% povoleno (%1%)",
+    "overviewEnabledListMore": "%0% povoleno (%1% +%2%)",
+    "scopeGlobal": "Globální",
+    "scopeStoreOverride": "Přepsání obchodu",
+    "scopeInheritsGlobal": "Dědí globální",
+    "categoryGlobalHeadline": "%0% — Globální",
+    "categoryStoreOverridesHeadline": "%0% — %1% (Přepsání obchodu)",
+    "categoryGlobalDefaultsHeadline": "%0% — Globální výchozí",
+    "enterpriseModeRequiredHeadline": "Vyžadován režim Enterprise",
+    "enterpriseModeRequiredBody": "Poskytovatelé plnění jsou dostupní v režimu Enterprise (více skladů). Přepněte tento obchod na Enterprise v Nastavení obchodu nebo zvolte jinou kategorii.",
+    "backToProviders": "Všichni poskytovatelé"
   },
   "merchelloPayments": {
     "loadingProviders": "Načítání poskytovatelů plateb...",
@@ -421,6 +448,9 @@
     "requiresCredentials": "Vyžaduje přihlašovací údaje",
     "noCredentialsRequired": "Nejsou vyžadovány žádné přihlašovací údaje",
     "connectionSuccess": "Připojení k poskytovateli bylo úspěšné",
-    "testInstructions": "Spusťte test, abyste potvrdili, že se tento poskytovatel dokáže připojit a vracet návrhy adres. Neukládají se přitom žádná data zákazníků."
+    "testInstructions": "Spusťte test, abyste potvrdili, že se tento poskytovatel dokáže připojit a vracet návrhy adres. Neukládají se přitom žádná data zákazníků.",
+    "configureBeforeActivatingHeadline": "Vyžadována konfigurace",
+    "configureBeforeActivatingMessage": "Před aktivací pro pokladnu nastavte přihlašovací údaje pro %0%.",
+    "setupRequired": "Vyžadováno nastavení"
   }
 }

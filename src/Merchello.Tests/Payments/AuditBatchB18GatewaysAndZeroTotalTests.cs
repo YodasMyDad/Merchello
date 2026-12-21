@@ -349,6 +349,8 @@ public class AuditBatchB18GatewaysAndZeroTotalTests
                 basket, null, It.IsAny<bool?>(), It.IsAny<bool?>(), true, It.IsAny<CancellationToken>()))
             .ReturnsAsync((string?)null);
         guardMock.Setup(g => g.ValidateCheckoutSession(session)).Returns((true, (string?)null));
+        guardMock.Setup(g => g.ValidateCheckoutSessionAsync(session, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((true, (string?)null));
         guardMock.Setup(g => g.BasketRequiresShipping(basket)).Returns(true);
 
         var basketCalcMock = new Mock<IBasketCalculationService>();

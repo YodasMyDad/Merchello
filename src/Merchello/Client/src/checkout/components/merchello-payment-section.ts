@@ -6,17 +6,40 @@ import { IntegrationType } from "../engine/payment-host.js";
 import type { PaymentMethodDto, StorefrontSavedMethodDto, UpsellSuggestionDto } from "../types/checkout.types.js";
 import { formatCurrency, parseOrderTermsTokens } from "../utils/formatting.js";
 import { buildUpsellElementStyle, sanitizeIconHtml } from "../utils/security.js";
+import { formatCheckoutRecurringCadence } from "../utils/subscription-cadence.js";
+import { noticeIcons, renderFieldError, selectChevronIcon, spinnerIcon } from "./form-fields.js";
 import { LightDomElement } from "./light-dom-element.js";
-import "./merchello-address-form.js";
 
 @customElement("merchello-payment-section")
 export class MerchelloPaymentSectionElement extends LightDomElement {
   @property({ attribute: false })
   public engine!: CheckoutEngine;
 
+  private _hadAccountContinueFocus = false;
+
+  public override willUpdate(): void {
+    const active = document.activeElement;
+    this._hadAccountContinueFocus =
+      active instanceof HTMLElement && this.contains(active) && active.hasAttribute("data-payment-account-continue");
+  }
+
   public override updated(): void {
     if (this.engine && this.engine.state.upsells.orderBump.length > 0) {
       this.engine.markUpsellSurfaceVisible("orderBump");
+    }
+    // "Create account and continue" is replaced by the card form once the account exists. Keep keyboard focus
+    // in the payment section (on the chosen method, just above the new fields) instead of dropping it to <body>.
+    if (this._hadAccountContinueFocus && !this.querySelector("[data-payment-account-continue]")) {
+      this._hadAccountContinueFocus = false;
+      const target =
+        this.querySelector<HTMLElement>('.checkout-choice--selected input[type="radio"]') ??
+        this.querySelector<HTMLElement>("#checkout-payment-heading");
+      if (target) {
+        if (target.tabIndex < 0 && !target.hasAttribute("tabindex")) {
+          target.setAttribute("tabindex", "-1");
+        }
+        target.focus({ preventScroll: true });
+      }
     }
   }
 
@@ -31,25 +54,47 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
           selectedMethod.integrationType === IntegrationType.DirectForm),
     );
     const isDirectForm = selectedMethod?.integrationType === IntegrationType.DirectForm;
+    const isDeferredDirectForm = isDirectForm && !selectedMethod?.requiresInvoiceBeforeSession;
     const needsDetailsPrompt =
       hasEmbeddedForm &&
-      !isDirectForm &&
+      !isDeferredDirectForm &&
       !s.paymentSession &&
       !s.isPaymentFormInitializing &&
       !this.engine.canInitializePaymentForm(selectedMethod);
+    // Account-required order with nobody signed in: the form cannot load yet, and the fix is one explicit step.
+    const needsAccountPrompt = needsDetailsPrompt && this.engine.isPaymentFormWaitingForAccount;
     const hasDirectFormFields = !isDirectForm || (s.paymentSession?.formFields?.length ?? 0) > 0;
-    const showVaultCheckboxes = Boolean(
-      s.isLoggedIn &&
+    const isEffectiveLoggedIn = s.isLoggedIn && !this.engine.isGuestOnlyMode;
+    const hasSubscriptions = this.engine.hasSubscriptionItems;
+    const canVaultSelectedMethod = Boolean(
+      isEffectiveLoggedIn &&
         s.canSavePaymentMethods &&
         selectedMethod &&
         selectedMethod.supportsVaulting &&
-        !s.selectedSavedMethodId,
+        !s.selectedSavedMethodId &&
+        !hasSubscriptions,
     );
     const showCreditWarning =
       s.isCreditLimitExceeded && selectedMethod?.methodAlias?.toLowerCase() === "purchaseorder";
-    const showContainerCard =
+    // A provider form can stay mounted while its session is being refreshed (shipping / discount change
+    // invalidates the session ~300ms before re-init). Keep the panel around whatever is mounted.
+    const hasMountedProviderForm = ["hosted-fields-container", "widget-container", "direct-form-container"].some(
+      (id) => (this.querySelector(`#${id}`)?.childElementCount ?? 0) > 0,
+    );
+    // "Save this card" only makes sense beside a card form: never under a form that failed to load.
+    const showVaultCheckboxes = canVaultSelectedMethod && (hasMountedProviderForm || Boolean(s.paymentSession));
+    // The provider form could not be loaded: offer a way to retry without making the shopper reselect.
+    const canRetryPaymentForm =
       hasEmbeddedForm &&
-      (s.isPaymentFormInitializing ||
+      Boolean(s.paymentError) &&
+      !s.paymentSession &&
+      !s.isPaymentFormInitializing &&
+      !hasMountedProviderForm &&
+      this.engine.canInitializePaymentForm(selectedMethod);
+    const showPanel =
+      hasEmbeddedForm &&
+      (hasMountedProviderForm ||
+        s.isPaymentFormInitializing ||
         needsDetailsPrompt ||
         showVaultCheckboxes ||
         showCreditWarning ||
@@ -72,32 +117,79 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
             s.currencyDecimalPlaces,
             s.culture,
           );
+    const scopedError = this.engine.generalErrorScope === "payment" ? s.generalError : "";
+    // Both can be present (e.g. methods failed to load AND the shopper pressed Pay): show each once.
+    const paymentMessages = [...new Set([s.paymentError, scopedError].filter((m): m is string => Boolean(m)))];
+
+    // One list for saved + standard methods. Rows keep a stable DOM position; CSS `order` places the
+    // payment form panel directly beneath the selected method without ever moving the SDK host nodes.
+    const savedMethods = isEffectiveLoggedIn ? s.savedPaymentMethods : [];
+    const rowCount = savedMethods.length + s.paymentMethods.length;
+    const selectedMethodIndex = selectedMethod
+      ? s.paymentMethods.findIndex(
+          (m) => `${m.providerAlias}:${m.methodAlias || ""}` === s.selectedPaymentMethodKey,
+        )
+      : -1;
+    const selectedRowIndex = selectedMethodIndex >= 0 ? savedMethods.length + selectedMethodIndex : -1;
+    const isPanelLast = showPanel && selectedRowIndex === rowCount - 1;
+    // A lone method is stated rather than offered: no radio, nothing that looks (de)selectable.
+    const isSingleChoice = rowCount === 1;
 
     return html`
-      <section class="checkout-section border-b-0 pb-0" aria-labelledby="checkout-payment-heading">
-        <div class="mb-3">
-          <h2 id="checkout-payment-heading" class="font-heading text-lg font-semibold text-gray-900">
+      <section class="checkout-section" aria-labelledby="checkout-payment-heading">
+        <div class="mb-3.5">
+          <h2 id="checkout-payment-heading" class="checkout-section-title">
             ${this.engine.t("checkout.payment", "Payment")}
           </h2>
-          <p class="text-xs text-gray-500 mt-0.5">
+          <p class="checkout-section-hint flex items-center gap-1.5">
             ${isZeroTotal
-              ? this.engine.t("checkout.noPaymentRequired", "No payment is required for this order.")
-              : this.engine.t("checkout.transactionsEncrypted", "All transactions are secure and encrypted.")}
+              ? nothing
+              : html`
+                  <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path>
+                  </svg>
+                `}
+            <span>
+              ${isZeroTotal
+                ? this.engine.t("checkout.noPaymentRequired", "No payment is required for this order.")
+                : this.engine.t("checkout.transactionsEncrypted", "All transactions are secure and encrypted.")}
+            </span>
           </p>
         </div>
 
+        ${paymentMessages.length > 0
+          ? html`
+              <div role="alert" tabindex="-1" data-checkout-error-anchor class="checkout-notice checkout-notice--error mb-3">
+                ${noticeIcons.error}
+                <div class="space-y-1">
+                  ${paymentMessages.map((message) => html`<p class="font-medium">${message}</p>`)}
+                  ${canRetryPaymentForm
+                    ? html`
+                        <button
+                          type="button"
+                          class="checkout-link text-sm"
+                          data-payment-retry
+                          @click=${() => void this._retryPaymentForm()}
+                        >
+                          ${this.engine.t("checkout.tryAgain", "Try again")}
+                        </button>
+                      `
+                    : nothing}
+                </div>
+              </div>
+            `
+          : nothing}
+
         ${isZeroTotal
           ? html`
-              <div
-                role="status"
-                class="mb-4 rounded-xl border border-green-200 bg-green-50 p-4 flex items-center gap-3 text-sm text-green-900"
-              >
-                <svg class="w-5 h-5 text-green-600 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path>
-                </svg>
+              <div role="status" class="checkout-notice checkout-notice--success">
+                ${noticeIcons.success}
                 <span>
                   ${s.isFullyCoveredByGiftCards
-                    ? this.engine.t("checkout.giftCardCoversFullTotalPrefix", "Your gift card covers the full order total. Click")
+                    ? s.appliedGiftCards.length > 0 &&
+                      s.appliedGiftCards.every((g) => Boolean(g.isStoreCredit || g.cardType === "StoreCredit"))
+                      ? this.engine.t("checkout.storeCreditCoversFullTotalPrefix", "Your store credit covers the full order total. Click")
+                      : this.engine.t("checkout.giftCardCoversFullTotalPrefix", "Your gift card covers the full order total. Click")
                     : this.engine.t("checkout.zeroTotalPrefix", "No payment required — your order total is {0}. Click", totalLabel)}
                   <strong>${this.engine.t("checkout.completeOrder", "Complete Order")}</strong>
                   ${this.engine.t("checkout.belowToFinish", "below to finish.")}
@@ -105,50 +197,138 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
               </div>
             `
           : s.isPaymentLoading
-          ? html`
-              <div class="space-y-2.5">
-                <div class="h-14 checkout-skeleton rounded-lg"></div>
-                <div class="h-32 checkout-skeleton rounded-lg"></div>
-              </div>
-            `
-          : html`
-              <!-- Saved Payment Methods (authenticated customers) -->
-              ${s.isLoggedIn && s.savedPaymentMethods.length > 0
-                ? this._renderSavedMethods(s.savedPaymentMethods)
-                : nothing}
+            ? html`
+                <div class="space-y-px" role="status" aria-label=${this.engine.t("checkout.loadingPaymentForm", "Loading payment form")}>
+                  <div class="h-14 checkout-skeleton rounded-t-xl rounded-b-none"></div>
+                  <div class="h-28 checkout-skeleton rounded-b-xl rounded-t-none"></div>
+                </div>
+              `
+            : rowCount > 0
+              ? html`
+                  <div
+                    class="checkout-choice-group checkout-choice-group--ordered"
+                    role=${isSingleChoice ? "group" : "radiogroup"}
+                    aria-label=${this.engine.t("checkout.paymentMethods", "Payment methods")}
+                  >
+                    ${savedMethods.map((saved, index) =>
+                      this._renderSavedMethodRow(saved, index, index === 0, index === rowCount - 1, isSingleChoice),
+                    )}
+                    ${s.paymentMethods.map((method, index) => {
+                      const rowIndex = savedMethods.length + index;
+                      return this._renderPaymentMethodRow(
+                        method,
+                        rowIndex,
+                        rowIndex === 0,
+                        rowIndex === rowCount - 1 && !isPanelLast,
+                        isSingleChoice,
+                      );
+                    })}
 
-              <!-- Standard Storefront Payment Methods -->
-              ${s.paymentMethods.length > 0
-                ? html`
-                    <div class="space-y-2.5 mb-4" role="radiogroup" aria-label=${this.engine.t("checkout.paymentMethods", "Payment methods")}>
-                      ${s.paymentMethods.map((method) => this._renderPaymentMethodOption(method))}
-                    </div>
-
-                    <!-- Embedded SDK / Hosted Fields / Widget / DirectForm host -->
+                    <!-- Embedded SDK / Hosted Fields / Widget / DirectForm host (panel under the selected method) -->
                     ${hasEmbeddedForm
                       ? html`
                           <div
                             id="payment-form-container"
-                            class="${showContainerCard ? "mb-5 rounded-xl border border-gray-200 bg-gray-50/70 p-4" : ""}"
+                            style="order: ${selectedRowIndex * 2 + 1}"
+                            class="${showPanel ? "checkout-choice-panel" : "checkout-choice-panel-idle"} ${isPanelLast ? "checkout-choice--last" : ""}"
                           >
-                            ${needsDetailsPrompt
+                            ${needsAccountPrompt
                               ? html`
-                                  <div class="rounded-lg border border-gray-200 bg-white p-3 text-xs text-gray-600">
+                                  <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+                                    <p class="flex flex-1 min-w-[14rem] items-start gap-2.5 text-sm text-gray-600">
+                                      <span class="w-5 h-5 flex-shrink-0 text-gray-500 [&>svg]:w-5 [&>svg]:h-5">${noticeIcons.info}</span>
+                                      <span>
+                                        ${this.engine.t(
+                                          "checkout.accountRequiredForPaymentForm",
+                                          "This order needs an account. Create yours to enter your payment details.",
+                                        )}
+                                      </span>
+                                    </p>
+                                    <!-- A submit button: the form's submit handler runs the same step and moves
+                                         focus to the first field that still needs fixing. -->
+                                    <button
+                                      type="submit"
+                                      class="checkout-button-secondary flex-shrink-0"
+                                      data-payment-account-continue
+                                    >
+                                      ${this.engine.t("checkout.createAccountAndContinue", "Create account and continue")}
+                                    </button>
+                                  </div>
+                                `
+                              : needsDetailsPrompt
+                              ? html`
+                                  <p class="flex items-start gap-2.5 text-sm text-gray-600">
+                                    <span class="w-5 h-5 flex-shrink-0 text-gray-500 [&>svg]:w-5 [&>svg]:h-5">${noticeIcons.info}</span>
+                                    <span>
+                                      ${s.requiresShipping && s.billingSameAsShipping
+                                        ? this.engine.t(
+                                            "checkout.completeDetailsForPayment",
+                                            "Complete your contact email and delivery address above to load the secure payment form.",
+                                          )
+                                        : this.engine.t(
+                                            "checkout.completeAddressDetailsForPayment",
+                                            "Complete your contact email and address details above to load the secure payment form.",
+                                          )}
+                                    </span>
+                                  </p>
+                                `
+                              : nothing}
+
+                            <!-- Asked before the card fields. Stripe's Payment Element applies a change to the
+                                 session already on screen (typed card kept); providers that cannot do that get a
+                                 new session, which reloads the form below, so the choice is best made first. -->
+                            ${hasSubscriptions && isEffectiveLoggedIn && selectedMethod?.supportsVaulting && !s.selectedSavedMethodId && (hasMountedProviderForm || Boolean(s.paymentSession))
+                              ? html`
+                                  <p class="mb-4 pb-3 border-b border-gray-200 text-xs text-gray-600">
                                     ${this.engine.t(
-                                      "checkout.completeDetailsForPayment",
-                                      "Complete your contact email and delivery address above to load the secure payment form.",
+                                      "checkout.subscriptionAutoVaultNotice",
+                                      "Your payment method will be saved securely for recurring subscription billing.",
                                     )}
+                                  </p>
+                                `
+                              : nothing}
+
+                            ${showVaultCheckboxes
+                              ? html`
+                                  <div class="mb-4 pb-4 border-b border-gray-200 space-y-3" data-payment-vault-options>
+                                    <label class="checkout-check">
+                                      <input
+                                        type="checkbox"
+                                        .checked=${s.savePaymentMethod}
+                                        @change=${(e: Event) =>
+                                          this.engine.setSavePaymentMethod((e.target as HTMLInputElement).checked)}
+                                      />
+                                      <span>
+                                        ${this.engine.t("checkout.savePaymentMethod", "Save payment method for future purchases")}
+                                      </span>
+                                    </label>
+
+                                    ${s.savePaymentMethod
+                                      ? html`
+                                          <label class="checkout-check">
+                                            <input
+                                              type="checkbox"
+                                              .checked=${s.setAsDefaultMethod}
+                                              @change=${(e: Event) =>
+                                                this.engine.setSetAsDefaultMethod((e.target as HTMLInputElement).checked)}
+                                            />
+                                            <span>
+                                              ${this.engine.t("checkout.setAsDefaultPaymentMethod", "Set as my default payment method")}
+                                            </span>
+                                          </label>
+                                        `
+                                      : nothing}
                                   </div>
                                 `
                               : nothing}
 
                             ${s.isPaymentFormInitializing
                               ? html`
-                                  <div class="space-y-2.5 mb-2" role="status" aria-label=${this.engine.t("checkout.loadingPaymentForm", "Loading payment form")}>
-                                    <div class="h-10 checkout-skeleton rounded-lg"></div>
-                                    <div class="grid grid-cols-2 gap-2.5">
-                                      <div class="h-10 checkout-skeleton rounded-lg"></div>
-                                      <div class="h-10 checkout-skeleton rounded-lg"></div>
+                                  <div class="space-y-3" role="status" aria-label=${this.engine.t("checkout.loadingPaymentForm", "Loading payment form")}>
+                                    <div class="h-12 checkout-skeleton rounded-lg"></div>
+                                    <div class="grid grid-cols-2 gap-3">
+                                      <div class="h-12 checkout-skeleton rounded-lg"></div>
+                                      <div class="h-12 checkout-skeleton rounded-lg"></div>
                                     </div>
                                   </div>
                                 `
@@ -170,107 +350,84 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
 
                             ${showCreditWarning
                               ? html`
-                                  <div role="alert" class="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
-                                    ${this.engine.t(
-                                      "checkout.creditLimitWarning",
-                                      "You are currently over your account credit limit. Your order may require manual approval.",
-                                    )}
+                                  <div role="alert" class="checkout-notice checkout-notice--warning mt-3">
+                                    ${noticeIcons.warning}
+                                    <p>
+                                      ${this.engine.t(
+                                        "checkout.creditLimitWarning",
+                                        "You are currently over your account credit limit. Your order may require manual approval.",
+                                      )}
+                                    </p>
                                   </div>
                                 `
                               : nothing}
 
-                            ${showVaultCheckboxes
-                              ? html`
-                                  <div class="mt-4 pt-3 border-t border-gray-200 space-y-2">
-                                    <label class="inline-flex items-center gap-2.5 cursor-pointer select-none">
-                                      <input
-                                        type="checkbox"
-                                        .checked=${s.savePaymentMethod}
-                                        @change=${(e: Event) =>
-                                          this.engine.setSavePaymentMethod((e.target as HTMLInputElement).checked)}
-                                        class="w-4 h-4 rounded border-gray-300 text-accent focus:ring-accent"
-                                      />
-                                      <span class="text-sm text-gray-700">
-                                        ${this.engine.t("checkout.savePaymentMethod", "Save payment method for future purchases")}
-                                      </span>
-                                    </label>
-
-                                    ${s.savePaymentMethod
-                                      ? html`
-                                          <label class="flex items-center gap-2.5 ps-6 cursor-pointer select-none">
-                                            <input
-                                              type="checkbox"
-                                              .checked=${s.setAsDefaultMethod}
-                                              @change=${(e: Event) =>
-                                                this.engine.setSetAsDefaultMethod((e.target as HTMLInputElement).checked)}
-                                              class="w-4 h-4 rounded border-gray-300 text-accent focus:ring-accent"
-                                            />
-                                            <span class="text-xs text-gray-600">
-                                              ${this.engine.t("checkout.setAsDefaultPaymentMethod", "Set as my default payment method")}
-                                            </span>
-                                          </label>
-                                        `
-                                      : nothing}
-                                  </div>
-                                `
-                              : nothing}
                           </div>
                         `
                       : nothing}
+                  </div>
+                `
+              : paymentMessages.length === 0
+                ? html`
+                    <div class="checkout-notice checkout-notice--neutral">
+                      ${this.engine.hasSubscriptionItems
+                        ? this.engine.t(
+                            "checkout.noSubscriptionPaymentMethodsAvailable",
+                            "No subscription-capable payment methods are currently available for your cart. Please contact support.",
+                          )
+                        : this.engine.t(
+                            "checkout.noPaymentMethodsAvailable",
+                            "No payment methods are currently available. Please contact support.",
+                          )}
+                    </div>
                   `
-                : s.savedPaymentMethods.length === 0 && !s.paymentError
-                  ? html`
-                      <div class="rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm text-gray-600 mb-4">
-                        ${this.engine.t("checkout.noPaymentMethodsAvailable", "No payment methods are currently available. Please contact support.")}
-                      </div>
-                    `
-                  : nothing}
-            `}
-
-        ${s.paymentError
-          ? html`
-              <div role="alert" class="mb-4 rounded-lg border border-red-200 bg-red-50 p-3.5 text-sm text-red-700">
-                ${s.paymentError}
-              </div>
-            `
-          : nothing}
-
-        <!-- Billing Address Sub-Section (Shopify-style inside Payment) -->
-        ${this._renderBillingAddressSubSection()}
+                : nothing}
 
         <!-- Order Bump Upsells -->
         ${s.upsells.orderBump.length > 0 ? this._renderOrderBumps(s.upsells.orderBump) : nothing}
 
-        <!-- Order Terms & Conditions -->
-        ${s.orderTerms.showCheckbox ? this._renderOrderTerms() : nothing}
-
         <!-- Recurring Subscription Billing Disclosure & Mandatory Consent (P5.1) -->
         ${this.engine.hasSubscriptionItems
           ? html`
-              <div
-                class="mt-4 rounded-xl border border-indigo-200 bg-indigo-50/70 p-4 text-sm text-gray-800"
-                data-testid="subscription-recurring-consent"
-              >
-                <p class="font-semibold text-gray-900 mb-1">
+              <div class="checkout-panel mt-7" data-testid="subscription-recurring-consent">
+                ${this.engine.isZeroTotalTrialOrder
+                  ? html`
+                      <div class="checkout-notice checkout-notice--neutral mb-3" role="status" data-testid="zero-trial-notice">
+                        ${this.engine.t(
+                          "checkout.zeroUpfrontTrialNotice",
+                          "No charge today — your payment method will be securely saved on file and charged the recurring amount when your free trial ends.",
+                        )}
+                      </div>
+                    `
+                  : nothing}
+                <p class="text-sm font-semibold text-gray-900 mb-1.5">
                   ${this.engine.t("checkout.recurringSubscriptionSummary", "Recurring Subscription Summary")}
                 </p>
-                <ul class="list-disc ps-5 text-xs text-gray-700 space-y-1 mb-3">
+                <ul class="list-disc ps-5 text-[0.8125rem] text-gray-700 space-y-1 mb-3.5">
                   ${this.engine.subscriptionLineItems.map(
-                    (li) => html`
-                      <li>
-                        <strong>${li.productRootName || li.name}</strong> —
-                        ${li.formattedDisplayLineTotal || li.formattedLineTotal}
-                        ${this.engine.t(
-                          "checkout.billedEvery",
-                          "billed every {0} {1}",
-                          li.subscriptionBillingIntervalCount ?? 1,
-                          (li.subscriptionBillingInterval || "Monthly").toLowerCase(),
-                        )}
-                      </li>
-                    `,
+                    (li) => {
+                      const cadence = formatCheckoutRecurringCadence(
+                        li.subscriptionBillingInterval,
+                        li.subscriptionBillingIntervalCount,
+                        (k, fb, ...args) => this.engine.t(k, fb, ...args),
+                      );
+                      const recurringDisplay =
+                        li.formattedDisplayRecurringLineTotal ||
+                        li.formattedDisplayLineTotal ||
+                        li.formattedLineTotal;
+                      return html`
+                        <li>
+                          <strong>${li.productRootName || li.name}</strong>${li.sellingPlanName ? html` <span class="text-gray-500">(${li.sellingPlanName})</span>` : nothing} —
+                          ${recurringDisplay}
+                          (${cadence}${(li.subscriptionTrialDays ?? 0) > 0
+                            ? ` · ${this.engine.t("checkout.freeTrialDays", "{0}-day free trial", li.subscriptionTrialDays!)}`
+                            : ""})
+                        </li>
+                      `;
+                    },
                   )}
                 </ul>
-                <label class="flex items-start gap-2.5 cursor-pointer">
+                <label class="checkout-check">
                   <input
                     type="checkbox"
                     .checked=${s.acceptedRecurringBilling}
@@ -278,45 +435,52 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
                     aria-describedby=${s.errors.acceptedRecurringBilling ? "recurring-billing-error" : nothing}
                     @change=${(e: Event) =>
                       this.engine.setAcceptedRecurringBilling((e.target as HTMLInputElement).checked)}
-                    class="mt-0.5 w-4 h-4 rounded border-gray-300 text-accent focus:ring-accent"
                   />
-                  <span class="text-xs text-gray-700">
+                  <span>
                     ${this.engine.t(
                       "checkout.recurringBillingConsent",
                       "I authorize recurring charges according to the subscription schedule shown above until I cancel in my account portal.",
                     )}
                   </span>
                 </label>
-                ${s.errors.acceptedRecurringBilling
-                  ? html`<p id="recurring-billing-error" role="alert" class="mt-2 text-xs text-red-600">${s.errors.acceptedRecurringBilling}</p>`
-                  : nothing}
+                ${renderFieldError("recurring-billing-error", s.errors.acceptedRecurringBilling)}
               </div>
             `
           : nothing}
 
-        <!-- Desktop Pay Now Button (hidden when Widget adapter owns the CTA like PayPal) -->
+        <!-- Order Terms & Conditions (last decision before the pay button) -->
+        ${s.orderTerms.showCheckbox ? this._renderOrderTerms() : nothing}
+
+        <!-- Pay button (hidden when a Widget adapter such as PayPal owns the call to action) -->
         ${!this.engine.isWidgetOwnedSubmit
           ? html`
-              <div class="mt-6 hidden lg:block">
+              <div class="mt-7">
+                <div class="lg:hidden flex items-baseline justify-between gap-3 mb-3">
+                  <span class="text-base font-semibold text-gray-900">
+                    ${s.appliedGiftCards.length > 0
+                      ? this.engine.t("checkout.remainingDue", "Remaining due")
+                      : this.engine.hasSubscriptionItems || this.engine.isZeroTotalTrialOrder
+                        ? this.engine.t("checkout.dueToday", "Due today")
+                        : this.engine.t("checkout.total", "Total")}
+                  </span>
+                  <span class="text-xl font-semibold text-gray-900">${totalLabel}</span>
+                </div>
                 <button
                   type="submit"
-                  class="w-full checkout-button-primary py-3.5 text-base font-semibold shadow-sm"
+                  class="checkout-button-primary checkout-button-cta"
                   ?disabled=${this.engine.isBusy}
                   aria-busy=${isSubmitting ? "true" : "false"}
                 >
                   ${isSubmitting
                     ? html`
-                        <span class="inline-flex items-center justify-center gap-2">
-                          <svg class="animate-spin h-5 w-5" viewBox="0 0 24 24">
-                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"></circle>
-                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
-                          </svg>
-                          <span>${this.engine.t("checkout.processingPayment", "Processing payment...")}</span>
-                        </span>
+                        ${spinnerIcon()}
+                        <span>${this.engine.t("checkout.processingPayment", "Processing payment...")}</span>
                       `
                     : isZeroTotal
                       ? html`<span>${this.engine.t("checkout.completeOrder", "Complete Order")}</span>`
-                      : html`<span>${this.engine.formatPayButtonLabel(totalLabel)}</span>`}
+                      : this.engine.isZeroTotalTrialOrder
+                        ? html`<span>${this.engine.t("checkout.startFreeTrial", "Start Free Trial")}</span>`
+                        : html`<span>${this.engine.formatPayButtonLabel(totalLabel)}</span>`}
                 </button>
               </div>
             `
@@ -325,193 +489,145 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
     `;
   }
 
-  private _renderSavedMethods(methods: StorefrontSavedMethodDto[]): TemplateResult {
+  private async _retryPaymentForm(): Promise<void> {
+    await this.engine.initializeSelectedPaymentForm();
+    await this.updateComplete;
+    // The notice (and this button) is re-rendered while the form loads. If it failed again, hand focus back
+    // to the retry action so keyboard users are not dropped at the top of the page.
+    this.querySelector<HTMLButtonElement>("[data-payment-retry]")?.focus();
+  }
+
+  private _rowClasses(
+    isSelected: boolean,
+    isFirst: boolean,
+    isLast: boolean,
+    isDisabled = false,
+    isStatic = false,
+  ): string {
+    return [
+      "checkout-choice",
+      isStatic ? "checkout-choice--static" : isSelected ? "checkout-choice--selected" : "",
+      isFirst ? "checkout-choice--first" : "",
+      isLast ? "checkout-choice--last" : "",
+      isDisabled ? "checkout-choice--disabled" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  }
+
+  private _renderSavedMethodRow(
+    saved: StorefrontSavedMethodDto,
+    rowIndex: number,
+    isFirst: boolean,
+    isLast: boolean,
+    isSingleChoice: boolean,
+  ): TemplateResult {
     const s = this.engine.state;
-    return html`
-      <div class="mb-4">
-        <p class="text-xs font-semibold uppercase tracking-wider text-gray-500 mb-2">
-          ${this.engine.t("checkout.savedPaymentMethods", "Saved payment methods")}
-        </p>
-        <div class="space-y-2">
-          ${methods.map((saved) => {
-            const isSelected = s.selectedSavedMethodId === saved.id;
-            const safeIcon = saved.iconHtml ? sanitizeIconHtml(saved.iconHtml) : "";
-            return html`
-              <label
-                class="flex items-center gap-3 p-3.5 rounded-xl border transition-all ${saved.isExpired
-                  ? "opacity-55 cursor-not-allowed border-gray-200 bg-gray-50"
-                  : isSelected
-                    ? "cursor-pointer border-accent bg-accent/5 ring-1 ring-accent"
-                    : "cursor-pointer border-gray-200 bg-white hover:border-gray-300"}"
-              >
-                <input
-                  type="radio"
-                  name="checkout-payment-choice"
-                  .value=${`saved:${saved.id}`}
-                  .checked=${isSelected}
-                  ?disabled=${saved.isExpired}
-                  @change=${() => void this.engine.selectSavedPaymentMethod(saved.id)}
-                  class="w-4 h-4 text-accent focus:ring-accent"
-                />
-                ${safeIcon ? html`<span class="flex-shrink-0">${unsafeHTML(safeIcon)}</span>` : nothing}
-                <div class="flex-1 min-w-0">
-                  <div class="flex flex-wrap items-center gap-1.5">
-                    <span class="text-sm font-medium text-gray-900">${saved.displayLabel}</span>
-                    ${saved.isDefault
-                      ? html`<span class="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-700">${this.engine.t("checkout.default", "Default")}</span>`
-                      : nothing}
-                    ${saved.isExpired
-                      ? html`<span class="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-medium text-red-700">${this.engine.t("checkout.expired", "Expired")}</span>`
-                      : nothing}
-                  </div>
-                  ${saved.expiryFormatted
-                    ? html`<p class="text-xs text-gray-500">${this.engine.t("checkout.expiresOn", "Expires {0}", saved.expiryFormatted)}</p>`
-                    : nothing}
-                </div>
-              </label>
-            `;
-          })}
+    const isSelected = s.selectedSavedMethodId === saved.id;
+    const safeIcon = saved.iconHtml ? sanitizeIconHtml(saved.iconHtml) : "";
+    // Only drop the radio once the lone method really is the active one; otherwise it must stay selectable.
+    const isStatic = isSingleChoice && isSelected && !saved.isExpired;
+    const body = html`
+        <div class="flex-1 min-w-0">
+          <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span class="checkout-choice-title">${saved.displayLabel}</span>
+            ${saved.isDefault
+              ? html`<span class="checkout-badge">${this.engine.t("checkout.default", "Default")}</span>`
+              : nothing}
+            ${saved.isExpired
+              ? html`<span class="checkout-badge checkout-badge--danger">${this.engine.t("checkout.expired", "Expired")}</span>`
+              : nothing}
+          </div>
+          ${saved.expiryFormatted
+            ? html`<p class="checkout-choice-description">${this.engine.t("checkout.expiresOn", "Expires {0}", saved.expiryFormatted)}</p>`
+            : nothing}
         </div>
-        ${s.paymentMethods.length > 0
-          ? html`<p class="text-xs font-semibold uppercase tracking-wider text-gray-500 mt-4 mb-2">${this.engine.t("checkout.orPayWith", "Or pay with")}</p>`
-          : nothing}
-      </div>
+        ${safeIcon ? html`<span class="checkout-choice-icon">${unsafeHTML(safeIcon)}</span>` : nothing}
+    `;
+
+    if (isStatic) {
+      return html`
+        <div style="order: ${rowIndex * 2}" class=${this._rowClasses(isSelected, isFirst, isLast, false, true)}>${body}</div>
+      `;
+    }
+
+    return html`
+      <label
+        style="order: ${rowIndex * 2}"
+        class=${this._rowClasses(isSelected, isFirst, isLast, saved.isExpired)}
+      >
+        <input
+          type="radio"
+          name="checkout-payment-choice"
+          .value=${`saved:${saved.id}`}
+          .checked=${isSelected}
+          ?disabled=${saved.isExpired}
+          @change=${() => void this.engine.selectSavedPaymentMethod(saved.id)}
+        />
+        ${body}
+      </label>
     `;
   }
 
-  private _renderPaymentMethodOption(method: PaymentMethodDto): TemplateResult {
+  private _renderPaymentMethodRow(
+    method: PaymentMethodDto,
+    rowIndex: number,
+    isFirst: boolean,
+    isLast: boolean,
+    isSingleChoice: boolean,
+  ): TemplateResult {
     const s = this.engine.state;
     const key = `${method.providerAlias}:${method.methodAlias || ""}`;
     const isSelected = !s.selectedSavedMethodId && s.selectedPaymentMethodKey === key;
     const iconHtml = this.engine.paymentHost.getMethodIcon(method);
-    const customStyle = this.engine.paymentHost.getMethodStyle(method, isSelected);
+    // Merchant-configured method colours: rows draw their outline with a ring, so map border colour onto it.
+    const customStyle = this.engine.paymentHost
+      .getMethodStyle(method, isSelected)
+      .replace(/border-color:\s*([^;]+)/, "box-shadow: 0 0 0 1px $1");
     const hasCustomTextColor = Boolean(
       isSelected ? method.checkoutStyle?.selectedTextColor || method.checkoutStyle?.textColor : method.checkoutStyle?.textColor,
     );
 
+    // Only drop the radio once the lone method really is the active one; otherwise it must stay selectable.
+    const isStatic = isSingleChoice && isSelected;
+    const rowStyle = `order: ${rowIndex * 2}${customStyle ? `; ${customStyle}` : ""}`;
+    const body = html`
+        <div class="flex-1 min-w-0">
+          <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span class="checkout-choice-title" style=${hasCustomTextColor ? "color: inherit" : nothing}>${method.displayName}</span>
+            ${method.formattedFeeLabel
+              ? html`<span class="checkout-badge">${method.formattedFeeLabel}</span>`
+              : nothing}
+          </div>
+          ${method.description
+            ? html`<p class="checkout-choice-description" style=${hasCustomTextColor ? "color: inherit; opacity: 0.8" : nothing}>${method.description}</p>`
+            : nothing}
+        </div>
+        ${iconHtml ? html`<span class="checkout-choice-icon">${unsafeHTML(iconHtml)}</span>` : nothing}
+    `;
+
+    if (isStatic) {
+      return html`<div style=${rowStyle} class=${this._rowClasses(isSelected, isFirst, isLast, false, true)}>${body}</div>`;
+    }
+
     return html`
-      <label
-        style=${customStyle || nothing}
-        class="flex items-center gap-3 p-3.5 rounded-xl border cursor-pointer transition-all ${isSelected
-          ? "border-accent bg-accent/5 ring-1 ring-accent"
-          : "border-gray-200 bg-white hover:border-gray-300"}"
-      >
+      <label style=${rowStyle} class=${this._rowClasses(isSelected, isFirst, isLast)}>
         <input
           type="radio"
           name="checkout-payment-choice"
           .value=${key}
           .checked=${isSelected}
           @change=${() => void this.engine.selectPaymentMethod(method)}
-          class="w-4 h-4 text-accent focus:ring-accent"
         />
-        <div class="flex items-center gap-2.5 flex-1 min-w-0">
-          ${iconHtml ? html`<span class="flex-shrink-0">${unsafeHTML(iconHtml)}</span>` : nothing}
-          <div class="min-w-0 flex-1">
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-sm font-medium ${hasCustomTextColor ? "" : "text-gray-900"} block">${method.displayName}</span>
-              ${method.formattedFeeLabel
-                ? html`<span class="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-700 flex-shrink-0">${method.formattedFeeLabel}</span>`
-                : nothing}
-            </div>
-            ${method.description
-              ? html`<span class="text-xs ${hasCustomTextColor ? "opacity-80" : "text-gray-500"} block mt-0.5">${method.description}</span>`
-              : nothing}
-          </div>
-        </div>
+        ${body}
       </label>
-    `;
-  }
-
-  private _renderBillingSavedAddressPicker(): TemplateResult | typeof nothing {
-    const s = this.engine.state;
-    if (!s.isLoggedIn || s.savedAddresses.length === 0) {
-      return nothing;
-    }
-
-    return html`
-      <div class="mb-3">
-        <label for="checkout-saved-billing-address" class="block text-xs font-medium text-gray-600 mb-1">
-          ${this.engine.t("checkout.useSavedBillingAddress", "Use a saved billing address")}
-        </label>
-        <select
-          id="checkout-saved-billing-address"
-          class="checkout-input-compact bg-white w-full"
-          @change=${(e: Event) => {
-            const selectEl = e.target as HTMLSelectElement;
-            const val = selectEl.value;
-            if (val) {
-              void this.engine.applySavedAddress("billing", val);
-              selectEl.value = "";
-            }
-          }}
-        >
-          <option value="">${this.engine.t("checkout.selectSavedAddress", "Select a saved address...")}</option>
-          ${s.savedAddresses.map(
-            (addr) => html`
-              <option value=${addr.id}>
-                ${addr.label || addr.name || addr.addressOne || this.engine.t("checkout.savedAddress", "Saved address")} — ${[addr.addressOne, addr.townCity, addr.postalCode].filter(Boolean).join(", ")}
-              </option>
-            `,
-          )}
-        </select>
-      </div>
-    `;
-  }
-
-  private _renderBillingAddressSubSection(): TemplateResult {
-    const s = this.engine.state;
-
-    if (!s.requiresShipping) {
-      return html`
-        <div class="mt-6 pt-5 border-t border-gray-200">
-          <h3 class="text-sm font-semibold text-gray-900 mb-3">
-            ${this.engine.t("checkout.billingAddress", "Billing address")}
-          </h3>
-          ${this._renderBillingSavedAddressPicker()}
-          <merchello-address-form
-            .engine=${this.engine}
-            addressType="billing"
-            ?requirePhone=${s.isBillingPhoneRequired}
-          ></merchello-address-form>
-        </div>
-      `;
-    }
-
-    return html`
-      <div class="mt-6 pt-5 border-t border-gray-200">
-        <h3 class="text-sm font-semibold text-gray-900 mb-2.5">
-          ${this.engine.t("checkout.billingAddress", "Billing address")}
-        </h3>
-        <label class="inline-flex items-center gap-2.5 cursor-pointer select-none">
-          <input
-            type="checkbox"
-            .checked=${s.billingSameAsShipping}
-            @change=${(e: Event) => this.engine.setBillingSameAsShipping((e.target as HTMLInputElement).checked)}
-            class="w-4 h-4 rounded border-gray-300 text-accent focus:ring-accent"
-          />
-          <span class="text-sm text-gray-700">${this.engine.t("checkout.useShippingAsBilling", "Use shipping address as billing address")}</span>
-        </label>
-
-        ${!s.billingSameAsShipping
-          ? html`
-              <div class="mt-4 rounded-xl border border-gray-200 bg-gray-50/70 p-4 checkout-animate-fade-in">
-                ${this._renderBillingSavedAddressPicker()}
-                <merchello-address-form
-                  .engine=${this.engine}
-                  addressType="billing"
-                  ?requirePhone=${s.isBillingPhoneRequired}
-                ></merchello-address-form>
-              </div>
-            `
-          : nothing}
-      </div>
     `;
   }
 
   private _renderOrderBumps(bumps: UpsellSuggestionDto[]): TemplateResult {
     const s = this.engine.state;
     return html`
-      <div class="mt-6 space-y-3" aria-label=${this.engine.t("checkout.recommendedAddOns", "Recommended add-ons")}>
+      <div class="mt-7 space-y-3" role="group" aria-label=${this.engine.t("checkout.recommendedAddOns", "Recommended add-ons")}>
         ${bumps.map((bump) => {
           const surface = bump.displayStyles?.orderBump ?? bump.displayStyles?.checkoutInline;
           const containerStyle = buildUpsellElementStyle(surface?.container);
@@ -524,7 +640,7 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
 
           return html`
             <div
-              class="rounded-xl border-2 border-dashed border-accent/40 bg-accent/5 p-4 space-y-3"
+              class="rounded-xl border border-dashed border-accent/50 bg-accent/5 p-4 space-y-3"
               style=${containerStyle || nothing}
             >
               <div>
@@ -559,12 +675,12 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
 
                   return html`
                     <div
-                      class="flex items-start gap-3 rounded-lg bg-white border border-gray-200 p-3"
+                      class="flex items-start gap-3 rounded-lg bg-surface border border-gray-200 p-3"
                       style=${cardStyle || nothing}
                     >
                       <input
                         type="checkbox"
-                        class="mt-1 w-4 h-4 rounded border-gray-300 text-accent focus:ring-accent flex-shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                        class="mt-0.5 w-[1.125rem] h-[1.125rem] flex-shrink-0 cursor-pointer disabled:cursor-not-allowed"
                         aria-label=${isChecked
                           ? this.engine.t("checkout.removeItemAria", "Remove {0}", product.name)
                           : this.engine.t("checkout.addItemAria", "Add {0}", product.name)}
@@ -582,7 +698,7 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
                             <img
                               src=${product.imageUrl}
                               alt=${product.name}
-                              class="w-12 h-12 rounded-md object-cover border border-gray-100 flex-shrink-0"
+                              class="w-12 h-12 rounded-md object-cover border border-gray-200 flex-shrink-0"
                             />
                           `
                         : nothing}
@@ -592,20 +708,21 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
                           ${isBusy
                             ? html`<span class="text-xs text-gray-500">${isChecked ? this.engine.t("checkout.removing", "Removing...") : this.engine.t("checkout.adding", "Adding...")}</span>`
                             : isChecked
-                              ? html`<span class="rounded-full bg-green-100 px-2 py-0.5 text-[11px] font-medium text-green-800">${this.engine.t("checkout.added", "Added")}</span>`
+                              ? html`<span class="checkout-badge checkout-badge--success">${this.engine.t("checkout.added", "Added")}</span>`
                               : nothing}
                         </div>
                         <div class="flex items-baseline gap-2 mt-0.5">
                           <span class="text-sm font-semibold text-gray-900" style=${priceStyle || nothing}>${displayPrice}</span>
                           ${showPreviousPrice
-                            ? html`<span class="text-xs text-gray-400 line-through">${product.formattedPreviousPrice}</span>`
+                            ? html`<span class="text-xs text-gray-500 line-through">${product.formattedPreviousPrice}</span>`
                             : nothing}
                         </div>
                         ${product.hasVariants && product.variants && product.variants.length > 0
                           ? html`
+                              <div class="checkout-select mt-2">
                               <select
                                 aria-label=${this.engine.t("checkout.selectOptionFor", "Select option for {0}", product.name)}
-                                class="checkout-input-compact mt-2 text-xs py-1.5"
+                                class="checkout-input-compact"
                                 style=${selectStyle || nothing}
                                 ?disabled=${isChecked || isBusy}
                                 .value=${selectedVariant}
@@ -624,6 +741,8 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
                                   `,
                                 )}
                               </select>
+                              ${selectChevronIcon}
+                              </div>
                             `
                           : nothing}
                       </div>
@@ -644,17 +763,18 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
     const termsError = s.errors.acceptedTerms;
 
     return html`
-      <div class="mt-5">
-        <label class="inline-flex items-start gap-2.5 cursor-pointer">
+      <div class="mt-7">
+        <label class="checkout-check">
           <input
             type="checkbox"
             .checked=${s.acceptedTerms}
+            ?required=${s.orderTerms.checkboxRequired}
             @change=${(e: Event) => this.engine.setAcceptedTerms((e.target as HTMLInputElement).checked)}
+            aria-required=${s.orderTerms.checkboxRequired ? "true" : "false"}
             aria-invalid=${termsError ? "true" : "false"}
             aria-describedby=${termsError ? "checkout-terms-error" : nothing}
-            class="w-4 h-4 mt-0.5 rounded border-gray-300 text-accent focus:ring-accent ${termsError ? "border-red-500" : ""}"
           />
-          <span class="text-sm text-gray-700 leading-snug">
+          <span>
             ${segments.map((seg) =>
               seg.isLink && seg.key
                 ? html`
@@ -672,12 +792,9 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
                   `
                 : seg.text,
             )}
-            ${s.orderTerms.checkboxRequired
-              ? html`<span class="text-red-500 ms-0.5" aria-hidden="true">*</span>`
-              : nothing}
           </span>
         </label>
-        ${termsError ? html`<p id="checkout-terms-error" role="alert" class="checkout-error text-xs mt-1">${termsError}</p>` : nothing}
+        ${renderFieldError("checkout-terms-error", termsError)}
       </div>
     `;
   }

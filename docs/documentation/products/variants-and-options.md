@@ -58,7 +58,7 @@ Sources: [`ProductOption.cs`](https://github.com/YodasMyDad/Merchello/blob/main/
 
 `IProductService.SaveProductOptions()` computes the Cartesian product of all `IsVariant = true` options (ordered by `SortOrder`, then `Id` — e.g., 3 Colours × 4 Sizes = 12 `Product` variants), assigning each variant a comma-separated `VariantOptionsKey` of option value GUIDs, `" - "`-joined `Name` (`"Red - S"`), and slugified `Url` (`"red-s"`). Adding/removing values on existing options updates variants surgically (preserving surviving variants); adding/removing entire variant options regenerates the set.
 
-`MerchelloProductViewModel` exposes `VariantOptions` (`IsVariant == true`) and `AddOnOptions` (`IsVariant == false`). Serialize both to JSON (reference: [Default.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Products/Default.cshtml#L127), resolving `MediaKey` via `MediaCache.GetById(v.MediaKey.Value)?.GetCropUrl(width: 800)`). To pre-select the active variant from `SelectedVariant.VariantOptionsKey` (e.g. on `/mesh-office-chair/blue-large` vs default `/mesh-office-chair`):
+`MerchelloProductViewModel` exposes `VariantOptions` (`IsVariant == true`) and `AddOnOptions` (`IsVariant == false`). Serialize both to JSON (reference: [Default.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Site/Views/Products/Default.cshtml), resolving `MediaKey` via `MediaCache.GetById(v.MediaKey.Value)?.GetCropUrl(width: 900)`). To pre-select the active variant from `SelectedVariant.VariantOptionsKey` (e.g. on `/mesh-office-chair/blue-large` vs default `/mesh-office-chair`):
 
 ```csharp
 var selectedOptions = new Dictionary<string, string>();
@@ -78,7 +78,7 @@ Non-variant options (`IsVariant = false`) also support freeform shopper inputs c
 
 | `OptionInputType` | Integer | Input Behavior |
 | --- | ---: | --- |
-| `PredefinedValues` | `0` | Standard selectable `ProductOptionValue` choices |
+| `Select` | `0` | Standard selectable `ProductOptionValue` choices |
 | `Text` / `TextArea` | `10` / `20` | Single-line / multi-line text (`MaxLength`, optional `ValidationRegex`) |
 | `Date` / `Number` | `30` / `40` | Date picker / numeric input |
 | `FileUpload` | `50` | Customer upload (`AllowedFileExtensions`, `MaxFileSizeBytes`) |
@@ -86,7 +86,7 @@ Non-variant options (`IsVariant = false`) also support freeform shopper inputs c
 - **Distinct Line Items (`CustomPropertiesHash`):** Adding the same SKU with different custom inputs keeps separate basket line items rather than merging quantities.
 - **Secure File Storage (`ICustomLineItemFileService`):** Enforces allowlisted extensions (`.png`, `.jpg`, `.jpeg`, `.webp`, `.pdf`, `.txt`), byte caps (5 MB default / 25 MB hard cap), magic-byte MIME validation, and opaque tokens stored outside `wwwroot` in `App_Data/Merchello/CustomUploads`. `CustomUploadCleanupJob` purges unreferenced uploads automatically.
 
-### Uploading a File &amp; Attaching `customProperties` from the Storefront
+### Uploading a File & Attaching `customProperties` from the Storefront
 
 Upload the customer's file first to `POST /api/merchello/storefront/custom-uploads` (rate-limited at 10/min and 50/hr per IP, max 25 MiB), then pass the returned `opaqueToken` inside `customProperties` when calling `POST /api/merchello/storefront/basket/add`:
 

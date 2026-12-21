@@ -67,11 +67,14 @@ public sealed class SearchSubscriptionsTool(
             parsedStatus = statusVal;
         }
 
+        var canReadCustomerPii = authorizer.HasPermission(MerchelloPermissions.Customers.Read);
+
         var page = await subscriptionService.QueryAsync(new SubscriptionQueryParameters
         {
             Status = parsedStatus,
             PaymentProviderAlias = args.ProviderAlias,
             Search = args.Search,
+            CanSearchCustomerEmail = canReadCustomerPii,
             Page = 1,
             PageSize = Math.Clamp(args.PageSize, 1, 50)
         }, cancellationToken);
@@ -88,14 +91,16 @@ public sealed class SearchSubscriptionsTool(
                 metrics.PastDueCount,
                 metrics.PausedCount,
                 metrics.CancelledCount,
+                metrics.UnpaidCount,
                 metrics.MonthlyRecurringRevenueInStoreCurrency,
+                metrics.AnnualRecurringRevenueInStoreCurrency,
                 metrics.StoreCurrencyCode
             },
             items = page.Items.Select(s => new
             {
                 s.Id,
                 PlanName = MerchelloAIOutputSanitizer.WrapText(s.PlanName),
-                CustomerEmail = MerchelloAIOutputSanitizer.RedactText(s.CustomerEmail),
+                CustomerEmail = MerchelloAIOutputSanitizer.FormatCustomerEmail(s.CustomerEmail, canReadCustomerPii),
                 status = s.StatusLabel,
                 s.PaymentProviderAlias,
                 interval = $"{s.BillingIntervalCount} {s.BillingInterval}",
@@ -104,7 +109,9 @@ public sealed class SearchSubscriptionsTool(
                 s.Quantity,
                 s.NextBillingDate,
                 s.CancelAtPeriodEnd,
-                s.IsPaused
+                s.IsPaused,
+                s.IsDigitalProduct,
+                s.PaymentFailureCount
             }).ToList()
         };
     }

@@ -1,6 +1,7 @@
 using Merchello.Core.Checkout;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Services;
 using Merchello.Models;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -38,20 +39,7 @@ public class CheckoutContentFinder(
 
         string storePathPrefix = string.Empty;
         var path = rawPath;
-
-        // Check fast-path without DB scope if path clearly isn't checkout or a store-prefixed checkout path,
-        // otherwise resolve store prefix (supports /uk/checkout, /eu/checkout/confirmation/{id}, etc.)
-        var mightBeCheckoutOrRecovery =
-            rawPath.Equals(CheckoutPrefix, StringComparison.OrdinalIgnoreCase) ||
-            rawPath.StartsWith($"{CheckoutPrefix}/", StringComparison.OrdinalIgnoreCase) ||
-            rawPath.Contains($"/{CheckoutPrefix}", StringComparison.OrdinalIgnoreCase) ||
-            IsMatchingCustomRecoveryBase(rawPath) ||
-            HasCustomRecoverySegment(rawPath);
-
-        if (!mightBeCheckoutOrRecovery)
-        {
-            return false;
-        }
+        string? configuredRecoveryBase = null;
 
         if (scopeFactory != null)
         {
@@ -66,6 +54,24 @@ public class CheckoutContentFinder(
                 storeContext);
             storePathPrefix = resolvedPrefix;
             path = StoreRoutingHelper.StripPathPrefix(rawPath, storePathPrefix);
+
+            if (!string.IsNullOrEmpty(path) && !IsStandardCheckoutPath(path))
+            {
+                var storeSettingsService = scope.ServiceProvider.GetService<IMerchelloStoreSettingsService>();
+                if (storeSettingsService != null)
+                {
+                    try
+                    {
+                        var runtimeSettings = storeSettingsService.TryGetCachedRuntimeSettings()
+                            ?? await storeSettingsService.GetRuntimeSettingsAsync();
+                        configuredRecoveryBase = runtimeSettings?.AbandonedCheckout.RecoveryUrlBase;
+                    }
+                    catch (Exception ex) when (StartupStepGuard.IsMissingTableException(ex))
+                    {
+                        // Startup before migrations: fall back to static options below
+                    }
+                }
+            }
         }
         else if (request.Domain?.Uri != null)
         {
@@ -78,13 +84,19 @@ public class CheckoutContentFinder(
             return false;
         }
 
-        // Allow custom relative RecoveryUrlBase paths (e.g., /cart/recover/{token}) to route to MerchelloCheckoutController
-        var isCustomRecoveryPath = IsMatchingCustomRecoveryBase(path);
+        if (string.IsNullOrWhiteSpace(configuredRecoveryBase))
+        {
+            configuredRecoveryBase = abandonedCheckoutOptions?.Value.RecoveryUrlBase;
+        }
 
-        // Check if path starts with "checkout"
-        if (!isCustomRecoveryPath &&
-            !path.Equals(CheckoutPrefix, StringComparison.OrdinalIgnoreCase) &&
-            !path.StartsWith($"{CheckoutPrefix}/", StringComparison.OrdinalIgnoreCase))
+        // Allow custom relative RecoveryUrlBase paths (e.g., /cart/recover/{token}) to route to MerchelloCheckoutController
+        var isStandardCheckoutPath = IsStandardCheckoutPath(path);
+        var isCustomRecoveryPath = !isStandardCheckoutPath &&
+            (IsMatchingCustomRecoveryBase(path, configuredRecoveryBase) ||
+             (!string.IsNullOrEmpty(storePathPrefix) && IsMatchingCustomRecoveryBase(rawPath, configuredRecoveryBase)));
+
+        // Check if path starts with "checkout" or matches a custom recovery base
+        if (!isCustomRecoveryPath && !isStandardCheckoutPath)
         {
             return false;
         }
@@ -124,32 +136,12 @@ public class CheckoutContentFinder(
         return true;
     }
 
-    private bool HasCustomRecoverySegment(string normalizedPath)
+    private static bool IsStandardCheckoutPath(string normalizedPath) =>
+        normalizedPath.Equals(CheckoutPrefix, StringComparison.OrdinalIgnoreCase) ||
+        normalizedPath.StartsWith($"{CheckoutPrefix}/", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsMatchingCustomRecoveryBase(string normalizedPath, string? configured)
     {
-        var configured = abandonedCheckoutOptions?.Value.RecoveryUrlBase;
-        if (string.IsNullOrWhiteSpace(configured))
-        {
-            return false;
-        }
-
-        var trimmed = configured.Trim();
-        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var absoluteUri))
-        {
-            trimmed = absoluteUri.AbsolutePath;
-        }
-
-        var basePrefix = trimmed.Trim('/');
-        if (string.IsNullOrEmpty(basePrefix))
-        {
-            return false;
-        }
-
-        return normalizedPath.Contains($"/{basePrefix}/", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private bool IsMatchingCustomRecoveryBase(string normalizedPath)
-    {
-        var configured = abandonedCheckoutOptions?.Value.RecoveryUrlBase;
         if (string.IsNullOrWhiteSpace(configured))
         {
             return false;
@@ -175,7 +167,11 @@ public class CheckoutContentFinder(
     {
         var second = segments[1];
         if (second.Equals("reset-password", StringComparison.OrdinalIgnoreCase) ||
-            second.Equals("draft", StringComparison.OrdinalIgnoreCase))
+            second.Equals("draft", StringComparison.OrdinalIgnoreCase) ||
+            second.Equals("refund-policy", StringComparison.OrdinalIgnoreCase) ||
+            second.Equals("shipping-policy", StringComparison.OrdinalIgnoreCase) ||
+            second.Equals("order-status", StringComparison.OrdinalIgnoreCase) ||
+            second.Equals("order-lookup", StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }

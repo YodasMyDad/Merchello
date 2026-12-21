@@ -11,6 +11,8 @@ public static class DataSyncTargetSchema
             DataSyncEntityType.Inventory => InventoryFields,
             DataSyncEntityType.Customers => CustomerFields,
             DataSyncEntityType.Orders => OrderFields,
+            DataSyncEntityType.Shipping => ShippingFields,
+            DataSyncEntityType.Reviews => ReviewFields,
             _ => []
         };
 
@@ -134,6 +136,9 @@ public static class DataSyncTargetSchema
         new() { Key = "NoteAttributes", Label = "Note Attributes", Group = "Order" },
 
         new() { Key = "Currency", Label = "Currency (ISO 4217)", Group = "Financials", MaxLength = 3 },
+        new() { Key = "ExchangeRate", Label = "Exchange Rate", Group = "Financials", DataType = "decimal", Description = "Historical presentment-to-store FX rate (1 order currency = X store currency)." },
+        new() { Key = "StoreCurrency", Label = "Store / Shop Currency", Group = "Financials", MaxLength = 3, Description = "Shop accounting currency code associated with Exchange Rate or Store Total." },
+        new() { Key = "StoreTotal", Label = "Total (Store Currency)", Group = "Financials", DataType = "decimal", Description = "Historical order total in the shop/store accounting currency." },
         new() { Key = "Subtotal", Label = "Subtotal", Group = "Financials", DataType = "decimal" },
         new() { Key = "Shipping", Label = "Shipping", Group = "Financials", DataType = "decimal" },
         new() { Key = "Taxes", Label = "Taxes", Group = "Financials", DataType = "decimal" },
@@ -151,6 +156,7 @@ public static class DataSyncTargetSchema
         new() { Key = "TrackingNumber", Label = "Tracking Number", Group = "Shipping", MaxLength = 200 },
         new() { Key = "TrackingCompany", Label = "Carrier / Courier", Group = "Shipping", MaxLength = 100 },
         new() { Key = "TrackingUrl", Label = "Tracking URL", Group = "Shipping", MaxLength = 1000 },
+        new() { Key = "FulfillmentsJson", Label = "Fulfillments JSON", Group = "Shipping", DataType = "json", Description = "JSON array of fulfillments / tracking numbers for multi-shipment orders." },
 
         new() { Key = "LineitemQuantity", Label = "Line Item Quantity", Group = "Line Items", DataType = "int" },
         new() { Key = "LineitemName", Label = "Line Item Name", Group = "Line Items", MaxLength = 500 },
@@ -183,5 +189,55 @@ public static class DataSyncTargetSchema
         new() { Key = "ShippingCountry", Label = "Shipping Country Code", Group = "Shipping Address", MaxLength = 10 },
         new() { Key = "ShippingZip", Label = "Shipping Postal Code", Group = "Shipping Address", MaxLength = 20 },
         new() { Key = "ShippingPhone", Label = "Shipping Phone", Group = "Shipping Address", MaxLength = 50 }
+    ];
+
+    public static IReadOnlyList<DataSyncTargetFieldDto> ShippingFields { get; } =
+    [
+        new() { Key = "OptionName", Label = "Shipping Option Name", Group = "Shipping Method", Required = true, MaxLength = 200, Description = "Customer-facing shipping option name (e.g. Standard Shipping, Free UK Delivery)." },
+        new() { Key = "Location", Label = "Warehouse / Location", Group = "Shipping Method", MaxLength = 200, Description = "Source fulfilment location or Merchello warehouse name." },
+        new() { Key = "ProfileName", Label = "Shipping Profile", Group = "Shipping Method", MaxLength = 200, Description = "Optional source shipping profile (e.g. Shopify General profile)." },
+        new() { Key = "ZoneName", Label = "Shipping Zone", Group = "Destination", MaxLength = 200, Description = "Human-readable zone name (e.g. Domestic, Europe, Rest of World)." },
+        new() { Key = "CountryCode", Label = "Country Code", Group = "Destination", Required = true, MaxLength = 10, Description = "ISO 3166-1 alpha-2 country code (e.g. GB, US) or * for Rest of World." },
+        new() { Key = "RegionCode", Label = "State / Province Code", Group = "Destination", MaxLength = 20, Description = "Optional state/province code (e.g. CA, NY); leave blank for whole country." },
+        new() { Key = "RateType", Label = "Rate Type", Group = "Pricing & Conditions", MaxLength = 30, Description = "flat (default), price_tier, weight_tier, quantity_tier, exclude, or carrier_calculated." },
+        new() { Key = "Cost", Label = "Rate / Cost", Group = "Pricing & Conditions", DataType = "decimal", Description = "Rate amount in store currency (0.00 = free shipping), or percentage when Rate Mode is percent." },
+        new() { Key = "Currency", Label = "Currency", Group = "Pricing & Conditions", MaxLength = 3, Description = "ISO 4217 currency code of the rate amount." },
+        new() { Key = "RateMode", Label = "Rate Mode", Group = "Pricing & Conditions", MaxLength = 30, Description = "fixed (default), percent (price_tier), or per_item (quantity_tier)." },
+        new() { Key = "MinOrderTotal", Label = "Min Order Value", Group = "Pricing & Conditions", DataType = "decimal", Description = "Inclusive minimum order subtotal for price_tier rows." },
+        new() { Key = "MaxOrderTotal", Label = "Max Order Value", Group = "Pricing & Conditions", DataType = "decimal", Description = "Exclusive maximum order subtotal for price_tier rows (blank = unlimited)." },
+        new() { Key = "MinWeightKg", Label = "Min Weight (kg)", Group = "Pricing & Conditions", DataType = "decimal", Description = "Inclusive minimum parcel weight in kg for weight_tier rows." },
+        new() { Key = "MaxWeightKg", Label = "Max Weight (kg)", Group = "Pricing & Conditions", DataType = "decimal", Description = "Exclusive maximum parcel weight in kg for weight_tier rows (blank = unlimited)." },
+        new() { Key = "MinQuantity", Label = "Min Quantity", Group = "Pricing & Conditions", DataType = "int", Description = "Inclusive minimum item quantity for quantity_tier rows." },
+        new() { Key = "MaxQuantity", Label = "Max Quantity", Group = "Pricing & Conditions", DataType = "int", Description = "Exclusive maximum item quantity for quantity_tier rows (blank = unlimited)." },
+        new() { Key = "DaysFrom", Label = "Min Delivery Days", Group = "Delivery Estimate", DataType = "int" },
+        new() { Key = "DaysTo", Label = "Max Delivery Days", Group = "Delivery Estimate", DataType = "int" },
+        new() { Key = "IsNextDay", Label = "Next Day Delivery", Group = "Delivery Estimate", DataType = "bool" },
+        new() { Key = "IsEnabled", Label = "Enabled", Group = "Shipping Method", DataType = "bool" },
+        new() { Key = "ProviderKey", Label = "Shipping Provider", Group = "Shipping Method", MaxLength = 50, Description = "Defaults to flat-rate." },
+        new() { Key = "ServiceType", Label = "Carrier Service Code", Group = "Shipping Method", MaxLength = 100 },
+        new() { Key = "Description", Label = "Description / Notes", Group = "Shipping Method", MaxLength = 500 }
+    ];
+
+    public static IReadOnlyList<DataSyncTargetFieldDto> ReviewFields { get; } =
+    [
+        new() { Key = "ProductHandle", Label = "Product Handle / Slug", Group = "Product Link", MaxLength = 1000, Description = "Product URL handle (e.g. Judge.me product_handle) matched against RootUrl or Shopify:Handle." },
+        new() { Key = "ProductSku", Label = "Product SKU", Group = "Product Link", MaxLength = 200, Description = "Variant SKU matched against Merchello products (used by REVIEWS.io / Feefo)." },
+        new() { Key = "ExternalProductId", Label = "External Product ID", Group = "Product Link", MaxLength = 200, Description = "External platform product ID (e.g. Shopify product_id)." },
+        new() { Key = "Rating", Label = "Rating (1–5)", Group = "Review Content", Required = true, DataType = "int", Description = "Star rating from 1 to 5." },
+        new() { Key = "Title", Label = "Review Title", Group = "Review Content", MaxLength = 200 },
+        new() { Key = "Body", Label = "Review Body", Group = "Review Content", Required = true, MaxLength = 5000 },
+        new() { Key = "AuthorName", Label = "Reviewer Name", Group = "Reviewer", Required = true, MaxLength = 200 },
+        new() { Key = "AuthorEmail", Label = "Reviewer Email", Group = "Reviewer", MaxLength = 320, Description = "Used to cross-match Merchello customers and orders for Verified Buyer status." },
+        new() { Key = "ReviewerLocation", Label = "Reviewer Location", Group = "Reviewer", MaxLength = 150 },
+        new() { Key = "VariantSummary", Label = "Variant / Options", Group = "Product Link", MaxLength = 300 },
+        new() { Key = "DateReviewedUtc", Label = "Review Date (UTC)", Group = "Moderation & Dates", DataType = "datetime", Description = "Historical review date (supports Judge.me 'YYYY-MM-DD HH:mm:ss UTC' and ISO-8601)." },
+        new() { Key = "Source", Label = "Source", Group = "Moderation & Dates", MaxLength = 100, Description = "Origin channel (e.g. email, shop-app, web)." },
+        new() { Key = "Curated", Label = "Curated Flag", Group = "Moderation & Dates", MaxLength = 50, Description = "Judge.me moderation flag ('ok' or 'spam'). Spam rows are quarantined and never published." },
+        new() { Key = "Status", Label = "Status", Group = "Moderation & Dates", MaxLength = 50, Description = "Published / Approved / Pending / Hidden / Archived / Spam." },
+        new() { Key = "IsVerifiedBuyer", Label = "Verified Buyer", Group = "Moderation & Dates", DataType = "bool" },
+        new() { Key = "MerchantReply", Label = "Merchant Reply", Group = "Reply & Media", MaxLength = 4000 },
+        new() { Key = "MerchantReplyDateUtc", Label = "Reply Date (UTC)", Group = "Reply & Media", DataType = "datetime" },
+        new() { Key = "PictureUrls", Label = "Photo URLs", Group = "Reply & Media", Description = "Comma or whitespace-separated photo URLs (downloaded & localized into Umbraco Media)." },
+        new() { Key = "ExternalReviewId", Label = "External Review ID", Group = "Moderation & Dates", MaxLength = 200, Description = "Unique external review key (e.g. metaobject_handle) for clean deduplication." }
     ];
 }

@@ -35,7 +35,34 @@
     "providersDiscoveredHint": "공급자는 설치된 패키지에서 자동으로 검색됩니다.",
     "saved": "저장됨",
     "unexpectedError": "예기치 않은 오류",
-    "unexpectedErrorOccurred": "예기치 않은 오류가 발생했습니다."
+    "unexpectedErrorOccurred": "예기치 않은 오류가 발생했습니다.",
+    "hideNamed": "%0% 숨기기",
+    "restrictedAllStoresBody": "계정에 전역 공급자 기본값에 대한 액세스 권한이 없습니다. 스토어별 공급자 재정의를 보거나 구성하려면 아래에서 할당된 스토어 중 하나를 선택하세요.",
+    "showNamed": "%0% 표시",
+    "storeOverrideSecretsHeadline": "스토어 재정의 생성",
+    "storeOverrideSecretsMessage": "상속된 전역 비밀 키는 스토어 재정의에 복사되지 않습니다. 저장하기 전에 이 스토어의 자격 증명을 입력하세요.",
+    "overviewHeadline": "공급자 카테고리",
+    "overviewIntro": "아래에서 공급자 카테고리를 선택하거나 사이드바에서 공급자를 펼쳐 연동, 자격 증명 및 상태 테스트를 구성하세요.",
+    "overviewPaymentsDesc": "결제 게이트웨이, 간편결제 지갑, 카드 저장 및 체크아웃 결제 수단을 연결합니다.",
+    "overviewShippingDesc": "FedEx, UPS 같은 실시간 배송비 공급자나 고정 요금 플러그인을 구성합니다.",
+    "overviewTaxDesc": "기본 수동 세율 표 또는 실시간 세금 계산 공급자를 선택합니다.",
+    "overviewExchangeRatesDesc": "다중 통화 표시 가격 및 보고서용 환율 변환을 자동화합니다.",
+    "overviewAddressLookupDesc": "체크아웃 주소 자동 완성 및 우편번호 검증 공급자를 활성화합니다.",
+    "overviewFulfilmentDesc": "3PL 창고, 공급업체 출고 파이프라인 및 자동 배송 웹훅을 연동합니다.",
+    "overviewReviewsDesc": "기본 Merchello 상품 리뷰 또는 외부 리뷰 플랫폼 연동을 선택합니다.",
+    "overviewSearchDesc": "스토어프론트 카탈로그 검색 백엔드, 색인 상태 및 재구축을 구성합니다.",
+    "overviewActiveSingle": "활성: %0%",
+    "overviewEnabledList": "%0%개 활성 (%1%)",
+    "overviewEnabledListMore": "%0%개 활성 (%1% +%2%)",
+    "scopeGlobal": "전역",
+    "scopeStoreOverride": "스토어 재정의",
+    "scopeInheritsGlobal": "전역 상속",
+    "categoryGlobalHeadline": "%0% — 전역",
+    "categoryStoreOverridesHeadline": "%0% — %1% (스토어 재정의)",
+    "categoryGlobalDefaultsHeadline": "%0% — 전역 기본값",
+    "enterpriseModeRequiredHeadline": "엔터프라이즈 모드 필요",
+    "enterpriseModeRequiredBody": "풀필먼트 공급자는 엔터프라이즈(다중 창고) 스토어 모드에서 사용할 수 있습니다. 스토어 설정에서 엔터프라이즈 모드로 전환하거나 다른 카테고리를 선택하세요.",
+    "backToProviders": "모든 공급자"
   },
   "merchelloPayments": {
     "loadingProviders": "결제 공급자를 불러오는 중...",
@@ -421,6 +448,9 @@
     "requiresCredentials": "인증 정보 필요",
     "noCredentialsRequired": "인증 정보 필요 없음",
     "connectionSuccess": "공급자 연결 성공",
-    "testInstructions": "이 공급자가 연결되어 주소 추천을 반환할 수 있는지 확인하려면 테스트를 실행하세요. 이 작업은 고객 데이터를 저장하지 않습니다."
+    "testInstructions": "이 공급자가 연결되어 주소 추천을 반환할 수 있는지 확인하려면 테스트를 실행하세요. 이 작업은 고객 데이터를 저장하지 않습니다.",
+    "configureBeforeActivatingHeadline": "구성 필요",
+    "configureBeforeActivatingMessage": "결제에서 활성화하기 전에 %0%의 자격 증명을 구성하세요.",
+    "setupRequired": "설정 필요"
   }
 }

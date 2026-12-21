@@ -326,6 +326,109 @@ public class UcpHttpMessageSignerTests
         expiredResult.ErrorCode.ShouldBe(ProtocolMessageCodes.MandateExpired);
     }
 
+    [Fact]
+    public void S11_01_VerifyRequest_DuplicateSignatureInputLabel_WithExpiredFirstAndFreshSecond_FailsVerification()
+    {
+        using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var (signer, publicKey) = CreateSignerAndKey(ecdsa, "kid-dup-1", "P-256", "ES256");
+
+        var body = Encoding.UTF8.GetBytes("""{"items":[{"id":"sku-1"}]}""");
+        var contentDigest = UcpHttpMessageSigner.ComputeContentDigestHeader(body);
+        var expiredCreated = DateTimeOffset.UtcNow.AddHours(-2).ToUnixTimeSeconds();
+        var expiredExpires = expiredCreated + 300;
+        var freshCreated = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+        var expiredParams =
+            $"(\"@method\" \"@authority\" \"@path\" \"ucp-agent\" \"content-digest\" \"content-type\");created={expiredCreated};expires={expiredExpires};keyid=\"kid-dup-1\";tag=\"web-bot-auth\"";
+        var forgedFreshParams =
+            $"(\"@method\" \"@authority\" \"@path\" \"ucp-agent\" \"content-digest\" \"content-type\");created={freshCreated};keyid=\"kid-dup-1\"";
+
+        var ucpAgent = "profile=\"https://agent.example.com/profile\"";
+        var signatureBase =
+            $"\"@method\": POST\n" +
+            $"\"@authority\": shop.example.com\n" +
+            $"\"@path\": /api/v1/checkout-sessions\n" +
+            $"\"ucp-agent\": {ucpAgent}\n" +
+            $"\"content-digest\": {contentDigest}\n" +
+            $"\"content-type\": application/json\n" +
+            $"\"@signature-params\": {expiredParams}";
+
+        var sigBytes = ecdsa.SignData(
+            Encoding.ASCII.GetBytes(signatureBase),
+            HashAlgorithmName.SHA256,
+            DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+        var sigHeader = $"sig1=:{Convert.ToBase64String(sigBytes)}:";
+        var dupSigInput = $"sig1={expiredParams}, sig1={forgedFreshParams}";
+
+        var ctx = BuildManualContext(body, contentDigest, dupSigInput, sigHeader, ucpAgent: ucpAgent);
+        var result = signer.VerifyRequest(ctx.Request, body, [publicKey]);
+
+        result.IsValid.ShouldBeFalse();
+        result.ErrorCode.ShouldBe(ProtocolErrorCodes.SignatureInvalid);
+    }
+
+    [Fact]
+    public async Task S11_01_VerifyRequest_DuplicateSignatureHeaderLabel_FailsVerification()
+    {
+        using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var (signer, publicKey) = CreateSignerAndKey(ecdsa, "kid-dup-sig", "P-256", "ES256");
+
+        var body = Encoding.UTF8.GetBytes("""{"ok":true}""");
+        using var req = new HttpRequestMessage(HttpMethod.Post, "https://shop.example.com/api/v1/checkout-sessions");
+        req.Content = new ByteArrayContent(body);
+        req.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+        req.Headers.TryAddWithoutValidation(ProtocolHeaders.UcpAgent, "profile=\"https://agent.example.com/profile\"");
+
+        var signed = await signer.SignRequestAsync(req, body, "kid-dup-sig");
+        var ctx = ToHttpContext(req, body, signed);
+        ctx.Request.Headers[ProtocolHeaders.Signature] = $"{signed.Signature}, {signed.Signature}";
+
+        var result = signer.VerifyRequest(ctx.Request, body, [publicKey]);
+        result.IsValid.ShouldBeFalse();
+        result.ErrorCode.ShouldBe(ProtocolErrorCodes.SignatureInvalid);
+    }
+
+    [Fact]
+    public async Task S11_04_VerifyRequest_WhenXMerchelloStoreHeaderPresent_MustBeSignedAndRejectsTampering()
+    {
+        using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var (signer, publicKey) = CreateSignerAndKey(ecdsa, "kid-store-1", "P-256", "ES256");
+        var body = Encoding.UTF8.GetBytes("""{"items":[]}""");
+
+        // Case 1: Request signed WITHOUT X-Merchello-Store, then replayed with X-Merchello-Store: store-b -> REJECT
+        using var unsignedStoreReq = new HttpRequestMessage(HttpMethod.Post, "https://shop.example.com/api/v1/checkout-sessions");
+        unsignedStoreReq.Content = new ByteArrayContent(body);
+        unsignedStoreReq.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+        unsignedStoreReq.Headers.TryAddWithoutValidation(ProtocolHeaders.UcpAgent, "profile=\"https://agent.example.com/profile\"");
+
+        var signedWithoutStore = await signer.SignRequestAsync(unsignedStoreReq, body, "kid-store-1");
+        var replayedCtx = ToHttpContext(unsignedStoreReq, body, signedWithoutStore);
+        replayedCtx.Request.Headers[Merchello.Core.Constants.MultiStore.StoreHeaderName] = "store-b";
+
+        var replayResult = signer.VerifyRequest(replayedCtx.Request, body, [publicKey]);
+        replayResult.IsValid.ShouldBeFalse();
+        replayResult.ErrorCode.ShouldBe(ProtocolErrorCodes.SignatureInvalid);
+
+        // Case 2: Request signed WITH X-Merchello-Store: store-a -> passes for store-a, fails if tampered to store-b
+        using var signedStoreReq = new HttpRequestMessage(HttpMethod.Post, "https://shop.example.com/api/v1/checkout-sessions");
+        signedStoreReq.Content = new ByteArrayContent(body);
+        signedStoreReq.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+        signedStoreReq.Headers.TryAddWithoutValidation(ProtocolHeaders.UcpAgent, "profile=\"https://agent.example.com/profile\"");
+        signedStoreReq.Headers.TryAddWithoutValidation(Merchello.Core.Constants.MultiStore.StoreHeaderName, "store-a");
+
+        var signedWithStore = await signer.SignRequestAsync(signedStoreReq, body, "kid-store-1");
+        signedWithStore.SignatureInput.ShouldContain("\"x-merchello-store\"");
+
+        var validCtx = ToHttpContext(signedStoreReq, body, signedWithStore);
+        signer.VerifyRequest(validCtx.Request, body, [publicKey]).IsValid.ShouldBeTrue();
+
+        var tamperedCtx = ToHttpContext(signedStoreReq, body, signedWithStore);
+        tamperedCtx.Request.Headers[Merchello.Core.Constants.MultiStore.StoreHeaderName] = "store-b";
+        var tamperedResult = signer.VerifyRequest(tamperedCtx.Request, body, [publicKey]);
+        tamperedResult.IsValid.ShouldBeFalse();
+        tamperedResult.ErrorCode.ShouldBe(ProtocolErrorCodes.SignatureInvalid);
+    }
+
     private static string BuildSignedCheckoutMandate(
         ECDsa agentKey,
         string agentKid,
