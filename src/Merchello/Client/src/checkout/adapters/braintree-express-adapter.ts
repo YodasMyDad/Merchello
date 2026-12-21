@@ -405,7 +405,10 @@ async function renderPayPal(
   await waitForGlobal("braintree.paypalCheckout");
 
   const ppApi = window.braintree?.paypalCheckout;
-  if (!ppApi) return;
+  if (!ppApi) {
+    container.style.display = "none";
+    return;
+  }
 
   const ppInstance = (await ppApi.create({ client: clientInstances[alias] })) as BraintreePayPalCheckoutInstance;
   paypalCheckoutInstances[alias] = ppInstance;
@@ -415,7 +418,10 @@ async function renderPayPal(
       ? "authorize"
       : "capture";
   await ppInstance.loadPayPalSDK({ currency: config.currency, intent });
-  if (!window.paypal) return;
+  if (!window.paypal) {
+    container.style.display = "none";
+    return;
+  }
 
   const buttonContainer = document.createElement("div");
   buttonContainer.id = `braintree-paypal-button-${Date.now()}`;
@@ -594,7 +600,10 @@ async function renderApplePay(
   await waitForGlobal("braintree.applePay");
 
   const apApi = window.braintree?.applePay;
-  if (!apApi) return;
+  if (!apApi) {
+    container.style.display = "none";
+    return;
+  }
 
   const applePayInstance = (await apApi.create({ client: clientInstances[alias] })) as BraintreeApplePayInstance;
   applePayInstances[alias] = applePayInstance;
@@ -959,7 +968,10 @@ async function renderVenmo(
   await waitForGlobal("braintree.venmo");
 
   const venmoApi = window.braintree?.venmo;
-  if (!venmoApi) return;
+  if (!venmoApi) {
+    container.style.display = "none";
+    return;
+  }
 
   const venmoInstance = (await venmoApi.create({
     client: clientInstances[alias],

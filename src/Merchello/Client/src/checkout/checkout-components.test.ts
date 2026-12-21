@@ -2,11 +2,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CheckoutApiClient } from "./api/checkout-api.js";
 import { CheckoutEngine } from "./engine/checkout-engine.js";
 import { IntegrationType, PaymentHost } from "./engine/payment-host.js";
-import type { CheckoutInitialPayload, CheckoutStateDto } from "./types/checkout.types.js";
+import type { CheckoutInitialPayload, CheckoutStateDto, ExpressCheckoutConfigDto } from "./types/checkout.types.js";
 import { buildUpsellElementStyle } from "./utils/security.js";
+import stripeExpressAdapter from "./adapters/stripe-express-adapter.js";
 import "./components/merchello-address-form.js";
 import "./components/merchello-billing-section.js";
 import "./components/merchello-checkout.js";
+import "./components/merchello-express-checkout.js";
 import "./components/merchello-order-summary.js";
 import "./components/merchello-password-reset.js";
 import "./components/merchello-payment-return.js";
@@ -15,6 +17,7 @@ import "./components/merchello-shipping-section.js";
 import type { MerchelloAddressFormElement } from "./components/merchello-address-form.js";
 import type { MerchelloBillingSectionElement } from "./components/merchello-billing-section.js";
 import type { MerchelloCheckoutElement } from "./components/merchello-checkout.js";
+import type { MerchelloExpressCheckoutElement } from "./components/merchello-express-checkout.js";
 import type { MerchelloOrderSummaryElement } from "./components/merchello-order-summary.js";
 import type { MerchelloPasswordResetElement } from "./components/merchello-password-reset.js";
 import type { MerchelloPaymentReturnElement } from "./components/merchello-payment-return.js";
@@ -202,7 +205,10 @@ function makePayload(overrides: Partial<CheckoutStateDto> = {}): CheckoutInitial
 describe("Light-DOM Lit Checkout Components", () => {
   afterEach(() => {
     document.body.innerHTML = "";
+    delete window.MerchelloExpressAdapters;
+    delete window.MerchelloExpressConfig;
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("renders live mobile total, automatic discount without remove button, and $0.00 tax in <merchello-order-summary>", async () => {
@@ -773,5 +779,359 @@ describe("Light-DOM Lit Checkout Components", () => {
     expect(el.querySelector("[data-payment-account-continue]")).toBeNull();
     expect(document.activeElement).not.toBe(document.body);
     expect(el.contains(document.activeElement)).toBe(true);
+  });
+
+  it("renders a single visible Stripe express wrapper at full width with aligned skeleton and maxColumns=3 in Auto mode", async () => {
+    const createElementMock = vi.fn(() => ({
+      on: vi.fn(),
+      mount: vi.fn(),
+      update: vi.fn(),
+      destroy: vi.fn(),
+    }));
+    vi.stubGlobal(
+      "Stripe",
+      vi.fn(() => ({
+        elements: vi.fn(() => ({
+          create: createElementMock,
+        })),
+      })),
+    );
+    let releaseRender!: () => void;
+    const renderGate = new Promise<void>((resolve) => {
+      releaseRender = resolve;
+    });
+    const gatedStripeAdapter: typeof stripeExpressAdapter = {
+      ...stripeExpressAdapter,
+      async render(wrapper, method, config, host) {
+        await renderGate;
+        await stripeExpressAdapter.render(wrapper, method, config, host);
+      },
+    };
+    window.MerchelloExpressAdapters = {
+      stripe: gatedStripeAdapter,
+      "stripe:applepay": gatedStripeAdapter,
+      "stripe:googlepay": gatedStripeAdapter,
+      "stripe:link": gatedStripeAdapter,
+    };
+
+    const payload = makePayload({
+      expressConfig: {
+        currency: "USD",
+        amount: 50,
+        subTotal: 45,
+        shipping: 5,
+        tax: 0,
+        decimalPlaces: 2,
+        countryCode: "US",
+        layout: "Auto",
+        methods: [
+          {
+            providerAlias: "stripe",
+            methodAlias: "applepay",
+            displayName: "Apple Pay",
+            methodType: "ApplePay",
+            sdkConfig: { publishableKey: "pk_test_sole_auto" },
+          },
+          {
+            providerAlias: "stripe",
+            methodAlias: "googlepay",
+            displayName: "Google Pay",
+            methodType: "GooglePay",
+            sdkConfig: { publishableKey: "pk_test_sole_auto" },
+          },
+          {
+            providerAlias: "stripe",
+            methodAlias: "link",
+            displayName: "Link",
+            methodType: "Link",
+            sdkConfig: { publishableKey: "pk_test_sole_auto" },
+          },
+        ],
+      },
+    });
+    payload.orderTerms = { showCheckbox: false, checkboxText: "", checkboxRequired: false };
+
+    const engine = new CheckoutEngine(payload, new CheckoutApiClient(), new PaymentHost());
+    const el = document.createElement("merchello-express-checkout") as MerchelloExpressCheckoutElement;
+    el.engine = engine;
+    document.body.appendChild(el);
+    await el.updateComplete;
+
+    // While Stripe consolidates 3 methods into 1 wrapper, the skeleton uses 1 full-width bar (no 2-column grid).
+    const skeleton = el.querySelector<HTMLElement>("[data-express-skeleton]");
+    expect(skeleton).not.toBeNull();
+    expect(skeleton!.classList.contains("grid-cols-1")).toBe(true);
+    expect(skeleton!.classList.contains("sm:grid-cols-2")).toBe(false);
+    expect(skeleton!.querySelectorAll(".checkout-skeleton").length).toBe(1);
+
+    releaseRender();
+    await vi.waitFor(() => {
+      expect(el.querySelector("[data-express-skeleton]")).toBeNull();
+    });
+    await el.updateComplete;
+
+    const section = el.querySelector("section");
+    expect(section?.classList.contains("hidden")).toBe(false);
+
+    const container = el.querySelector<HTMLElement>("#express-buttons-container");
+    expect(container?.classList.contains("grid-cols-1")).toBe(true);
+    expect(container?.classList.contains("sm:grid-cols-2")).toBe(false);
+    expect(container?.dataset.visibleCount).toBe("1");
+
+    const wrappers = Array.from(container?.querySelectorAll<HTMLElement>(".express-button-wrapper") ?? []);
+    expect(wrappers.length).toBe(3);
+    expect(wrappers[0].style.display).not.toBe("none");
+    expect(wrappers[1].style.display).toBe("none");
+    expect(wrappers[2].style.display).toBe("none");
+
+    expect(createElementMock).toHaveBeenCalledWith(
+      "expressCheckout",
+      expect.objectContaining({
+        layout: expect.objectContaining({ maxColumns: 3 }),
+      }),
+    );
+
+    await stripeExpressAdapter.teardownAll?.();
+  });
+
+  it("collapses from 2 columns to full width on async hide (updating Stripe maxColumns) and hides section at 0 visible wrappers", async () => {
+    const stripeHandlers: Record<string, (evt: Record<string, unknown>) => void> = {};
+    const stripeElementUpdate = vi.fn();
+    const createElementMock = vi.fn(() => ({
+      on: (name: string, fn: (evt: Record<string, unknown>) => void) => {
+        stripeHandlers[name] = fn;
+      },
+      mount: vi.fn(),
+      update: stripeElementUpdate,
+      destroy: vi.fn(),
+    }));
+    vi.stubGlobal(
+      "Stripe",
+      vi.fn(() => ({
+        elements: vi.fn(() => ({
+          create: createElementMock,
+        })),
+      })),
+    );
+
+    let paypalWrapperRef: HTMLElement | null = null;
+    window.MerchelloExpressAdapters = {
+      stripe: stripeExpressAdapter,
+      "stripe:applepay": stripeExpressAdapter,
+      "paypal:paypal": {
+        render: vi.fn((wrapper: HTMLElement) => {
+          paypalWrapperRef = wrapper;
+          const btn = document.createElement("button");
+          btn.textContent = "PayPal";
+          wrapper.appendChild(btn);
+        }),
+      },
+    };
+
+    const payload = makePayload({
+      expressConfig: {
+        currency: "USD",
+        amount: 50,
+        subTotal: 45,
+        shipping: 5,
+        tax: 0,
+        decimalPlaces: 2,
+        countryCode: "US",
+        layout: "Auto",
+        methods: [
+          {
+            providerAlias: "stripe",
+            methodAlias: "applepay",
+            displayName: "Apple Pay",
+            methodType: "ApplePay",
+            sdkConfig: { publishableKey: "pk_test_async_hide" },
+          },
+          {
+            providerAlias: "paypal",
+            methodAlias: "paypal",
+            displayName: "PayPal",
+            methodType: "PayPal",
+            sdkConfig: {},
+          },
+        ],
+      },
+    });
+    payload.orderTerms = { showCheckbox: false, checkboxText: "", checkboxRequired: false };
+
+    const engine = new CheckoutEngine(payload, new CheckoutApiClient(), new PaymentHost());
+    const el = document.createElement("merchello-express-checkout") as MerchelloExpressCheckoutElement;
+    el.engine = engine;
+    document.body.appendChild(el);
+
+    await vi.waitFor(() => {
+      expect(el.querySelector("#express-buttons-container")?.getAttribute("data-visible-count")).toBe("2");
+    });
+    await el.updateComplete;
+
+    const container = el.querySelector<HTMLElement>("#express-buttons-container")!;
+    expect(container.classList.contains("sm:grid-cols-2")).toBe(true);
+    // Sharing the row with PayPal keeps Stripe at maxColumns: 1 initially
+    expect(createElementMock).toHaveBeenCalledWith(
+      "expressCheckout",
+      expect.objectContaining({
+        layout: expect.objectContaining({ maxColumns: 1 }),
+      }),
+    );
+
+    // Async hide of PayPal reduces 2 visible wrappers -> 1 full-width Stripe wrapper and expands Stripe maxColumns
+    paypalWrapperRef!.style.display = "none";
+    await vi.waitFor(() => {
+      expect(container.dataset.visibleCount).toBe("1");
+    });
+    await el.updateComplete;
+
+    expect(container.classList.contains("sm:grid-cols-2")).toBe(false);
+    expect(el.querySelector("section")?.classList.contains("hidden")).toBe(false);
+    expect(stripeElementUpdate).toHaveBeenCalledWith({
+      layout: { maxColumns: 3, maxRows: 6, overflow: "auto" },
+    });
+
+    // Stripe async `ready` with no eligible wallets reduces 1 -> 0 and hides the entire section including OR divider
+    stripeHandlers["ready"]?.({ availablePaymentMethods: undefined });
+    await vi.waitFor(() => {
+      expect(container.dataset.visibleCount).toBe("0");
+    });
+    await el.updateComplete;
+
+    expect(el.querySelector("section")?.classList.contains("hidden")).toBe(true);
+
+    await stripeExpressAdapter.teardownAll?.();
+  });
+
+  it("supports Auto, SingleColumn, and TwoColumns express checkout layouts and Stripe maxColumns selection", async () => {
+    const mountSimpleButton = vi.fn((wrapper: HTMLElement) => {
+      const btn = document.createElement("button");
+      btn.textContent = "Wallet";
+      wrapper.appendChild(btn);
+    });
+
+    const threeMethods = [
+      { providerAlias: "paypal", methodAlias: "paypal", displayName: "PayPal", methodType: "PayPal", sdkConfig: {} },
+      { providerAlias: "paypal", methodAlias: "paylater", displayName: "Pay Later", methodType: "PayPal", sdkConfig: {} },
+      { providerAlias: "braintree", methodAlias: "venmo", displayName: "Venmo", methodType: "Venmo", sdkConfig: {} },
+    ];
+
+    const mountWithLayout = async (layout: "Auto" | "SingleColumn" | "TwoColumns"): Promise<MerchelloExpressCheckoutElement> => {
+      window.MerchelloExpressAdapters = {
+        "paypal:paypal": { render: mountSimpleButton },
+        "paypal:paylater": { render: mountSimpleButton },
+        "braintree:venmo": { render: mountSimpleButton },
+      };
+      const payload = makePayload({
+        expressConfig: {
+          currency: "USD",
+          amount: 50,
+          subTotal: 45,
+          shipping: 5,
+          tax: 0,
+          decimalPlaces: 2,
+          countryCode: "US",
+          layout,
+          methods: threeMethods,
+        },
+      });
+      payload.orderTerms = { showCheckbox: false, checkboxText: "", checkboxRequired: false };
+      const engine = new CheckoutEngine(payload, new CheckoutApiClient(), new PaymentHost());
+      const el = document.createElement("merchello-express-checkout") as MerchelloExpressCheckoutElement;
+      el.engine = engine;
+      document.body.appendChild(el);
+      await vi.waitFor(() => {
+        expect(el.querySelector("#express-buttons-container")?.getAttribute("data-visible-count")).toBe("3");
+      });
+      await el.updateComplete;
+      return el;
+    };
+
+    // 1. Auto with 3 visible wrappers: 2-column grid + odd 3rd wrapper spans full width (no half-width orphan)
+    const autoEl = await mountWithLayout("Auto");
+    const autoContainer = autoEl.querySelector<HTMLElement>("#express-buttons-container")!;
+    const autoWrappers = Array.from(autoContainer.querySelectorAll<HTMLElement>(".express-button-wrapper"));
+    expect(autoContainer.classList.contains("sm:grid-cols-2")).toBe(true);
+    expect(autoWrappers[0].classList.contains("sm:col-span-2")).toBe(false);
+    expect(autoWrappers[1].classList.contains("sm:col-span-2")).toBe(false);
+    expect(autoWrappers[2].classList.contains("sm:col-span-2")).toBe(true);
+
+    // Hiding wrapper 2 (3 -> 2) removes sm:col-span-2 from wrapper 3
+    autoWrappers[1].style.display = "none";
+    await vi.waitFor(() => expect(autoContainer.dataset.visibleCount).toBe("2"));
+    expect(autoWrappers[2].classList.contains("sm:col-span-2")).toBe(false);
+    expect(autoContainer.classList.contains("sm:grid-cols-2")).toBe(true);
+    autoEl.remove();
+
+    // 2. SingleColumn with 3 visible wrappers: always single full-width column
+    const singleEl = await mountWithLayout("SingleColumn");
+    const singleContainer = singleEl.querySelector<HTMLElement>("#express-buttons-container")!;
+    expect(singleContainer.classList.contains("grid-cols-1")).toBe(true);
+    expect(singleContainer.classList.contains("sm:grid-cols-2")).toBe(false);
+    expect(window.MerchelloExpressConfig?.layout).toBe("SingleColumn");
+    singleEl.remove();
+
+    // 3. TwoColumns with 3 visible wrappers: strict 2-column grid, still collapsing to 1 column if reduced to 1 wrapper
+    const twoColEl = await mountWithLayout("TwoColumns");
+    const twoColContainer = twoColEl.querySelector<HTMLElement>("#express-buttons-container")!;
+    const twoColWrappers = Array.from(twoColContainer.querySelectorAll<HTMLElement>(".express-button-wrapper"));
+    expect(twoColContainer.classList.contains("sm:grid-cols-2")).toBe(true);
+    expect(twoColWrappers[2].classList.contains("sm:col-span-2")).toBe(false);
+
+    twoColWrappers[0].style.display = "none";
+    twoColWrappers[1].style.display = "none";
+    await vi.waitFor(() => expect(twoColContainer.dataset.visibleCount).toBe("1"));
+    await twoColEl.updateComplete;
+    expect(twoColContainer.classList.contains("sm:grid-cols-2")).toBe(false);
+    twoColEl.remove();
+
+    // 4. Stripe adapter maxColumns matrix: SingleColumn=1, TwoColumns(sole)=2, Auto(sole)=3, multi-provider=1
+    const createMock = vi.fn((_type: string, _options?: Record<string, unknown>) => ({
+      on: vi.fn(),
+      mount: vi.fn(),
+      update: vi.fn(),
+      destroy: vi.fn(),
+    }));
+    vi.stubGlobal("Stripe", vi.fn(() => ({ elements: vi.fn(() => ({ create: createMock })) })));
+
+    const stripeMethod = {
+      providerAlias: "stripe",
+      methodAlias: "applepay",
+      displayName: "Apple Pay",
+      methodType: "ApplePay",
+      sdkConfig: { publishableKey: "pk_test_matrix" },
+    };
+    const baseCfg: ExpressCheckoutConfigDto = {
+      methods: [stripeMethod],
+      amount: 50,
+      subTotal: 50,
+      shipping: 0,
+      tax: 0,
+      currency: "USD",
+      country: "US",
+      decimalPlaces: 2,
+    };
+
+    const runStripeRender = async (cfg: ExpressCheckoutConfigDto): Promise<number> => {
+      createMock.mockClear();
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      await stripeExpressAdapter.render(host, stripeMethod, cfg);
+      const createdOptions = (createMock.mock.calls[0]?.[1] ?? {}) as { layout?: { maxColumns?: number } };
+      await stripeExpressAdapter.teardownAll?.();
+      host.remove();
+      return createdOptions.layout?.maxColumns ?? -1;
+    };
+
+    expect(await runStripeRender({ ...baseCfg, layout: "SingleColumn" })).toBe(1);
+    expect(await runStripeRender({ ...baseCfg, layout: "TwoColumns" })).toBe(2);
+    expect(await runStripeRender({ ...baseCfg, layout: "Auto" })).toBe(3);
+    expect(
+      await runStripeRender({
+        ...baseCfg,
+        layout: "TwoColumns",
+        methods: [stripeMethod, threeMethods[0]],
+      }),
+    ).toBe(1);
   });
 });

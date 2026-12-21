@@ -1208,6 +1208,40 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     ];
   }
 
+  private _getExpressCheckoutLayoutConfig(): UmbPropertyEditorConfig {
+    return [
+      {
+        alias: "items",
+        value: [
+          {
+            name: localizeTerm(
+              this,
+              "merchelloSettings_expressCheckoutLayoutAuto",
+              "Auto (Full width for 1 button, 2 columns for multiple)",
+            ),
+            value: "Auto",
+          },
+          {
+            name: localizeTerm(
+              this,
+              "merchelloSettings_expressCheckoutLayoutSingleColumn",
+              "Single Column (Stacked full width)",
+            ),
+            value: "SingleColumn",
+          },
+          {
+            name: localizeTerm(
+              this,
+              "merchelloSettings_expressCheckoutLayoutTwoColumns",
+              "Two Columns (Collapses to full width for 1 button)",
+            ),
+            value: "TwoColumns",
+          },
+        ],
+      },
+    ];
+  }
+
   private _getGuestCheckoutPolicyConfig(): UmbPropertyEditorConfig {
     return [
       {
@@ -1803,6 +1837,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       },
       { alias: "logoPosition", value: [configuration.checkout.logoPosition] },
       { alias: "logoMaxWidth", value: configuration.checkout.logoMaxWidth },
+      { alias: "expressCheckoutLayout", value: [configuration.checkout.expressCheckoutLayout ?? "Auto"] },
       { alias: "headingFontFamily", value: [configuration.checkout.headingFontFamily] },
       { alias: "bodyFontFamily", value: [configuration.checkout.bodyFontFamily] },
       { alias: "guestCheckoutPolicy", value: [configuration.checkout.guestCheckoutPolicy ?? "AllowGuest"] },
@@ -1834,6 +1869,9 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const logoPosition = has("logoPosition")
       ? this._getFirstDropdownValue(values.logoPosition) || current.logoPosition
       : current.logoPosition;
+    const expressCheckoutLayout = has("expressCheckoutLayout")
+      ? this._getFirstDropdownValue(values.expressCheckoutLayout) || current.expressCheckoutLayout || "Auto"
+      : current.expressCheckoutLayout || "Auto";
     const headingFontFamily = has("headingFontFamily")
       ? this._getFirstDropdownValue(values.headingFontFamily) || current.headingFontFamily
       : current.headingFontFamily;
@@ -1859,6 +1897,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         logoMaxWidth: has("logoMaxWidth")
           ? this._getNumberFromPropertyValue(values.logoMaxWidth, current.logoMaxWidth)
           : current.logoMaxWidth,
+        expressCheckoutLayout,
         headingFontFamily,
         bodyFontFamily,
         guestCheckoutPolicy,
@@ -3522,6 +3561,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             "headerBackgroundImageMediaKey",
             "logoPosition",
             "logoMaxWidth",
+            "expressCheckoutLayout",
             "headingFontFamily",
             "bodyFontFamily",
           ])}
@@ -3668,6 +3708,22 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown.Single"
             ?readonly=${!canWriteSettings}
             .config=${this._getFontFamilyConfig()}>
+          </umb-property>
+          <umb-property
+            alias="expressCheckoutLayout"
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_expressCheckoutLayoutLabel",
+              "Express Checkout Layout",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_expressCheckoutLayoutDescription",
+              "Control how express checkout wallet buttons (Apple Pay, Google Pay, PayPal, Link) are arranged on the checkout page.",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
+            ?readonly=${!canWriteSettings}
+            .config=${this._getExpressCheckoutLayoutConfig()}>
           </umb-property>
         </umb-property-dataset>
       </uui-box>

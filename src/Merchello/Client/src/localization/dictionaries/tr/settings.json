@@ -851,7 +851,12 @@
     "overviewUcpOn": "UCP etkin",
     "overviewUcpOff": "UCP devre dışı",
     "overviewMcpOn": "MCP etkin",
-    "overviewMcpOff": "MCP devre dışı"
+    "overviewMcpOff": "MCP devre dışı",
+    "expressCheckoutLayoutAuto": "Otomatik (1 düğme için tam genişlik, birden fazla için 2 sütun)",
+    "expressCheckoutLayoutDescription": "Ödeme sayfasında hızlı ödeme cüzdan düğmelerinin (Apple Pay, Google Pay, PayPal, Link) nasıl düzenleneceğini belirleyin.",
+    "expressCheckoutLayoutLabel": "Hızlı Ödeme Düzeni",
+    "expressCheckoutLayoutSingleColumn": "Tek Sütun (Tam genişlikte alt alta)",
+    "expressCheckoutLayoutTwoColumns": "İki Sütun (1 düğme için tam genişliğe geçer)"
   },
   "merchelloEmail": {
     "addCustomEmail": "Özel E-posta Ekle",

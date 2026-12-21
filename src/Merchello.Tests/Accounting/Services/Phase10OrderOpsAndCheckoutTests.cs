@@ -683,6 +683,7 @@ public class Phase10OrderOpsAndCheckoutTests : IClassFixture<ServiceTestFixture>
         deserializedCheckout.ShouldNotBeNull();
         deserializedCheckout.GuestCheckoutPolicy.ShouldBe(GuestCheckoutPolicy.AllowGuest);
         deserializedCheckout.CompanyFieldMode.ShouldBe(CheckoutFieldRequirement.Optional);
+        deserializedCheckout.ExpressCheckoutLayout.ShouldBe(ExpressCheckoutLayout.Auto);
         deserializedCheckout.ShowAddressTwoField.ShouldBeTrue();
         deserializedCheckout.ShowMarketingOptIn.ShouldBeTrue();
         deserializedCheckout.DefaultMarketingOptIn.ShouldBeFalse();

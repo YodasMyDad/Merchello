@@ -851,7 +851,12 @@
     "overviewUcpOn": "UCP enabled",
     "overviewUcpOff": "UCP disabled",
     "overviewMcpOn": "MCP enabled",
-    "overviewMcpOff": "MCP disabled"
+    "overviewMcpOff": "MCP disabled",
+    "expressCheckoutLayoutAuto": "Auto (Full width for 1 button, 2 columns for multiple)",
+    "expressCheckoutLayoutDescription": "Control how express checkout wallet buttons (Apple Pay, Google Pay, PayPal, Link) are arranged on the checkout page.",
+    "expressCheckoutLayoutLabel": "Express Checkout Layout",
+    "expressCheckoutLayoutSingleColumn": "Single Column (Stacked full width)",
+    "expressCheckoutLayoutTwoColumns": "Two Columns (Collapses to full width for 1 button)"
   },
   "merchelloEmail": {
     "addCustomEmail": "Add Custom Email",

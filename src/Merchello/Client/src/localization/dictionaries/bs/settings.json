@@ -851,7 +851,12 @@
     "overviewUcpOn": "UCP omogućen",
     "overviewUcpOff": "UCP onemogućen",
     "overviewMcpOn": "MCP omogućen",
-    "overviewMcpOff": "MCP onemogućen"
+    "overviewMcpOff": "MCP onemogućen",
+    "expressCheckoutLayoutAuto": "Automatski (puna širina za 1 dugme, 2 kolone za više)",
+    "expressCheckoutLayoutDescription": "Kontrolišite kako su raspoređena dugmad novčanika za brzu naplatu (Apple Pay, Google Pay, PayPal, Link) na stranici naplate.",
+    "expressCheckoutLayoutLabel": "Raspored brze naplate",
+    "expressCheckoutLayoutSingleColumn": "Jedna kolona (složeno punom širinom)",
+    "expressCheckoutLayoutTwoColumns": "Dvije kolone (prelazi na punu širinu za 1 dugme)"
   },
   "merchelloEmail": {
     "addCustomEmail": "Dodaj prilagođeni e-mail",

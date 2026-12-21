@@ -851,7 +851,12 @@
     "overviewUcpOn": "UCP включён",
     "overviewUcpOff": "UCP отключён",
     "overviewMcpOn": "MCP включён",
-    "overviewMcpOff": "MCP отключён"
+    "overviewMcpOff": "MCP отключён",
+    "expressCheckoutLayoutAuto": "Автоматически (полная ширина для 1 кнопки, 2 колонки для нескольких)",
+    "expressCheckoutLayoutDescription": "Управляйте расположением кнопок быстрой оплаты (Apple Pay, Google Pay, PayPal, Link) на странице оформления заказа.",
+    "expressCheckoutLayoutLabel": "Макет быстрой оплаты",
+    "expressCheckoutLayoutSingleColumn": "Одна колонка (вертикально на всю ширину)",
+    "expressCheckoutLayoutTwoColumns": "Две колонки (на всю ширину при 1 кнопке)"
   },
   "merchelloEmail": {
     "addCustomEmail": "Добавить своё письмо",
