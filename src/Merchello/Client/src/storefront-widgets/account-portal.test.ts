@@ -258,16 +258,16 @@ describe("Customer Account Portal (Phase 2 completion)", () => {
     ) as HTMLButtonElement | undefined;
     expect(downloadBtn).toBeDefined();
     downloadBtn!.click();
-    await new Promise((r) => setTimeout(r, 0));
+    await vi.waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/merchello/account/orders/inv-1/invoice-pdf",
+        expect.objectContaining({
+          headers: expect.objectContaining({ "X-Merchello-Store": "us" }),
+        }),
+      );
+      expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
+    });
     await el.updateComplete;
-
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/merchello/account/orders/inv-1/invoice-pdf",
-      expect.objectContaining({
-        headers: expect.objectContaining({ "X-Merchello-Store": "us" }),
-      }),
-    );
-    expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
   });
 
   it("populates Country & Region dropdowns and submits company, addressTwo, regionCode, and phone", async () => {
