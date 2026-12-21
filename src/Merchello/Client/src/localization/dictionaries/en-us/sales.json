@@ -41,15 +41,47 @@
     "statementAgeingInfoWithCurrency": "The statement includes an aging summary showing current and overdue amounts denominated in %0% (or store currency for mixed-currency accounts).",
     "methodCheque": "Check",
     "referenceNumberPlaceholder": "Check number, bank transfer reference, etc.",
-    "catalogueMultiCurrencyPricingNote": "Catalog prices are shown in %0% and will be converted to %1% at the locked order rate."
+    "catalogueMultiCurrencyPricingNote": "Catalog prices are shown in %0% and will be converted to %1% at the locked order rate.",
+    "disputeReasonSubscriptionCancelled": "Subscription canceled",
+    "disputeReasonUnrecognised": "Unrecognized",
+    "disputeReasonUnauthorised": "Unauthorized",
+    "bulkCancelConfirm": "Cancel the %0% selected orders with reason \"%1%\"? Unfulfilled orders will be canceled and reserved stock released. Already fulfilled or canceled orders will be skipped.",
+    "bulkCaptureConfirm": "Capture all authorized payments on the %0% selected orders? Orders without capturable authorized payments will be skipped.",
+    "bulkFulfill": "Fulfill",
+    "bulkFulfillConfirm": "Create and mark shipments as shipped for all remaining unfulfilled items on the %0% selected orders? Canceled, already fulfilled, or preparing orders will be skipped.",
+    "bulkFulfillHeadline": "Fulfill %0% selected orders",
+    "allPickupItemsAssignedDescription": "All items are being prepared for local pickup. Mark pickups as ready or collected to complete fulfillment."
   },
   "merchelloDraftOrders": {
     "draftCancelled": "Draft canceled",
-    "draftCancelledMessage": "The draft order has been canceled."
+    "draftCancelledMessage": "The draft order has been canceled.",
+    "selectRegion": "Select state / province",
+    "postalCode": "ZIP / Postal Code",
+    "catalogProductTag": "Catalog",
+    "holdInventoryCatalogRequired": "Add at least one catalog product to hold inventory."
   },
   "merchelloSubscriptions": {
     "cancelledHeadline": "Subscription canceled",
-    "cancelledImmediatelyMessage": "The subscription has been canceled immediately."
+    "cancelledImmediatelyMessage": "The subscription has been canceled immediately.",
+    "syncFromProvider": "Sync",
+    "syncFailed": "Sync failed",
+    "syncFailedMessage": "Unable to synchronize subscription from payment provider.",
+    "syncedHeadline": "Subscription synced",
+    "syncedMessage": "Latest status retrieved from payment provider.",
+    "filterByProvider": "Filter by provider",
+    "allProviders": "All providers",
+    "selectRowLabel": "View details for %0%",
+    "digitalBadge": "Digital",
+    "failedAttempts": "%0% failed attempt(s)",
+    "dunningAlertTitle": "Payment failure alert",
+    "pendingApprovalTitle": "Awaiting buyer approval",
+    "pendingApprovalDesc": "Share or open the provider approval link to activate recurring billing.",
+    "openApprovalLink": "Open approval link",
+    "productLabel": "Product",
+    "trialEnds": "Trial Ends",
+    "cancelReasonLabel": "Cancellation reason (optional)",
+    "cancelReasonPlaceholder": "Optional cancellation reason...",
+    "estArr": "Est. ARR"
   },
   "merchelloOutstanding": {
     "methodCheque": "Check"
@@ -59,5 +91,16 @@
     "noEmailsBannerMessage": "Abandoned checkouts are being tracked, but automated recovery emails will not be sent until at least one abandoned cart email configuration is enabled.",
     "basketItems": "Cart Items",
     "basketUnavailable": "Cart no longer available"
+  },
+  "merchelloReturns": {
+    "cancellationReasonPlaceholder": "Reason for canceling this return...",
+    "cancelledHeadline": "Return Canceled",
+    "cancelledMessage": "Return has been canceled.",
+    "timelineCancelled": "Return canceled",
+    "cancelReturnConfirmContent": "Canceling closes RMA %0% permanently and cannot be undone. Reason: %1%"
+  },
+  "merchelloAnalytics": {
+    "authorizedPending": "Authorized",
+    "realizedFxVariance": "Realized FX variance"
   }
 }

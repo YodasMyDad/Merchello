@@ -703,7 +703,10 @@ public class AvalaraTaxProvider(
             _fallbackHttpClient ??= new HttpClient(new SocketsHttpHandler
             {
                 AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
-                PooledConnectionLifetime = TimeSpan.FromMinutes(10)
+                PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+                UseProxy = false,
+                Proxy = null,
+                AllowAutoRedirect = false
             })
             {
                 Timeout = TimeSpan.FromSeconds(30)

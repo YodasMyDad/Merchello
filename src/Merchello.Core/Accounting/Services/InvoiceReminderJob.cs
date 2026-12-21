@@ -78,11 +78,9 @@ public class InvoiceReminderJob(
                     var effectiveSettings = await GetEffectiveSettingsAsync(stoppingToken);
                     checkInterval = TimeSpan.FromHours(Math.Max(1, effectiveSettings.CheckIntervalHours));
 
-                    await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                        () => ProcessInvoiceRemindersAsync(effectiveSettings, stoppingToken),
-                        logger,
-                        "invoice reminder processing",
-                        stoppingToken);
+                    // Individual DB steps inside InvoiceReminderService handle SQLite lock retries locally;
+                    // do not double-wrap external notification delivery in an outer retry loop.
+                    await ProcessInvoiceRemindersAsync(effectiveSettings, stoppingToken);
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)

@@ -26,25 +26,27 @@ All checks run from the **Health Checks** dashboard in the Merchello backoffice 
 | --- | --- | ---: | --- | --- |
 | `store-configuration-readiness` | Store Configuration & Go-Live Readiness | `50` | `Error` / `Warning` | Missing/short `DownloadTokenSecret` with digital products (`Error`), `InstallSeedData` enabled outside Development (`Warning`), enabled non-manual payment providers in Test Mode outside Development (`Warning`), and redundant merchant settings in `appsettings.json` once DB store settings exist (`Warning`) |
 | `v1-upgrade-readiness` | v1 to v2 Upgrade Readiness | `60` | `Error` / `Warning` | Audits v1 → v2 breaking changes (non-Admin section permissions, plaintext secrets, paused/legacy unpaid invoices, WorldPay/Stripe/Mollie/Braintree/SFTP hardening, outbound webhooks, Data Protection, and custom `Views/Checkout` / `Views/Emails` overrides) and links to the Upgrade Assistant |
-| `products-missing-warehouses` | Products Missing Warehouses | `100` | `Error` | Physical products (`!IsDigitalProduct`) with no warehouse assigned |
+| `products-missing-warehouses` | Products Missing Warehouses | `100` | `Error` | Physical products (`!IsDigitalProduct`) with no warehouse assigned *(in **Simple Mode**, summaries adapt to "shipping location" wording — e.g. "missing a shipping location" / "linked to your store's shipping location")* |
 | `unpublished-products` | Unpublished Products | `200` | `Warning` | Products/variants where `!AvailableForPurchase \|\| !CanPurchase` (links directly to the variant) |
 | `products-missing-images` | Products Missing Images | `300` | `Warning` | Product roots with no `RootImages` and no variant `Images` |
 | `option-values-missing-media` | Option Values Missing Images | `400` | `Warning` | Options with `OptionUiAlias == "image"` whose values have `MediaKey == null` |
 
 **Statuses (`HealthCheckStatus`):** `Success` (no issues), `Warning` (non-critical quality issue), `Error` (critical store functionality issue).
 
+**Multi-store scoping:** Five of the six built-in checks (`store-configuration-readiness`, `products-missing-warehouses`, `unpublished-products`, `products-missing-images`, and `option-values-missing-media`) honor the active `IStoreContext`, scoping catalog/warehouse/settings diagnostics to the selected store (via the Backoffice store switcher or `X-Merchello-Store`). `v1-upgrade-readiness` is installation-wide.
+
 !!! tip "When to run"
     Run health checks after bulk CSV imports, migrations, or large catalog updates to catch configuration gaps early.
 
 ## Backoffice API
 
-All endpoints require an authenticated Umbraco backoffice session with **Merchello** section access (`MerchelloAuthorizationPolicies.SectionAccessMerchello`). Source: [HealthChecksApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/HealthChecksApiController.cs).
+All endpoints require an authenticated Umbraco backoffice session (or scoped M2M Admin API key) with **Merchello** section access (`MerchelloAuthorizationPolicies.SectionAccessMerchello`) and **`MerchelloAuthorizationPolicies.SettingsRead`** (`Merchello.Settings.Read`). Source: [HealthChecksApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/HealthChecksApiController.cs).
 
 | Method | Endpoint | Description |
 | --- | --- | --- |
 | `GET` | `/umbraco/api/v1/health-checks` | List metadata for all discovered health checks (`alias`, `name`, `description`, `icon`, `sortOrder`) |
 | `POST` | `/umbraco/api/v1/health-checks/{alias}/run` | Execute a check and return status, summary, and `affectedCount` (`404` if unknown alias) |
-| `GET` | `/umbraco/api/v1/health-checks/{alias}/details?page=1&pageSize=25` | Paginated list of affected items (`page`/`pageSize` clamp `< 1` to `1`/`25`) |
+| `GET` | `/umbraco/api/v1/health-checks/{alias}/details?page=1&pageSize=25` | Paginated list of affected items (`page < 1` clamps to `1`; `pageSize < 1` defaults to `25`, capped at `MaxPageSize = 200`) |
 
 Example `POST /umbraco/api/v1/health-checks/products-missing-images/run` response:
 

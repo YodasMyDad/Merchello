@@ -27,6 +27,8 @@ import "@shared/components/pagination.element.js";
 import "@shared/components/merchello-empty-state.element.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
+import { badgeStyles } from "@shared/styles/badge.styles.js";
 import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-webhook-detail")
@@ -44,6 +46,7 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
   @state() private _showSecret = false;
   @state() private _revealedSecret: string | null = null;
   @state() private _isRegenerating = false;
+  @state() private _isReEnabling = false;
   @state() private _workspaceIsLoading = false;
   @state() private _workspaceError: string | null = null;
 
@@ -219,6 +222,44 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
     this.#modalManager.open(this, MERCHELLO_WEBHOOK_INTEGRATION_GUIDE_MODAL, {
       data: { authType: this._subscription.authTypeDisplay },
     });
+  }
+
+  private async _handleReEnable(): Promise<void> {
+    if (!this._subscription || this._isReEnabling) return;
+
+    this._isReEnabling = true;
+    const { error } = await MerchelloApi.updateWebhookSubscription(this._subscription.id, {
+      isActive: true,
+    });
+    if (!this.#isConnected) return;
+    this._isReEnabling = false;
+
+    if (error) {
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: localizeTerm(
+            this,
+            "merchelloWebhooks_reEnableFailedHeadline",
+            "Failed to re-enable webhook",
+          ),
+          message: error.message,
+        },
+      });
+      return;
+    }
+
+    this.#notificationContext?.peek("positive", {
+      data: {
+        headline: localizeTerm(this, "merchelloWebhooks_reEnabledHeadline", "Webhook re-enabled"),
+        message: localizeTerm(
+          this,
+          "merchelloWebhooks_reEnabledMessage",
+          '"%0%" has been re-enabled and its failure counter was reset.',
+          this._subscription.name,
+        ),
+      },
+    });
+    this.#workspaceContext?.reloadSubscription();
   }
 
   private async _handleDelete(): Promise<void> {
@@ -470,7 +511,17 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
     this._loadDeliveries();
   }
 
+  private static _isInteractiveTarget(target: EventTarget | null): boolean {
+    return (
+      target instanceof Element &&
+      Boolean(target.closest("a, button, uui-button, input, select, textarea"))
+    );
+  }
+
   private _handleDeliveryRowKeydown(e: KeyboardEvent, delivery: OutboundDeliveryDto): void {
+    if (MerchelloWebhookDetailElement._isInteractiveTarget(e.target)) {
+      return;
+    }
     if (e.key !== "Enter" && e.key !== " ") {
       return;
     }
@@ -516,10 +567,12 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
 
         <div class="header-info">
           <h1>${this._subscription.name}</h1>
-          <span class="status-badge ${this._subscription.isActive ? 'active' : 'inactive'}">
+          <span class="status-badge ${this._subscription.isActive ? 'active' : this._subscription.isAutoDisabled ? 'auto-disabled' : 'inactive'}">
             ${this._subscription.isActive
               ? localizeTerm(this, "merchelloCommon_active", "Active")
-              : localizeTerm(this, "merchelloCommon_inactive", "Inactive")}
+              : this._subscription.isAutoDisabled
+                ? localizeTerm(this, "merchelloWebhooks_autoDisabledBadge", "Auto-Disabled")
+                : localizeTerm(this, "merchelloCommon_inactive", "Inactive")}
           </span>
         </div>
 
@@ -546,6 +599,60 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
             : nothing}
         </div>
       </div>
+    `;
+  }
+
+  private _renderCircuitBreakerBanner(): unknown {
+    if (!this._subscription?.isAutoDisabled) return nothing;
+    const sub = this._subscription;
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
+    const reEnableLabel = localizeTerm(
+      this,
+      "merchelloWebhooks_reEnableSubscription",
+      "Re-enable Subscription",
+    );
+
+    return html`
+      <uui-box
+        class="circuit-breaker-banner"
+        headline=${localizeTerm(
+          this,
+          "merchelloWebhooks_circuitBreakerBannerHeadline",
+          "Endpoint Auto-Disabled (Circuit Breaker)",
+        )}>
+        <div class="circuit-breaker-body">
+          <div class="circuit-breaker-text">
+            ${sub.autoDisabledReason ? html`<p class="breaker-reason">${sub.autoDisabledReason}</p>` : nothing}
+            ${sub.autoDisabledAtUtc
+              ? html`
+                  <p class="breaker-meta">
+                    ${localizeTerm(
+                      this,
+                      "merchelloWebhooks_circuitBreakerBannerMeta",
+                      "Paused %0% after %1% consecutive failures.",
+                      formatRelativeDate(sub.autoDisabledAtUtc),
+                      sub.consecutiveFailures,
+                    )}
+                  </p>
+                `
+              : nothing}
+          </div>
+          ${canWriteSettings
+            ? html`
+                <uui-button
+                  look="primary"
+                  color="positive"
+                  ?disabled=${this._isReEnabling}
+                  .state=${this._isReEnabling ? "waiting" : undefined}
+                  label=${reEnableLabel}
+                  @click=${this._handleReEnable}>
+                  <uui-icon name="icon-power"></uui-icon>
+                  ${reEnableLabel}
+                </uui-button>
+              `
+            : nothing}
+        </div>
+      </uui-box>
     `;
   }
 
@@ -613,14 +720,21 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
                           label=${this._showSecret
                             ? localizeTerm(this, "merchelloWebhooks_hideLabel", "Hide")
                             : localizeTerm(this, "merchelloWebhooks_showLabel", "Show")}
+                          title=${this._showSecret
+                            ? localizeTerm(this, "merchelloWebhooks_hideLabel", "Hide")
+                            : localizeTerm(this, "merchelloWebhooks_showLabel", "Show")}
                           ?disabled=${!hasSecret}
                           @click=${this._toggleSecretVisibility}>
-                          <uui-icon name=${this._showSecret ? "icon-eye-slash" : "icon-eye"}></uui-icon>
+                          <uui-icon name=${this._showSecret ? "icon-lock" : "icon-eye"}></uui-icon>
+                          ${this._showSecret
+                            ? localizeTerm(this, "merchelloWebhooks_hideLabel", "Hide")
+                            : localizeTerm(this, "merchelloWebhooks_showLabel", "Show")}
                         </uui-button>
                         <uui-button
                           look="secondary"
                           compact
                           label=${localizeTerm(this, "merchelloCommon_copy", "Copy")}
+                          title=${localizeTerm(this, "merchelloCommon_copy", "Copy")}
                           ?disabled=${!hasSecret}
                           @click=${() => this._copySecret(activeSecret)}>
                           <uui-icon name="icon-documents"></uui-icon>
@@ -631,6 +745,7 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
                                 look="secondary"
                                 compact
                                 label=${localizeTerm(this, "merchelloWebhooks_regenerateButton", "Regenerate")}
+                                title=${localizeTerm(this, "merchelloWebhooks_regenerateButton", "Regenerate")}
                                 ?disabled=${this._isRegenerating}
                                 @click=${this._handleRegenerateSecret}>
                                 <uui-icon name="icon-refresh"></uui-icon>
@@ -705,15 +820,15 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
     }
 
     return html`
-      <div class="table-container">
-        <uui-table class="deliveries-table">
+      <div class="table-container deliveries-table-container">
+        <uui-table class="merchello-table deliveries-table">
           <uui-table-head>
             <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_date", "Date")}</uui-table-head-cell>
             <uui-table-head-cell class="center">${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
             <uui-table-head-cell class="center">${localizeTerm(this, "merchelloWebhooks_colResponse", "Response")}</uui-table-head-cell>
             <uui-table-head-cell class="center">${localizeTerm(this, "merchelloWebhooks_colDuration", "Duration")}</uui-table-head-cell>
             <uui-table-head-cell class="center">${localizeTerm(this, "merchelloWebhooks_colAttempt", "Attempt")}</uui-table-head-cell>
-            <uui-table-head-cell class="actions-header">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
+            <uui-table-head-cell class="actions-col">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
           </uui-table-head>
           ${this._deliveries.map((delivery) => this._renderDeliveryRow(delivery))}
         </uui-table>
@@ -748,7 +863,7 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
           ${localizeTerm(this, "merchelloWebhooks_msValue", "%0%ms", delivery.durationMs)}
         </uui-table-cell>
         <uui-table-cell class="center">#${delivery.attemptNumber}</uui-table-cell>
-        <uui-table-cell>
+        <uui-table-cell class="actions-col">
           <div class="actions-cell">
             <uui-button
               look="secondary"
@@ -842,8 +957,9 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
 
     return html`
       <umb-body-layout header-fit-height main-no-padding>
-          <div class="detail-container">
+        <div class="detail-container">
           ${this._renderHeader()}
+          ${this._renderCircuitBreakerBanner()}
           ${this._errorMessage
             ? html`
                 <uui-box
@@ -912,6 +1028,8 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
   }
 
   static override readonly styles = [
+    merchelloTableStyles,
+    badgeStyles,
     css`
       :host {
         display: block;
@@ -968,6 +1086,41 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
 
       .status-badge.inactive {
         background: var(--uui-color-default);
+        color: var(--uui-color-text-alt);
+      }
+
+      .status-badge.auto-disabled {
+        background: var(--uui-color-danger-standalone);
+        color: var(--uui-color-danger-contrast);
+      }
+
+      .circuit-breaker-banner {
+        margin-bottom: var(--uui-size-space-4);
+        border-inline-start: 4px solid var(--uui-color-danger-standalone);
+      }
+
+      .circuit-breaker-body {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--uui-size-space-4);
+      }
+
+      .circuit-breaker-text {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .breaker-reason {
+        margin: 0;
+        font-weight: 500;
+      }
+
+      .breaker-meta {
+        margin: 0;
+        font-size: var(--uui-type-small-size);
         color: var(--uui-color-text-alt);
       }
 
@@ -1072,16 +1225,8 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
         margin-bottom: var(--uui-size-space-4);
       }
 
-      .table-container {
-        overflow-x: auto;
-        background: var(--uui-color-surface);
-        border: 1px solid var(--uui-color-border);
-        border-radius: var(--uui-border-radius);
+      .deliveries-table-container {
         margin-bottom: var(--uui-size-space-4);
-      }
-
-      .deliveries-table {
-        width: 100%;
       }
 
       uui-table-head-cell,
@@ -1092,42 +1237,6 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
       uui-table-head-cell.center,
       uui-table-cell.center {
         text-align: center;
-      }
-
-      uui-table-row.clickable {
-        cursor: pointer;
-      }
-
-      uui-table-row.clickable:hover {
-        background: var(--uui-color-surface-emphasis);
-      }
-
-      .badge {
-        display: inline-block;
-        padding: var(--uui-size-space-1) var(--uui-size-space-2);
-        border-radius: var(--uui-border-radius);
-        font-size: var(--uui-type-small-size);
-        font-weight: 500;
-      }
-
-      .badge-positive {
-        background: var(--uui-color-positive-standalone);
-        color: var(--uui-color-positive-contrast);
-      }
-
-      .badge-danger {
-        background: var(--uui-color-danger-standalone);
-        color: var(--uui-color-danger-contrast);
-      }
-
-      .badge-warning {
-        background: var(--merchello-color-warning-status-background, #8a6500);
-        color: #fff;
-      }
-
-      .badge-default {
-        background: var(--uui-color-text-alt);
-        color: #fff;
       }
 
       .status-code {
@@ -1142,16 +1251,6 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
       .status-code-4,
       .status-code-5 {
         color: var(--uui-color-danger);
-      }
-
-      .actions-header {
-        text-align: end;
-      }
-
-      .actions-cell {
-        display: flex;
-        gap: var(--uui-size-space-1);
-        justify-content: flex-end;
       }
 
       .loading {

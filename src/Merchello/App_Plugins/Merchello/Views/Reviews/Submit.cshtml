@@ -1,0 +1,477 @@
+@model Merchello.Models.ReviewSubmissionViewModel
+@using System.Globalization
+@using System.Text.Encodings.Web
+@using System.Text.Json
+@using Merchello.Core.Checkout.Models
+@using Merchello.Core.Localization.Services.Interfaces
+@using Merchello.Core.Settings.Services.Interfaces
+@using Merchello.Extensions
+@{
+    Layout = null;
+    var ct = Context?.RequestAborted ?? CancellationToken.None;
+    var culture = CultureInfo.CurrentUICulture.Name;
+    var htmlLang = string.IsNullOrWhiteSpace(culture) ? "en" : culture;
+    var htmlDir = CultureInfo.CurrentUICulture.TextInfo.IsRightToLeft ? "rtl" : "ltr";
+
+    var locService = Context?.RequestServices?.GetService(typeof(ICheckoutLocalizationService)) as ICheckoutLocalizationService;
+    var localizedStrings = locService != null
+        ? await locService.GetLocalizedStringsAsync(htmlLang, ct)
+        : new Dictionary<string, string>();
+    string T(string key, string fallback, params object[] args)
+    {
+        var template = localizedStrings.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val) ? val : fallback;
+        return args.Length > 0 ? string.Format(CultureInfo.CurrentCulture, template, args) : template;
+    }
+
+    var settingsService = Context?.RequestServices?.GetService(typeof(IMerchelloStoreSettingsService)) as IMerchelloStoreSettingsService;
+    var checkoutSettings = settingsService != null
+        ? (await settingsService.GetRuntimeSettingsAsync(ct)).Checkout
+        : new CheckoutSettings();
+
+    var primaryColor = CheckoutCssHelper.SanitizeColor(checkoutSettings.PrimaryColor, "#111827");
+    var primaryContrast = CheckoutCssHelper.GetContrastingTextColor(primaryColor, "#FFFFFF");
+    var accentColor = CheckoutCssHelper.SanitizeColor(checkoutSettings.AccentColor, primaryColor);
+    var errorColor = CheckoutCssHelper.SanitizeColor(checkoutSettings.ErrorColor, "#b91c1c");
+    var bgColor = CheckoutCssHelper.SanitizeColor(checkoutSettings.BackgroundColor, "#f6f7f9");
+    var textColor = CheckoutCssHelper.SanitizeColor(checkoutSettings.TextColor, "#111827");
+    var bodyFont = CheckoutCssHelper.SanitizeFontFamily(checkoutSettings.BodyFontFamily);
+    var headingFont = CheckoutCssHelper.SanitizeFontFamily(checkoutSettings.HeadingFontFamily);
+
+    var inv = Model.Invitation;
+    var storeName = string.IsNullOrWhiteSpace(inv?.StoreName) ? T("checkout.store", "Store") : inv.StoreName.Trim();
+    var title = inv != null
+        ? T("reviews.submitPageTitle", "Review Your Order — {0}", storeName)
+        : T("reviews.submitPageDefaultTitle", "Submit Your Review");
+
+    var jsonOptions = new JsonSerializerOptions { Encoder = JavaScriptEncoder.Default };
+    var clientStrings = new Dictionary<string, string>
+    {
+        ["photoUploadFailed"] = T("reviews.photoUploadFailed", "Photo upload failed."),
+        ["removePhoto"] = T("reviews.removePhoto", "Remove photo"),
+        ["uploadingPhotos"] = T("reviews.uploadingPhotos", "Uploading photos..."),
+        ["submitting"] = T("reviews.submitting", "Submitting..."),
+        ["submitError"] = T("reviews.submitError", "Unable to submit your review."),
+        ["submitVerifiedSuccess"] = T("reviews.submitVerifiedSuccess", "Thank you! Your verified review has been submitted.")
+    };
+}
+<!DOCTYPE html>
+<html lang="@htmlLang" dir="@htmlDir">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="referrer" content="no-referrer" />
+    <title>@title</title>
+    <style>
+        :root {
+            --mr-bg: color-mix(in srgb, @bgColor 94%, @textColor 6%);
+            --mr-surface: @bgColor;
+            --mr-border: color-mix(in srgb, @textColor 14%, transparent);
+            --mr-text: @textColor;
+            --mr-muted: color-mix(in srgb, @textColor 62%, transparent);
+            --mr-accent: @primaryColor;
+            --mr-accent-contrast: @primaryContrast;
+            --mr-focus: @accentColor;
+            --mr-star: #f59e0b;
+            --mr-success: #047857;
+            --mr-error: @errorColor;
+            --mr-font-body: @Html.Raw(!string.IsNullOrWhiteSpace(bodyFont) ? $"{bodyFont}, " : "")-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            --mr-font-heading: @Html.Raw(!string.IsNullOrWhiteSpace(headingFont) ? $"{headingFont}, " : "")var(--mr-font-body);
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            font-family: var(--mr-font-body);
+            background: var(--mr-bg);
+            color: var(--mr-text);
+            line-height: 1.5;
+            padding: 24px 16px 64px;
+        }
+        h1, h2 { font-family: var(--mr-font-heading); }
+        .mr-wrap { max-width: 680px; margin: 0 auto; }
+        .mr-header { text-align: center; margin-bottom: 24px; }
+        .mr-header h1 { margin: 0 0 8px; font-size: 1.6rem; }
+        .mr-header p { margin: 0; color: var(--mr-muted); font-size: 0.95rem; }
+        .mr-card {
+            background: var(--mr-surface);
+            border: 1px solid var(--mr-border);
+            border-radius: 12px;
+            padding: 20px;
+            margin-bottom: 16px;
+            box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+        }
+        .mr-product { display: flex; gap: 14px; align-items: center; margin-bottom: 16px; }
+        .mr-product img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; border: 1px solid var(--mr-border); }
+        .mr-product h2 { margin: 0; font-size: 1.05rem; }
+        .mr-variant { font-size: 0.85rem; color: var(--mr-muted); }
+        .mr-stars { display: flex; gap: 6px; margin-bottom: 14px; }
+        .mr-star-btn {
+            background: none; border: none; padding: 4px; cursor: pointer; font-size: 28px;
+            color: #d1d5db; transition: transform 0.1s ease, color 0.1s ease; border-radius: 6px;
+        }
+        .mr-star-btn.active { color: var(--mr-star); }
+        .mr-star-btn:hover { transform: scale(1.1); }
+        .mr-star-btn:focus-visible,
+        .mr-btn:focus-visible,
+        .mr-photo-remove:focus-visible,
+        .mr-back:focus-visible,
+        .mr-field input:focus-visible,
+        .mr-field textarea:focus-visible {
+            outline: 2px solid var(--mr-focus);
+            outline-offset: 2px;
+        }
+        .mr-field { margin-bottom: 12px; }
+        .mr-field label { display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 4px; }
+        .mr-field input, .mr-field textarea {
+            width: 100%; border: 1px solid var(--mr-border); border-radius: 8px;
+            padding: 10px 12px; font: inherit; font-size: 1rem;
+            background: var(--mr-surface); color: var(--mr-text);
+        }
+        .mr-field textarea { min-height: 92px; resize: vertical; }
+        .mr-photos { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+        .mr-photo-thumb { position: relative; width: 64px; height: 64px; }
+        .mr-photo-thumb img { width: 100%; height: 100%; object-fit: cover; border-radius: 6px; }
+        .mr-photo-remove {
+            position: absolute; top: -6px; inset-inline-end: -6px; width: 22px; height: 22px;
+            border-radius: 999px; border: none; background: var(--mr-text); color: var(--mr-surface);
+            font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+        }
+        .mr-btn {
+            display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+            background: var(--mr-accent); color: var(--mr-accent-contrast); border: none; border-radius: 8px;
+            padding: 10px 18px; font-weight: 600; font-size: 0.95rem; cursor: pointer;
+        }
+        .mr-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+        .mr-badge {
+            display: inline-flex; align-items: center; gap: 4px; font-size: 0.78rem; font-weight: 600;
+            color: var(--mr-success); background: color-mix(in srgb, var(--mr-success) 12%, var(--mr-surface));
+            border-radius: 999px; padding: 3px 10px;
+        }
+        .mr-msg { margin-top: 10px; font-size: 0.9rem; }
+        .mr-msg.error { color: var(--mr-error); }
+        .mr-msg.success { color: var(--mr-success); }
+        .mr-back { display: inline-block; margin-top: 16px; color: var(--mr-text); font-weight: 600; }
+    </style>
+</head>
+<body>
+<main class="mr-wrap">
+    @if (inv == null)
+    {
+        <div class="mr-card" style="text-align:center;">
+            <h1>@T("reviews.linkNotFoundHeading", "Review Link Not Found")</h1>
+            <p>@T("reviews.linkNotFoundMessage", "This review invitation link is invalid or has already been removed.")</p>
+            <a class="mr-back" href="@Model.StoreHomeUrl">@T("checkout.returnToStore", "Return to store")</a>
+        </div>
+    }
+    else if (inv.IsExpired)
+    {
+        <div class="mr-card" style="text-align:center;">
+            <h1>@T("reviews.linkExpiredHeading", "Review Link Expired")</h1>
+            <p>@T("reviews.linkExpiredMessage", "This review invitation for order #{0} has expired.", inv.InvoiceNumber)</p>
+            <a class="mr-back" href="@Model.StoreHomeUrl">@T("checkout.returnToStore", "Return to store")</a>
+        </div>
+    }
+    else if (inv.IsOptedOut)
+    {
+        <div class="mr-card" style="text-align:center;">
+            <h1>@T("reviews.invitationInactiveHeading", "Invitation Inactive")</h1>
+            <p>@T("reviews.invitationInactiveMessage", "You have opted out of review invitations for order #{0}.", inv.InvoiceNumber)</p>
+            <a class="mr-back" href="@Model.StoreHomeUrl">@T("checkout.returnToStore", "Return to store")</a>
+        </div>
+    }
+    else
+    {
+        <div class="mr-header">
+            <span class="mr-badge">✓ @T("reviews.verifiedBuyer", "Verified Buyer")</span>
+            <h1>@T("reviews.submitPageHeading", "Review Your Order from {0}", storeName)</h1>
+            <p>@T("reviews.submitPageIntro", "Hi {0} — thank you for order #{1}.", inv.CustomerName, inv.InvoiceNumber)</p>
+        </div>
+
+        var cardIndex = 0;
+        @foreach (var item in inv.Items)
+        {
+            cardIndex++;
+            var nameId = $"mr-name-{cardIndex}";
+            var titleId = $"mr-title-{cardIndex}";
+            var bodyId = $"mr-body-{cardIndex}";
+            var photosId = $"mr-photos-{cardIndex}";
+
+            <div class="mr-card" data-review-card data-product-root-id="@item.ProductRootId" data-product-id="@item.ProductId">
+                <div class="mr-product">
+                    @if (!string.IsNullOrWhiteSpace(item.ImageUrl))
+                    {
+                        <img src="@item.ImageUrl" alt="@item.ProductName" />
+                    }
+                    <div>
+                        <h2>@item.ProductName</h2>
+                        @if (!string.IsNullOrWhiteSpace(item.VariantSummary))
+                        {
+                            <div class="mr-variant">@item.VariantSummary</div>
+                        }
+                    </div>
+                </div>
+
+                @if (item.IsReviewed)
+                {
+                    <div class="mr-msg success" role="status">✓ @T("reviews.alreadyReviewed", "Thank you — you have already reviewed this product!")</div>
+                }
+                else
+                {
+                    <form class="mr-form">
+                        <div class="mr-stars" role="radiogroup" aria-label="@T("reviews.ratingLabel", "Rating")">
+                            @for (var s = 1; s <= 5; s++)
+                            {
+                                <button type="button"
+                                        role="radio"
+                                        class="mr-star-btn active"
+                                        data-star="@s"
+                                        tabindex="@(s == 5 ? "0" : "-1")"
+                                        aria-checked="@(s == 5 ? "true" : "false")"
+                                        aria-label="@T("reviews.starOption", "{0} stars", s)">★</button>
+                            }
+                        </div>
+
+                        <div class="mr-field">
+                            <label for="@nameId">@T("reviews.nameLabel", "Your Name")</label>
+                            <input id="@nameId" type="text" name="authorName" value="@inv.CustomerName" required maxlength="200" />
+                        </div>
+
+                        <div class="mr-field">
+                            <label for="@titleId">@T("reviews.titleLabel", "Review Headline (optional)")</label>
+                            <input id="@titleId" type="text" name="title" maxlength="200" placeholder="@T("reviews.titlePlaceholder", "Summarise your experience")" />
+                        </div>
+
+                        <div class="mr-field">
+                            <label for="@bodyId">@T("reviews.bodyLabel", "Your Review")</label>
+                            <textarea id="@bodyId" name="body" required maxlength="5000" placeholder="@T("reviews.bodyPlaceholder", "What did you like or dislike?")"></textarea>
+                        </div>
+
+                        @if (inv.AllowPhotoUploads && inv.MaxPhotosPerReview > 0)
+                        {
+                            <div class="mr-field">
+                                <label for="@photosId">@T("reviews.addPhotosLabel", "Add Photos (up to {0}, max {1}MB each)", inv.MaxPhotosPerReview, inv.MaxPhotoSizeMb)</label>
+                                <input id="@photosId" type="file" accept="image/jpeg,image/png,image/webp" multiple data-photo-input />
+                                <div class="mr-photos" data-photo-list></div>
+                            </div>
+                        }
+
+                        <button type="submit" class="mr-btn">@T("reviews.submitVerifiedReview", "Submit Verified Review")</button>
+                        <div class="mr-msg" data-status role="status" aria-live="polite"></div>
+                    </form>
+                }
+            </div>
+        }
+
+        <div style="text-align:center;">
+            <a class="mr-back" href="@Model.StoreHomeUrl">← @T("reviews.returnToNamedStore", "Return to {0}", storeName)</a>
+        </div>
+    }
+</main>
+
+<script>
+(() => {
+    try {
+        if (window.history && typeof window.history.replaceState === "function") {
+            const cleanedPath = window.location.pathname.replace(/\/reviews\/submit\/[^/]+\/?$/i, "/reviews/submit");
+            if (cleanedPath !== window.location.pathname || window.location.search) {
+                window.history.replaceState(null, "", cleanedPath);
+            }
+        }
+    } catch {
+        // Ignore history restrictions
+    }
+})();
+</script>
+
+@if (inv != null && !inv.IsExpired && !inv.IsOptedOut)
+{
+<script>
+(() => {
+    const token = @Html.Raw(JsonSerializer.Serialize(Model.Token, jsonOptions));
+    const apiBase = @Html.Raw(JsonSerializer.Serialize(Model.ApiBaseUrl, jsonOptions));
+    const storeKey = @Html.Raw(JsonSerializer.Serialize(Model.StoreKey, jsonOptions));
+    const strings = @Html.Raw(JsonSerializer.Serialize(clientStrings, jsonOptions));
+    const maxPhotos = @inv.MaxPhotosPerReview;
+
+    const baseHeaders = () => {
+        const h = { "X-Requested-With": "fetch" };
+        if (storeKey) h["X-Merchello-Store"] = storeKey;
+        return h;
+    };
+
+    const readJsonSafe = async (res) => {
+        try {
+            return await res.json();
+        } catch {
+            return null;
+        }
+    };
+
+    document.querySelectorAll("[data-review-card]").forEach((card) => {
+        const form = card.querySelector(".mr-form");
+        if (!form) return;
+
+        let rating = 5;
+        let activeUploads = 0;
+        let isSubmitting = false;
+        const photoTokens = [];
+        const stars = Array.from(card.querySelectorAll("[data-star]"));
+        const statusEl = card.querySelector("[data-status]");
+        const photoInput = card.querySelector("[data-photo-input]");
+        const photoList = card.querySelector("[data-photo-list]");
+        const submitBtn = form.querySelector("button[type='submit']");
+
+        const syncSubmitState = () => {
+            if (submitBtn) {
+                submitBtn.disabled = isSubmitting || activeUploads > 0;
+            }
+        };
+
+        const paintStars = () => {
+            stars.forEach((btn) => {
+                const v = Number(btn.dataset.star);
+                const selected = v === rating;
+                btn.classList.toggle("active", v <= rating);
+                btn.setAttribute("aria-checked", selected ? "true" : "false");
+                btn.tabIndex = selected ? 0 : -1;
+            });
+        };
+
+        stars.forEach((btn) => {
+            btn.addEventListener("click", () => {
+                rating = Number(btn.dataset.star);
+                paintStars();
+            });
+            btn.addEventListener("keydown", (e) => {
+                let next = null;
+                if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+                    next = rating >= 5 ? 1 : rating + 1;
+                } else if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+                    next = rating <= 1 ? 5 : rating - 1;
+                } else if (e.key === "Home") {
+                    next = 1;
+                } else if (e.key === "End") {
+                    next = 5;
+                }
+                if (next === null) return;
+                e.preventDefault();
+                rating = next;
+                paintStars();
+                const targetBtn = stars.find((s) => Number(s.dataset.star) === next);
+                if (targetBtn) targetBtn.focus();
+            });
+        });
+
+        if (photoInput && photoList) {
+            photoInput.addEventListener("change", async () => {
+                const files = Array.from(photoInput.files || []);
+                if (files.length === 0) return;
+
+                activeUploads += 1;
+                syncSubmitState();
+                statusEl.className = "mr-msg";
+                statusEl.textContent = strings.uploadingPhotos;
+
+                try {
+                    for (const file of files) {
+                        if (photoTokens.length >= maxPhotos) break;
+                        const fd = new FormData();
+                        fd.append("file", file);
+                        fd.append("invitationToken", token);
+                        try {
+                            const res = await fetch(`${apiBase}/photos`, {
+                                method: "POST",
+                                headers: baseHeaders(),
+                                body: fd
+                            });
+                            const data = await readJsonSafe(res);
+                            if (!res.ok || !data || !data.token) {
+                                throw new Error((data && data.message) || strings.photoUploadFailed);
+                            }
+                            photoTokens.push(data.token);
+                            const wrap = document.createElement("div");
+                            wrap.className = "mr-photo-thumb";
+                            const img = document.createElement("img");
+                            img.src = data.url;
+                            img.alt = file.name;
+                            const rm = document.createElement("button");
+                            rm.type = "button";
+                            rm.className = "mr-photo-remove";
+                            rm.setAttribute("aria-label", strings.removePhoto);
+                            rm.textContent = "×";
+                            rm.addEventListener("click", () => {
+                                const idx = photoTokens.indexOf(data.token);
+                                if (idx >= 0) photoTokens.splice(idx, 1);
+                                wrap.remove();
+                            });
+                            wrap.appendChild(img);
+                            wrap.appendChild(rm);
+                            photoList.appendChild(wrap);
+                        } catch (err) {
+                            statusEl.className = "mr-msg error";
+                            statusEl.setAttribute("role", "alert");
+                            statusEl.textContent = err instanceof Error ? err.message : strings.photoUploadFailed;
+                        }
+                    }
+                    if (!statusEl.classList.contains("error")) {
+                        statusEl.textContent = "";
+                    }
+                } finally {
+                    activeUploads = Math.max(0, activeUploads - 1);
+                    syncSubmitState();
+                    photoInput.value = "";
+                }
+            });
+        }
+
+        form.addEventListener("submit", async (e) => {
+            e.preventDefault();
+            if (isSubmitting || activeUploads > 0) return;
+
+            isSubmitting = true;
+            syncSubmitState();
+            statusEl.className = "mr-msg";
+            statusEl.setAttribute("role", "status");
+            statusEl.textContent = strings.submitting;
+
+            const fd = new FormData(form);
+            const payload = {
+                productRootId: card.dataset.productRootId,
+                productId: card.dataset.productId || null,
+                authorName: String(fd.get("authorName") || "").trim(),
+                title: String(fd.get("title") || "").trim() || null,
+                body: String(fd.get("body") || "").trim(),
+                rating,
+                photoTokens,
+                invitationToken: token
+            };
+
+            try {
+                const res = await fetch(apiBase, {
+                    method: "POST",
+                    headers: { ...baseHeaders(), "Content-Type": "application/json" },
+                    body: JSON.stringify(payload)
+                });
+                const data = await readJsonSafe(res);
+                if (!res.ok) {
+                    throw new Error((data && data.message) || strings.submitError);
+                }
+                const done = document.createElement("div");
+                done.className = "mr-msg success";
+                done.setAttribute("role", "status");
+                done.textContent = `✓ ${strings.submitVerifiedSuccess}`;
+                form.replaceChildren(done);
+            } catch (err) {
+                isSubmitting = false;
+                syncSubmitState();
+                statusEl.className = "mr-msg error";
+                statusEl.setAttribute("role", "alert");
+                statusEl.textContent = err instanceof Error ? err.message : strings.submitError;
+            }
+        });
+    });
+})();
+</script>
+}
+</body>
+</html>

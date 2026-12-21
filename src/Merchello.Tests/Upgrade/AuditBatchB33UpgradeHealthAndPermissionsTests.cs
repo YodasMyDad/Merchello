@@ -487,17 +487,12 @@ public class AuditBatchB33UpgradeHealthAndPermissionsTests : IClassFixture<Servi
                 ? Attempt<IUserGroup, UserGroupOperationStatus>.Fail(UserGroupOperationStatus.DuplicateAlias, g)
                 : Attempt<IUserGroup, UserGroupOperationStatus>.Succeed(UserGroupOperationStatus.Success, g));
 
-        string? persistedMarker = null;
+        var storedValues = new Dictionary<string, string?>(StringComparer.Ordinal);
         var keyValueService = new Mock<IKeyValueService>();
-        keyValueService.Setup(k => k.GetValue(EnsureMerchelloPermissionsHandler.KeyValueKey))
-            .Returns(() => persistedMarker);
-        keyValueService.Setup(k => k.SetValue(EnsureMerchelloPermissionsHandler.KeyValueKey, It.IsAny<string>()))
-            .Callback<string, string>((_, v) => persistedMarker = v);
-        string? persistedPending = null;
-        keyValueService.Setup(k => k.GetValue(EnsureMerchelloPermissionsHandler.PendingKeyValueKey))
-            .Returns(() => persistedPending);
-        keyValueService.Setup(k => k.SetValue(EnsureMerchelloPermissionsHandler.PendingKeyValueKey, It.IsAny<string>()))
-            .Callback<string, string>((_, v) => persistedPending = v);
+        keyValueService.Setup(k => k.GetValue(It.IsAny<string>()))
+            .Returns((string key) => storedValues.GetValueOrDefault(key));
+        keyValueService.Setup(k => k.SetValue(It.IsAny<string>(), It.IsAny<string>()))
+            .Callback<string, string>((k, v) => storedValues[k] = v);
 
         var runtimeState = new Mock<IRuntimeState>();
         runtimeState.SetupGet(r => r.Level).Returns(RuntimeLevel.Run);
@@ -510,8 +505,8 @@ public class AuditBatchB33UpgradeHealthAndPermissionsTests : IClassFixture<Servi
 
         // First run: group2 fails -> the one-time sweep is marked done, and ONLY group2 is remembered for retry
         await handler.HandleAsync(new UmbracoApplicationStartedNotification(false), CancellationToken.None);
-        persistedMarker.ShouldBe("true");
-        persistedPending.ShouldBe(group2Key.ToString());
+        storedValues.GetValueOrDefault(EnsureMerchelloPermissionsHandler.KeyValueKey).ShouldBe("true");
+        storedValues.GetValueOrDefault(EnsureMerchelloPermissionsHandler.PendingKeyValueKey).ShouldBe(group2Key.ToString());
 
         // Simulate group2 still having zero Merchello permissions (because DB save failed) and succeeding on next startup
         group2.Object.Permissions.Clear();
@@ -520,9 +515,9 @@ public class AuditBatchB33UpgradeHealthAndPermissionsTests : IClassFixture<Servi
 
         // Second run: only the pending group2 key is retried (no full re-sweep), then the pending key is cleared
         await handler.HandleAsync(new UmbracoApplicationStartedNotification(false), CancellationToken.None);
-        persistedMarker.ShouldBe("true");
-        group2.Object.Permissions.Count(MerchelloPermissions.IsMerchelloPermission).ShouldBe(18);
-        persistedPending.ShouldBeNullOrEmpty();
+        storedValues.GetValueOrDefault(EnsureMerchelloPermissionsHandler.KeyValueKey).ShouldBe("true");
+        group2.Object.Permissions.Count(MerchelloPermissions.IsMerchelloPermission).ShouldBe(20);
+        storedValues.GetValueOrDefault(EnsureMerchelloPermissionsHandler.PendingKeyValueKey).ShouldBeNullOrEmpty();
         userGroupService.Verify(s => s.GetAllAsync(It.IsAny<int>(), It.IsAny<int>()), Times.Once);
         userGroupService.Verify(s => s.UpdateAsync(group1.Object, It.IsAny<Guid>()), Times.Once);
         userGroupService.Verify(s => s.UpdateAsync(group2.Object, It.IsAny<Guid>()), Times.Exactly(2));

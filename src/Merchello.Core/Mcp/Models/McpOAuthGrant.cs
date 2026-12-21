@@ -31,6 +31,8 @@ public class McpOAuthGrant
 
     public string? PreviousRefreshTokenHash { get; set; }
 
+    public string? RotatedRefreshTokenHashesJson { get; set; }
+
     public DateTime RefreshTokenExpiresAtUtc { get; set; }
 
     public int RateLimitPerMinute { get; set; } = 60;

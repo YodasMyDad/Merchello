@@ -59,7 +59,14 @@
     "estimatedAbbrev": "ориент.",
     "calculatedAtCheckout": "Рассчитывается при оформлении заказа",
     "addSelected": "Добавить выбранные",
-    "addSelectedCount": "Добавить выбранные (%0%)"
+    "addSelectedCount": "Добавить выбранные (%0%)",
+    "searchEntityProduct": "Товар",
+    "searchEntityOrder": "Заказ",
+    "searchEntityCustomer": "Клиент",
+    "searchEntityDiscount": "Скидка",
+    "searchEntityDraftOrder": "Черновик заказа",
+    "searchFailedHeadline": "Ошибка поиска",
+    "searchFailedMessage": "Сейчас не удаётся выполнить поиск в Merchello."
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Не удалось загрузить обзор магазина.",
@@ -443,7 +450,10 @@
     "colWebhookUrl": "Webhook URL магазина",
     "storeOverride": "Переопределение магазина",
     "inheritsGlobal": "Наследует глобальные",
-    "copyWebhookUrl": "Копировать webhook URL"
+    "copyWebhookUrl": "Копировать webhook URL",
+    "discardInspectorUnsavedContent": "Для «%0%» есть несохранённые изменения. При продолжении они будут отменены.",
+    "domainRowValidationError": "Каждая привязка домена должна содержать хотя бы имя хоста, префикс пути или корневой узел сайта Umbraco. Удалите пустые строки или строки, в которых указана только культура, перед сохранением.",
+    "unnamedWarehouse": "Склад без названия"
   },
   "merchelloHealthChecks": {
     "notChecked": "Не проверено",

@@ -57,7 +57,14 @@ public interface IMerchelloAction
 | `SidebarJsModule` | `string?` | No | ES module URL for `Sidebar` actions |
 | `SidebarElementTag` | `string?` | No | Custom element tag for `Sidebar` actions |
 | `SidebarSize` | `string` | No | `"small"`, `"medium"` (default), `"large"` |
-| `RequiredPermission` | `string?` | No | Optional granular `Merchello.*` verb (e.g. `MerchelloPermissions.Orders.Write`); enforced automatically by `ActionsApiController` (see [Permissions & Roles](../store-configuration/permissions-and-rbac.md)) |
+| `RequiredPermission` | `string?` | No | Optional granular `Merchello.*` verb (e.g. `MerchelloPermissions.Orders.Write`); enforced automatically by `ActionsApiController`. When `null`, a safe default is derived from `Category` and `Behavior` (see below; [Permissions & Roles](../store-configuration/permissions-and-rbac.md)) |
+
+**Default permission derivation when `RequiredPermission` is `null` (`ActionsApiController`):**
+
+- `Customer`: `Download` → `Merchello.Customers.Export`, `Sidebar` → `Merchello.Customers.Read`, `ServerSide` → `Merchello.Customers.Write`
+- `Order` / `Invoice`: `Download` or `Sidebar` → `Merchello.Orders.Read`, `ServerSide` → `Merchello.Orders.Write`
+- `Product` / `ProductRoot`: `Download` or `Sidebar` → `Merchello.Catalog.Read`, `ServerSide` → `Merchello.Catalog.Write`
+- `Warehouse` / `Supplier`: `Download` or `Sidebar` → `Merchello.Settings.Read`, `ServerSide` → `Merchello.Settings.Write`
 
 ### `ActionContext` & `ActionResult`
 
@@ -112,9 +119,9 @@ public class CustomerNotesAction : IMerchelloAction
 }
 ```
 
-!!! important "RCL Static Asset Path & Auth Context"
+!!! important "RCL Static Asset Path & Auth Context (Umbraco 17 / 18 / 19)"
     - Set `SidebarJsModule` to `/_content/{AssemblyName}/...` (not `/App_Plugins/...`) so dynamic `import()` resolves the RCL asset URL.
-    - Extend `UmbElementMixin(LitElement)` and import from `@umbraco-cms/backoffice/external/lit` (not `"lit"` directly). Consume `UMB_AUTH_CONTEXT` to attach the Bearer token on API calls.
+    - Extend `UmbElementMixin(LitElement)` and import from `@umbraco-cms/backoffice/external/lit` (not `"lit"` directly). Consume `UMB_AUTH_CONTEXT` to attach the Bearer token on Umbraco 17/18 **and** pass `credentials: "include"` on `fetch()` so **Umbraco 19's `httpOnly` cookie-based backoffice authentication** works seamlessly when `token()` returns `undefined`.
 
 ```typescript
 import { LitElement, html, customElement, property, state } from "@umbraco-cms/backoffice/external/lit";
@@ -148,7 +155,7 @@ export class MyCustomerNotesPanel extends UmbElementMixin(LitElement) {
   }
 
   private async _loadNotes(): Promise<void> {
-    const res = await fetch(`${this.#baseUrl}/api/my-notes/${this.invoiceId}`, { credentials: "same-origin", headers: await this._headers() });
+    const res = await fetch(`${this.#baseUrl}/api/my-notes/${this.invoiceId}`, { credentials: "include", headers: await this._headers() });
     if (res.ok) this._notes = await res.text();
     this._loading = false;
   }

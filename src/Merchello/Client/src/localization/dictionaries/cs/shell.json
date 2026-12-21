@@ -59,7 +59,14 @@
     "estimatedAbbrev": "odhad.",
     "calculatedAtCheckout": "Vypočítá se v pokladně",
     "addSelected": "Přidat vybrané",
-    "addSelectedCount": "Přidat vybrané (%0%)"
+    "addSelectedCount": "Přidat vybrané (%0%)",
+    "searchEntityProduct": "Produkt",
+    "searchEntityOrder": "Objednávka",
+    "searchEntityCustomer": "Zákazník",
+    "searchEntityDiscount": "Sleva",
+    "searchEntityDraftOrder": "Koncept objednávky",
+    "searchFailedHeadline": "Vyhledávání selhalo",
+    "searchFailedMessage": "V Merchello momentálně nelze vyhledávat."
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Nepodařilo se načíst přehled obchodu.",
@@ -443,7 +450,10 @@
     "colWebhookUrl": "URL webhooku obchodu",
     "storeOverride": "Přepsání obchodu",
     "inheritsGlobal": "Dědí globální",
-    "copyWebhookUrl": "Kopírovat URL webhooku"
+    "copyWebhookUrl": "Kopírovat URL webhooku",
+    "discardInspectorUnsavedContent": "Máte neuložené změny pro %0%. Pokračováním je zahodíte.",
+    "domainRowValidationError": "Každé přiřazení domény musí obsahovat alespoň název hostitele, předponu cesty nebo kořen webu Umbraco. Před uložením odeberte prázdné řádky nebo řádky obsahující pouze kulturu.",
+    "unnamedWarehouse": "Nepojmenovaný sklad"
   },
   "merchelloHealthChecks": {
     "notChecked": "Nezkontrolováno",

@@ -1,13 +1,18 @@
+using System.Globalization;
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.DataSync.Dtos;
 using Merchello.Core.DataSync.Models;
 using Merchello.Core.DataSync.Services.Interfaces;
+using Merchello.Core.DataSync.Services.Processors;
+using Merchello.Core.Payments.Models;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Security;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Shipping.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
@@ -62,7 +67,7 @@ public class DataSyncValidator(
         switch (entityType)
         {
             case DataSyncEntityType.Products:
-                distinctEntities = ValidateProducts(mappedRows, importOptions, issues);
+                distinctEntities = ValidateProducts(document, mappedRows, importOptions, issues);
                 break;
             case DataSyncEntityType.Inventory:
                 distinctEntities = await ValidateInventoryAsync(mappedRows, issues, cancellationToken);
@@ -72,6 +77,12 @@ public class DataSyncValidator(
                 break;
             case DataSyncEntityType.Orders:
                 distinctEntities = ValidateOrders(mappedRows, importOptions, issues);
+                break;
+            case DataSyncEntityType.Shipping:
+                distinctEntities = await ValidateShippingAsync(mappedRows, importOptions, issues, cancellationToken);
+                break;
+            case DataSyncEntityType.Reviews:
+                distinctEntities = ValidateReviews(mappedRows, issues);
                 break;
         }
 
@@ -139,6 +150,8 @@ public class DataSyncValidator(
             DataSyncEntityType.Inventory => await BuildInventoryPreviewAsync(mappedRows, importOptions, cancellationToken),
             DataSyncEntityType.Customers => await BuildCustomersPreviewAsync(mappedRows, importOptions, cancellationToken),
             DataSyncEntityType.Orders => await BuildOrdersPreviewAsync(mappedRows, importOptions, cancellationToken),
+            DataSyncEntityType.Shipping => await BuildShippingPreviewAsync(mappedRows, importOptions, cancellationToken),
+            DataSyncEntityType.Reviews => await BuildReviewsPreviewAsync(mappedRows, importOptions, cancellationToken),
             _ => new DataSyncDryRunPreviewDto { EntityType = entityType }
         };
     }
@@ -185,12 +198,14 @@ public class DataSyncValidator(
     }
 
     private int ValidateProducts(
+        DataSyncTableDocument document,
         List<DataSyncMappedRow> rows,
         DataSyncImportOptionsDto importOptions,
         List<DataSyncIssueDto> issues)
     {
         var enabledFixes = new HashSet<string>(importOptions.EnabledAutoFixes ?? [], StringComparer.OrdinalIgnoreCase);
         var truncateEnabled = enabledFixes.Contains(DataSyncAutoFixCodes.TruncateMaxLength);
+        var marketPriceCols = ProductDataSyncProcessor.DetectMarketPriceColumns(document.Headers);
         var seenHandles = new Dictionary<string, List<DataSyncMappedRow>>(StringComparer.OrdinalIgnoreCase);
         var seenSkus = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var hostValidationCache = new Dictionary<string, (bool Valid, string Error)>(StringComparer.OrdinalIgnoreCase);
@@ -214,6 +229,15 @@ public class DataSyncValidator(
 
             handleRows.Add(row);
 
+            var rawStatus = row.Get("Status")?.Trim();
+            if (!string.IsNullOrWhiteSpace(rawStatus) &&
+                rawStatus.ToLowerInvariant() is not ("active" or "draft" or "archived" or "published" or "unpublished"))
+            {
+                AddIssue(issues, DataSyncIssueSeverity.Warning, DataSyncStage.Validation, "unrecognized_product_status",
+                    $"Unrecognized product Status '{rawStatus}' on handle '{handle}'. Expected active, draft, or archived.",
+                    rowNumber: row.RowNumber, entityKey: handle, field: "Status", rawValue: rawStatus);
+            }
+
             // Check SKU uniqueness
             var sku = row.Get("VariantSku");
             if (!string.IsNullOrWhiteSpace(sku))
@@ -235,6 +259,15 @@ public class DataSyncValidator(
             ValidateNonNegativeDecimal(row, handle, "VariantCompareAtPrice", issues);
             ValidateNonNegativeDecimal(row, handle, "CostPerItem", issues);
             ValidateNonNegativeDecimal(row, handle, "VariantGrams", issues);
+
+            foreach (var (_, priceHeader, compareAtHeader) in marketPriceCols)
+            {
+                ValidateRawNonNegativeDecimal(row, handle, priceHeader, issues);
+                if (!string.IsNullOrWhiteSpace(compareAtHeader))
+                {
+                    ValidateRawNonNegativeDecimal(row, handle, compareAtHeader, issues);
+                }
+            }
 
             var price = row.GetDecimal("VariantPrice");
             var compareAt = row.GetDecimal("VariantCompareAtPrice");
@@ -291,6 +324,20 @@ public class DataSyncValidator(
                 AddIssue(issues, DataSyncIssueSeverity.Warning, DataSyncStage.Validation, "mixed_variant_taxable",
                     $"Product '{handle}' has mixed Variant Taxable flags (both true and false across variants). Merchello applies TaxGroup at the product root level; taxable variants will govern the root tax group.",
                     rowNumber: handleRows[0].RowNumber, entityKey: handle, field: "VariantTaxable");
+            }
+
+            var variantHandleRows = handleRows.Where(ProductDataSyncProcessor.IsVariantRow).ToList();
+            if (variantHandleRows.Count == 0)
+            {
+                variantHandleRows = [handleRows[0]];
+            }
+
+            if (variantHandleRows.All(r => r.GetBool("VariantRequiresShipping") == false) &&
+                ProductDataSyncProcessor.HasIncomingVariantOptions(handleRows))
+            {
+                AddIssue(issues, DataSyncIssueSeverity.Warning, DataSyncStage.Validation, "digital_product_with_variants_imported_as_standard",
+                    $"Product '{handle}' has Variant Requires Shipping = false with multiple variants and will be imported as a standard product so all variants are preserved.",
+                    rowNumber: handleRows[0].RowNumber, entityKey: handle, field: "VariantRequiresShipping", rawValue: "false");
             }
         }
 
@@ -466,6 +513,19 @@ public class DataSyncValidator(
             }
 
             ValidateNonNegativeDecimal(row, orderNumber, "LineitemPrice", issues);
+            ValidateNonNegativeDecimal(row, orderNumber, "StoreTotal", issues);
+
+            var rawFx = row.Get("ExchangeRate");
+            if (!string.IsNullOrWhiteSpace(rawFx))
+            {
+                var parsedFx = row.GetDecimal("ExchangeRate");
+                if (!parsedFx.HasValue || parsedFx.Value <= 0m)
+                {
+                    AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "invalid_exchange_rate",
+                        $"Field 'ExchangeRate' has invalid value '{rawFx}' (must be a positive decimal).",
+                        rowNumber: row.RowNumber, entityKey: orderNumber, field: "ExchangeRate", rawValue: rawFx);
+                }
+            }
         }
 
         foreach (var (orderNumber, orderRows) in ordersByNumber)
@@ -521,6 +581,163 @@ public class DataSyncValidator(
         }
 
         return ordersByNumber.Count;
+    }
+
+    private async Task<int> ValidateShippingAsync(
+        List<DataSyncMappedRow> rows,
+        DataSyncImportOptionsDto importOptions,
+        List<DataSyncIssueDto> issues,
+        CancellationToken cancellationToken)
+    {
+        var storeSettings = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+        var storeCurrency = storeSettings.Merchello.StoreCurrencyCode;
+        var allowedWarehouseIds = await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, cancellationToken);
+
+        int existingWarehouseCount;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            existingWarehouseCount = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var query = db.Warehouses.AsNoTracking();
+                if (allowedWarehouseIds != null)
+                {
+                    query = allowedWarehouseIds.Count == 0
+                        ? query.Where(_ => false)
+                        : query.Where(w => allowedWarehouseIds.Contains(w.Id));
+                }
+
+                return await query.CountAsync(cancellationToken);
+            });
+            scope.Complete();
+        }
+
+        if (existingWarehouseCount == 0 && !importOptions.CreateMissingWarehouses)
+        {
+            AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "missing_warehouse",
+                "No warehouse exists in this store. Create a warehouse first or enable 'Auto-create missing warehouses' in Step 3.");
+        }
+
+        var distinctOptions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var distinctProfiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var foreignCurrencies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var carrierCalculatedRows = 0;
+
+        foreach (var row in rows)
+        {
+            var optionName = row.Get("OptionName")?.Trim();
+            if (string.IsNullOrWhiteSpace(optionName))
+            {
+                AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "missing_shipping_option_name",
+                    "Shipping Option Name is required.", row.RowNumber, field: "OptionName");
+                continue;
+            }
+
+            var location = row.Get("Location")?.Trim() ?? string.Empty;
+            distinctOptions.Add($"{location}||{optionName}");
+
+            var profile = row.Get("ProfileName")?.Trim();
+            if (!string.IsNullOrWhiteSpace(profile))
+            {
+                distinctProfiles.Add(profile);
+            }
+
+            var countryRaw = row.Get("CountryCode");
+            var country = ShippingDataSyncProcessor.NormalizeCountry(countryRaw);
+            if (string.IsNullOrEmpty(country) || (country != "*" && (country.Length != 2 || !country.All(char.IsAsciiLetter))))
+            {
+                AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "invalid_country_code",
+                    $"Row {row.RowNumber}: Country Code '{countryRaw}' must be a 2-letter ISO code (e.g. GB, US) or '*' for Rest of World.",
+                    row.RowNumber, optionName, "CountryCode", countryRaw);
+            }
+
+            var rateType = ShippingDataSyncProcessor.NormalizeRateType(row.Get("RateType"));
+            if (rateType is not ("flat" or "price_tier" or "weight_tier" or "quantity_tier" or "exclude" or "carrier_calculated"))
+            {
+                AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "invalid_rate_type",
+                    $"Row {row.RowNumber}: Unsupported Rate Type '{row.Get("RateType")}'. Use flat, price_tier, weight_tier, quantity_tier, exclude, or carrier_calculated.",
+                    row.RowNumber, optionName, "RateType", row.Get("RateType"));
+                continue;
+            }
+
+            if (rateType == "carrier_calculated")
+            {
+                carrierCalculatedRows++;
+                continue;
+            }
+
+            if (rateType != "exclude")
+            {
+                var cost = row.GetDecimal("Cost");
+                if (cost.HasValue && cost.Value < 0m)
+                {
+                    AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "negative_shipping_cost",
+                        $"Row {row.RowNumber}: Shipping rate cannot be negative.",
+                        row.RowNumber, optionName, "Cost", row.Get("Cost"));
+                }
+
+                var rowCurrency = row.Get("Currency")?.Trim().ToUpperInvariant();
+                if (!string.IsNullOrWhiteSpace(rowCurrency) &&
+                    rowCurrency.Length == 3 &&
+                    !string.Equals(rowCurrency, storeCurrency, StringComparison.OrdinalIgnoreCase))
+                {
+                    foreignCurrencies.Add(rowCurrency);
+                }
+            }
+
+            if (rateType == "price_tier")
+            {
+                var minOrder = row.GetDecimal("MinOrderTotal") ?? 0m;
+                var maxOrder = row.GetDecimal("MaxOrderTotal");
+                if (minOrder < 0m || (maxOrder.HasValue && maxOrder.Value <= minOrder))
+                {
+                    AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "invalid_tier_range",
+                        $"Row {row.RowNumber}: Price tier Max Order Value must be greater than Min Order Value.",
+                        row.RowNumber, optionName, "MaxOrderTotal", row.Get("MaxOrderTotal"));
+                }
+            }
+            else if (rateType == "weight_tier")
+            {
+                var minKg = row.GetDecimal("MinWeightKg") ?? 0m;
+                var maxKg = row.GetDecimal("MaxWeightKg");
+                if (minKg < 0m || (maxKg.HasValue && maxKg.Value <= minKg))
+                {
+                    AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "invalid_tier_range",
+                        $"Row {row.RowNumber}: Weight tier Max Weight (kg) must be greater than Min Weight (kg).",
+                        row.RowNumber, optionName, "MaxWeightKg", row.Get("MaxWeightKg"));
+                }
+            }
+            else if (rateType == "quantity_tier")
+            {
+                var minQty = row.GetInt("MinQuantity") ?? 1;
+                var maxQty = row.GetInt("MaxQuantity");
+                if (minQty < 1 || (maxQty.HasValue && maxQty.Value <= minQty))
+                {
+                    AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "invalid_tier_range",
+                        $"Row {row.RowNumber}: Quantity tier Max Quantity must be greater than Min Quantity.",
+                        row.RowNumber, optionName, "MaxQuantity", row.Get("MaxQuantity"));
+                }
+            }
+        }
+
+        if (carrierCalculatedRows > 0)
+        {
+            AddIssue(issues, DataSyncIssueSeverity.Warning, DataSyncStage.Validation, "carrier_calculated_rates_present",
+                $"{carrierCalculatedRows} row(s) are live carrier-calculated rates and will be skipped. Configure live carriers (FedEx, UPS, DHL, EasyPost, Shipmondo) under Shipping Providers.");
+        }
+
+        if (foreignCurrencies.Count > 0)
+        {
+            AddIssue(issues, DataSyncIssueSeverity.Warning, DataSyncStage.Validation, "shipping_currency_mismatch",
+                $"Detected shipping rates in {string.Join(", ", foreignCurrencies.OrderBy(c => c))}, while this store uses {storeCurrency}. Review imported rate amounts before going live.");
+        }
+
+        if (distinctProfiles.Count > 1)
+        {
+            AddIssue(issues, DataSyncIssueSeverity.Info, DataSyncStage.Validation, "multiple_shipping_profiles",
+                $"Detected {distinctProfiles.Count} shipping profiles ({string.Join(", ", distinctProfiles.OrderBy(p => p))}). Merchello imports these as warehouse shipping options; review product-specific warehouse assignments if needed.");
+        }
+
+        return distinctOptions.Count;
     }
 
     private async Task<DataSyncDryRunPreviewDto> BuildProductsPreviewAsync(
@@ -805,7 +1022,7 @@ public class DataSyncValidator(
         var preview = new DataSyncDryRunPreviewDto { EntityType = DataSyncEntityType.Orders };
         var allowedProductRootIds = await ResolveAllowedProductRootIdsAsync(cancellationToken);
 
-        HashSet<string> existingInvoices;
+        Dictionary<string, ExistingOrderSyncSnapshot> existingInvoices;
         HashSet<string> existingCustomerEmails;
         HashSet<string> existingSkus;
         Dictionary<string, Guid> catalogTitleLookup;
@@ -814,13 +1031,93 @@ public class DataSyncValidator(
         {
             (existingInvoices, existingCustomerEmails, existingSkus, catalogTitleLookup) = await scope.ExecuteWithContextAsync(async db =>
             {
-                var invoices = new HashSet<string>(
-                    await db.Invoices
-                        .AsNoTracking()
-                        .ApplyStoreScope(storeContext, i => i.StoreId)
-                        .Select(i => i.InvoiceNumber)
-                        .ToListAsync(cancellationToken),
-                    StringComparer.OrdinalIgnoreCase);
+                var invoiceSnapshots = new Dictionary<string, ExistingOrderSyncSnapshot>(StringComparer.OrdinalIgnoreCase);
+
+                var rawInvoices = await db.Invoices
+                    .AsNoTracking()
+                    .ApplyStoreScope(storeContext, i => i.StoreId)
+                    .AsSplitQuery()
+                    .Select(i => new
+                    {
+                        i.Id,
+                        i.InvoiceNumber,
+                        i.Source,
+                        i.IsCancelled,
+                        i.Total,
+                        Orders = i.Orders!.Select(o => new
+                        {
+                            o.Status,
+                            Shipments = o.Shipments!.Select(s => new
+                            {
+                                s.Status,
+                                s.TrackingNumber,
+                                s.TrackingUrl,
+                                s.Carrier,
+                                s.ExtendedData
+                            }).ToList()
+                        }).ToList(),
+                        Payments = i.Payments!.Select(p => new
+                        {
+                            p.PaymentSuccess,
+                            p.PaymentType,
+                            p.Amount
+                        }).ToList()
+                    })
+                    .ToListAsync(cancellationToken);
+
+                foreach (var inv in rawInvoices)
+                {
+                    if (string.IsNullOrWhiteSpace(inv.InvoiceNumber))
+                    {
+                        continue;
+                    }
+
+                    var firstOrder = inv.Orders.FirstOrDefault();
+                    var firstShipment = firstOrder?.Shipments.FirstOrDefault();
+                    var trackingNumbers = firstOrder?.Shipments
+                        .Where(s => !string.IsNullOrWhiteSpace(s.TrackingNumber))
+                        .Select(s => s.TrackingNumber!.Trim())
+                        .ToList();
+                    var hasUndeliveredShipments = firstOrder?.Shipments.Any(s => s.Status != ShipmentStatus.Delivered) ?? false;
+                    var externalFulfillmentIds = firstOrder?.Shipments
+                        .Select(s => s.ExtendedData != null &&
+                                     s.ExtendedData.TryGetValue(OrderDataSyncProcessor.ExternalFulfillmentIdExtendedDataKey, out var extIdObj)
+                            ? extIdObj.UnwrapJsonElement()?.ToString()?.Trim()
+                            : null)
+                        .Where(id => !string.IsNullOrWhiteSpace(id))
+                        .Select(id => id!)
+                        .ToList();
+                    var paidTotal = inv.Payments
+                        .Where(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment)
+                        .Sum(p => p.Amount);
+                    var refundedTotal = inv.Payments
+                        .Where(p => p.PaymentSuccess && p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund)
+                        .Sum(p => Math.Abs(p.Amount));
+                    var hasSuccessfulPayment = inv.Payments.Any(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment);
+
+                    invoiceSnapshots.TryAdd(
+                        inv.InvoiceNumber,
+                        new ExistingOrderSyncSnapshot(
+                            InvoiceId: inv.Id,
+                            InvoiceNumber: inv.InvoiceNumber,
+                            IsImported: string.Equals(inv.Source?.Type, Constants.InvoiceSources.Import, StringComparison.OrdinalIgnoreCase),
+                            IsCancelled: inv.IsCancelled,
+                            Total: inv.Total,
+                            PrimaryOrderStatus: firstOrder?.Status,
+                            HasOrders: inv.Orders.Count > 0,
+                            HasShipments: (firstOrder?.Shipments.Count ?? 0) > 0,
+                            PrimaryShipmentStatus: firstShipment?.Status,
+                            PrimaryTrackingNumber: firstShipment?.TrackingNumber,
+                            PrimaryTrackingUrl: firstShipment?.TrackingUrl,
+                            PrimaryCarrier: firstShipment?.Carrier,
+                            ExistingPaidTotal: paidTotal,
+                            ExistingRefundedTotal: refundedTotal,
+                            HasSuccessfulPayment: hasSuccessfulPayment,
+                            ExistingTrackingNumbers: trackingNumbers,
+                            ExistingShipmentCount: firstOrder?.Shipments.Count ?? 0,
+                            HasUndeliveredShipments: hasUndeliveredShipments,
+                            ExistingExternalFulfillmentIds: externalFulfillmentIds));
+                }
 
                 var emails = new HashSet<string>(
                     await db.Customers.AsNoTracking().Select(c => c.Email).ToListAsync(cancellationToken),
@@ -858,7 +1155,7 @@ public class DataSyncValidator(
                     }
                 }
 
-                return (invoices, emails, skus, titleLookup);
+                return (invoiceSnapshots, emails, skus, titleLookup);
             });
             scope.Complete();
         }
@@ -885,12 +1182,21 @@ public class DataSyncValidator(
 
         foreach (var group in grouped)
         {
-            var orderNumber = group.Key;
-            var primary = group.First();
+            var rawOrderNumber = group.Key.Trim();
+            var orderNumber = OrderDataSyncResyncHelper.ResolveInvoiceNumber(rawOrderNumber, importOptions);
+            var groupRows = group.ToList();
+            var primary = groupRows[0];
 
-            if (existingInvoices.Contains(orderNumber))
+            if (existingInvoices.TryGetValue(orderNumber, out var existingSnapshot))
             {
-                preview.WillSkipCount++;
+                if (OrderDataSyncResyncHelper.HasPendingResyncChanges(existingSnapshot, groupRows, importOptions))
+                {
+                    preview.WillUpdateCount++;
+                }
+                else
+                {
+                    preview.WillSkipCount++;
+                }
             }
             else
             {
@@ -991,7 +1297,366 @@ public class DataSyncValidator(
         preview.HistoricalSafetyGuarantees.Add("Zero customer emails, webhooks, or 3PL fulfilment submissions will fire.");
         preview.HistoricalSafetyGuarantees.Add("Zero warehouse stock mutations (historical orders do not decrement live inventory).");
         preview.HistoricalSafetyGuarantees.Add("Unpaid expiration & invoice reminder jobs will ignore all imported invoices (BasketId = null, DueDate = null).");
-        preview.HistoricalSafetyGuarantees.Add("Full run rollback ('Revert Run') is recorded for every imported invoice.");
+        preview.HistoricalSafetyGuarantees.Add("Re-importing orders syncs forward lifecycle updates (status, shipments, tracking, payments, refunds, cancellations) on previously imported orders only; live checkout orders and line-item totals are never altered.");
+        preview.HistoricalSafetyGuarantees.Add("Full run rollback ('Revert Run') is recorded for every newly imported invoice.");
+
+        return preview;
+    }
+
+    private async Task<DataSyncDryRunPreviewDto> BuildShippingPreviewAsync(
+        List<DataSyncMappedRow> rows,
+        DataSyncImportOptionsDto importOptions,
+        CancellationToken cancellationToken)
+    {
+        var preview = new DataSyncDryRunPreviewDto { EntityType = DataSyncEntityType.Shipping };
+        var allowedWarehouseIds = await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, cancellationToken);
+
+        Dictionary<string, Guid> warehousesByName;
+        HashSet<Guid> allowedWarehouseIdSet;
+        Guid defaultWarehouseId;
+        HashSet<(Guid WarehouseId, string OptionKey)> existingOptionKeys;
+
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            (warehousesByName, allowedWarehouseIdSet, defaultWarehouseId, existingOptionKeys) = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var whQuery = db.Warehouses.AsNoTracking();
+                if (allowedWarehouseIds != null)
+                {
+                    whQuery = allowedWarehouseIds.Count == 0
+                        ? whQuery.Where(_ => false)
+                        : whQuery.Where(w => allowedWarehouseIds.Contains(w.Id));
+                }
+
+                var whs = await whQuery
+                    .OrderBy(w => w.Name)
+                    .Select(w => new { w.Id, w.Name })
+                    .ToListAsync(cancellationToken);
+
+                var whIdSet = whs.Select(w => w.Id).ToHashSet();
+                var byName = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
+                foreach (var w in whs)
+                {
+                    if (!string.IsNullOrWhiteSpace(w.Name))
+                    {
+                        byName.TryAdd(w.Name.Trim(), w.Id);
+                    }
+                }
+
+                var defWhId = importOptions.DefaultWarehouseId.HasValue && whIdSet.Contains(importOptions.DefaultWarehouseId.Value)
+                    ? importOptions.DefaultWarehouseId.Value
+                    : whs.FirstOrDefault()?.Id ?? Guid.Empty;
+
+                var existingOpts = await db.ShippingOptions.AsNoTracking()
+                    .Where(o => whIdSet.Contains(o.WarehouseId) && o.Name != null)
+                    .Select(o => new { o.WarehouseId, o.Name })
+                    .ToListAsync(cancellationToken);
+
+                var optSet = existingOpts
+                    .Select(o => (o.WarehouseId, o.Name!.Trim().ToUpperInvariant()))
+                    .ToHashSet();
+
+                return (byName, whIdSet, defWhId, optSet);
+            });
+            scope.Complete();
+        }
+
+        var locations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var carrierOnlyCount = 0;
+
+        var grouped = rows
+            .Where(r => !string.IsNullOrWhiteSpace(r.Get("OptionName")))
+            .GroupBy(r =>
+            {
+                var loc = r.Get("Location")?.Trim() ?? string.Empty;
+                if (!string.IsNullOrEmpty(loc))
+                {
+                    locations.Add(loc);
+                }
+
+                Guid resolvedWhId;
+                if (!string.IsNullOrEmpty(loc) &&
+                    importOptions.LocationWarehouseMap.TryGetValue(loc, out var mappedId) &&
+                    allowedWarehouseIdSet.Contains(mappedId))
+                {
+                    resolvedWhId = mappedId;
+                }
+                else if (!string.IsNullOrEmpty(loc) && warehousesByName.TryGetValue(loc, out var exactId))
+                {
+                    resolvedWhId = exactId;
+                }
+                else if (!string.IsNullOrEmpty(loc) && importOptions.CreateMissingWarehouses)
+                {
+                    resolvedWhId = Guid.Empty;
+                }
+                else
+                {
+                    resolvedWhId = defaultWarehouseId;
+                }
+
+                var whKey = resolvedWhId != Guid.Empty ? resolvedWhId.ToString("N") : $"new:{loc.ToUpperInvariant()}";
+                return (ResolvedWarehouseId: resolvedWhId, WhKey: whKey, OptionKey: r.Get("OptionName")!.Trim().ToUpperInvariant());
+            })
+            .ToList();
+
+        foreach (var group in grouped)
+        {
+            var hasActionable = group.Any(r => ShippingDataSyncProcessor.NormalizeRateType(r.Get("RateType")) != "carrier_calculated");
+            if (!hasActionable)
+            {
+                carrierOnlyCount++;
+                preview.WillSkipCount++;
+                continue;
+            }
+
+            if (group.Key.ResolvedWarehouseId == Guid.Empty && !importOptions.CreateMissingWarehouses)
+            {
+                preview.WillSkipCount++;
+                continue;
+            }
+
+            var isExisting = group.Key.ResolvedWarehouseId != Guid.Empty &&
+                             existingOptionKeys.Contains((group.Key.ResolvedWarehouseId, group.Key.OptionKey));
+
+            if (isExisting)
+            {
+                if (importOptions.UpdateMode == DataSyncUpdateMode.CreateOnly)
+                {
+                    preview.WillSkipCount++;
+                }
+                else
+                {
+                    preview.WillUpdateCount++;
+                }
+            }
+            else
+            {
+                preview.WillCreateCount++;
+            }
+        }
+
+        preview.DetectedLocations = [.. locations.OrderBy(x => x, StringComparer.OrdinalIgnoreCase)];
+
+        if (carrierOnlyCount > 0)
+        {
+            preview.Warnings.Add($"{carrierOnlyCount} carrier-calculated shipping option(s) will be skipped — configure live carriers under Settings > Shipping Providers.");
+        }
+
+        preview.HistoricalSafetyGuarantees.Add("Existing postcode rules and delivery-date schedules on updated shipping options are preserved.");
+        preview.HistoricalSafetyGuarantees.Add("Shipping quote cache is invalidated automatically after import so checkout rates update immediately.");
+        preview.HistoricalSafetyGuarantees.Add("Full run rollback ('Revert Run') removes newly created shipping options (skipping any already used by orders).");
+
+        return preview;
+    }
+
+    private static int ValidateReviews(
+        List<DataSyncMappedRow> rows,
+        List<DataSyncIssueDto> issues)
+    {
+        var validCount = 0;
+        var missingProductRefCount = 0;
+        var spamOrHiddenCount = 0;
+
+        foreach (var row in rows)
+        {
+            var rating = row.GetInt("Rating");
+            if (!rating.HasValue || rating.Value is < 1 or > 5)
+            {
+                AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "invalid_review_rating",
+                    "Rating must be an integer between 1 and 5.",
+                    rowNumber: row.RowNumber, field: "Rating", rawValue: row.Get("Rating"));
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(row.Get("Body")) && string.IsNullOrWhiteSpace(row.Get("Title")))
+            {
+                AddIssue(issues, DataSyncIssueSeverity.Warning, DataSyncStage.Validation, "empty_review_body",
+                    "Review row has no body or title and will be skipped.",
+                    rowNumber: row.RowNumber, field: "Body");
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(row.Get("ProductHandle")) &&
+                string.IsNullOrWhiteSpace(row.Get("ProductSku")) &&
+                string.IsNullOrWhiteSpace(row.Get("ExternalProductId")))
+            {
+                missingProductRefCount++;
+                AddIssue(issues, DataSyncIssueSeverity.Warning, DataSyncStage.Validation, "missing_review_product_identifier",
+                    "Row has no ProductHandle, ProductSku, or ExternalProductId and cannot be linked to a product.",
+                    rowNumber: row.RowNumber, field: "ProductHandle");
+                continue;
+            }
+
+            var status = Processors.ReviewDataSyncProcessor.ResolveReviewStatus(row.Get("Curated"), row.Get("Status"));
+            if (status is Reviews.Models.ReviewStatus.Spam or Reviews.Models.ReviewStatus.Rejected)
+            {
+                spamOrHiddenCount++;
+            }
+
+            validCount++;
+        }
+
+        if (spamOrHiddenCount > 0)
+        {
+            AddIssue(issues, DataSyncIssueSeverity.Info, DataSyncStage.Validation, "quarantined_reviews_detected",
+                $"{spamOrHiddenCount} spam, hidden, or archived review(s) will be imported as quarantined (never auto-published).");
+        }
+
+        return validCount;
+    }
+
+    private async Task<DataSyncDryRunPreviewDto> BuildReviewsPreviewAsync(
+        List<DataSyncMappedRow> rows,
+        DataSyncImportOptionsDto importOptions,
+        CancellationToken cancellationToken)
+    {
+        var preview = new DataSyncDryRunPreviewDto
+        {
+            EntityType = DataSyncEntityType.Reviews
+        };
+
+        var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, cancellationToken);
+
+        HashSet<string> knownHandles = new(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> knownSkus = new(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> existingExternalIds = new(StringComparer.OrdinalIgnoreCase);
+
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            await scope.ExecuteWithContextAsync<bool>(async db =>
+            {
+                var rootQuery = db.RootProducts.AsNoTracking();
+                if (allowedProductRootIds != null)
+                {
+                    rootQuery = allowedProductRootIds.Count == 0
+                        ? rootQuery.Where(_ => false)
+                        : rootQuery.Where(r => allowedProductRootIds.Contains(r.Id));
+                }
+
+                var roots = await rootQuery
+                    .Select(r => new
+                    {
+                        r.RootUrl,
+                        r.ExtendedData,
+                        Skus = r.Products.Select(p => p.Sku).ToList()
+                    })
+                    .ToListAsync(cancellationToken);
+
+                foreach (var root in roots)
+                {
+                    if (!string.IsNullOrWhiteSpace(root.RootUrl))
+                    {
+                        knownHandles.Add(Processors.ReviewDataSyncProcessor.NormalizeHandle(root.RootUrl));
+                    }
+
+                    if (root.ExtendedData != null &&
+                        root.ExtendedData.TryGetValue("Shopify:Handle", out var sh))
+                    {
+                        var val = sh?.UnwrapJsonElement()?.ToString();
+                        if (!string.IsNullOrWhiteSpace(val))
+                        {
+                            knownHandles.Add(Processors.ReviewDataSyncProcessor.NormalizeHandle(val));
+                        }
+                    }
+
+                    foreach (var sku in root.Skus)
+                    {
+                        if (!string.IsNullOrWhiteSpace(sku))
+                        {
+                            knownSkus.Add(sku.Trim());
+                        }
+                    }
+                }
+
+                var extIds = await db.ProductReviews
+                    .AsNoTracking()
+                    .ApplyStoreScope(storeContext, r => r.StoreId)
+                    .Where(r => r.ExternalReviewId != null)
+                    .Select(r => r.ExternalReviewId!)
+                    .ToListAsync(cancellationToken);
+
+                foreach (var id in extIds)
+                {
+                    existingExternalIds.Add(id);
+                }
+
+                return true;
+            });
+            scope.Complete();
+        }
+
+        var unmatchedProducts = 0;
+        var photoUrlCount = 0;
+        var spamCount = 0;
+
+        foreach (var row in rows)
+        {
+            var rating = row.GetInt("Rating");
+            if (!rating.HasValue || rating.Value is < 1 or > 5)
+            {
+                preview.WillSkipCount++;
+                continue;
+            }
+
+            var handle = Processors.ReviewDataSyncProcessor.NormalizeHandle(row.Get("ProductHandle"));
+            var sku = row.Get("ProductSku")?.Trim();
+            var matched = (!string.IsNullOrEmpty(handle) && knownHandles.Contains(handle)) ||
+                          (!string.IsNullOrEmpty(sku) && knownSkus.Contains(sku));
+
+            if (!matched)
+            {
+                unmatchedProducts++;
+                preview.WillSkipCount++;
+                continue;
+            }
+
+            photoUrlCount += Processors.ReviewDataSyncProcessor.SplitPictureUrls(row.Get("PictureUrls")).Count;
+
+            var status = Processors.ReviewDataSyncProcessor.ResolveReviewStatus(row.Get("Curated"), row.Get("Status"));
+            if (status is Reviews.Models.ReviewStatus.Spam or Reviews.Models.ReviewStatus.Rejected)
+            {
+                spamCount++;
+            }
+
+            var extId = row.Get("ExternalReviewId")?.Trim();
+            if (!string.IsNullOrWhiteSpace(extId) && existingExternalIds.Contains(extId))
+            {
+                if (importOptions.UpdateMode == DataSyncUpdateMode.CreateOnly)
+                {
+                    preview.WillSkipCount++;
+                }
+                else
+                {
+                    preview.WillUpdateCount++;
+                }
+            }
+            else
+            {
+                preview.WillCreateCount++;
+            }
+        }
+
+        if (unmatchedProducts > 0)
+        {
+            preview.Warnings.Add($"{unmatchedProducts} review(s) did not match any existing product handle or SKU and will be skipped.");
+        }
+
+        if (spamCount > 0)
+        {
+            preview.Warnings.Add($"{spamCount} spam/hidden/archived review(s) will be quarantined and never published on the storefront.");
+        }
+
+        if (photoUrlCount > 0)
+        {
+            preview.HistoricalSafetyGuarantees.Add(
+                importOptions.LocalizeReviewPhotos
+                    ? $"{photoUrlCount} customer review photo(s) will be downloaded & localized into Umbraco Media (SSRF-validated)."
+                    : $"{photoUrlCount} customer review photo URL(s) will be referenced externally (enable photo localization to copy off third-party CDNs).");
+        }
+
+        preview.HistoricalSafetyGuarantees.Add("IP address columns (such as Judge.me ip_address) are explicitly ignored and never stored.");
+        preview.HistoricalSafetyGuarantees.Add("Reviewer emails are cross-matched against imported Merchello orders to preserve Verified Buyer badges.");
+        preview.HistoricalSafetyGuarantees.Add("Full run rollback ('Revert Run') cleanly removes newly imported reviews and refreshes storefront rating caches.");
 
         return preview;
     }
@@ -1064,6 +1729,33 @@ public class DataSyncValidator(
             AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "negative_decimal",
                 $"Field '{field}' cannot be negative ({parsed.Value}).",
                 rowNumber: row.RowNumber, entityKey: entityKey, field: field, rawValue: raw);
+        }
+    }
+
+    private static void ValidateRawNonNegativeDecimal(
+        DataSyncMappedRow row,
+        string entityKey,
+        string rawHeader,
+        List<DataSyncIssueDto> issues)
+    {
+        var raw = row.RawRow[rawHeader]?.Trim();
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return;
+        }
+
+        if (!decimal.TryParse(raw, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed))
+        {
+            AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "invalid_decimal",
+                $"Column '{rawHeader}' value '{raw}' is not a valid decimal number.",
+                rowNumber: row.RowNumber, entityKey: entityKey, field: rawHeader, rawValue: raw,
+                autoFixCode: DataSyncAutoFixCodes.StripCurrencySymbols);
+        }
+        else if (parsed < 0m)
+        {
+            AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "negative_decimal",
+                $"Column '{rawHeader}' cannot be negative ({parsed}).",
+                rowNumber: row.RowNumber, entityKey: entityKey, field: rawHeader, rawValue: raw);
         }
     }
 

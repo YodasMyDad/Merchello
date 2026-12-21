@@ -13,8 +13,12 @@ public class SubscriptionDbMapping : IEntityTypeConfiguration<Subscription>
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).IsRequired();
         builder.Property(x => x.StoreId).IsRequired(false);
+        builder.Property(x => x.SellingPlanId).IsRequired(false);
         builder.Property(x => x.SavedPaymentMethodId).IsRequired(false);
         builder.Property(x => x.CancelAtPeriodEnd).HasDefaultValue(false);
+        builder.Property(x => x.SkippedBillingCyclesCount).HasDefaultValue(0);
+        builder.Property(x => x.NextDeliverySkippedUntilUtc).IsRequired(false);
+        builder.Property(x => x.ShippingAddress).ToNullableJsonConversion(2000);
 
         // Plan
         builder.Property(x => x.PlanName).IsRequired().HasMaxLength(200);
@@ -48,9 +52,15 @@ public class SubscriptionDbMapping : IEntityTypeConfiguration<Subscription>
             .HasForeignKey(x => x.ProductId)
             .OnDelete(DeleteBehavior.Restrict);
 
+        builder.HasOne(x => x.SellingPlan)
+            .WithMany()
+            .HasForeignKey(x => x.SellingPlanId)
+            .OnDelete(DeleteBehavior.SetNull);
+
         // Indexes
         builder.HasIndex(x => x.StoreId);
         builder.HasIndex(x => x.CustomerId);
+        builder.HasIndex(x => x.SellingPlanId);
         builder.HasIndex(x => x.Status);
         builder.HasIndex(x => x.PaymentProviderAlias);
         builder.HasIndex(x => x.NextBillingDate);

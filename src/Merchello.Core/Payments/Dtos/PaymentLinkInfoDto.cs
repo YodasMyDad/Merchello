@@ -51,6 +51,16 @@ public class PaymentLinkInfoDto
     public bool IsCancelled { get; init; }
 
     /// <summary>
+    /// Whether the invoice has been fully refunded.
+    /// </summary>
+    public bool IsRefunded { get; init; }
+
+    /// <summary>
+    /// Whether the invoice has a lost chargeback.
+    /// </summary>
+    public bool IsChargedBack { get; init; }
+
+    /// <summary>
     /// Whether the current invoice balance differs from the amount locked into this link.
     /// </summary>
     public bool IsAmountStale { get; init; }

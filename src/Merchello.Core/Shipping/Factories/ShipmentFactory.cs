@@ -22,17 +22,19 @@ public class ShipmentFactory
         string? trackingUrl = null,
         string? carrier = null)
     {
+        var isLocalPickup = order.FulfillmentType == ShipmentType.LocalPickup;
         return new Shipment
         {
             Id = GuidExtensions.NewSequentialGuid,
             OrderId = order.Id,
             Order = order,
             WarehouseId = warehouseId,
+            ShipmentType = order.FulfillmentType,
             Address = shippingAddress,
             LineItems = lineItems ?? [],
-            TrackingNumber = trackingNumber,
-            TrackingUrl = trackingUrl,
-            Carrier = carrier,
+            TrackingNumber = isLocalPickup ? null : trackingNumber,
+            TrackingUrl = isLocalPickup ? null : trackingUrl,
+            Carrier = isLocalPickup ? null : carrier,
             RequestedDeliveryDate = order.RequestedDeliveryDate,
             IsDeliveryDateGuaranteed = order.IsDeliveryDateGuaranteed,
             DateCreated = DateTime.UtcNow

@@ -1444,7 +1444,8 @@ public class DbSeeder(
             {
                 Email = billing.Email,
                 BillingAddress = billing,
-                AcceptsMarketing = false
+                AcceptsMarketing = false,
+                UpdateMarketingPreference = false
             }, cancellationToken);
             customers.Add(customer);
         }

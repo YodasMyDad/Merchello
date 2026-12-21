@@ -112,6 +112,199 @@ fi
 echo "not a zip archive" > "${work_dir}/Corrupt.1.0.0.nupkg"
 expect_exit 2 "unreadable package fails closed" bash "${script_dir}/assert-no-sourcemaps.sh" "${work_dir}/Corrupt.1.0.0.nupkg"
 
+echo "assert-package-frontend-assets.sh"
+complete_pkg_dir="${work_dir}/pkg-complete/staticwebassets/App_Plugins/Merchello"
+missing_pkg_dir="${work_dir}/pkg-missing/staticwebassets/App_Plugins/Merchello"
+missing_adapter_pkg_dir="${work_dir}/pkg-missing-adapter/staticwebassets/App_Plugins/Merchello"
+empty_asset_pkg_dir="${work_dir}/pkg-empty-asset/staticwebassets/App_Plugins/Merchello"
+mkdir -p \
+  "${complete_pkg_dir}/js/checkout/adapters" "${complete_pkg_dir}/css" "${complete_pkg_dir}/js/storefront" \
+  "${missing_pkg_dir}/js/checkout/adapters" "${missing_pkg_dir}/css" "${missing_pkg_dir}/js/storefront" \
+  "${missing_adapter_pkg_dir}/js/checkout/adapters" "${missing_adapter_pkg_dir}/css" "${missing_adapter_pkg_dir}/js/storefront" \
+  "${empty_asset_pkg_dir}/js/checkout/adapters" "${empty_asset_pkg_dir}/css" "${empty_asset_pkg_dir}/js/storefront"
+
+echo "export {};" > "${complete_pkg_dir}/merchello.js"
+echo "body{margin:0}" > "${complete_pkg_dir}/css/checkout.css"
+echo ".m-widget{display:block}" > "${complete_pkg_dir}/css/widgets.css"
+for script in checkout-app analytics confirmation post-purchase; do
+  echo "console.log('${script}');" > "${complete_pkg_dir}/js/checkout/${script}.js"
+done
+for adapter in \
+  braintree-express-adapter braintree-local-payment-adapter braintree-payment-adapter \
+  opayo-payment-adapter paypal-unified-adapter shoppay-payment-adapter \
+  stripe-card-elements-adapter stripe-express-adapter stripe-payment-adapter \
+  worldpay-express-adapter worldpay-payment-adapter; do
+  echo "window.adapter='${adapter}';" > "${complete_pkg_dir}/js/checkout/adapters/${adapter}.js"
+done
+for widget in \
+  account-portal add-to-cart back-in-stock country-switcher gift-card-balance \
+  mini-cart product-availability product-grid product-reviews product-search \
+  reviews-carousel star-rating upsells widgets; do
+  echo "console.log('${widget}');" > "${complete_pkg_dir}/js/storefront/${widget}.js"
+done
+
+cp -r "${complete_pkg_dir}/." "${missing_pkg_dir}/"
+rm -f "${missing_pkg_dir}/js/storefront/account-portal.js"
+
+cp -r "${complete_pkg_dir}/." "${missing_adapter_pkg_dir}/"
+rm -f "${missing_adapter_pkg_dir}/js/checkout/adapters/stripe-express-adapter.js"
+
+cp -r "${complete_pkg_dir}/." "${empty_asset_pkg_dir}/"
+: > "${empty_asset_pkg_dir}/css/checkout.css"
+
+if make_package "${work_dir}/pkg-complete" "${work_dir}/Complete.1.0.0.nupkg" \
+    && make_package "${work_dir}/pkg-missing" "${work_dir}/MissingAsset.1.0.0.nupkg" \
+    && make_package "${work_dir}/pkg-missing-adapter" "${work_dir}/MissingAdapter.1.0.0.nupkg" \
+    && make_package "${work_dir}/pkg-empty-asset" "${work_dir}/EmptyAsset.1.0.0.nupkg"; then
+  expect_exit 0 "package with all required non-empty frontend assets passes" bash "${script_dir}/assert-package-frontend-assets.sh" "${work_dir}/Complete.1.0.0.nupkg"
+  expect_exit 1 "package missing required storefront widget fails" bash "${script_dir}/assert-package-frontend-assets.sh" "${work_dir}/MissingAsset.1.0.0.nupkg"
+  expect_exit 1 "package missing required checkout payment adapter fails" bash "${script_dir}/assert-package-frontend-assets.sh" "${work_dir}/MissingAdapter.1.0.0.nupkg"
+  expect_exit 1 "package with 0-byte required frontend asset fails" bash "${script_dir}/assert-package-frontend-assets.sh" "${work_dir}/EmptyAsset.1.0.0.nupkg"
+else
+  fail "could not build the frontend asset .nupkg fixtures"
+fi
+expect_exit 2 "missing package fails closed" bash "${script_dir}/assert-package-frontend-assets.sh" "${work_dir}/does-not-exist.nupkg"
+expect_exit 2 "unreadable package fails closed" bash "${script_dir}/assert-package-frontend-assets.sh" "${work_dir}/Corrupt.1.0.0.nupkg"
+expect_exit 2 "missing argument is a usage error" bash "${script_dir}/assert-package-frontend-assets.sh"
+
+echo "assert-no-high-vulnerabilities.sh"
+cat <<'EOF' > "${work_dir}/vuln-top-critical.json"
+{
+  "version": 1,
+  "projects": [
+    {
+      "path": "src/Merchello.Core/Merchello.Core.csproj",
+      "frameworks": [
+        {
+          "framework": "net10.0",
+          "topLevelPackages": [
+            {
+              "id": "Stripe.net",
+              "requestedVersion": "53.2.1",
+              "resolvedVersion": "53.2.1",
+              "vulnerabilities": [
+                { "severity": "Critical", "advisoryurl": "https://github.com/advisories/GHSA-0001" }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+EOF
+
+cat <<'EOF' > "${work_dir}/vuln-top-range-high.json"
+{
+  "version": 1,
+  "projects": [
+    {
+      "path": "src/Merchello.Core/Merchello.Core.csproj",
+      "frameworks": [
+        {
+          "framework": "net10.0",
+          "topLevelPackages": [
+            {
+              "id": "Umbraco.Cms.Persistence.EFCore",
+              "requestedVersion": "[17.4.0, 18.0.0)",
+              "resolvedVersion": "17.4.0",
+              "vulnerabilities": [
+                { "severity": "High", "advisoryurl": "https://github.com/advisories/GHSA-0002" }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+EOF
+
+cat <<'EOF' > "${work_dir}/vuln-transitive-high.json"
+{
+  "version": 1,
+  "projects": [
+    {
+      "path": "src/Merchello.Core/Merchello.Core.csproj",
+      "frameworks": [
+        {
+          "framework": "net10.0",
+          "transitivePackages": [
+            {
+              "id": "AngleSharp",
+              "resolvedVersion": "1.11.0",
+              "vulnerabilities": [
+                { "severity": "High", "advisoryurl": "https://github.com/advisories/GHSA-0003" }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+EOF
+
+cat <<'EOF' > "${work_dir}/vuln-moderate-only.json"
+{
+  "version": 1,
+  "projects": [
+    {
+      "path": "src/Merchello.Core/Merchello.Core.csproj",
+      "frameworks": [
+        {
+          "framework": "net10.0",
+          "topLevelPackages": [
+            {
+              "id": "Example.Pkg",
+              "requestedVersion": "1.0.0",
+              "resolvedVersion": "1.0.0",
+              "vulnerabilities": [
+                { "severity": "Moderate", "advisoryurl": "https://github.com/advisories/GHSA-0004" },
+                { "severity": "Low", "advisoryurl": "https://github.com/advisories/GHSA-0005" }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+EOF
+
+echo '{"version": 1, "projects": [{"path": "src/Merchello.Core/Merchello.Core.csproj"}]}' > "${work_dir}/vuln-clean.json"
+echo 'not valid json' > "${work_dir}/vuln-invalid.json"
+
+expect_exit 1 "top-level Critical vulnerability fails" bash "${script_dir}/assert-no-high-vulnerabilities.sh" --json-file "${work_dir}/vuln-top-critical.json"
+expect_exit 1 "top-level High vulnerability with version range fails" bash "${script_dir}/assert-no-high-vulnerabilities.sh" --json-file "${work_dir}/vuln-top-range-high.json"
+expect_exit 1 "transitive High vulnerability fails" bash "${script_dir}/assert-no-high-vulnerabilities.sh" --json-file "${work_dir}/vuln-transitive-high.json"
+expect_exit 0 "Moderate/Low-only vulnerabilities pass" bash "${script_dir}/assert-no-high-vulnerabilities.sh" --json-file "${work_dir}/vuln-moderate-only.json"
+expect_exit 0 "clean vulnerability JSON passes" bash "${script_dir}/assert-no-high-vulnerabilities.sh" --json-file "${work_dir}/vuln-clean.json"
+expect_exit 2 "malformed vulnerability JSON fails closed" bash "${script_dir}/assert-no-high-vulnerabilities.sh" --json-file "${work_dir}/vuln-invalid.json"
+
+echo "assert-marketplace-parity.sh"
+expect_exit 0 "repository marketplace manifests and README pairs are in sync" bash "${script_dir}/assert-marketplace-parity.sh"
+
+fake_repo="${work_dir}/fake-repo"
+mkdir -p "${fake_repo}/src/Merchello" "${fake_repo}/src/Merchello.AI" "${fake_repo}/src/Merchello.Automate" "${fake_repo}/src/Merchello.Search"
+echo "readme" > "${fake_repo}/src/Merchello/README.md"
+cp "${fake_repo}/src/Merchello/README.md" "${fake_repo}/umbraco-marketplace-readme-umbraco.community.merchello.md"
+echo "ai" > "${fake_repo}/src/Merchello.AI/README.md"
+cp "${fake_repo}/src/Merchello.AI/README.md" "${fake_repo}/umbraco-marketplace-readme-umbraco.community.merchello.ai.md"
+echo "automate" > "${fake_repo}/src/Merchello.Automate/README.md"
+cp "${fake_repo}/src/Merchello.Automate/README.md" "${fake_repo}/umbraco-marketplace-readme-umbraco.community.merchello.automate.md"
+echo "search" > "${fake_repo}/src/Merchello.Search/README.md"
+cp "${fake_repo}/src/Merchello.Search/README.md" "${fake_repo}/umbraco-marketplace-readme-umbraco.community.merchello.search.md"
+expect_exit 0 "clean fake repo passes marketplace parity" bash "${script_dir}/assert-marketplace-parity.sh" "${fake_repo}"
+
+echo "drifted" > "${fake_repo}/src/Merchello.Search/README.md"
+expect_exit 1 "drifted Merchello.Search README fails marketplace parity" bash "${script_dir}/assert-marketplace-parity.sh" "${fake_repo}"
+echo "search" > "${fake_repo}/src/Merchello.Search/README.md"
+
+echo "{}" > "${fake_repo}/umbraco-marketplace.json"
+expect_exit 1 "root umbraco-marketplace.json fails marketplace parity" bash "${script_dir}/assert-marketplace-parity.sh" "${fake_repo}"
+rm -f "${fake_repo}/umbraco-marketplace.json"
+
 if (( failures > 0 )); then
   echo "${failures} self-test case(s) failed."
   exit 1

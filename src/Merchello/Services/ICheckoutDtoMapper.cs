@@ -3,6 +3,7 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Strategies.Models;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Models;
+using Merchello.Core.Shipping.Models;
 using Merchello.Core.Storefront.Models;
 
 namespace Merchello.Services;
@@ -54,6 +55,14 @@ public interface ICheckoutDtoMapper
         StorefrontDisplayContext displayContext,
         decimal? effectiveShippingTaxRate = null,
         Dictionary<Guid, DateTime>? selectedDeliveryDates = null);
+
+    /// <summary>
+    /// Maps Click &amp; Collect pickup locations to checkout shipping option DTOs.
+    /// Default interface implementation preserves backward compatibility for existing mocks.
+    /// </summary>
+    List<CheckoutShippingOptionDto> MapPickupLocationsToDto(
+        IEnumerable<ShippingOptionInfo>? pickupLocations,
+        StorefrontDisplayContext displayContext) => [];
 
     /// <summary>
     /// Maps a domain address to an API DTO, returning null when the address has no customer-entered data.

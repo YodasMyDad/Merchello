@@ -33,9 +33,15 @@ public class AbandonedCheckoutQueryParameters
     public DateTime? ToDate { get; set; }
 
     /// <summary>
-    /// Search by email or customer name.
+    /// Search by email or customer name (restricted when <see cref="CanSearchCustomerEmail"/> is false).
     /// </summary>
     public string? Search { get; set; }
+
+    /// <summary>
+    /// When false, disables substring search over customer email and name to prevent PII search oracles.
+    /// Defaults to true for backoffice callers.
+    /// </summary>
+    public bool CanSearchCustomerEmail { get; init; } = true;
 
     /// <summary>
     /// Filter by minimum basket value.

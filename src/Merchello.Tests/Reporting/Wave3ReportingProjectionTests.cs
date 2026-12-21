@@ -72,10 +72,12 @@ public class Wave3ReportingProjectionTests
         var domesticRefund = builder.CreatePayment(domestic, amount: -30m, currencyCode: "USD");
         domesticRefund.PaymentType = PaymentType.PartialRefund;
         domesticRefund.PaymentSuccess = true;
+        domesticRefund.DateCreated = domestic.DateCreated;
 
         var failedRefund = builder.CreatePayment(domestic, amount: -50m, currencyCode: "USD");
         failedRefund.PaymentType = PaymentType.Refund;
         failedRefund.PaymentSuccess = false;
+        failedRefund.DateCreated = domestic.DateCreated;
 
         // 2. Multi-currency invoice (EUR in USD store, rate 1.25 -> 1 EUR = 1.25 USD)
         var eurInvoice = builder.CreateInvoice(customerEmail: "euro@test.com", total: 120m);
@@ -102,6 +104,7 @@ public class Wave3ReportingProjectionTests
         eurRefund.AmountInStoreCurrency = -25m;
         eurRefund.PaymentType = PaymentType.PartialRefund;
         eurRefund.PaymentSuccess = true;
+        eurRefund.DateCreated = eurInvoice.DateCreated;
 
         // 3. Cancelled & deleted invoices in current period (must be ignored)
         var cancelled = builder.CreateInvoice(customerEmail: "cancelled@test.com", total: 500m);
@@ -140,34 +143,36 @@ public class Wave3ReportingProjectionTests
             CompareMode = CompareMode.Previous
         });
 
-        // Assert current period exact math
+        // Assert current period exact math (with P1-7 ex-VAT refund/tax split)
         // GrossSales: 200 + 125 = 325
         // Discounts: 20 + 12.50 = 32.50
-        // Returns: 30 + 25 = 55
-        // NetSales: 325 - 32.50 - 55 = 237.50
+        // Domestic refund $30 on $226 total ($36 tax): refundedTax = round(30 * 36 / 226, 2) = 4.78, exTaxReturn = 25.22
+        // EUR refund $25 store on $150 store ($25 tax, ratio 20/120): refundedTax = round(25 * 20 / 120, 2) = 4.17, exTaxReturn = 20.83
+        // Returns (ex-tax): 25.22 + 20.83 = 46.05
+        // NetSales: 325 - 32.50 - 46.05 = 246.45
         // Shipping: 10 + 12.50 = 22.50
-        // Taxes: 36 + 25 = 61
-        // TotalSales: 237.50 + 22.50 + 61 = 321.00
+        // Taxes (net of refunded tax): (36 + 25) - (4.78 + 4.17) = 52.05
+        // TotalSales: 246.45 + 22.50 + 52.05 = 321.00
         // TotalCost: (40*2 + 5 + 10) + 50 = 145
-        // GrossProfit: 237.50 - 145 = 92.50
-        // GrossProfitMargin: round(92.50 / 237.50 * 100, 2) = 38.95
+        // GrossProfit: 246.45 - 145 = 101.45
+        // GrossProfitMargin: round(101.45 / 246.45 * 100, 2) = 41.16
         breakdown.GrossSales.ShouldBe(325m);
         breakdown.Discounts.ShouldBe(32.50m);
-        breakdown.Returns.ShouldBe(55m);
-        breakdown.NetSales.ShouldBe(237.50m);
+        breakdown.Returns.ShouldBe(46.05m);
+        breakdown.NetSales.ShouldBe(246.45m);
         breakdown.ShippingCharges.ShouldBe(22.50m);
-        breakdown.Taxes.ShouldBe(61m);
+        breakdown.Taxes.ShouldBe(52.05m);
         breakdown.TotalSales.ShouldBe(321m);
         breakdown.TotalCost.ShouldBe(145m);
-        breakdown.GrossProfit.ShouldBe(92.50m);
-        breakdown.GrossProfitMargin.ShouldBe(38.95m);
+        breakdown.GrossProfit.ShouldBe(101.45m);
+        breakdown.GrossProfitMargin.ShouldBe(41.16m);
 
         // Assert comparison changes vs previous period (Gross=100, Net=100, Cost=50, Profit=50, Margin=50%)
         breakdown.GrossSalesChange.ShouldBe(225.0m);
-        breakdown.NetSalesChange.ShouldBe(137.5m);
+        breakdown.NetSalesChange.ShouldBe(146.4m);
         breakdown.TotalCostChange.ShouldBe(190.0m);
-        breakdown.GrossProfitChange.ShouldBe(85.0m);
-        breakdown.GrossProfitMarginChange.ShouldBe(-11.05m);
+        breakdown.GrossProfitChange.ShouldBe(102.9m);
+        breakdown.GrossProfitMarginChange.ShouldBe(-8.84m);
     }
 
     [Fact]

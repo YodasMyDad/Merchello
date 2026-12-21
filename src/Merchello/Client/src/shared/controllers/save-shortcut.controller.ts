@@ -27,6 +27,7 @@ export class MerchelloSaveShortcutController implements ReactiveController {
   #host: ReactiveControllerHost;
   #options: MerchelloSaveShortcutOptions;
   #allowNavigateAway = false;
+  #allowResetScheduled = false;
   #isPromptOpen = false;
 
   constructor(host: ReactiveControllerHost, options: MerchelloSaveShortcutOptions) {
@@ -40,25 +41,31 @@ export class MerchelloSaveShortcutController implements ReactiveController {
   /** Call before intentional programmatic navigation (e.g., after delete or save-redirect). */
   allowNextNavigation(): void {
     this.#allowNavigateAway = true;
+    this.#allowResetScheduled = false;
   }
 
   hostConnected(): void {
     if (typeof window === "undefined") return;
     this.#allowNavigateAway = false;
+    this.#allowResetScheduled = false;
     window.addEventListener("keydown", this.#onKeydown);
     if (this.#options.isDirty) {
       window.addEventListener("beforeunload", this.#onBeforeUnload);
       window.addEventListener("willchangestate", this.#onWillChangeState as unknown as EventListener);
       window.addEventListener("merchello:before-store-change", this.#onBeforeStoreChange as EventListener);
+      window.addEventListener("merchello:store-changed", this.#onStoreChanged);
     }
   }
 
   hostDisconnected(): void {
     if (typeof window === "undefined") return;
+    this.#allowNavigateAway = false;
+    this.#allowResetScheduled = false;
     window.removeEventListener("keydown", this.#onKeydown);
     window.removeEventListener("beforeunload", this.#onBeforeUnload);
     window.removeEventListener("willchangestate", this.#onWillChangeState as unknown as EventListener);
     window.removeEventListener("merchello:before-store-change", this.#onBeforeStoreChange as EventListener);
+    window.removeEventListener("merchello:store-changed", this.#onStoreChanged);
   }
 
   #onKeydown = (e: KeyboardEvent): void => {
@@ -86,8 +93,29 @@ export class MerchelloSaveShortcutController implements ReactiveController {
     e.preventDefault();
   };
 
+  #onStoreChanged = (): void => {
+    // Store switcher already confirmed discarding unsaved edits via merchello:before-store-change;
+    // allow its immediate detail-route exit navigation without popping a second discard modal.
+    this.allowNextNavigation();
+  };
+
   #onWillChangeState = async (e: CustomEvent<{ url?: string | URL }>): Promise<void> => {
-    if (this.#allowNavigateAway || this.#isPromptOpen) return;
+    if (this.#allowNavigateAway) {
+      // Umbraco's router history patch fires `willchangestate` twice synchronously for every pushState/replaceState.
+      // Reset via microtask so both synchronous events in the same navigation burst pass cleanly.
+      if (!this.#allowResetScheduled) {
+        this.#allowResetScheduled = true;
+        queueMicrotask(() => {
+          this.#allowNavigateAway = false;
+          this.#allowResetScheduled = false;
+        });
+      }
+      return;
+    }
+    if (this.#isPromptOpen) {
+      e.preventDefault();
+      return;
+    }
     if (!this.#options.isDirty?.()) return;
 
     const rawUrl = e.detail?.url;
@@ -101,7 +129,7 @@ export class MerchelloSaveShortcutController implements ReactiveController {
     this.#isPromptOpen = true;
     try {
       await umbOpenModal(this.#host as unknown as UmbControllerHost, UMB_DISCARD_CHANGES_MODAL);
-      this.#allowNavigateAway = true;
+      this.allowNextNavigation();
       if (targetUrl) {
         history.pushState({}, "", targetUrl);
       }

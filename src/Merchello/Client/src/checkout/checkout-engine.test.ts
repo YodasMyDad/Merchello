@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CheckoutApiClient, type InitializeCheckoutResponse } from "./api/checkout-api.js";
 import { CheckoutEngine } from "./engine/checkout-engine.js";
 import { IntegrationType, PaymentHost } from "./engine/payment-host.js";
-import type { CheckoutInitialPayload, CheckoutStateDto } from "./types/checkout.types.js";
+import type { AddressDto, CheckoutInitialPayload, CheckoutStateDto } from "./types/checkout.types.js";
+import { findMatchingSavedAddressId } from "./utils/saved-addresses.js";
 
 function createPayload(overrides: Partial<CheckoutStateDto> = {}): CheckoutInitialPayload {
   const baseState: CheckoutStateDto = {
@@ -255,7 +256,12 @@ describe("CheckoutEngine", () => {
     assignSpy.mockRestore();
   });
 
-  it("rejects stale shipping recalculation responses when a newer country change finishes first", async () => {
+  it("never overlaps shipping re-quotes, skips superseded ones, and ignores a stale response", async () => {
+    const flush = async (): Promise<void> => {
+      for (let i = 0; i < 8; i++) {
+        await Promise.resolve();
+      }
+    };
     let resolveFirst!: (val: InitializeCheckoutResponse) => void;
     let resolveSecond!: (val: InitializeCheckoutResponse) => void;
 
@@ -273,28 +279,313 @@ describe("CheckoutEngine", () => {
 
     const engine = createEngine(createPayload(), api, new PaymentHost());
     engine.updateAddressField("shipping", "countryCode", "GB");
+    await flush();
+    expect(initSpy).toHaveBeenCalledTimes(1);
+
+    // FR is superseded before it is ever sent; US has to wait for the in-flight GB request, because two
+    // writes to the same basket must never overlap.
+    engine.updateAddressField("shipping", "countryCode", "FR");
     engine.updateAddressField("shipping", "countryCode", "US");
+    await flush();
+    expect(initSpy).toHaveBeenCalledTimes(1);
 
-    // Second request resolves first with $12 shipping
-    resolveSecond({
-      success: true,
-      basket: { ...engine.state.basket, displayShipping: 12, displayTotal: 52 },
-      shippingGroups: engine.state.shippingGroups,
-    });
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(engine.state.basket.displayShipping).toBe(12);
-
-    // Stale first request resolves later with $99 shipping — MUST be ignored
+    // Stale GB response arrives with $99 shipping: MUST be ignored
     resolveFirst({
       success: true,
       basket: { ...engine.state.basket, displayShipping: 99, displayTotal: 139 },
       shippingGroups: engine.state.shippingGroups,
     });
-    await Promise.resolve();
-    await Promise.resolve();
+    await flush();
+    expect(engine.state.basket.displayShipping).not.toBe(99);
+    expect(initSpy.mock.calls.map(([payload]) => payload.countryCode)).toEqual(["GB", "US"]);
+
+    resolveSecond({
+      success: true,
+      basket: { ...engine.state.basket, displayShipping: 12, displayTotal: 52 },
+      shippingGroups: engine.state.shippingGroups,
+    });
+    await flush();
     expect(engine.state.basket.displayShipping).toBe(12);
     expect(initSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("re-reads the totals when a digital-only order's billing (tax) address moves", async () => {
+    const captureAddressSpy = vi.spyOn(api, "captureAddress").mockResolvedValue({ success: true });
+    vi.spyOn(api, "getRegions").mockResolvedValue([]);
+    const engine = createEngine(
+      createPayload({ requiresShipping: false, isDigitalOnly: true, hasDigitalProducts: true, shippingGroups: [] }),
+      api,
+      new PaymentHost(),
+    );
+    const refreshSpy = vi.spyOn(engine, "refreshStateFromServer").mockResolvedValue();
+
+    // A name edit is not a tax input: saved, but no re-read
+    engine.updateAddressField("billing", "name", "Dana Digital");
+    engine.updateAddressField("billing", "addressOne", "1 Download Way");
+    await engine.captureCurrentAddresses();
+    expect(captureAddressSpy).toHaveBeenCalledTimes(1);
+    expect(refreshSpy).not.toHaveBeenCalled();
+
+    // Country is: the change is saved straight away and the totals are re-read once
+    engine.updateAddressField("billing", "countryCode", "GB");
+    await engine.captureCurrentAddresses();
+    for (let i = 0; i < 8; i++) {
+      await Promise.resolve();
+    }
+    expect(captureAddressSpy).toHaveBeenCalledTimes(2);
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("creates the account first, then loads the card form, on an account-required order", async () => {
+    const digital = createPayload({
+      requiresShipping: false,
+      isDigitalOnly: true,
+      hasDigitalProducts: true,
+      shippingGroups: [],
+      isLoggedIn: false,
+      memberEmail: null,
+      savedPaymentMethods: [],
+      email: "",
+    });
+    const initiateSpy = vi.spyOn(api, "initiatePayment");
+    const saveAddressesSpy = vi.spyOn(api, "saveAddresses").mockResolvedValue({ success: true });
+    vi.spyOn(api, "captureAddress").mockResolvedValue({ success: true });
+    vi.spyOn(api, "captureEmail").mockResolvedValue({ success: true });
+    vi.spyOn(api, "getRegions").mockResolvedValue([]);
+    const engine = createEngine(digital, api, new PaymentHost());
+    const card = engine.state.paymentMethods.find((m) => m.integrationType === IntegrationType.HostedFields);
+    expect(card).toBeDefined();
+    await engine.selectPaymentMethod(card!);
+
+    // Nobody is signed in: the form must not even try to load (the server would refuse it)
+    expect(engine.needsAccountBeforePayment).toBe(true);
+    expect(engine.isPaymentFormWaitingForAccount).toBe(true);
+    expect(engine.canInitializePaymentForm(card!)).toBe(false);
+    expect(initiateSpy).not.toHaveBeenCalled();
+
+    // Pressing Pay with nothing filled in reports the fields, and never reaches the server
+    await engine.submitOrder();
+    expect(Object.keys(engine.state.errors)).toEqual(expect.arrayContaining(["email", "password"]));
+    expect(engine.state.errors.acceptedTerms).toBeUndefined();
+    expect(saveAddressesSpy).not.toHaveBeenCalled();
+
+    const internals = engine as unknown as { _patch(patch: Record<string, unknown>): void };
+    internals._patch({
+      email: "new.customer@example.com",
+      newAccountPassword: "Str0ng-Passw0rd!x",
+      isPasswordValid: true,
+      billingAddress: {
+        ...engine.state.billingAddress,
+        name: "Dana Digital",
+        addressOne: "1 Download Way",
+        townCity: "London",
+        postalCode: "SW1A 1AA",
+        countryCode: "GB",
+        country: "United Kingdom",
+        phone: "07123456789",
+      },
+    });
+    const initSpy = vi.spyOn(engine, "initializeSelectedPaymentForm").mockResolvedValue(null);
+    vi.spyOn(engine, "refreshStateFromServer").mockImplementation(async () => {
+      internals._patch({ isLoggedIn: true, memberEmail: "new.customer@example.com" });
+    });
+
+    await engine.submitOrder();
+
+    expect(saveAddressesSpy).toHaveBeenCalledTimes(1);
+    expect(saveAddressesSpy.mock.calls[0][0]).toEqual(expect.objectContaining({ password: "Str0ng-Passw0rd!x" }));
+    expect(engine.state.isLoggedIn).toBe(true);
+    expect(engine.state.paymentError).toBeNull();
+    expect(engine.state.phase).not.toBe("submitting");
+    expect(initSpy).toHaveBeenCalledTimes(1);
+    expect(engine.isPaymentFormWaitingForAccount).toBe(false);
+  });
+
+  it("rebuilds the hosted-field session when 'save payment method' changes, because providers only take it at creation", async () => {
+    const engine = createEngine(createPayload({ savedPaymentMethods: [] }), api, new PaymentHost());
+    const card = engine.state.paymentMethods.find((m) => m.integrationType === IntegrationType.HostedFields);
+    expect(card).toBeDefined();
+    vi.spyOn(engine, "initializeSelectedPaymentForm").mockResolvedValue(null);
+    await engine.selectPaymentMethod(card!);
+
+    const internals = engine as unknown as {
+      _patch(patch: Record<string, unknown>): void;
+      _invalidatePaymentSessionAndScheduleReinit(forceReinit?: boolean): void;
+    };
+    const reinitSpy = vi.spyOn(internals, "_invalidatePaymentSessionAndScheduleReinit").mockImplementation(() => undefined);
+
+    // No session yet (form not loaded): the choice is simply remembered for when it is created
+    internals._patch({ paymentSession: null });
+    engine.setSavePaymentMethod(true);
+    expect(engine.state.savePaymentMethod).toBe(true);
+    expect(reinitSpy).not.toHaveBeenCalled();
+
+    internals._patch({
+      paymentSession: {
+        success: true,
+        providerAlias: card!.providerAlias,
+        methodAlias: card!.methodAlias,
+        integrationType: IntegrationType.HostedFields,
+      },
+    });
+    engine.setSavePaymentMethod(false);
+    expect(engine.state.setAsDefaultMethod).toBe(false);
+    expect(reinitSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("changes 'save payment method' on the live session when the adapter can refresh it, and only reloads the form as a fallback", async () => {
+    const flush = async (): Promise<void> => {
+      for (let i = 0; i < 12; i++) {
+        await Promise.resolve();
+      }
+    };
+    const host = new PaymentHost();
+    const engine = createEngine(createPayload({ savedPaymentMethods: [] }), api, host);
+    const card = engine.state.paymentMethods.find((m) => m.integrationType === IntegrationType.HostedFields);
+    expect(card).toBeDefined();
+    vi.spyOn(engine, "initializeSelectedPaymentForm").mockResolvedValue(null);
+    await engine.selectPaymentMethod(card!);
+
+    const internals = engine as unknown as {
+      _patch(patch: Record<string, unknown>): void;
+      _invalidatePaymentSessionAndScheduleReinit(forceReinit?: boolean): void;
+    };
+    const reinitSpy = vi.spyOn(internals, "_invalidatePaymentSessionAndScheduleReinit").mockImplementation(() => undefined);
+    const announceSpy = vi.spyOn(engine, "announce");
+    const refreshSession = vi.fn().mockResolvedValue(undefined);
+    host.currentAdapter = { render: vi.fn(), submit: vi.fn(), refreshSession };
+    const session = {
+      success: true,
+      sessionId: "pi_live_1",
+      providerAlias: card!.providerAlias,
+      methodAlias: card!.methodAlias,
+      integrationType: IntegrationType.HostedFields,
+    };
+    internals._patch({ paymentSession: session });
+
+    const updateSpy = vi.spyOn(api, "updatePaymentSessionVault").mockResolvedValue({ success: true, savePaymentMethod: true });
+
+    // Ticked after the card was typed: the session is updated where it is and the form is only refreshed.
+    engine.setSavePaymentMethod(true);
+    await flush();
+    expect(updateSpy).toHaveBeenCalledTimes(1);
+    expect(updateSpy).toHaveBeenLastCalledWith({
+      providerAlias: card!.providerAlias,
+      methodAlias: card!.methodAlias,
+      sessionId: "pi_live_1",
+      savePaymentMethod: true,
+    });
+    expect(refreshSession).toHaveBeenCalledTimes(1);
+    expect(reinitSpy).not.toHaveBeenCalled();
+    expect(announceSpy).not.toHaveBeenCalled();
+    expect(engine.state.paymentSession).toBe(session);
+
+    // A quick tick / untick: each request carries the choice as it stands when it runs.
+    engine.setSavePaymentMethod(false);
+    engine.setSavePaymentMethod(true);
+    await flush();
+    expect(updateSpy).toHaveBeenCalledTimes(3);
+    expect(updateSpy.mock.calls[1][0].savePaymentMethod).toBe(true);
+    expect(updateSpy.mock.calls[2][0].savePaymentMethod).toBe(true);
+    expect(reinitSpy).not.toHaveBeenCalled();
+
+    // The provider refuses (e.g. the session can no longer be changed): a fresh session, as before.
+    updateSpy.mockResolvedValueOnce({ success: false, errorMessage: "Payment session can no longer be changed." });
+    engine.setSavePaymentMethod(false);
+    await flush();
+    expect(reinitSpy).toHaveBeenCalledTimes(1);
+    expect(announceSpy).toHaveBeenCalledTimes(1);
+
+    // The form itself could not pick the change up: same fallback.
+    refreshSession.mockRejectedValueOnce(new Error("fetchUpdates failed"));
+    engine.setSavePaymentMethod(true);
+    await flush();
+    expect(reinitSpy).toHaveBeenCalledTimes(2);
+
+    // A provider SDK that never answers must not hold the write queue (and a Pay press) forever.
+    vi.useFakeTimers();
+    try {
+      refreshSession.mockReturnValueOnce(new Promise<void>(() => undefined));
+      engine.setSavePaymentMethod(false);
+      await flush();
+      expect(reinitSpy).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(10000);
+      await flush();
+      expect(reinitSpy).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // A session replaced while the request waited in the queue is left alone: it was built with the choice.
+    updateSpy.mockClear();
+    engine.setSavePaymentMethod(false);
+    internals._patch({ paymentSession: { ...session, sessionId: "pi_live_2" } });
+    await flush();
+    expect(updateSpy).not.toHaveBeenCalled();
+    expect(reinitSpy).toHaveBeenCalledTimes(3);
+
+    // Adapters that cannot refresh keep the reload path and never call the endpoint.
+    host.currentAdapter = { render: vi.fn(), submit: vi.fn() };
+    engine.setSavePaymentMethod(true);
+    await flush();
+    expect(updateSpy).not.toHaveBeenCalled();
+    expect(reinitSpy).toHaveBeenCalledTimes(4);
+  });
+
+  it("sends basket writes one at a time and collapses a burst of address blurs into one save", async () => {
+    const flush = async (): Promise<void> => {
+      for (let i = 0; i < 8; i++) {
+        await Promise.resolve();
+      }
+    };
+    let releaseEmail!: () => void;
+    const order: string[] = [];
+    vi.spyOn(api, "captureEmail").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          order.push("email:start");
+          releaseEmail = () => {
+            order.push("email:end");
+            resolve({ success: true });
+          };
+        }),
+    );
+    const captureAddressSpy = vi.spyOn(api, "captureAddress").mockImplementation(async () => {
+      order.push("address");
+      return { success: true };
+    });
+    vi.spyOn(api, "initiatePayment").mockResolvedValue({
+      success: false,
+      integrationType: IntegrationType.DirectForm,
+      errorMessage: "n/a",
+    });
+
+    const engine = createEngine(createPayload({ email: "" }), api, new PaymentHost());
+    engine.setEmail("queue@example.com");
+    const emailBlur = engine.onEmailBlur();
+    await flush();
+    expect(order).toEqual(["email:start"]);
+
+    // Three field blurs while the email save is still in flight
+    engine.updateAddressField("shipping", "name", "Quinn Queue");
+    void engine.captureCurrentAddresses();
+    engine.updateAddressField("shipping", "addressOne", "1 Queue Street");
+    void engine.captureCurrentAddresses();
+    engine.updateAddressField("shipping", "townCity", "Leeds");
+    void engine.captureCurrentAddresses();
+    await flush();
+    expect(captureAddressSpy).not.toHaveBeenCalled();
+
+    releaseEmail();
+    await emailBlur;
+    await flush();
+    expect(order).toEqual(["email:start", "email:end", "address"]);
+    expect(captureAddressSpy).toHaveBeenCalledTimes(1);
+    expect(captureAddressSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        shippingAddress: expect.objectContaining({ name: "Quinn Queue", addressOne: "1 Queue Street", townCity: "Leeds" }),
+      }),
+    );
   });
 
   it("persists delivery date selections and rejects dates before minDeliveryDays", async () => {
@@ -504,6 +795,110 @@ describe("CheckoutEngine", () => {
     expect(engine.state.paymentSession?.methodAlias).toBe("purchaseorder");
 
     container.remove();
+  });
+
+  it("gates invoice-backed DirectForm on contact/address details and tears down + re-initializes on shipping change", async () => {
+    vi.useFakeTimers();
+    try {
+      const payload = createPayload({
+        email: "",
+        paymentMethods: [
+          {
+            providerAlias: "quoted-direct",
+            methodAlias: "quoted-direct",
+            displayName: "Quoted Direct Form",
+            integrationType: IntegrationType.DirectForm,
+            requiresInvoiceBeforeSession: true,
+            supportsVaulting: false,
+            isExpressCheckout: false,
+            sortOrder: 1,
+            showInCheckout: true,
+          },
+        ],
+      });
+
+      const captureEmailSpy = vi.spyOn(api, "captureEmail").mockResolvedValue({ success: true });
+      const captureAddressSpy = vi.spyOn(api, "captureAddress").mockResolvedValue({ success: true });
+      const initPaySpy = vi
+        .spyOn(api, "initiatePayment")
+        .mockResolvedValueOnce({
+          success: true,
+          invoiceId: "inv-quote-1",
+          providerAlias: "quoted-direct",
+          methodAlias: "quoted-direct",
+          integrationType: IntegrationType.DirectForm,
+          formFields: [
+            {
+              key: "txHash",
+              label: "Transaction Hash",
+              description: "Send 10.00 for inv-quote-1",
+              fieldType: "text",
+              isRequired: true,
+            },
+          ],
+        })
+        .mockResolvedValueOnce({
+          success: true,
+          invoiceId: "inv-quote-2",
+          providerAlias: "quoted-direct",
+          methodAlias: "quoted-direct",
+          integrationType: IntegrationType.DirectForm,
+          formFields: [
+            {
+              key: "txHash",
+              label: "Transaction Hash",
+              description: "Send 15.00 for inv-quote-2",
+              fieldType: "text",
+              isRequired: true,
+            },
+          ],
+        });
+      vi.spyOn(api, "saveShipping").mockResolvedValue({
+        success: true,
+        basket: { ...payload.state.basket, displayShipping: 15, displayTotal: 55 },
+      });
+
+      const container = document.createElement("div");
+      container.id = "direct-form-container";
+      document.body.appendChild(container);
+
+      const engine = createEngine(payload, api, new PaymentHost());
+      // Must wait for email + address before initializing
+      expect(engine.canInitializePaymentForm()).toBe(false);
+
+      engine.setEmail("buyer@example.com");
+      engine.updateAddressField("shipping", "name", "Jane Doe");
+      engine.updateAddressField("shipping", "addressOne", "123 Main St");
+      engine.updateAddressField("shipping", "townCity", "Los Angeles");
+      engine.updateAddressField("shipping", "postalCode", "90001");
+      expect(engine.canInitializePaymentForm()).toBe(true);
+
+      const initPromise = engine.initializeSelectedPaymentForm();
+      await vi.advanceTimersByTimeAsync(50);
+      await initPromise;
+
+      expect(captureEmailSpy).toHaveBeenCalledWith("buyer@example.com");
+      expect(captureAddressSpy).toHaveBeenCalled();
+      expect(initPaySpy).toHaveBeenCalledTimes(1);
+      expect(engine.state.invoiceId).toBe("inv-quote-1");
+      expect(container.textContent).toContain("Send 10.00 for inv-quote-1");
+
+      // Changing shipping MUST immediately invalidate + tear down stale quote DOM, then re-initialize
+      const expressOpt = engine.state.shippingGroups[0].shippingOptions[1];
+      await engine.selectShippingOption("group-1", expressOpt);
+      expect(engine.state.paymentSession).toBeNull();
+      expect(engine.state.invoiceId).toBeNull();
+      expect(container.textContent).not.toContain("Send 10.00 for inv-quote-1");
+
+      await vi.advanceTimersByTimeAsync(350);
+      expect(initPaySpy).toHaveBeenCalledTimes(2);
+      expect(engine.state.invoiceId).toBe("inv-quote-2");
+      expect(container.textContent).toContain("Send 15.00 for inv-quote-2");
+
+      container.remove();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not prematurely call initiatePayment for HostedFields on email blur when delivery address is blank", async () => {
@@ -1080,6 +1475,7 @@ describe("CheckoutEngine", () => {
       expect(captureEmailSpy).toHaveBeenCalledWith("alex@example.com");
 
       engine.setAcceptsMarketing(true);
+      await vi.advanceTimersByTimeAsync(0);
       expect(captureAddressSpy).toHaveBeenCalledTimes(1);
       expect(captureAddressSpy).toHaveBeenCalledWith(expect.objectContaining({
         email: "alex@example.com",
@@ -1104,5 +1500,335 @@ describe("CheckoutEngine", () => {
     engine.dismissRecoveryNotice();
     expect(engine.state.recoveryNotice).toBe("");
     expect(engine.state.recoveryWarnings).toEqual([]);
+  });
+
+  it("forwards acceptsMarketing on express checkout only when opted in or explicitly toggled", async () => {
+    const api = new CheckoutApiClient();
+    const processSpy = vi.spyOn(api, "processExpressCheckout").mockResolvedValue({
+      success: true,
+      invoiceId: "inv-express-1",
+      redirectUrl: "/checkout/confirmation/inv-express-1",
+    });
+
+    // Case 1: Untouched false default -> omits acceptsMarketing so backend preserves prior preference
+    const engineUntouched = createEngine(createPayload({ acceptsMarketing: false }), api, new PaymentHost());
+    await (engineUntouched as unknown as {
+      _processExpressCheckout: (
+        providerAlias: string,
+        methodAlias: string,
+        paymentToken: string,
+        customerData: Record<string, unknown>,
+        providerData?: Record<string, unknown>,
+        options?: { deferRedirect?: boolean },
+      ) => Promise<unknown>;
+    })._processExpressCheckout("stripe", "applepay", "tok_1", { email: "buyer@example.com" }, undefined, { deferRedirect: true });
+
+    expect(processSpy).toHaveBeenCalledTimes(1);
+    expect("acceptsMarketing" in processSpy.mock.calls[0][0]).toBe(false);
+
+    // Case 2: Explicitly toggled true -> sends acceptsMarketing: true
+    processSpy.mockClear();
+    const engineOptIn = createEngine(createPayload({ acceptsMarketing: false }), api, new PaymentHost());
+    engineOptIn.setAcceptsMarketing(true);
+    await (engineOptIn as unknown as {
+      _processExpressCheckout: (
+        providerAlias: string,
+        methodAlias: string,
+        paymentToken: string,
+        customerData: Record<string, unknown>,
+        providerData?: Record<string, unknown>,
+        options?: { deferRedirect?: boolean },
+      ) => Promise<unknown>;
+    })._processExpressCheckout("stripe", "applepay", "tok_2", { email: "buyer@example.com" }, undefined, { deferRedirect: true });
+
+    expect(processSpy).toHaveBeenCalledTimes(1);
+    expect(processSpy.mock.calls[0][0].acceptsMarketing).toBe(true);
+
+    // Case 3: Explicitly unchecked after being opted in -> sends acceptsMarketing: false
+    processSpy.mockClear();
+    const engineOptOut = createEngine(createPayload({ acceptsMarketing: true }), api, new PaymentHost());
+    engineOptOut.setAcceptsMarketing(false);
+    await (engineOptOut as unknown as {
+      _processExpressCheckout: (
+        providerAlias: string,
+        methodAlias: string,
+        paymentToken: string,
+        customerData: Record<string, unknown>,
+        providerData?: Record<string, unknown>,
+        options?: { deferRedirect?: boolean },
+      ) => Promise<unknown>;
+    })._processExpressCheckout("stripe", "applepay", "tok_3", { email: "buyer@example.com" }, undefined, { deferRedirect: true });
+
+    expect(processSpy).toHaveBeenCalledTimes(1);
+    expect(processSpy.mock.calls[0][0].acceptsMarketing).toBe(false);
+  });
+
+  it("validates an address field on blur only after the shopper has edited it", () => {
+    const engine = createEngine(createPayload());
+
+    // Tabbing through an untouched field must not raise an error
+    engine.validateAddressFieldOnBlur("shipping", "townCity");
+    expect(engine.state.errors["shipping.townCity"]).toBeUndefined();
+
+    // Edited then left empty -> inline error on blur
+    engine.updateAddressField("shipping", "townCity", "");
+    engine.validateAddressFieldOnBlur("shipping", "townCity");
+    expect(engine.state.errors["shipping.townCity"]).toBeTruthy();
+
+    // Fixing the value and leaving the field clears it
+    engine.updateAddressField("shipping", "townCity", "London");
+    engine.validateAddressFieldOnBlur("shipping", "townCity");
+    expect(engine.state.errors["shipping.townCity"]).toBeUndefined();
+  });
+
+  it("scopes a missing payment method error to the payment section and clears it on selection", async () => {
+    const payload = createPayload();
+    const method = payload.state.paymentMethods[0];
+    const engine = createEngine(createPayload({ paymentMethods: [], savedPaymentMethods: [] }));
+
+    // Nothing to choose from: the error says so instead of asking the shopper to "select" a method.
+    expect(engine.validateForSubmit()).toBe(false);
+    expect(engine.state.generalError).toBe("No payment methods are currently available. Please contact support.");
+    expect(engine.generalErrorScope).toBe("payment");
+
+    vi.spyOn(engine, "initializeSelectedPaymentForm").mockResolvedValue(null);
+    await engine.selectPaymentMethod(method);
+    expect(engine.generalErrorScope).toBe("");
+  });
+
+  it("reports DirectForm field errors in the same submit pass as contact and address errors", async () => {
+    const payload = createPayload({
+      email: "",
+      paymentMethods: [
+        {
+          providerAlias: "manual",
+          methodAlias: "purchaseorder",
+          displayName: "Purchase Order",
+          integrationType: IntegrationType.DirectForm,
+          supportsVaulting: false,
+          isExpressCheckout: false,
+          sortOrder: 1,
+          showInCheckout: true,
+        },
+      ],
+    });
+    vi.spyOn(api, "initiatePayment").mockResolvedValue({
+      success: true,
+      providerAlias: "manual",
+      methodAlias: "purchaseorder",
+      integrationType: IntegrationType.DirectForm,
+      formFields: [{ key: "poNumber", label: "Purchase Order Number", fieldType: "text", isRequired: true }],
+    });
+    const saveAddressesSpy = vi.spyOn(api, "saveAddresses");
+
+    const container = document.createElement("div");
+    container.id = "direct-form-container";
+    document.body.appendChild(container);
+
+    try {
+      const engine = createEngine(payload, api, new PaymentHost());
+      await engine.initializeSelectedPaymentForm();
+      const poInput = document.getElementById("poNumber") as HTMLInputElement;
+      expect(poInput).not.toBeNull();
+      // Floating-label markup shared with contact / address fields
+      expect(poInput.classList.contains("checkout-field-input")).toBe(true);
+      expect(poInput.closest(".checkout-field")?.querySelector("label")?.textContent).toBe("Purchase Order Number");
+
+      const announceSpy = vi.spyOn(engine, "announce");
+      await engine.submitOrder();
+
+      expect(saveAddressesSpy).not.toHaveBeenCalled();
+      expect(engine.state.errors.email).toBeTruthy();
+      expect(poInput.getAttribute("aria-invalid")).toBe("true");
+      const errorEl = document.getElementById("poNumber-error");
+      expect(errorEl?.textContent).toBe("Purchase Order Number is required.");
+      expect(errorEl?.getAttribute("role")).toBeNull();
+      expect(poInput.getAttribute("aria-describedby")).toBe("poNumber-error");
+
+      const totalErrors = Object.keys(engine.state.errors).length + 1;
+      // One announcement covering every problem (form fields + payment field), not one alert per field
+      expect(announceSpy).toHaveBeenCalledTimes(1);
+      expect(announceSpy.mock.calls[0][0]).toContain(String(totalErrors));
+
+      // Typing clears the inline error immediately
+      poInput.value = "PO-1";
+      poInput.dispatchEvent(new Event("input"));
+      expect(document.getElementById("poNumber-error")).toBeNull();
+      expect(poInput.hasAttribute("aria-invalid")).toBe(false);
+    } finally {
+      container.remove();
+    }
+  });
+
+  it("renders DirectForm fields with the shared label convention and keeps hint + error wired for assistive tech", () => {
+    const host = new PaymentHost();
+    const container = document.createElement("div");
+    container.id = "direct-form-container";
+    container.appendChild(
+      host.createFormFields([
+        { key: "poNumber", label: "PO Number", fieldType: "text", isRequired: true, description: "Shown on your invoice" },
+        { key: "costCentre", label: "Cost centre", fieldType: "text", isRequired: false },
+      ]),
+    );
+    document.body.appendChild(container);
+
+    try {
+      const po = document.getElementById("poNumber") as HTMLInputElement;
+      expect(container.querySelector('label[for="poNumber"]')?.textContent).toBe("PO Number");
+      expect(container.querySelector('label[for="costCentre"]')?.textContent).toBe("Cost centre (optional)");
+      expect(po.getAttribute("aria-required")).toBe("true");
+      expect(po.getAttribute("aria-describedby")).toBe("poNumber-hint");
+
+      const validation = host.validateFormData([
+        { key: "poNumber", label: "PO Number", fieldType: "text", isRequired: true },
+        { key: "costCentre", label: "Cost centre", fieldType: "text", isRequired: false },
+      ]);
+      expect(validation.errors).toEqual({ poNumber: "PO Number is required." });
+
+      host.displayErrors(validation.errors);
+      expect(po.getAttribute("aria-describedby")).toBe("poNumber-error poNumber-hint");
+      // Error sits directly under the field box, above the hint
+      expect(po.closest(".checkout-field")?.nextElementSibling?.id).toBe("poNumber-error");
+
+      host.clearErrors();
+      expect(document.getElementById("poNumber-error")).toBeNull();
+      expect(po.getAttribute("aria-describedby")).toBe("poNumber-hint");
+    } finally {
+      container.remove();
+    }
+  });
+
+  it("re-quotes shipping before refreshing state on sign-in and clears a stale payment error", async () => {
+    const calls: string[] = [];
+    vi.spyOn(api, "signIn").mockResolvedValue({ success: true });
+    vi.spyOn(api, "getSavedAddresses").mockResolvedValue([]);
+    vi.spyOn(api, "getAppliedGiftCards").mockRejectedValue(new Error("not needed"));
+    const initSpy = vi.spyOn(api, "initialize").mockImplementation(() => {
+      calls.push("initialize");
+      return Promise.resolve({
+        success: true,
+        basket: createPayload().state.basket,
+        shippingGroups: createPayload().state.shippingGroups,
+      });
+    });
+    vi.spyOn(api, "getState").mockImplementation(() => {
+      calls.push("getState");
+      return Promise.resolve({ ...createPayload().state, isLoggedIn: true, memberEmail: "jane@example.com" });
+    });
+
+    const engine = createEngine(createPayload());
+    (engine as unknown as { _state: { paymentError: string | null } })._state.paymentError =
+      "Please sign in to your account to submit a purchase order for this email address.";
+    engine.setEmail("jane@example.com");
+    engine.setSignInPassword("correct-horse");
+
+    await engine.signIn();
+
+    // Shipping is re-quoted with the customer's current choice before state is re-read, so a basket merged
+    // on sign-in can never leave the selected method and the displayed totals out of step.
+    expect(calls.indexOf("initialize")).toBeGreaterThanOrEqual(0);
+    expect(calls.indexOf("initialize")).toBeLessThan(calls.indexOf("getState"));
+    expect(initSpy.mock.calls[0][0].previousShippingSelections).toEqual({ "group-1": "so:opt-1" });
+    expect(engine.state.isLoggedIn).toBe(true);
+    expect(engine.state.paymentError).toBeNull();
+  });
+
+  it("prefills the default saved delivery address for a signed-in customer only while the form is untouched", async () => {
+    const savedAddresses = [
+      {
+        id: "addr-office",
+        label: "Office",
+        addressType: "2",
+        isDefault: false,
+        name: "Jane Doe",
+        addressOne: "Unit 4",
+        townCity: "Leeds",
+        postalCode: "LS11 5PS",
+        countryCode: "GB",
+      },
+      {
+        id: "addr-home",
+        label: "Home",
+        addressType: "3",
+        isDefault: true,
+        name: "Jane Doe",
+        addressOne: "12 Harbour Street",
+        townCity: "Bristol",
+        postalCode: "BS1 4DJ",
+        countryCode: "GB",
+        phone: "07700900123",
+      },
+    ];
+    vi.spyOn(api, "getSavedAddresses").mockResolvedValue(savedAddresses);
+    vi.spyOn(api, "getRegions").mockResolvedValue([]);
+    vi.spyOn(api, "saveAddresses").mockResolvedValue({ success: true });
+    vi.spyOn(api, "getAppliedGiftCards").mockRejectedValue(new Error("not needed"));
+    const initSpy = vi.spyOn(api, "initialize").mockResolvedValue({
+      success: true,
+      basket: createPayload().state.basket,
+      shippingGroups: createPayload().state.shippingGroups,
+    });
+
+    const blankAddress = { ...createPayload().state.shippingAddress, addressOne: "", townCity: "", postalCode: "" };
+    const engine = createEngine(createPayload({ isLoggedIn: true, shippingAddress: blankAddress }));
+    await engine.loadSavedAddresses();
+
+    expect(engine.state.shippingAddress.addressOne).toBe("12 Harbour Street");
+    expect(engine.state.shippingAddress.countryCode).toBe("GB");
+    expect(initSpy).toHaveBeenCalled();
+
+    // Once the customer has typed an address, a later load must never overwrite it.
+    engine.updateAddressField("shipping", "addressOne", "99 Typed Road");
+    await engine.loadSavedAddresses();
+    expect(engine.state.shippingAddress.addressOne).toBe("99 Typed Road");
+  });
+
+  it("keeps skipped interstitial offers skipped for the same basket after a reload", () => {
+    sessionStorage.clear();
+    const upsells = {
+      inline: [],
+      interstitial: [
+        { upsellRuleId: "rule-1", heading: "Upgrade", message: "Add a jacket", checkoutMode: 1, defaultChecked: false, products: [] },
+      ],
+      orderBump: [],
+    };
+
+    const first = createEngine(createPayload({ upsells }));
+    vi.spyOn(first, "onPaymentMethodActivated").mockResolvedValue(undefined);
+    expect(first.state.isInterstitialDismissed).toBe(false);
+    first.dismissInterstitial();
+
+    // Same basket, fresh page load: the offers stay out of the way.
+    expect(createEngine(createPayload({ upsells })).state.isInterstitialDismissed).toBe(true);
+
+    // A different basket (the next order) is offered again.
+    const nextOrder = createPayload({ upsells });
+    nextOrder.state.basket.id = "basket-2";
+    expect(createEngine(nextOrder).state.isInterstitialDismissed).toBe(false);
+    sessionStorage.clear();
+  });
+
+  it("matches the address in the form to a saved address so the picker shows what is in use", () => {
+    const saved = [
+      { id: "a1", addressType: "3", isDefault: true, addressOne: "12 Harbour Street", townCity: "Bristol", postalCode: "BS1 4DJ", countryCode: "GB" },
+      { id: "a2", addressType: "2", isDefault: false, addressOne: "Unit 4", addressTwo: "Canal Wharf", townCity: "Leeds", postalCode: "LS11 5PS", countryCode: "GB" },
+    ];
+    const form: AddressDto = {
+      name: "Jane Doe",
+      company: "",
+      addressOne: " 12 harbour street ",
+      addressTwo: "",
+      townCity: "Bristol",
+      countyState: "",
+      regionCode: "",
+      postalCode: "BS1 4DJ",
+      country: "United Kingdom",
+      countryCode: "GB",
+      phone: "",
+    };
+
+    expect(findMatchingSavedAddressId(saved, form)).toBe("a1");
+    expect(findMatchingSavedAddressId(saved, { ...form, addressOne: "14 Harbour Street" })).toBe("");
+    expect(findMatchingSavedAddressId(saved, { ...form, addressOne: "" })).toBe("");
   });
 });

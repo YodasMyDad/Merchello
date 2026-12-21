@@ -1,5 +1,6 @@
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Shipping.Dtos;
+using Merchello.Core.Shipping.Models;
 
 namespace Merchello.Core.Accounting.Dtos;
 
@@ -27,6 +28,11 @@ public class FulfillmentOrderDto
 
     public List<LineItemDto> LineItems { get; set; } = [];
     public List<ShipmentDto> Shipments { get; set; } = [];
+    public ShipmentType FulfillmentType { get; set; } = ShipmentType.Parcel;
+    public bool IsLocalPickup { get; set; }
+    public string? PickupAddressSummary { get; set; }
+    public string? PickupInstructions { get; set; }
+    public string? ExpectedReadyTimeLabel { get; set; }
     public string DeliveryMethod { get; set; } = string.Empty;
     public decimal ShippingCost { get; set; }
 

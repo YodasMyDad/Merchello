@@ -12,6 +12,8 @@ public class ProductRootDetailDto
     public List<Guid> RootImages { get; set; } = [];
     public string? RootUrl { get; set; }
     public string? GoogleShoppingFeedCategory { get; set; }
+    public string? Vendor { get; set; }
+    public List<string> Tags { get; set; } = [];
     public string? ShoppingFeedBrand { get; set; }
     public string? ShoppingFeedCondition { get; set; }
     public bool IsDigitalProduct { get; set; }
@@ -69,6 +71,7 @@ public class ProductRootDetailDto
     public bool NoIndex { get; set; }
     public string? OpenGraphImage { get; set; }
     public string? CanonicalUrl { get; set; }
+    public int PendingUrlChangeCount { get; set; }
 
     // Related entities
     public Guid TaxGroupId { get; set; }
@@ -123,4 +126,13 @@ public class ProductRootDetailDto
 
     /// <summary>Optional subscription free trial days (P5.1).</summary>
     public int? SubscriptionTrialDays { get; set; }
+
+    /// <summary>Optional pre-configured Stripe Price ID (price_...) override for recurring billing.</summary>
+    public string? StripePriceId { get; set; }
+
+    /// <summary>Optional pre-configured PayPal Plan ID (P-...) override for recurring billing.</summary>
+    public string? PayPalPlanId { get; set; }
+
+    /// <summary>Optional pre-configured Braintree Plan ID for recurring billing (required for Braintree subscriptions).</summary>
+    public string? BraintreePlanId { get; set; }
 }

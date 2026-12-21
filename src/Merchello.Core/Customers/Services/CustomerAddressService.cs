@@ -1,8 +1,10 @@
+using Merchello.Core.Checkout.Services;
 using Merchello.Core.Customers.Dtos;
 using Merchello.Core.Customers.Factories;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Microsoft.EntityFrameworkCore;
@@ -14,6 +16,18 @@ public class CustomerAddressService(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     CustomerAddressFactory? addressFactory = null) : ICustomerAddressService
 {
+    private const int MaxLabelLength = 100;
+    private const int MaxNameLength = 200;
+    private const int MaxCompanyLength = 200;
+    private const int MaxAddressLineLength = 500;
+    private const int MaxTownCityLength = 200;
+    private const int MaxCountyStateLength = 200;
+    private const int MaxRegionCodeLength = 20;
+    private const int MaxPostalCodeLength = 20;
+    private const int MaxCountryLength = 100;
+    private const int MaxCountryCodeLength = 10;
+    private const int MaxPhoneLength = 50;
+
     private readonly CustomerAddressFactory _addressFactory = addressFactory ?? new CustomerAddressFactory();
 
     public async Task<List<CustomerAddressDto>> GetByCustomerIdAsync(
@@ -54,25 +68,58 @@ public class CustomerAddressService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<CustomerAddressDto>();
+        var normalizedCountryCode = dto.CountryCode?.Trim().ToUpperInvariant() ?? string.Empty;
+        var postalOptional = IsPostalCodeOptional(normalizedCountryCode);
+
         if (string.IsNullOrWhiteSpace(dto.Name) ||
             string.IsNullOrWhiteSpace(dto.AddressOne) ||
             string.IsNullOrWhiteSpace(dto.TownCity) ||
-            string.IsNullOrWhiteSpace(dto.PostalCode) ||
-            string.IsNullOrWhiteSpace(dto.CountryCode))
+            string.IsNullOrWhiteSpace(normalizedCountryCode) ||
+            (!postalOptional && string.IsNullOrWhiteSpace(dto.PostalCode)))
         {
-            result.AddErrorMessage("Name, street address, city, postal code, and country code are required.");
+            result.AddErrorMessage(postalOptional
+                ? "Name, street address, city, and country code are required."
+                : "Name, street address, city, postal code, and country code are required.");
+            return result;
+        }
+
+        if (ValidateMaxLengths(
+                dto.Label,
+                dto.Name,
+                dto.Company,
+                dto.AddressOne,
+                dto.AddressTwo,
+                dto.TownCity,
+                dto.CountyState,
+                dto.RegionCode,
+                dto.PostalCode,
+                dto.Country,
+                dto.CountryCode,
+                dto.Phone) is { } lengthError)
+        {
+            result.AddErrorMessage(lengthError);
             return result;
         }
 
         CustomerAddress? created = null;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var ok = await scope.ExecuteWithContextAsync(async db =>
+            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
-                var customerExists = await db.Customers.AnyAsync(c => c.Id == customerId && !c.IsAnonymized, cancellationToken);
-                if (!customerExists)
+                var customer = await db.Customers
+                    .AsNoTracking()
+                    .Where(c => c.Id == customerId)
+                    .Select(c => new { c.IsAnonymized })
+                    .FirstOrDefaultAsync(cancellationToken);
+                if (customer == null)
                 {
                     result.AddErrorMessage("Customer not found.");
+                    return false;
+                }
+
+                if (customer.IsAnonymized)
+                {
+                    result.AddErrorMessage("Cannot modify addresses for an anonymized customer.");
                     return false;
                 }
 
@@ -83,20 +130,20 @@ public class CustomerAddressService(
 
                 created = _addressFactory.Create(
                     customerId,
-                    dto.Label?.Trim(),
+                    NullIfWhiteSpace(dto.Label),
                     dto.AddressType,
                     dto.IsDefault,
                     dto.Name.Trim(),
-                    dto.Company?.Trim(),
+                    NullIfWhiteSpace(dto.Company),
                     dto.AddressOne.Trim(),
-                    dto.AddressTwo?.Trim(),
+                    NullIfWhiteSpace(dto.AddressTwo),
                     dto.TownCity.Trim(),
-                    dto.CountyState?.Trim(),
-                    dto.RegionCode?.Trim().ToUpperInvariant(),
-                    dto.PostalCode.Trim(),
-                    string.IsNullOrWhiteSpace(dto.Country) ? dto.CountryCode.Trim().ToUpperInvariant() : dto.Country.Trim(),
-                    dto.CountryCode.Trim().ToUpperInvariant(),
-                    dto.Phone?.Trim());
+                    NullIfWhiteSpace(dto.CountyState),
+                    NullIfWhiteSpace(dto.RegionCode)?.ToUpperInvariant(),
+                    dto.PostalCode?.Trim() ?? string.Empty,
+                    string.IsNullOrWhiteSpace(dto.Country) ? normalizedCountryCode : dto.Country.Trim(),
+                    normalizedCountryCode,
+                    NullIfWhiteSpace(dto.Phone));
 
                 db.CustomerAddresses.Add(created);
                 await db.SaveChangesAsync(cancellationToken);
@@ -124,17 +171,79 @@ public class CustomerAddressService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<CustomerAddressDto>();
+
+        if ((dto.Name != null && string.IsNullOrWhiteSpace(dto.Name)) ||
+            (dto.AddressOne != null && string.IsNullOrWhiteSpace(dto.AddressOne)) ||
+            (dto.TownCity != null && string.IsNullOrWhiteSpace(dto.TownCity)) ||
+            (dto.CountryCode != null && string.IsNullOrWhiteSpace(dto.CountryCode)))
+        {
+            result.AddErrorMessage("Name, street address, city, and country code cannot be empty.");
+            return result;
+        }
+
+        if (ValidateMaxLengths(
+                dto.Label,
+                dto.Name,
+                dto.Company,
+                dto.AddressOne,
+                dto.AddressTwo,
+                dto.TownCity,
+                dto.CountyState,
+                dto.RegionCode,
+                dto.PostalCode,
+                dto.Country,
+                dto.CountryCode,
+                dto.Phone) is { } lengthError)
+        {
+            result.AddErrorMessage(lengthError);
+            return result;
+        }
+
         CustomerAddress? updated = null;
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var ok = await scope.ExecuteWithContextAsync(async db =>
+            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
+                var customer = await db.Customers
+                    .AsNoTracking()
+                    .Where(c => c.Id == customerId)
+                    .Select(c => new { c.IsAnonymized })
+                    .FirstOrDefaultAsync(cancellationToken);
+                if (customer == null)
+                {
+                    result.AddErrorMessage("Customer not found.");
+                    return false;
+                }
+
+                if (customer.IsAnonymized)
+                {
+                    result.AddErrorMessage("Cannot modify addresses for an anonymized customer.");
+                    return false;
+                }
+
                 var existing = await db.CustomerAddresses
                     .FirstOrDefaultAsync(a => a.Id == addressId && a.CustomerId == customerId, cancellationToken);
                 if (existing == null)
                 {
                     result.AddErrorMessage("Address not found.");
+                    return false;
+                }
+
+                var nextCountryCode = dto.CountryCode != null
+                    ? dto.CountryCode.Trim().ToUpperInvariant()
+                    : existing.CountryCode;
+                var countryChanged = dto.CountryCode != null &&
+                    !string.Equals(existing.CountryCode, nextCountryCode, StringComparison.OrdinalIgnoreCase);
+                var nextPostalCode = dto.PostalCode != null
+                    ? dto.PostalCode.Trim()
+                    : existing.PostalCode;
+
+                if ((dto.PostalCode != null || dto.CountryCode != null) &&
+                    !IsPostalCodeOptional(nextCountryCode) &&
+                    string.IsNullOrWhiteSpace(nextPostalCode))
+                {
+                    result.AddErrorMessage("Postal code is required for the selected country.");
                     return false;
                 }
 
@@ -154,11 +263,22 @@ public class CustomerAddressService(
                 if (dto.AddressOne != null) existing.AddressOne = dto.AddressOne.Trim();
                 if (dto.AddressTwo != null) existing.AddressTwo = dto.AddressTwo.Trim();
                 if (dto.TownCity != null) existing.TownCity = dto.TownCity.Trim();
-                if (dto.CountyState != null) existing.CountyState = dto.CountyState.Trim();
-                if (dto.RegionCode != null) existing.CountyStateCode = dto.RegionCode.Trim().ToUpperInvariant();
-                if (dto.PostalCode != null) existing.PostalCode = dto.PostalCode.Trim();
-                if (dto.Country != null) existing.Country = dto.Country.Trim();
-                if (dto.CountryCode != null) existing.CountryCode = dto.CountryCode.Trim().ToUpperInvariant();
+
+                if (countryChanged)
+                {
+                    existing.CountyState = NullIfWhiteSpace(dto.CountyState);
+                    existing.CountyStateCode = NullIfWhiteSpace(dto.RegionCode)?.ToUpperInvariant();
+                    existing.Country = string.IsNullOrWhiteSpace(dto.Country) ? nextCountryCode : dto.Country.Trim();
+                }
+                else
+                {
+                    if (dto.CountyState != null) existing.CountyState = dto.CountyState.Trim();
+                    if (dto.RegionCode != null) existing.CountyStateCode = dto.RegionCode.Trim().ToUpperInvariant();
+                    if (dto.Country != null) existing.Country = dto.Country.Trim();
+                }
+
+                if (dto.PostalCode != null) existing.PostalCode = nextPostalCode;
+                if (dto.CountryCode != null) existing.CountryCode = nextCountryCode;
                 if (dto.Phone != null) existing.Phone = dto.Phone.Trim();
                 existing.DateUpdated = DateTime.UtcNow;
 
@@ -187,8 +307,14 @@ public class CustomerAddressService(
         CancellationToken cancellationToken = default)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        var deleted = await scope.ExecuteWithContextAsync(async db =>
+        var deleted = await scope.ExecuteWriteWithContextAsync(async db =>
         {
+            var customerActive = await db.Customers.AnyAsync(c => c.Id == customerId && !c.IsAnonymized, cancellationToken);
+            if (!customerActive)
+            {
+                return false;
+            }
+
             var existing = await db.CustomerAddresses
                 .FirstOrDefaultAsync(a => a.Id == addressId && a.CustomerId == customerId, cancellationToken);
             if (existing == null)
@@ -214,6 +340,55 @@ public class CustomerAddressService(
         Guid addressId,
         CancellationToken cancellationToken = default) =>
         await UpdateAsync(customerId, addressId, new UpdateCustomerAddressDto { IsDefault = true }, cancellationToken);
+
+    private static string? NullIfWhiteSpace(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static bool IsPostalCodeOptional(string? countryCode) =>
+        !string.IsNullOrWhiteSpace(countryCode) &&
+        CheckoutValidator.PostalCodeOptionalCountries.Contains(countryCode.Trim());
+
+    private static string? ValidateMaxLengths(
+        string? label,
+        string? name,
+        string? company,
+        string? addressOne,
+        string? addressTwo,
+        string? townCity,
+        string? countyState,
+        string? regionCode,
+        string? postalCode,
+        string? country,
+        string? countryCode,
+        string? phone)
+    {
+        if (label != null && label.Trim().Length > MaxLabelLength)
+            return $"Label cannot exceed {MaxLabelLength} characters.";
+        if (name != null && name.Trim().Length > MaxNameLength)
+            return $"Name cannot exceed {MaxNameLength} characters.";
+        if (company != null && company.Trim().Length > MaxCompanyLength)
+            return $"Company cannot exceed {MaxCompanyLength} characters.";
+        if (addressOne != null && addressOne.Trim().Length > MaxAddressLineLength)
+            return $"Address line 1 cannot exceed {MaxAddressLineLength} characters.";
+        if (addressTwo != null && addressTwo.Trim().Length > MaxAddressLineLength)
+            return $"Address line 2 cannot exceed {MaxAddressLineLength} characters.";
+        if (townCity != null && townCity.Trim().Length > MaxTownCityLength)
+            return $"City cannot exceed {MaxTownCityLength} characters.";
+        if (countyState != null && countyState.Trim().Length > MaxCountyStateLength)
+            return $"County / state cannot exceed {MaxCountyStateLength} characters.";
+        if (regionCode != null && regionCode.Trim().Length > MaxRegionCodeLength)
+            return $"Region code cannot exceed {MaxRegionCodeLength} characters.";
+        if (postalCode != null && postalCode.Trim().Length > MaxPostalCodeLength)
+            return $"Postal code cannot exceed {MaxPostalCodeLength} characters.";
+        if (country != null && country.Trim().Length > MaxCountryLength)
+            return $"Country cannot exceed {MaxCountryLength} characters.";
+        if (countryCode != null && countryCode.Trim().Length > MaxCountryCodeLength)
+            return $"Country code cannot exceed {MaxCountryCodeLength} characters.";
+        if (phone != null && phone.Trim().Length > MaxPhoneLength)
+            return $"Phone cannot exceed {MaxPhoneLength} characters.";
+
+        return null;
+    }
 
     private static async Task ClearConflictingDefaultsAsync(
         MerchelloDbContext db,

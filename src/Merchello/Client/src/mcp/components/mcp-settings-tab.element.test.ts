@@ -300,4 +300,70 @@ describe("mcp settings tab and api key modal", () => {
     const plaintextEl = modal.shadowRoot?.querySelector('[data-testid="plaintext-api-key"]');
     expect(plaintextEl?.textContent).toContain("mch_live_secret_once_9999");
   });
+
+  it("disables pending proposal mutation buttons without settingsWrite and emits validation errors for invalid MCP numeric limits", async () => {
+    getMcpProposalsMock.mockResolvedValue({
+      data: {
+        page: 1,
+        pageSize: 25,
+        totalItems: 1,
+        totalPages: 1,
+        items: [
+          {
+            id: "prop-1",
+            title: "Update Store Name",
+            summary: "Rename store",
+            actionKind: "store.update",
+            mode: "ReviewAndApply",
+            status: "Pending",
+            statusLabel: "Pending",
+            statusCssClass: "warning",
+            isExpired: false,
+            expiresAtUtc: "2027-01-01T00:00:00Z",
+          },
+        ],
+      },
+    });
+
+    const el = new MerchelloMcpSettingsTabElement();
+    el.canWriteSettings = false;
+    document.body.appendChild(el);
+    await flushRender(el);
+
+    const reviewBtn = el.shadowRoot?.querySelector<HTMLElement>(
+      'uui-button[label="Review and apply Update Store Name"]',
+    );
+    const cancelBtn = el.shadowRoot?.querySelector<HTMLElement>(
+      'uui-button[label="Cancel Update Store Name"]',
+    );
+    expect(reviewBtn?.hasAttribute("disabled")).toBe(true);
+    expect(cancelBtn?.hasAttribute("disabled")).toBe(true);
+
+    el.canWriteSettings = true;
+    await el.updateComplete;
+
+    const validationEvents: boolean[] = [];
+    el.addEventListener("mcp-validation-change", (e: Event) => {
+      validationEvents.push((e as CustomEvent<{ isValid: boolean }>).detail.isValid);
+    });
+
+    const quotaInput = el.shadowRoot?.querySelector<HTMLInputElement>(
+      'uui-input[label="Daily tool call quota"]',
+    );
+    expect(quotaInput).not.toBeNull();
+    quotaInput!.value = "5";
+    quotaInput!.dispatchEvent(new Event("input", { bubbles: true }));
+    await el.updateComplete;
+
+    expect(el.hasValidationErrors).toBe(true);
+    expect(validationEvents[validationEvents.length - 1]).toBe(false);
+    expect(el.shadowRoot?.querySelector(".field-error")?.getAttribute("role")).toBe("alert");
+
+    quotaInput!.value = "2500";
+    quotaInput!.dispatchEvent(new Event("input", { bubbles: true }));
+    await el.updateComplete;
+
+    expect(el.hasValidationErrors).toBe(false);
+    expect(validationEvents[validationEvents.length - 1]).toBe(true);
+  });
 });

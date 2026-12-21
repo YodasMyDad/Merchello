@@ -1,4 +1,5 @@
 using Merchello.Core.Locality.Models;
+using Merchello.Core.Warehouses.Models;
 
 namespace Merchello.Core.Warehouses.Services.Parameters;
 
@@ -14,5 +15,9 @@ public class UpdateWarehouseParameters
     public Dictionary<string, object>? ExtendedData { get; set; }
     public Guid? FulfilmentProviderConfigurationId { get; set; }
     public bool ShouldClearFulfilmentProviderId { get; set; }
+    public bool? AllowLocalPickup { get; set; }
+    public string? PickupInstructions { get; set; }
+    public string? ExpectedReadyTimeLabel { get; set; }
+    public List<WarehousePickupHoursEntry>? PickupOperatingHours { get; set; }
 }
 

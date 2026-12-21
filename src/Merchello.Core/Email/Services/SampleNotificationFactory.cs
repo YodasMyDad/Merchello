@@ -19,8 +19,14 @@ using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
+using Merchello.Core.Notifications.Return;
+using Merchello.Core.Notifications.Reviews;
 using Merchello.Core.Notifications.Shipment;
+using Merchello.Core.Notifications.Subscription;
+using Merchello.Core.Returns.Models;
+using Merchello.Core.Reviews.Models;
 using Merchello.Core.Shipping.Models;
+using Merchello.Core.Subscriptions.Models;
 
 namespace Merchello.Core.Email.Services;
 
@@ -118,6 +124,16 @@ public class SampleNotificationFactory : ISampleNotificationFactory
                 "sample-reset-token-abc123",
                 "https://example.com/reset-password?token=sample-reset-token-abc123",
                 DateTime.UtcNow.AddHours(1)),
+            [typeof(CustomerMarketingConfirmationRequestedNotification)] = () => new CustomerMarketingConfirmationRequestedNotification(
+                CreateSampleCustomer(),
+                "sample-confirm-token-abc123",
+                "https://example.com/marketing/confirm?token=sample-confirm-token-abc123",
+                DateTime.UtcNow.AddDays(7)),
+            [typeof(CustomerAccountActivationRequestedNotification)] = () => new CustomerAccountActivationRequestedNotification(
+                CreateSampleCustomer(),
+                "sample-activation-token-abc123",
+                "https://example.com/account/activate?token=sample-activation-token-abc123",
+                DateTime.UtcNow.AddDays(7)),
 
             // Inventory notifications
             [typeof(LowStockNotification)] = () => new LowStockNotification(
@@ -126,6 +142,19 @@ public class SampleNotificationFactory : ISampleNotificationFactory
                 "Sample Product",
                 3,
                 5),
+            [typeof(BackInStockNotification)] = () => new BackInStockNotification(
+                Guid.NewGuid(),
+                Guid.NewGuid(),
+                Guid.NewGuid(),
+                "Sample Hoodie",
+                "Large / Navy",
+                "HOOD-L-NVY",
+                "https://example.com/products/sample-hoodie",
+                "https://example.com/media/sample-hoodie.jpg",
+                "$49.99",
+                "customer@example.com",
+                "en-US",
+                "https://example.com/waitlist/unsubscribe?token=sample-token"),
 
             // Checkout notifications
             [typeof(CheckoutAbandonedNotification)] = () => new CheckoutAbandonedNotification(
@@ -209,8 +238,157 @@ public class SampleNotificationFactory : ISampleNotificationFactory
                 ShippingAmount = 10.00m,
                 Total = 142.00m,
                 CustomerEmail = "customer@example.com"
-            }, "https://example.com/checkout/draft/sample-token", DateTime.UtcNow.AddDays(7))
+            }, "https://example.com/checkout/draft/sample-token", DateTime.UtcNow.AddDays(7)),
+
+            // Review invitation notification
+            [typeof(ReviewInvitationEmailNotification)] = () => new ReviewInvitationEmailNotification(
+                new ReviewInvitation
+                {
+                    Id = Guid.NewGuid(),
+                    InvoiceId = Guid.NewGuid(),
+                    CustomerEmail = "customer@example.com",
+                    CustomerName = "Jane Doe",
+                    ScheduledForUtc = DateTime.UtcNow,
+                    TokenExpiresUtc = DateTime.UtcNow.AddDays(60)
+                },
+                "https://example.com/reviews/submit/sample-token",
+                "https://example.com/reviews/unsubscribe?token=sample-token",
+                "INV-10001",
+                [
+                    new ReviewInvitationProductItem
+                    {
+                        ProductRootId = Guid.NewGuid(),
+                        ProductName = "Sample Product",
+                        VariantSummary = "Large / Black",
+                        Sku = "SKU-001",
+                        ProductUrl = "https://example.com/products/sample-product"
+                    }
+                ]),
+
+            // Return (RMA) notifications
+            [typeof(ReturnRequestedNotification)] = () => new ReturnRequestedNotification(CreateSampleReturn(ReturnStatus.Requested)),
+            [typeof(ReturnApprovedNotification)] = () => new ReturnApprovedNotification(CreateSampleReturn(ReturnStatus.Approved)),
+            [typeof(ReturnRejectedNotification)] = () => new ReturnRejectedNotification(CreateSampleReturn(ReturnStatus.Rejected), "Item is outside the 30-day return window."),
+            [typeof(ReturnReceivedNotification)] = () => new ReturnReceivedNotification(CreateSampleReturn(ReturnStatus.Received)),
+            [typeof(ReturnRefundedNotification)] = () =>
+            {
+                var sampleReturn = CreateSampleReturn(ReturnStatus.Completed);
+                var refundPayment = CreateSampleRefundPayment(sampleReturn.Invoice!);
+                return new ReturnRefundedNotification(sampleReturn, sampleReturn.RefundAmount, refundPayment);
+            },
+            [typeof(ReturnStatusChangedNotification)] = () => new ReturnStatusChangedNotification(
+                CreateSampleReturn(ReturnStatus.InTransit),
+                ReturnStatus.Approved,
+                ReturnStatus.InTransit),
+
+            // Subscription notifications
+            [typeof(SubscriptionCreatedNotification)] = () => new SubscriptionCreatedNotification(CreateSampleSubscription(SubscriptionStatus.Active)),
+            [typeof(SubscriptionRenewedNotification)] = () => new SubscriptionRenewedNotification(CreateSampleSubscription(SubscriptionStatus.Active), CreateSampleInvoice()),
+            [typeof(SubscriptionPaymentFailedNotification)] = () => new SubscriptionPaymentFailedNotification(CreateSampleSubscription(SubscriptionStatus.PastDue), "Card declined by issuing bank"),
+            [typeof(SubscriptionTrialEndingNotification)] = () => new SubscriptionTrialEndingNotification(CreateSampleSubscription(SubscriptionStatus.Trialing)),
+            [typeof(SubscriptionPausedNotification)] = () => new SubscriptionPausedNotification(CreateSampleSubscription(SubscriptionStatus.Paused)),
+            [typeof(SubscriptionResumedNotification)] = () => new SubscriptionResumedNotification(CreateSampleSubscription(SubscriptionStatus.Active)),
+            [typeof(SubscriptionCancelledNotification)] = () => new SubscriptionCancelledNotification(CreateSampleSubscription(SubscriptionStatus.Active, cancelAtPeriodEnd: true), cancelAtPeriodEnd: true, reason: "Customer requested cancellation"),
+            [typeof(SubscriptionEndedNotification)] = () => new SubscriptionEndedNotification(CreateSampleSubscription(SubscriptionStatus.Ended))
         };
+    }
+
+    private Subscription CreateSampleSubscription(SubscriptionStatus status, bool cancelAtPeriodEnd = false)
+    {
+        var customer = CreateSampleCustomer();
+        var now = DateTime.UtcNow;
+        return new Subscription
+        {
+            Id = Guid.NewGuid(),
+            CustomerId = customer.Id,
+            Customer = customer,
+            ProductId = Guid.NewGuid(),
+            PlanName = "Monthly Coffee Roasters Club",
+            PaymentProviderAlias = "stripe",
+            ProviderSubscriptionId = "sub_sample_123456",
+            ProviderCustomerId = "cus_sample_123456",
+            Status = status,
+            BillingInterval = BillingInterval.Monthly,
+            BillingIntervalCount = 1,
+            Amount = 29.99m,
+            CurrencyCode = "USD",
+            AmountInStoreCurrency = 29.99m,
+            Quantity = 1,
+            HasTrial = status == SubscriptionStatus.Trialing,
+            TrialEndsAt = status == SubscriptionStatus.Trialing ? now.AddDays(3) : null,
+            CurrentPeriodStart = now.AddDays(-27),
+            CurrentPeriodEnd = now.AddDays(3),
+            NextBillingDate = status is SubscriptionStatus.Cancelled or SubscriptionStatus.Ended ? null : now.AddDays(3),
+            CancelAtPeriodEnd = cancelAtPeriodEnd,
+            CancelledAt = cancelAtPeriodEnd || status == SubscriptionStatus.Cancelled ? now : null,
+            EndedAt = status == SubscriptionStatus.Ended ? now : null,
+            IsPaused = status == SubscriptionStatus.Paused,
+            PausedAt = status == SubscriptionStatus.Paused ? now : null,
+            ResumeAt = status == SubscriptionStatus.Paused ? now.AddDays(14) : null,
+            DateCreated = now.AddMonths(-2),
+            DateUpdated = now
+        };
+    }
+
+    private Return CreateSampleReturn(ReturnStatus status)
+    {
+        var invoice = CreateSampleInvoice();
+        var reason = new ReturnReason
+        {
+            Id = Guid.NewGuid(),
+            Name = "Wrong size or fit",
+            Description = "Item did not fit as expected.",
+            IsActive = true,
+            SortOrder = 10
+        };
+        var returnId = Guid.NewGuid();
+        var ret = new Return
+        {
+            Id = returnId,
+            InvoiceId = invoice.Id,
+            Invoice = invoice,
+            CustomerId = invoice.CustomerId,
+            RmaNumber = "RMA-20260115-ABC123",
+            Status = status,
+            ReturnType = ReturnType.Refund,
+            CustomerNotes = "Ordered medium, need large instead.",
+            ApprovedBy = status >= ReturnStatus.Approved ? "Support Team" : null,
+            RejectionReason = status == ReturnStatus.Rejected ? "Item is outside the 30-day return window." : null,
+            Carrier = status is ReturnStatus.Approved or ReturnStatus.InTransit or ReturnStatus.Received or ReturnStatus.Completed ? "UPS" : null,
+            TrackingNumber = status is ReturnStatus.InTransit or ReturnStatus.Received or ReturnStatus.Completed ? "1Z999AA10123456784" : null,
+            RefundAmount = 49.99m,
+            RestockingFee = 0m,
+            CurrencyCode = invoice.CurrencyCode,
+            RefundAmountInStoreCurrency = 49.99m,
+            DateRequested = DateTime.UtcNow.AddDays(-2),
+            DateApproved = status >= ReturnStatus.Approved && status != ReturnStatus.Rejected ? DateTime.UtcNow.AddDays(-1) : null,
+            DateRejected = status == ReturnStatus.Rejected ? DateTime.UtcNow.AddDays(-1) : null,
+            DateReceived = status is ReturnStatus.Received or ReturnStatus.Processing or ReturnStatus.Completed ? DateTime.UtcNow.AddHours(-4) : null,
+            DateCompleted = status == ReturnStatus.Completed ? DateTime.UtcNow : null,
+            LineItems =
+            [
+                new ReturnLineItem
+                {
+                    Id = Guid.NewGuid(),
+                    ReturnId = returnId,
+                    OriginalLineItemId = Guid.NewGuid(),
+                    Sku = "TSHIRT-BLK-M",
+                    Name = "Classic T-Shirt - Black / Medium",
+                    QuantityRequested = 1,
+                    QuantityReceived = status is ReturnStatus.Received or ReturnStatus.Processing or ReturnStatus.Completed ? 1 : 0,
+                    QuantityRestocked = status == ReturnStatus.Completed ? 1 : 0,
+                    UnitPrice = 49.99m,
+                    RefundAmount = 49.99m,
+                    ReturnReasonId = reason.Id,
+                    ReturnReason = reason,
+                    Condition = status is ReturnStatus.Received or ReturnStatus.Processing or ReturnStatus.Completed
+                        ? ReturnLineItemCondition.New
+                        : ReturnLineItemCondition.Unknown,
+                    ShouldRestock = true
+                }
+            ]
+        };
+        return ret;
     }
 
     private MerchelloNotification? TryCreateViaReflection(Type notificationType)
@@ -409,6 +587,26 @@ public class SampleNotificationFactory : ISampleNotificationFactory
     private Shipment CreateSampleShipment(ShipmentStatus status)
     {
         var order = CreateSampleOrder();
+        var isPickup = status is ShipmentStatus.ReadyForPickup or ShipmentStatus.PickedUp;
+        var sampleWarehouse = new Warehouses.Models.Warehouse
+        {
+            Id = order.WarehouseId,
+            Name = "Flagship Store - Downtown",
+            Code = "MAIN-01",
+            AllowLocalPickup = true,
+            ExpectedReadyTimeLabel = "Usually ready in 2 hours",
+            PickupInstructions = "Bring your order confirmation email and photo ID to the customer service desk.",
+            Address = new Address
+            {
+                Name = "Flagship Store - Downtown",
+                AddressOne = "450 Market Street",
+                TownCity = "San Francisco",
+                CountyState = new CountyState { Name = "California", RegionCode = "CA" },
+                PostalCode = "94105",
+                Country = "United States",
+                CountryCode = "US"
+            }
+        };
 
         return new Shipment
         {
@@ -416,13 +614,18 @@ public class SampleNotificationFactory : ISampleNotificationFactory
             OrderId = order.Id,
             Order = order,
             WarehouseId = order.WarehouseId,
-            Address = CreateSampleAddress(),
-            TrackingNumber = "1Z999AA10123456784",
-            TrackingUrl = "https://www.ups.com/track?tracknum=1Z999AA10123456784",
-            Carrier = "UPS",
+            Warehouse = sampleWarehouse,
+            ShipmentType = isPickup ? ShipmentType.LocalPickup : ShipmentType.Parcel,
+            Address = isPickup ? sampleWarehouse.Address : CreateSampleAddress(),
+            TrackingNumber = isPickup ? null : "1Z999AA10123456784",
+            TrackingUrl = isPickup ? null : "https://www.ups.com/track?tracknum=1Z999AA10123456784",
+            Carrier = isPickup ? null : "UPS",
             Status = status,
             ShippedDate = status is ShipmentStatus.Shipped or ShipmentStatus.Delivered ? DateTime.UtcNow : null,
             ActualDeliveryDate = status == ShipmentStatus.Delivered ? DateTime.UtcNow : null,
+            ReadyForPickupDate = isPickup ? DateTime.UtcNow.AddHours(-2) : null,
+            PickedUpDate = status == ShipmentStatus.PickedUp ? DateTime.UtcNow : null,
+            PickedUpBy = status == ShipmentStatus.PickedUp ? "Jane Doe" : null,
             LineItems =
             [
                 new LineItem

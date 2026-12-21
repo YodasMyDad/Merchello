@@ -1,5 +1,7 @@
 using Merchello.Core.Auditing.Factories;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
@@ -8,7 +10,8 @@ namespace Merchello.Core.Mcp.Security;
 public class McpAuditService(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     AuditTrailEntryFactory auditTrailEntryFactory,
-    ILogger<McpAuditService> logger) : IMcpAuditService
+    ILogger<McpAuditService> logger,
+    IStoreContext? storeContext = null) : IMcpAuditService
 {
     public const string AuditSource = "mcp";
 
@@ -27,6 +30,7 @@ public class McpAuditService(
             var sanitizedData = SanitizeExtendedData(parameters.ExtendedData);
             var entry = auditTrailEntryFactory.Create(new CreateAuditTrailEntryParameters
             {
+                StoreId = storeContext?.GetStampStoreId(),
                 EntityType = parameters.EntityType,
                 EntityId = parameters.EntityId,
                 EntityReference = parameters.EntityReference != null
@@ -49,7 +53,7 @@ public class McpAuditService(
             }
 
             using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync(async db =>
+            await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 db.AuditTrailEntries.Add(entry);
                 await db.SaveChangesAsync(ct);

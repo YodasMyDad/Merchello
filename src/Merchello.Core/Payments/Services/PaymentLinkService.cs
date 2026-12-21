@@ -1,6 +1,7 @@
 using System.Globalization;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.Interfaces;
@@ -101,9 +102,9 @@ public class PaymentLinkService(
                 CurrencyCode = invoice.CurrencyCode
             });
 
-            if (paymentDetails.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Refunded)
+            if (paymentDetails.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack)
             {
-                crudResult.AddErrorMessage("Cannot create payment link for an already paid or refunded invoice.");
+                crudResult.AddErrorMessage("Cannot create payment link for an already paid, refunded, or charged back invoice.");
                 return;
             }
 
@@ -186,7 +187,7 @@ public class PaymentLinkService(
             string? saveBlockedError = null;
             using (var writeScope = efCoreScopeProvider.CreateScope())
             {
-                saveBlockedError = await writeScope.ExecuteWithContextAsync(async db =>
+                saveBlockedError = await writeScope.ExecuteWriteWithContextAsync(async db =>
                 {
                     var trackedInvoice = await db.Invoices
                         .Include(x => x.Payments)
@@ -205,9 +206,9 @@ public class PaymentLinkService(
                         CurrencyCode = trackedInvoice.CurrencyCode
                     });
 
-                    if (latestPaymentDetails.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Refunded)
+                    if (latestPaymentDetails.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack)
                     {
-                        return "Cannot create payment link for an already paid or refunded invoice.";
+                        return "Cannot create payment link for an already paid, refunded, or charged back invoice.";
                     }
 
                     if (latestPaymentDetails.Status == InvoicePaymentStatus.Authorized ||
@@ -339,19 +340,23 @@ public class PaymentLinkService(
             CurrencyCode = invoice.CurrencyCode
         });
 
-        var isPaid = paymentDetails.Status == InvoicePaymentStatus.Paid || paymentDetails.BalanceDue <= 0m;
-        var isRefunded = paymentDetails.Status is InvoicePaymentStatus.Refunded or InvoicePaymentStatus.PartiallyRefunded;
+        var isChargedBack = paymentDetails.Status == InvoicePaymentStatus.ChargedBack;
+        var isRefunded = paymentDetails.Status == InvoicePaymentStatus.Refunded;
+        var isPaid = !isChargedBack && !isRefunded &&
+                     (paymentDetails.Status == InvoicePaymentStatus.Paid || paymentDetails.BalanceDue <= 0m);
 
         // Check if there's a payment link stored
         var paymentUrl = GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkUrl);
-        if (string.IsNullOrEmpty(paymentUrl) || isRefunded)
+        if (string.IsNullOrEmpty(paymentUrl) || isRefunded || isChargedBack)
         {
-            if (isPaid || invoice.IsCancelled || isRefunded)
+            if (isPaid || invoice.IsCancelled || isRefunded || isChargedBack)
             {
                 return new PaymentLinkInfo
                 {
                     IsPaid = isPaid,
-                    IsCancelled = invoice.IsCancelled
+                    IsCancelled = invoice.IsCancelled,
+                    IsRefunded = isRefunded,
+                    IsChargedBack = isChargedBack
                 };
             }
 
@@ -463,7 +468,7 @@ public class PaymentLinkService(
             // Clear the payment link data in a short write scope
             using (var writeScope = efCoreScopeProvider.CreateScope())
             {
-                await writeScope.ExecuteWithContextAsync<bool>(async db =>
+                await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     var trackedInvoice = await db.Invoices
                         .ApplyStoreScope(storeContext, x => x.StoreId)

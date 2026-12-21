@@ -59,7 +59,14 @@
     "estimatedAbbrev": "amc.",
     "calculatedAtCheckout": "Cyfrifir wrth y ddesg dalu",
     "addSelected": "Ychwanegu'r Dewis",
-    "addSelectedCount": "Ychwanegu'r Dewis (%0%)"
+    "addSelectedCount": "Ychwanegu'r Dewis (%0%)",
+    "searchEntityProduct": "Cynnyrch",
+    "searchEntityOrder": "Archeb",
+    "searchEntityCustomer": "Cwsmer",
+    "searchEntityDiscount": "Gostyngiad",
+    "searchEntityDraftOrder": "Archeb Drafft",
+    "searchFailedHeadline": "Methodd y chwiliad",
+    "searchFailedMessage": "Methu chwilio Merchello ar hyn o bryd."
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Methodd â llwytho trosolwg y siop.",
@@ -443,7 +450,10 @@
     "colWebhookUrl": "URL Webhook y Siop",
     "storeOverride": "Diystyriad Siop",
     "inheritsGlobal": "Yn Etifeddu Byd-eang",
-    "copyWebhookUrl": "Copïo URL webhook"
+    "copyWebhookUrl": "Copïo URL webhook",
+    "discardInspectorUnsavedContent": "Mae gennych newidiadau heb eu cadw ar gyfer %0%. Bydd parhau yn eu taflu.",
+    "domainRowValidationError": "Rhaid i bob rhwymiad parth bennu o leiaf Enw Gwesteiwr, Rhagddodiad Llwybr, neu Wraidd Safle Umbraco. Tynnwch unrhyw resi gwag neu rai diwylliant-yn-unig cyn cadw.",
+    "unnamedWarehouse": "Warws heb enw"
   },
   "merchelloHealthChecks": {
     "notChecked": "Heb ei wirio",

@@ -226,6 +226,30 @@ export function getSafeHttpUrl(url: string | null | undefined): string | null {
 }
 
 /**
+ * Validates and returns a safe http(s) URL or strict single-leading-slash relative path
+ * (e.g., "/api/merchello/storefront/reviews/photos/tok" or "/media/..."), blocking
+ * javascript:, data:, vbscript:, protocol-relative //, backslashes, whitespace, and control chars.
+ */
+export function getSafeHttpOrRelativeUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("/")) {
+    if (trimmed.startsWith("//") || trimmed.startsWith("/\\") || trimmed.includes("\\")) {
+      return null;
+    }
+    for (let i = 0; i < trimmed.length; i++) {
+      const code = trimmed.charCodeAt(i);
+      if (code <= 0x20 || code === 0x7f) {
+        return null;
+      }
+    }
+    return trimmed;
+  }
+  return getSafeHttpUrl(trimmed);
+}
+
+/**
  * Formats a Date into a local YYYY-MM-DD string suitable for <input type="date">.
  */
 export function formatLocalDateInput(date: Date): string {

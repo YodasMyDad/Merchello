@@ -1,14 +1,42 @@
 ﻿@inherits Umbraco.Cms.Web.Common.Views.UmbracoViewPage<Basket>
+@using System.Globalization
 @using System.Text.Json
+@using Merchello.Core.Localization.Services.Interfaces
 @using Merchello.Core.Storefront.Dtos
 @using Merchello.Site.Shared.Helpers
+@inject ICheckoutLocalizationService CheckoutLocalizationService
 @{
     Layout = "Website.cshtml";
     var basketData = (StorefrontBasketDto)ViewBag.BasketData;
     var itemMeta = ViewBag.BasketItemMeta as Dictionary<string, object> ?? new Dictionary<string, object>();
+    var currentCulture = CultureInfo.CurrentUICulture.Name;
+    var localizedStrings = await CheckoutLocalizationService.GetLocalizedStringsAsync(currentCulture, Context.RequestAborted);
+    var basketStrings = new Dictionary<string, string>
+    {
+        ["preOrder"] = localizedStrings.GetValueOrDefault("checkout.preOrder", "Pre-Order"),
+        ["preOrderExpected"] = localizedStrings.GetValueOrDefault("checkout.preOrderExpected", "Pre-Order — Expected {0}"),
+        ["backorder"] = localizedStrings.GetValueOrDefault("checkout.backorder", "Backorder"),
+        ["availableOnBackorder"] = localizedStrings.GetValueOrDefault("checkout.availableOnBackorder", "Available on Backorder"),
+        ["backorderExpected"] = localizedStrings.GetValueOrDefault("checkout.backorderExpected", "Backorder — Expected {0}"),
+        ["backorderOrderNotice"] = localizedStrings.GetValueOrDefault("checkout.backorderOrderNotice", "One or more items in your order are on backorder or pre-order and will ship as soon as stock arrives."),
+        ["thenRecurring"] = localizedStrings.GetValueOrDefault("cart.thenRecurring", "then {0}"),
+        ["pendingDiscountCodeNotice"] = localizedStrings.GetValueOrDefault("checkout.pendingDiscountCodeNotice", "Discount code \"{0}\" will apply automatically once eligibility requirements are met."),
+        ["dismissPendingDiscountAria"] = localizedStrings.GetValueOrDefault("checkout.dismissPendingDiscountAria", "Dismiss discount code notice"),
+        ["discountCodePlaceholder"] = localizedStrings.GetValueOrDefault("cart.discountCodePlaceholder", "Discount code"),
+        ["apply"] = localizedStrings.GetValueOrDefault("cart.apply", "Apply"),
+        ["applying"] = localizedStrings.GetValueOrDefault("checkout.applying", "Applying..."),
+        ["discountCodeApplied"] = localizedStrings.GetValueOrDefault("checkout.discountCodeApplied", "Discount code \"{0}\" applied."),
+        ["discountCodeNotCombined"] = localizedStrings.GetValueOrDefault("checkout.discountCodeNotCombined", "Discount code \"{0}\" could not be applied with your current discounts."),
+        ["discountInvalid"] = localizedStrings.GetValueOrDefault("checkout.discountInvalid", "Invalid or inapplicable discount code."),
+        ["discountRemoved"] = localizedStrings.GetValueOrDefault("checkout.discountRemoved", "Discount removed."),
+        ["discountRemoveError"] = localizedStrings.GetValueOrDefault("checkout.discountRemoveError", "Unable to remove discount."),
+        ["removeDiscountAria"] = localizedStrings.GetValueOrDefault("checkout.removeDiscountAria", "Remove discount {0}"),
+        ["autoLabel"] = localizedStrings.GetValueOrDefault("checkout.auto", "Auto")
+    };
     var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     var configJson = JsonSerializer.Serialize(basketData, jsonOptions);
     var itemMetaJson = JsonSerializer.Serialize(itemMeta, jsonOptions);
+    var stringsJson = JsonSerializer.Serialize(new { culture = currentCulture, strings = basketStrings }, jsonOptions);
 
     var root = StorefrontSiteHelper.ResolveSiteRoot(Context, Umbraco, Model);
     var homeUrl = StorefrontSiteHelper.ResolveHomeUrl(Context, root);
@@ -21,6 +49,7 @@
 
 <script type="application/json" id="basket-page-config">@Html.Raw(configJson.Replace("</", "<\\/"))</script>
 <script type="application/json" id="basket-item-meta">@Html.Raw(itemMetaJson.Replace("</", "<\\/"))</script>
+<script type="application/json" id="basket-page-strings">@Html.Raw(stringsJson.Replace("</", "<\\/"))</script>
 
 <div x-data="basketPage()" class="basket-page">
     <div class="visually-hidden" role="status" aria-live="polite" x-text="liveMessage"></div>
@@ -31,6 +60,17 @@
             <li class="breadcrumb-item active" aria-current="page">Basket</li>
         </ol>
     </nav>
+
+    <!-- Pending Shareable Discount Code Banner -->
+    <template x-if="pendingDiscountCode && !pendingDiscountDismissed">
+        <div class="alert alert-info d-flex align-items-center justify-content-between gap-2 py-2 px-3 mb-3 small" role="status">
+            <span x-text="formattedPendingDiscountNotice"></span>
+            <button type="button"
+                    class="btn-close btn-sm flex-shrink-0"
+                    :aria-label="dismissPendingDiscountAria"
+                    @@click="dismissPendingDiscount()"></button>
+        </div>
+    </template>
 
     <!-- Empty Basket State -->
     <template x-if="isEmpty">
@@ -124,6 +164,17 @@
             </div>
         </section>
 
+        <!-- Backorder / Pre-Order Disclosure Banner -->
+        <template x-if="allItemsAvailable && hasBackorderOrPreOrderItems">
+            <div class="site-alert site-alert-warning mb-4" role="status">
+                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" class="flex-shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9" />
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 7v5l3 2" />
+                </svg>
+                <div x-text="backorderOrderNotice"></div>
+            </div>
+        </template>
+
         <!-- Availability Warning Banner -->
         <template x-if="!allItemsAvailable">
             <div class="site-alert site-alert-warning mb-4" role="alert">
@@ -177,6 +228,24 @@
                                                     <template x-if="item.isAutoAdded">
                                                         <span class="basket-auto-badge">Optional add-on</span>
                                                     </template>
+                                                    <template x-if="item.isSubscription">
+                                                        <span class="badge bg-primary-subtle text-primary-emphasis border border-primary-subtle">
+                                                            <span x-text="item.sellingPlanName
+                                                                ? item.sellingPlanName
+                                                                : ((item.subscriptionBillingIntervalCount && item.subscriptionBillingIntervalCount > 1)
+                                                                    ? ('Every ' + item.subscriptionBillingIntervalCount + ' ' + ({Daily:'days',Weekly:'weeks',Monthly:'months',Yearly:'years'}[item.subscriptionBillingInterval || 'Monthly'] || 'months'))
+                                                                    : (item.subscriptionBillingInterval || 'Monthly') + ' Subscription')"></span>
+                                                        </span>
+                                                    </template>
+                                                    <template x-if="item.isSubscription && item.subscriptionTrialDays && item.subscriptionTrialDays > 0">
+                                                        <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle"
+                                                              x-text="item.subscriptionTrialDays + '-day free trial'"></span>
+                                                    </template>
+                                                    <template x-if="isItemAvailable(item.id) && getBackorderLabel(item)">
+                                                        <span class="badge"
+                                                              style="background-color: #8a6500; color: #ffffff;"
+                                                              x-text="getBackorderLabel(item)"></span>
+                                                    </template>
                                                 </div>
 
                                                 <template x-if="item.selectedOptions && item.selectedOptions.length > 0">
@@ -187,10 +256,28 @@
                                                     </div>
                                                 </template>
 
+                                                <template x-if="item.customProperties && Object.keys(item.customProperties).length > 0">
+                                                    <div class="basket-item-options">
+                                                        <template x-for="entry in getCustomPropertyEntries(item)" :key="entry.key">
+                                                            <span class="basket-option-chip" :title="entry.isTruncated ? entry.fullValue : null">
+                                                                <template x-if="!entry.isTruncated">
+                                                                    <span x-text="entry.label + ': ' + entry.value"></span>
+                                                                </template>
+                                                                <template x-if="entry.isTruncated">
+                                                                    <details class="basket-option-chip-details">
+                                                                        <summary x-text="entry.label + ': ' + entry.value"></summary>
+                                                                        <span class="basket-option-chip-full" x-text="entry.fullValue"></span>
+                                                                    </details>
+                                                                </template>
+                                                            </span>
+                                                        </template>
+                                                    </div>
+                                                </template>
+
                                                 <template x-for="addon in getAddonsForProduct(item.id, item.sku)" :key="addon.id">
                                                     <div class="basket-item-addon">
                                                         <span x-text="addon.name"></span>
-                                                        <span class="ms-1" x-text="'(+' + (addon.formattedDisplayUnitPriceWithAddons || addon.formattedDisplayUnitPrice || addon.formattedUnitPrice || '') + ')'"></span>
+                                                        <span class="ms-1" x-show="formatAddonPrice(addon)" x-text="formatAddonPrice(addon)"></span>
                                                     </div>
                                                 </template>
 
@@ -205,7 +292,10 @@
 
                                             <div class="basket-item-price-block">
                                                 <div class="basket-item-total" x-text="item.formattedDisplayLineTotalWithAddons || item.formattedDisplayLineTotal"></div>
-                                                <div class="basket-item-unit" x-show="item.quantity > 1" x-text="(item.formattedDisplayUnitPriceWithAddons || item.formattedDisplayUnitPrice) + ' each'"></div>
+                                                <template x-if="item.isZeroUpfrontTrial && item.formattedDisplayRecurringLineTotal">
+                                                    <div class="basket-item-unit text-muted" x-text="formatThenRecurring(item.formattedDisplayRecurringLineTotal)"></div>
+                                                </template>
+                                                <div class="basket-item-unit" x-show="item.quantity > 1 && !item.isZeroUpfrontTrial" x-text="(item.formattedDisplayUnitPriceWithAddons || item.formattedDisplayUnitPrice) + ' each'"></div>
                                             </div>
                                         </div>
 
@@ -402,6 +492,57 @@
                     <p class="order-summary-tax-note"
                        x-show="displayPricesIncTax && taxIncludedMessage"
                        x-text="taxIncludedMessage"></p>
+
+                    <!-- Applied Discounts & Promo Code Entry -->
+                    <div class="basket-discounts-section mt-3 pt-3 border-top">
+                        <template x-if="appliedDiscounts.length > 0">
+                            <div class="d-flex flex-wrap gap-2 mb-2" role="list" aria-label="Applied discounts">
+                                <template x-for="disc in appliedDiscounts" :key="disc.id">
+                                    <span class="badge rounded-pill bg-success-subtle text-success-emphasis border border-success-subtle d-inline-flex align-items-center gap-1 py-1 px-2"
+                                          role="listitem">
+                                        <span x-text="disc.code || disc.name"></span>
+                                        <template x-if="disc.formattedAmount">
+                                            <span class="fw-semibold" x-text="'-' + disc.formattedAmount"></span>
+                                        </template>
+                                        <template x-if="disc.isAutomatic">
+                                            <span class="text-uppercase opacity-75" style="font-size: 0.7em;" x-text="autoLabel"></span>
+                                        </template>
+                                        <template x-if="!disc.isAutomatic">
+                                            <button type="button"
+                                                    class="btn-close ms-1"
+                                                    style="font-size: 0.55rem;"
+                                                    :disabled="removingDiscountId === disc.id || isApplyingDiscount"
+                                                    :aria-label="formatRemoveDiscountAria(disc)"
+                                                    @@click="removeDiscount(disc)"></button>
+                                        </template>
+                                    </span>
+                                </template>
+                            </div>
+                        </template>
+
+                        <form class="input-group input-group-sm" @@submit.prevent="applyDiscountCode()">
+                            <label for="basketDiscountCode" class="visually-hidden" x-text="discountCodePlaceholder">Discount code</label>
+                            <input id="basketDiscountCode"
+                                   type="text"
+                                   class="form-control"
+                                   autocomplete="off"
+                                   :placeholder="discountCodePlaceholder"
+                                   x-model="discountCodeInput"
+                                   :disabled="isApplyingDiscount" />
+                            <button type="submit"
+                                    class="btn btn-outline-dark"
+                                    :disabled="isApplyingDiscount || !discountCodeInput.trim()">
+                                <span x-text="isApplyingDiscount ? applyingLabel : applyLabel">Apply</span>
+                            </button>
+                        </form>
+
+                        <template x-if="discountMessage">
+                            <div class="small mt-2"
+                                 :class="discountMessageType === 'error' ? 'text-danger' : 'text-success'"
+                                 :role="discountMessageType === 'error' ? 'alert' : 'status'"
+                                 x-text="discountMessage"></div>
+                        </template>
+                    </div>
 
                     <a href="@checkoutUrl"
                        class="btn btn-primary btn-lg w-100 mt-3"

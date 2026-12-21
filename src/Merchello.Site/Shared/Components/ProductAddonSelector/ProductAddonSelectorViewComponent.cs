@@ -30,11 +30,22 @@ public class ProductAddonSelectorViewComponent(
 
         var displayContext = await storefrontContext.GetDisplayContextAsync();
         var uiType = option.OptionUiAlias ?? "checkbox";
+        var propertyKey = !string.IsNullOrWhiteSpace(option.Alias)
+            ? option.Alias.Trim()
+            : (!string.IsNullOrWhiteSpace(option.Name) ? option.Name.Trim() : option.Id.ToString("N"));
 
         var model = new ProductAddonSelectorViewModel
         {
             OptionId = option.Id.ToString(),
+            PropertyKey = propertyKey,
             Name = option.Name ?? "Add-on",
+            InputType = option.InputType,
+            MaxLength = option.MaxLength,
+            ValidationRegex = option.ValidationRegex,
+            AllowedFileExtensions = option.AllowedFileExtensions is { Count: > 0 }
+                ? option.AllowedFileExtensions.ToList()
+                : [],
+            MaxFileSizeBytes = option.MaxFileSizeBytes,
             UiType = uiType,
             UseSwiper = option.ProductOptionValues.Count > 6,
             IsMultiSelect = option.IsMultiSelect,

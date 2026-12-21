@@ -49,4 +49,10 @@ public class StockAdjustedNotification(
     /// Optional reason for the adjustment.
     /// </summary>
     public string? Reason { get; } = reason;
+
+    /// <summary>
+    /// True when stock tracking transitioned from enabled to disabled (unlimited availability),
+    /// allowing awaiting-stock backorders at this warehouse to promote even without a numeric stock increase.
+    /// </summary>
+    public bool TrackStockDisabled { get; init; }
 }

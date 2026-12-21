@@ -272,6 +272,11 @@ public class UpgradeApiController(
     [ProducesResponseType<GenerateDownloadSecretResultDto>(StatusCodes.Status200OK)]
     public IActionResult GenerateDownloadTokenSecret()
     {
+        if (!IsUpgradeAdministrator())
+        {
+            return Forbid();
+        }
+
         var secret = upgradeAssistantService.GenerateDownloadTokenSecret();
         return Ok(secret);
     }

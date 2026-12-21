@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { getWebhookDeliveries, retryDelivery } = vi.hoisted(() => ({
+const { getWebhookDeliveries, retryDelivery, updateWebhookSubscription } = vi.hoisted(() => ({
   getWebhookDeliveries: vi.fn(),
   retryDelivery: vi.fn(),
+  updateWebhookSubscription: vi.fn(),
 }));
 
 vi.mock("@umbraco-cms/backoffice/external/lit", () => {
@@ -51,6 +52,7 @@ vi.mock("@api/merchello-api.js", () => ({
   MerchelloApi: {
     getWebhookDeliveries,
     retryDelivery,
+    updateWebhookSubscription,
     getWebhookTopicsByCategory: vi.fn().mockResolvedValue({ data: [] }),
     deleteWebhookSubscription: vi.fn().mockResolvedValue({}),
   },
@@ -138,5 +140,25 @@ describe("webhook detail element", () => {
         ],
       }),
     );
+  });
+
+  it("re-enables an auto-disabled webhook subscription via updateWebhookSubscription", async () => {
+    const element = new MerchelloWebhookDetailElement();
+    (element as any)._initializeSettings = vi.fn().mockResolvedValue(undefined);
+    element.connectedCallback();
+    (element as any)._subscription = {
+      id: "sub-breaker",
+      name: "Dead Endpoint",
+      isActive: false,
+      isAutoDisabled: true,
+      consecutiveFailures: 10,
+      autoDisabledAtUtc: "2026-12-19T10:00:00Z",
+      autoDisabledReason: "Auto-disabled after 10 consecutive failures.",
+    };
+    updateWebhookSubscription.mockResolvedValueOnce({ data: { id: "sub-breaker", isActive: true, isAutoDisabled: false } });
+
+    await (element as any)._handleReEnable();
+
+    expect(updateWebhookSubscription).toHaveBeenCalledWith("sub-breaker", { isActive: true });
   });
 });

@@ -4,11 +4,15 @@ using System.Text.Json;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.DataSync.Dtos;
 using Merchello.Core.DataSync.Factories;
 using Merchello.Core.DataSync.Models;
 using Merchello.Core.DataSync.Services.Interfaces;
 using Merchello.Core.DataSync.Services.Parameters;
+using Merchello.Core.Markets.Dtos;
+using Merchello.Core.Markets.Models;
+using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
@@ -39,7 +43,9 @@ public class ProductDataSyncProcessor(
     DataSyncRunRecordFactory recordFactory,
     ILogger<ProductDataSyncProcessor> logger,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : IDataSyncEntityProcessor
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IMarketService? marketService = null,
+    IPriceListService? priceListService = null) : IDataSyncEntityProcessor
 {
     private const string NoTaxGroupName = "No Tax";
     private const string ShopifyHandleKey = "Shopify:Handle";
@@ -48,6 +54,9 @@ public class ProductDataSyncProcessor(
     private const string ShopifyTypeKey = "Shopify:Type";
     private const string ShopifyProductCategoryKey = "Shopify:ProductCategory";
     private const string ShopifyCollectionKey = "Shopify:Collection";
+    private const string ShopifyRequiresShippingKey = "Shopify:RequiresShipping";
+    internal const string MarketPriceHeaderPrefix = "Price / ";
+    internal const string MarketCompareAtPriceHeaderPrefix = "Compare At Price / ";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -106,6 +115,8 @@ public class ProductDataSyncProcessor(
         var folderCache = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var mediaCache = new Dictionary<string, Guid?>(StringComparer.OrdinalIgnoreCase);
         var rootIdsByShopifyHandle = await LoadExistingRootsByShopifyHandleAsync(ct);
+        var marketPriceTargets = await ResolveMarketPriceColumnsAsync(context, result, ct);
+        var marketPriceEntriesByList = new Dictionary<Guid, List<UpsertPriceListEntryDto>>();
         var localizedBodyImagesTotal = 0;
         var variantsSyncedTotal = 0;
 
@@ -132,6 +143,8 @@ public class ProductDataSyncProcessor(
                     mediaCache,
                     rootIdsByShopifyHandle,
                     allowedProductRootIds,
+                    marketPriceTargets,
+                    marketPriceEntriesByList,
                     result,
                     ct);
 
@@ -179,9 +192,37 @@ public class ProductDataSyncProcessor(
             }
         }
 
+        var marketPriceEntriesSynced = 0;
+        if (priceListService != null && marketPriceEntriesByList.Count > 0)
+        {
+            foreach (var (priceListId, entries) in marketPriceEntriesByList)
+            {
+                if (entries.Count == 0)
+                {
+                    continue;
+                }
+
+                var upsertRes = await priceListService.UpsertEntriesAsync(priceListId, entries, ct);
+                if (upsertRes.Success)
+                {
+                    marketPriceEntriesSynced += upsertRes.ResultObject?.Count ?? entries.Count;
+                }
+                else
+                {
+                    result.Issues.Add(issueFactory.Create(
+                        context.Run.Id,
+                        DataSyncIssueSeverity.Warning,
+                        DataSyncStage.Import,
+                        "market_price_list_upsert_failed",
+                        $"Failed saving market price entries for price list {priceListId}: {string.Join("; ", upsertRes.Messages.Select(m => m.Message))}"));
+                }
+            }
+        }
+
         result.SummaryMetrics["VariantsSynced"] = variantsSyncedTotal;
         result.SummaryMetrics["BodyHtmlImagesLocalized"] = localizedBodyImagesTotal;
         result.SummaryMetrics["RedirectsGenerated"] = result.RedirectRows.Count;
+        result.SummaryMetrics["MarketPriceListEntriesSynced"] = marketPriceEntriesSynced;
         return result;
     }
 
@@ -298,6 +339,8 @@ public class ProductDataSyncProcessor(
                             .ThenInclude(p => p.ProductWarehouses)
                         .Include(r => r.ProductType)
                         .Include(r => r.Collections)
+                        .Include(r => r.ProductRootTags)
+                            .ThenInclude(prt => prt.ProductTag)
                         .Include(r => r.TaxGroup)
                         .AsSplitQuery();
 
@@ -366,8 +409,15 @@ public class ProductDataSyncProcessor(
             .ToList();
 
         var rowCount = Math.Max(1, Math.Max(variants.Count, rootImages.Count));
-        var vendor = root.ShoppingFeedBrand ?? GetExtendedString(root.ExtendedData, ShopifyVendorKey);
-        var tags = GetExtendedString(root.ExtendedData, ShopifyTagsKey);
+        var vendor = root.Vendor ?? root.ShoppingFeedBrand ?? GetExtendedString(root.ExtendedData, ShopifyVendorKey);
+        var normalizedTags = root.ProductRootTags
+            .Where(prt => prt.ProductTag != null && !string.IsNullOrWhiteSpace(prt.ProductTag.Name))
+            .Select(prt => prt.ProductTag.Name)
+            .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var tags = normalizedTags.Count > 0
+            ? string.Join(", ", normalizedTags)
+            : GetExtendedString(root.ExtendedData, ShopifyTagsKey);
         var collections = string.Join(", ", root.Collections.Select(c => c.Name).Where(n => !string.IsNullOrWhiteSpace(n)));
 
         for (var i = 0; i < rowCount; i++)
@@ -387,8 +437,13 @@ public class ProductDataSyncProcessor(
                 row["Type"] = root.ProductType?.Name;
                 row["Collection"] = collections;
                 row["Tags"] = tags;
-                row["Published"] = anyAvailable ? "true" : "false";
-                row["Status"] = anyAvailable ? "active" : "draft";
+                row["Status"] = root.Status switch
+                {
+                    ProductStatus.Archived => "archived",
+                    ProductStatus.Draft => "draft",
+                    _ => "active"
+                };
+                row["Published"] = root.Status == ProductStatus.Active && anyAvailable ? "true" : "false";
                 row["SEO Title"] = root.PageTitle;
                 row["SEO Description"] = root.MetaDescription;
                 row["Google Shopping / Google Product Category"] = root.GoogleShoppingFeedCategory;
@@ -442,9 +497,10 @@ public class ProductDataSyncProcessor(
                 row["Variant Weight Unit"] = "g";
                 row["Variant Inventory Tracker"] = tracked ? "merchello" : string.Empty;
                 row["Variant Inventory Qty"] = totalStock.ToString(CultureInfo.InvariantCulture);
-                row["Variant Price"] = v.Price.ToString("0.00", CultureInfo.InvariantCulture);
-                row["Variant Compare At Price"] = v.OnSale && v.PreviousPrice.HasValue
-                    ? v.PreviousPrice.Value.ToString("0.00", CultureInfo.InvariantCulture)
+                var exportSale = v.GetEffectiveSalePricing();
+                row["Variant Price"] = exportSale.EffectivePrice.ToString("0.00", CultureInfo.InvariantCulture);
+                row["Variant Compare At Price"] = exportSale.IsOnSale && exportSale.CompareAtPrice.HasValue
+                    ? exportSale.CompareAtPrice.Value.ToString("0.00", CultureInfo.InvariantCulture)
                     : null;
                 row["Variant Requires Shipping"] = root.IsDigitalProduct ? "false" : "true";
                 row["Variant Taxable"] = (root.TaxGroup?.TaxPercentage ?? 0m) > 0m ? "true" : "false";
@@ -480,6 +536,8 @@ public class ProductDataSyncProcessor(
         Dictionary<string, Guid?> mediaCache,
         Dictionary<string, Guid> rootIdsByShopifyHandle,
         HashSet<Guid>? allowedProductRootIds,
+        List<ResolvedMarketPriceColumn> marketPriceTargets,
+        Dictionary<Guid, List<UpsertPriceListEntryDto>> marketPriceEntriesByList,
         DataSyncProcessingResult result,
         CancellationToken ct)
     {
@@ -537,10 +595,12 @@ public class ProductDataSyncProcessor(
             vendor = DataSyncHelpers.Truncate(vendor, 150);
         }
 
-        // Inherit Published & Status from row 1 onto all variants
-        var statusStr = rows.Select(r => r.Get("Status")).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s))?.ToLowerInvariant();
+        // Inherit Published & Status from row 1 onto all variants and preserve ProductRoot.Status (Draft / Active / Archived)
+        var statusStr = rows.Select(r => r.Get("Status")).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s))?.Trim().ToLowerInvariant();
+        var explicitStatus = ParseProductStatus(statusStr);
+        var effectiveStatus = explicitStatus ?? existingRoot?.Status ?? ProductStatus.Active;
         var publishedDefault = rows.Select(r => r.GetBool("Published")).FirstOrDefault(b => b.HasValue) ?? true;
-        var isPublishedRoot = publishedDefault && statusStr is not ("draft" or "archived");
+        var isPublishedRoot = publishedDefault && effectiveStatus == ProductStatus.Active;
 
         // Resolve ProductType, Collections, TaxGroup
         var productType = await ResolveProductTypeAsync(typeName, existingRoot?.ProductTypeId, opts.CreateMissingProductTypes, productTypes, ct);
@@ -628,7 +688,27 @@ public class ProductDataSyncProcessor(
         // Build default package from first variant's weight/dimensions
         var firstVariantRow = variantRows[0];
         var defaultPackage = BuildPackageDto(firstVariantRow);
-        var allDigital = variantRows.All(r => r.GetBool("VariantRequiresShipping") == false);
+        var hasExplicitShippingFlag = variantRows.Any(r => r.GetBool("VariantRequiresShipping").HasValue);
+        var allNoShipping = hasExplicitShippingFlag && variantRows.All(r => r.GetBool("VariantRequiresShipping") == false);
+        var hasVariantOptions = HasIncomingVariantOptions(rows) ||
+                                (existingRoot != null &&
+                                 (existingRoot.ProductOptions.Any(o => o.IsVariant) || existingRoot.Products.Count > 1));
+        var isDigitalProduct = allNoShipping && !hasVariantOptions;
+        var downgradedDigitalWithVariants = allNoShipping && hasVariantOptions;
+
+        if (downgradedDigitalWithVariants)
+        {
+            result.Issues.Add(issueFactory.Create(
+                context.Run.Id,
+                DataSyncIssueSeverity.Warning,
+                DataSyncStage.Import,
+                "digital_product_with_variants_imported_as_standard",
+                $"Product '{handle}' has Variant Requires Shipping = false with multiple variants. Imported with all variants preserved as a standard product (Merchello digital products support single-variant roots with add-on options).",
+                primary.RowNumber,
+                handle,
+                field: "VariantRequiresShipping",
+                rawValue: "false"));
+        }
 
         // Create or update ProductRoot
         Guid productRootId;
@@ -639,6 +719,10 @@ public class ProductDataSyncProcessor(
             var initialPrice = DataSyncHelpers.ConvertPriceToNetIfNeeded(
                 firstVariantRow.GetDecimal("VariantPrice") ?? 0m, effectiveTaxRate, opts, currencyService, storeCurrency);
 
+            var parsedTags = string.IsNullOrWhiteSpace(tags)
+                ? null
+                : tags.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+
             var createDto = new CreateProductRootDto
             {
                 RootName = DataSyncHelpers.Truncate(title, 500) ?? handle,
@@ -647,8 +731,11 @@ public class ProductDataSyncProcessor(
                 CollectionIds = collectionIds,
                 WarehouseIds = defaultWarehouseId.HasValue ? [defaultWarehouseId.Value] : null,
                 RootImages = rootImageKeys.Count > 0 ? rootImageKeys : null,
-                IsDigitalProduct = allDigital,
+                IsDigitalProduct = isDigitalProduct,
+                Status = effectiveStatus,
                 GoogleShoppingFeedCategory = googleCategory,
+                Vendor = vendor,
+                Tags = parsedTags,
                 ShoppingFeedBrand = vendor,
                 ShoppingFeedCondition = googleCondition,
                 DefaultVariant = new CreateVariantDto
@@ -692,7 +779,10 @@ public class ProductDataSyncProcessor(
             context.SharedRecords.Add(updatedRecord);
         }
 
-        // Update root metadata (URL, description, SEO, collections, default packages, images)
+        // Update root metadata (URL, description, SEO, collections, default packages, images, status)
+        var updateParsedTags = tags != null
+            ? tags.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList()
+            : null;
         var updateRootDto = new UpdateProductRootDto
         {
             RootName = DataSyncHelpers.Truncate(title, 500) ?? handle,
@@ -707,9 +797,13 @@ public class ProductDataSyncProcessor(
             PageTitle = seoTitle,
             MetaDescription = seoDesc,
             GoogleShoppingFeedCategory = googleCategory,
+            Vendor = vendor,
+            Tags = updateParsedTags,
             ShoppingFeedBrand = vendor,
             ShoppingFeedCondition = googleCondition,
-            IsDigitalProduct = allDigital
+            // Preserve existing IsDigitalProduct on updates when CSV omits VariantRequiresShipping (never wipe digital files!)
+            IsDigitalProduct = isNew ? isDigitalProduct : (hasExplicitShippingFlag ? isDigitalProduct : null),
+            Status = explicitStatus ?? (isNew ? effectiveStatus : null)
         };
 
         var updateRootRes = await productService.UpdateProductRoot(productRootId, updateRootDto, ct);
@@ -722,7 +816,17 @@ public class ProductDataSyncProcessor(
         }
 
         // Persist Shopify ExtendedData keys (vendor, tags, handle, category, metafields)
-        await SaveRootExtendedDataAsync(productRootId, handle, vendor, tags, typeName, productCategory, collectionRaw, primary, ct);
+        await SaveRootExtendedDataAsync(
+            productRootId,
+            handle,
+            vendor,
+            tags,
+            typeName,
+            productCategory,
+            collectionRaw,
+            allNoShipping ? false : null,
+            primary,
+            ct);
 
         // Emit 301 redirect map entry if source /products/{handle} differs from final /{finalRootUrl}
         var sourcePath = $"/products/{handle.Trim().Trim('/')}";
@@ -772,7 +876,7 @@ public class ProductDataSyncProcessor(
             }
         }
 
-        // Match each CSV variant row to its Merchello Product variant & apply price/SKU/GTIN/stock/image/package
+        // Match each CSV variant row to its Merchello Product variant & apply price/SKU/GTIN/stock/image/package/market prices
         var variantsSynced = await SyncVariantsAsync(
             context,
             currentRoot,
@@ -785,6 +889,8 @@ public class ProductDataSyncProcessor(
             defaultWarehouseId,
             productFolderId,
             mediaCache,
+            marketPriceTargets,
+            marketPriceEntriesByList,
             result,
             ct);
 
@@ -803,6 +909,8 @@ public class ProductDataSyncProcessor(
         Guid? defaultWarehouseId,
         int productFolderId,
         Dictionary<string, Guid?> mediaCache,
+        List<ResolvedMarketPriceColumn> marketPriceTargets,
+        Dictionary<Guid, List<UpsertPriceListEntryDto>> marketPriceEntriesByList,
         DataSyncProcessingResult result,
         CancellationToken ct)
     {
@@ -811,6 +919,24 @@ public class ProductDataSyncProcessor(
         var products = root.Products.ToList();
         var matchedVariantIds = new HashSet<Guid>();
         var syncedCount = 0;
+
+        Dictionary<Guid, (int? ReorderPoint, int? ReorderQuantity)> existingWarehouseSettings = [];
+        if (defaultWarehouseId.HasValue && products.Count > 0)
+        {
+            var productIds = products.Select(p => p.Id).ToList();
+            using var stockScope = efCoreScopeProvider.CreateScope();
+            var stockRows = await stockScope.ExecuteWithContextAsync(async db =>
+                await db.ProductWarehouses
+                    .AsNoTracking()
+                    .Where(pw => pw.WarehouseId == defaultWarehouseId.Value && productIds.Contains(pw.ProductId))
+                    .Select(pw => new { pw.ProductId, pw.ReorderPoint, pw.ReorderQuantity })
+                    .ToListAsync(ct));
+            stockScope.Complete();
+
+            existingWarehouseSettings = stockRows.ToDictionary(
+                r => r.ProductId,
+                r => (r.ReorderPoint, r.ReorderQuantity));
+        }
 
         for (var idx = 0; idx < variantRows.Count; idx++)
         {
@@ -884,13 +1010,16 @@ public class ProductDataSyncProcessor(
             var tracker = row.Get("VariantInventoryTracker");
             if (defaultWarehouseId.HasValue && (qty.HasValue || !string.IsNullOrWhiteSpace(tracker)))
             {
+                existingWarehouseSettings.TryGetValue(matchedVariant.Id, out var preservedSettings);
                 warehouseStock =
                 [
                     new UpdateWarehouseStockDto
                     {
                         WarehouseId = defaultWarehouseId.Value,
                         Stock = Math.Max(0, qty ?? 0),
-                        TrackStock = !string.IsNullOrWhiteSpace(tracker)
+                        TrackStock = !string.IsNullOrWhiteSpace(tracker),
+                        ReorderPoint = preservedSettings.ReorderPoint,
+                        ReorderQuantity = preservedSettings.ReorderQuantity
                     }
                 ];
             }
@@ -905,6 +1034,8 @@ public class ProductDataSyncProcessor(
                 OnSale = isOnSale,
                 PreviousPrice = isOnSale ? netCompareAt : null,
                 ClearPreviousPrice = !isOnSale,
+                ClearSaleStartUtc = true,
+                ClearSaleEndUtc = true,
                 AvailableForPurchase = available,
                 CanPurchase = available,
                 Images = variantImages,
@@ -924,6 +1055,7 @@ public class ProductDataSyncProcessor(
             else
             {
                 syncedCount++;
+                CollectMarketPriceListEntries(row, matchedVariant.Id, marketPriceTargets, marketPriceEntriesByList);
             }
         }
 
@@ -1128,7 +1260,7 @@ public class ProductDataSyncProcessor(
                 }).ToList()
             }).ToList();
 
-    private static bool IsVariantRow(DataSyncMappedRow row) =>
+    internal static bool IsVariantRow(DataSyncMappedRow row) =>
         !string.IsNullOrWhiteSpace(row.Get("VariantSku")) ||
         row.GetDecimal("VariantPrice").HasValue ||
         !string.IsNullOrWhiteSpace(row.Get("Option1Value"));
@@ -1385,11 +1517,12 @@ public class ProductDataSyncProcessor(
         string? typeName,
         string? productCategory,
         string? collectionRaw,
+        bool? requiresShippingOverride,
         DataSyncMappedRow primaryRow,
         CancellationToken ct)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync(async db =>
+        await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var root = await db.RootProducts.FirstOrDefaultAsync(r => r.Id == productRootId, ct);
             if (root == null)
@@ -1423,6 +1556,11 @@ public class ProductDataSyncProcessor(
                 root.ExtendedData[ShopifyCollectionKey] = collectionRaw;
             }
 
+            if (requiresShippingOverride.HasValue)
+            {
+                root.ExtendedData[ShopifyRequiresShippingKey] = requiresShippingOverride.Value;
+            }
+
             // Preserve any Shopify metafield columns from the raw row
             foreach (var kvp in primaryRow.RawRow.Values)
             {
@@ -1439,6 +1577,318 @@ public class ProductDataSyncProcessor(
         });
         scope.Complete();
     }
+
+    internal static ProductStatus? ParseProductStatus(string? rawStatus) =>
+        rawStatus?.Trim().ToLowerInvariant() switch
+        {
+            "active" => ProductStatus.Active,
+            "draft" => ProductStatus.Draft,
+            "archived" => ProductStatus.Archived,
+            _ => null
+        };
+
+    internal static bool HasIncomingVariantOptions(IReadOnlyList<DataSyncMappedRow> rows)
+    {
+        for (var optIdx = 1; optIdx <= 3; optIdx++)
+        {
+            var optName = rows.Select(r => r.Get($"Option{optIdx}Name")).FirstOrDefault(n => !string.IsNullOrWhiteSpace(n));
+            if (string.IsNullOrWhiteSpace(optName))
+            {
+                continue;
+            }
+
+            var rawValues = rows
+                .Select(r => r.Get($"Option{optIdx}Value"))
+                .Where(v => !string.IsNullOrWhiteSpace(v))
+                .Cast<string>()
+                .ToList();
+
+            if (rawValues.Count > 0 && !rawValues.All(v => DataSyncHelpers.IsDefaultPlaceholderOption(optName, v)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    internal static List<(string MarketName, string PriceHeader, string? CompareAtHeader)> DetectMarketPriceColumns(
+        IReadOnlyList<string> headers)
+    {
+        var compareAtByMarket = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var header in headers)
+        {
+            if (header.StartsWith(MarketCompareAtPriceHeaderPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                var marketName = header[MarketCompareAtPriceHeaderPrefix.Length..].Trim();
+                if (!string.IsNullOrWhiteSpace(marketName))
+                {
+                    compareAtByMarket.TryAdd(marketName, header);
+                }
+            }
+        }
+
+        var result = new List<(string MarketName, string PriceHeader, string? CompareAtHeader)>();
+        var seenMarkets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var header in headers)
+        {
+            if (!header.StartsWith(MarketPriceHeaderPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var marketName = header[MarketPriceHeaderPrefix.Length..].Trim();
+            if (string.IsNullOrWhiteSpace(marketName) || !seenMarkets.Add(marketName))
+            {
+                continue;
+            }
+
+            compareAtByMarket.TryGetValue(marketName, out var compareAtHeader);
+            result.Add((marketName, header, compareAtHeader));
+        }
+
+        return result;
+    }
+
+    private async Task<List<ResolvedMarketPriceColumn>> ResolveMarketPriceColumnsAsync(
+        DataSyncProcessingContext context,
+        DataSyncProcessingResult result,
+        CancellationToken ct)
+    {
+        var detectedColumns = DetectMarketPriceColumns(context.Document.Headers);
+        if (detectedColumns.Count == 0 || priceListService == null)
+        {
+            return [];
+        }
+
+        // Only resolve columns that actually contain at least one non-empty value in the CSV
+        var populatedColumns = detectedColumns
+            .Where(col => context.Document.Rows.Any(r => !string.IsNullOrWhiteSpace(r[col.PriceHeader])))
+            .ToList();
+        if (populatedColumns.Count == 0)
+        {
+            return [];
+        }
+
+        var priceLists = (await priceListService.GetPriceListsAsync(includeInactive: true, ct)).ToList();
+        var markets = marketService != null
+            ? await marketService.GetMarketsAsync(includeInactive: true, ct)
+            : [];
+
+        var resolved = new List<ResolvedMarketPriceColumn>();
+
+        foreach (var (marketName, priceHeader, compareAtHeader) in populatedColumns)
+        {
+            var (normalizedName, explicitCurrencyCode) = ExtractTrailingCurrencySuffix(marketName);
+            var slugName = ProductInputValidation.SlugifyOptionAlias(normalizedName);
+
+            // 1. Direct match against existing PriceList by Name or Alias
+            var matchedPriceList = priceLists.FirstOrDefault(pl =>
+                string.Equals(pl.Name, marketName, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pl.Name, normalizedName, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pl.Alias, marketName, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pl.Alias, slugName, StringComparison.OrdinalIgnoreCase));
+
+            // 2. Match against existing Market by Name or Alias -> find or create an assigned PriceList
+            if (matchedPriceList == null)
+            {
+                var matchedMarket = markets.FirstOrDefault(m =>
+                    string.Equals(m.Name, marketName, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(m.Name, normalizedName, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(m.Alias, marketName, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(m.Alias, slugName, StringComparison.OrdinalIgnoreCase));
+
+                if (matchedMarket != null)
+                {
+                    matchedPriceList = priceLists
+                        .Where(pl => pl.Assignments.Any(a =>
+                            a.AssignmentType == PriceListAssignmentType.Market &&
+                            a.MarketId == matchedMarket.Id))
+                        .OrderBy(pl => pl.Priority)
+                        .ThenBy(pl => pl.Name, StringComparer.OrdinalIgnoreCase)
+                        .FirstOrDefault();
+
+                    if (matchedPriceList == null)
+                    {
+                        if (!string.IsNullOrWhiteSpace(explicitCurrencyCode) &&
+                            !string.Equals(explicitCurrencyCode, matchedMarket.CurrencyCode, StringComparison.OrdinalIgnoreCase))
+                        {
+                            result.Issues.Add(issueFactory.Create(
+                                context.Run.Id,
+                                DataSyncIssueSeverity.Warning,
+                                DataSyncStage.Import,
+                                "market_price_list_currency_mismatch",
+                                $"Market pricing column '{priceHeader}' specifies currency '{explicitCurrencyCode}', which does not match market '{matchedMarket.Name}' currency '{matchedMarket.CurrencyCode}'. Column skipped to prevent creating an unused price list or wrong-currency prices.",
+                                field: priceHeader));
+                            continue;
+                        }
+
+                        var aliasBase = string.IsNullOrWhiteSpace(matchedMarket.Alias)
+                            ? ProductInputValidation.SlugifyOptionAlias(matchedMarket.Name)
+                            : matchedMarket.Alias;
+                        var candidateAlias = $"{aliasBase}-prices";
+                        if (priceLists.Any(pl => string.Equals(pl.Alias, candidateAlias, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            candidateAlias = $"{aliasBase}-prices-{Guid.NewGuid().ToString("N")[..6]}";
+                        }
+
+                        var createPlRes = await priceListService.CreatePriceListAsync(new CreatePriceListDto
+                        {
+                            Name = $"{matchedMarket.Name} Prices",
+                            Alias = DataSyncHelpers.Truncate(candidateAlias, 100),
+                            CurrencyCode = matchedMarket.CurrencyCode,
+                            PricesIncludeTax = matchedMarket.PricesIncludeTax,
+                            IsActive = true,
+                            Assignments =
+                            [
+                                new PriceListAssignmentInputDto
+                                {
+                                    AssignmentType = PriceListAssignmentType.Market,
+                                    MarketId = matchedMarket.Id
+                                }
+                            ]
+                        }, ct);
+
+                        if (createPlRes.Success && createPlRes.ResultObject != null)
+                        {
+                            matchedPriceList = createPlRes.ResultObject;
+                            priceLists.Add(matchedPriceList);
+                            var plRecord = recordFactory.Create(
+                                context.Run.Id,
+                                "PriceList",
+                                matchedPriceList.Id,
+                                DataSyncRecordAction.Created,
+                                matchedPriceList.Name);
+                            result.Records.Add(plRecord);
+                            context.SharedRecords.Add(plRecord);
+                        }
+                        else
+                        {
+                            result.Issues.Add(issueFactory.Create(
+                                context.Run.Id,
+                                DataSyncIssueSeverity.Warning,
+                                DataSyncStage.Import,
+                                "market_price_list_create_failed",
+                                $"Could not create price list for market '{matchedMarket.Name}' (column '{priceHeader}'): {string.Join("; ", createPlRes.Messages.Select(m => m.Message))}",
+                                field: priceHeader));
+                            continue;
+                        }
+                    }
+                }
+            }
+
+            if (matchedPriceList == null)
+            {
+                result.Issues.Add(issueFactory.Create(
+                    context.Run.Id,
+                    DataSyncIssueSeverity.Warning,
+                    DataSyncStage.Import,
+                    "market_price_list_not_found",
+                    $"Market pricing column '{priceHeader}' was skipped because no matching Market or Price List named '{marketName}' exists in this store. Create the Market or Price List first and re-import.",
+                    field: priceHeader));
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(explicitCurrencyCode) &&
+                !string.Equals(explicitCurrencyCode, matchedPriceList.CurrencyCode, StringComparison.OrdinalIgnoreCase))
+            {
+                result.Issues.Add(issueFactory.Create(
+                    context.Run.Id,
+                    DataSyncIssueSeverity.Warning,
+                    DataSyncStage.Import,
+                    "market_price_list_currency_mismatch",
+                    $"Market pricing column '{priceHeader}' specifies currency '{explicitCurrencyCode}', which does not match price list '{matchedPriceList.Name}' currency '{matchedPriceList.CurrencyCode}'. Column skipped to prevent wrong-currency prices.",
+                    field: priceHeader));
+                continue;
+            }
+
+            resolved.Add(new ResolvedMarketPriceColumn(
+                MarketName: marketName,
+                PriceHeader: priceHeader,
+                CompareAtHeader: compareAtHeader,
+                PriceListId: matchedPriceList.Id,
+                CurrencyCode: matchedPriceList.CurrencyCode));
+        }
+
+        return resolved;
+    }
+
+    private void CollectMarketPriceListEntries(
+        DataSyncMappedRow row,
+        Guid productId,
+        List<ResolvedMarketPriceColumn> targets,
+        Dictionary<Guid, List<UpsertPriceListEntryDto>> entriesByList)
+    {
+        if (targets.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var target in targets)
+        {
+            var rawPriceStr = row.RawRow[target.PriceHeader]?.Trim();
+            if (string.IsNullOrWhiteSpace(rawPriceStr) ||
+                !decimal.TryParse(rawPriceStr, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedPrice) ||
+                parsedPrice < 0m)
+            {
+                continue;
+            }
+
+            var roundedPrice = currencyService.Round(parsedPrice, target.CurrencyCode);
+            decimal? roundedCompareAt = null;
+            if (!string.IsNullOrWhiteSpace(target.CompareAtHeader))
+            {
+                var rawCompareStr = row.RawRow[target.CompareAtHeader]?.Trim();
+                if (!string.IsNullOrWhiteSpace(rawCompareStr) &&
+                    decimal.TryParse(rawCompareStr, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedCompare) &&
+                    parsedCompare > roundedPrice)
+                {
+                    roundedCompareAt = currencyService.Round(parsedCompare, target.CurrencyCode);
+                }
+            }
+
+            if (!entriesByList.TryGetValue(target.PriceListId, out var list))
+            {
+                list = [];
+                entriesByList[target.PriceListId] = list;
+            }
+
+            list.Add(new UpsertPriceListEntryDto
+            {
+                ProductId = productId,
+                CurrencyCode = target.CurrencyCode,
+                Price = roundedPrice,
+                CompareAtPrice = roundedCompareAt,
+                MinQuantity = 1
+            });
+        }
+    }
+
+    private static (string Name, string? CurrencyCode) ExtractTrailingCurrencySuffix(string marketName)
+    {
+        var trimmed = marketName.Trim();
+        if (trimmed.Length > 6 && trimmed.EndsWith(')'))
+        {
+            var openIdx = trimmed.LastIndexOf('(');
+            if (openIdx > 0 && trimmed.Length - openIdx == 5)
+            {
+                var inside = trimmed[(openIdx + 1)..^1];
+                if (inside.All(char.IsAsciiLetter))
+                {
+                    return (trimmed[..openIdx].Trim(), inside.ToUpperInvariant());
+                }
+            }
+        }
+
+        return (trimmed, null);
+    }
+
+    private sealed record ResolvedMarketPriceColumn(
+        string MarketName,
+        string PriceHeader,
+        string? CompareAtHeader,
+        Guid PriceListId,
+        string CurrencyCode);
 
     private static string InferOptionTypeAlias(string optionName)
     {

@@ -11,4 +11,6 @@ public class SubscriptionProviderCapabilities
     public bool SupportsCustomerPortal { get; init; }
     public bool SupportsTrialPeriods { get; init; }
     public bool SupportsCancelAtPeriodEnd { get; init; } = true;
+    public bool SupportsSkipNextBilling { get; init; }
+    public bool SupportsPaymentMethodChange { get; init; }
 }

@@ -53,6 +53,12 @@ describe("navigation utilities", () => {
         "section/merchello/workspace/merchello-suppliers/edit/suppliers"
       );
 
+      expect(navigation.getCustomersListHref()).toBe(
+        "section/merchello/workspace/merchello-customers/edit/customers"
+      );
+      expect(navigation.getCustomerDetailHref("customer-1")).toBe(
+        "section/merchello/workspace/merchello-customers/edit/customers/customer/customer-1"
+      );
       expect(navigation.getSegmentDetailHref("segment-1")).toBe(
         "section/merchello/workspace/merchello-customers/edit/customers/segment/segment-1"
       );
@@ -160,6 +166,20 @@ describe("navigation utilities", () => {
         {},
         "",
         "section/merchello/workspace/merchello-warehouses/edit/warehouses/create"
+      );
+
+      navigation.navigateToCustomerDetail("customer-1");
+      expect(pushStateSpy).toHaveBeenLastCalledWith(
+        {},
+        "",
+        "section/merchello/workspace/merchello-customers/edit/customers/customer/customer-1"
+      );
+
+      navigation.navigateToCustomersList();
+      expect(pushStateSpy).toHaveBeenLastCalledWith(
+        {},
+        "",
+        "section/merchello/workspace/merchello-customers/edit/customers"
       );
 
       navigation.navigateToSegmentDetail("segment-1");

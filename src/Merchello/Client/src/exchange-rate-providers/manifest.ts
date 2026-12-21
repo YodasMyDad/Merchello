@@ -1,12 +1,30 @@
 
+import { MERCHELLO_PROVIDER_EXCHANGE_RATES_WORKSPACE_ALIAS } from "@providers/types/provider-category.types.js";
+import { MERCHELLO_PROVIDER_EXCHANGE_RATES_ENTITY_TYPE } from "@tree/types/tree.types.js";
+
 export const manifests: Array<UmbExtensionManifest> = [
-  // Workspace view for exchange rate providers (under Providers workspace)
+  // Child workspace for exchange rate providers (under Providers subtree)
+  {
+    type: "workspace",
+    kind: "routable",
+    alias: MERCHELLO_PROVIDER_EXCHANGE_RATES_WORKSPACE_ALIAS,
+    name: "Merchello Exchange Rate Providers Workspace",
+    api: () =>
+      import("@providers/contexts/provider-category-workspaces.js").then((m) => ({
+        api: m.MerchelloExchangeRateProvidersWorkspaceContext,
+      })),
+    meta: {
+      entityType: MERCHELLO_PROVIDER_EXCHANGE_RATES_ENTITY_TYPE,
+    },
+  },
+
+  // Workspace view for exchange rate providers
   {
     type: "workspaceView",
     alias: "Merchello.Providers.ExchangeRateProviders.View",
     name: "Exchange Rate Providers View",
     js: () => import("@exchange-rate-providers/components/exchange-rate-providers-list.element.js"),
-    weight: 80, // After Payments (100) and Shipping (90)
+    weight: 100,
     meta: {
       label: "#merchello_exchangeRates",
       pathname: "exchange-rates",
@@ -15,7 +33,7 @@ export const manifests: Array<UmbExtensionManifest> = [
     conditions: [
       {
         alias: "Umb.Condition.WorkspaceAlias",
-        match: "Merchello.Providers.Workspace",
+        match: MERCHELLO_PROVIDER_EXCHANGE_RATES_WORKSPACE_ALIAS,
       },
     ],
   },

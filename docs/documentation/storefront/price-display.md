@@ -4,19 +4,19 @@ description: Render net, gross (tax-inclusive), and multi-currency product price
 
 # Price Display and Tax-Inclusive Pricing
 
-Merchello stores catalog prices in your **store currency** either **net** (`CatalogPricesIncludeTax = false`, default) or **gross / tax-inclusive** (`CatalogPricesIncludeTax = true`, configured via `MerchelloStore.PricesIncludeTax` in **Merchello &rarr; Configuration &amp; Developer &rarr; Store Settings**). `StorefrontDisplayContext` pairs that catalog mode with customer-facing tax display (`DisplayPricesIncTax`) and live currency conversion.
+Merchello stores catalog prices in your **store currency** either **net** (`CatalogPricesIncludeTax = false`, default) or **gross / tax-inclusive** (`CatalogPricesIncludeTax = true`, configured via `MerchelloStore.PricesIncludeTax` in **Merchello → Store Settings → General & Policies → Store & Currency**). `StorefrontDisplayContext` pairs that catalog mode (including any active Market override) with customer-facing tax display (`DisplayPricesIncTax`) and live currency conversion.
 
 ## Display Pipeline
 
 ```mermaid
 flowchart LR
-    Base["Catalog Price<br/>(Store Currency: Net or Gross)"] --> Mode{"CatalogPricesIncludeTax?"}
-    Mode -- "false (Net)" --> AddTax["Multiply by 1 + rate<br/>(if DisplayPricesIncTax)"]
-    Mode -- "true (Gross)" --> KeepOrStrip["Keep gross if inc-tax;<br/>strip VAT (gross / (1 + rate)) if net"]
-    AddTax --> FX["Multiply by ExchangeRate<br/>(Store → Customer)"]
+    Base["Catalog Price\n(Store Currency: Net or Gross)"] --> Mode{"CatalogPricesIncludeTax?"}
+    Mode -- "false (Net)" --> AddTax["Multiply by 1 + rate\n(if DisplayPricesIncTax)"]
+    Mode -- "true (Gross)" --> KeepOrStrip["Keep gross if inc-tax;\nstrip VAT (gross / (1 + rate)) if net"]
+    AddTax --> FX["Multiply by ExchangeRate\n(Store → Customer)"]
     KeepOrStrip --> FX
     FX --> Round["ICurrencyService.Round()"]
-    Round --> Fmt["Format with Symbol &amp; DecimalPlaces"]
+    Round --> Fmt["Format with Symbol & DecimalPlaces"]
 ```
 
 <figure class="merch-shot" markdown="1">
@@ -39,19 +39,23 @@ flowchart LR
 | `CatalogPricesIncludeTax = false`, `DisplayPricesIncTax = true` | Net catalog prices multiplied by `1 + (taxRate / 100)` for display (UK/EU/AU/NZ B2C) |
 | `CatalogPricesIncludeTax = true` (`MerchelloStore.PricesIncludeTax`) | Catalog prices already include tax (**never** multiply by `1 + rate` again!). `DisplayPricesIncTax` is forced `true` on `StorefrontDisplayContext`; VAT is backed out via `net = Round(gross / (1 + rate))`, `tax = gross - net` (discounts apply before VAT back-out) |
 | `ShippingPricesIncludeTax = true` | Shipping rates are stored gross; `CalculateProportionalShippingTax` backs out embedded VAT |
-| `Customer.TaxExempt = true` (B2B VAT stripping) | Under gross pricing, checkout strips embedded home VAT (`gross / (1 + homeRate)`, `tax = 0`) so exempt buyers never pay gross VAT. On storefront checkout, `TaxExempt` is granted **only** to authenticated member-linked customers (`MemberKey != null && basket.CustomerId == customer.Id`); Backoffice/Draft Orders remain unaffected. |
+| Active Market override (`Market.PricesIncludeTax` / `Market.ShippingPricesIncludeTax`) | When a destination country resolves to a configured Market that specifies `PricesIncludeTax` or `ShippingPricesIncludeTax`, that Market setting overrides the store default on `StorefrontDisplayContext` and during checkout |
+| `Customer.TaxExempt = true` (B2B VAT stripping) | Under gross pricing, checkout strips embedded home VAT (`gross / (1 + homeRate)`, `tax = 0`) so exempt buyers never pay gross VAT. On storefront checkout, `TaxExempt` is granted **only** to authenticated member-linked customers (`MemberKey != null && basket.CustomerId == customer.Id`); Backoffice/Draft Orders remain unaffected. Note that when `GuestCheckoutPolicy` is set to **`GuestOnly`** (for non-digital, non-subscription baskets), checkout intentionally ignores member cookies, so `Customer.TaxExempt` does not apply during strict guest-only checkout. |
 
-*Setup Wizard auto-selects `DisplayPricesIncTax` by country preset; change any time in **Merchello &rarr; Configuration &amp; Developer &rarr; Store Settings** ([Store Settings](../store-configuration/store-settings.md)).*
+*Setup Wizard auto-selects `DisplayPricesIncTax` by country preset; change any time in **Merchello → Store Settings → General & Policies → Store & Currency** ([Store Settings](../store-configuration/store-settings.md)).*
 
 ## Rendering Prices in Razor
 
-For most templates, use Merchello's built-in SSR `<merchello-price />` Razor widget—it handles **net**, **gross**, **Markets &amp; Fixed Price Lists**, and **multi-currency conversion** automatically with zero boilerplate ([Customizable Razor Widgets](../widgets/razor-widgets.md)):
+For most templates, use Merchello's built-in SSR `<merchello-price />` Razor widget—it handles **net**, **gross**, **Markets & Fixed Price Lists**, **Member Group / Customer Segment price tiers**, and **multi-currency conversion** automatically with zero boilerplate ([Customizable Razor Widgets](../widgets/razor-widgets.md)):
 
 ```razor
 <merchello-price product="product" show-compare-at="true" show-tax-note="true" />
 ```
 
 When writing custom C# or Razor formatting logic, use [`DisplayPriceExtensions`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Extensions/DisplayPriceExtensions.cs) (`GetDisplayPriceAsync` and `GetDisplayPriceAdjustment`), which return `ProductDisplayPrice(Amount, CompareAtAmount, IncludesTax, TaxRate, TaxAmount, CurrencyCode, CurrencySymbol, DecimalPlaces)` without double-taxing:
+
+!!! note "Scope of `DisplayPriceExtensions` vs. `IPriceResolutionService`"
+    `DisplayPriceExtensions` resolves store-currency catalog prices, scheduled sale windows (`SaleStartUtc` / `SaleEndUtc`), gross/net tax math, and FX conversion (`ExchangeRate`). It does **not** apply Markets, Fixed Price Lists, Market rounding rules, or Member Group / Customer Segment tiers. Whenever your store uses Markets, Price Lists, or volume/member pricing, render with `<merchello-price />` or call `StorefrontWidgetPriceResolver` / `IPriceResolutionService` directly.
 
 ```csharp
 var displayContext = await StorefrontContext.GetDisplayContextAsync();

@@ -6,6 +6,7 @@ namespace Merchello.Core.Checkout.Models;
 public class AbandonedCheckoutUnsubscribeResult
 {
     public bool Success { get; set; }
+    public AbandonedCheckoutUnsubscribeStatus Status { get; set; } = AbandonedCheckoutUnsubscribeStatus.Invalid;
     public string? Email { get; set; }
     public string? MaskedEmail { get; set; }
     public string Message { get; set; } = string.Empty;

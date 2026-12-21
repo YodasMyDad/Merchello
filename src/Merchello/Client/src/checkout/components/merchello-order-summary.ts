@@ -4,6 +4,8 @@ import type { CheckoutEngine } from "../engine/checkout-engine.js";
 import type { CheckoutLineItemDto, UpsellSuggestionDto } from "../types/checkout.types.js";
 import { formatCurrency, formatCustomPropertyValue, getEffectiveDiscount } from "../utils/formatting.js";
 import { buildUpsellElementStyle } from "../utils/security.js";
+import { formatCheckoutRecurringCadence } from "../utils/subscription-cadence.js";
+import { selectChevronIcon } from "./form-fields.js";
 import { LightDomElement } from "./light-dom-element.js";
 
 function isProductOrCustomLine(item: CheckoutLineItemDto): boolean {
@@ -40,7 +42,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
     if (!this.engine) return nothing;
     const s = this.engine.state;
     const b = s.basket;
-    const symbol = b.displayCurrencySymbol || b.currencySymbol || "£";
+    const symbol = b.displayCurrencySymbol || b.currencySymbol || "";
     const decimals = s.currencyDecimalPlaces;
     const locale = s.culture;
 
@@ -81,7 +83,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
           @click=${() => this.engine.toggleMobileSummary()}
           aria-expanded=${s.isMobileSummaryExpanded ? "true" : "false"}
           aria-controls="order-summary-content"
-          class="lg:hidden w-full px-4 py-3.5 flex items-center justify-between gap-3 checkout-touch-target checkout-summary-bg border-y border-gray-200"
+          class="lg:hidden w-full px-4 py-4 flex items-center justify-between gap-3 checkout-touch-target checkout-summary-bg border-b border-gray-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
         >
           <span class="flex items-center gap-2 text-accent text-sm font-medium min-w-0">
             <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -102,7 +104,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
             </svg>
           </span>
-          <span class="text-base font-semibold text-gray-900 flex-shrink-0">${formattedRemainingDue}</span>
+          <span class="text-lg font-semibold text-gray-900 flex-shrink-0">${formattedRemainingDue}</span>
         </button>
 
         <!-- Order Summary Body -->
@@ -110,7 +112,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
           id="order-summary-content"
           class="${s.isMobileSummaryExpanded ? "block" : "hidden"} lg:block"
         >
-          <div class="p-4 lg:p-0 space-y-5">
+          <div class="px-4 pt-5 pb-6 lg:p-0 space-y-5 border-b border-gray-200 lg:border-b-0">
             <!-- Line Items -->
             <div class="space-y-4">
               ${productItems.map((item) => this._renderLineItem(item, addonItems, symbol, decimals))}
@@ -119,49 +121,178 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
             <!-- Inline Upsells -->
             ${s.upsells.inline.length > 0 ? this._renderInlineUpsells(s.upsells.inline) : nothing}
 
-            <!-- Discount Code Input -->
-            ${s.hasActiveCodeDiscounts
+            <!-- 1-Click Account Store Credit -->
+            ${s.availableStoreCredit && s.availableStoreCredit.totalBalance > 0
               ? html`
-                  <div class="pt-1">
-                    <div class="flex gap-2">
-                      <div class="flex-1">
-                        <label for="checkout-discount-code" class="sr-only">${this.engine.t("checkout.discountCode", "Discount code")}</label>
-                        <input
-                          id="checkout-discount-code"
-                          type="text"
-                          .value=${s.discountCodeInput}
-                          @input=${(e: Event) =>
-                            this.engine.setDiscountCodeInput((e.target as HTMLInputElement).value)}
-                          @keydown=${(e: KeyboardEvent) => {
-                            if (e.key === "Enter") {
-                              e.preventDefault();
-                              void this.engine.applyDiscountCode();
-                            }
-                          }}
-                          ?disabled=${s.isApplyingDiscount}
-                          placeholder=${this.engine.t("checkout.discountCode", "Discount code")}
-                          class="checkout-input-compact bg-white"
-                        />
+                  <div
+                    class="rounded-xl border border-gray-200 p-3.5 space-y-2"
+                    style="background-color: color-mix(in srgb, var(--color-primary) 5%, var(--checkout-surface)); border-color: color-mix(in srgb, var(--color-primary) 24%, var(--checkout-border));"
+                    data-testid="checkout-store-credit-box"
+                  >
+                    <div class="flex items-center justify-between gap-3">
+                      <div class="min-w-0">
+                        <div class="text-xs font-semibold uppercase tracking-wide text-gray-600">
+                          ${this.engine.t("checkout.storeCredit", "Store credit")}
+                        </div>
+                        <div class="text-sm font-medium text-gray-900">
+                          ${s.availableStoreCredit.isApplied
+                            ? this.engine.t(
+                                "checkout.storeCreditAppliedSummary",
+                                "{0} applied from {1} available",
+                                s.availableStoreCredit.formattedAppliedAmount,
+                                s.availableStoreCredit.formattedTotalBalance,
+                              )
+                            : this.engine.t(
+                                "checkout.storeCreditAvailableBalance",
+                                "{0} available on your account",
+                                s.availableStoreCredit.formattedTotalBalance,
+                              )}
+                        </div>
                       </div>
-                      <button
-                        type="button"
-                        @click=${() => void this.engine.applyDiscountCode()}
-                        ?disabled=${!s.discountCodeInput.trim() || s.isApplyingDiscount}
-                        class="px-4 py-2 rounded-lg bg-gray-100 hover:bg-gray-200 border border-gray-200 text-sm font-medium text-gray-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                      >
-                        ${s.isApplyingDiscount
-                          ? this.engine.t("checkout.applying", "Applying...")
-                          : this.engine.t("checkout.apply", "Apply")}
-                      </button>
+                      ${s.availableStoreCredit.isApplied
+                        ? html`
+                            <button
+                              type="button"
+                              @click=${() => void this.engine.removeStoreCredit()}
+                              ?disabled=${s.isApplyingStoreCredit}
+                              class="checkout-button-secondary flex-shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                            >
+                              ${s.isApplyingStoreCredit
+                                ? this.engine.t("checkout.removing", "Removing...")
+                                : this.engine.t("checkout.removeStoreCredit", "Remove")}
+                            </button>
+                          `
+                        : html`
+                            <button
+                              type="button"
+                              @click=${() => void this.engine.applyStoreCredit()}
+                              ?disabled=${s.isApplyingStoreCredit || !s.availableStoreCredit.canApply}
+                              class="checkout-button-primary flex-shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                            >
+                              ${s.isApplyingStoreCredit
+                                ? this.engine.t("checkout.applying", "Applying...")
+                                : this.engine.t("checkout.applyStoreCredit", "Apply Store Credit")}
+                            </button>
+                          `}
                     </div>
-                    ${s.discountError
-                      ? html`<p role="alert" class="text-xs text-red-600 mt-1.5">${s.discountError}</p>`
+                    ${!s.availableStoreCredit.canApply && s.availableStoreCredit.unavailableReason
+                      ? html`<p class="text-xs text-gray-600">${s.availableStoreCredit.unavailableReason}</p>`
                       : nothing}
-                    ${s.discountSuccess
-                      ? html`<p role="status" class="text-xs text-green-700 mt-1.5">${s.discountSuccess}</p>`
+                    ${s.storeCreditError
+                      ? html`<p role="alert" class="checkout-error">${s.storeCreditError}</p>`
+                      : nothing}
+                    ${s.storeCreditSuccess
+                      ? html`<p role="status" class="text-xs checkout-text-success">${s.storeCreditSuccess}</p>`
                       : nothing}
                   </div>
                 `
+              : nothing}
+
+            <!-- Unified Discount Code / Gift Card Input -->
+            ${s.hasActiveCodeDiscounts || s.showGiftCardInput
+              ? (() => {
+                  const promoInputLabel =
+                    s.hasActiveCodeDiscounts && s.showGiftCardInput
+                      ? this.engine.t("checkout.discountCode", "Discount or gift card code")
+                      : s.hasActiveCodeDiscounts
+                        ? this.engine.t("cart.discountCodePlaceholder", "Discount code")
+                        : this.engine.t("checkout.giftCardCode", "Gift card code");
+                  const isBusy = s.isApplyingDiscount || s.isApplyingGiftCard;
+                  const errorMsg = s.discountError || s.giftCardError;
+                  const successMsg = s.discountSuccess || s.giftCardSuccess;
+                  return html`
+                    <div class="space-y-2">
+                      <div class="flex flex-wrap sm:flex-nowrap gap-2">
+                        <div class="flex-1 min-w-[10rem]">
+                          <label for="checkout-discount-code" class="sr-only">${promoInputLabel}</label>
+                          <input
+                            id="checkout-discount-code"
+                            type="text"
+                            .value=${s.discountCodeInput}
+                            @input=${(e: Event) =>
+                              this.engine.setDiscountCodeInput((e.target as HTMLInputElement).value)}
+                            @keydown=${(e: KeyboardEvent) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                void this.engine.applyPromoCode();
+                              }
+                            }}
+                            ?disabled=${isBusy}
+                            placeholder=${promoInputLabel}
+                            autocomplete="off"
+                            autocapitalize="characters"
+                            spellcheck="false"
+                            enterkeyhint="done"
+                            aria-invalid=${errorMsg ? "true" : "false"}
+                            aria-describedby=${errorMsg ? "checkout-discount-error" : nothing}
+                            class="checkout-input-compact"
+                          />
+                        </div>
+                        ${s.showGiftCardInput && s.showGiftCardPinInput
+                          ? html`
+                              <div class="w-24 flex-shrink-0">
+                                <label for="checkout-gift-card-pin" class="sr-only">
+                                  ${this.engine.t("checkout.pinOptional", "PIN (optional)")}
+                                </label>
+                                <input
+                                  id="checkout-gift-card-pin"
+                                  type="text"
+                                  .value=${s.giftCardPinInput}
+                                  @input=${(e: Event) =>
+                                    this.engine.setGiftCardPinInput((e.target as HTMLInputElement).value)}
+                                  @keydown=${(e: KeyboardEvent) => {
+                                    if (e.key === "Enter") {
+                                      e.preventDefault();
+                                      void this.engine.applyPromoCode();
+                                    }
+                                  }}
+                                  ?disabled=${isBusy}
+                                  placeholder=${this.engine.t("checkout.pin", "PIN")}
+                                  autocomplete="off"
+                                  inputmode="numeric"
+                                  enterkeyhint="done"
+                                  class="checkout-input-compact"
+                                />
+                              </div>
+                            `
+                          : nothing}
+                        <button
+                          type="button"
+                          @click=${() => void this.engine.applyPromoCode()}
+                          ?disabled=${!s.discountCodeInput.trim() || isBusy}
+                          class="checkout-button-apply"
+                        >
+                          ${isBusy
+                            ? this.engine.t("checkout.applying", "Applying...")
+                            : this.engine.t("checkout.apply", "Apply")}
+                        </button>
+                      </div>
+                      ${s.showGiftCardInput
+                        ? html`
+                            <div>
+                              <button
+                                type="button"
+                                id="checkout-gift-card-pin-toggle"
+                                @click=${() => this.engine.toggleGiftCardPinInput()}
+                                aria-expanded=${s.showGiftCardPinInput ? "true" : "false"}
+                                class="text-xs text-gray-500 hover:text-gray-900 underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded"
+                              >
+                                ${s.showGiftCardPinInput
+                                  ? this.engine.t("checkout.hideGiftCardPin", "Hide gift card PIN")
+                                  : this.engine.t("checkout.haveGiftCardPin", "Have a gift card PIN?")}
+                              </button>
+                            </div>
+                          `
+                        : nothing}
+                      ${errorMsg
+                        ? html`<p id="checkout-discount-error" role="alert" class="checkout-error">${errorMsg}</p>`
+                        : nothing}
+                      ${successMsg
+                        ? html`<p role="status" class="text-[0.8125rem] checkout-text-success">${successMsg}</p>`
+                        : nothing}
+                    </div>
+                  `;
+                })()
               : nothing}
 
             <!-- Discount Warnings Banner -->
@@ -169,7 +300,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
               ? html`
                   <div
                     role="status"
-                    class="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs text-amber-900 flex items-start justify-between gap-2"
+                    class="checkout-notice checkout-notice--warning justify-between !text-[0.8125rem]"
                   >
                     <div class="space-y-1">
                       ${s.discountWarnings.map((warning) => html`<p>${warning}</p>`)}
@@ -178,7 +309,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                       type="button"
                       @click=${() => this.engine.dismissDiscountWarnings()}
                       aria-label=${this.engine.t("checkout.dismissDiscountWarning", "Dismiss discount warning")}
-                      class="text-amber-700 hover:text-amber-950 flex-shrink-0"
+                      class="text-amber-700 hover:text-amber-950 flex-shrink-0 -m-2 p-2 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                     >
                       <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
@@ -188,19 +319,19 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                 `
               : nothing}
 
-            <!-- Applied Discounts (grouped, hiding remove X on automatic discounts) -->
-            ${b.appliedDiscounts.length > 0
+            <!-- Applied Discounts & Gift Cards (unified chip list) -->
+            ${b.appliedDiscounts.length > 0 || s.appliedGiftCards.length > 0
               ? html`
                   <div class="flex flex-wrap gap-2">
                     ${b.appliedDiscounts.map(
                       (discount) => html`
-                        <span class="inline-flex items-center gap-1.5 rounded-lg bg-gray-200/70 px-2.5 py-1.5 text-xs font-medium text-gray-800">
+                        <span class="inline-flex items-center gap-1.5 rounded-lg bg-gray-200 px-2.5 py-1.5 text-xs font-medium text-gray-800">
                           <svg class="w-3.5 h-3.5 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z"></path>
                           </svg>
                           <span>${discount.code || discount.name}</span>
                           ${discount.amount > 0 && discount.formattedAmount
-                            ? html`<span class="text-green-700 font-semibold">-${discount.formattedAmount}</span>`
+                            ? html`<span class="checkout-text-success font-semibold">-${discount.formattedAmount}</span>`
                             : nothing}
                           ${discount.isAutomatic
                             ? html`<span class="text-[10px] uppercase tracking-wide text-gray-500">(${this.engine.t("checkout.auto", "Auto")})</span>`
@@ -210,9 +341,9 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                                   @click=${() => void this.engine.removeDiscount(discount.id)}
                                   ?disabled=${s.removingDiscountId === discount.id}
                                   aria-label=${this.engine.t("checkout.removeDiscountAria", "Remove discount {0}", discount.code || discount.name)}
-                                  class="ms-0.5 text-gray-500 hover:text-gray-900 disabled:opacity-40"
+                                  class="-my-1.5 -me-2 p-1.5 rounded-md text-gray-500 hover:text-gray-900 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                                 >
-                                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
                                   </svg>
                                 </button>
@@ -220,88 +351,40 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                         </span>
                       `,
                     )}
-                  </div>
-                `
-              : nothing}
-
-            <!-- Gift Card Input -->
-            <div class="pt-1">
-              <div class="flex gap-2">
-                <div class="flex-1">
-                  <label for="checkout-gift-card-code" class="sr-only">${this.engine.t("checkout.giftCardCode", "Gift card code")}</label>
-                  <input
-                    id="checkout-gift-card-code"
-                    type="text"
-                    .value=${s.giftCardCodeInput}
-                    @input=${(e: Event) => this.engine.setGiftCardCodeInput((e.target as HTMLInputElement).value)}
-                    @keydown=${(e: KeyboardEvent) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        void this.engine.applyGiftCard();
-                      }
-                    }}
-                    ?disabled=${s.isApplyingGiftCard}
-                    placeholder=${this.engine.t("checkout.giftCardCode", "Gift card code")}
-                    class="checkout-input-compact bg-white"
-                  />
-                </div>
-                <div class="w-24">
-                  <label for="checkout-gift-card-pin" class="sr-only">${this.engine.t("checkout.pinOptional", "PIN (optional)")}</label>
-                  <input
-                    id="checkout-gift-card-pin"
-                    type="text"
-                    .value=${s.giftCardPinInput}
-                    @input=${(e: Event) => this.engine.setGiftCardPinInput((e.target as HTMLInputElement).value)}
-                    ?disabled=${s.isApplyingGiftCard}
-                    placeholder=${this.engine.t("checkout.pin", "PIN")}
-                    class="checkout-input-compact bg-white"
-                  />
-                </div>
-                <button
-                  type="button"
-                  @click=${() => void this.engine.applyGiftCard()}
-                  ?disabled=${!s.giftCardCodeInput.trim() || s.isApplyingGiftCard}
-                  class="px-4 py-2 rounded-lg bg-gray-100 hover:bg-gray-200 border border-gray-200 text-sm font-medium text-gray-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  ${s.isApplyingGiftCard
-                    ? this.engine.t("checkout.applying", "Applying...")
-                    : this.engine.t("checkout.apply", "Apply")}
-                </button>
-              </div>
-              ${s.giftCardError
-                ? html`<p role="alert" class="text-xs text-red-600 mt-1.5">${s.giftCardError}</p>`
-                : nothing}
-              ${s.giftCardSuccess
-                ? html`<p role="status" class="text-xs text-green-700 mt-1.5">${s.giftCardSuccess}</p>`
-                : nothing}
-            </div>
-
-            ${s.appliedGiftCards.length > 0
-              ? html`
-                  <div class="flex flex-wrap gap-2">
                     ${s.appliedGiftCards.map(
-                      (gc) => html`
-                        <span class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 text-xs font-medium text-emerald-900">
-                          <span>${this.engine.t("checkout.giftCardMaskedLabel", "Gift Card {0}", gc.maskedCode)}</span>
-                          <span class="font-semibold">-${gc.formattedAppliedAmount}</span>
-                          <button
-                            type="button"
-                            @click=${() => void this.engine.removeGiftCard(gc.giftCardId)}
-                            ?disabled=${s.removingGiftCardId === gc.giftCardId}
-                            aria-label=${this.engine.t("checkout.removeGiftCardAria", "Remove gift card {0}", gc.maskedCode)}
-                            class="ms-0.5 text-emerald-700 hover:text-emerald-950 disabled:opacity-40"
-                          >
-                            ×
-                          </button>
-                        </span>
-                      `,
+                      (gc) => {
+                        const isCredit = Boolean(gc.isStoreCredit || gc.cardType === "StoreCredit");
+                        return html`
+                          <span class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 text-xs font-medium text-emerald-900">
+                            <span>
+                              ${isCredit
+                                ? this.engine.t("checkout.storeCreditMaskedLabel", "Store Credit {0}", gc.maskedCode)
+                                : this.engine.t("checkout.giftCardMaskedLabel", "Gift Card {0}", gc.maskedCode)}
+                            </span>
+                            <span class="font-semibold">-${gc.formattedAppliedAmount}</span>
+                            <button
+                              type="button"
+                              @click=${() => void this.engine.removeGiftCard(gc.giftCardId)}
+                              ?disabled=${s.removingGiftCardId === gc.giftCardId}
+                              aria-label=${isCredit
+                                ? this.engine.t("checkout.removeStoreCreditAria", "Remove store credit {0}", gc.maskedCode)
+                                : this.engine.t("checkout.removeGiftCardAria", "Remove gift card {0}", gc.maskedCode)}
+                              class="-my-1.5 -me-2 p-1.5 rounded-md text-emerald-700 hover:text-emerald-950 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                            >
+                              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+                              </svg>
+                            </button>
+                          </span>
+                        `;
+                      },
                     )}
                   </div>
                 `
               : nothing}
 
             <!-- Totals Breakdown -->
-            <div class="border-t border-gray-200 pt-4 space-y-2.5 text-sm">
+            <div class="border-t border-gray-200 pt-5 space-y-2.5 text-sm">
               <div class="flex justify-between">
                 <span class="text-gray-600">${this.engine.t("checkout.subtotal", "Subtotal")}</span>
                 <span class="font-medium text-gray-900">${formattedSubTotal}</span>
@@ -311,7 +394,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                 ? html`
                     <div class="flex justify-between">
                       <span class="text-gray-600">${this.engine.t("checkout.discount", "Discount")}</span>
-                      <span class="font-medium text-green-700">-${formattedDiscount}</span>
+                      <span class="font-medium checkout-text-success">-${formattedDiscount}</span>
                     </div>
                   `
                 : nothing}
@@ -319,12 +402,20 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
               ${s.requiresShipping
                 ? html`
                     <div class="flex justify-between">
-                      <span class="text-gray-600">${this.engine.t("checkout.shipping", "Shipping")}</span>
+                      <span class="text-gray-600">
+                        ${this.engine.isLocalPickup
+                          ? this.engine.t("checkout.localPickup", "Local pickup")
+                          : this.engine.t("checkout.shipping", "Shipping")}
+                      </span>
                       ${b.displayShipping > 0
                         ? html`<span class="font-medium text-gray-900">${formattedShipping}</span>`
                         : this.engine.allShippingSelected
-                          ? html`<span class="font-medium text-green-700">${this.engine.t("checkout.free", "FREE")}</span>`
-                          : html`<span class="text-xs text-gray-500">${this.engine.t("checkout.enterShippingAddress", "Enter shipping address")}</span>`}
+                          ? html`<span class="font-semibold checkout-text-success">${this.engine.t("checkout.free", "FREE")}</span>`
+                          : html`<span class="text-[0.8125rem] text-gray-500">
+                              ${this.engine.isLocalPickup
+                                ? this.engine.t("checkout.selectPickupLocation", "Select pickup location")
+                                : this.engine.t("checkout.enterShippingAddress", "Enter shipping address")}
+                            </span>`}
                     </div>
                   `
                 : nothing}
@@ -357,16 +448,26 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                 : nothing}
 
               ${s.appliedGiftCards.length > 0 && s.giftCardTotal > 0
-                ? html`
-                    <div class="flex justify-between">
-                      <span class="text-gray-600">${this.engine.t("checkout.giftCards", "Gift cards")}</span>
-                      <span class="font-medium text-emerald-700">-${s.formattedGiftCardTotal || formatCurrency(s.giftCardTotal, symbol, decimals, locale)}</span>
-                    </div>
-                  `
+                ? (() => {
+                    const hasCredit = s.appliedGiftCards.some((g) => Boolean(g.isStoreCredit || g.cardType === "StoreCredit"));
+                    const hasStandard = s.appliedGiftCards.some((g) => !(g.isStoreCredit || g.cardType === "StoreCredit"));
+                    const creditLineLabel =
+                      hasCredit && hasStandard
+                        ? this.engine.t("checkout.giftCardsAndStoreCredit", "Gift cards & store credit")
+                        : hasCredit
+                          ? this.engine.t("checkout.storeCredit", "Store credit")
+                          : this.engine.t("checkout.giftCards", "Gift cards");
+                    return html`
+                      <div class="flex justify-between">
+                        <span class="text-gray-600">${creditLineLabel}</span>
+                        <span class="font-medium text-emerald-700">-${s.formattedGiftCardTotal || formatCurrency(s.giftCardTotal, symbol, decimals, locale)}</span>
+                      </div>
+                    `;
+                  })()
                 : nothing}
 
-              <div class="flex justify-between items-baseline pt-3.5 border-t border-gray-200">
-                <span class="text-base font-semibold text-gray-900">
+              <div class="flex justify-between items-baseline pt-4 border-t border-gray-200">
+                <span class="text-lg font-semibold text-gray-900">
                   ${s.appliedGiftCards.length > 0
                     ? this.engine.t("checkout.remainingDue", "Remaining due")
                     : this.engine.hasSubscriptionItems
@@ -377,7 +478,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                   ${b.displayCurrencyCode
                     ? html`<span class="text-xs font-medium text-gray-500 me-1.5">${b.displayCurrencyCode}</span>`
                     : nothing}
-                  <span class="text-xl font-semibold text-gray-900">
+                  <span class="text-2xl font-semibold text-gray-900">
                     ${formattedRemainingDue}
                   </span>
                 </div>
@@ -385,25 +486,49 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
 
               ${this.engine.hasSubscriptionItems
                 ? html`
-                    <div class="rounded-lg bg-indigo-50/70 border border-indigo-200 px-3 py-2 text-xs text-indigo-900 space-y-1">
+                    <div class="rounded-lg bg-gray-100 border border-gray-200 px-3 py-2.5 text-[0.8125rem] text-gray-700 space-y-1">
                       <div class="font-semibold">${this.engine.t("checkout.recurringCharges", "Recurring charges")}</div>
                       ${this.engine.subscriptionLineItems.map(
-                        (sub) => html`
-                          <div class="flex justify-between gap-2">
-                            <span>
-                              ${sub.productRootName || sub.name}
-                              (${this.engine.t(
-                                "checkout.everyInterval",
-                                "every {0} {1}",
-                                sub.subscriptionBillingIntervalCount ?? 1,
-                                (sub.subscriptionBillingInterval || "Monthly").toLowerCase(),
-                              )})
-                            </span>
-                            <span class="font-medium">
-                              ${sub.formattedDisplayLineTotal || sub.formattedLineTotal || formatCurrency(sub.displayLineTotal, symbol, decimals, locale)}
-                            </span>
-                          </div>
-                        `,
+                        (sub) => {
+                          const cadence = formatCheckoutRecurringCadence(
+                            sub.subscriptionBillingInterval,
+                            sub.subscriptionBillingIntervalCount,
+                            (k, fb, ...args) => this.engine.t(k, fb, ...args),
+                          );
+                          const recurringDisplay =
+                            sub.formattedDisplayRecurringLineTotal ||
+                            sub.formattedDisplayLineTotal ||
+                            sub.formattedLineTotal ||
+                            formatCurrency(sub.displayLineTotal, symbol, decimals, locale);
+                          return html`
+                            <div class="flex justify-between gap-2">
+                              <span>
+                                ${sub.productRootName || sub.name}${sub.sellingPlanName ? ` — ${sub.sellingPlanName}` : ""}
+                                (${cadence}${(sub.subscriptionTrialDays ?? 0) > 0
+                                  ? ` · ${this.engine.t("checkout.freeTrialDays", "{0}-day free trial", sub.subscriptionTrialDays!)}`
+                                  : ""})
+                              </span>
+                              <span class="font-medium">
+                                ${recurringDisplay}
+                              </span>
+                            </div>
+                          `;
+                        },
+                      )}
+                    </div>
+                  `
+                : nothing}
+
+              ${productItems.some((item) => Boolean(item.isBackorder || item.isPreOrder))
+                ? html`
+                    <div
+                      class="rounded-lg border px-3 py-2.5 text-xs leading-relaxed"
+                      style="border-color: color-mix(in srgb, #8a6500 35%, transparent); background-color: color-mix(in srgb, #8a6500 10%, transparent); color: inherit;"
+                      role="status"
+                    >
+                      ${this.engine.t(
+                        "checkout.backorderOrderNotice",
+                        "One or more items in your order are on backorder or pre-order and will ship as soon as stock arrives.",
                       )}
                     </div>
                   `
@@ -434,25 +559,27 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
     const linePrice =
       item.formattedDisplayLineTotalWithAddons ||
       item.formattedDisplayLineTotal ||
-      formatCurrency(item.displayLineTotalWithAddons || item.displayLineTotal, symbol, decimals);
+      formatCurrency(item.displayLineTotalWithAddons ?? item.displayLineTotal, symbol, decimals, this.engine.state.culture);
 
     return html`
       <div class="flex items-start gap-3.5">
         <div class="relative flex-shrink-0">
-          <div class="w-16 h-16 rounded-lg border border-gray-200 bg-white flex items-center justify-center overflow-hidden">
+          <div class="w-16 h-16 rounded-lg border border-gray-200 bg-surface flex items-center justify-center overflow-hidden">
             ${item.imageUrl
               ? html`<img src=${item.imageUrl} alt=${item.productRootName || item.name} class="w-full h-full object-cover" />`
               : html`
-                  <svg class="w-7 h-7 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                  <svg class="w-7 h-7 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"></path>
                   </svg>
                 `}
           </div>
           <span
-            class="absolute -top-2 -end-2 min-w-[20px] h-5 px-1 bg-gray-600/90 text-white text-xs font-semibold rounded-full flex items-center justify-center"
+            class="absolute -top-2 -end-2 min-w-[1.375rem] h-[1.375rem] px-1.5 bg-gray-600 text-surface text-xs font-semibold rounded-full flex items-center justify-center"
+            aria-hidden="true"
           >
             ${item.quantity}
           </span>
+          <span class="sr-only">${this.engine.t("checkout.quantity", "Quantity")}: ${item.quantity}</span>
         </div>
 
         <div class="flex-1 min-w-0">
@@ -461,7 +588,35 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
             ${item.isAutoAdded
               ? html`<span class="inline-flex items-center rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-medium text-blue-700 border border-blue-200">${this.engine.t("checkout.optionalAddOn", "Optional add-on")}</span>`
               : nothing}
+            ${this._renderBackorderBadge(item)}
+            ${item.isSubscription || item.sellingPlanName
+              ? html`<span class="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium border border-gray-200 text-gray-700" style="background-color: var(--checkout-surface-subtle);">
+                  ${item.sellingPlanName || this.engine.t("checkout.subscriptionBadge", "Subscription")}
+                </span>`
+              : nothing}
           </div>
+          ${item.isZeroUpfrontTrial &&
+          (item.subscriptionTrialDays ?? 0) > 0 &&
+          (item.formattedDisplayRecurringLineTotal || item.formattedDisplayRecurringUnitPrice)
+            ? (() => {
+                const recurringAmount =
+                  item.formattedDisplayRecurringLineTotal || item.formattedDisplayRecurringUnitPrice || "";
+                const cadence = formatCheckoutRecurringCadence(
+                  item.subscriptionBillingInterval,
+                  item.subscriptionBillingIntervalCount,
+                  (k, fb, ...args) => this.engine.t(k, fb, ...args),
+                );
+                const recurringWithCadence = cadence ? `${recurringAmount} (${cadence})` : recurringAmount;
+                return html`<p class="text-xs text-gray-600 mt-0.5">
+                  ${this.engine.t(
+                    "checkout.zeroUpfrontTrialLineSummary",
+                    "{0}-day free trial, then {1}",
+                    String(item.subscriptionTrialDays),
+                    recurringWithCadence,
+                  )}
+                </p>`;
+              })()
+            : nothing}
           ${item.selectedOptions && item.selectedOptions.length > 0
             ? item.selectedOptions.map(
                 (opt) => html`<p class="text-xs text-gray-500 mt-0.5">${opt.optionName}: ${opt.valueName}</p>`,
@@ -490,7 +645,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                   aria-label=${item.isAutoAdded
                     ? this.engine.t("checkout.removeOptionalAddOnAria", "Remove optional add-on {0}", item.productRootName || item.name)
                     : this.engine.t("checkout.removeItemAria", "Remove {0}", item.productRootName || item.name)}
-                  class="mt-1 text-xs font-medium text-gray-500 hover:text-red-600 underline disabled:opacity-40"
+                  class="mt-1 py-1 text-[0.8125rem] font-medium text-gray-600 hover:text-error underline disabled:opacity-40 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
                   ${this.engine.state.removingLineItemId === item.id
                     ? this.engine.t("checkout.removing", "Removing...")
@@ -502,6 +657,43 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
 
         <div class="text-sm font-medium text-gray-900 flex-shrink-0">${linePrice}</div>
       </div>
+    `;
+  }
+
+  private _formatUtcReleaseDate(iso?: string | null): string {
+    if (!iso) return "";
+    const parsed = new Date(iso);
+    if (Number.isNaN(parsed.getTime())) return "";
+    try {
+      return parsed.toLocaleDateString(this.engine.state.culture || undefined, {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        timeZone: "UTC",
+      });
+    } catch {
+      return parsed.toISOString().slice(0, 10);
+    }
+  }
+
+  private _renderBackorderBadge(item: CheckoutLineItemDto): TemplateResult | typeof nothing {
+    if (!item.isPreOrder && !item.isBackorder) return nothing;
+    const formattedDate = this._formatUtcReleaseDate(item.expectedReleaseDateUtc);
+    const label = item.isPreOrder
+      ? formattedDate
+        ? this.engine.t("checkout.preOrderExpected", "Pre-Order — Expected {0}", formattedDate)
+        : this.engine.t("checkout.preOrder", "Pre-Order")
+      : formattedDate
+        ? this.engine.t("checkout.backorderExpected", "Backorder — Expected {0}", formattedDate)
+        : this.engine.t("checkout.availableOnBackorder", "Available on Backorder");
+
+    return html`
+      <span
+        class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold"
+        style="background-color: #8a6500; color: #ffffff;"
+      >
+        ${label}
+      </span>
     `;
   }
 
@@ -555,7 +747,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
           aria-expanded=${!s.isInlineUpsellsCollapsed ? "true" : "false"}
           aria-controls="checkout-inline-upsells"
           @click=${() => this.engine.toggleInlineUpsells()}
-          class="w-full flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-gray-600 mb-2.5"
+          class="w-full flex items-center justify-between py-1 text-xs font-semibold uppercase tracking-wider text-gray-600 mb-2 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
           <span style=${singleHeadingStyle || nothing}>${primaryHeading}</span>
           <span>${s.isInlineUpsellsCollapsed ? this.engine.t("checkout.show", "Show") : this.engine.t("checkout.hide", "Hide")}</span>
@@ -612,7 +804,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
 
                         return html`
                           <div
-                            class="flex items-start gap-3 rounded-lg border border-gray-200 bg-white p-2.5"
+                            class="flex items-start gap-3 rounded-lg border border-gray-200 bg-surface p-3"
                             style=${cardStyle || nothing}
                           >
                             ${product.imageUrl
@@ -626,14 +818,15 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                                   ? html`<span class="text-[10px] text-gray-500">${this.engine.t("checkout.incTax", "inc. tax")}</span>`
                                   : nothing}
                                 ${showPreviousPrice
-                                  ? html`<span class="text-[11px] text-gray-400 line-through">${product.formattedPreviousPrice}</span>`
+                                  ? html`<span class="text-[11px] text-gray-500 line-through">${product.formattedPreviousPrice}</span>`
                                   : nothing}
                               </div>
                               ${product.hasVariants && product.variants && product.variants.length > 0
                                 ? html`
+                                    <div class="checkout-select mt-2">
                                     <select
                                       aria-label=${this.engine.t("checkout.selectOptionFor", "Select option for {0}", product.name)}
-                                      class="checkout-input-compact mt-1.5 py-1 text-xs"
+                                      class="checkout-input-compact"
                                       style=${selectStyle || nothing}
                                       .value=${selectedVariant}
                                       @change=${(e: Event) =>
@@ -651,6 +844,8 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                                         `,
                                       )}
                                     </select>
+                                    ${selectChevronIcon}
+                                    </div>
                                   `
                                 : nothing}
                             </div>
@@ -659,14 +854,14 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                               ?disabled=${!canAdd || isAdding}
                               @click=${() => void this.engine.addUpsellProduct(product, suggestion.upsellRuleId)}
                               style=${!isAdded && buttonStyle ? buttonStyle : nothing}
-                              class="px-2.5 py-1.5 rounded-md text-xs font-medium flex-shrink-0 ${isAdded
-                                ? "bg-green-100 text-green-800"
-                                : "bg-gray-900 text-white hover:opacity-90 disabled:opacity-40"}"
+                              class="flex-shrink-0 ${isAdded
+                                ? "checkout-badge checkout-badge--success px-2.5 py-1.5"
+                                : "checkout-button-primary px-3 py-2 text-xs"}"
                             >
                               ${isAdded
                                 ? this.engine.t("checkout.added", "Added")
                                 : isAdding
-                                  ? "..."
+                                  ? this.engine.t("checkout.adding", "Adding...")
                                   : this.engine.t("checkout.add", "+ Add")}
                             </button>
                           </div>

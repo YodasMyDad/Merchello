@@ -12,6 +12,7 @@ import type {
   CustomerEraseModalValue,
 } from "@customers/modals/customer-erase-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 const ANONYMISED_EMAIL_SLOT = "\uE000";
@@ -234,24 +235,26 @@ export class MerchelloCustomerEraseModalElement extends UmbModalBaseElement<
                   "Notify or erase matching customer records in the following external sub-processors if required by your data retention policy:",
                 )}
               </p>
-              <uui-table class="checklist-table">
-                <uui-table-head>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_category", "Category")}</uui-table-head-cell>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloCustomers_provider", "Provider")}</uui-table-head-cell>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloCustomers_reference", "Reference")}</uui-table-head-cell>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloCustomers_actionRequired", "Action required")}</uui-table-head-cell>
-                </uui-table-head>
-                ${result.externalProcessorChecklist.map(
-                  (item) => html`
-                    <uui-table-row>
-                      <uui-table-cell>${item.category}</uui-table-cell>
-                      <uui-table-cell>${item.provider}</uui-table-cell>
-                      <uui-table-cell><code>${item.externalReference}</code></uui-table-cell>
-                      <uui-table-cell>${item.actionRequired}</uui-table-cell>
-                    </uui-table-row>
-                  `,
-                )}
-              </uui-table>
+              <div class="table-container">
+                <uui-table class="checklist-table">
+                  <uui-table-head>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_category", "Category")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloCustomers_provider", "Provider")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloCustomers_reference", "Reference")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloCustomers_actionRequired", "Action required")}</uui-table-head-cell>
+                  </uui-table-head>
+                  ${result.externalProcessorChecklist.map(
+                    (item) => html`
+                      <uui-table-row>
+                        <uui-table-cell>${item.category}</uui-table-cell>
+                        <uui-table-cell>${item.provider}</uui-table-cell>
+                        <uui-table-cell><code>${item.externalReference}</code></uui-table-cell>
+                        <uui-table-cell>${item.actionRequired}</uui-table-cell>
+                      </uui-table-row>
+                    `,
+                  )}
+                </uui-table>
+              </div>
             `}
       </uui-box>
     `;
@@ -417,8 +420,11 @@ export class MerchelloCustomerEraseModalElement extends UmbModalBaseElement<
                                         "Also permanently delete linked Umbraco member account (%0%)",
                                         summary.linkedMember?.username ||
                                           summary.linkedMember?.email ||
-                                          summary.linkedMemberKey ||
-                                          "",
+                                          localizeTerm(
+                                            this,
+                                            "merchelloCustomers_linkedUmbracoMemberFallback",
+                                            "linked account",
+                                          ),
                                       )}
                                     </uui-checkbox>
                                     <p class="hint">
@@ -559,6 +565,7 @@ export class MerchelloCustomerEraseModalElement extends UmbModalBaseElement<
 
   static override readonly styles = [
     modalLayoutStyles,
+    merchelloTableStyles,
     css`
       :host {
         display: block;

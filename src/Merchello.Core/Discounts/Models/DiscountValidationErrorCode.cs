@@ -16,5 +16,8 @@ public enum DiscountValidationErrorCode
     NoApplicableProducts,
     AlreadyApplied,
     CannotCombine,
-    RuleNotMatched
+    RuleNotMatched,
+    FirstOrderOnly,
+    ChannelNotAllowed,
+    MarketNotAllowed
 }

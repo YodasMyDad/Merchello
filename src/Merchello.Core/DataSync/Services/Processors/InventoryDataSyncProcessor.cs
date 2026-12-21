@@ -7,6 +7,7 @@ using Merchello.Core.DataSync.Factories;
 using Merchello.Core.DataSync.Models;
 using Merchello.Core.DataSync.Services.Interfaces;
 using Merchello.Core.Products.Dtos;
+using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -59,14 +60,15 @@ public class InventoryDataSyncProcessor(
 
         var allowedProductRootIds = await ResolveAllowedProductRootIdsAsync(ct);
 
-        // Preload SKU -> (ProductId, ProductRootId, ExistingWarehouseStockSnapshots)
-        Dictionary<string, (Guid ProductId, Guid ProductRootId, Dictionary<Guid, (int Stock, bool TrackStock, int? ReorderPoint, int? ReorderQuantity)> WarehouseStocks)> skuLookup;
+        // Preload SKU -> (ProductId, ProductRootId, ExistingWarehouseStockSnapshots, ExistingPackages)
+        Dictionary<string, InventorySkuSnapshot> skuLookup;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             skuLookup = await scope.ExecuteWithContextAsync(async db =>
             {
                 var query = db.Products.AsNoTracking()
                     .Include(p => p.ProductWarehouses)
+                    .Include(p => p.ProductRoot)
                     .Where(p => p.Sku != null && p.Sku != "");
 
                 if (allowedProductRootIds != null)
@@ -82,6 +84,8 @@ public class InventoryDataSyncProcessor(
                         p.Id,
                         p.ProductRootId,
                         Sku = p.Sku!,
+                        VariantPackages = p.PackageConfigurations,
+                        RootDefaultPackages = p.ProductRoot.DefaultPackageConfigurations,
                         Stocks = p.ProductWarehouses.Select(pw => new
                         {
                             pw.WarehouseId,
@@ -93,13 +97,15 @@ public class InventoryDataSyncProcessor(
                     })
                     .ToListAsync(ct);
 
-                var dict = new Dictionary<string, (Guid, Guid, Dictionary<Guid, (int, bool, int?, int?)>)>(StringComparer.OrdinalIgnoreCase);
+                var dict = new Dictionary<string, InventorySkuSnapshot>(StringComparer.OrdinalIgnoreCase);
                 foreach (var p in products)
                 {
-                    dict.TryAdd(p.Sku, (
+                    dict.TryAdd(p.Sku, new InventorySkuSnapshot(
                         p.Id,
                         p.ProductRootId,
-                        p.Stocks.ToDictionary(s => s.WarehouseId, s => (s.Stock, s.TrackStock, s.ReorderPoint, s.ReorderQuantity))));
+                        p.Stocks.ToDictionary(s => s.WarehouseId, s => (s.Stock, s.TrackStock, s.ReorderPoint, s.ReorderQuantity)),
+                        p.VariantPackages?.Select(ClonePackageDto).ToList() ?? [],
+                        p.RootDefaultPackages?.Select(ClonePackageDto).ToList() ?? []));
                 }
 
                 return dict;
@@ -170,14 +176,17 @@ public class InventoryDataSyncProcessor(
                 var len = DataSyncHelpers.ConvertDimensionToCm(row.GetDecimal("PackedLength"), dimUnit);
                 var wid = DataSyncHelpers.ConvertDimensionToCm(row.GetDecimal("PackedWidth"), dimUnit);
                 var hgt = DataSyncHelpers.ConvertDimensionToCm(row.GetDecimal("PackedHeight"), dimUnit);
-                List<ProductPackageDto>? packages = len.HasValue || wid.HasValue || hgt.HasValue
-                    ? [new ProductPackageDto { Weight = 0m, LengthCm = len, WidthCm = wid, HeightCm = hgt }]
-                    : null;
+                var packages = MergePackageDimensionsPreservingWeight(
+                    productInfo.VariantPackages,
+                    productInfo.RootDefaultPackages,
+                    len,
+                    wid,
+                    hgt);
 
                 var hsCode = DataSyncHelpers.Truncate(row.Get("HsCode"), 10);
 
                 // Update stock strictly via IProductService.UpdateVariant (never direct ProductWarehouse.Stock mutation)
-                // preserving existing ReorderPoint and ReorderQuantity thresholds.
+                // preserving existing ReorderPoint, ReorderQuantity, and existing package weights/extra packages.
                 var updateRes = await productService.UpdateVariant(productInfo.ProductRootId, productInfo.ProductId, new UpdateVariantDto
                 {
                     HsCode = !string.IsNullOrWhiteSpace(hsCode) ? hsCode : null,
@@ -197,6 +206,11 @@ public class InventoryDataSyncProcessor(
 
                 if (updateRes.Success)
                 {
+                    if (packages != null)
+                    {
+                        productInfo.VariantPackages = packages;
+                    }
+                    productInfo.WarehouseStocks[warehouseId] = (clampedStock, true, previousReorderPoint, previousReorderQuantity);
                     result.ItemsUpdated++;
                     // The trailing segment is the level this run imported: a revert only restores the before-image
                     // while the row still holds that value (see DataSyncService.RevertRunAsync).
@@ -421,6 +435,99 @@ public class InventoryDataSyncProcessor(
         }
 
         return fallbackWarehouseId;
+    }
+
+    private static ProductPackageDto ClonePackageDto(ProductPackage package) =>
+        new()
+        {
+            Weight = package.Weight,
+            LengthCm = package.LengthCm,
+            WidthCm = package.WidthCm,
+            HeightCm = package.HeightCm
+        };
+
+    private static List<ProductPackageDto>? MergePackageDimensionsPreservingWeight(
+        List<ProductPackageDto> existingVariantPackages,
+        List<ProductPackageDto> rootDefaultPackages,
+        decimal? lengthCm,
+        decimal? widthCm,
+        decimal? heightCm)
+    {
+        if (!lengthCm.HasValue && !widthCm.HasValue && !heightCm.HasValue)
+        {
+            return null;
+        }
+
+        if (existingVariantPackages.Count > 0)
+        {
+            var merged = existingVariantPackages
+                .Select(p => new ProductPackageDto
+                {
+                    Weight = p.Weight,
+                    LengthCm = p.LengthCm,
+                    WidthCm = p.WidthCm,
+                    HeightCm = p.HeightCm
+                })
+                .ToList();
+
+            var first = merged[0];
+            merged[0] = new ProductPackageDto
+            {
+                Weight = first.Weight > 0m ? first.Weight : (rootDefaultPackages.FirstOrDefault()?.Weight ?? first.Weight),
+                LengthCm = lengthCm ?? first.LengthCm,
+                WidthCm = widthCm ?? first.WidthCm,
+                HeightCm = heightCm ?? first.HeightCm
+            };
+            return merged;
+        }
+
+        if (rootDefaultPackages.Count > 0)
+        {
+            var merged = rootDefaultPackages
+                .Select(p => new ProductPackageDto
+                {
+                    Weight = p.Weight,
+                    LengthCm = p.LengthCm,
+                    WidthCm = p.WidthCm,
+                    HeightCm = p.HeightCm
+                })
+                .ToList();
+
+            var firstRoot = merged[0];
+            merged[0] = new ProductPackageDto
+            {
+                Weight = firstRoot.Weight,
+                LengthCm = lengthCm ?? firstRoot.LengthCm,
+                WidthCm = widthCm ?? firstRoot.WidthCm,
+                HeightCm = heightCm ?? firstRoot.HeightCm
+            };
+            return merged;
+        }
+
+        return
+        [
+            new ProductPackageDto
+            {
+                Weight = 0m,
+                LengthCm = lengthCm,
+                WidthCm = widthCm,
+                HeightCm = heightCm
+            }
+        ];
+    }
+
+    private sealed class InventorySkuSnapshot(
+        Guid productId,
+        Guid productRootId,
+        Dictionary<Guid, (int Stock, bool TrackStock, int? ReorderPoint, int? ReorderQuantity)> warehouseStocks,
+        List<ProductPackageDto> variantPackages,
+        List<ProductPackageDto> rootDefaultPackages)
+    {
+        public Guid ProductId { get; } = productId;
+        public Guid ProductRootId { get; } = productRootId;
+        public Dictionary<Guid, (int Stock, bool TrackStock, int? ReorderPoint, int? ReorderQuantity)> WarehouseStocks { get; } = warehouseStocks;
+        public List<ProductPackageDto> VariantPackages { get; set; } = variantPackages;
+        public List<ProductPackageDto> RootDefaultPackages { get; } = rootDefaultPackages;
     }
 
     private Task<HashSet<Guid>?> ResolveAllowedProductRootIdsAsync(CancellationToken ct) =>

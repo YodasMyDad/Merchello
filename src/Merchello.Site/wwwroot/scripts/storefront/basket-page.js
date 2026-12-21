@@ -58,7 +58,8 @@ function readJsonScript(id, fallback) {
     const el = document.getElementById(id);
     if (!el) return fallback;
     try {
-        return JSON.parse(el.textContent || "");
+        const parsed = JSON.parse(el.textContent || "");
+        return parsed && typeof parsed === "object" ? parsed : fallback;
     } catch {
         return fallback;
     }
@@ -68,8 +69,19 @@ export function registerBasketPage(Alpine) {
     Alpine.data("basketPage", (configArg, itemMetaArg) => {
         const config = configArg && typeof configArg === "object" ? configArg : readJsonScript("basket-page-config", {});
         const itemMeta = itemMetaArg && typeof itemMetaArg === "object" ? itemMetaArg : readJsonScript("basket-item-meta", {});
+        const locBundle = readJsonScript("basket-page-strings", { culture: "", strings: {} });
+        const locStrings = locBundle.strings || {};
+        const locCulture = locBundle.culture || undefined;
         return {
         items: config.items || [],
+        appliedDiscounts: config.appliedDiscounts || [],
+        pendingDiscountCode: config.pendingDiscountCode || null,
+        pendingDiscountDismissed: false,
+        discountCodeInput: "",
+        isApplyingDiscount: false,
+        removingDiscountId: null,
+        discountMessage: "",
+        discountMessageType: "info",
         itemMeta: itemMeta || {},
         subTotal: config.subTotal || 0,
         discount: config.discount || 0,
@@ -150,6 +162,54 @@ export function registerBasketPage(Alpine) {
             });
         },
 
+        formatCustomPropertyKey(key) {
+            const raw = String(key ?? "").trim();
+            if (!raw) return "";
+            if (/\s/.test(raw) && !raw.includes("_") && !raw.includes("-")) {
+                return raw;
+            }
+            return raw
+                .replace(/[_-]+/g, " ")
+                .replace(/([a-z])([A-Z])/g, "$1 $2")
+                .replace(/([A-Za-z])(\d)/g, "$1 $2")
+                .replace(/(\d)([A-Za-z])/g, "$1 $2")
+                .replace(/\s+/g, " ")
+                .trim()
+                .split(" ")
+                .map((word) => (word.length > 0 ? word.charAt(0).toUpperCase() + word.slice(1) : ""))
+                .join(" ");
+        },
+
+        getCustomPropertyEntries(item) {
+            if (!item?.customProperties || typeof item.customProperties !== "object") return [];
+            const opaqueUploadPattern = /^[0-9a-f]{32}\.([a-z0-9]{1,10})$/i;
+            const uploadPrefix = "merchello-upload:";
+            return Object.entries(item.customProperties).map(([key, value]) => {
+                const raw = String(value ?? "").trim();
+                let display = raw;
+                if (raw.toLowerCase().startsWith(uploadPrefix)) {
+                    const rest = raw.slice(uploadPrefix.length);
+                    const colonIdx = rest.indexOf(":");
+                    const candidate = colonIdx >= 0 ? rest.slice(colonIdx + 1) : rest;
+                    display = candidate.split(/[\\/]/).pop()?.trim() || "Uploaded file";
+                } else {
+                    const match = opaqueUploadPattern.exec(raw);
+                    if (match) {
+                        display = match[1] ? `Uploaded file (${match[1].toUpperCase()})` : "Uploaded file";
+                    }
+                }
+                const isTruncated = display.length > 140;
+                const preview = isTruncated ? `${display.slice(0, 140).trimEnd()}…` : display;
+                return {
+                    key,
+                    label: this.formatCustomPropertyKey(key),
+                    value: preview,
+                    fullValue: display,
+                    isTruncated
+                };
+            });
+        },
+
         isItemAvailable(lineItemId) {
             const availability = this.itemAvailability[lineItemId];
             return availability ? availability.canShipToLocation && availability.hasStock : true;
@@ -157,6 +217,108 @@ export function registerBasketPage(Alpine) {
 
         getItemMessage(lineItemId) {
             return this.itemAvailability[lineItemId]?.message || "";
+        },
+
+        formatUtcReleaseDate(isoDate) {
+            if (!isoDate) return "";
+            const parsed = new Date(isoDate);
+            if (Number.isNaN(parsed.getTime())) return "";
+            try {
+                return parsed.toLocaleDateString(locCulture || undefined, {
+                    year: "numeric",
+                    month: "short",
+                    day: "numeric",
+                    timeZone: "UTC"
+                });
+            } catch {
+                return parsed.toISOString().slice(0, 10);
+            }
+        },
+
+        getBackorderLabel(item) {
+            if (!item) return "";
+            const avail = this.itemAvailability[item.id];
+            const isPreOrder = Boolean(avail?.isPreOrder || item.isPreOrder);
+            const isBackorder = Boolean(avail?.isBackorder || item.isBackorder);
+            if (!isPreOrder && !isBackorder) return "";
+
+            const releaseDate = avail?.expectedReleaseDateUtc || item.expectedReleaseDateUtc || null;
+            const formattedDate = this.formatUtcReleaseDate(releaseDate);
+            if (isPreOrder) {
+                const tmpl = locStrings.preOrderExpected || "Pre-Order — Expected {0}";
+                return formattedDate ? tmpl.replace("{0}", formattedDate) : (locStrings.preOrder || "Pre-Order");
+            }
+
+            const tmpl = locStrings.backorderExpected || "Backorder — Expected {0}";
+            return formattedDate ? tmpl.replace("{0}", formattedDate) : (locStrings.availableOnBackorder || "Available on Backorder");
+        },
+
+        get hasBackorderOrPreOrderItems() {
+            return this.productItems.some((item) => Boolean(this.getBackorderLabel(item)));
+        },
+
+        get backorderOrderNotice() {
+            return locStrings.backorderOrderNotice ||
+                "One or more items in your order are on backorder or pre-order and will ship as soon as stock arrives.";
+        },
+
+        get discountCodePlaceholder() {
+            return locStrings.discountCodePlaceholder || "Discount code";
+        },
+
+        get applyLabel() {
+            return locStrings.apply || "Apply";
+        },
+
+        get applyingLabel() {
+            return locStrings.applying || "Applying...";
+        },
+
+        get autoLabel() {
+            return locStrings.autoLabel || "Auto";
+        },
+
+        get dismissPendingDiscountAria() {
+            return locStrings.dismissPendingDiscountAria || "Dismiss discount code notice";
+        },
+
+        get formattedPendingDiscountNotice() {
+            if (!this.pendingDiscountCode) return "";
+            const tmpl = locStrings.pendingDiscountCodeNotice ||
+                'Discount code "{0}" will apply automatically once eligibility requirements are met.';
+            return tmpl.replace("{0}", this.pendingDiscountCode);
+        },
+
+        dismissPendingDiscount() {
+            this.pendingDiscountDismissed = true;
+        },
+
+        formatThenRecurring(formattedRecurring) {
+            if (!formattedRecurring) return "";
+            const tmpl = locStrings.thenRecurring || "then {0}";
+            return tmpl.replace("{0}", formattedRecurring);
+        },
+
+        formatRemoveDiscountAria(disc) {
+            const label = disc?.code || disc?.name || "";
+            const tmpl = locStrings.removeDiscountAria || "Remove discount {0}";
+            return tmpl.replace("{0}", label);
+        },
+
+        formatAddonPrice(addon) {
+            if (!addon) return "";
+            const formatted = String(
+                addon.formattedDisplayUnitPriceWithAddons ||
+                addon.formattedDisplayUnitPrice ||
+                addon.formattedUnitPrice ||
+                ""
+            ).trim();
+            if (!formatted) return "";
+            const numericPrice = addon.displayUnitPrice ?? addon.unitPrice ?? 0;
+            if (formatted.startsWith("+") || formatted.startsWith("-")) {
+                return `(${formatted})`;
+            }
+            return numericPrice >= 0 ? `(+${formatted})` : `(-${formatted})`;
         },
 
         get estimatedTotal() {
@@ -344,6 +506,12 @@ export function registerBasketPage(Alpine) {
 
         updateFromResponse(data) {
             this.items = data.items || [];
+            this.appliedDiscounts = data.appliedDiscounts || [];
+            const nextPending = data.pendingDiscountCode || null;
+            if (nextPending !== this.pendingDiscountCode) {
+                this.pendingDiscountDismissed = false;
+            }
+            this.pendingDiscountCode = nextPending;
             this.subTotal = data.subTotal;
             this.discount = data.discount;
             this.tax = data.tax;
@@ -476,6 +644,81 @@ export function registerBasketPage(Alpine) {
                 Alpine.store("toast").show("An error occurred", "danger");
             } finally {
                 this.isClearing = false;
+            }
+        },
+
+        async applyDiscountCode() {
+            const api = getApi();
+            const code = (this.discountCodeInput || "").trim();
+            if (!api?.basket?.applyDiscount || !code || this.isApplyingDiscount) return;
+
+            this.isApplyingDiscount = true;
+            this.discountMessage = "";
+            this.discountMessageType = "info";
+            try {
+                const result = await api.basket.applyDiscount(code);
+                const data = result.data;
+                if (result.success && data?.success) {
+                    const warnings = Array.isArray(data.warnings) ? data.warnings.filter(Boolean) : [];
+                    const returnedDiscounts = data.basket?.appliedDiscounts || [];
+                    const codeMatched = returnedDiscounts.some(
+                        (d) => d.code && d.code.toLowerCase() === code.toLowerCase()
+                    );
+                    await this.refreshBasket();
+                    if (warnings.length > 0 && !codeMatched) {
+                        this.discountMessage = warnings[0];
+                        this.discountMessageType = "error";
+                    } else if (!codeMatched && returnedDiscounts.length > 0) {
+                        const tmpl = locStrings.discountCodeNotCombined ||
+                            'Discount code "{0}" could not be applied with your current discounts.';
+                        this.discountMessage = tmpl.replace("{0}", code.toUpperCase());
+                        this.discountMessageType = "error";
+                    } else {
+                        const tmpl = locStrings.discountCodeApplied || 'Discount code "{0}" applied.';
+                        this.discountMessage = warnings.length > 0
+                            ? `${tmpl.replace("{0}", code.toUpperCase())} ${warnings[0]}`
+                            : tmpl.replace("{0}", code.toUpperCase());
+                        this.discountMessageType = "success";
+                        this.discountCodeInput = "";
+                        this.liveMessage = this.discountMessage;
+                    }
+                } else {
+                    this.discountMessage = data?.message || result.error || locStrings.discountInvalid || "Invalid or inapplicable discount code.";
+                    this.discountMessageType = "error";
+                }
+            } catch (error) {
+                console.error("Apply discount error:", error);
+                this.discountMessage = locStrings.discountInvalid || "Invalid or inapplicable discount code.";
+                this.discountMessageType = "error";
+            } finally {
+                this.isApplyingDiscount = false;
+            }
+        },
+
+        async removeDiscount(disc) {
+            const api = getApi();
+            if (!api?.basket?.removeDiscount || !disc?.id || disc.isAutomatic || this.removingDiscountId) return;
+
+            this.removingDiscountId = disc.id;
+            this.discountMessage = "";
+            this.discountMessageType = "info";
+            try {
+                const result = await api.basket.removeDiscount(disc.id);
+                if (result.success && result.data?.success !== false) {
+                    await this.refreshBasket();
+                    this.discountMessage = locStrings.discountRemoved || "Discount removed.";
+                    this.discountMessageType = "success";
+                    this.liveMessage = this.discountMessage;
+                } else {
+                    this.discountMessage = result.data?.message || result.error || locStrings.discountRemoveError || "Unable to remove discount.";
+                    this.discountMessageType = "error";
+                }
+            } catch (error) {
+                console.error("Remove discount error:", error);
+                this.discountMessage = locStrings.discountRemoveError || "Unable to remove discount.";
+                this.discountMessageType = "error";
+            } finally {
+                this.removingDiscountId = null;
             }
         },
 

@@ -46,7 +46,8 @@ public sealed class StockAdjustedTrigger(TriggerInfrastructure infrastructure)
             notification.WarehouseId,
             notification.PreviousStock,
             notification.NewStock,
-            notification.AdjustedAtUtc);
+            notification.AdjustedAtUtc,
+            notification.StoreId);
     }
 
     protected override bool CanHandle(StockAdjustedTriggerOutput output, StockAdjustedTriggerSettings? settings)

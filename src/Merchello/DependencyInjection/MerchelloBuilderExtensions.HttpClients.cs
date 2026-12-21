@@ -3,6 +3,7 @@ using Merchello.Core.DataSync.Adapters;
 using Merchello.Core.DataSync.Services;
 using Merchello.Core.ExchangeRates.Providers;
 using Merchello.Core.ProductSync.Services;
+using Merchello.Core.Reviews.Providers.BuiltIn;
 using Merchello.Core.Shared.Security;
 using Microsoft.Extensions.DependencyInjection;
 using Umbraco.Cms.Core.DependencyInjection;
@@ -65,79 +66,47 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddHttpClient("GoogleAutoDiscount", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(10);
-        });
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
 
         builder.Services.AddHttpClient("FedEx", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-        {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(10)
-        });
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
 
         builder.Services.AddHttpClient("UPS", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-        {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(10)
-        });
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
 
         builder.Services.AddHttpClient("DHL", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-        {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(10)
-        });
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
 
         builder.Services.AddHttpClient("EasyPost", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-        {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(10)
-        });
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
 
         builder.Services.AddHttpClient("Shipmondo", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-        {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(10)
-        });
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
 
         builder.Services.AddHttpClient("Avalara", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-        {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(10)
-        });
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
 
         builder.Services.AddHttpClient("StripeTax", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-        {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(10)
-        });
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
 
         builder.Services.AddHttpClient("TaxJar", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-        {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(10)
-        });
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
 
         builder.Services.AddHttpClient("ShipBob", client =>
         {
@@ -148,18 +117,12 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddHttpClient("Stripe", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-        {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
-        });
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
 
         builder.Services.AddHttpClient("PayPal", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-        {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
-        });
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
 
         builder.Services.AddHttpClient("AmazonPay", client =>
         {
@@ -170,34 +133,22 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddHttpClient("WorldPay", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-        {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
-        });
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
 
         builder.Services.AddHttpClient("Mollie", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-        {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
-        });
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
 
         builder.Services.AddHttpClient("Quickpay", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-        {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
-        });
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
 
         builder.Services.AddHttpClient("Revolut", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-        {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
-        });
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
 
         builder.Services.AddHttpClient("ShopPay", client =>
         {
@@ -208,47 +159,32 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddHttpClient("Buckaroo", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-        {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
-        });
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
 
         builder.Services.AddHttpClient("NetsEasy", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-        {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
-        });
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
 
         builder.Services.AddHttpClient("Opayo", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-        {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
-        });
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
 
         builder.Services.AddHttpClient("Kustom", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-        {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
-        });
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
 
         builder.Services.AddHttpClient("Klarna", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-        {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
-        });
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
 
         builder.Services.AddHttpClient("AddressLookup", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(15);
-        });
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
 
         builder.Services.AddHttpClient(FrankfurterExchangeRateProvider.HttpClientName, client =>
         {
@@ -256,6 +192,36 @@ internal static partial class MerchelloBuilderExtensions
         }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateMetadataSafeSocketsHttpHandler(
             DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli));
 
+        builder.Services.AddHttpClient(ReviewsIoReviewProvider.HttpClientName, client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(15);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("Merchello-Reviews/1.0");
+        }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateSafeSocketsHttpHandler(
+            DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli));
+
+        builder.Services.AddHttpClient(TrustpilotReviewProvider.HttpClientName, client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(15);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("Merchello-Reviews/1.0");
+        }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateSafeSocketsHttpHandler(
+            DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli));
+
+        builder.Services.AddHttpClient(FeefoReviewProvider.HttpClientName, client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(15);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("Merchello-Reviews/1.0");
+        }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateSafeSocketsHttpHandler(
+            DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli));
+
         return builder;
     }
+
+    private static SocketsHttpHandler CreateProviderSocketsHttpHandler() => new()
+    {
+        AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+        UseProxy = false,
+        Proxy = null,
+        AllowAutoRedirect = false
+    };
 }

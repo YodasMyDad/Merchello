@@ -2,7 +2,9 @@
 @using Merchello.Core.Email.Models
 @using Merchello.Core.DigitalProducts.Notifications
 @using Merchello.Core.Settings.Services.Interfaces
+@using Merchello.Core.Shared.Helpers
 @using Merchello.Email.Extensions
+@using Merchello.Email.Services
 @inject IMerchelloStoreSettingsService StoreSettingsService
 @model EmailModel<DigitalProductDeliveredNotification>
 @{
@@ -12,12 +14,14 @@
         ? invoice.BillingAddress.Name
         : "there";
     var storeUrl = Model.Store.WebsiteUrl?.TrimEnd('/');
+    var downloadsPortalUrl = StoreUrlHelper.TryBuildStorefrontUrl(storeUrl, "/account?tab=downloads");
     var hasAnyExpiry = Model.Notification.DownloadLinks.Any(l => l.ExpiresUtc.HasValue);
+    var mjml = Html.Mjml() as MjmlHelper;
 }
 
-@Html.Mjml().EmailStart(
-    "Your Digital Products Are Ready",
-    "Download your files now")
+@(mjml != null
+    ? mjml.EmailStart("Your Digital Products Are Ready", "Download your files now", invoice.Culture)
+    : Html.Mjml().EmailStart("Your Digital Products Are Ready", "Download your files now"))
 
 @Html.Mjml().Header(Model.Store)
 
@@ -47,13 +51,19 @@
         var expiryText = link.ExpiresUtc.HasValue
             ? link.ExpiresUtc.Value.ToString("MMM dd, yyyy HH:mm", CultureInfo.InvariantCulture)
             : "Never";
-        var isSafeLink = Uri.TryCreate(link.DownloadUrl, UriKind.Absolute, out var uri)
+        var rawDownloadUrl = link.DownloadUrl?.Trim();
+        var resolvedDownloadUrl = !string.IsNullOrWhiteSpace(rawDownloadUrl) &&
+            rawDownloadUrl.StartsWith('/') &&
+            !rawDownloadUrl.StartsWith("//", StringComparison.Ordinal)
+                ? StoreUrlHelper.TryBuildStorefrontUrl(storeUrl, rawDownloadUrl) ?? rawDownloadUrl
+                : rawDownloadUrl;
+        var isSafeLink = Uri.TryCreate(resolvedDownloadUrl, UriKind.Absolute, out var uri)
             && uri.Scheme is "http" or "https";
         <tr style="border-bottom: 1px solid #ecedee;">
           <td style="padding: 14px 0;">
             @if (isSafeLink)
             {
-              <a href="@link.DownloadUrl" style="color: @theme.PrimaryColor; text-decoration: none; font-weight: 500;">
+              <a href="@resolvedDownloadUrl" style="color: @theme.PrimaryColor; text-decoration: none; font-weight: 500;">
                 @link.FileName
               </a>
             }
@@ -93,11 +103,11 @@
   </mj-column>
 </mj-section>
 
-@if (!string.IsNullOrWhiteSpace(storeUrl))
+@if (!string.IsNullOrWhiteSpace(downloadsPortalUrl))
 {
 <mj-section>
   <mj-column>
-    @Html.Mjml().Button("View My Downloads", $"{storeUrl}/account/downloads")
+    @Html.Mjml().Button("View My Downloads", downloadsPortalUrl)
   </mj-column>
 </mj-section>
 }

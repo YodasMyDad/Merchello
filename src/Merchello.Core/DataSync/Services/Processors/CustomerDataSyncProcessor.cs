@@ -4,6 +4,7 @@ using Merchello.Core.Customers.Factories;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.DataSync.Dtos;
 using Merchello.Core.DataSync.Factories;
 using Merchello.Core.DataSync.Models;
@@ -169,7 +170,7 @@ public class CustomerDataSyncProcessor(
             int batchAddresses;
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                batchAddresses = await scope.ExecuteWithContextAsync(async db =>
+                batchAddresses = await scope.ExecuteWriteWithContextAsync(async db =>
                 {
                     var localAddressesCreated = 0;
                     // Track entities created/loaded within this scope so duplicate rows in the same batch update cleanly
@@ -353,7 +354,15 @@ public class CustomerDataSyncProcessor(
                             }
 
                             if (!string.IsNullOrWhiteSpace(taxExemptionNumber)) targetCustomer.TaxExemptionNumber = taxExemptionNumber;
-                            if (acceptsEmailRaw.HasValue) targetCustomer.AcceptsMarketing = acceptsEmailRaw.Value;
+                            if (acceptsEmailRaw.HasValue && acceptsEmailRaw.Value != targetCustomer.AcceptsMarketing)
+                            {
+                                targetCustomer.AcceptsMarketing = acceptsEmailRaw.Value;
+                                targetCustomer.AcceptsMarketingUpdatedAtUtc = DateTime.UtcNow;
+                                targetCustomer.MarketingConsentSource = Constants.MarketingConsentSources.Import;
+                                targetCustomer.MarketingOptInLevel = acceptsEmailRaw.Value
+                                    ? Customers.Models.MarketingOptInLevel.SingleOptIn
+                                    : Customers.Models.MarketingOptInLevel.Unknown;
+                            }
                             if (tags.Count > 0)
                             {
                                 var mergedTags = targetCustomer.Tags.Concat(tags).Distinct(StringComparer.OrdinalIgnoreCase).ToList();

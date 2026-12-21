@@ -6,6 +6,8 @@ using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Extensions;
 using Merchello.Core.Checkout.Services.Interfaces;
+using Merchello.Core.Customers.Models;
+using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Dtos;
 using Merchello.Core.DigitalProducts.Services.Interfaces;
 using Merchello.Core.Locality.Dtos;
@@ -18,6 +20,11 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Shipping.Models;
+using Merchello.Core.Subscriptions.Dtos;
+using Merchello.Core.Subscriptions.Services.Interfaces;
+using Merchello.Core.Warehouses.Models;
+using Merchello.Core.Warehouses.Services.Interfaces;
 using Microsoft.Extensions.Options;
 
 namespace Merchello.Core.Checkout.Services;
@@ -35,7 +42,11 @@ public class OrderConfirmationService(
     IDigitalProductService? digitalProductService = null,
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IProductService? productService = null,
-    IMediaUrlResolver? mediaUrlResolver = null) : IOrderConfirmationService
+    IMediaUrlResolver? mediaUrlResolver = null,
+    ISubscriptionService? subscriptionService = null,
+    ICustomerService? customerService = null,
+    IOrderStatusLookupService? orderStatusLookupService = null,
+    IWarehouseService? warehouseService = null) : IOrderConfirmationService
 {
     private readonly MerchelloSettings _settings = settings.Value;
 
@@ -105,6 +116,26 @@ public class OrderConfirmationService(
                         }
                     }
 
+                    var isSubscription = li.ExtendedData != null &&
+                                         li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsSubscription, out var isSubObj) &&
+                                         string.Equals(isSubObj.UnwrapJsonElement()?.ToString(), "true", StringComparison.OrdinalIgnoreCase);
+                    var subInterval = isSubscription &&
+                                      li.ExtendedData!.TryGetValue(Constants.ExtendedDataKeys.SubscriptionBillingInterval, out var subIntObj)
+                        ? subIntObj.UnwrapJsonElement()?.ToString()
+                        : null;
+                    int? subIntervalCount = isSubscription &&
+                                            li.ExtendedData!.TryGetValue(Constants.ExtendedDataKeys.SubscriptionBillingIntervalCount, out var subCntObj) &&
+                                            int.TryParse(subCntObj.UnwrapJsonElement()?.ToString(), out var parsedSubCnt) &&
+                                            parsedSubCnt > 0
+                        ? parsedSubCnt
+                        : null;
+                    int? subTrialDays = isSubscription &&
+                                        li.ExtendedData!.TryGetValue(Constants.ExtendedDataKeys.SubscriptionTrialDays, out var subTrialObj) &&
+                                        int.TryParse(subTrialObj.UnwrapJsonElement()?.ToString(), out var parsedTrial) &&
+                                        parsedTrial > 0
+                        ? parsedTrial
+                        : null;
+
                     lineItems.Add(new CheckoutLineItemDto
                     {
                         Id = li.Id,
@@ -133,7 +164,14 @@ public class OrderConfirmationService(
                         ParentLineItemId = li.GetParentLineItemId()?.ToString(),
                         ImageUrl = imageUrl,
                         IsShippingDiscount = li.IsShippingDiscount(),
-                        CustomProperties = customProps.Count > 0 ? customProps : null
+                        CustomProperties = customProps.Count > 0 ? customProps : null,
+                        IsSubscription = isSubscription,
+                        SubscriptionBillingInterval = subInterval,
+                        SubscriptionBillingIntervalCount = subIntervalCount,
+                        SubscriptionTrialDays = subTrialDays,
+                        IsBackorder = li.GetIsBackorder(),
+                        IsPreOrder = li.GetIsPreOrder(),
+                        ExpectedReleaseDateUtc = li.GetExpectedReleaseDateUtc()
                     });
                 }
             }
@@ -161,22 +199,69 @@ public class OrderConfirmationService(
             ? (await invoiceService.GetShippingOptionNamesAsync(shippingOptionIds, cancellationToken)) ?? new Dictionary<Guid, string>()
             : new Dictionary<Guid, string>();
 
+        var pickupWarehouseIds = invoice.Orders?
+            .Where(o => o.FulfillmentType == ShipmentType.LocalPickup && o.WarehouseId != Guid.Empty)
+            .Select(o => o.WarehouseId)
+            .Distinct()
+            .ToList() ?? [];
+
+        Dictionary<Guid, Warehouse> pickupWarehouses = [];
+        if (pickupWarehouseIds.Count > 0 && warehouseService != null)
+        {
+            foreach (var whId in pickupWarehouseIds)
+            {
+                var wh = await warehouseService.GetWarehouseByIdAsync(whId, cancellationToken);
+                if (wh != null)
+                {
+                    pickupWarehouses[whId] = wh;
+                }
+            }
+        }
+
         List<ShipmentSummaryDto> shipments = [];
+        var isLocalPickupInvoice = false;
         if (invoice.Orders != null)
         {
             foreach (var order in invoice.Orders)
             {
+                // A digital order has nothing to ship. Leaving it out of the shipment summaries lets the
+                // confirmation present "Instant digital delivery" rather than a shipping address and a free
+                // shipping line for goods that are downloaded.
+                if (order.ShippingCost == 0m &&
+                    string.Equals(order.ShippingProviderKey, "digital", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var isPickup = order.FulfillmentType == ShipmentType.LocalPickup;
+                if (isPickup)
+                {
+                    isLocalPickupInvoice = true;
+                }
+
+                pickupWarehouses.TryGetValue(order.WarehouseId, out var pickupWh);
+
                 var methodName = !string.IsNullOrWhiteSpace(order.ShippingServiceName)
                     ? order.ShippingServiceName
-                    : shippingOptionNames.TryGetValue(order.ShippingOptionId, out var name)
-                        ? name
-                        : "Shipping";
+                    : isPickup
+                        ? (pickupWh?.Name != null ? $"Local Pickup — {pickupWh.Name}" : "Local Pickup")
+                        : shippingOptionNames.TryGetValue(order.ShippingOptionId, out var name)
+                            ? name
+                            : "Shipping";
 
                 shipments.Add(new ShipmentSummaryDto
                 {
                     ShippingMethodName = methodName,
+                    DeliveryEstimate = isPickup ? pickupWh?.ExpectedReadyTimeLabel : null,
                     Cost = order.ShippingCost,
-                    FormattedCost = currencyService.FormatAmount(order.ShippingCost, currencyCode)
+                    FormattedCost = currencyService.FormatAmount(order.ShippingCost, currencyCode),
+                    IsLocalPickup = isPickup,
+                    PickupWarehouseName = isPickup ? pickupWh?.Name : null,
+                    PickupAddressSummary = isPickup && pickupWh != null
+                        ? OrderStatusLookupService.FormatAddressOneLine(pickupWh.Address)
+                        : null,
+                    PickupInstructions = isPickup ? pickupWh?.PickupInstructions : null,
+                    ExpectedReadyTimeLabel = isPickup ? pickupWh?.ExpectedReadyTimeLabel : null
                 });
             }
         }
@@ -267,7 +352,34 @@ public class OrderConfirmationService(
                 currencyService);
         }
 
+        List<SubscriptionListItemDto> subscriptions = [];
+        if (subscriptionService != null && !invoice.IsDeleted)
+        {
+            subscriptions = await subscriptionService.GetByInvoiceIdAsync(invoice.Id, cancellationToken);
+        }
+
         var shippingPricesIncludeTax = InvoiceTaxShippingHelper.ResolveInvoiceShippingPricesIncludeTax(invoice, effectiveSettings);
+
+        var marketingConfirmationPending = false;
+        if (customerService != null && invoice.CustomerId != Guid.Empty)
+        {
+            var customer = await customerService.GetByIdAsync(invoice.CustomerId, cancellationToken);
+            marketingConfirmationPending = customer is
+            {
+                IsAnonymized: false,
+                AcceptsMarketing: false,
+                MarketingOptInLevel: MarketingOptInLevel.PendingConfirmation
+            };
+        }
+
+        string? orderStatusUrl = null;
+        if (orderStatusLookupService != null && !invoice.IsDeleted)
+        {
+            orderStatusUrl = await orderStatusLookupService.BuildOrderStatusUrlAsync(
+                invoice,
+                effectiveSettings.Store.WebsiteUrl,
+                cancellationToken);
+        }
 
         return new OrderConfirmationDto
         {
@@ -327,7 +439,15 @@ public class OrderConfirmationService(
             IsCancelled = invoice.IsCancelled,
             CancellationReason = invoice.CancellationReason,
             IsRefunded = isRefunded,
-            AppliedDiscountCodes = appliedDiscountCodes
+            AppliedDiscountCodes = appliedDiscountCodes,
+            Subscriptions = subscriptions,
+            MarketingConfirmationPending = marketingConfirmationPending,
+            CustomerNote = invoice.CustomerNote,
+            DeliveryInstructions = invoice.DeliveryInstructions,
+            IsGift = invoice.IsGift,
+            GiftMessage = invoice.GiftMessage,
+            OrderStatusUrl = orderStatusUrl,
+            IsLocalPickup = isLocalPickupInvoice
         };
     }
 
@@ -367,10 +487,10 @@ public class OrderConfirmationService(
                         p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund)
             .Sum(p => Math.Abs(p.Amount)) ?? 0m;
 
-        if (totalRefunded >= invoice.Total)
-        {
-            return InvoicePaymentStatus.Refunded;
-        }
+        var totalChargedBack = invoice.Payments?
+            .Where(p => p.PaymentSuccess &&
+                        p.PaymentType == PaymentType.Chargeback)
+            .Sum(p => Math.Abs(p.Amount)) ?? 0m;
 
         var totalPaid = invoice.Payments?
             .Where(p => p.PaymentSuccess &&
@@ -384,7 +504,17 @@ public class OrderConfirmationService(
                         p.CaptureStatus == PaymentCaptureStatus.Authorized)
             .Sum(p => p.Amount) ?? 0m;
 
-        var netPaid = totalPaid - totalRefunded;
+        var netPaid = totalPaid - totalRefunded - totalChargedBack;
+        if (totalChargedBack > 0m)
+        {
+            return InvoicePaymentStatus.ChargedBack;
+        }
+
+        if (totalRefunded >= invoice.Total || (totalRefunded > 0m && netPaid <= 0m))
+        {
+            return InvoicePaymentStatus.Refunded;
+        }
+
         if (netPaid >= invoice.Total)
         {
             return InvoicePaymentStatus.Paid;

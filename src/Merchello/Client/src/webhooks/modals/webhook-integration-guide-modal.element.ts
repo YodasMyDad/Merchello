@@ -124,7 +124,13 @@ def handle_webhook():
   "api_version": "2024-01",
   "data": {
     "id": "...",
-    "invoiceId": "..."
+    "invoiceId": "...",
+    "invoiceNumber": "INV-10042",
+    "status": "Pending",
+    "currencyCode": "GBP",
+    "total": 124.50,
+    "customer": { "email": "buyer@example.com" },
+    "lineItems": []
   }
 }
 \`\`\``,
@@ -225,6 +231,22 @@ export class MerchelloWebhookIntegrationGuideModalElement extends UmbModalBaseEl
         this,
         "merchelloWebhooks_guidePayloadTestNote",
         'Test deliveries sent from the backoffice use `topic: "test.ping"` with `X-Merchello-Topic: test.ping`.',
+      ),
+      "",
+      localizeTerm(
+        this,
+        "merchelloWebhooks_guideRichPayloadNote",
+        "Event `data` objects contain rich topic-specific snapshots (order/invoice totals, line items, shipment tracking, customer details, or product changes) so most receivers can process events without making follow-up API round-trips. Preview exact topic schemas inside the webhook subscription editor.",
+      ),
+      "",
+      "---",
+      "",
+      `## ${localizeTerm(this, "merchelloWebhooks_guideCircuitBreakerHeading", "Circuit Breaker & Auto-Disable")}`,
+      "",
+      localizeTerm(
+        this,
+        "merchelloWebhooks_guideCircuitBreakerDesc",
+        "To protect outbound queues when a receiving endpoint is down, Merchello tracks consecutive delivery failures per subscription. When failures reach the circuit-breaker threshold, the subscription is automatically paused and marked **Auto-Disabled**. Inspect failed deliveries to fix your endpoint, then toggle the subscription back to **Active** to reset the counter and resume deliveries.",
       ),
       "",
       "---",

@@ -16,4 +16,11 @@ internal class CustomerWithMetrics
     public DateTime? FirstOrderDate { get; set; }
     public DateTime? LastOrderDate { get; set; }
     public string? Country { get; set; }
+    public string? CountryCode { get; set; }
+    public bool AcceptsMarketing { get; set; }
+    public bool TaxExempt { get; set; }
+    public bool HasAccountTerms { get; set; }
+    public bool IsFlagged { get; set; }
+    public bool IsRegisteredMember { get; set; }
+    public string? PreferredCulture { get; set; }
 }

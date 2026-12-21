@@ -17,6 +17,7 @@ vi.mock("@umbraco-cms/backoffice/external/lit", () => {
     html: (..._args: unknown[]) => "",
     css: (..._args: unknown[]) => "",
     nothing: null,
+    live: (v: unknown) => v,
     customElement: (tagName: string) => (target: CustomElementConstructor) => {
       if (!customElements.get(tagName)) {
         customElements.define(tagName, target);
@@ -39,6 +40,9 @@ vi.mock("@umbraco-cms/backoffice/element-api", () => ({
 vi.mock("@umbraco-cms/backoffice/modal", () => ({
   UMB_CONFIRM_MODAL: Symbol("UMB_CONFIRM_MODAL"),
   UMB_MODAL_MANAGER_CONTEXT: Symbol("UMB_MODAL_MANAGER_CONTEXT"),
+  UmbModalToken: class {
+    constructor(public alias: string) {}
+  },
 }));
 
 vi.mock("@umbraco-cms/backoffice/notification", () => ({
@@ -54,6 +58,8 @@ vi.mock("@api/merchello-api.js", () => ({
 
 vi.mock("@shared/utils/formatting.js", () => ({
   formatCurrency: () => "$0.00",
+  formatShortDate: () => "Jan 1, 2026",
+  formatDateTime: () => "1 January 2026 at 00:00",
 }));
 
 vi.mock("@permissions/controllers/permissions.controller.js", () => ({
@@ -69,6 +75,8 @@ vi.mock("@stores/services/active-store.store.js", () => ({
 }));
 
 vi.mock("@extensions/components/merchello-extension-slots.element.js", () => ({}));
+vi.mock("@shared/components/merchello-status-badge.element.js", () => ({}));
+vi.mock("@shared/components/merchello-empty-state.element.js", () => ({}));
 
 import { MerchelloGiftCardsListElement } from "@gift-cards/components/gift-cards-list.element.js";
 

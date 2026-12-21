@@ -1,4 +1,5 @@
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Email.Attachments;
 using Merchello.Core.Email.Interfaces;
 using Merchello.Core.Email.Models;
@@ -27,6 +28,12 @@ public class EmailConfigurationService(
     IEmailAttachmentStorageService? attachmentStorageService = null,
     IStoreContext? storeContext = null) : IEmailConfigurationService
 {
+    private const int MaxHeadingLength = 500;
+    private const int MaxBodyContentLength = 65536;
+    private const int MaxCtaLabelLength = 200;
+    private const int MaxCtaUrlLength = 1000;
+    private const int MaxFooterCopyLength = 2000;
+
     public async Task<EmailConfiguration?> GetByIdAsync(Guid id, CancellationToken ct = default)
     {
         using var scope = efCoreScopeProvider.CreateScope();
@@ -149,9 +156,22 @@ public class EmailConfigurationService(
             return result;
         }
 
-        if (string.IsNullOrWhiteSpace(parameters.TemplatePath))
+        if (!parameters.UseCustomCopy && string.IsNullOrWhiteSpace(parameters.TemplatePath))
         {
             result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Error, Message = "Template path is required." });
+            return result;
+        }
+
+        if (parameters.UseCustomCopy &&
+            string.IsNullOrWhiteSpace(parameters.HeadingExpression) &&
+            string.IsNullOrWhiteSpace(parameters.BodyContent) &&
+            !parameters.IncludeOrderSummary)
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                ResultMessageType = ResultMessageType.Error,
+                Message = "Custom copy requires at least a heading, body content, or dynamic summary enabled."
+            });
             return result;
         }
 
@@ -174,14 +194,29 @@ public class EmailConfigurationService(
             return result;
         }
 
-        // Validate template exists and check model compatibility
-        if (!templateDiscovery.TemplateExists(parameters.TemplatePath))
+        // Validate custom copy field lengths
+        if (!ValidateCustomCopyFields(
+                parameters.HeadingExpression,
+                parameters.BodyContent,
+                parameters.CtaLabelExpression,
+                parameters.CtaUrlExpression,
+                parameters.FooterCopyExpression,
+                result))
         {
-            result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Warning, Message = $"Template not found: {parameters.TemplatePath}. Email will fail until template is created." });
+            return result;
         }
-        else
+
+        // Validate template exists and check model compatibility
+        if (!parameters.UseCustomCopy)
         {
-            AddTemplateCompatibilityWarningIfNeeded(result, parameters.TemplatePath, parameters.Topic);
+            if (!templateDiscovery.TemplateExists(parameters.TemplatePath))
+            {
+                result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Warning, Message = $"Template not found: {parameters.TemplatePath}. Email will fail until template is created." });
+            }
+            else
+            {
+                AddTemplateCompatibilityWarningIfNeeded(result, parameters.TemplatePath, parameters.Topic);
+            }
         }
 
         // Validate attachment aliases
@@ -201,12 +236,43 @@ public class EmailConfigurationService(
             }
         }
 
+        Guid? targetStoreId;
+        if (parameters.StoreId.HasValue)
+        {
+            if (parameters.StoreId.Value == Guid.Empty)
+            {
+                result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Error, Message = "Target StoreId must be a non-empty store identifier." });
+                return result;
+            }
+
+            if (storeContext != null && !parameters.StoreId.MatchesStoreScope(storeContext))
+            {
+                result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Error, Message = "Target StoreId is outside the active store scope." });
+                return result;
+            }
+
+            targetStoreId = parameters.StoreId.Value;
+        }
+        else if (storeContext?.IsAllStoresScope == true)
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                ResultMessageType = ResultMessageType.Error,
+                Message = "Cannot create an email configuration in All Stores scope without selecting a specific target store."
+            });
+            return result;
+        }
+        else
+        {
+            targetStoreId = storeContext?.GetStampStoreId();
+        }
+
         var configuration = new EmailConfiguration
         {
             Id = GuidExtensions.NewSequentialGuid,
             Name = parameters.Name,
             Topic = parameters.Topic,
-            TemplatePath = parameters.TemplatePath,
+            TemplatePath = (parameters.TemplatePath ?? string.Empty).Trim(),
             ToExpression = parameters.ToExpression,
             SubjectExpression = parameters.SubjectExpression,
             Enabled = parameters.Enabled,
@@ -216,13 +282,20 @@ public class EmailConfigurationService(
             ReplyToExpression = parameters.ReplyToExpression,
             Description = parameters.Description,
             AttachmentAliases = attachmentAliases,
+            UseCustomCopy = parameters.UseCustomCopy,
+            HeadingExpression = NormalizeNullable(parameters.HeadingExpression),
+            BodyContent = NormalizeNullable(parameters.BodyContent),
+            CtaLabelExpression = NormalizeNullable(parameters.CtaLabelExpression),
+            CtaUrlExpression = NormalizeNullable(parameters.CtaUrlExpression),
+            FooterCopyExpression = NormalizeNullable(parameters.FooterCopyExpression),
+            IncludeOrderSummary = parameters.IncludeOrderSummary,
             DateCreated = DateTime.UtcNow,
             DateModified = DateTime.UtcNow,
-            StoreId = storeContext?.GetStampStoreId()
+            StoreId = targetStoreId
         };
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             db.EmailConfigurations.Add(configuration);
             await db.SaveChangesAsync(ct);
@@ -256,9 +329,22 @@ public class EmailConfigurationService(
             return result;
         }
 
-        if (string.IsNullOrWhiteSpace(parameters.TemplatePath))
+        if (!parameters.UseCustomCopy && string.IsNullOrWhiteSpace(parameters.TemplatePath))
         {
             result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Error, Message = "Template path is required." });
+            return result;
+        }
+
+        if (parameters.UseCustomCopy &&
+            string.IsNullOrWhiteSpace(parameters.HeadingExpression) &&
+            string.IsNullOrWhiteSpace(parameters.BodyContent) &&
+            !parameters.IncludeOrderSummary)
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                ResultMessageType = ResultMessageType.Error,
+                Message = "Custom copy requires at least a heading, body content, or dynamic summary enabled."
+            });
             return result;
         }
 
@@ -281,14 +367,29 @@ public class EmailConfigurationService(
             return result;
         }
 
-        // Validate template exists and check model compatibility
-        if (!templateDiscovery.TemplateExists(parameters.TemplatePath))
+        // Validate custom copy field lengths
+        if (!ValidateCustomCopyFields(
+                parameters.HeadingExpression,
+                parameters.BodyContent,
+                parameters.CtaLabelExpression,
+                parameters.CtaUrlExpression,
+                parameters.FooterCopyExpression,
+                result))
         {
-            result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Warning, Message = $"Template not found: {parameters.TemplatePath}. Email will fail until template is created." });
+            return result;
         }
-        else
+
+        // Validate template exists and check model compatibility
+        if (!parameters.UseCustomCopy)
         {
-            AddTemplateCompatibilityWarningIfNeeded(result, parameters.TemplatePath, parameters.Topic);
+            if (!templateDiscovery.TemplateExists(parameters.TemplatePath))
+            {
+                result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Warning, Message = $"Template not found: {parameters.TemplatePath}. Email will fail until template is created." });
+            }
+            else
+            {
+                AddTemplateCompatibilityWarningIfNeeded(result, parameters.TemplatePath, parameters.Topic);
+            }
         }
 
         // Validate attachment aliases
@@ -309,7 +410,7 @@ public class EmailConfigurationService(
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var configuration = await scope.ExecuteWithContextAsync(async db =>
+        var configuration = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var existing = await db.EmailConfigurations
                 .ApplyStoreScope(storeContext, x => x.StoreId)
@@ -321,7 +422,7 @@ public class EmailConfigurationService(
 
             existing.Name = parameters.Name;
             existing.Topic = parameters.Topic;
-            existing.TemplatePath = parameters.TemplatePath;
+            existing.TemplatePath = (parameters.TemplatePath ?? string.Empty).Trim();
             existing.ToExpression = parameters.ToExpression;
             existing.SubjectExpression = parameters.SubjectExpression;
             existing.Enabled = parameters.Enabled;
@@ -331,6 +432,13 @@ public class EmailConfigurationService(
             existing.ReplyToExpression = parameters.ReplyToExpression;
             existing.Description = parameters.Description;
             existing.AttachmentAliases = attachmentAliases;
+            existing.UseCustomCopy = parameters.UseCustomCopy;
+            existing.HeadingExpression = NormalizeNullable(parameters.HeadingExpression);
+            existing.BodyContent = NormalizeNullable(parameters.BodyContent);
+            existing.CtaLabelExpression = NormalizeNullable(parameters.CtaLabelExpression);
+            existing.CtaUrlExpression = NormalizeNullable(parameters.CtaUrlExpression);
+            existing.FooterCopyExpression = NormalizeNullable(parameters.FooterCopyExpression);
+            existing.IncludeOrderSummary = parameters.IncludeOrderSummary;
             existing.DateModified = DateTime.UtcNow;
 
             await db.SaveChangesAsync(ct);
@@ -356,7 +464,7 @@ public class EmailConfigurationService(
         List<Guid> abandonedDeliveryIds = [];
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var deleted = await scope.ExecuteWithContextAsync(async db =>
+        var deleted = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var configuration = await db.EmailConfigurations
                 .ApplyStoreScope(storeContext, x => x.StoreId)
@@ -415,7 +523,7 @@ public class EmailConfigurationService(
         var result = new CrudResult<EmailConfiguration>();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var configuration = await scope.ExecuteWithContextAsync(async db =>
+        var configuration = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var existing = await db.EmailConfigurations
                 .ApplyStoreScope(storeContext, x => x.StoreId)
@@ -487,7 +595,7 @@ public class EmailConfigurationService(
     {
         var now = DateTime.UtcNow;
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync(async db =>
+        await scope.ExecuteWriteWithContextAsync(async db =>
         {
             if (isSent)
             {
@@ -555,4 +663,66 @@ public class EmailConfigurationService(
             });
         }
     }
+
+    public static bool ValidateCustomCopyFieldLimits(
+        string? heading,
+        string? body,
+        string? ctaLabel,
+        string? ctaUrl,
+        string? footerCopy,
+        Action<string> addError)
+    {
+        var isValid = true;
+        if (heading != null && heading.Length > MaxHeadingLength)
+        {
+            addError($"Heading expression must be {MaxHeadingLength} characters or fewer.");
+            isValid = false;
+        }
+
+        if (body != null && body.Length > MaxBodyContentLength)
+        {
+            addError($"Body content must be {MaxBodyContentLength} characters or fewer.");
+            isValid = false;
+        }
+
+        if (ctaLabel != null && ctaLabel.Length > MaxCtaLabelLength)
+        {
+            addError($"CTA label must be {MaxCtaLabelLength} characters or fewer.");
+            isValid = false;
+        }
+
+        if (ctaUrl != null && ctaUrl.Length > MaxCtaUrlLength)
+        {
+            addError($"CTA URL must be {MaxCtaUrlLength} characters or fewer.");
+            isValid = false;
+        }
+
+        if (footerCopy != null && footerCopy.Length > MaxFooterCopyLength)
+        {
+            addError($"Footer copy must be {MaxFooterCopyLength} characters or fewer.");
+            isValid = false;
+        }
+
+        return isValid;
+    }
+
+    private static bool ValidateCustomCopyFields(
+        string? heading,
+        string? body,
+        string? ctaLabel,
+        string? ctaUrl,
+        string? footerCopy,
+        CrudResult<EmailConfiguration> result)
+    {
+        return ValidateCustomCopyFieldLimits(
+            heading,
+            body,
+            ctaLabel,
+            ctaUrl,
+            footerCopy,
+            msg => result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Error, Message = msg }));
+    }
+
+    private static string? NormalizeNullable(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }

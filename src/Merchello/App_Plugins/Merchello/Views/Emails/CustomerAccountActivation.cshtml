@@ -1,0 +1,67 @@
+@using System.Globalization
+@using Merchello.Core.Email.Models
+@using Merchello.Core.Notifications.CustomerNotifications
+@using Merchello.Email.Extensions
+@model EmailModel<CustomerAccountActivationRequestedNotification>
+@{
+    var n = Model.Notification;
+    var greeting = !string.IsNullOrWhiteSpace(n.CustomerName)
+        ? $"Hi {n.CustomerName},"
+        : "Hi there,";
+    var storeName = !string.IsNullOrWhiteSpace(Model.Store.Name)
+        ? Model.Store.Name
+        : "our store";
+}
+
+@Html.Mjml().EmailStart(
+    $"Activate your {storeName} account",
+    $"Set a password to activate your {storeName} account and access your order history")
+
+@Html.Mjml().Header(Model.Store)
+
+<mj-section>
+  <mj-column>
+    @Html.Mjml().Heading($"Activate Your {storeName} Account")
+    @Html.Mjml().Text(greeting)
+    <mj-text>
+      Your customer profile and past order history are ready on our store at <strong>@storeName</strong>. Click the button below to choose a password and activate your account.
+    </mj-text>
+    <mj-text color="#666666">
+      For your security, this single-use activation link is valid until <strong>@n.ExpiresUtc.ToString("MMM dd, yyyy HH:mm", CultureInfo.InvariantCulture) UTC</strong>.
+    </mj-text>
+  </mj-column>
+</mj-section>
+
+@if (!string.IsNullOrWhiteSpace(n.ActivationUrl))
+{
+<mj-section>
+  <mj-column>
+    @Html.Mjml().Button("Activate Your Account", n.ActivationUrl)
+  </mj-column>
+</mj-section>
+}
+
+<mj-section>
+  <mj-column>
+    <mj-text font-size="12px" color="#666666">
+      If you weren't expecting this invitation, you can safely ignore this email and no account password will be set.
+    </mj-text>
+  </mj-column>
+</mj-section>
+
+@if (!string.IsNullOrWhiteSpace(n.ActivationUrl))
+{
+<mj-section>
+  <mj-column>
+    <mj-text font-size="11px" color="#999999">
+      If the button above doesn't work, copy and paste this link into your browser:
+    </mj-text>
+    <mj-text font-size="11px" color="#666666">
+      <a href="@n.ActivationUrl" style="color: #666666; word-break: break-all;">@n.ActivationUrl</a>
+    </mj-text>
+  </mj-column>
+</mj-section>
+}
+
+@Html.Mjml().Footer(Model.Store)
+@Html.Mjml().EmailEnd()

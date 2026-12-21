@@ -3,19 +3,23 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Asp.Versioning;
 using Merchello.Authorization;
+using Merchello.Core;
 using Merchello.Core.Accounting.Dtos;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
+using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Customers.Dtos;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
+using Merchello.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Security;
+using Umbraco.Cms.Core.Security.Authorization;
 
 namespace Merchello.Controllers;
 
@@ -30,7 +34,14 @@ public class CustomersApiController(
     ICustomerAddressService? customerAddressService = null,
     ICustomerMergeService? customerMergeService = null,
     ICustomerPrivacyService? customerPrivacyService = null,
-    IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null) : MerchelloApiControllerBase
+    IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null,
+    ICustomerProfileService? customerProfileService = null,
+    IInvoiceService? invoiceService = null,
+    IOrdersDtoMapper? ordersDtoMapper = null,
+    IMerchelloMultiStoreService? multiStoreService = null,
+    ICustomerAccountActivationService? customerAccountActivationService = null,
+    IMerchelloPermissionEvaluator? permissionEvaluator = null,
+    IAuthorizationHelper? authorizationHelper = null) : MerchelloApiControllerBase
 {
     private static readonly JsonSerializerOptions DsarJsonOptions = new()
     {
@@ -38,8 +49,17 @@ public class CustomersApiController(
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
+    private Task<bool> CanAccessGlobalCustomerGovernanceAsync(CancellationToken ct) =>
+        GlobalResourceAuthorizationHelper.CanMutateGlobalResourceAsync(
+            permissionEvaluator,
+            backOfficeSecurityAccessor,
+            multiStoreService,
+            authorizationHelper,
+            User,
+            ct);
+
     /// <summary>
-    /// Get paginated list of customers with optional search
+    /// Get paginated list of customers with optional search, filters, and sorting
     /// </summary>
     [HttpGet("customers")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersRead)]
@@ -49,6 +69,16 @@ public class CustomersApiController(
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 50,
         [FromQuery] bool includeAnonymized = false,
+        [FromQuery] string? marketingStatus = null,
+        [FromQuery] string? tag = null,
+        [FromQuery] bool? isFlagged = null,
+        [FromQuery] bool? taxExempt = null,
+        [FromQuery] bool? hasAccountTerms = null,
+        [FromQuery] bool? hasMemberAccount = null,
+        [FromQuery] string? countryCode = null,
+        [FromQuery] Guid? segmentId = null,
+        [FromQuery] string? sortBy = null,
+        [FromQuery] string? sortDir = null,
         CancellationToken ct = default)
     {
         return await customerService.GetPagedAsync(new CustomerQueryParameters
@@ -56,8 +86,265 @@ public class CustomersApiController(
             Search = search,
             Page = page,
             PageSize = pageSize,
-            IncludeAnonymized = includeAnonymized
+            IncludeAnonymized = includeAnonymized,
+            MarketingStatus = marketingStatus,
+            Tag = tag,
+            IsFlagged = isFlagged,
+            TaxExempt = taxExempt,
+            HasAccountTerms = hasAccountTerms,
+            HasMemberAccount = hasMemberAccount,
+            CountryCode = countryCode,
+            SegmentId = segmentId,
+            SortBy = sortBy,
+            SortDir = sortDir
         }, ct);
+    }
+
+    /// <summary>
+    /// Get dynamic filter dropdown options for the Customers list (tags, countries, active segments).
+    /// </summary>
+    [HttpGet("customers/filter-options")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersRead)]
+    [ProducesResponseType<CustomerFilterOptionsDto>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetCustomerFilterOptions(CancellationToken ct = default)
+    {
+        if (customerProfileService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer profile service is unavailable.");
+        }
+
+        var options = await customerProfileService.GetCustomerFilterOptionsAsync(ct);
+        return Ok(options);
+    }
+
+    /// <summary>
+    /// Get the unified Customer Detail profile for the Backoffice Customer Detail workspace.
+    /// </summary>
+    [HttpGet("customers/{id:guid}/detail")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersRead)]
+    [ProducesResponseType<CustomerDetailDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetCustomerDetail(Guid id, CancellationToken ct = default)
+    {
+        if (customerProfileService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer profile service is unavailable.");
+        }
+
+        var detail = await customerProfileService.GetCustomerDetailAsync(id, ct);
+        if (detail == null)
+        {
+            return NotFound("Customer not found");
+        }
+
+        return Ok(detail);
+    }
+
+    /// <summary>
+    /// Get paginated orders/invoices for a customer by customer ID (store-scoped).
+    /// </summary>
+    [HttpGet("customers/{id:guid}/orders")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersReadOrCustomersRead)]
+    [ProducesResponseType<OrderPageDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetCustomerOrdersById(
+        Guid id,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken ct = default)
+    {
+        var customer = await customerService.GetByIdAsync(id, ct);
+        if (customer == null)
+        {
+            return NotFound("Customer not found");
+        }
+
+        if (invoiceService == null || ordersDtoMapper == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order query service is unavailable.");
+        }
+
+        var clampedPage = Math.Max(1, page);
+        var clampedPageSize = Math.Clamp(pageSize, 1, 100);
+        var invoices = await invoiceService.QueryInvoices(new InvoiceQueryParameters
+        {
+            CustomerId = id,
+            CurrentPage = clampedPage,
+            AmountPerPage = clampedPageSize,
+            OrderBy = InvoiceOrderBy.DateDesc,
+            ArchiveStatusFilter = InvoiceArchiveStatusFilter.All,
+            CancellationStatusFilter = InvoiceCancellationStatusFilter.All
+        }, ct);
+
+        var items = invoices.Items.Select(ordersDtoMapper.MapToListItem).ToList();
+
+        if (multiStoreService != null && items.Count > 0)
+        {
+            var stores = await multiStoreService.GetAllStoresAsync(includeInactive: true, ct);
+            if (stores.Count > 1)
+            {
+                var storeById = stores.ToDictionary(s => s.Id);
+                var defaultStore = stores.FirstOrDefault(s => s.IsDefault) ?? stores[0];
+                foreach (var item in items)
+                {
+                    var owner = item.StoreId.HasValue && storeById.TryGetValue(item.StoreId.Value, out var matched)
+                        ? matched
+                        : defaultStore;
+                    item.StoreKey = owner.StoreKey;
+                    item.StoreName = !string.IsNullOrWhiteSpace(owner.DisplayName)
+                        ? owner.DisplayName
+                        : (!string.IsNullOrWhiteSpace(owner.StoreName) ? owner.StoreName : owner.StoreKey);
+                }
+            }
+        }
+
+        return Ok(new OrderPageDto
+        {
+            Items = items,
+            Page = clampedPage,
+            PageSize = clampedPageSize,
+            TotalItems = invoices.TotalItems,
+            TotalPages = invoices.TotalPages
+        });
+    }
+
+    /// <summary>
+    /// Revoke and delete a vaulted saved payment method belonging to a customer.
+    /// </summary>
+    [HttpDelete("customers/{id:guid}/payment-methods/{paymentMethodId:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersErase)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> RevokeCustomerPaymentMethod(
+        Guid id,
+        Guid paymentMethodId,
+        CancellationToken ct = default)
+    {
+        if (customerProfileService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer profile service is unavailable.");
+        }
+
+        var result = await customerProfileService.RevokeSavedPaymentMethodAsync(id, paymentMethodId, ct);
+        if (!result.Success)
+        {
+            var msg = result.Messages.FirstOrDefault()?.Message ?? "Failed to revoke payment method.";
+            return msg.Contains("not found", StringComparison.OrdinalIgnoreCase) ? NotFound(msg) : BadRequest(msg);
+        }
+
+        return NoContent();
+    }
+
+    /// <summary>
+    /// Bulk add and/or remove tags across up to 200 customers.
+    /// </summary>
+    [HttpPost("customers/bulk-tags")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersWrite)]
+    [ProducesResponseType<BulkCustomerActionResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> BulkUpdateCustomerTags(
+        [FromBody] BulkCustomerTagsDto dto,
+        CancellationToken ct = default)
+    {
+        if (customerProfileService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer profile service is unavailable.");
+        }
+
+        var result = await customerProfileService.BulkUpdateTagsAsync(new BulkUpdateCustomerTagsParameters
+        {
+            CustomerIds = dto.CustomerIds,
+            AddTags = dto.AddTags,
+            RemoveTags = dto.RemoveTags
+        }, ct);
+
+        if (CrudError(result) is { } err) return err;
+        return Ok(result.ResultObject);
+    }
+
+    /// <summary>
+    /// Bulk add or remove up to 200 customers from a manual customer segment.
+    /// </summary>
+    [HttpPost("customers/bulk-segments")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersWrite)]
+    [ProducesResponseType<BulkCustomerActionResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> BulkUpdateCustomerSegments(
+        [FromBody] BulkCustomerSegmentDto dto,
+        CancellationToken ct = default)
+    {
+        if (customerProfileService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer profile service is unavailable.");
+        }
+
+        var normalizedAction = dto.Action?.Trim();
+        var isAdd = string.Equals(normalizedAction, "add", StringComparison.OrdinalIgnoreCase);
+        var isRemove = string.Equals(normalizedAction, "remove", StringComparison.OrdinalIgnoreCase);
+        if (!isAdd && !isRemove)
+        {
+            return BadRequest("Action must be 'add' or 'remove'.");
+        }
+
+        var currentUser = backOfficeSecurityAccessor?.BackOfficeSecurity?.CurrentUser;
+        var result = await customerProfileService.BulkUpdateSegmentMembershipAsync(new BulkUpdateCustomerSegmentsParameters
+        {
+            CustomerIds = dto.CustomerIds,
+            SegmentId = dto.SegmentId,
+            Remove = isRemove,
+            Notes = dto.Notes,
+            ActorUserId = currentUser?.Key
+        }, ct);
+
+        if (CrudError(result) is { } err) return err;
+        return Ok(result.ResultObject);
+    }
+
+    /// <summary>
+    /// Export selected or filtered customers to a formula-safe UTF-8 BOM CSV file.
+    /// </summary>
+    [HttpPost("customers/export")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersExport)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public async Task<IActionResult> ExportCustomersCsv(
+        [FromBody] ExportCustomersRequestDto? request,
+        CancellationToken ct = default)
+    {
+        if (customerProfileService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer profile service is unavailable.");
+        }
+
+        var req = request ?? new ExportCustomersRequestDto();
+        var fileName = $"merchello-customers-{DateTime.UtcNow:yyyy-MM-dd}.csv";
+        Response.ContentType = "text/csv; charset=utf-8";
+        Response.Headers.ContentDisposition = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue("attachment")
+        {
+            FileName = fileName
+        }.ToString();
+
+        await customerProfileService.WriteCustomersCsvExportAsync(new CustomerExportParameters
+        {
+            CustomerIds = req.CustomerIds,
+            Query = new CustomerQueryParameters
+            {
+                Search = req.Search,
+                IncludeAnonymized = req.IncludeAnonymized,
+                MarketingStatus = req.MarketingStatus,
+                Tag = req.Tag,
+                IsFlagged = req.IsFlagged,
+                TaxExempt = req.TaxExempt,
+                HasAccountTerms = req.HasAccountTerms,
+                HasMemberAccount = req.HasMemberAccount,
+                CountryCode = req.CountryCode,
+                SegmentId = req.SegmentId,
+                SortBy = req.SortBy,
+                SortDir = req.SortDir
+            }
+        }, Response.Body, ct);
+
+        return new EmptyResult();
     }
 
     /// <summary>
@@ -79,10 +366,12 @@ public class CustomersApiController(
             Notes = dto.Notes,
             TaxExempt = dto.TaxExempt,
             TaxExemptionNumber = dto.TaxExemptionNumber,
+            PreferredCulture = dto.PreferredCulture,
             MemberKey = dto.MemberKey,
             Tags = dto.Tags,
             IsFlagged = dto.IsFlagged,
             AcceptsMarketing = dto.AcceptsMarketing,
+            MarketingConsentSource = dto.AcceptsMarketing ? Constants.MarketingConsentSources.Backoffice : null,
             HasAccountTerms = dto.HasAccountTerms,
             PaymentTermsDays = dto.PaymentTermsDays,
             CreditLimit = dto.CreditLimit
@@ -142,11 +431,17 @@ public class CustomersApiController(
             TaxExempt = dto.TaxExempt,
             TaxExemptionNumber = dto.TaxExemptionNumber,
             ClearTaxExemptionNumber = dto.ClearTaxExemptionNumber,
+            PreferredCulture = dto.PreferredCulture,
+            ClearPreferredCulture = dto.ClearPreferredCulture,
             MemberKey = dto.MemberKey,
             ClearMemberKey = dto.ClearMemberKey,
             Tags = dto.Tags,
             IsFlagged = dto.IsFlagged,
             AcceptsMarketing = dto.AcceptsMarketing,
+            CancelPendingMarketingConfirmation = dto.CancelPendingMarketingConfirmation ?? false,
+            MarketingConsentSource = (dto.AcceptsMarketing.HasValue || dto.CancelPendingMarketingConfirmation == true)
+                ? Constants.MarketingConsentSources.Backoffice
+                : null,
             HasAccountTerms = dto.HasAccountTerms,
             PaymentTermsDays = dto.PaymentTermsDays,
             ClearPaymentTermsDays = dto.ClearPaymentTermsDays,
@@ -163,10 +458,125 @@ public class CustomersApiController(
     }
 
     /// <summary>
+    /// Re-send a marketing double-opt-in confirmation email for a customer currently awaiting confirmation.
+    /// Supersedes previously issued confirmation links.
+    /// </summary>
+    [HttpPost("customers/{id:guid}/resend-marketing-confirmation")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersWrite)]
+    [ProducesResponseType<CustomerListItemDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ResendMarketingConfirmation(Guid id, CancellationToken ct)
+    {
+        var result = await customerService.ResendMarketingConfirmationAsync(id, ct);
+        if (!result.Success || result.ResultObject == null)
+        {
+            var message = result.Messages.FirstOrDefault()?.Message ?? "Failed to resend marketing confirmation.";
+            return message.Contains("not found", StringComparison.OrdinalIgnoreCase)
+                ? NotFound(message)
+                : BadRequest(message);
+        }
+
+        var customer = await customerService.GetDtoByIdAsync(id, ct);
+        return Ok(customer);
+    }
+
+    /// <summary>
+    /// Get store-scoped migrated/unlinked customer account activation readiness counts and email template checks.
+    /// </summary>
+    [HttpGet("customers/account-activation/summary")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersRead)]
+    [ProducesResponseType<AccountActivationSummaryDto>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetAccountActivationSummary(CancellationToken ct = default)
+    {
+        if (customerAccountActivationService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer account activation service is unavailable.");
+        }
+
+        var summary = await customerAccountActivationService.GetSummaryAsync(ct);
+        return Ok(summary);
+    }
+
+    /// <summary>
+    /// Send signed single-use account activation invites to explicit customers, a segment, or a wave of eligible unlinked customers.
+    /// </summary>
+    [HttpPost("customers/account-activation/send")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersWrite)]
+    [ProducesResponseType<AccountActivationInviteResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> SendAccountActivationInvites(
+        [FromBody] SendAccountActivationInvitesDto? dto,
+        CancellationToken ct = default)
+    {
+        if (customerAccountActivationService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer account activation service is unavailable.");
+        }
+
+        var request = dto ?? new SendAccountActivationInvitesDto();
+        var currentUser = backOfficeSecurityAccessor?.BackOfficeSecurity?.CurrentUser;
+        var result = await customerAccountActivationService.SendInvitesAsync(new SendAccountActivationInvitesParameters
+        {
+            CustomerIds = request.CustomerIds,
+            SegmentId = request.SegmentId,
+            OnlyUninvited = request.OnlyUninvited,
+            ExpiryDays = request.ExpiryDays ?? 7,
+            ActorUserId = currentUser?.Key,
+            ActorUserName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name
+        }, ct);
+
+        if (CrudError(result) is { } error) return error;
+        return Ok(result.ResultObject);
+    }
+
+    /// <summary>
+    /// Send or resend a signed single-use account activation invite for a single customer (supersedes any prior link).
+    /// </summary>
+    [HttpPost("customers/{id:guid}/send-account-activation")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersWrite)]
+    [ProducesResponseType<AccountActivationInviteResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> SendCustomerAccountActivationInvite(
+        Guid id,
+        [FromQuery] int? expiryDays = null,
+        CancellationToken ct = default)
+    {
+        if (customerAccountActivationService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer account activation service is unavailable.");
+        }
+
+        var existing = await customerService.GetByIdAsync(id, ct);
+        if (existing == null)
+        {
+            return NotFound("Customer not found");
+        }
+
+        var currentUser = backOfficeSecurityAccessor?.BackOfficeSecurity?.CurrentUser;
+        var result = await customerAccountActivationService.SendInvitesAsync(new SendAccountActivationInvitesParameters
+        {
+            CustomerIds = [id],
+            OnlyUninvited = false,
+            ExpiryDays = expiryDays ?? 7,
+            ActorUserId = currentUser?.Key,
+            ActorUserName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name
+        }, ct);
+
+        if (CrudError(result) is { } error) return error;
+        if (result.ResultObject is { SentCount: 0, SkippedOutOfScopeCount: > 0 })
+        {
+            return NotFound("Customer not found");
+        }
+        return Ok(result.ResultObject);
+    }
+
+    /// <summary>
     /// Get saved addresses for a customer
     /// </summary>
     [HttpGet("customers/{id:guid}/addresses")]
-    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersRead)]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWriteOrCustomersRead)]
     [ProducesResponseType<List<CustomerAddressDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetCustomerAddresses(Guid id, CancellationToken ct)
@@ -184,14 +594,14 @@ public class CustomersApiController(
     }
 
     /// <summary>
-    /// Search customers for segment member picker (supports excluding IDs)
+    /// Search customers for segment member and draft order pickers (supports excluding IDs)
     /// </summary>
     [HttpGet("customers/search")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWriteOrCustomersRead)]
     [ProducesResponseType<CustomerPageDto>(StatusCodes.Status200OK)]
     public async Task<CustomerPageDto> SearchCustomers(
-        [FromQuery] string search,
-        [FromQuery] string? excludeIds,
+        [FromQuery] string? search = null,
+        [FromQuery] string? excludeIds = null,
         [FromQuery] int pageSize = 50,
         CancellationToken ct = default)
     {
@@ -366,10 +776,16 @@ public class CustomersApiController(
     [HttpDelete("customers/{id:guid}")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersErase)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> DeleteCustomer(Guid id, CancellationToken ct)
     {
+        if (!await CanAccessGlobalCustomerGovernanceAsync(ct))
+        {
+            return Forbid();
+        }
+
         var result = await customerService.DeleteAsync(id, ct);
         if (!result.Success)
         {
@@ -398,11 +814,17 @@ public class CustomersApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersWrite)]
     [ProducesResponseType<CustomerMergePreviewDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> PreviewMergeCustomers(
         [FromBody] MergeCustomersPreviewRequestDto request,
         CancellationToken ct)
     {
+        if (!await CanAccessGlobalCustomerGovernanceAsync(ct))
+        {
+            return Forbid();
+        }
+
         if (customerMergeService == null)
         {
             return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer merge service is unavailable.");
@@ -431,12 +853,18 @@ public class CustomersApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersWrite)]
     [ProducesResponseType<CustomerMergeResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> MergeCustomers(
         [FromBody] MergeCustomersDto request,
         CancellationToken ct)
     {
+        if (!await CanAccessGlobalCustomerGovernanceAsync(ct))
+        {
+            return Forbid();
+        }
+
         if (customerMergeService == null)
         {
             return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer merge service is unavailable.");
@@ -453,7 +881,7 @@ public class CustomersApiController(
             NotesStrategy = request.Resolution?.NotesStrategy ?? Core.Customers.Models.MergeNotesStrategy.AppendSource,
             ReSignDownloadLinks = request.Resolution?.ReSignDownloadLinks ?? true,
             ActorUserId = currentUser?.Key,
-            ActorUserName = currentUser?.Name ?? currentUser?.Username,
+            ActorUserName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name,
             ActorUserEmail = currentUser?.Email
         };
 
@@ -483,9 +911,15 @@ public class CustomersApiController(
     [HttpGet("customers/{id:guid}/privacy-summary")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersRead)]
     [ProducesResponseType<CustomerPrivacySummaryDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetPrivacySummary(Guid id, CancellationToken ct)
     {
+        if (!await CanAccessGlobalCustomerGovernanceAsync(ct))
+        {
+            return Forbid();
+        }
+
         if (customerPrivacyService == null)
         {
             return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer privacy service is unavailable.");
@@ -507,6 +941,7 @@ public class CustomersApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersExport)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DownloadDsarExport(
         Guid id,
@@ -514,6 +949,11 @@ public class CustomersApiController(
         [FromQuery] bool includeInternalNotes = false,
         CancellationToken ct = default)
     {
+        if (!await CanAccessGlobalCustomerGovernanceAsync(ct))
+        {
+            return Forbid();
+        }
+
         if (customerPrivacyService == null)
         {
             return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer privacy service is unavailable.");
@@ -526,7 +966,7 @@ public class CustomersApiController(
             IncludeOperationalLogs = includeOperationalLogs,
             IncludeInternalNotes = includeInternalNotes,
             ActorUserId = currentUser?.Key,
-            ActorUserName = currentUser?.Name ?? currentUser?.Username,
+            ActorUserName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name,
             ActorUserEmail = currentUser?.Email
         }, ct);
 
@@ -552,6 +992,7 @@ public class CustomersApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersErase)]
     [ProducesResponseType<CustomerErasureResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> EraseCustomer(
@@ -559,6 +1000,11 @@ public class CustomersApiController(
         [FromBody] EraseCustomerDto request,
         CancellationToken ct)
     {
+        if (!await CanAccessGlobalCustomerGovernanceAsync(ct))
+        {
+            return Forbid();
+        }
+
         if (customerPrivacyService == null)
         {
             return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer privacy service is unavailable.");
@@ -574,7 +1020,7 @@ public class CustomersApiController(
             AllowEraseWithOpenOrders = request.AllowEraseWithOpenOrders,
             ScrubInvoiceStaffNotes = request.ScrubInvoiceStaffNotes,
             ActorUserId = currentUser?.Key,
-            ActorUserName = currentUser?.Name ?? currentUser?.Username,
+            ActorUserName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name,
             ActorUserEmail = currentUser?.Email
         }, ct);
 

@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Text.Json;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Localization.Services;
 using Merchello.Core.Shared.Extensions;
 
 namespace Merchello.Core.Accounting.Extensions;
@@ -17,7 +19,7 @@ public static class LineItemDisplayExtensions
     {
         if (lineItem.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.ProductRootName, out var value))
         {
-            var rootName = value?.ToString();
+            var rootName = value.UnwrapJsonElement()?.ToString();
             if (!string.IsNullOrWhiteSpace(rootName))
             {
                 return rootName;
@@ -95,5 +97,141 @@ public static class LineItemDisplayExtensions
         }
 
         return $"{rootName}\n{options.FormatOptionsMultiLine()}";
+    }
+
+    /// <summary>
+    /// Returns true if the line item ExtendedData flags this item as backordered.
+    /// </summary>
+    public static bool GetIsBackorder(this LineItem lineItem) =>
+        ReadExtendedBool(lineItem.ExtendedData, Constants.ExtendedDataKeys.IsBackorder);
+
+    /// <summary>
+    /// Returns true if the line item ExtendedData flags this item as a pre-order.
+    /// </summary>
+    public static bool GetIsPreOrder(this LineItem lineItem) =>
+        ReadExtendedBool(lineItem.ExtendedData, Constants.ExtendedDataKeys.IsPreOrder);
+
+    /// <summary>
+    /// Returns the UTC expected release date from line item ExtendedData, if set.
+    /// </summary>
+    public static DateTime? GetExpectedReleaseDateUtc(this LineItem lineItem) =>
+        ReadExtendedUtcDate(lineItem.ExtendedData, Constants.ExtendedDataKeys.ExpectedReleaseDateUtc);
+
+    /// <summary>
+    /// Formats a customer-facing backorder or pre-order note (including expected release date when set)
+    /// from line item <see cref="LineItem.ExtendedData"/>. Returns null if the line item is neither backordered nor a pre-order.
+    /// </summary>
+    public static string? GetBackorderOrPreOrderNote(this LineItem lineItem) =>
+        lineItem.GetBackorderOrPreOrderNote(culture: null, localizedStrings: null);
+
+    /// <summary>
+    /// Formats a localized, culture-aware customer-facing backorder or pre-order note
+    /// from line item <see cref="LineItem.ExtendedData"/>.
+    /// </summary>
+    public static string? GetBackorderOrPreOrderNote(
+        this LineItem lineItem,
+        CultureInfo? culture,
+        IReadOnlyDictionary<string, string>? localizedStrings = null)
+    {
+        var isPreOrder = lineItem.GetIsPreOrder();
+        var isBackorder = lineItem.GetIsBackorder();
+        var releaseDate = lineItem.GetExpectedReleaseDateUtc();
+
+        if (!isPreOrder && !isBackorder)
+        {
+            return null;
+        }
+
+        var effectiveCulture = culture ?? CultureInfo.InvariantCulture;
+        var strings = localizedStrings ??
+            (culture != null && !culture.Equals(CultureInfo.InvariantCulture)
+                ? CheckoutLocalizationService.GetEmbeddedStringsForCulture(culture.Name)
+                : null);
+
+        string Lookup(string key, string fallback) =>
+            strings != null && strings.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val)
+                ? val
+                : fallback;
+
+        var formattedDate = releaseDate.HasValue
+            ? FormatUtcReleaseDate(releaseDate.Value, effectiveCulture)
+            : null;
+
+        if (isPreOrder)
+        {
+            return formattedDate != null
+                ? string.Format(effectiveCulture, Lookup("checkout.preOrderExpected", "Pre-Order — Expected {0}"), formattedDate)
+                : Lookup("checkout.preOrder", "Pre-Order");
+        }
+
+        return formattedDate != null
+            ? string.Format(effectiveCulture, Lookup("checkout.backorderExpected", "Backorder — Expected {0}"), formattedDate)
+            : Lookup("checkout.backorderShipsWhenArrives", "Backorder — Ships when stock arrives");
+    }
+
+    internal static string FormatUtcReleaseDate(DateTime utcDate, CultureInfo culture)
+    {
+        var utc = utcDate.Kind == DateTimeKind.Utc ? utcDate : DateTime.SpecifyKind(utcDate, DateTimeKind.Utc);
+        var isEnglishOrInvariant = culture.Equals(CultureInfo.InvariantCulture) ||
+            string.Equals(culture.TwoLetterISOLanguageName, "en", StringComparison.OrdinalIgnoreCase);
+        return isEnglishOrInvariant
+            ? utc.ToString("MMM d, yyyy", culture)
+            : utc.ToString("d", culture);
+    }
+
+    internal static CultureInfo ResolveCultureOrInvariant(string? cultureName)
+    {
+        if (string.IsNullOrWhiteSpace(cultureName))
+        {
+            return CultureInfo.InvariantCulture;
+        }
+
+        try
+        {
+            return CultureInfo.GetCultureInfo(cultureName.Trim().Replace('_', '-'));
+        }
+        catch (CultureNotFoundException)
+        {
+            return CultureInfo.InvariantCulture;
+        }
+    }
+
+    private static bool ReadExtendedBool(Dictionary<string, object>? extendedData, string key)
+    {
+        if (extendedData == null || !extendedData.TryGetValue(key, out var raw) || raw == null)
+        {
+            return false;
+        }
+
+        var unwrapped = raw.UnwrapJsonElement();
+        if (unwrapped is bool b)
+        {
+            return b;
+        }
+
+        return bool.TryParse(unwrapped?.ToString(), out var parsed) && parsed;
+    }
+
+    private static DateTime? ReadExtendedUtcDate(Dictionary<string, object>? extendedData, string key)
+    {
+        if (extendedData == null || !extendedData.TryGetValue(key, out var raw) || raw == null)
+        {
+            return null;
+        }
+
+        var unwrapped = raw.UnwrapJsonElement();
+        if (unwrapped is DateTime dt)
+        {
+            return DateTime.SpecifyKind(dt, DateTimeKind.Utc);
+        }
+
+        var text = unwrapped?.ToString();
+        if (!string.IsNullOrWhiteSpace(text) &&
+            DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var parsed))
+        {
+            return parsed;
+        }
+
+        return null;
     }
 }

@@ -81,7 +81,7 @@ public class WebUpgradeEnvironmentInspectorTests : IDisposable
     }
 
     [Theory]
-    [InlineData("full", 18)]
+    [InlineData("full", 20)]
     [InlineData("store-manager", 12)]
     [InlineData("catalog-editor", 5)]
     [InlineData("order-fulfilment", 5)]

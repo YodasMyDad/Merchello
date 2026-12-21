@@ -90,14 +90,14 @@ Requirements: `Merchello:Upsells:EnablePostPurchase = true` (default), an **auth
 
 When eligible, `PaymentPostPurchaseHandler` places the invoice's orders `OnHold` for `PostPurchaseFulfillmentHoldMinutes` (default `5` min). Payment completion DTOs (`ProcessPaymentResultDto`, `PaymentReturnResultDto`, `ExpressCheckoutResponseDto`, `CaptureWidgetOrderResultDto`) expose `hasPostPurchaseOffers` for headless routing; non-post-purchase `Confirmation` upsells return in `OrderConfirmationDto.confirmationUpsells` via `GET /api/merchello/checkout/confirmation/{invoiceId}`.
 
-Routed under `/api/merchello/checkout/post-purchase` ([`PostPurchaseUpsellController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/PostPurchaseUpsellController.cs)):
+Routed under `/api/merchello/checkout/post-purchase` ([`PostPurchaseUpsellController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/PostPurchaseUpsellController.cs)). All `POST` mutation routes (`/preview`, `/add`, `/skip`) enforce **`StorefrontCsrfValidator`** (same-origin / configured CORS validation), and every endpoint enforces dual **per-IP** (`post-purchase-ip:{action}:{ip}`) and **per-IP+invoice** (`post-purchase:{action}:{ip}:{invoiceId}`) 1-minute rate limits (`429 Too Many Requests`):
 
-| Method | Route | Payload / Behavior |
-| --- | --- | --- |
-| `GET` | `/api/merchello/checkout/post-purchase/{invoiceId}` | Available suggestions, saved method summary, remaining window seconds |
-| `POST` | `/api/merchello/checkout/post-purchase/{invoiceId}/preview` | Preview delta price, tax, and shipping (`{ productId, quantity, addons }`) |
-| `POST` | `/api/merchello/checkout/post-purchase/{invoiceId}/add` | `{ productId, quantity, upsellRuleId, savedPaymentMethodId, idempotencyKey, addons }`. Requires `Merchello.ConfirmationToken` + authenticated invoice owner. Charges vaulted method, records `Payment`, edits invoice (`IInvoiceEditService`), releases hold, logs `Conversion` (critical log + hold release if post-capture edit fails). |
-| `POST` | `/api/merchello/checkout/post-purchase/{invoiceId}/skip` | Releases fulfilment hold and clears post-purchase window metadata (window expiry also releases hold) |
+| Method | Route | Rate Limit (IP / IP+Invoice per min) | Payload / Behavior |
+| --- | --- | --- | --- |
+| `GET` | `/api/merchello/checkout/post-purchase/{invoiceId}` | **60 / 30** | Available suggestions, saved method summary, remaining window seconds |
+| `POST` | `/api/merchello/checkout/post-purchase/{invoiceId}/preview` | **60 / 20** | Preview delta price, tax, and shipping (`{ productId, quantity, addons }`); enforces `StorefrontCsrfValidator` |
+| `POST` | `/api/merchello/checkout/post-purchase/{invoiceId}/add` | **30 / 10** | `{ productId, quantity, upsellRuleId, savedPaymentMethodId, idempotencyKey, addons }`. Enforces `StorefrontCsrfValidator`, `Merchello.ConfirmationToken`, and authenticated invoice owner. Charges vaulted method, records `Payment`, edits invoice (`IInvoiceEditService`), releases hold, logs `Conversion` (critical log + hold release if post-capture edit fails). |
+| `POST` | `/api/merchello/checkout/post-purchase/{invoiceId}/skip` | **30 / 10** | Releases fulfilment hold and clears post-purchase window metadata (window expiry also releases hold); enforces `StorefrontCsrfValidator` |
 
 ## Analytics Event Tracking
 

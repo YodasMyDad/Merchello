@@ -68,7 +68,9 @@ function resolveEffectiveStoreId(
     }
 
     const matched = response.stores.find(
-      (store) => store.id.toLowerCase() === preferred.toLowerCase(),
+      (store) =>
+        store.id.toLowerCase() === preferred.toLowerCase() ||
+        store.storeKey.toLowerCase() === preferred.toLowerCase(),
     );
     if (matched) {
       return matched.id;

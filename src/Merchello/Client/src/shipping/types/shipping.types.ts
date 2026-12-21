@@ -70,6 +70,8 @@ export interface ShippingProviderConfigurationDto {
   providerKey: string;
   displayName: string;
   isEnabled: boolean;
+  isStoreOverride?: boolean;
+  inheritsGlobal?: boolean;
   configuration?: Record<string, string>;
   sortOrder: number;
   dateCreated: string;

@@ -1,3 +1,5 @@
+using Merchello.Core.Accounting.Models;
+
 namespace Merchello.Core.ConfigSync.Dtos;
 
 public class ConfigSyncDocumentTemplateDto
@@ -11,6 +13,7 @@ public class ConfigSyncDocumentTemplateDto
     public string OutputFormat { get; set; } = "Pdf";
     public string? ViewPath { get; set; }
     public string? TemplateContent { get; set; }
+    public DocumentTemplatePdfSettings? PdfSettings { get; set; }
     public bool IsDefault { get; set; }
     public bool IsEnabled { get; set; } = true;
     public int SortOrder { get; set; }

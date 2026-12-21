@@ -908,6 +908,7 @@ public class AuditBatchB22FulfilmentAndShipmentConcurrencyTests : IClassFixture<
         var extraWarehouse = builder.CreateWarehouse("Delete WH", "GB");
         var shippingOption = builder.CreateShippingOption("Standard", warehouse);
         var product = builder.CreateProduct("Notify Widget");
+        builder.CreateProductWarehouse(product, warehouse, stock: 10, trackStock: true);
         var invoice = builder.CreateInvoice(total: 20m);
         var order = builder.CreateOrder(invoice, warehouse, shippingOption, OrderStatus.ReadyToFulfill);
         var lineItem = builder.CreateLineItem(order, product, quantity: 1, amount: 20m);

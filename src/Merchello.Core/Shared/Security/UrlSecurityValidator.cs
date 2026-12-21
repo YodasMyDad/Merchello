@@ -229,7 +229,7 @@ public static class UrlSecurityValidator
     {
         return CreateValidatedSocketsHttpHandler(
             automaticDecompression,
-            pooledConnectionLifetime: null,
+            pooledConnectionLifetime: TimeSpan.FromMinutes(2),
             blockAllPrivateAndLocal: true);
     }
 
@@ -256,6 +256,8 @@ public static class UrlSecurityValidator
         var handler = new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
+            UseProxy = false,
+            Proxy = null,
             AutomaticDecompression = automaticDecompression,
             ConnectCallback = async (context, cancellationToken) =>
             {
@@ -414,12 +416,24 @@ public static class UrlSecurityValidator
                 }
             }
 
-            // NAT64 well-known prefix 64:ff9b::/96 and local-use 64:ff9b:1::/48
+            // SIIT / IPv4-translated IPv6 (::ffff:0:0/96, RFC 2765)
+            if (IsSiitIpv4Translated(bytes))
+            {
+                return true;
+            }
+
+            // NAT64 well-known prefix 64:ff9b::/96 and local-use 64:ff9b:1::/48 (RFC 8215 / RFC 6052)
             if (bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xFF && bytes[3] == 0x9B)
             {
-                if ((bytes[4] == 0 && bytes[5] == 1) ||
-                    (bytes[4] == 0 && bytes[5] == 0 && bytes[6] == 0 && bytes[7] == 0 &&
-                     bytes[8] == 0 && bytes[9] == 0 && bytes[10] == 0 && bytes[11] == 0))
+                // Unconditionally block RFC 8215 local-use NAT64 64:ff9b:1::/48 because RFC 6052
+                // non-/96 prefixes can embed metadata IPv4 octets outside bytes[12..15].
+                if (bytes[4] == 0 && bytes[5] == 1)
+                {
+                    return true;
+                }
+
+                if (bytes[4] == 0 && bytes[5] == 0 && bytes[6] == 0 && bytes[7] == 0 &&
+                    bytes[8] == 0 && bytes[9] == 0 && bytes[10] == 0 && bytes[11] == 0)
                 {
                     var embeddedIpv4 = new IPAddress(bytes.AsSpan(12, 4));
                     if (IsMetadataOrLinkLocalAddress(embeddedIpv4))
@@ -531,6 +545,21 @@ public static class UrlSecurityValidator
                 return true;
             }
 
+            // SIIT / IPv4-translated IPv6 (::ffff:0:0/96, RFC 2765)
+            if (IsSiitIpv4Translated(bytes))
+            {
+                return true;
+            }
+
+            // Discard-only prefix 100::/64 (RFC 6666)
+            if (bytes[0] == 0x01 && bytes[1] == 0x00 &&
+                bytes[2] == 0x00 && bytes[3] == 0x00 &&
+                bytes[4] == 0x00 && bytes[5] == 0x00 &&
+                bytes[6] == 0x00 && bytes[7] == 0x00)
+            {
+                return true;
+            }
+
             // NAT64 well-known prefix 64:ff9b::/96 and local-use 64:ff9b:1::/48
             if (bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xFF && bytes[3] == 0x9B)
             {
@@ -589,4 +618,16 @@ public static class UrlSecurityValidator
                (first == 198 && (second == 18 || second == 19)) ||// 198.18.0.0/15
                first >= 224;                                       // Multicast/reserved
     }
+
+    /// <summary>
+    /// Detects SIIT / IPv4-translated IPv6 addresses (<c>::ffff:0:0/96</c>, RFC 2765) whose bytes 0..7 are 0,
+    /// bytes 8..9 are 0xFF, and bytes 10..11 are 0x00. .NET's <see cref="IPAddress.IsIPv4MappedToIPv6"/> returns
+    /// <see langword="false"/> for this range.
+    /// </summary>
+    private static bool IsSiitIpv4Translated(byte[] bytes) =>
+        bytes.Length == 16 &&
+        bytes[0] == 0x00 && bytes[1] == 0x00 && bytes[2] == 0x00 && bytes[3] == 0x00 &&
+        bytes[4] == 0x00 && bytes[5] == 0x00 && bytes[6] == 0x00 && bytes[7] == 0x00 &&
+        bytes[8] == 0xFF && bytes[9] == 0xFF &&
+        bytes[10] == 0x00 && bytes[11] == 0x00;
 }

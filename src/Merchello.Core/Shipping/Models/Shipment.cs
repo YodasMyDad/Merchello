@@ -93,9 +93,35 @@ public class Shipment
     public ShipmentStatus Status { get; set; } = ShipmentStatus.Preparing;
 
     /// <summary>
+    /// Distinguishes parcel shipping from Click &amp; Collect local pickup.
+    /// Defaults to <see cref="ShipmentType.Parcel"/>.
+    /// </summary>
+    public ShipmentType ShipmentType { get; set; } = ShipmentType.Parcel;
+
+    /// <summary>
     /// Date the shipment was handed to the carrier (set when status transitions to Shipped)
     /// </summary>
     public DateTime? ShippedDate { get; set; }
+
+    /// <summary>
+    /// Date a local pickup order was marked ready for customer collection.
+    /// </summary>
+    public DateTime? ReadyForPickupDate { get; set; }
+
+    /// <summary>
+    /// Date a local pickup order was collected by the customer.
+    /// </summary>
+    public DateTime? PickedUpDate { get; set; }
+
+    /// <summary>
+    /// Optional name or note identifying who collected the local pickup order (scrubbed on GDPR erasure).
+    /// </summary>
+    public string? PickedUpBy { get; set; }
+
+    /// <summary>
+    /// Backoffice staff username that confirmed local pickup collection.
+    /// </summary>
+    public string? PickupConfirmedByUser { get; set; }
 
     /// <summary>
     /// Optional external 3PL / fulfilment provider shipment identifier used to enforce unique

@@ -62,6 +62,11 @@ public class CheckoutStateDto
     public bool AcceptsMarketing { get; set; }
 
     /// <summary>
+    /// Whether the store requires marketing double opt-in confirmation via email.
+    /// </summary>
+    public bool RequireMarketingDoubleOptIn { get; set; }
+
+    /// <summary>
     /// Current checkout step name (e.g., "Information", "Shipping", "Payment").
     /// </summary>
     public string CurrentStep { get; set; } = "Information";
@@ -200,4 +205,121 @@ public class CheckoutStateDto
     /// True when applied gift cards cover 100% of the basket total (remaining due == 0).
     /// </summary>
     public bool IsFullyCoveredByGiftCards { get; set; }
+
+    /// <summary>
+    /// Available reloadable Store Credit (<c>GiftCardType.StoreCredit</c>) for the signed-in member
+    /// in the active display currency, ready for 1-click checkout application. Null for guests or when unavailable.
+    /// </summary>
+    public AvailableStoreCreditDto? AvailableStoreCredit { get; set; }
+
+    /// <summary>
+    /// Optional customer-provided order note captured during checkout.
+    /// </summary>
+    public string? CustomerNote { get; set; }
+
+    /// <summary>
+    /// Optional delivery instructions captured during checkout.
+    /// </summary>
+    public string? DeliveryInstructions { get; set; }
+
+    /// <summary>
+    /// Whether the customer marked this order as a gift.
+    /// </summary>
+    public bool IsGift { get; set; }
+
+    /// <summary>
+    /// Optional gift message captured during checkout.
+    /// </summary>
+    public string? GiftMessage { get; set; }
+
+    /// <summary>
+    /// Store guest checkout policy ("AllowGuest", "RequireAccount", or "GuestOnly").
+    /// </summary>
+    public string GuestCheckoutPolicy { get; set; } = "AllowGuest";
+
+    /// <summary>
+    /// Store checkout company field mode ("Hidden", "Optional", or "Required").
+    /// </summary>
+    public string CompanyFieldMode { get; set; } = "Optional";
+
+    /// <summary>
+    /// Whether the Address Line 2 field is displayed on checkout addresses.
+    /// </summary>
+    public bool ShowAddressTwoField { get; set; } = true;
+
+    /// <summary>
+    /// Whether the marketing opt-in checkbox is displayed during checkout.
+    /// </summary>
+    public bool ShowMarketingOptIn { get; set; } = true;
+
+    /// <summary>
+    /// Whether the marketing opt-in checkbox defaults to checked for new guest sessions.
+    /// </summary>
+    public bool DefaultMarketingOptIn { get; set; }
+
+    /// <summary>
+    /// Whether the checkout gift card code input should be shown (respecting HideGiftCardInputWhenUnused).
+    /// </summary>
+    public bool ShowGiftCardInput { get; set; } = true;
+
+    /// <summary>
+    /// Whether the customer order notes textarea is shown during checkout.
+    /// </summary>
+    public bool ShowOrderNotes { get; set; }
+
+    /// <summary>
+    /// Whether the delivery instructions field is shown during checkout.
+    /// </summary>
+    public bool ShowDeliveryInstructions { get; set; }
+
+    /// <summary>
+    /// Whether gift options ("This is a gift" toggle and gift message) are shown during checkout.
+    /// </summary>
+    public bool ShowGiftOptions { get; set; }
+
+    /// <summary>
+    /// Optional store Refund Policy URL configured under Store Settings &gt; Policies.
+    /// </summary>
+    public string? RefundPolicyUrl { get; set; }
+
+    /// <summary>
+    /// Optional store Shipping Policy URL configured under Store Settings &gt; Policies.
+    /// </summary>
+    public string? ShippingPolicyUrl { get; set; }
+
+    /// <summary>
+    /// Whether DB-backed Refund Policy rich text content is configured (for modal rendering).
+    /// </summary>
+    public bool HasRefundPolicyContent { get; set; }
+
+    /// <summary>
+    /// Whether DB-backed Shipping Policy rich text content is configured (for modal rendering).
+    /// </summary>
+    public bool HasShippingPolicyContent { get; set; }
+
+    /// <summary>
+    /// Active checkout fulfillment mode ("ship" or "pickup").
+    /// </summary>
+    public string FulfillmentMode { get; set; } = "ship";
+
+    /// <summary>
+    /// True when at least one store-allowed Click &amp; Collect pickup location exists for physical items.
+    /// </summary>
+    public bool HasPickupLocations { get; set; }
+
+    /// <summary>
+    /// Selected pickup warehouse ID when <see cref="FulfillmentMode"/> is "pickup".
+    /// </summary>
+    public Guid? SelectedPickupWarehouseId { get; set; }
+
+    /// <summary>
+    /// Store-allowed Click &amp; Collect pickup locations (both available and out-of-stock).
+    /// </summary>
+    public List<CheckoutShippingOptionDto> PickupLocations { get; set; } = [];
+
+    /// <summary>
+    /// Optional shareable discount code captured via <c>/discount/{code}</c> or <c>?discount=</c>
+    /// that is currently queued waiting for an eligible basket.
+    /// </summary>
+    public string? PendingDiscountCode { get; set; }
 }

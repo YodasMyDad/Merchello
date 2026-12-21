@@ -2,6 +2,7 @@ using Merchello.Core.AddressLookup.Models;
 using Merchello.Core.ExchangeRates.Models;
 using Merchello.Core.Fulfilment.Models;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Reviews.Models;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Tax.Models;
 using Microsoft.EntityFrameworkCore;
@@ -31,7 +32,8 @@ public class ProviderConfigurationDbMapping : IEntityTypeConfiguration<ProviderC
             .HasValue<FulfilmentProviderConfiguration>(ProviderConfigurationTypes.Fulfilment)
             .HasValue<TaxProviderSetting>(ProviderConfigurationTypes.Tax)
             .HasValue<ExchangeRateProviderSetting>(ProviderConfigurationTypes.ExchangeRate)
-            .HasValue<AddressLookupProviderSetting>(ProviderConfigurationTypes.AddressLookup);
+            .HasValue<AddressLookupProviderSetting>(ProviderConfigurationTypes.AddressLookup)
+            .HasValue<ReviewProviderSetting>(ProviderConfigurationTypes.Review);
 
         // Paired filtered unique indexes: global/default configs (StoreId IS NULL) and per-store overrides (StoreId IS NOT NULL)
         builder.HasIndex("ProviderType", nameof(ProviderConfiguration.ProviderKey))

@@ -1,6 +1,8 @@
 using System.Security.Claims;
+using Merchello.Core.ApiKeys.Security;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Providers;
 using Umbraco.Cms.Core.Models.Membership;
 using Umbraco.Cms.Core.Security;
 using Umbraco.Cms.Core.Security.Authorization;
@@ -18,6 +20,12 @@ public static class GlobalResourceAuthorizationHelper
         IAuthorizationHelper? authorizationHelper,
         ClaimsPrincipal? user)
     {
+        // Never fall back to an ambient Backoffice cookie/OpenIddict user on a dual-credential M2M API key request.
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(user))
+        {
+            return null;
+        }
+
         if (backOfficeSecurityAccessor?.BackOfficeSecurity?.CurrentUser is { } currentUser)
         {
             return currentUser;
@@ -44,6 +52,13 @@ public static class GlobalResourceAuthorizationHelper
             return false;
         }
 
+        // Administrator-only operations (PCI Checkout.CustomScriptUrl, Upgrade Assistant, unrestricted catalog bypasses)
+        // must always require an authenticated human Umbraco Administrator session, never an M2M API key.
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(user))
+        {
+            return false;
+        }
+
         var currentUser = GetCurrentBackOfficeUser(backOfficeSecurityAccessor, authorizationHelper, user);
         return currentUser != null && permissionEvaluator.IsAdministrator(currentUser);
     }
@@ -64,6 +79,12 @@ public static class GlobalResourceAuthorizationHelper
         if (permissionEvaluator == null)
         {
             return false;
+        }
+
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(user))
+        {
+            // Only an unrestricted All-Stores API key (StoreId == null) may mutate global cross-store resources.
+            return !CommerceApiKeyPrincipalHelper.GetPinnedStoreId(user).HasValue;
         }
 
         var currentUser = GetCurrentBackOfficeUser(backOfficeSecurityAccessor, authorizationHelper, user);
@@ -90,5 +111,25 @@ public static class GlobalResourceAuthorizationHelper
 
         var accessible = permissionEvaluator.FilterAccessibleStores(currentUser, allStores);
         return accessible.Count >= allStores.Count;
+    }
+
+    public static bool RequiresGlobalProviderAuthorization(
+        Guid? existingProviderStoreId,
+        IStoreContext? storeContext)
+    {
+        if (ProviderSettingsMaskingHelper.IsCrossingGlobalToStoreOverride(existingProviderStoreId, storeContext))
+        {
+            return true;
+        }
+
+        return storeContext != null &&
+            !existingProviderStoreId.HasValue &&
+            ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext) == null;
+    }
+
+    public static bool RequiresGlobalMutationAuthorization(IStoreContext? storeContext)
+    {
+        return storeContext != null &&
+            ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext) == null;
     }
 }

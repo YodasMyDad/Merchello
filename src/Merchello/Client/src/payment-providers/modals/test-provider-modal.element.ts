@@ -13,7 +13,8 @@ import type {
 import { PaymentIntegrationType } from '@payment-providers/types/payment-providers.types.js';
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getCurrencyCode, getStoreSettings } from "@api/store-settings.js";
-import { getCurrencyStep } from "@shared/utils/formatting.js";
+import { getCurrencyStep, getSafeHttpUrl } from "@shared/utils/formatting.js";
+import { getSafeProviderScriptUrl } from "@shared/utils/provider-secret.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
@@ -440,11 +441,11 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
 
     try {
       // Load SDK script
-      await this._loadScript(data.javaScriptSdkUrl);
+      await this._loadScript(data.javaScriptSdkUrl, { allowAppPluginsRelative: false });
       if (!this.#isConnected) return;
 
       // Load adapter script
-      await this._loadScript(data.adapterUrl);
+      await this._loadScript(data.adapterUrl, { allowAppPluginsRelative: true });
       if (!this.#isConnected) return;
 
       // Inject z-index fix for Cardinal 3DS modal (used by Braintree)
@@ -475,24 +476,35 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
     }
   }
 
-  private _loadScript(url: string, timeoutMs: number = 30000): Promise<void> {
-    const cachedPromise = MerchelloTestPaymentProviderModalElement._scriptPromises.get(url);
+  private _loadScript(
+    url: string,
+    options?: { allowAppPluginsRelative?: boolean; timeoutMs?: number },
+  ): Promise<void> {
+    const safeUrl = getSafeProviderScriptUrl(url, {
+      allowAppPluginsRelative: options?.allowAppPluginsRelative ?? false,
+    });
+    if (!safeUrl) {
+      return Promise.reject(new Error(`Blocked unsafe script URL: ${url}`));
+    }
+
+    const timeoutMs = options?.timeoutMs ?? 30000;
+    const cachedPromise = MerchelloTestPaymentProviderModalElement._scriptPromises.get(safeUrl);
     if (cachedPromise) {
       return cachedPromise;
     }
 
-    const existingScript = Array.from(document.scripts).find((s) => s.src === url || s.getAttribute('src') === url);
+    const existingScript = Array.from(document.scripts).find((s) => s.src === safeUrl || s.getAttribute('src') === safeUrl);
     if (existingScript && existingScript.dataset.merchelloLoading !== 'true') {
       return Promise.resolve();
     }
 
     const promise = new Promise<void>((resolve, reject) => {
       const script = document.createElement('script');
-      script.src = url;
+      script.src = safeUrl;
       script.dataset.merchelloLoading = 'true';
 
       const cleanupOnFailure = (err: Error): void => {
-        MerchelloTestPaymentProviderModalElement._scriptPromises.delete(url);
+        MerchelloTestPaymentProviderModalElement._scriptPromises.delete(safeUrl);
         script.remove();
         reject(err);
       };
@@ -506,7 +518,7 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
               "merchelloPayments_scriptLoadTimedOut",
               "Script loading timed out after %0% seconds: %1%",
               timeoutMs / 1000,
-              url,
+              safeUrl,
             ),
           ),
         );
@@ -829,19 +841,19 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
       // Load the client SDK (from sdkConfig if provider puts it there, e.g., Braintree)
       const clientSdkUrl = data.sdkConfig?.clientSdkUrl as string | undefined;
       if (clientSdkUrl) {
-        await this._loadScript(clientSdkUrl);
+        await this._loadScript(clientSdkUrl, { allowAppPluginsRelative: false });
         if (!this.#isConnected) return;
       }
 
       // Load the method-specific SDK
       if (data.sdkUrl) {
-        await this._loadScript(data.sdkUrl);
+        await this._loadScript(data.sdkUrl, { allowAppPluginsRelative: false });
         if (!this.#isConnected) return;
       }
 
       // Load the custom adapter if provided
       if (data.customAdapterUrl) {
-        await this._loadScript(data.customAdapterUrl);
+        await this._loadScript(data.customAdapterUrl, { allowAppPluginsRelative: true });
         if (!this.#isConnected) return;
       }
 
@@ -1330,9 +1342,14 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
               <span class="detail-label">
                 ${localizeTerm(this, "merchelloPayments_redirectUrl", "Redirect URL")}
               </span>
-              <a href="${redirectUrl}" target="_blank" rel="noopener noreferrer" class="url-link">
-                ${redirectUrl} <uui-icon name="icon-out"></uui-icon>
-              </a>
+              ${(() => {
+                const safeRedirectUrl = getSafeHttpUrl(redirectUrl);
+                return safeRedirectUrl
+                  ? html`<a href="${safeRedirectUrl}" target="_blank" rel="noopener noreferrer" class="url-link">
+                      ${safeRedirectUrl} <uui-icon name="icon-out"></uui-icon>
+                    </a>`
+                  : html`<span class="detail-value monospace">${redirectUrl}</span>`;
+              })()}
             </div>
           ` : nothing}
 
@@ -1359,9 +1376,14 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
               <span class="detail-label">
                 ${localizeTerm(this, "merchelloPayments_jsSdkUrl", "JavaScript SDK URL")}
               </span>
-              <a href="${javaScriptSdkUrl}" target="_blank" rel="noopener noreferrer" class="url-link">
-                ${javaScriptSdkUrl} <uui-icon name="icon-out"></uui-icon>
-              </a>
+              ${(() => {
+                const safeJsSdkUrl = getSafeHttpUrl(javaScriptSdkUrl);
+                return safeJsSdkUrl
+                  ? html`<a href="${safeJsSdkUrl}" target="_blank" rel="noopener noreferrer" class="url-link">
+                      ${safeJsSdkUrl} <uui-icon name="icon-out"></uui-icon>
+                    </a>`
+                  : html`<span class="detail-value monospace">${javaScriptSdkUrl}</span>`;
+              })()}
             </div>
           ` : nothing}
 
@@ -1798,44 +1820,54 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
               </div>
             ` : nothing}
 
-            ${this._paymentLinkResult.paymentUrl ? html`
-              <div class="result-details">
-                <div class="detail-row">
-                  <span class="detail-label">
-                    ${localizeTerm(this, "merchelloPayments_paymentUrl", "Payment URL")}
-                  </span>
-                  <a href="${this._paymentLinkResult.paymentUrl}" target="_blank" rel="noopener noreferrer" class="url-link">
-                    ${this._paymentLinkResult.paymentUrl} <uui-icon name="icon-out"></uui-icon>
-                  </a>
+            ${this._paymentLinkResult.paymentUrl ? (() => {
+              const safePaymentUrl = getSafeHttpUrl(this._paymentLinkResult?.paymentUrl);
+              return html`
+                <div class="result-details">
+                  <div class="detail-row">
+                    <span class="detail-label">
+                      ${localizeTerm(this, "merchelloPayments_paymentUrl", "Payment URL")}
+                    </span>
+                    ${safePaymentUrl
+                      ? html`<a href="${safePaymentUrl}" target="_blank" rel="noopener noreferrer" class="url-link">
+                          ${safePaymentUrl} <uui-icon name="icon-out"></uui-icon>
+                        </a>`
+                      : html`<span class="detail-value monospace">${this._paymentLinkResult?.paymentUrl}</span>`}
+                  </div>
+                  <div class="payment-link-actions">
+                    <uui-button
+                      label=${localizeTerm(
+                        this,
+                        "merchelloPayments_copyPaymentLinkAria",
+                        "Copy payment link",
+                      )}
+                      look="secondary"
+                      @click=${() => this._copyPaymentLink()}
+                    >
+                      <uui-icon name="icon-documents"></uui-icon>
+                      ${localizeTerm(this, "merchelloPayments_copyLink", "Copy Link")}
+                    </uui-button>
+                    <uui-button
+                      label=${localizeTerm(
+                        this,
+                        "merchelloPayments_openPaymentLinkAria",
+                        "Open payment link",
+                      )}
+                      look="primary"
+                      ?disabled=${!safePaymentUrl}
+                      @click=${() => {
+                        if (safePaymentUrl) {
+                          window.open(safePaymentUrl, '_blank', 'noopener,noreferrer');
+                        }
+                      }}
+                    >
+                      <uui-icon name="icon-out"></uui-icon>
+                      ${localizeTerm(this, "merchelloPayments_openLink", "Open Link")}
+                    </uui-button>
+                  </div>
                 </div>
-                <div class="payment-link-actions">
-                  <uui-button
-                    label=${localizeTerm(
-                      this,
-                      "merchelloPayments_copyPaymentLinkAria",
-                      "Copy payment link",
-                    )}
-                    look="secondary"
-                    @click=${() => this._copyPaymentLink()}
-                  >
-                    <uui-icon name="icon-documents"></uui-icon>
-                    ${localizeTerm(this, "merchelloPayments_copyLink", "Copy Link")}
-                  </uui-button>
-                  <uui-button
-                    label=${localizeTerm(
-                      this,
-                      "merchelloPayments_openPaymentLinkAria",
-                      "Open payment link",
-                    )}
-                    look="primary"
-                    @click=${() => window.open(this._paymentLinkResult?.paymentUrl, '_blank', 'noopener,noreferrer')}
-                  >
-                    <uui-icon name="icon-out"></uui-icon>
-                    ${localizeTerm(this, "merchelloPayments_openLink", "Open Link")}
-                  </uui-button>
-                </div>
-              </div>
-            ` : nothing}
+              `;
+            })() : nothing}
           </div>
         ` : nothing}
       </div>
@@ -1955,9 +1987,14 @@ export class MerchelloTestPaymentProviderModalElement extends UmbModalBaseElemen
                     <span class="detail-label">
                       ${localizeTerm(this, "merchelloPayments_approvalUrl", "Approval URL")}
                     </span>
-                    <a class="url-link" href="${this._vaultSetupResult.redirectUrl}" target="_blank" rel="noopener noreferrer">
-                      ${this._vaultSetupResult.redirectUrl}
-                    </a>
+                    ${(() => {
+                      const safeVaultRedirectUrl = getSafeHttpUrl(this._vaultSetupResult?.redirectUrl);
+                      return safeVaultRedirectUrl
+                        ? html`<a class="url-link" href="${safeVaultRedirectUrl}" target="_blank" rel="noopener noreferrer">
+                            ${safeVaultRedirectUrl}
+                          </a>`
+                        : html`<span class="detail-value monospace">${this._vaultSetupResult?.redirectUrl}</span>`;
+                    })()}
                   </div>
                 ` : nothing}
                 ${this._vaultSetupResult.providerCustomerId ? html`

@@ -8,9 +8,10 @@ description: Edit unpaid Merchello invoices. Adjust quantities, add products or 
 
 !!! note "Scope & editability"
     - Editing recalculates totals; it does **not** issue refunds. If an edit reduces `Total` below the paid amount, issue a [refund](../payments/refunds.md) (`IPaymentService.CalculatePaymentStatus()` stays the source of truth).
-    - Invoices with any `PartiallyShipped` or `Shipped` order (or all orders `Shipped`/`Completed`) cannot be edited (`GetInvoiceForEditAsync()` returns `CanEdit = false` and `CannotEditReason`).
+    - **Partial-shipment editing:** Invoices containing `PartiallyShipped` orders can be edited for remaining unfulfilled items. Already-shipped units are locked (`ShippedQuantity`, `UnfulfilledQuantity`, `MinQuantity`, `CanRemove`, `CanEditDiscount` on `LineItemForEditDto` / `CanEdit` on `OrderForEditDto`): you cannot reduce a line item below its shipped quantity, remove shipped lines, or edit fully `Shipped`/`Completed` orders. If reducing/removing unfulfilled items leaves every remaining shippable unit fulfilled, the order status automatically reconciles from `PartiallyShipped` to `Shipped` or `Completed`.
+    - Invoices where **all** orders are `Shipped`/`Completed`, cancelled, have active `Preparing` or `ReadyForPickup` shipments, or are multi-currency invoices missing a locked `PricingExchangeRate` cannot be edited (`GetInvoiceForEditAsync()` returns `CanEdit = false` and `CannotEditReason`).
 
-## Service Methods &amp; Admin Endpoints (`/umbraco/api/v1`)
+## Service Methods & Admin Endpoints (`/umbraco/api/v1`)
 
 | Service Method (`IInvoiceEditService`) | Admin API (`OrdersApiController`) | Purpose |
 |----------------------------------------|-----------------------------------|---------|
@@ -41,7 +42,7 @@ public class EditInvoiceDto
 
 On `AddProductToOrderDto`, `SelectionKey` (`"so:{guid}"` or `"dyn:{provider}:{serviceCode}"`) overrides `ShippingOptionId`. On `EditLineItemDto` / `RemoveLineItemDto`, set `ShouldReturnToStock = false` for damaged/faulty items.
 
-## Recalculation Pipeline, Stock &amp; FX Invariant
+## Recalculation Pipeline, Stock & FX Invariant
 
 1. **Order grouping (`IOrderGroupingStrategyResolver`):** Virtual basket assigns warehouse/shipping groups for added products.
 2. **Shipping (`IShippingService`, `IShippingProviderManager`):** Resolves options and applies `OrderShippingUpdates`.

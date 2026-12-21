@@ -3,7 +3,7 @@ title: Styling & Copy-Paste Recipes
 description: Theme Merchello widgets with CSS custom properties and Shadow DOM ::part() selectors, plus copy-paste recipes for headers, landing pages, accounts, and gift cards.
 ---
 
-# Styling &amp; Copy-Paste Recipes
+# Styling & Copy-Paste Recipes
 
 Both Merchello's Web Components and Razor Widgets share the same `--merchello-*` CSS custom property vocabulary so you can match your brand palette in a few lines of CSS.
 
@@ -25,6 +25,10 @@ Set these variables on `:root` (or on any container / individual widget):
   --merchello-sale: #b91c1c;
   --merchello-success: #0f6d43;
   --merchello-danger: #b91c1c;
+  --merchello-info: #1d4ed8;
+  --merchello-warning: #b45309;
+  --merchello-star-color: #f59e0b;
+  --merchello-star-empty: #d1d5db;
   --merchello-radius: 10px;
   --merchello-radius-pill: 9999px;
   --merchello-grid-gap: 1.25rem;
@@ -139,7 +143,7 @@ Drop a buy button + live stock pill inside any Umbraco Block List, Block Grid, o
 
 ---
 
-### Recipe C: Customer Account Page &amp; Gift Card Balance Page
+### Recipe C: Customer Account Page & Gift Card Balance Page
 
 Create two standard Umbraco pages (`Account` and `Gift Cards`) and drop a single line in each template:
 
@@ -184,4 +188,42 @@ No Razor required — load `widgets.js` from your Merchello origin with `credent
   store-key="uk"
   credentials="include">
 </merchello-mini-cart>
+```
+
+---
+
+### Recipe E: Product Detail Page — Reviews, Star Rating, Back-in-Stock & JSON-LD Schema
+
+Combine Merchello's review widgets, waitlist capture, and zero-JS JSON-LD rich snippets on any product page (see [Product Reviews](../products/product-reviews.md)):
+
+```razor
+@* Product title block *@
+<h1>@Model.ProductRoot.RootName</h1>
+<merchello-star-rating product-root-id="Model.ProductRoot.Id" scroll-to="#reviews" />
+
+@* Stock pill + automatic out-of-stock "Notify Me" form *@
+@await Component.InvokeAsync("MerchelloProductAvailability", new { product = Model.SelectedVariant })
+@await Component.InvokeAsync("MerchelloBackInStock", new { product = Model.SelectedVariant })
+
+@* Full reviews section with histogram, photo lightbox, filters, and submission form *@
+<section id="reviews" style="margin-top: 3rem;">
+    <merchello-product-reviews
+        product-root-id="Model.ProductRoot.Id"
+        product-id="Model.SelectedVariant.Id"
+        page-size="10" />
+</section>
+
+@* Server-side Schema.org AggregateRating + top Review JSON-LD *@
+<merchello-review-schema
+    product-root-id="Model.ProductRoot.Id"
+    product-name="@Model.ProductRoot.RootName"
+    product-url="@($"{Context.Request.Scheme}://{Context.Request.Host}{Context.Request.Path}")"
+    sku="@Model.SelectedVariant.Sku"
+    max-reviews="5" />
+```
+
+And on your homepage or landing page, showcase top verified reviews across the entire store:
+
+```razor
+<merchello-reviews-carousel count="6" min-rating="4" heading="Verified Customer Reviews" />
 ```

@@ -181,4 +181,75 @@ public class CacheServiceHotPathTests
 
         recomputed.ShouldBe("fresh-0");
     }
+
+    [Fact]
+    public async Task S01_01_And_S03_03_EvictionClearsRuntimeCache_PreventsOrphanedTagEntriesAndHitThrash()
+    {
+        var runtimeCache = new ObjectCacheAppCache();
+        var appCaches = new AppCaches(
+            runtimeCache,
+            NoAppCache.Instance,
+            new IsolatedCaches(_ => new ObjectCacheAppCache()));
+
+        var cacheService = new CacheService(
+            appCaches,
+            Options.Create(new CacheOptions { DefaultTtlSeconds = 300 }),
+            distributedCache: null,
+            maxTrackedKeys: 20);
+
+        // Insert a short-TTL (5m) key under a custom non-prefix-matching tag
+        var taxFactoryCalls = 0;
+        var initial = await cacheService.GetOrCreateAsync(
+            "nonprefix:tax:custom-rate",
+            _ =>
+            {
+                taxFactoryCalls++;
+                return Task.FromResult("rate-v1");
+            },
+            TimeSpan.FromMinutes(5),
+            ["custom-financial-tag"]);
+        initial.ShouldBe("rate-v1");
+
+        // Flood with 25 long-TTL (24h) entries to trigger eviction past maxTrackedKeys = 20
+        for (var i = 0; i < 25; i++)
+        {
+            var val = $"flood-{i}";
+            await cacheService.GetOrCreateAsync(
+                $"flood:key:{i}",
+                _ => Task.FromResult(val),
+                TimeSpan.FromHours(24),
+                ["flood-tag"]);
+        }
+
+        // Evicted short-TTL key MUST also be evicted from RuntimeCache (never orphaned stale data!)
+        runtimeCache.Get("nonprefix:tax:custom-rate").ShouldBeNull();
+
+        await cacheService.RemoveByTagAsync("custom-financial-tag");
+
+        var afterInvalidation = await cacheService.GetOrCreateAsync(
+            "nonprefix:tax:custom-rate",
+            _ =>
+            {
+                taxFactoryCalls++;
+                return Task.FromResult("rate-v2");
+            },
+            TimeSpan.FromMinutes(5),
+            ["custom-financial-tag"]);
+        afterInvalidation.ShouldBe("rate-v2");
+        taxFactoryCalls.ShouldBe(2);
+
+        // Repeated reads of currently tracked keys MUST stay lock-free without cascading eviction thrash
+        var writesBeforeReads = cacheService.TagRegistrationWriteCount;
+        for (var i = 0; i < 50; i++)
+        {
+            var hit = await cacheService.GetOrCreateAsync(
+                "nonprefix:tax:custom-rate",
+                _ => Task.FromResult("should-not-run"),
+                TimeSpan.FromMinutes(5),
+                ["custom-financial-tag"]);
+            hit.ShouldBe("rate-v2");
+        }
+
+        cacheService.TagRegistrationWriteCount.ShouldBe(writesBeforeReads);
+    }
 }

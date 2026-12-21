@@ -1,6 +1,11 @@
 @using Merchello.Models
+@using Merchello.Core
+@using Merchello.Core.Accounting.Extensions
 @using Merchello.Core.Accounting.Models
 @using Merchello.Core.Checkout.Dtos
+@using Merchello.Core.Payments.Models
+@using Merchello.Core.Payments.Services.Interfaces
+@using System.Globalization
 @using System.Linq
 @inject Merchello.Core.Shared.Services.Interfaces.ICurrencyService CurrencyService
 @{
@@ -33,6 +38,26 @@
         return rawValue;
     }
 
+    string FormatBackorderBadge(CheckoutLineItemDto lineItem)
+    {
+        if (!lineItem.IsPreOrder && !lineItem.IsBackorder) return string.Empty;
+        var effectiveCulture = !string.IsNullOrWhiteSpace(model?.Culture)
+            ? LineItemDisplayExtensions.ResolveCultureOrInvariant(model.Culture)
+            : CultureInfo.CurrentUICulture;
+        var formattedDate = lineItem.ExpectedReleaseDateUtc.HasValue
+            ? LineItemDisplayExtensions.FormatUtcReleaseDate(lineItem.ExpectedReleaseDateUtc.Value, effectiveCulture)
+            : null;
+        if (lineItem.IsPreOrder)
+        {
+            return formattedDate != null
+                ? string.Format(effectiveCulture, T("checkout.preOrderExpected", "Pre-Order — Expected {0}"), formattedDate)
+                : T("checkout.preOrder", "Pre-Order");
+        }
+        return formattedDate != null
+            ? string.Format(effectiveCulture, T("checkout.backorderExpected", "Backorder — Expected {0}"), formattedDate)
+            : T("checkout.availableOnBackorder", "Available on Backorder");
+    }
+
     var displayDiscount = confirmation?.DisplayDiscount ?? 0m;
     var displayShipping = confirmation?.DisplayShipping ?? 0m;
     var displayPaymentFee = confirmation?.DisplayPaymentFee ?? 0m;
@@ -43,8 +68,28 @@
     var taxIncludedMessage = confirmation?.TaxIncludedMessage;
     var isDigitalOnlyConfirmation =
         confirmation is { HasDigitalProducts: true } &&
+        !confirmation.IsLocalPickup &&
         confirmation.Shipments.Count == 0 &&
         displayShipping == 0m;
+
+    var giftCardPayments = new List<Payment>();
+    if (confirmation != null && confirmation.InvoiceId != Guid.Empty)
+    {
+        var paymentService = Context.RequestServices?.GetService(typeof(IPaymentService)) as IPaymentService;
+        if (paymentService != null)
+        {
+            var invoicePayments = await paymentService.GetPaymentsForInvoiceAsync(confirmation.InvoiceId, Context.RequestAborted);
+            giftCardPayments = invoicePayments
+                .Where(p => p.PaymentType == PaymentType.Payment &&
+                            p.PaymentSuccess &&
+                            p.CaptureStatus != PaymentCaptureStatus.Voided &&
+                            string.Equals(p.PaymentProviderAlias, Constants.PaymentProviders.Aliases.GiftCard, StringComparison.OrdinalIgnoreCase) &&
+                            p.Amount > 0m)
+                .ToList();
+        }
+    }
+    var giftCardTotal = giftCardPayments.Sum(p => p.Amount);
+    var remainingAfterGiftCards = Math.Max(0m, (confirmation?.DisplayTotal ?? 0m) - giftCardTotal);
 }
 
 <div class="-mx-4 lg:mx-0 checkout-summary-bg lg:bg-transparent">
@@ -74,7 +119,7 @@
 
                         <div class="flex gap-4 items-start">
                             <div class="relative flex-shrink-0">
-                                <div class="w-16 h-16 bg-white rounded-lg border border-gray-200 flex items-center justify-center overflow-hidden">
+                                <div class="w-16 h-16 bg-surface rounded-lg border border-gray-200 flex items-center justify-center overflow-hidden">
                                     @if (!string.IsNullOrEmpty(item.ImageUrl))
                                     {
                                         <img src="@item.ImageUrl"
@@ -88,13 +133,24 @@
                                         </svg>
                                     }
                                 </div>
-                                <span class="absolute -top-2 -end-2 w-5 h-5 bg-[rgba(114,114,114,0.9)] text-white text-xs font-medium rounded-full flex items-center justify-center">
+                                <span class="absolute -top-2 -end-2 min-w-[1.375rem] h-[1.375rem] px-1.5 bg-gray-600 text-surface text-xs font-semibold rounded-full flex items-center justify-center" aria-hidden="true">
                                     @item.Quantity
                                 </span>
+                                <span class="sr-only">@T("checkout.quantity", "Quantity"): @item.Quantity</span>
                             </div>
 
                             <div class="flex-1 min-w-0">
                                 <p class="text-sm font-medium text-gray-900 leading-tight">@item.ProductRootName</p>
+                                @{
+                                    var backorderBadge = FormatBackorderBadge(item);
+                                }
+                                @if (!string.IsNullOrEmpty(backorderBadge))
+                                {
+                                    <span class="inline-flex items-center rounded-full px-2 py-0.5 mt-1 text-[11px] font-semibold"
+                                          style="background-color: #8a6500; color: #ffffff;">
+                                        @backorderBadge
+                                    </span>
+                                }
                                 @if (item.SelectedOptions.Count > 0)
                                 {
                                     @foreach (var opt in item.SelectedOptions)
@@ -121,9 +177,11 @@
                                                 displayCurrencyCode);
                                         }
                                         var addonName = string.IsNullOrWhiteSpace(addon.Name) ? addon.ProductRootName : addon.Name;
+                                        var formattedAddonAmount = CurrencyService.FormatWithSymbol(addonDisplayUnitAmount, displayCurrencySymbol, decimalPlaces);
+                                        var signedAddonAmount = addonDisplayUnitAmount >= 0m ? $"+{formattedAddonAmount}" : formattedAddonAmount;
                                         <p class="text-xs text-gray-500 mt-1">
                                             @addonName
-                                            <span class="ms-1">(+@CurrencyService.FormatWithSymbol(addonDisplayUnitAmount, displayCurrencySymbol, decimalPlaces))</span>
+                                            <span class="ms-1">(@signedAddonAmount)</span>
                                         </p>
                                     }
                                 }
@@ -189,7 +247,7 @@
                     @if (!isDigitalOnlyConfirmation)
                     {
                         <div class="flex justify-between text-sm">
-                            <span class="text-gray-600">@T("checkout.shipping", "Shipping")</span>
+                            <span class="text-gray-600">@(confirmation.IsLocalPickup ? T("checkout.localPickup", "Local pickup") : T("checkout.shipping", "Shipping"))</span>
                             @if (displayShipping > 0)
                             {
                                 <span class="text-gray-900 font-medium">@confirmation.FormattedDisplayShipping</span>
@@ -227,6 +285,29 @@
                             <span class="text-xl font-semibold text-gray-900">@confirmation.FormattedDisplayTotal</span>
                         </div>
                     </div>
+
+                    @if (giftCardPayments.Count > 0)
+                    {
+                        <div class="pt-3 mt-2 border-t border-gray-200 space-y-1.5">
+                            @foreach (var gcPayment in giftCardPayments)
+                            {
+                                var gcLabel = !string.IsNullOrWhiteSpace(gcPayment.PaymentMethod)
+                                    ? gcPayment.PaymentMethod
+                                    : T("checkout.giftCards", "Gift cards");
+                                <div class="flex justify-between text-sm">
+                                    <span class="text-gray-600">@gcLabel</span>
+                                    <span class="text-green-600 font-medium">-@CurrencyService.FormatWithSymbol(gcPayment.Amount, displayCurrencySymbol, decimalPlaces)</span>
+                                </div>
+                            }
+                            @if (remainingAfterGiftCards > 0m)
+                            {
+                                <div class="flex justify-between text-sm font-medium text-gray-900 pt-1">
+                                    <span>@T("checkout.remainingDue", "Remaining due")</span>
+                                    <span>@CurrencyService.FormatWithSymbol(remainingAfterGiftCards, displayCurrencySymbol, decimalPlaces)</span>
+                                </div>
+                            }
+                        </div>
+                    }
 
                     @if (displayPricesIncTax && !string.IsNullOrEmpty(taxIncludedMessage))
                     {

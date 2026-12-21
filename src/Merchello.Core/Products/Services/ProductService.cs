@@ -2,15 +2,18 @@ using System.Linq.Expressions;
 using System.Text.Json;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.DigitalProducts.Extensions;
 using Merchello.Core.DigitalProducts.Models;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Notifications.Product;
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Factories;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Seo.Models;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -47,7 +50,9 @@ public class ProductService(
     IMerchelloStoreSettingsService? storeSettingsService = null,
     InventoryMovementFactory? inventoryMovementFactory = null,
     IMerchelloMultiStoreService? multiStoreService = null,
-    IStoreContext? storeContext = null) : IProductService
+    IStoreContext? storeContext = null,
+    ProductTagFactory? productTagFactory = null,
+    ProductCollectionFactory? productCollectionFactory = null) : IProductService
 {
     private const int MaxVariantsPerProduct = 500;
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -57,6 +62,8 @@ public class ProductService(
     };
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
     private readonly InventoryMovementFactory _movementFactory = inventoryMovementFactory ?? new InventoryMovementFactory();
+    private readonly ProductTagFactory _tagFactory = productTagFactory ?? new ProductTagFactory();
+    private readonly ProductCollectionFactory _collectionFactory = productCollectionFactory ?? new ProductCollectionFactory();
 
     /// <summary>
     /// Updates stock levels for a variant at a specific warehouse.
@@ -71,6 +78,10 @@ public class ProductService(
         var result = new CrudResult<bool>();
         var shouldCheckDefaultReassignment = false;
         Guid? productRootId = null;
+        var stockAdjusted = false;
+        var stockBeforeAdjustment = 0;
+        var stockAfterAdjustment = 0;
+        var disabledTrackStock = false;
         var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(cancellationToken);
         if (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(parameters.WarehouseId))
         {
@@ -79,17 +90,31 @@ public class ProductService(
         }
         var allowedProductRootIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
 
+        if (parameters.BackorderLimit is < 0)
+        {
+            result.AddErrorMessage("Backorder limit cannot be negative.");
+            return result;
+        }
+
+        var stockLock = InventoryService.GetStockLock(parameters.VariantId, parameters.WarehouseId);
+        await stockLock.WaitAsync(cancellationToken);
+        try
+        {
         for (var attempt = 1; attempt <= maxRetryAttempts; attempt++)
         {
             result = new CrudResult<bool>();
             shouldCheckDefaultReassignment = false;
             productRootId = null;
+            stockAdjusted = false;
+            stockBeforeAdjustment = 0;
+            stockAfterAdjustment = 0;
+            disabledTrackStock = false;
 
             try
             {
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    var saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+                    var saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
                         var productWarehouse = await db.ProductWarehouses
                             .Include(pw => pw.Product)
@@ -113,12 +138,17 @@ public class ProductService(
                                 WarehouseId = parameters.WarehouseId,
                                 Stock = parameters.Stock,
                                 ReorderPoint = parameters.ReorderPoint,
-                                TrackStock = parameters.TrackStock
+                                TrackStock = parameters.TrackStock,
+                                AllowBackorder = parameters.AllowBackorder ?? false,
+                                BackorderLimit = parameters.ClearBackorderLimit ? null : parameters.BackorderLimit
                             };
                             db.ProductWarehouses.Add(productWarehouse);
 
                             if (parameters.TrackStock && parameters.Stock > 0)
                             {
+                                stockAdjusted = true;
+                                stockBeforeAdjustment = 0;
+                                stockAfterAdjustment = parameters.Stock;
                                 db.InventoryMovements.Add(_movementFactory.Create(
                                     parameters.VariantId,
                                     parameters.WarehouseId,
@@ -156,14 +186,34 @@ public class ProductService(
                             }
 
                             var oldStock = productWarehouse.Stock;
+                            var oldTrackStock = productWarehouse.TrackStock;
                             var oldAvailable = oldStock - productWarehouse.ReservedStock;
 
                             productWarehouse.Stock = parameters.Stock;
                             productWarehouse.ReorderPoint = parameters.ReorderPoint;
                             productWarehouse.TrackStock = parameters.TrackStock;
+                            if (oldTrackStock && !parameters.TrackStock)
+                            {
+                                disabledTrackStock = true;
+                            }
+                            if (parameters.AllowBackorder.HasValue)
+                            {
+                                productWarehouse.AllowBackorder = parameters.AllowBackorder.Value;
+                            }
+                            if (parameters.ClearBackorderLimit)
+                            {
+                                productWarehouse.BackorderLimit = null;
+                            }
+                            else if (parameters.BackorderLimit.HasValue)
+                            {
+                                productWarehouse.BackorderLimit = parameters.BackorderLimit.Value;
+                            }
 
                             if (parameters.TrackStock && oldStock != parameters.Stock)
                             {
+                                stockAdjusted = true;
+                                stockBeforeAdjustment = oldStock;
+                                stockAfterAdjustment = parameters.Stock;
                                 db.InventoryMovements.Add(_movementFactory.Create(
                                     parameters.VariantId,
                                     parameters.WarehouseId,
@@ -267,6 +317,26 @@ public class ProductService(
                 result.AddErrorMessage("The database is busy. Please try updating stock again.");
                 return result;
             }
+        }
+        }
+        finally
+        {
+            stockLock.Release();
+        }
+
+        if (result.Success && (stockAdjusted || disabledTrackStock))
+        {
+            await notificationPublisher.PublishAsync(
+                new StockAdjustedNotification(
+                    parameters.VariantId,
+                    parameters.WarehouseId,
+                    stockBeforeAdjustment,
+                    stockAfterAdjustment,
+                    stockAdjusted ? "Variant stock updated" : "Stock tracking disabled")
+                {
+                    TrackStockDisabled = disabledTrackStock
+                },
+                CancellationToken.None);
         }
 
         // After scope disposes, check if we need to reassign default
@@ -535,8 +605,11 @@ public class ProductService(
         IQueryable<ProductRoot> query = db.RootProducts
             .AsNoTracking()
             .Include(pr => pr.Collections)
+            .Include(pr => pr.ProductRootTags)
+                .ThenInclude(prt => prt.ProductTag)
             .Include(pr => pr.ProductType)
-            .Include(pr => pr.TaxGroup);
+            .Include(pr => pr.TaxGroup)
+            .AsSplitQuery();
 
         if (includeProducts && includeDetailIncludes)
         {
@@ -584,7 +657,7 @@ public class ProductService(
         var allowedProductRootIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
         using var scope = efCoreScopeProvider.CreateScope();
 
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var variants = await db.Products
                 .Include(p => p.ExcludedShippingOptions)
@@ -662,7 +735,7 @@ public class ProductService(
         var allowedProductRootIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
         using var scope = efCoreScopeProvider.CreateScope();
 
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             // Find the variant with warehouse stock data for availability check
             var targetVariant = await db.Products
@@ -714,7 +787,7 @@ public class ProductService(
         var result = new CrudResult<bool>();
         using var scope = efCoreScopeProvider.CreateScope();
 
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             // Get all variants with their warehouse stock
             var variants = await db.Products
@@ -743,10 +816,11 @@ public class ProductService(
                 return false;
             }
 
-            // Find cheapest available variant
+            // Find cheapest available variant using active effective sale price
+            var nowUtc = DateTime.UtcNow;
             var newDefault = variants
                 .Where(v => v.Id != currentDefault.Id && IsVariantAvailable(v))
-                .OrderBy(v => v.Price)
+                .OrderBy(v => v.GetEffectiveSalePricing(nowUtc).EffectivePrice)
                 .FirstOrDefault();
 
             if (newDefault == null)
@@ -799,13 +873,41 @@ public class ProductService(
     /// Applies ordering to product query based on OrderBy parameter.
     /// Note: Popularity ordering is handled separately in QueryProducts.
     /// </summary>
-    private static IQueryable<Product> ApplyOrdering(IQueryable<Product> query, ProductOrderBy orderBy)
+    private static IQueryable<Product> ApplyOrdering(
+        IQueryable<Product> query,
+        ProductOrderBy orderBy,
+        bool isSqlite,
+        DateTime nowUtc)
     {
         return orderBy switch
         {
-            // Cast decimal to double for SQLite compatibility
-            ProductOrderBy.PriceAsc => query.OrderBy(p => (double)p.Price),
-            ProductOrderBy.PriceDesc => query.OrderByDescending(p => (double)p.Price),
+            // Order by active effective sale price (cast decimal to double on SQLite for provider compatibility)
+            ProductOrderBy.PriceAsc => isSqlite
+                ? query.OrderBy(p =>
+                    (p.OnSale && p.PreviousPrice != null && (double)p.PreviousPrice.Value > (double)p.Price &&
+                     ((p.SaleStartUtc != null && p.SaleStartUtc.Value > nowUtc) ||
+                      (p.SaleEndUtc != null && p.SaleEndUtc.Value < nowUtc)))
+                        ? (double)p.PreviousPrice.Value
+                        : (double)p.Price)
+                : query.OrderBy(p =>
+                    (p.OnSale && p.PreviousPrice != null && p.PreviousPrice.Value > p.Price &&
+                     ((p.SaleStartUtc != null && p.SaleStartUtc.Value > nowUtc) ||
+                      (p.SaleEndUtc != null && p.SaleEndUtc.Value < nowUtc)))
+                        ? p.PreviousPrice.Value
+                        : p.Price),
+            ProductOrderBy.PriceDesc => isSqlite
+                ? query.OrderByDescending(p =>
+                    (p.OnSale && p.PreviousPrice != null && (double)p.PreviousPrice.Value > (double)p.Price &&
+                     ((p.SaleStartUtc != null && p.SaleStartUtc.Value > nowUtc) ||
+                      (p.SaleEndUtc != null && p.SaleEndUtc.Value < nowUtc)))
+                        ? (double)p.PreviousPrice.Value
+                        : (double)p.Price)
+                : query.OrderByDescending(p =>
+                    (p.OnSale && p.PreviousPrice != null && p.PreviousPrice.Value > p.Price &&
+                     ((p.SaleStartUtc != null && p.SaleStartUtc.Value > nowUtc) ||
+                      (p.SaleEndUtc != null && p.SaleEndUtc.Value < nowUtc)))
+                        ? p.PreviousPrice.Value
+                        : p.Price),
             ProductOrderBy.DateCreated => query.OrderByDescending(p => p.DateCreated),
             ProductOrderBy.DateUpdated => query.OrderByDescending(p => p.DateUpdated),
             ProductOrderBy.ProductRoot => query.OrderBy(p => p.ProductRoot.RootName),
@@ -814,14 +916,49 @@ public class ProductService(
             ProductOrderBy.Popularity => query.OrderByDescending(p => p.DateCreated),
             // WarehousePriority is handled in QueryProductsSummary, fallback to ProductRoot for other paths
             ProductOrderBy.WarehousePriority => query.OrderBy(p => p.ProductRoot.RootName),
+            // Featured is handled when a single collection ID is provided, fallback to ProductRoot
+            ProductOrderBy.Featured => query.OrderBy(p => p.ProductRoot.RootName),
             _ => query.OrderBy(p => p.Name)
         };
+    }
+
+    private static IQueryable<LineItem> BuildCompletedProductSalesQuery(
+        MerchelloDbContext db,
+        IStoreContext? storeContext,
+        DateTime? fromDate,
+        DateTime? toDate)
+    {
+        var query = db.LineItems
+            .AsNoTracking()
+            .Where(li => li.LineItemType == LineItemType.Product)
+            .Where(li => li.ProductId != null)
+            .Where(li => li.Order != null &&
+                         li.Order.Status == OrderStatus.Completed &&
+                         li.Order.Invoice != null &&
+                         !li.Order.Invoice.IsDeleted &&
+                         !li.Order.Invoice.IsCancelled)
+            .ApplyStoreScope(storeContext, li => li.Order!.StoreId);
+
+        // Apply date range filter on order creation date (when sale was made)
+        // Using DateCreated rather than CompletedDate as it's always set and represents when the sale occurred
+        if (fromDate.HasValue)
+        {
+            query = query.Where(li => li.Order!.DateCreated >= fromDate.Value);
+        }
+
+        if (toDate.HasValue)
+        {
+            query = query.Where(li => li.Order!.DateCreated <= toDate.Value);
+        }
+
+        return query;
     }
 
     /// <summary>
     /// Gets product IDs ordered by popularity (total quantity sold) for a given date range.
     /// </summary>
     /// <param name="db">Database context</param>
+    /// <param name="storeContext">Active store context for multi-store sales isolation</param>
     /// <param name="validProductIds">Query of valid product IDs to filter by</param>
     /// <param name="fromDate">Start date for sales aggregation (inclusive)</param>
     /// <param name="toDate">End date for sales aggregation (inclusive)</param>
@@ -831,6 +968,7 @@ public class ProductService(
     /// <returns>List of product IDs ordered by popularity (most sold first)</returns>
     private static async Task<List<Guid>> GetProductIdsByPopularityAsync(
         MerchelloDbContext db,
+        IStoreContext? storeContext,
         IQueryable<Guid> validProductIds,
         DateTime? fromDate,
         DateTime? toDate,
@@ -838,29 +976,15 @@ public class ProductService(
         int take,
         CancellationToken cancellationToken)
     {
-        // Build line items query for completed orders with product line items
-        var lineItemsQuery = db.LineItems
-            .Where(li => li.LineItemType == LineItemType.Product)
-            .Where(li => li.ProductId != null)
-            .Where(li => validProductIds.Contains(li.ProductId!.Value))
-            .Where(li => li.Order != null && li.Order.Status == OrderStatus.Completed);
+        var lineItemsQuery = BuildCompletedProductSalesQuery(db, storeContext, fromDate, toDate)
+            .Where(li => validProductIds.Contains(li.ProductId!.Value));
 
-        // Apply date range filter on order creation date (when sale was made)
-        // Using DateCreated rather than CompletedDate as it's always set and represents when the sale occurred
-        if (fromDate.HasValue)
-        {
-            lineItemsQuery = lineItemsQuery.Where(li => li.Order!.DateCreated >= fromDate.Value);
-        }
-        if (toDate.HasValue)
-        {
-            lineItemsQuery = lineItemsQuery.Where(li => li.Order!.DateCreated <= toDate.Value);
-        }
-
-        // Aggregate sales by ProductId and order by total quantity descending
+        // Aggregate sales by ProductId and order by total quantity descending with deterministic tie-breaker
         var popularProductIds = await lineItemsQuery
             .GroupBy(li => li.ProductId!.Value)
             .Select(g => new { ProductId = g.Key, TotalQuantity = g.Sum(li => li.Quantity) })
             .OrderByDescending(x => x.TotalQuantity)
+            .ThenBy(x => x.ProductId)
             .Skip(skip)
             .Take(take)
             .Select(x => x.ProductId)
@@ -874,26 +998,14 @@ public class ProductService(
     /// </summary>
     private static async Task<int> GetPopularProductsCountAsync(
         MerchelloDbContext db,
+        IStoreContext? storeContext,
         IQueryable<Guid> validProductIds,
         DateTime? fromDate,
         DateTime? toDate,
         CancellationToken cancellationToken)
     {
-        var lineItemsQuery = db.LineItems
-            .Where(li => li.LineItemType == LineItemType.Product)
-            .Where(li => li.ProductId != null)
-            .Where(li => validProductIds.Contains(li.ProductId!.Value))
-            .Where(li => li.Order != null && li.Order.Status == OrderStatus.Completed);
-
-        // Using DateCreated for consistency with GetProductIdsByPopularityAsync
-        if (fromDate.HasValue)
-        {
-            lineItemsQuery = lineItemsQuery.Where(li => li.Order!.DateCreated >= fromDate.Value);
-        }
-        if (toDate.HasValue)
-        {
-            lineItemsQuery = lineItemsQuery.Where(li => li.Order!.DateCreated <= toDate.Value);
-        }
+        var lineItemsQuery = BuildCompletedProductSalesQuery(db, storeContext, fromDate, toDate)
+            .Where(li => validProductIds.Contains(li.ProductId!.Value));
 
         return await lineItemsQuery
             .Select(li => li.ProductId)
@@ -909,42 +1021,49 @@ public class ProductService(
     /// <param name="productRootDb">Existing product root from database</param>
     private void UpdateCollections(MerchelloDbContext db, ProductRoot updatedProductRoot, ProductRoot productRootDb)
     {
-        if (updatedProductRoot.Collections.Any())
-        {
-            if (productRootDb.Collections.Any())
-            {
-                // We have collections, so we need to check which ones to add and remove
-                var itemsToRemove = productRootDb.Collections
-                    .ExceptBy(updatedProductRoot.Collections.Select(x => x.Id), x => x.Id)
-                    .ToList();
-                foreach (var productCollection in itemsToRemove)
-                {
-                    productRootDb.Collections.Remove(productCollection);
-                }
+        var desiredManualIds = updatedProductRoot.Collections
+            .Where(c => c.CollectionType == CollectionType.Manual)
+            .Select(c => c.Id)
+            .ToHashSet();
 
-                var itemsToAdd =
-                    updatedProductRoot.Collections.ExceptBy(productRootDb.Collections.Select(x => x.Id), x => x.Id);
-                foreach (var productCollection in itemsToAdd)
-                {
-                    productRootDb.Collections.Add(productCollection);
-                }
-            }
-            else
-            {
-                foreach (var productRootCollection in updatedProductRoot.Collections)
-                {
-                    var dbCol = db.ProductCollections.FirstOrDefault(x => x.Id == productRootCollection.Id);
-                    if (dbCol != null)
-                    {
-                        productRootDb.Collections.Add(dbCol);
-                    }
-                }
-            }
-        }
-        else
+        // Only remove Manual collections that were unselected; preserve Automated memberships and unchanged Manual SortOrder
+        var itemsToRemove = productRootDb.Collections
+            .Where(c => c.CollectionType == CollectionType.Manual && !desiredManualIds.Contains(c.Id))
+            .ToList();
+        foreach (var productCollection in itemsToRemove)
         {
-            // Should we use clear? Or should we loop and remove()
-            productRootDb.Collections.Clear();
+            productRootDb.Collections.Remove(productCollection);
+        }
+
+        var existingIds = productRootDb.Collections.Select(c => c.Id).ToHashSet();
+        var idsToAdd = desiredManualIds.Where(id => !existingIds.Contains(id)).ToList();
+        if (idsToAdd.Count > 0)
+        {
+            var dbCollections = db.ProductCollections
+                .Where(c => idsToAdd.Contains(c.Id) && c.CollectionType == CollectionType.Manual)
+                .ToList();
+            if (dbCollections.Count > 0)
+            {
+                var targetIds = dbCollections.Select(c => c.Id).ToList();
+                var existingSortRows = db.ProductRootCollections
+                    .AsNoTracking()
+                    .Where(prc => targetIds.Contains(prc.CollectionId))
+                    .Select(prc => new { prc.CollectionId, prc.SortOrder })
+                    .ToList();
+                var nextSortByCol = existingSortRows
+                    .GroupBy(x => x.CollectionId)
+                    .ToDictionary(g => g.Key, g => g.Max(x => x.SortOrder) + 1);
+
+                foreach (var dbCol in dbCollections)
+                {
+                    var nextSort = nextSortByCol.GetValueOrDefault(dbCol.Id, 0);
+                    nextSortByCol[dbCol.Id] = nextSort + 1;
+                    var link = _collectionFactory.CreateMembership(dbCol.Id, productRootDb.Id, sortOrder: nextSort, isAutomatic: false);
+                    link.Collection = dbCol;
+                    link.ProductRoot = productRootDb;
+                    db.ProductRootCollections.Add(link);
+                }
+            }
         }
     }
 
@@ -965,8 +1084,13 @@ public class ProductService(
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
+            var nowUtc = DateTime.UtcNow;
             var query = db.Products
+                .AsNoTracking()
                 .Where(p => p.ProductRoot.Collections.Any(c => c.Id == collectionId))
+                .Where(p => p.ProductRoot.Status == ProductStatus.Active &&
+                            (p.ProductRoot.PublishAtUtc == null || p.ProductRoot.PublishAtUtc <= nowUtc) &&
+                            (p.ProductRoot.UnpublishAtUtc == null || p.ProductRoot.UnpublishAtUtc > nowUtc))
                 .Where(p => p.AvailableForPurchase && p.CanPurchase)
                 .Where(p => p.Default); // Only default variants for consistency
 
@@ -976,16 +1100,29 @@ public class ProductService(
                 query = query.Where(p => allowedList.Contains(p.ProductRootId));
             }
 
-            var prices = await query
-                .Select(p => p.Price)
+            // Load minimal pricing fields and compute active effective sale prices + min/max in memory (SQLite-safe)
+            var priceRows = await query
+                .Select(p => new
+                {
+                    p.Price,
+                    p.OnSale,
+                    p.PreviousPrice,
+                    p.SaleStartUtc,
+                    p.SaleEndUtc
+                })
                 .ToListAsync(cancellationToken);
 
-            if (prices.Count == 0)
+            if (priceRows.Count == 0)
             {
                 return (0m, 1000m); // Default range if no products
             }
 
-            return (prices.Min(), prices.Max());
+            var effectivePrices = priceRows
+                .Select(p => ProductSalePricingExtensions.GetEffectiveSalePricing(
+                    p.Price, p.OnSale, p.PreviousPrice, p.SaleStartUtc, p.SaleEndUtc, nowUtc).EffectivePrice)
+                .ToList();
+
+            return (effectivePrices.Min(), effectivePrices.Max());
         });
         scope.Complete();
         return result;
@@ -1266,7 +1403,23 @@ public class ProductService(
             var searchLower = parameters.Search.ToLower();
             baseQuery = baseQuery.Where(x =>
                 (x.ProductRoot.RootName != null && x.ProductRoot.RootName.ToLower().Contains(searchLower)) ||
-                (x.Sku != null && x.Sku.ToLower().Contains(searchLower)));
+                (x.Sku != null && x.Sku.ToLower().Contains(searchLower)) ||
+                (x.ProductRoot.Vendor != null && x.ProductRoot.Vendor.ToLower().Contains(searchLower)));
+        }
+
+        if (!string.IsNullOrWhiteSpace(parameters.Vendor))
+        {
+            var vendorLower = parameters.Vendor.Trim().ToLower();
+            baseQuery = baseQuery.Where(x =>
+                x.ProductRoot.Vendor != null &&
+                x.ProductRoot.Vendor.ToLower() == vendorLower);
+        }
+
+        if (!string.IsNullOrWhiteSpace(parameters.Tag))
+        {
+            var normalizedTag = ProductTagFactory.NormalizeTagName(parameters.Tag);
+            baseQuery = baseQuery.Where(x =>
+                x.ProductRoot.ProductRootTags.Any(prt => prt.ProductTag.NormalizedName == normalizedTag));
         }
 
         if (parameters.AvailabilityFilter == ProductAvailabilityFilter.Available)
@@ -1307,31 +1460,55 @@ public class ProductService(
 
         if (parameters.MinPrice.HasValue)
         {
+            var saleNow = DateTime.UtcNow;
             // SQLite decimal comparisons can translate to ef_compare, which is unavailable
             // in some SQLite runtime setups. Cast to double for a provider-safe comparison.
             if (db.Database.IsSqlite())
             {
                 var minPrice = (double)parameters.MinPrice.Value;
-                baseQuery = baseQuery.Where(x => (double)x.Price >= minPrice);
+                baseQuery = baseQuery.Where(x =>
+                    ((x.OnSale && x.PreviousPrice != null && (double)x.PreviousPrice.Value > (double)x.Price &&
+                      ((x.SaleStartUtc != null && x.SaleStartUtc.Value > saleNow) ||
+                       (x.SaleEndUtc != null && x.SaleEndUtc.Value < saleNow)))
+                        ? (double)x.PreviousPrice.Value
+                        : (double)x.Price) >= minPrice);
             }
             else
             {
-                baseQuery = baseQuery.Where(x => x.Price >= parameters.MinPrice.Value);
+                var minPrice = parameters.MinPrice.Value;
+                baseQuery = baseQuery.Where(x =>
+                    ((x.OnSale && x.PreviousPrice != null && x.PreviousPrice.Value > x.Price &&
+                      ((x.SaleStartUtc != null && x.SaleStartUtc.Value > saleNow) ||
+                       (x.SaleEndUtc != null && x.SaleEndUtc.Value < saleNow)))
+                        ? x.PreviousPrice.Value
+                        : x.Price) >= minPrice);
             }
         }
 
         if (parameters.MaxPrice.HasValue)
         {
+            var saleNow = DateTime.UtcNow;
             // SQLite decimal comparisons can translate to ef_compare, which is unavailable
             // in some SQLite runtime setups. Cast to double for a provider-safe comparison.
             if (db.Database.IsSqlite())
             {
                 var maxPrice = (double)parameters.MaxPrice.Value;
-                baseQuery = baseQuery.Where(x => (double)x.Price <= maxPrice);
+                baseQuery = baseQuery.Where(x =>
+                    ((x.OnSale && x.PreviousPrice != null && (double)x.PreviousPrice.Value > (double)x.Price &&
+                      ((x.SaleStartUtc != null && x.SaleStartUtc.Value > saleNow) ||
+                       (x.SaleEndUtc != null && x.SaleEndUtc.Value < saleNow)))
+                        ? (double)x.PreviousPrice.Value
+                        : (double)x.Price) <= maxPrice);
             }
             else
             {
-                baseQuery = baseQuery.Where(x => x.Price <= parameters.MaxPrice.Value);
+                var maxPrice = parameters.MaxPrice.Value;
+                baseQuery = baseQuery.Where(x =>
+                    ((x.OnSale && x.PreviousPrice != null && x.PreviousPrice.Value > x.Price &&
+                      ((x.SaleStartUtc != null && x.SaleStartUtc.Value > saleNow) ||
+                       (x.SaleEndUtc != null && x.SaleEndUtc.Value < saleNow)))
+                        ? x.PreviousPrice.Value
+                        : x.Price) <= maxPrice);
             }
         }
 
@@ -1428,6 +1605,9 @@ public class ProductService(
             List<Guid> orderedIds;
             int totalCount;
 
+            var isSqlite = db.Database.IsSqlite();
+            var pricingNowUtc = DateTime.UtcNow;
+
             // Handle Popularity ordering specially - requires aggregating sales data
             if (parameters.OrderBy == ProductOrderBy.Popularity)
             {
@@ -1436,6 +1616,7 @@ public class ProductService(
                 // Get count of products with sales
                 var totalSoldCount = await GetPopularProductsCountAsync(
                     db,
+                    storeContext,
                     validProductIds,
                     parameters.PopularityFromDate,
                     parameters.PopularityToDate,
@@ -1449,7 +1630,7 @@ public class ProductService(
                 // Fallback to standard ordering when there is zero sales data
                 if (totalSoldCount == 0)
                 {
-                    var orderedQuery = ApplyOrdering(resultQuery, ProductOrderBy.PriceAsc);
+                    var orderedQuery = ApplyOrdering(resultQuery, ProductOrderBy.PriceAsc, isSqlite, pricingNowUtc);
                     orderedIds = await orderedQuery
                         .Skip(skip)
                         .Take(pageSize)
@@ -1464,6 +1645,7 @@ public class ProductService(
                     {
                         var soldIds = await GetProductIdsByPopularityAsync(
                             db,
+                            storeContext,
                             validProductIds,
                             parameters.PopularityFromDate,
                             parameters.PopularityToDate,
@@ -1477,19 +1659,11 @@ public class ProductService(
                     var remainingTake = pageSize - orderedIds.Count;
                     if (remainingTake > 0)
                     {
-                        var soldLineItemsQuery = db.LineItems
-                            .Where(li => li.LineItemType == LineItemType.Product)
-                            .Where(li => li.ProductId != null)
-                            .Where(li => li.Order != null && li.Order.Status == OrderStatus.Completed);
-
-                        if (parameters.PopularityFromDate.HasValue)
-                        {
-                            soldLineItemsQuery = soldLineItemsQuery.Where(li => li.Order!.DateCreated >= parameters.PopularityFromDate.Value);
-                        }
-                        if (parameters.PopularityToDate.HasValue)
-                        {
-                            soldLineItemsQuery = soldLineItemsQuery.Where(li => li.Order!.DateCreated <= parameters.PopularityToDate.Value);
-                        }
+                        var soldLineItemsQuery = BuildCompletedProductSalesQuery(
+                            db,
+                            storeContext,
+                            parameters.PopularityFromDate,
+                            parameters.PopularityToDate);
 
                         var soldProductIdQuery = soldLineItemsQuery
                             .Select(li => li.ProductId!.Value)
@@ -1498,7 +1672,9 @@ public class ProductService(
                         var unsoldSkip = Math.Max(0, skip - totalSoldCount);
                         var unsoldQuery = ApplyOrdering(
                             resultQuery.Where(p => !soldProductIdQuery.Contains(p.Id)),
-                            ProductOrderBy.PriceAsc);
+                            ProductOrderBy.PriceAsc,
+                            isSqlite,
+                            pricingNowUtc);
 
                         var unsoldIds = await unsoldQuery
                             .Skip(unsoldSkip)
@@ -1515,7 +1691,22 @@ public class ProductService(
                 // Standard ordering - count and paginate normally
                 totalCount = await resultQuery.Select(x => x.Id).CountAsync(cancellationToken: cancellationToken);
 
-                var orderedQuery = ApplyOrdering(resultQuery, parameters.OrderBy);
+                IQueryable<Product> orderedQuery;
+                if (parameters.OrderBy == ProductOrderBy.Featured && parameters.CollectionIds is { Count: 1 })
+                {
+                    var featuredCollectionId = parameters.CollectionIds[0];
+                    orderedQuery = resultQuery
+                        .OrderBy(p => p.ProductRoot.ProductRootCollections
+                            .Where(prc => prc.CollectionId == featuredCollectionId)
+                            .Select(prc => prc.SortOrder)
+                            .FirstOrDefault())
+                        .ThenBy(p => p.ProductRoot.RootName)
+                        .ThenBy(p => p.Id);
+                }
+                else
+                {
+                    orderedQuery = ApplyOrdering(resultQuery, parameters.OrderBy, isSqlite, pricingNowUtc);
+                }
                 orderedIds = await orderedQuery
                     .Skip(pageIndex * pageSize)
                     .Take(pageSize)
@@ -1681,81 +1872,214 @@ public class ProductService(
                 return new PaginatedList<ProductListItemDto>([], 0, currentPage, pageSize);
             }
 
-            // Apply ordering - special handling for WarehousePriority
-            IQueryable<Product> orderedQuery;
-            if (parameters.OrderBy == ProductOrderBy.WarehousePriority && parameters.WarehouseId.HasValue)
+            // Apply ordering - special handling for Popularity and WarehousePriority
+            List<ProductListItemDto> items;
+            if (parameters.OrderBy == ProductOrderBy.Popularity)
             {
-                // Order by warehouse priority then by name
-                var warehouseId = parameters.WarehouseId.Value;
-                orderedQuery = resultQuery
-                    .OrderBy(p => p.ProductRoot.ProductRootWarehouses
-                        .Where(prw => prw.WarehouseId == warehouseId)
-                        .Select(prw => prw.PriorityOrder)
-                        .FirstOrDefault())
-                    .ThenBy(p => p.ProductRoot.RootName);
+                var matchingRootIdsQuery = resultQuery.Select(p => p.ProductRootId).Distinct();
+
+                var salesQuery = BuildCompletedProductSalesQuery(
+                    db,
+                    storeContext,
+                    parameters.PopularityFromDate,
+                    parameters.PopularityToDate);
+
+                var soldByRootQuery = salesQuery
+                    .Join(
+                        db.Products.AsNoTracking().Where(p => matchingRootIdsQuery.Contains(p.ProductRootId)),
+                        li => li.ProductId!.Value,
+                        p => p.Id,
+                        (li, p) => new { p.ProductRootId, li.Quantity })
+                    .GroupBy(x => x.ProductRootId)
+                    .Select(g => new { ProductRootId = g.Key, TotalSold = g.Sum(x => x.Quantity) });
+
+                var totalSoldRoots = await soldByRootQuery.CountAsync(cancellationToken);
+                var skip = pageIndex * pageSize;
+
+                List<Guid> pageRootIds = [];
+                if (skip < totalSoldRoots)
+                {
+                    pageRootIds = await soldByRootQuery
+                        .OrderByDescending(x => x.TotalSold)
+                        .ThenBy(x => x.ProductRootId)
+                        .Skip(skip)
+                        .Take(pageSize)
+                        .Select(x => x.ProductRootId)
+                        .ToListAsync(cancellationToken);
+                }
+
+                var remainingTake = pageSize - pageRootIds.Count;
+                if (remainingTake > 0)
+                {
+                    var soldRootIdsQuery = soldByRootQuery.Select(x => x.ProductRootId);
+                    var unsoldSkip = Math.Max(0, skip - totalSoldRoots);
+                    var unsoldRootIds = await resultQuery
+                        .Where(p => !soldRootIdsQuery.Contains(p.ProductRootId))
+                        .OrderBy(p => p.ProductRoot.RootName)
+                        .ThenBy(p => p.ProductRootId)
+                        .Skip(unsoldSkip)
+                        .Take(remainingTake)
+                        .Select(p => p.ProductRootId)
+                        .ToListAsync(cancellationToken);
+                    pageRootIds.AddRange(unsoldRootIds);
+                }
+
+                var pageItems = pageRootIds.Count == 0
+                    ? []
+                    : await resultQuery
+                        .Where(p => pageRootIds.Contains(p.ProductRootId))
+                        .Select(p => new ProductListItemDto
+                        {
+                            Id = p.Id,
+                            ProductRootId = p.ProductRootId,
+                            RootName = p.ProductRoot.RootName ?? p.Name ?? "Unknown",
+                            Sku = db.Products.Count(v => v.ProductRootId == p.ProductRootId) > 1
+                                ? null
+                                : p.Sku,
+                            Price = p.Price,
+                            VariantCount = db.Products.Count(v => v.ProductRootId == p.ProductRootId),
+                            MinPrice = p.Price, // Placeholder - updated below
+                            MaxPrice = p.Price, // Placeholder - updated below
+                            HasWarehouse = db.ProductRootWarehouses
+                                .Any(prw => prw.ProductRootId == p.ProductRootId),
+                            HasShippingOptions = db.ProductRootWarehouses
+                                .Where(prw => prw.ProductRootId == p.ProductRootId)
+                                .Any(prw => prw.Warehouse!.ShippingOptions.Any()),
+                            Purchaseable = p.AvailableForPurchase && p.CanPurchase,
+                            ProductTypeName = p.ProductRoot.ProductType.Name ?? "",
+                            Vendor = p.ProductRoot.Vendor,
+                            Tags = p.ProductRoot.ProductRootTags.Select(prt => prt.ProductTag.Name).ToList(),
+                            CollectionNames = p.ProductRoot.Collections.Select(c => c.Name ?? "").ToList(),
+                            ImageUrl = p.Images.FirstOrDefault() ?? p.ProductRoot.RootImages.FirstOrDefault(),
+                            IsDigitalProduct = p.ProductRoot.IsDigitalProduct,
+                            Status = p.ProductRoot.Status,
+                            IsSubscriptionProduct = p.ProductRoot.IsSubscriptionProduct,
+                            IsBundle = p.IsBundle
+                        })
+                        .AsNoTracking()
+                        .ToListAsync(cancellationToken);
+
+                var orderLookup = pageRootIds
+                    .Select((rootId, idx) => (rootId, idx))
+                    .ToDictionary(x => x.rootId, x => x.idx);
+                items = pageItems
+                    .OrderBy(x => orderLookup.GetValueOrDefault(x.ProductRootId, int.MaxValue))
+                    .ToList();
             }
             else
             {
-                orderedQuery = ApplyOrdering(resultQuery, parameters.OrderBy);
+                IQueryable<Product> orderedQuery;
+                if (parameters.OrderBy == ProductOrderBy.WarehousePriority && parameters.WarehouseId.HasValue)
+                {
+                    // Order by warehouse priority then by name
+                    var warehouseId = parameters.WarehouseId.Value;
+                    orderedQuery = resultQuery
+                        .OrderBy(p => p.ProductRoot.ProductRootWarehouses
+                            .Where(prw => prw.WarehouseId == warehouseId)
+                            .Select(prw => prw.PriorityOrder)
+                            .FirstOrDefault())
+                        .ThenBy(p => p.ProductRoot.RootName);
+                }
+                else if (parameters.OrderBy == ProductOrderBy.Featured && parameters.CollectionIds is { Count: 1 })
+                {
+                    var featuredCollectionId = parameters.CollectionIds[0];
+                    orderedQuery = resultQuery
+                        .OrderBy(p => p.ProductRoot.ProductRootCollections
+                            .Where(prc => prc.CollectionId == featuredCollectionId)
+                            .Select(prc => prc.SortOrder)
+                            .FirstOrDefault())
+                        .ThenBy(p => p.ProductRoot.RootName)
+                        .ThenBy(p => p.Id);
+                }
+                else
+                {
+                    orderedQuery = ApplyOrdering(resultQuery, parameters.OrderBy, db.Database.IsSqlite(), DateTime.UtcNow);
+                }
+
+                // Project directly to DTO with database-level aggregations
+                // Note: MinPrice/MaxPrice use placeholder - we calculate them in a separate query
+                // to avoid Umbraco SQLite wrapper issues with ef_min/ef_max/EF_DECIMAL
+                items = await orderedQuery
+                    .Skip(pageIndex * pageSize)
+                    .Take(pageSize)
+                    .Select(p => new ProductListItemDto
+                    {
+                        Id = p.Id,
+                        ProductRootId = p.ProductRootId,
+                        RootName = p.ProductRoot.RootName ?? p.Name ?? "Unknown",
+                        Sku = db.Products.Count(v => v.ProductRootId == p.ProductRootId) > 1
+                            ? null
+                            : p.Sku,
+                        Price = p.Price,
+                        VariantCount = db.Products.Count(v => v.ProductRootId == p.ProductRootId),
+                        MinPrice = p.Price, // Placeholder - updated below
+                        MaxPrice = p.Price, // Placeholder - updated below
+                        HasWarehouse = db.ProductRootWarehouses
+                            .Any(prw => prw.ProductRootId == p.ProductRootId),
+                        HasShippingOptions = db.ProductRootWarehouses
+                            .Where(prw => prw.ProductRootId == p.ProductRootId)
+                            .Any(prw => prw.Warehouse!.ShippingOptions.Any()),
+                        Purchaseable = p.AvailableForPurchase && p.CanPurchase,
+                        ProductTypeName = p.ProductRoot.ProductType.Name ?? "",
+                        Vendor = p.ProductRoot.Vendor,
+                        Tags = p.ProductRoot.ProductRootTags.Select(prt => prt.ProductTag.Name).ToList(),
+                        CollectionNames = p.ProductRoot.Collections.Select(c => c.Name ?? "").ToList(),
+                        ImageUrl = p.Images.FirstOrDefault() ?? p.ProductRoot.RootImages.FirstOrDefault(),
+                        IsDigitalProduct = p.ProductRoot.IsDigitalProduct,
+                        Status = p.ProductRoot.Status,
+                        IsSubscriptionProduct = p.ProductRoot.IsSubscriptionProduct,
+                        IsBundle = p.IsBundle
+                    })
+                    .AsNoTracking()
+                    .ToListAsync(cancellationToken);
             }
 
-            // Project directly to DTO with database-level aggregations
-            // Note: MinPrice/MaxPrice use placeholder - we calculate them in a separate query
-            // to avoid Umbraco SQLite wrapper issues with ef_min/ef_max/EF_DECIMAL
-            var items = await orderedQuery
-                .Skip(pageIndex * pageSize)
-                .Take(pageSize)
-                .Select(p => new ProductListItemDto
-                {
-                    Id = p.Id,
-                    ProductRootId = p.ProductRootId,
-                    RootName = p.ProductRoot.RootName ?? p.Name ?? "Unknown",
-                    Sku = db.Products.Count(v => v.ProductRootId == p.ProductRootId) > 1
-                        ? null
-                        : p.Sku,
-                    Price = p.Price,
-                    VariantCount = db.Products.Count(v => v.ProductRootId == p.ProductRootId),
-                    MinPrice = p.Price, // Placeholder - updated below
-                    MaxPrice = p.Price, // Placeholder - updated below
-                    HasWarehouse = db.ProductRootWarehouses
-                        .Any(prw => prw.ProductRootId == p.ProductRootId),
-                    HasShippingOptions = db.ProductRootWarehouses
-                        .Where(prw => prw.ProductRootId == p.ProductRootId)
-                        .Any(prw => prw.Warehouse!.ShippingOptions.Any()),
-                    Purchaseable = p.AvailableForPurchase && p.CanPurchase,
-                    ProductTypeName = p.ProductRoot.ProductType.Name ?? "",
-                    CollectionNames = p.ProductRoot.Collections.Select(c => c.Name ?? "").ToList(),
-                    ImageUrl = p.Images.FirstOrDefault() ?? p.ProductRoot.RootImages.FirstOrDefault(),
-                    IsDigitalProduct = p.ProductRoot.IsDigitalProduct,
-                    Status = p.ProductRoot.Status,
-                    IsSubscriptionProduct = p.ProductRoot.IsSubscriptionProduct,
-                    IsBundle = p.IsBundle
-                })
-                .AsNoTracking()
-                .ToListAsync(cancellationToken);
-
-            // Get min/max prices: load only ProductRootId + Price, aggregate in memory
-            // This avoids SQLite's ef_min/ef_max decimal function issues while staying efficient
+            // Get min/max effective prices: load minimal pricing columns and aggregate in memory
+            // This avoids SQLite's ef_min/ef_max decimal function issues while honoring scheduled sales
             if (items.Count > 0)
             {
+                var summaryNowUtc = DateTime.UtcNow;
                 var productRootIds = items.Select(x => x.ProductRootId).Distinct().ToList();
 
-                // Load only 2 columns - very lightweight even for many variants
-                var prices = await db.Products
+                var priceRows = await db.Products
                     .Where(p => productRootIds.Contains(p.ProductRootId))
-                    .Select(p => new { p.ProductRootId, p.Price })
+                    .Select(p => new
+                    {
+                        p.Id,
+                        p.ProductRootId,
+                        p.Price,
+                        p.OnSale,
+                        p.PreviousPrice,
+                        p.SaleStartUtc,
+                        p.SaleEndUtc
+                    })
                     .AsNoTracking()
                     .ToListAsync(cancellationToken);
 
-                // Aggregate in memory - fast for this small dataset
-                var priceDict = prices
+                var effectiveByProductId = new Dictionary<Guid, decimal>(priceRows.Count);
+                var effectiveRows = priceRows
+                    .Select(p =>
+                    {
+                        var effectivePrice = ProductSalePricingExtensions.GetEffectiveSalePricing(
+                            p.Price, p.OnSale, p.PreviousPrice, p.SaleStartUtc, p.SaleEndUtc, summaryNowUtc).EffectivePrice;
+                        effectiveByProductId[p.Id] = effectivePrice;
+                        return (p.ProductRootId, EffectivePrice: effectivePrice);
+                    })
+                    .ToList();
+
+                var priceDict = effectiveRows
                     .GroupBy(p => p.ProductRootId)
                     .ToDictionary(
                         g => g.Key,
-                        g => (Min: g.Min(p => p.Price), Max: g.Max(p => p.Price)));
+                        g => (Min: g.Min(p => p.EffectivePrice), Max: g.Max(p => p.EffectivePrice)));
 
                 foreach (var item in items)
                 {
+                    if (effectiveByProductId.TryGetValue(item.Id, out var effectiveDefaultPrice))
+                    {
+                        item.Price = effectiveDefaultPrice;
+                    }
+
                     if (priceDict.TryGetValue(item.ProductRootId, out var range))
                     {
                         item.MinPrice = range.Min;
@@ -1781,6 +2105,23 @@ public class ProductService(
                         }
                     }
                 }
+
+                // Batch-load pending URL change flag counts (single query, zero N+1)
+                var pendingUrlCounts = await db.ProductUrlHistories
+                    .AsNoTracking()
+                    .Where(h => productRootIds.Contains(h.ProductRootId) &&
+                                h.Resolution == ProductUrlChangeResolution.Pending)
+                    .GroupBy(h => h.ProductRootId)
+                    .Select(g => new { ProductRootId = g.Key, Count = g.Count() })
+                    .ToDictionaryAsync(x => x.ProductRootId, x => x.Count, cancellationToken);
+
+                foreach (var item in items)
+                {
+                    if (pendingUrlCounts.TryGetValue(item.ProductRootId, out var pendingCount))
+                    {
+                        item.PendingUrlChangeCount = pendingCount;
+                    }
+                }
             }
 
             // Populate display labels from backend (source of truth)
@@ -1788,6 +2129,12 @@ public class ProductService(
             {
                 item.PurchaseStatusLabel = item.Purchaseable ? "Available" : "Unavailable";
                 item.PurchaseStatusCssClass = item.Purchaseable ? "badge-positive" : "badge-danger";
+                (item.StatusLabel, item.StatusCssClass) = item.Status switch
+                {
+                    ProductStatus.Draft => ("Draft", "badge-warning"),
+                    ProductStatus.Archived => ("Archived", "badge-default"),
+                    _ => ("Active", "badge-positive")
+                };
             }
 
             return new PaginatedList<ProductListItemDto>(items, totalCount, currentPage, pageSize);
@@ -1819,7 +2166,14 @@ public class ProductService(
                 return null;
             }
 
-            return MapToProductRootDetailDto(productRoot, lowStockThreshold);
+            var detailDto = MapToProductRootDetailDto(productRoot, lowStockThreshold);
+            detailDto.PendingUrlChangeCount = await db.ProductUrlHistories
+                .AsNoTracking()
+                .CountAsync(
+                    h => h.ProductRootId == productRootId &&
+                         h.Resolution == ProductUrlChangeResolution.Pending,
+                    cancellationToken);
+            return detailDto;
         });
         scope.Complete();
         return result;
@@ -1850,12 +2204,20 @@ public class ProductService(
             runtimeSettings = await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
         }
 
-        bool saved;
-        using (var scope = efCoreScopeProvider.CreateScope())
+        const int maxTagRetryAttempts = 3;
+        bool saved = false;
+        for (var tagAttempt = 1; tagAttempt <= maxTagRetryAttempts; tagAttempt++)
         {
-            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            result = new CrudResult<ProductRoot>();
+            productRoot = null;
+            saved = false;
+            try
             {
-                var taxGroup = await db.TaxGroups.FindAsync([request.TaxGroupId], cancellationToken);
+                using (var scope = efCoreScopeProvider.CreateScope())
+                {
+                    saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+                    {
+                        var taxGroup = await db.TaxGroups.FindAsync([request.TaxGroupId], cancellationToken);
             if (taxGroup == null)
             {
                 result.AddErrorMessage("Tax group not found");
@@ -1887,8 +2249,11 @@ public class ProductService(
                 return false;
             }
 
+            // Only assign Manual collections explicitly; Automated collections materialize on ProductCreatedNotification
             var collections = request.CollectionIds?.Any() == true
-                ? await db.ProductCollections.Where(c => request.CollectionIds.Contains(c.Id)).ToListAsync(cancellationToken)
+                ? await db.ProductCollections
+                    .Where(c => request.CollectionIds.Contains(c.Id) && c.CollectionType == CollectionType.Manual)
+                    .ToListAsync(cancellationToken)
                 : [];
 
             // Validate SKU uniqueness if one was provided
@@ -1908,13 +2273,18 @@ public class ProductService(
                 rootUrl: slugHelper.GenerateSlug(request.RootName),
                 taxGroup: taxGroup,
                 productType: productType,
-                collections: collections,
+                collections: [],
                 isDigitalProduct: request.IsDigitalProduct,
                 rootImages: request.RootImages?.Select(g => g.ToString()).ToList());
 
             if (!string.IsNullOrWhiteSpace(request.GoogleShoppingFeedCategory))
             {
                 productRoot.GoogleShoppingFeedCategory = request.GoogleShoppingFeedCategory.Trim();
+            }
+            if (!string.IsNullOrWhiteSpace(request.Vendor))
+            {
+                var trimmedVendor = request.Vendor.Trim();
+                productRoot.Vendor = trimmedVendor.Length > 200 ? trimmedVendor[..200].Trim() : trimmedVendor;
             }
             if (!string.IsNullOrWhiteSpace(request.ShoppingFeedBrand))
             {
@@ -1941,6 +2311,9 @@ public class ProductService(
             productRoot.SubscriptionBillingInterval = request.SubscriptionBillingInterval;
             productRoot.SubscriptionBillingIntervalCount = request.SubscriptionBillingIntervalCount;
             productRoot.SubscriptionTrialDays = request.SubscriptionTrialDays;
+            ApplySubscriptionProviderPlanId(productRoot, Constants.ExtendedDataKeys.StripePriceId, request.StripePriceId);
+            ApplySubscriptionProviderPlanId(productRoot, Constants.ExtendedDataKeys.PayPalPlanId, request.PayPalPlanId);
+            ApplySubscriptionProviderPlanId(productRoot, Constants.ExtendedDataKeys.BraintreePlanId, request.BraintreePlanId);
 
             if (!string.IsNullOrWhiteSpace(elementTypeAlias))
             {
@@ -1973,6 +2346,34 @@ public class ProductService(
             }
 
             db.RootProducts.Add(productRoot);
+
+            if (collections.Count > 0)
+            {
+                var colIds = collections.Select(c => c.Id).ToList();
+                var existingSorts = await db.ProductRootCollections
+                    .AsNoTracking()
+                    .Where(prc => colIds.Contains(prc.CollectionId))
+                    .Select(prc => new { prc.CollectionId, prc.SortOrder })
+                    .ToListAsync(cancellationToken);
+                var nextSortByCol = existingSorts
+                    .GroupBy(x => x.CollectionId)
+                    .ToDictionary(g => g.Key, g => g.Max(x => x.SortOrder) + 1);
+
+                foreach (var col in collections)
+                {
+                    var nextSort = nextSortByCol.GetValueOrDefault(col.Id, 0);
+                    nextSortByCol[col.Id] = nextSort + 1;
+                    var link = _collectionFactory.CreateMembership(col.Id, productRoot.Id, sortOrder: nextSort, isAutomatic: false);
+                    link.Collection = col;
+                    link.ProductRoot = productRoot;
+                    db.ProductRootCollections.Add(link);
+                }
+            }
+
+            if (request.Tags is { Count: > 0 })
+            {
+                await ApplyProductRootTagsAsync(db, productRoot, request.Tags, cancellationToken);
+            }
 
             // Create default variant
             var defaultVariant = productFactory.Create(
@@ -2084,6 +2485,18 @@ public class ProductService(
                 scope.Complete();
             }
         }
+                break;
+            }
+            catch (DbUpdateException ex) when (tagAttempt < maxTagRetryAttempts &&
+                                                ProductCatalogOpsService.IsProductTagUniqueConstraintViolation(ex))
+            {
+                logger.LogWarning(
+                    ex,
+                    "Concurrent ProductTag creation conflict while creating product root. Retry {Attempt}/{MaxAttempts}.",
+                    tagAttempt,
+                    maxTagRetryAttempts);
+            }
+        }
 
         if (!saved || !result.Success)
         {
@@ -2159,13 +2572,25 @@ public class ProductService(
             runtimeSettings = await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
         }
 
-        bool saved;
-        using (var scope = efCoreScopeProvider.CreateScope())
+        const int maxUpdateTagRetryAttempts = 3;
+        bool saved = false;
+        string? previousRootUrl = null;
+        for (var tagAttempt = 1; tagAttempt <= maxUpdateTagRetryAttempts; tagAttempt++)
         {
-            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            result = new CrudResult<ProductRoot>();
+            productRoot = null;
+            previousRootUrl = null;
+            saved = false;
+            try
             {
-                productRoot = await db.RootProducts
-                .Include(pr => pr.Collections)
+                using (var scope = efCoreScopeProvider.CreateScope())
+                {
+                    saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+                    {
+                        productRoot = await db.RootProducts
+                        .Include(pr => pr.Collections)
+                .Include(pr => pr.ProductRootTags)
+                    .ThenInclude(prt => prt.ProductTag)
                 .Include(pr => pr.ProductRootWarehouses)
                 .Include(pr => pr.Products)
                     .ThenInclude(p => p.ProductWarehouses)
@@ -2177,6 +2602,8 @@ public class ProductService(
                 result.AddErrorMessage("Product root not found");
                 return false;
             }
+
+            previousRootUrl = productRoot.RootUrl;
 
             // Reject flipping IsDigitalProduct = true while variant options or multiple variants exist
             if (request.IsDigitalProduct == true &&
@@ -2200,6 +2627,17 @@ public class ProductService(
             }
             if (request.RootUrl != null) productRoot.RootUrl = request.RootUrl;
             if (request.GoogleShoppingFeedCategory != null) productRoot.GoogleShoppingFeedCategory = request.GoogleShoppingFeedCategory;
+            if (request.ClearVendor)
+            {
+                productRoot.Vendor = null;
+            }
+            else if (request.Vendor != null)
+            {
+                var trimmedVendor = request.Vendor.Trim();
+                productRoot.Vendor = string.IsNullOrWhiteSpace(trimmedVendor)
+                    ? null
+                    : (trimmedVendor.Length > 200 ? trimmedVendor[..200].Trim() : trimmedVendor);
+            }
             if (request.ShoppingFeedBrand != null)
             {
                 var trimmedBrand = request.ShoppingFeedBrand.Trim();
@@ -2239,7 +2677,16 @@ public class ProductService(
             if (request.MetaDescription != null) productRoot.MetaDescription = request.MetaDescription;
             if (request.PageTitle != null) productRoot.PageTitle = request.PageTitle;
             if (request.NoIndex.HasValue) productRoot.NoIndex = request.NoIndex.Value;
-            if (request.OpenGraphImage != null) productRoot.OpenGraphImage = request.OpenGraphImage;
+            if (request.OpenGraphImage != null)
+            {
+                if (request.OpenGraphImage.Length > 255)
+                {
+                    result.AddErrorMessage("Open Graph image value cannot exceed 255 characters.");
+                    return false;
+                }
+
+                productRoot.OpenGraphImage = request.OpenGraphImage;
+            }
             if (request.CanonicalUrl != null) productRoot.CanonicalUrl = request.CanonicalUrl;
 
             if (request.ElementTypeAlias != null)
@@ -2294,6 +2741,9 @@ public class ProductService(
             if (request.SubscriptionBillingInterval.HasValue) productRoot.SubscriptionBillingInterval = request.SubscriptionBillingInterval;
             if (request.SubscriptionBillingIntervalCount.HasValue) productRoot.SubscriptionBillingIntervalCount = request.SubscriptionBillingIntervalCount;
             if (request.SubscriptionTrialDays.HasValue) productRoot.SubscriptionTrialDays = request.SubscriptionTrialDays;
+            if (request.StripePriceId != null) ApplySubscriptionProviderPlanId(productRoot, Constants.ExtendedDataKeys.StripePriceId, request.StripePriceId);
+            if (request.PayPalPlanId != null) ApplySubscriptionProviderPlanId(productRoot, Constants.ExtendedDataKeys.PayPalPlanId, request.PayPalPlanId);
+            if (request.BraintreePlanId != null) ApplySubscriptionProviderPlanId(productRoot, Constants.ExtendedDataKeys.BraintreePlanId, request.BraintreePlanId);
 
             // Update tax group
             if (request.TaxGroupId.HasValue && request.TaxGroupId.Value != productRoot.TaxGroupId)
@@ -2321,20 +2771,54 @@ public class ProductService(
                 productRoot.ProductTypeId = request.ProductTypeId.Value;
             }
 
-            // Update collections
+            // Diff Manual collections in place so existing Featured SortOrder and Automated memberships are preserved
             if (request.CollectionIds != null)
             {
-                productRoot.Collections.Clear();
-                if (request.CollectionIds.Any())
+                var desiredIds = request.CollectionIds.Distinct().ToHashSet();
+                var manualToRemove = productRoot.Collections
+                    .Where(c => c.CollectionType == CollectionType.Manual && !desiredIds.Contains(c.Id))
+                    .ToList();
+                foreach (var collection in manualToRemove)
                 {
-                    var collections = await db.ProductCollections
-                        .Where(c => request.CollectionIds.Contains(c.Id))
+                    productRoot.Collections.Remove(collection);
+                }
+
+                var existingIds = productRoot.Collections.Select(c => c.Id).ToHashSet();
+                var idsToAdd = desiredIds.Where(id => !existingIds.Contains(id)).ToList();
+                if (idsToAdd.Count > 0)
+                {
+                    var manualToAdd = await db.ProductCollections
+                        .Where(c => idsToAdd.Contains(c.Id) && c.CollectionType == CollectionType.Manual)
                         .ToListAsync(cancellationToken);
-                    foreach (var collection in collections)
+                    if (manualToAdd.Count > 0)
                     {
-                        productRoot.Collections.Add(collection);
+                        var addIds = manualToAdd.Select(c => c.Id).ToList();
+                        var existingSorts = await db.ProductRootCollections
+                            .AsNoTracking()
+                            .Where(prc => addIds.Contains(prc.CollectionId))
+                            .Select(prc => new { prc.CollectionId, prc.SortOrder })
+                            .ToListAsync(cancellationToken);
+                        var nextSortByCol = existingSorts
+                            .GroupBy(x => x.CollectionId)
+                            .ToDictionary(g => g.Key, g => g.Max(x => x.SortOrder) + 1);
+
+                        foreach (var collection in manualToAdd)
+                        {
+                            var nextSort = nextSortByCol.GetValueOrDefault(collection.Id, 0);
+                            nextSortByCol[collection.Id] = nextSort + 1;
+                            var link = _collectionFactory.CreateMembership(collection.Id, productRoot.Id, sortOrder: nextSort, isAutomatic: false);
+                            link.Collection = collection;
+                            link.ProductRoot = productRoot;
+                            db.ProductRootCollections.Add(link);
+                        }
                     }
                 }
+            }
+
+            // Update normalized tags when provided
+            if (request.Tags != null)
+            {
+                await ApplyProductRootTagsAsync(db, productRoot, request.Tags, cancellationToken);
             }
 
             // Update warehouses by diffing in place (avoids EF Core composite PK tracking conflicts)
@@ -2463,6 +2947,19 @@ public class ProductService(
                 scope.Complete();
             }
         }
+                break;
+            }
+            catch (DbUpdateException ex) when (tagAttempt < maxUpdateTagRetryAttempts &&
+                                                ProductCatalogOpsService.IsProductTagUniqueConstraintViolation(ex))
+            {
+                logger.LogWarning(
+                    ex,
+                    "Concurrent ProductTag creation conflict while updating product root {ProductRootId}. Retry {Attempt}/{MaxAttempts}.",
+                    productRootId,
+                    tagAttempt,
+                    maxUpdateTagRetryAttempts);
+            }
+        }
 
         if (!saved || !result.Success)
         {
@@ -2474,8 +2971,16 @@ public class ProductService(
         // Publish "After" notification
         if (result.ResultObject != null)
         {
+            var savedNotification = new ProductSavedNotification(result.ResultObject);
+            if (!string.IsNullOrWhiteSpace(previousRootUrl) &&
+                !string.IsNullOrWhiteSpace(result.ResultObject.RootUrl) &&
+                !string.Equals(previousRootUrl, result.ResultObject.RootUrl, StringComparison.OrdinalIgnoreCase))
+            {
+                savedNotification.State[Constants.NotificationStateKeys.PreviousRootUrl] = previousRootUrl;
+            }
+
             await notificationPublisher.PublishAsync(
-                new ProductSavedNotification(result.ResultObject),
+                savedNotification,
                 cancellationToken);
         }
 
@@ -2498,7 +3003,7 @@ public class ProductService(
         bool deleted;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            deleted = await scope.ExecuteWithContextAsync<bool>(async db =>
+            deleted = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var productRoot = await db.RootProducts
                     .Include(pr => pr.Products)
@@ -2512,6 +3017,14 @@ public class ProductService(
 
                 // Capture name for notification before deletion
                 productName = productRoot.RootName;
+
+                var variantIds = productRoot.Products.Select(p => p.Id).ToList();
+                if (variantIds.Count > 0 &&
+                    await db.Subscriptions.AsNoTracking().AnyAsync(s => variantIds.Contains(s.ProductId), cancellationToken))
+                {
+                    result.AddErrorMessage("Cannot delete this product because one or more variants are linked to existing subscriptions. Archive or hide the product instead.");
+                    return false;
+                }
 
                 // Publish "Before" notification - handlers can cancel
                 var deletingNotification = new ProductDeletingNotification(productRoot);
@@ -2613,21 +3126,38 @@ public class ProductService(
 
         const int maxRetryAttempts = 3;
 
+        var variantStockLocks = request.WarehouseStock is { Count: > 0 }
+            ? InventoryService.GetSortedStockLocks(
+                request.WarehouseStock.Select(ws => (variantId, ws.WarehouseId)))
+            : [];
+
         for (var attempt = 1; attempt <= maxRetryAttempts; attempt++)
         {
             var result = new CrudResult<Product>();
             Product? variant = null;
+            string? previousVariantUrl = null;
             var shouldCheckDefaultReassignment = false;
+            var stockAdjustments = new List<(Guid WarehouseId, int PreviousStock, int NewStock)>();
+            var disabledTrackStockWarehouses = new List<Guid>();
 
             try
             {
                 bool saveCompleted;
-                using (var scope = efCoreScopeProvider.CreateScope())
+                var acquiredLocks = 0;
+                try
                 {
-                    saveCompleted = await scope.ExecuteWithContextAsync<bool>(async db =>
+                    foreach (var sem in variantStockLocks)
                     {
-                        variant = await db.Products
-                            .FirstOrDefaultAsync(p => p.ProductRootId == productRootId && p.Id == variantId, cancellationToken);
+                        await sem.WaitAsync(cancellationToken);
+                        acquiredLocks++;
+                    }
+
+                    using (var scope = efCoreScopeProvider.CreateScope())
+                    {
+                        saveCompleted = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+                        {
+                            variant = await db.Products
+                                .FirstOrDefaultAsync(p => p.ProductRootId == productRootId && p.Id == variantId, cancellationToken);
 
                     if (variant == null)
                     {
@@ -2664,11 +3194,18 @@ public class ProductService(
                                 result.AddErrorMessage("Stock cannot be negative");
                                 return false;
                             }
+
+                            if (stockRequest.BackorderLimit is < 0)
+                            {
+                                result.AddErrorMessage("Backorder limit cannot be negative");
+                                return false;
+                            }
                         }
                     }
 
                     var oldAvailableForPurchase = variant.AvailableForPurchase;
                     var oldCanPurchase = variant.CanPurchase;
+                    previousVariantUrl = variant.Url;
 
                     // Update properties if provided
                     if (request.Name != null) variant.Name = request.Name;
@@ -2686,8 +3223,59 @@ public class ProductService(
                     {
                         variant.PreviousPrice = request.PreviousPrice.Value;
                     }
+                    if (request.ClearSaleStartUtc)
+                    {
+                        variant.SaleStartUtc = null;
+                    }
+                    else if (request.SaleStartUtc.HasValue)
+                    {
+                        variant.SaleStartUtc = request.SaleStartUtc.Value.Kind == DateTimeKind.Local
+                            ? request.SaleStartUtc.Value.ToUniversalTime()
+                            : DateTime.SpecifyKind(request.SaleStartUtc.Value, DateTimeKind.Utc);
+                    }
+                    if (request.ClearSaleEndUtc)
+                    {
+                        variant.SaleEndUtc = null;
+                    }
+                    else if (request.SaleEndUtc.HasValue)
+                    {
+                        variant.SaleEndUtc = request.SaleEndUtc.Value.Kind == DateTimeKind.Local
+                            ? request.SaleEndUtc.Value.ToUniversalTime()
+                            : DateTime.SpecifyKind(request.SaleEndUtc.Value, DateTimeKind.Utc);
+                    }
+
+                    if (!variant.OnSale && !request.SaleStartUtc.HasValue && !request.SaleEndUtc.HasValue)
+                    {
+                        // Turning OnSale off clears stale schedule bounds so a future re-toggle does not resurrect an expired window
+                        variant.SaleStartUtc = null;
+                        variant.SaleEndUtc = null;
+                    }
+
+                    if (variant.SaleStartUtc.HasValue && variant.SaleEndUtc.HasValue &&
+                        variant.SaleEndUtc.Value <= variant.SaleStartUtc.Value)
+                    {
+                        result.AddErrorMessage("Sale end date must be after sale start date.");
+                        return false;
+                    }
+
+                    if (variant.OnSale &&
+                        (variant.SaleStartUtc.HasValue || variant.SaleEndUtc.HasValue) &&
+                        (!variant.PreviousPrice.HasValue || variant.PreviousPrice.Value <= variant.Price))
+                    {
+                        result.AddErrorMessage("Scheduled sales require a regular (previous) price higher than the sale price.");
+                        return false;
+                    }
                     if (request.AvailableForPurchase.HasValue) variant.AvailableForPurchase = request.AvailableForPurchase.Value;
                     if (request.CanPurchase.HasValue) variant.CanPurchase = request.CanPurchase.Value;
+                    if (request.IsPreOrder.HasValue) variant.IsPreOrder = request.IsPreOrder.Value;
+                    if (request.ClearExpectedReleaseDateUtc)
+                    {
+                        variant.ExpectedReleaseDateUtc = null;
+                    }
+                    else if (request.ExpectedReleaseDateUtc.HasValue)
+                    {
+                        variant.ExpectedReleaseDateUtc = DateTime.SpecifyKind(request.ExpectedReleaseDateUtc.Value, DateTimeKind.Utc);
+                    }
                     if (request.ExcludeRootProductImages.HasValue) variant.ExcludeRootProductImages = request.ExcludeRootProductImages.Value;
                     if (request.Url != null) variant.Url = request.Url;
                     if (request.Images != null) variant.Images = request.Images.Select(g => g.ToString()).ToList();
@@ -2753,13 +3341,31 @@ public class ProductService(
                             if (existingStocks.TryGetValue(stockRequest.WarehouseId, out var existingStock))
                             {
                                 var previousStock = existingStock.Stock;
+                                var previousTrackStock = existingStock.TrackStock;
                                 existingStock.Stock = stockRequest.Stock;
                                 existingStock.ReorderPoint = stockRequest.ReorderPoint;
                                 existingStock.ReorderQuantity = stockRequest.ReorderQuantity;
                                 existingStock.TrackStock = stockRequest.TrackStock;
+                                if (previousTrackStock && !stockRequest.TrackStock)
+                                {
+                                    disabledTrackStockWarehouses.Add(stockRequest.WarehouseId);
+                                }
+                                if (stockRequest.AllowBackorder.HasValue)
+                                {
+                                    existingStock.AllowBackorder = stockRequest.AllowBackorder.Value;
+                                }
+                                if (stockRequest.ClearBackorderLimit)
+                                {
+                                    existingStock.BackorderLimit = null;
+                                }
+                                else if (stockRequest.BackorderLimit.HasValue)
+                                {
+                                    existingStock.BackorderLimit = stockRequest.BackorderLimit.Value;
+                                }
 
                                 if (stockRequest.TrackStock && previousStock != stockRequest.Stock)
                                 {
+                                    stockAdjustments.Add((stockRequest.WarehouseId, previousStock, stockRequest.Stock));
                                     db.InventoryMovements.Add(_movementFactory.Create(
                                         variantId,
                                         stockRequest.WarehouseId,
@@ -2781,11 +3387,14 @@ public class ProductService(
                                     Stock = stockRequest.Stock,
                                     ReorderPoint = stockRequest.ReorderPoint,
                                     ReorderQuantity = stockRequest.ReorderQuantity,
-                                    TrackStock = stockRequest.TrackStock
+                                    TrackStock = stockRequest.TrackStock,
+                                    AllowBackorder = stockRequest.AllowBackorder ?? false,
+                                    BackorderLimit = stockRequest.ClearBackorderLimit ? null : stockRequest.BackorderLimit
                                 });
 
                                 if (stockRequest.TrackStock && stockRequest.Stock > 0)
                                 {
+                                    stockAdjustments.Add((stockRequest.WarehouseId, 0, stockRequest.Stock));
                                     db.InventoryMovements.Add(_movementFactory.Create(
                                         variantId,
                                         stockRequest.WarehouseId,
@@ -2813,6 +3422,14 @@ public class ProductService(
                     {
                         scope.Complete();
                     }
+                    }
+                }
+                finally
+                {
+                    for (var i = acquiredLocks - 1; i >= 0; i--)
+                    {
+                        variantStockLocks[i].Release();
+                    }
                 }
 
                 if (!saveCompleted || !result.Success)
@@ -2820,12 +3437,63 @@ public class ProductService(
                     return result;
                 }
 
+                var disabledTrackStockSet = disabledTrackStockWarehouses.ToHashSet();
+                var notifiedWarehouses = new HashSet<Guid>();
+                foreach (var adj in stockAdjustments)
+                {
+                    notifiedWarehouses.Add(adj.WarehouseId);
+                    await notificationPublisher.PublishAsync(
+                        new StockAdjustedNotification(
+                            variantId,
+                            adj.WarehouseId,
+                            adj.PreviousStock,
+                            adj.NewStock,
+                            "Variant stock updated")
+                        {
+                            TrackStockDisabled = disabledTrackStockSet.Contains(adj.WarehouseId)
+                        },
+                        CancellationToken.None);
+                }
+
+                foreach (var whId in disabledTrackStockSet)
+                {
+                    if (!notifiedWarehouses.Add(whId))
+                    {
+                        continue;
+                    }
+
+                    await notificationPublisher.PublishAsync(
+                        new StockAdjustedNotification(
+                            variantId,
+                            whId,
+                            0,
+                            0,
+                            "Stock tracking disabled")
+                        {
+                            TrackStockDisabled = true
+                        },
+                        CancellationToken.None);
+                }
+
                 if (shouldCheckDefaultReassignment)
                 {
                     await EnsureDefaultVariantIsAvailableAsync(productRootId, cancellationToken);
                 }
 
-                await PublishProductSavedNotificationByIdAsync(productRootId, cancellationToken);
+                Dictionary<string, object>? notificationState = null;
+                if (!string.IsNullOrWhiteSpace(previousVariantUrl) &&
+                    !string.IsNullOrWhiteSpace(variant?.Url) &&
+                    !string.Equals(previousVariantUrl, variant.Url, StringComparison.OrdinalIgnoreCase))
+                {
+                    notificationState = new Dictionary<string, object>
+                    {
+                        [Constants.NotificationStateKeys.ChangedVariantId] = variantId,
+                        [Constants.NotificationStateKeys.PreviousVariantUrl] = previousVariantUrl,
+                        [Constants.NotificationStateKeys.CurrentVariantUrl] = variant.Url
+                    };
+                }
+
+                await PublishProductSavedNotificationByIdAsync(productRootId, cancellationToken, notificationState);
 
                 result.ResultObject = variant;
                 return result;
@@ -2934,7 +3602,7 @@ public class ProductService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            committed = await scope.ExecuteWithContextAsync<bool>(async db =>
+            committed = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var productRoot = await db.RootProducts
                     .AsSplitQuery()
@@ -3589,7 +4257,9 @@ public class ProductService(
                             Stock = 0,
                             ReorderPoint = templateStock.ReorderPoint,
                             ReorderQuantity = templateStock.ReorderQuantity,
-                            TrackStock = templateStock.TrackStock
+                            TrackStock = templateStock.TrackStock,
+                            AllowBackorder = templateStock.AllowBackorder,
+                            BackorderLimit = templateStock.BackorderLimit
                         });
                     }
                 }
@@ -3628,6 +4298,12 @@ public class ProductService(
             RootImages = productRoot.RootImages.Select(s => Guid.TryParse(s, out var g) ? g : Guid.Empty).Where(g => g != Guid.Empty).ToList(),
             RootUrl = productRoot.RootUrl,
             GoogleShoppingFeedCategory = productRoot.GoogleShoppingFeedCategory,
+            Vendor = productRoot.Vendor,
+            Tags = productRoot.ProductRootTags
+                .Where(prt => prt.ProductTag != null)
+                .Select(prt => prt.ProductTag.Name)
+                .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+                .ToList(),
             ShoppingFeedBrand = productRoot.ShoppingFeedBrand,
             ShoppingFeedCondition = productRoot.ShoppingFeedCondition,
             IsDigitalProduct = productRoot.IsDigitalProduct,
@@ -3669,8 +4345,40 @@ public class ProductService(
             IsSubscriptionProduct = productRoot.IsSubscriptionProduct,
             SubscriptionBillingInterval = productRoot.SubscriptionBillingInterval,
             SubscriptionBillingIntervalCount = productRoot.SubscriptionBillingIntervalCount,
-            SubscriptionTrialDays = productRoot.SubscriptionTrialDays
+            SubscriptionTrialDays = productRoot.SubscriptionTrialDays,
+            StripePriceId = GetSubscriptionProviderPlanId(productRoot, Constants.ExtendedDataKeys.StripePriceId),
+            PayPalPlanId = GetSubscriptionProviderPlanId(productRoot, Constants.ExtendedDataKeys.PayPalPlanId),
+            BraintreePlanId = GetSubscriptionProviderPlanId(productRoot, Constants.ExtendedDataKeys.BraintreePlanId)
         };
+    }
+
+    private static void ApplySubscriptionProviderPlanId(ProductRoot productRoot, string key, string? value)
+    {
+        if (value == null)
+        {
+            return;
+        }
+
+        var trimmed = value.Trim();
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            productRoot.ExtendedData.Remove(key);
+        }
+        else
+        {
+            productRoot.ExtendedData[key] = trimmed;
+        }
+    }
+
+    private static string? GetSubscriptionProviderPlanId(ProductRoot productRoot, string key)
+    {
+        if (productRoot.ExtendedData == null || !productRoot.ExtendedData.TryGetValue(key, out var raw))
+        {
+            return null;
+        }
+
+        var str = raw.UnwrapJsonElement()?.ToString()?.Trim();
+        return string.IsNullOrEmpty(str) ? null : str;
     }
 
     private async Task<int> GetLowStockThresholdAsync(CancellationToken ct)
@@ -3940,6 +4648,9 @@ public class ProductService(
                     var reservedStock = existingStock?.ReservedStock ?? 0;
                     var availableStock = Math.Max(0, stock - reservedStock);
                     var trackStock = existingStock?.TrackStock ?? false;
+                    var allowBackorder = existingStock?.AllowBackorder ?? false;
+                    var backorderLimit = existingStock?.BackorderLimit;
+                    var backorderedQuantity = trackStock ? Math.Max(0, reservedStock - stock) : 0;
                     var stockStatus = CalculateStockStatus(availableStock, trackStock, lowStockThreshold);
                     return new VariantWarehouseStockDto
                     {
@@ -3951,6 +4662,9 @@ public class ProductService(
                         ReorderPoint = existingStock?.ReorderPoint,
                         ReorderQuantity = existingStock?.ReorderQuantity,
                         TrackStock = trackStock,
+                        AllowBackorder = allowBackorder,
+                        BackorderLimit = backorderLimit,
+                        BackorderedQuantity = backorderedQuantity,
                         StockStatus = stockStatus,
                         StockStatusLabel = stockStatus.ToLabel(),
                         StockStatusCssClass = stockStatus.ToCssClass()
@@ -3963,6 +4677,7 @@ public class ProductService(
                 .Select(pw =>
                 {
                     var availableStock = Math.Max(0, pw.Stock - pw.ReservedStock);
+                    var backorderedQuantity = pw.TrackStock ? Math.Max(0, pw.ReservedStock - pw.Stock) : 0;
                     var stockStatus = CalculateStockStatus(availableStock, pw.TrackStock, lowStockThreshold);
                     return new VariantWarehouseStockDto
                     {
@@ -3974,6 +4689,9 @@ public class ProductService(
                         ReorderPoint = pw.ReorderPoint,
                         ReorderQuantity = pw.ReorderQuantity,
                         TrackStock = pw.TrackStock,
+                        AllowBackorder = pw.AllowBackorder,
+                        BackorderLimit = pw.BackorderLimit,
+                        BackorderedQuantity = backorderedQuantity,
                         StockStatus = stockStatus,
                         StockStatusLabel = stockStatus.ToLabel(),
                         StockStatusCssClass = stockStatus.ToCssClass()
@@ -3981,9 +4699,12 @@ public class ProductService(
                 }).ToList();
         }
 
-        // Calculate CanBeDefault: must be purchaseable and have stock (if tracked)
+        // Calculate CanBeDefault: must be purchaseable and have stock or backorder capacity (if tracked)
         var canBeDefault = product.AvailableForPurchase && product.CanPurchase &&
-            (warehouseStock.All(ws => !ws.TrackStock) || warehouseStock.Any(ws => ws.TrackStock && ws.AvailableStock > 0));
+            (warehouseStock.All(ws => !ws.TrackStock) || warehouseStock.Any(ws =>
+                ws.TrackStock &&
+                (ws.AvailableStock > 0 ||
+                 (ws.AllowBackorder && (!ws.BackorderLimit.HasValue || (ws.Stock + ws.BackorderLimit.Value - ws.ReservedStock) > 0)))));
 
         var aggregateStockStatus = CalculateAggregateStockStatus(warehouseStock);
 
@@ -4001,6 +4722,9 @@ public class ProductService(
             CostOfGoods = product.CostOfGoods,
             OnSale = product.OnSale,
             PreviousPrice = product.PreviousPrice,
+            SaleStartUtc = product.SaleStartUtc,
+            SaleEndUtc = product.SaleEndUtc,
+            SaleStatus = product.GetEffectiveSalePricing().Status,
             AvailableForPurchase = product.AvailableForPurchase,
             CanPurchase = product.CanPurchase,
             Images = (product.Images ?? []).Select(s => Guid.TryParse(s, out var g) ? g : Guid.Empty).Where(g => g != Guid.Empty).ToList(),
@@ -4027,6 +4751,10 @@ public class ProductService(
             RemoveFromFeed = product.RemoveFromFeed,
             TotalStock = warehouseStock.Sum(ws => ws.AvailableStock),
             TotalReservedStock = warehouseStock.Sum(ws => ws.ReservedStock),
+            TotalBackorderedStock = warehouseStock.Sum(ws => ws.BackorderedQuantity),
+            AllowsBackorder = warehouseStock.Any(ws => ws.TrackStock && ws.AllowBackorder),
+            IsPreOrder = product.IsPreOrder,
+            ExpectedReleaseDateUtc = product.ExpectedReleaseDateUtc,
             StockStatus = aggregateStockStatus,
             StockStatusLabel = aggregateStockStatus.ToLabel(),
             StockStatusCssClass = aggregateStockStatus.ToCssClass(),
@@ -4555,7 +5283,7 @@ public class ProductService(
                 return null;
             }
 
-            var basePrice = variant.Price;
+            var basePrice = variant.GetEffectiveSalePricing().EffectivePrice;
             var addonsTotal = 0m;
 
             // Calculate addon total from selected add-on values
@@ -4588,6 +5316,59 @@ public class ProductService(
         return result;
     }
 
+    private async Task ApplyProductRootTagsAsync(
+        MerchelloDbContext db,
+        ProductRoot productRoot,
+        List<string> rawTags,
+        CancellationToken cancellationToken)
+    {
+        var desired = ProductCatalogOpsService.NormalizeDistinctTags(rawTags);
+        var desiredNormalizedSet = desired
+            .Select(t => t.Normalized)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        // Remove links no longer desired
+        var linksToRemove = productRoot.ProductRootTags
+            .Where(prt => prt.ProductTag == null || !desiredNormalizedSet.Contains(prt.ProductTag.NormalizedName))
+            .ToList();
+        foreach (var link in linksToRemove)
+        {
+            productRoot.ProductRootTags.Remove(link);
+            db.ProductRootTags.Remove(link);
+        }
+
+        if (desired.Count == 0)
+        {
+            return;
+        }
+
+        var normalizedKeys = desired.Select(t => t.Normalized).ToList();
+        var existingTags = await db.ProductTags
+            .Where(t => normalizedKeys.Contains(t.NormalizedName))
+            .ToListAsync(cancellationToken);
+
+        var tagsByNormalized = existingTags.ToDictionary(t => t.NormalizedName, StringComparer.OrdinalIgnoreCase);
+        var currentTagIds = productRoot.ProductRootTags.Select(prt => prt.ProductTagId).ToHashSet();
+
+        foreach (var (display, normalized) in desired)
+        {
+            if (!tagsByNormalized.TryGetValue(normalized, out var tag))
+            {
+                tag = _tagFactory.Create(display);
+                db.ProductTags.Add(tag);
+                tagsByNormalized[normalized] = tag;
+            }
+
+            if (currentTagIds.Add(tag.Id))
+            {
+                var link = _tagFactory.CreateLink(productRoot.Id, tag.Id);
+                link.ProductTag = tag;
+                productRoot.ProductRootTags.Add(link);
+                db.ProductRootTags.Add(link);
+            }
+        }
+    }
+
     private Task<HashSet<Guid>?> GetActiveStoreAllowedProductRootIdsAsync(CancellationToken cancellationToken) =>
         storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, cancellationToken);
 
@@ -4600,7 +5381,10 @@ public class ProductService(
         return allowedIds == null || allowedIds.Contains(productRootId);
     }
 
-    private async Task PublishProductSavedNotificationByIdAsync(Guid productRootId, CancellationToken cancellationToken)
+    private async Task PublishProductSavedNotificationByIdAsync(
+        Guid productRootId,
+        CancellationToken cancellationToken,
+        IDictionary<string, object>? state = null)
     {
         ProductRoot? savedRoot;
         using (var scope = efCoreScopeProvider.CreateScope())
@@ -4615,8 +5399,17 @@ public class ProductService(
 
         if (savedRoot != null)
         {
+            var savedNotification = new ProductSavedNotification(savedRoot);
+            if (state != null)
+            {
+                foreach (var kvp in state)
+                {
+                    savedNotification.State[kvp.Key] = kvp.Value;
+                }
+            }
+
             await notificationPublisher.PublishAsync(
-                new ProductSavedNotification(savedRoot),
+                savedNotification,
                 cancellationToken);
         }
     }

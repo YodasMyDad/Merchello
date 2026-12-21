@@ -9,6 +9,7 @@ public class InventoryMovementDto
 {
     public Guid Id { get; set; }
     public Guid ProductId { get; set; }
+    public Guid? ProductRootId { get; set; }
     public string? ProductName { get; set; }
     public string? Sku { get; set; }
     public Guid WarehouseId { get; set; }

@@ -10,13 +10,13 @@ Merchello ships a built-in **Model Context Protocol (MCP)** server (`Streamable 
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
   <span class="merch-shot__dots"><span></span><span></span><span></span></span>
-  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root/edit/root?tab=mcp</span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-settings-integrations/edit/integrations/view/mcp</span>
   <span class="merch-shot__zoom-hint">Click to zoom</span>
 </div>
 
 ![Merchello Store Settings AI & MCP Tab](../assets/screenshots/backoffice-mcp-settings.png){ loading=lazy }
 
-<figcaption><strong>Store Settings → AI &amp; MCP:</strong> Live self-test handshake (91 tools, 9 resources, 5 resource templates, 11 prompts), Quick Connect snippets (including VS Code &amp; Umbraco MCP pairing), connected OAuth apps with 1-click Disconnect, scoped API keys, and staged proposal queue.</figcaption>
+<figcaption><strong>Store Settings &rarr; Integrations &rarr; AI &amp; MCP:</strong> Live self-test handshake (91 tools, 9 resources, 5 resource templates, 11 prompts), Quick Connect snippets (including VS Code &amp; Umbraco MCP pairing), connected OAuth apps with 1-click Disconnect, scoped API keys, and staged proposal queue.</figcaption>
 </figure>
 
 <figure class="merch-shot" markdown="1">
@@ -34,18 +34,18 @@ Merchello ships a built-in **Model Context Protocol (MCP)** server (`Streamable 
 
 ## Quick Start & Connecting Clients
 
-1. Open **Merchello → Store Settings → AI & MCP**, toggle **Enable MCP Server** (and optionally **Allow AI Write Proposals**), click **Save settings**, and run **Test MCP Connection**.
+1. Open **Merchello → Store Settings → Integrations → AI & MCP**, toggle **Enable MCP Server** (and optionally **Allow AI Write Proposals**), click **Save settings**, and run **Test MCP Connection**.
 2. **Claude.ai / ChatGPT (OAuth 2.1 — Recommended):** Paste `https://your-store.com/merchello/mcp` into **Settings → Connectors → Add Custom Connector** (Claude.ai) or **Apps / Connectors → Add MCP Server** (ChatGPT). The client discovers `/.well-known/oauth-protected-resource/merchello/mcp` and `/.well-known/oauth-authorization-server/merchello/oauth`, registers dynamically, and opens the Backoffice consent modal.
-3. **Desktop / IDE clients** (use OAuth via `mcp-remote` or a Scoped API Key `mch_live_...` from **Store Settings → AI & MCP → Scoped API Keys**):
+3. **Desktop / IDE clients** (use OAuth via `mcp-remote` or a Scoped API Key `mch_live_...` from **Store Settings → Integrations → AI & MCP → Scoped API Keys**):
    - **Claude Desktop (`claude_desktop_config.json`):** `{"mcpServers":{"merchello":{"command":"npx","args":["-y","mcp-remote","https://your-store.com/merchello/mcp"]}}}`
    - **Cursor (`.cursor/mcp.json`):** `{"mcpServers":{"merchello":{"url":"https://your-store.com/merchello/mcp","headers":{"Authorization":"Bearer mch_live_YOUR_SCOPED_KEY"}}}}`
    - **VS Code / GitHub Copilot (`.vscode/mcp.json`):** `{"servers":{"merchello":{"type":"http","url":"https://your-store.com/merchello/mcp","headers":{"Authorization":"Bearer mch_live_YOUR_SCOPED_KEY"}}}}`
    - **Claude Code CLI:** `claude mcp add --transport http merchello https://your-store.com/merchello/mcp --header "Authorization: Bearer mch_live_YOUR_SCOPED_KEY"`
-4. **Localhost tunnels (for cloud clients):** Run `devtunnel host -p 44300 --allow-anonymous` or `cloudflared tunnel --url https://localhost:44300` and set the public origin in **Store Settings → AI & MCP → Public Base URL**.
-5. **Multi-Store targeting:** Each API key and OAuth grant is pinned to the store active when it was issued. To target a non-default store, select that store in **Merchello → Store Settings → AI & MCP**, mint a credential for it, and send header `X-Merchello-Store: <storeKey>` (or `?storeId=<storeKey>`) — Quick Connect snippets include this header automatically for non-default stores. Call `list_stores` (or read `merchello://store/stores`) to discover accessible store keys.
+4. **Localhost tunnels (for cloud clients):** Run `devtunnel host -p 44300 --allow-anonymous` or `cloudflared tunnel --url https://localhost:44300` and set the public origin in **Store Settings → Integrations → AI & MCP → Public Base URL**.
+5. **Multi-Store targeting:** Each API key and OAuth grant is pinned to the store active when it was issued. To target a non-default store, select that store in **Merchello → Store Settings → Integrations → AI & MCP**, mint a credential for it, and send header `X-Merchello-Store: <storeKey>` (or `?storeId=<storeKey>`) — Quick Connect snippets include this header automatically for non-default stores. Call `list_stores` (or read `merchello://store/stores`) to discover accessible store keys.
 
-!!! info "Off by default with a host kill-switch"
-    Starts disabled (`MerchelloStore.Mcp.Enabled = false`). Deployment safety limits (`AllowEnable`, `ProposalTtlMinutes: 15`, `AccessTokenTtlMinutes: 60`, `RefreshTokenTtlDays: 30`, `MaxExecutionsPerHour: 20`, `MaxAffectedRecordsPerDay: 500`) live in `appsettings.json` under `Merchello:Mcp` — setting `AllowEnable: false` acts as a host kill-switch regardless of DB settings. See [Configuration Reference](../getting-started/configuration-reference.md#protocols-ucp-built-in-mcp-server).
+!!! info "Off by default with a host kill-switch & Copilot opt-in"
+    Starts disabled (`MerchelloStore.Mcp.Enabled = false`). Deployment safety limits (`AllowEnable: true`, `AllowCopilotWriteProposals: false`, `ProposalTtlMinutes: 15`, `AccessTokenTtlMinutes: 60`, `RefreshTokenTtlDays: 30`, `MaxExecutionsPerHour: 20`, `MaxAffectedRecordsPerDay: 500`) live in `appsettings.json` under `Merchello:Mcp` — setting `AllowEnable: false` acts as a host kill-switch regardless of DB settings, while setting `AllowCopilotWriteProposals: true` explicitly allows in-process Backoffice Copilot (`Merchello.AI`) staging tools even when external MCP HTTP is disabled. See [Configuration Reference](../getting-started/configuration-reference.md#protocols-ucp-built-in-mcp-server).
 
 ## Tool Filtering: Modes, Collections, Slices & Read-Only Mode
 
@@ -86,16 +86,16 @@ Use both servers side-by-side (see [Developer Setup with AI](./developer-setup-w
 
 ## Security Architecture (10 Write Guardrails)
 
-Every MCP call is authorized through the **live intersection** of the credential's granted `McpScopes` **and** the authorizing Umbraco user's current active status, `Merchello.Section` access, store access, and granular `Merchello.*` user-group permissions (`IMerchelloPermissionEvaluator`). Revoking a permission or disconnecting an app takes effect immediately.
+Every MCP call is authorized through the **live intersection** of the credential's granted `McpScopes` **and** the authorizing Umbraco user's current active status, `Merchello.Section` access, store access, and granular `Merchello.*` user-group permissions (`IMerchelloPermissionEvaluator`). Revoking a permission or disconnecting an app takes effect immediately. Token authentication uses a **read-before-write** pattern (`McpRequestAuthenticator` / `McpApiKeyService` validate hashed credentials with an `AsNoTracking()` read scope first and only open a write scope to update `LastUsedAtUtc` when stale by at least 1 minute), and OAuth 2.1 enforces **multi-rotation refresh-token family revocation** (retaining `PreviousRefreshTokenHash` plus up to **64** historical rotated token hashes in `RotatedRefreshTokenHashesJson`; replaying any previously rotated refresh token revokes the entire grant family immediately).
 
 1. **Zero direct destructive mutations:** Exposes only read + `stage_*` tools (plus uncommitted DataSync patching/auto-fix). Zero delete, refund, GDPR erase, RBAC edit, or `commit_datasync_session` tools.
-2. **Backoffice-only execution:** `POST /umbraco/api/v1/mcp/proposals/{id}/execute` requires an authenticated Umbraco Backoffice session (MCP OAuth tokens and API keys return `401`).
+2. **Backoffice-only execution & archived-store protection:** `POST /umbraco/api/v1/mcp/proposals/{id}/execute` requires an authenticated Umbraco Backoffice session (MCP OAuth tokens and API keys return `401`) and rejects execution against archived/inactive stores with **`409 store_archived`**.
 3. **Structured before/after diff preview:** Every staged proposal records exact field-level diffs, warnings, and affected counts.
-4. **Typed human confirmation:** High-impact proposals require typing a non-autofocused phrase (`APPLY SETUP`, `SAVE PROVIDER`, `UPDATE N VARIANTS`, `CREATE ORDER`, `CREATE DRAFT ORDER`, `ISSUE GIFT CARD`, `RELEASE FULFILMENT`).
+4. **Typed human confirmation:** High-impact proposals require typing a non-autofocused phrase (`APPLY SETUP`, `APPLY TAX`, `APPLY SHIPPING`, `UPDATE SETTINGS`, `SAVE PROVIDER`, `UPDATE N VARIANTS`, `CREATE ORDER`, `CREATE DRAFT ORDER`, `ISSUE GIFT CARD`, `RELEASE FULFILMENT`).
 5. **Optimistic concurrency (`SnapshotHash`):** Entity state is hashed at staging and recomputed on execute; drift returns `409 proposal_stale`.
 6. **Atomic single-use execution (CAS):** `Pending → Executing` uses an atomic SQL `ExecuteUpdateAsync` compare-and-swap to prevent double-apply/replay.
 7. **Short proposal TTL:** Auto-expires after `Merchello:Mcp:ProposalTtlMinutes` (default `15` min).
-8. **Per-store velocity & blast-radius caps:** Per-store caps (`MaxExecutionsPerHour` default `20`, `MaxAffectedRecordsPerDay` default `500`), explicit variant GUID lists (max 100 per bulk update or price list proposal, no wildcards), and 500-row / 5 MB DataSync staging limits.
+8. **Per-store serialized velocity & blast-radius caps:** Per-store caps (`MaxExecutionsPerHour` default `20`, `MaxAffectedRecordsPerDay` default `500`) are serialized via per-store locks (`StoreExecutionLocks`) around the cap check and atomic `Pending → Executing` claim so concurrent requests cannot race past limits; explicit variant GUID lists (max 100 per bulk update or price list proposal, no wildcards) and 500-row / 5 MB DataSync staging limits further cap blast radius.
 9. **Zero-secret provider handoff & masked credentials:** All `stage_*` tools hard-reject sensitive keys (`secretKey`, `apiKey`, `webhookSecret`, `password`, `sk_live_...`, `whsec_...`, etc.). Secrets are entered only inside Backoffice password inputs (`POST /umbraco/api/v1/mcp/proposals/{id}/complete-handoff`), encrypted via `IProviderSettingsProtector`, and never echoed to MCP or audit logs. Gift card codes are always masked (PINs omitted, and `search_gift_cards` never matches against codes or recipient emails to prevent substring code-extraction oracles) and draft order payment link tokens are never returned.
 10. **Prompt-injection isolation & full auditability:** User-controlled strings returned from tools, `structuredContent`, and resources are wrapped in `<untrusted>` tags with breakout sequences neutralized. All auth, tool, and proposal events are logged to `merchelloAuditTrailEntries`.
 
@@ -103,7 +103,7 @@ Every MCP call is authorized through the **live intersection** of the credential
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
   <span class="merch-shot__dots"><span></span><span></span><span></span></span>
-  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root/edit/root?tab=mcp&amp;mcpProposal=...</span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-settings-integrations/edit/integrations/view/mcp?mcpProposal=...</span>
   <span class="merch-shot__zoom-hint">Click to zoom</span>
 </div>
 
@@ -161,9 +161,9 @@ Every MCP call is authorized through the **live intersection** of the credential
 
 ## Troubleshooting
 
-- **OAuth redirect fails behind proxy/tunnel:** Set **Public Base URL** in **Store Settings → AI & MCP** to your exact public HTTPS origin so `.well-known` metadata and deep links match.
+- **OAuth redirect fails behind proxy/tunnel:** Set **Public Base URL** in **Store Settings → Integrations → AI & MCP** to your exact public HTTPS origin so `.well-known` metadata and deep links match.
 - **Toggles locked in Backoffice:** Check `Merchello:Mcp:AllowEnable` in `appsettings.json` (merchant-facing toggles like `Enabled`, `AllowWriteProposals`, `PublicBaseUrl`, `DailyToolCallQuota`, `DefaultRateLimitPerMinute`, `AllowedScopes` live in Backoffice).
-- **`409 proposal_stale` on Apply:** Underlying entity changed since staging; stage a fresh proposal.
+- **`409 proposal_stale` or `409 store_archived` on Apply:** Underlying entity changed since staging (`proposal_stale` — stage a fresh proposal), or the target store was archived (`store_archived`).
 - **Too many tools in your IDE context window:** Append `?modes=catalog` (or `?collections=orders,customers`, `?slices=read,list,search`, `?readonly=true`) to your `/merchello/mcp` URL.
 - **Coexistence with UCP:** MCP uses path-scoped `.well-known` routes (`/.well-known/oauth-protected-resource/merchello/mcp`, `/.well-known/oauth-authorization-server/merchello/oauth`), avoiding collision with UCP (`/.well-known/ucp`, `/.well-known/oauth-authorization-server`).
 

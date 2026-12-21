@@ -18,4 +18,11 @@ public class GiftCardQueryParameters
     /// or recipient emails (preventing substring brute-force oracles on masked fields).
     /// </summary>
     public bool ExcludeSensitiveCodeSearch { get; init; }
+
+    /// <summary>
+    /// When false, restricts <see cref="Search"/> so it never matches recipient email or recipient name
+    /// (preventing PII search oracles for callers without customer-read permission).
+    /// Defaults to true for backoffice callers.
+    /// </summary>
+    public bool CanSearchCustomerEmail { get; init; } = true;
 }

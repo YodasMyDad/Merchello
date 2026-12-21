@@ -1,4 +1,5 @@
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Discounts.Models;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Shared.Helpers;
 
@@ -45,6 +46,11 @@ public class MerchelloSettings
     public OrderRoundingMode OrderRoundingMode { get; set; } = OrderRoundingMode.Default;
 
     /// <summary>
+    /// Controls how conflicting non-combinable discounts are resolved on a basket (Priority vs BestDiscountWins).
+    /// </summary>
+    public DiscountSelectionMode DiscountSelectionMode { get; set; } = DiscountSelectionMode.Priority;
+
+    /// <summary>
     /// Controls whether tax is resolved from destination or warehouse/store origin address.
     /// </summary>
     public TaxCalculationSource TaxCalculationSource { get; set; } = TaxCalculationSource.Destination;
@@ -74,6 +80,12 @@ public class MerchelloSettings
     /// Configure SameSite = None (requires HTTPS) when hosting a cross-site headless SPA.
     /// </summary>
     public StorefrontCookieSettings Cookies { get; set; } = new();
+
+    /// <summary>
+    /// Opt-in reverse-proxy forwarded-header settings (<c>Merchello:ReverseProxy</c>)
+    /// so rate limiting and store resolution observe real client IPs behind trusted proxies.
+    /// </summary>
+    public ReverseProxySettings ReverseProxy { get; set; } = new();
 
     /// <summary>
     /// Default store currency code (ISO 4217), e.g., "GBP", "USD", "EUR".
@@ -226,6 +238,13 @@ public class MerchelloSettings
     /// Generate with: new Guid().ToString("N") + new Guid().ToString("N")
     /// </summary>
     public string DownloadTokenSecret { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Optional secret key for HMAC-signing persistent guest order status URLs (<c>/checkout/order-status/{token}</c>).
+    /// Must be at least 32 characters if configured. When omitted, Merchello automatically uses a persistent
+    /// store-scoped signing key stored in the database so order status links work across restarts and clusters.
+    /// </summary>
+    public string OrderStatusTokenSecret { get; set; } = string.Empty;
 
     /// <summary>
     /// Default number of days download links remain valid. 0 = never expires.

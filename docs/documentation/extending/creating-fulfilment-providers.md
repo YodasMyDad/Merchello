@@ -6,8 +6,10 @@ description: Build a custom Merchello 3PL fulfilment provider extending Fulfilme
 
 Fulfilment providers connect Merchello to 3PLs and WMS platforms for post-order execution (submitting/cancelling orders, shipment/status updates, product & inventory sync). Extend [`FulfilmentProviderBase`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/FulfilmentProviderBase.cs) and implement `Metadata` plus the operations your 3PL supports. Discovery, `pluginAssemblies`, and DI follow [Extension Manager](extension-manager.md).
 
-!!! note "Prerequisites & Boundary"
-    Fulfilment providers require **Advanced Store Mode** ([Store Settings](../store-configuration/store-settings.md)) and explicit assignment to a [Warehouse](../store-configuration/warehouses.md) (or supplier default). Never mix checkout carrier rate quoting into fulfilment — keep quoting in [Shipping Providers](creating-shipping-providers.md).
+!!! note "Prerequisites, Click & Collect & Boundary"
+    - Fulfilment providers require **Advanced Store Mode** ([Store Settings](../store-configuration/store-settings.md)) and explicit assignment to a [Warehouse](../store-configuration/warehouses.md) (or supplier default).
+    - **Click & Collect 3PL Exclusion:** Orders with `Order.FulfillmentType == ShipmentType.LocalPickup` are fulfilled in-store and are automatically excluded from 3PL submission, retries, and status polling across `FulfilmentOrderSubmissionHandler`, `FulfilmentSubmissionService`, and `FulfilmentService` so external warehouses never ship local pickup orders.
+    - Never mix checkout carrier rate quoting into fulfilment — keep quoting in [Shipping Providers](creating-shipping-providers.md).
 
 ## Post-Order Lifecycle
 

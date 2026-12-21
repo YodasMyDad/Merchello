@@ -31,8 +31,16 @@ public class UpdateVariantDto
     /// </summary>
     public bool ClearPreviousPrice { get; set; }
 
+    public DateTime? SaleStartUtc { get; set; }
+    public bool ClearSaleStartUtc { get; set; }
+    public DateTime? SaleEndUtc { get; set; }
+    public bool ClearSaleEndUtc { get; set; }
+
     public bool? AvailableForPurchase { get; set; }
     public bool? CanPurchase { get; set; }
+    public bool? IsPreOrder { get; set; }
+    public DateTime? ExpectedReleaseDateUtc { get; set; }
+    public bool ClearExpectedReleaseDateUtc { get; set; }
     public List<Guid>? Images { get; set; }
     public bool? ExcludeRootProductImages { get; set; }
 

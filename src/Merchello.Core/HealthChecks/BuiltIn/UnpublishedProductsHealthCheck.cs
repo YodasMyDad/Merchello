@@ -156,53 +156,69 @@ public class UnpublishedProductsHealthCheck(
                 return (detail, total);
             }
 
-            var allUnpublished = await db.Products
-                .AsNoTracking()
-                .Include(p => p.ProductRoot)
-                .Where(p => !p.AvailableForPurchase || !p.CanPurchase)
-                .Select(p => new
-                {
-                    p.Id,
-                    p.ProductRootId,
-                    RootName = p.ProductRoot!.RootName ?? "Unnamed",
-                    VariantName = p.Name ?? "Default",
-                    p.Sku,
-                    p.AvailableForPurchase,
-                    p.CanPurchase,
-                })
-                .ToListAsync(ct);
+            var pagedDetail = new List<HealthCheckDetailItem>(pageSize);
+            var filteredTotal = 0;
+            var offset = 0;
 
-            var filtered = allUnpublished
-                .Where(p => allowedProductRootIds.Contains(p.ProductRootId))
-                .OrderBy(p => p.RootName)
-                .ThenBy(p => p.VariantName)
-                .ThenBy(p => p.Id)
-                .ToList();
-
-            var filteredTotal = filtered.Count;
-            if (skipLong >= filteredTotal)
+            while (true)
             {
-                return (new List<HealthCheckDetailItem>(), filteredTotal);
-            }
-
-            var pagedDetail = filtered
-                .Skip((int)skipLong)
-                .Take(pageSize)
-                .Select(p =>
-                {
-                    var reasons = new List<string>();
-                    if (!p.AvailableForPurchase) reasons.Add("Not visible on website");
-                    if (!p.CanPurchase) reasons.Add("Purchase disabled");
-
-                    return new HealthCheckDetailItem
+                var chunk = await db.Products
+                    .AsNoTracking()
+                    .Where(p => !p.AvailableForPurchase || !p.CanPurchase)
+                    .OrderBy(p => p.ProductRoot!.RootName)
+                    .ThenBy(p => p.Name)
+                    .ThenBy(p => p.Id)
+                    .Skip(offset)
+                    .Take(MaxInClauseBatchSize)
+                    .Select(p => new
                     {
-                        Id = p.Id.ToString(),
-                        Name = $"{p.RootName} - {p.VariantName}",
-                        Description = $"SKU: {p.Sku ?? "N/A"} | {string.Join(", ", reasons)}",
-                        EditPath = $"section/merchello/workspace/merchello-products/edit/products/{p.ProductRootId}/variant/{p.Id}",
-                    };
-                })
-                .ToList();
+                        p.Id,
+                        p.ProductRootId,
+                        RootName = p.ProductRoot!.RootName ?? "Unnamed",
+                        VariantName = p.Name ?? "Default",
+                        p.Sku,
+                        p.AvailableForPurchase,
+                        p.CanPurchase,
+                    })
+                    .ToListAsync(ct);
+
+                if (chunk.Count == 0)
+                {
+                    break;
+                }
+
+                offset += chunk.Count;
+
+                foreach (var p in chunk)
+                {
+                    if (!allowedProductRootIds.Contains(p.ProductRootId))
+                    {
+                        continue;
+                    }
+
+                    if (filteredTotal >= skipLong && pagedDetail.Count < pageSize)
+                    {
+                        var reasons = new List<string>();
+                        if (!p.AvailableForPurchase) reasons.Add("Not visible on website");
+                        if (!p.CanPurchase) reasons.Add("Purchase disabled");
+
+                        pagedDetail.Add(new HealthCheckDetailItem
+                        {
+                            Id = p.Id.ToString(),
+                            Name = $"{p.RootName} - {p.VariantName}",
+                            Description = $"SKU: {p.Sku ?? "N/A"} | {string.Join(", ", reasons)}",
+                            EditPath = $"section/merchello/workspace/merchello-products/edit/products/{p.ProductRootId}/variant/{p.Id}",
+                        });
+                    }
+
+                    filteredTotal++;
+                }
+
+                if (chunk.Count < MaxInClauseBatchSize)
+                {
+                    break;
+                }
+            }
 
             return (pagedDetail, filteredTotal);
         });

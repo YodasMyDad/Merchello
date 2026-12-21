@@ -50,8 +50,7 @@ public class StageProductImportMcpTool(
     {
         var opts = mcpOptions.CurrentValue;
         var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-        var isCopilot = string.Equals(context.Auth.CredentialKind, "copilot", StringComparison.OrdinalIgnoreCase);
-        if (!opts.AllowEnable || (!isCopilot && (!runtime.Mcp.Enabled || !runtime.Mcp.AllowWriteProposals)))
+        if (!McpProposalService.IsWriteProposalAllowed(opts, runtime, context.Auth.CredentialKind))
         {
             return McpToolResult.Error("mcp_disabled", "AI write proposals and import staging are currently disabled.");
         }

@@ -37,4 +37,9 @@ public class CreateWidgetOrderResultDto
     /// Optional provider SDK configuration returned from session creation (e.g. checkoutUrl, sourceIdentifier).
     /// </summary>
     public Dictionary<string, object>? SdkConfiguration { get; set; }
+
+    /// <summary>
+    /// Optional redirect URL when a widget provider switches to a redirect-based vault setup flow (e.g. PayPal $0 free trial).
+    /// </summary>
+    public string? RedirectUrl { get; set; }
 }

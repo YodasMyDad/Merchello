@@ -220,14 +220,16 @@ public static class HostedServiceRuntimeGate
         if (exception is DbUpdateException dbUpdateException &&
             dbUpdateException.InnerException is SqliteException dbUpdateSqliteException)
         {
-            return dbUpdateSqliteException.SqliteErrorCode is 5 or 6 ||
+            return dbUpdateSqliteException.SqliteErrorCode is 5 or 6 or 262 ||
+                   dbUpdateSqliteException.SqliteExtendedErrorCode is 262 ||
                    dbUpdateSqliteException.Message.Contains("database is locked", StringComparison.OrdinalIgnoreCase) ||
                    dbUpdateSqliteException.Message.Contains("database table is locked", StringComparison.OrdinalIgnoreCase);
         }
 
         if (exception is SqliteException sqliteException)
         {
-            return sqliteException.SqliteErrorCode is 5 or 6 ||
+            return sqliteException.SqliteErrorCode is 5 or 6 or 262 ||
+                   sqliteException.SqliteExtendedErrorCode is 262 ||
                    sqliteException.Message.Contains("database is locked", StringComparison.OrdinalIgnoreCase) ||
                    sqliteException.Message.Contains("database table is locked", StringComparison.OrdinalIgnoreCase);
         }

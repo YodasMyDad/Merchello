@@ -4,7 +4,11 @@ import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { MerchelloApi } from "@api/merchello-api.js";
 import type { ShippingProviderFieldDto } from "@shipping/types/shipping.types.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
-import { isMaskedProviderSecret } from "@shared/utils/provider-secret.js";
+import {
+  hasProviderConnectionTargetChanged,
+  isCreatingProviderStoreOverride,
+  isMaskedProviderSecret,
+} from "@shared/utils/provider-secret.js";
 import type {
   ShippingProviderConfigModalData,
   ShippingProviderConfigModalValue,
@@ -27,6 +31,7 @@ export class MerchelloShippingProviderConfigModalElement extends UmbModalBaseEle
   @state() private _savedSecretKeys: Set<string> = new Set();
 
   #isConnected = false;
+  #initialValues: Record<string, string> = {};
 
   override connectedCallback(): void {
     super.connectedCallback();
@@ -72,18 +77,22 @@ export class MerchelloShippingProviderConfigModalElement extends UmbModalBaseEle
 
     // Initialize values from existing configuration or defaults
     const existingConfig = configuration?.configuration ?? {};
+    const isCreatingStoreOverride = isCreatingProviderStoreOverride(configuration);
     this._values = {};
     const savedSecrets = new Set<string>();
 
     for (const field of this._fields) {
       const rawValue = existingConfig[field.key];
       if ((field.isSensitive || field.fieldType === "Password") && isMaskedProviderSecret(rawValue)) {
-        savedSecrets.add(field.key);
+        if (!isCreatingStoreOverride) {
+          savedSecrets.add(field.key);
+        }
         this._values[field.key] = "";
       } else {
         this._values[field.key] = rawValue ?? field.defaultValue ?? "";
       }
     }
+    this.#initialValues = { ...this._values };
     this._savedSecretKeys = savedSecrets;
 
     this._isLoading = false;
@@ -107,6 +116,14 @@ export class MerchelloShippingProviderConfigModalElement extends UmbModalBaseEle
     this._values = { ...this._values, [key]: checked ? "true" : "false" };
   }
 
+  private _hasEffectiveSavedSecret(key: string): boolean {
+    if (!this._savedSecretKeys.has(key)) {
+      return false;
+    }
+
+    return !hasProviderConnectionTargetChanged(this._fields, this.#initialValues, this._values);
+  }
+
   private async _handleSave(): Promise<void> {
     const provider = this.data?.provider;
     const configuration = this.data?.configuration;
@@ -118,7 +135,7 @@ export class MerchelloShippingProviderConfigModalElement extends UmbModalBaseEle
 
     // Validate required fields (saved masked secrets remain valid when left blank to preserve existing value)
     for (const field of this._fields) {
-      if (field.isRequired && !this._values[field.key] && !this._savedSecretKeys.has(field.key)) {
+      if (field.isRequired && !this._values[field.key] && !this._hasEffectiveSavedSecret(field.key)) {
         this._errorMessage = localizeTerm(this, "merchelloShipping_fieldRequired", "%0% is required", field.label);
         this._isSaving = false;
         return;
@@ -220,7 +237,7 @@ export class MerchelloShippingProviderConfigModalElement extends UmbModalBaseEle
 
       case "Password": {
         const isVisible = this._visibleSecrets.has(field.key);
-        const hasSavedSecret = this._savedSecretKeys.has(field.key);
+        const hasSavedSecret = this._hasEffectiveSavedSecret(field.key);
         const secretHint =
           hasSavedSecret && !value
             ? localizeTerm(
@@ -351,6 +368,30 @@ export class MerchelloShippingProviderConfigModalElement extends UmbModalBaseEle
                     `
                   : nothing}
 
+                ${isCreatingProviderStoreOverride(this.data?.configuration)
+                  ? html`
+                      <div class="info-banner" role="note">
+                        <uui-icon name="icon-info"></uui-icon>
+                        <div>
+                          <strong>
+                            ${localizeTerm(
+                              this,
+                              "merchelloProviders_storeOverrideSecretsHeadline",
+                              "Creating a store override",
+                            )}
+                          </strong>
+                          <p>
+                            ${localizeTerm(
+                              this,
+                              "merchelloProviders_storeOverrideSecretsMessage",
+                              "Inherited global secrets are never copied into store overrides. Enter credentials for this store before saving.",
+                            )}
+                          </p>
+                        </div>
+                      </div>
+                    `
+                  : nothing}
+
                 <uui-box headline=${localizeTerm(this, "merchelloShipping_providerSettings", "Provider Settings")}>
                   <umb-property-layout
                     label=${localizeTerm(this, "merchelloShipping_displayName", "Display Name")}
@@ -445,6 +486,26 @@ export class MerchelloShippingProviderConfigModalElement extends UmbModalBaseEle
       background: var(--uui-color-danger-standalone);
       color: var(--uui-color-danger-contrast);
       border-radius: var(--uui-border-radius);
+    }
+
+    .info-banner {
+      display: flex;
+      gap: var(--uui-size-space-3);
+      padding: var(--uui-size-space-3);
+      background: var(--uui-color-surface-alt);
+      border-radius: var(--uui-border-radius);
+      color: var(--uui-color-text);
+    }
+
+    .info-banner uui-icon {
+      font-size: 1.2rem;
+      color: var(--uui-color-interactive);
+    }
+
+    .info-banner p {
+      margin: 4px 0 0 0;
+      color: var(--uui-color-text-alt);
+      font-size: 0.875rem;
     }
 
     uui-box {

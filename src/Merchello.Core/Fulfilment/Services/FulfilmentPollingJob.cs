@@ -209,12 +209,19 @@ public class FulfilmentPollingJob(
             statusUpdates.Count, providerKey);
 
         // Process each status update with per-update SQLite lock retry
-        foreach (var update in statusUpdates)
+        var polledConfigId = registeredProvider.Configuration?.Id;
+        foreach (var rawUpdate in statusUpdates)
         {
             if (stoppingToken.IsCancellationRequested)
             {
                 break;
             }
+
+            var update = rawUpdate with
+            {
+                ProviderConfigurationId = polledConfigId,
+                ProviderKey = providerKey
+            };
 
             try
             {

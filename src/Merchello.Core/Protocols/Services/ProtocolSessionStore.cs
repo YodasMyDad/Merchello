@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Protocols.Models;
 using Merchello.Core.Protocols.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
@@ -64,7 +65,7 @@ public class ProtocolSessionStore(
             try
             {
                 using var scope = efCoreScopeProvider.CreateScope();
-                var saved = await scope.ExecuteWithContextAsync(async db =>
+                var saved = await scope.ExecuteWriteWithContextAsync(async db =>
                 {
                     var existing = await db.ProtocolSessions.FirstOrDefaultAsync(x => x.Id == session.Id, ct);
                     if (existing == null)
@@ -110,7 +111,7 @@ public class ProtocolSessionStore(
     public async Task DeleteAsync(Guid id, CancellationToken ct = default)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var existing = await db.ProtocolSessions.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (existing != null)
@@ -129,7 +130,7 @@ public class ProtocolSessionStore(
         var cutoff = DateTimeOffset.UtcNow.AddDays(-7);
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var deleted = await scope.ExecuteWithContextAsync(async db =>
+        var deleted = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             if (!db.Database.IsSqlite())
             {
@@ -198,7 +199,7 @@ public class ProtocolSessionStore(
         var newStamp = Guid.NewGuid().ToString();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var updatedRows = await scope.ExecuteWithContextAsync(async db =>
+        var updatedRows = await scope.ExecuteWriteWithContextAsync(async db =>
             await db.ProtocolSessions
                 .Where(x => x.Id == id &&
                             x.Status != ProtocolSessionStatuses.Completed &&
@@ -222,7 +223,7 @@ public class ProtocolSessionStore(
         var newStamp = Guid.NewGuid().ToString();
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync(async db =>
+        await scope.ExecuteWriteWithContextAsync(async db =>
             await db.ProtocolSessions
                 .Where(x => x.Id == id && x.Status == ProtocolSessionStatuses.CompleteInProgress)
                 .ExecuteUpdateAsync(s => s

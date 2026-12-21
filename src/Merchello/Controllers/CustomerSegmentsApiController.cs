@@ -17,7 +17,8 @@ namespace Merchello.Controllers;
 public class CustomerSegmentsApiController(
     ICustomerSegmentService segmentService,
     ISegmentCriteriaEvaluator criteriaEvaluator,
-    ICustomerService customerService) : MerchelloApiControllerBase
+    ICustomerService customerService,
+    ICustomerProfileService? customerProfileService = null) : MerchelloApiControllerBase
 {
     #region Segment CRUD
 
@@ -319,9 +320,8 @@ public class CustomerSegmentsApiController(
 
         var matchingIds = await segmentService.GetMatchingCustomerIdsAsync(id, page, pageSize, ct);
 
-        // Batch fetch customer spend and details
+        // Batch fetch customer details (includes refund-netted, currency-converted TotalSpend)
         var customerIdList = matchingIds.Items.ToList();
-        var customerSpends = await segmentService.GetCustomerSpendsAsync(customerIdList, ct);
         var customerDtos = await customerService.GetDtosByIdsAsync(customerIdList, ct);
         var customerLookup = customerDtos.ToDictionary(c => c.Id);
 
@@ -336,7 +336,7 @@ public class CustomerSegmentsApiController(
                     Name = $"{customer.FirstName} {customer.LastName}".Trim(),
                     Email = customer.Email,
                     OrderCount = customer.OrderCount,
-                    TotalSpend = customerSpends.GetValueOrDefault(customerId, 0)
+                    TotalSpend = customer.TotalSpend
                 };
             })
             .ToList();
@@ -370,6 +370,108 @@ public class CustomerSegmentsApiController(
         return Ok(stats);
     }
 
+    /// <summary>
+    /// Live pre-save preview of customers matching unsaved automated segment criteria, including live statistics.
+    /// </summary>
+    [HttpPost("customer-segments/preview")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersRead)]
+    [ProducesResponseType<SegmentCriteriaPreviewResponseDto>(StatusCodes.Status200OK)]
+    public async Task<ActionResult<SegmentCriteriaPreviewResponseDto>> PreviewCriteria(
+        [FromBody] PreviewSegmentCriteriaRequestDto request,
+        CancellationToken ct = default)
+    {
+        var page = Math.Max(1, request.Page);
+        var pageSize = Math.Clamp(request.PageSize, 1, 200);
+        var segmentCriteria = (request.Criteria ?? []).Select(MapToSegmentCriteria).ToList();
+
+        var validation = await segmentService.ValidateCriteriaAsync(segmentCriteria, ct);
+        if (!validation.IsValid)
+        {
+            return Ok(new SegmentCriteriaPreviewResponseDto
+            {
+                Items = [],
+                Statistics = new SegmentStatisticsDto(),
+                Page = page,
+                PageSize = pageSize,
+                TotalItems = 0,
+                TotalPages = 0,
+                IsValid = false,
+                Errors = validation.Errors
+            });
+        }
+
+        var criteriaSet = new SegmentCriteriaSet
+        {
+            Criteria = segmentCriteria,
+            MatchMode = request.MatchMode
+        };
+
+        var (matchingIds, stats) = await segmentService.PreviewCriteriaAsync(criteriaSet, page, pageSize, ct);
+
+        var customerIdList = matchingIds.Items.ToList();
+        var customerDtos = await customerService.GetDtosByIdsAsync(customerIdList, ct);
+        var customerLookup = customerDtos.ToDictionary(c => c.Id);
+
+        var previewDtos = customerIdList
+            .Where(customerLookup.ContainsKey)
+            .Select(customerId =>
+            {
+                var customer = customerLookup[customerId];
+                return new CustomerPreviewDto
+                {
+                    Id = customer.Id,
+                    Name = $"{customer.FirstName} {customer.LastName}".Trim(),
+                    Email = customer.Email,
+                    OrderCount = customer.OrderCount,
+                    TotalSpend = customer.TotalSpend
+                };
+            })
+            .ToList();
+
+        return Ok(new SegmentCriteriaPreviewResponseDto
+        {
+            Items = previewDtos,
+            Statistics = stats,
+            Page = page,
+            PageSize = pageSize,
+            TotalItems = matchingIds.TotalItems,
+            TotalPages = matchingIds.TotalPages,
+            IsValid = true,
+            Errors = []
+        });
+    }
+
+    /// <summary>
+    /// 1-click CSV export of all matching customers in a segment (manual or automated).
+    /// </summary>
+    [HttpGet("customer-segments/{id:guid}/export")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersExport)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ExportSegmentCsv(Guid id, CancellationToken ct = default)
+    {
+        if (customerProfileService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer profile service is unavailable.");
+        }
+
+        var segment = await segmentService.GetByIdAsync(id, ct);
+        if (segment == null)
+        {
+            return NotFound("Segment not found.");
+        }
+
+        var safeFileName = Core.Customers.Services.CustomerProfileService.BuildSegmentExportFileName(segment.Name);
+        Response.ContentType = "text/csv; charset=utf-8";
+        Response.Headers.ContentDisposition = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue("attachment")
+        {
+            FileName = safeFileName
+        }.ToString();
+
+        await customerProfileService.WriteSegmentCsvExportAsync(segment, Response.Body, ct);
+        return new EmptyResult();
+    }
+
     #endregion
 
     #region Criteria
@@ -389,8 +491,28 @@ public class CustomerSegmentsApiController(
             Label = f.Label,
             Description = f.Description,
             ValueType = f.ValueType,
-            SupportedOperators = f.SupportedOperators.Select(o => o.ToString()).ToList()
+            SupportedOperators = f.SupportedOperators.Select(o => o.ToString()).ToList(),
+            InputHint = f.InputHint,
+            Category = f.Category,
+            IsDeprecated = f.IsDeprecated
         }).ToList());
+    }
+
+    /// <summary>
+    /// Get lookup options for segment criteria dropdowns and autocomplete (countries, tags, collections, cultures, currencies, channels).
+    /// </summary>
+    [HttpGet("customer-segments/criteria/options")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersRead)]
+    [ProducesResponseType<SegmentCriteriaOptionsDto>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetCriteriaOptions(CancellationToken ct = default)
+    {
+        if (customerProfileService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer profile service is unavailable.");
+        }
+
+        var options = await customerProfileService.GetSegmentCriteriaOptionsAsync(ct);
+        return Ok(options);
     }
 
     /// <summary>

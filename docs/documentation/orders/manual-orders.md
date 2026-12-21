@@ -7,7 +7,7 @@ description: Create draft, phone, and B2B backoffice orders, set payment due dat
 Create phone, B2B, or sales-assisted invoices directly from the backoffice via `IInvoiceService.CreateManualOrderAsync()` (`POST /umbraco/api/v1/orders/manual`).
 
 !!! tip "Need a pre-invoice quote, Quote PDF, or hosted payment link first?"
-    Use **[Draft Orders &amp; B2B Quotes](draft-orders-and-quotes.md)** (**Sales &rarr; Draft Orders**) when a customer still needs to review or pay a quote before it enters your financial ledger. Use **Manual Orders** (**Sales &rarr; Orders &rarr; Create order**) when you want to create a live unpaid `Invoice` immediately.
+    Use **[Draft Orders & B2B Quotes](draft-orders-and-quotes.md)** (**Merchello → Sales → Orders → Draft Orders**) when a customer still needs to review or pay a quote before it enters your financial ledger. Use **Manual Orders** (**Merchello → Sales → Orders → Create order**) when you want to create a live unpaid `Invoice` immediately.
 
 | Aspect | Checkout Order | Manual Order |
 |--------|----------------|--------------|
@@ -36,7 +36,7 @@ Content-Type: application/json
 !!! warning "Factories & tax groups"
     Add catalog products, discounts, shipping, and authoritative tax through [Invoice Editing](invoice-editing.md), which uses [`InvoiceFactory`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Factories/InvoiceFactory.cs) and [`LineItemFactory`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/Factories/LineItemFactory.cs). Never instantiate `new LineItem {}` directly ([Factories](../advanced/factories.md)).
 
-## Workflow, Due Dates &amp; Source Tracking
+## Workflow, Due Dates & Source Tracking
 
 1. **Create:** `POST /umbraco/api/v1/orders/manual` creates the unpaid draft invoice.
 2. **Edit:** Add catalog items, shipping, discounts, and tax via [Invoice Editing](invoice-editing.md).
@@ -44,7 +44,7 @@ Content-Type: application/json
 4. **Collect payment:** Mark paid manually ([Payment System Overview](../payments/payment-system-overview.md)), send a [Payment Link](../payments/payment-links.md), or batch-mark paid.
 5. **Source tracking:** For API/POS/UCP orders, set `invoice.Source` using `Constants.InvoiceSources` (`Draft`, `Ucp`, `Api`, `Pos`, `Mobile`, `Import`, `Other`) with `DisplayName`, `SourceName`, `SourceId`, and `SessionId` ([Invoice Source Tracking](orders-overview.md#invoice-source-tracking)).
 
-## Batch Mark-as-Paid &amp; Invoice Notes
+## Batch Mark-as-Paid & Invoice Notes
 
 Settle multiple B2B invoices in one bank transfer via `POST /umbraco/api/v1/orders/batch-mark-paid` (`IPaymentService.BatchMarkAsPaidAsync()`):
 

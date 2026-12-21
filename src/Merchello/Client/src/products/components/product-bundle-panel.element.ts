@@ -10,6 +10,7 @@ import { getStoreSettings } from "@api/store-settings.js";
 import type { ProductBundleConfigDto } from "@subscriptions/types/subscription.types.js";
 import { MERCHELLO_PRODUCT_PICKER_MODAL } from "@shared/product-picker/product-picker-modal.token.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 interface DraftBundleComponent {
@@ -346,7 +347,8 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
 
                       ${this._components.length > 0
                         ? html`
-                            <uui-table>
+                            <div class="table-container">
+                              <uui-table>
                               <uui-table-head>
                                 <uui-table-head-cell>
                                   ${localizeTerm(this, "merchelloProducts_columnComponent", "Component")}
@@ -427,7 +429,8 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
                                   </uui-table-row>
                                 `,
                               )}
-                            </uui-table>
+                              </uui-table>
+                            </div>
                           `
                         : html`<p class="hint">
                             ${localizeTerm(
@@ -461,19 +464,22 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
     `;
   }
 
-  static override readonly styles = css`
-    :host { display: block; }
-    .stack { display: flex; flex-direction: column; gap: var(--uui-size-space-4); }
-    .variant-selector { margin-bottom: var(--uui-size-space-3); max-width: 380px; }
-    .row { display: flex; justify-content: space-between; align-items: flex-end; gap: var(--uui-size-space-4); flex-wrap: wrap; }
-    .field { display: flex; flex-direction: column; gap: 4px; }
-    .field label, .section-label { font-size: var(--uui-type-small-size); font-weight: 600; color: var(--uui-color-text); }
-    .field uui-select { width: 100%; }
-    .mode-field { flex: 1; min-width: 280px; max-width: 520px; }
-    .metrics { display: flex; gap: var(--uui-size-space-4); font-size: var(--uui-type-small-size); }
-    .components-header { display: flex; align-items: center; justify-content: space-between; gap: var(--uui-size-space-3); }
-    .hint { color: var(--uui-color-text-alt); font-size: var(--uui-type-small-size); margin: 0; }
-  `;
+  static override readonly styles = [
+    merchelloTableStyles,
+    css`
+      :host { display: block; }
+      .stack { display: flex; flex-direction: column; gap: var(--uui-size-space-4); }
+      .variant-selector { margin-bottom: var(--uui-size-space-3); max-width: 380px; }
+      .row { display: flex; justify-content: space-between; align-items: flex-end; gap: var(--uui-size-space-4); flex-wrap: wrap; }
+      .field { display: flex; flex-direction: column; gap: 4px; }
+      .field label, .section-label { font-size: var(--uui-type-small-size); font-weight: 600; color: var(--uui-color-text); }
+      .field uui-select { width: 100%; }
+      .mode-field { flex: 1; min-width: 280px; max-width: 520px; }
+      .metrics { display: flex; gap: var(--uui-size-space-4); font-size: var(--uui-type-small-size); }
+      .components-header { display: flex; align-items: center; justify-content: space-between; gap: var(--uui-size-space-3); }
+      .hint { color: var(--uui-color-text-alt); font-size: var(--uui-type-small-size); margin: 0; }
+    `,
+  ];
 }
 
 declare global {

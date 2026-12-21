@@ -41,4 +41,10 @@ public class MerchelloStoreRuntimeSettings
     public MerchelloStoreUcpSettings Ucp { get; init; } = new();
 
     public MerchelloStoreMcpSettings Mcp { get; init; } = new();
+
+    public MerchelloStoreReviewsSettings Reviews { get; init; } = new();
+
+    public MerchelloStoreReturnsSettings Returns { get; init; } = new();
+
+    public MerchelloStoreBackInStockSettings BackInStock { get; init; } = new();
 }

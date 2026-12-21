@@ -36,6 +36,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Merchello.Deploy", "Merchel
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Merchello.Testing", "Merchello.Testing\Merchello.Testing.csproj", "{03CDEA32-CEEB-437F-A05D-AB072F75E83D}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Merchello.Search", "Merchello.Search\Merchello.Search.csproj", "{C4B9E2A7-6E4F-4D31-9B2C-5E7A8D1F3C62}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -214,6 +216,18 @@ Global
 		{03CDEA32-CEEB-437F-A05D-AB072F75E83D}.Release|x64.Build.0 = Release|Any CPU
 		{03CDEA32-CEEB-437F-A05D-AB072F75E83D}.Release|x86.ActiveCfg = Release|Any CPU
 		{03CDEA32-CEEB-437F-A05D-AB072F75E83D}.Release|x86.Build.0 = Release|Any CPU
+		{C4B9E2A7-6E4F-4D31-9B2C-5E7A8D1F3C62}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{C4B9E2A7-6E4F-4D31-9B2C-5E7A8D1F3C62}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{C4B9E2A7-6E4F-4D31-9B2C-5E7A8D1F3C62}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{C4B9E2A7-6E4F-4D31-9B2C-5E7A8D1F3C62}.Debug|x64.Build.0 = Debug|Any CPU
+		{C4B9E2A7-6E4F-4D31-9B2C-5E7A8D1F3C62}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{C4B9E2A7-6E4F-4D31-9B2C-5E7A8D1F3C62}.Debug|x86.Build.0 = Debug|Any CPU
+		{C4B9E2A7-6E4F-4D31-9B2C-5E7A8D1F3C62}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{C4B9E2A7-6E4F-4D31-9B2C-5E7A8D1F3C62}.Release|Any CPU.Build.0 = Release|Any CPU
+		{C4B9E2A7-6E4F-4D31-9B2C-5E7A8D1F3C62}.Release|x64.ActiveCfg = Release|Any CPU
+		{C4B9E2A7-6E4F-4D31-9B2C-5E7A8D1F3C62}.Release|x64.Build.0 = Release|Any CPU
+		{C4B9E2A7-6E4F-4D31-9B2C-5E7A8D1F3C62}.Release|x86.ActiveCfg = Release|Any CPU
+		{C4B9E2A7-6E4F-4D31-9B2C-5E7A8D1F3C62}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

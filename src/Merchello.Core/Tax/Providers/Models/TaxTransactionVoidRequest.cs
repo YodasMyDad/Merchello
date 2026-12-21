@@ -24,4 +24,10 @@ public class TaxTransactionVoidRequest
     /// Optional reason the invoice was cancelled.
     /// </summary>
     public string? Reason { get; init; }
+
+    /// <summary>
+    /// Optional reference suffix appended when voiding an amended transaction so providers requiring
+    /// unique reversal references (such as Stripe Tax) never collide across edits and cancellations.
+    /// </summary>
+    public string? ReferenceSuffix { get; init; }
 }

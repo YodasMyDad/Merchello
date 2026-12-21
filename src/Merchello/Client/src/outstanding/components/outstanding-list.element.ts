@@ -9,7 +9,7 @@ import type { OrderListItemDto } from "@orders/types/order.types.js";
 import type { OutstandingInvoicesQueryParams } from "@outstanding/types/outstanding.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getStoreSettings } from "@api/store-settings.js";
-import { formatCurrency, formatDateTime, formatRelativeDate } from "@shared/utils/formatting.js";
+import { formatCurrency, formatDateTime, formatNumber, formatRelativeDate } from "@shared/utils/formatting.js";
 import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagination.types.js";
 import { MERCHELLO_MARK_AS_PAID_MODAL } from "@outstanding/modals/mark-as-paid-modal.token.js";
 import { getOrderDetailHref, navigateToOrderDetail } from "@shared/utils/navigation.js";
@@ -19,6 +19,7 @@ import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
 import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 
@@ -41,6 +42,7 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
   @state() private _activeTab: FilterTab = "all";
   @state() private _accountCustomersOnly = false;
   @state() private _customerId: string | null = null;
+  @state() private _customerFilterName: string | null = null;
   @state() private _sortBy: OutstandingSortBy = "dueDate";
   @state() private _sortDirection: OutstandingSortDirection = "asc";
   @state() private _selectedInvoiceIds: Set<string> = new Set();
@@ -53,9 +55,14 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
   #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
   #loadRequestId = 0;
+  #customerLookupRequestId = 0;
   #searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   #onStoreChanged = (): void => {
     if (this.#isConnected) {
+      this._customerId = null;
+      this._customerFilterName = null;
+      this.#customerLookupRequestId++;
+      this._invoices = [];
       this._page = 1;
       this._selectedInvoiceIds = new Set();
       void this._initializeAndLoad();
@@ -226,6 +233,15 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
       this._totalItems = data.totalItems;
       this._totalPages = data.totalPages;
 
+      if (this._customerId && !this._customerFilterName) {
+        const matchedName = data.items.find((invoice) => invoice.customerName?.trim())?.customerName?.trim();
+        if (matchedName) {
+          this._customerFilterName = matchedName;
+        } else if (this.#permissions.has(MERCHELLO_PERMISSIONS.customersRead)) {
+          void this._loadCustomerFilterName(this._customerId);
+        }
+      }
+
       const visibleIds = new Set(data.items.map((invoice) => invoice.id));
       this._selectedInvoiceIds = new Set(
         Array.from(this._selectedInvoiceIds).filter((id) => visibleIds.has(id))
@@ -233,6 +249,18 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
     }
 
     this._isLoading = false;
+  }
+
+  private async _loadCustomerFilterName(customerId: string): Promise<void> {
+    const requestId = ++this.#customerLookupRequestId;
+    const { data, error } = await MerchelloApi.getCustomer(customerId);
+    if (!this.#isConnected || requestId !== this.#customerLookupRequestId || this._customerId !== customerId) {
+      return;
+    }
+    if (error || !data) return;
+
+    const fullName = [data.firstName, data.lastName].filter(Boolean).join(" ").trim();
+    this._customerFilterName = fullName || data.email?.trim() || null;
   }
 
   private _getPaginationState(): PaginationState {
@@ -255,6 +283,8 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
 
   private _handleClearCustomerFilter(): void {
     this._customerId = null;
+    this._customerFilterName = null;
+    this.#customerLookupRequestId++;
     this._page = 1;
     this._selectedInvoiceIds = new Set();
     this._loadInvoices();
@@ -268,6 +298,8 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
     this._activeTab = "all";
     this._accountCustomersOnly = false;
     this._customerId = null;
+    this._customerFilterName = null;
+    this.#customerLookupRequestId++;
     this._pendingSearchTerm = "";
     this._searchTerm = "";
     this._page = 1;
@@ -458,7 +490,10 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
         data: {
           invoices: selectedInvoices,
           currencyCode: totalInfo.currencyCode,
+          storeCurrencyCode: this._currencyCode,
           totalBalanceDue: totalInfo.amount,
+          isApproximate: totalInfo.isApproximate,
+          hasUnconvertedMultiCurrency: totalInfo.hasUnconvertedMultiCurrency,
         },
       })
       ?.onSubmit()
@@ -466,6 +501,7 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
 
     if (!this.#isConnected || !result?.changed) return;
 
+    const formattedSuccessCount = formatNumber(result.successCount);
     if (result.warnings && result.warnings.length > 0) {
       this.#notificationContext?.peek("warning", {
         data: {
@@ -475,13 +511,13 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
                   this,
                   "merchelloOutstanding_markedWithWarningsSingular",
                   "Marked %0% invoice as paid with warnings",
-                  result.successCount,
+                  formattedSuccessCount,
                 )
               : localizeTerm(
                   this,
                   "merchelloOutstanding_markedWithWarningsPlural",
                   "Marked %0% invoices as paid with warnings",
-                  result.successCount,
+                  formattedSuccessCount,
                 ),
           message: result.warnings.join(" "),
         },
@@ -496,13 +532,13 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
                   this,
                   "merchelloOutstanding_markedPaidSingular",
                   "Successfully marked %0% invoice as paid.",
-                  result.successCount,
+                  formattedSuccessCount,
                 )
               : localizeTerm(
                   this,
                   "merchelloOutstanding_markedPaidPlural",
                   "Successfully marked %0% invoices as paid.",
-                  result.successCount,
+                  formattedSuccessCount,
                 ),
         },
       });
@@ -560,7 +596,16 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
               ? html`
                   <span class="active-filter-chip">
                     <uui-icon name="icon-user"></uui-icon>
-                    <span>${localizeTerm(this, "merchelloOutstanding_filteredByCustomer", "Filtered by customer")}</span>
+                    <span>
+                      ${this._customerFilterName
+                        ? localizeTerm(
+                            this,
+                            "merchelloOutstanding_filteredByCustomerName",
+                            "Customer: %0%",
+                            this._customerFilterName,
+                          )
+                        : localizeTerm(this, "merchelloOutstanding_filteredByCustomer", "Filtered by customer")}
+                    </span>
                     <uui-button
                       compact
                       look="secondary"
@@ -626,21 +671,37 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
       <div class="selection-bar">
         <div class="selection-meta">
           <span class="selection-count">
-            ${localizeTerm(this, "merchelloCommon_itemsSelected", "%0% selected", this._selectedInvoiceIds.size)}
+            ${localizeTerm(
+              this,
+              "merchelloCommon_itemsSelected",
+              "%0% selected",
+              formatNumber(this._selectedInvoiceIds.size),
+            )}
           </span>
-          <span class="selection-total">
-            ${totalInfo.hasUnconvertedMultiCurrency
-              ? localizeTerm(this, "merchelloOutstanding_mixedCurrenciesSelected", "Mixed currencies selected")
-              : totalInfo.isApproximate
-                ? localizeTerm(
+          ${totalInfo.hasUnconvertedMultiCurrency
+            ? html`
+                <span class="selection-warning" role="status">
+                  <uui-icon name="icon-alert"></uui-icon>
+                  ${localizeTerm(
                     this,
-                    "merchelloOutstanding_estimatedTotal",
-                    "≈ %0% (%1% est. total)",
-                    formattedTotal,
-                    totalInfo.currencyCode,
-                  )
-                : localizeTerm(this, "merchelloOutstanding_selectedTotal", "%0% total", formattedTotal)}
-          </span>
+                    "merchelloOutstanding_unconvertedMixedCurrenciesWarning",
+                    "Mixed currencies selected — combined total unavailable because some invoices lack store-currency conversion.",
+                  )}
+                </span>
+              `
+            : html`
+                <span class="selection-total">
+                  ${totalInfo.isApproximate
+                    ? localizeTerm(
+                        this,
+                        "merchelloOutstanding_estimatedTotal",
+                        "≈ %0% (%1% est. total)",
+                        formattedTotal,
+                        totalInfo.currencyCode,
+                      )
+                    : localizeTerm(this, "merchelloOutstanding_selectedTotal", "%0% total", formattedTotal)}
+                </span>
+              `}
         </div>
         <uui-button
           look="primary"
@@ -709,15 +770,15 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
     if (daysUntilDue < 0) {
       const overdueDays = Math.abs(daysUntilDue);
       return overdueDays === 1
-        ? localizeTerm(this, "merchelloOutstanding_dayOverdue", "%0% day overdue", overdueDays)
-        : localizeTerm(this, "merchelloOutstanding_daysOverdue", "%0% days overdue", overdueDays);
+        ? localizeTerm(this, "merchelloOutstanding_dayOverdue", "%0% day overdue", formatNumber(overdueDays))
+        : localizeTerm(this, "merchelloOutstanding_daysOverdue", "%0% days overdue", formatNumber(overdueDays));
     }
     if (daysUntilDue === 0) {
       return localizeTerm(this, "merchelloOutstanding_dueToday", "Due today");
     }
     return daysUntilDue === 1
-      ? localizeTerm(this, "merchelloOutstanding_dueInDay", "Due in %0% day", daysUntilDue)
-      : localizeTerm(this, "merchelloOutstanding_dueInDays", "Due in %0% days", daysUntilDue);
+      ? localizeTerm(this, "merchelloOutstanding_dueInDay", "Due in %0% day", formatNumber(daysUntilDue))
+      : localizeTerm(this, "merchelloOutstanding_dueInDays", "Due in %0% days", formatNumber(daysUntilDue));
   }
 
   private _renderStatus(invoice: OrderListItemDto): unknown {
@@ -752,12 +813,12 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
     `;
   }
 
-  private _renderSortableHeader(column: OutstandingSortBy, label: string): unknown {
+  private _renderSortableHeader(column: OutstandingSortBy, label: string, numeric = false): unknown {
     const isActive = this._sortBy === column;
     const ariaSort = isActive ? (this._sortDirection === "asc" ? "ascending" : "descending") : "none";
 
     return html`
-      <uui-table-head-cell aria-sort=${ariaSort}>
+      <uui-table-head-cell class=${numeric ? "numeric-col" : ""} aria-sort=${ariaSort}>
         <button
           type="button"
           class="sort-header-btn ${isActive ? "active" : ""}"
@@ -810,7 +871,7 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
         <uui-table-cell>
           ${invoice.customerName || localizeTerm(this, "merchelloOutstanding_unknownCustomer", "Unknown customer")}
         </uui-table-cell>
-        <uui-table-cell class="amount-cell">
+        <uui-table-cell class="amount-cell numeric-col">
           <div class="amount-primary">
             ${formatCurrency(amount, invoice.currencyCode || this._currencyCode, invoice.currencySymbol)}
             ${invoice.isMultiCurrency
@@ -852,7 +913,7 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
 
     return html`
       <div class="table-container">
-        <uui-table class="outstanding-table">
+        <uui-table class="merchello-table outstanding-table">
           <uui-table-head>
             ${canSelect
               ? html`
@@ -868,7 +929,7 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
               : nothing}
             ${this._renderSortableHeader("invoiceNumber", localizeTerm(this, "merchelloOutstanding_colInvoice", "Invoice"))}
             ${this._renderSortableHeader("customer", localizeTerm(this, "merchelloOutstanding_colCustomer", "Customer"))}
-            ${this._renderSortableHeader("total", localizeTerm(this, "merchelloOutstanding_colAmountDue", "Amount due"))}
+            ${this._renderSortableHeader("total", localizeTerm(this, "merchelloOutstanding_colAmountDue", "Amount due"), true)}
             ${this._renderSortableHeader("dueDate", localizeTerm(this, "merchelloOutstanding_colDueDate", "Due date"))}
             <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
           </uui-table-head>
@@ -926,6 +987,7 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
 
   static override readonly styles = [
     collectionLayoutStyles,
+    merchelloTableStyles,
     badgeStyles,
     css`
     :host {
@@ -961,6 +1023,7 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
     .amount-primary {
       display: flex;
       align-items: center;
+      justify-content: flex-end;
       gap: var(--uui-size-space-2);
     }
 
@@ -981,6 +1044,7 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
 
     .selection-meta {
       display: flex;
+      flex-wrap: wrap;
       gap: var(--uui-size-space-3);
       align-items: center;
       font-size: 0.875rem;
@@ -989,10 +1053,24 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
     .selection-count {
       font-weight: 600;
       color: var(--uui-color-text);
+      font-variant-numeric: tabular-nums;
     }
 
     .selection-total {
       color: var(--uui-color-text-alt);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .selection-warning {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--uui-size-space-1);
+      padding: 2px var(--uui-size-space-2);
+      border-radius: var(--uui-border-radius);
+      background: var(--merchello-color-warning-status-background, #8a6500);
+      color: #fff;
+      font-size: 0.8125rem;
+      font-weight: 500;
     }
 
     .loading {
@@ -1039,6 +1117,11 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
       font-weight: inherit;
       color: inherit;
       cursor: pointer;
+    }
+
+    .numeric-col .sort-header-btn {
+      width: 100%;
+      justify-content: flex-end;
     }
 
     .sort-header-btn:hover,

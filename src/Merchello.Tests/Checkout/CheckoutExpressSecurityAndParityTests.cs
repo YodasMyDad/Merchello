@@ -1083,6 +1083,7 @@ public class CheckoutExpressSecurityAndParityTests : IClassFixture<ServiceTestFi
 
         var (basket1, session1) = await SeedCheckoutBasketAsync("SKU-COMP-1", 40m);
         await PersistBasketAndSessionAsync(basket1, session1);
+        await _checkoutSessionService.SaveActiveExpressOrderAsync(basket1.Id, capturedMismatchIntent, "stripe");
 
         var expressService = CreateExpressService();
         var mismatchResult1 = await expressService.ProcessExpressCheckoutAsync(new ExpressCheckoutRequestDto
@@ -1109,6 +1110,7 @@ public class CheckoutExpressSecurityAndParityTests : IClassFixture<ServiceTestFi
 
         // Case 2: Uncaptured (authorized) Stripe PaymentIntent fails with amount_mismatch -> Void succeeds, Refund is NOT called
         const string authMismatchIntent = "pi_mismatch_auth_2";
+        await _checkoutSessionService.SaveActiveExpressOrderAsync(basket1.Id, authMismatchIntent, "stripe");
         providerMock.Invocations.Clear();
         providerMock
             .Setup(x => x.VoidPaymentAsync(authMismatchIntent, It.IsAny<CancellationToken>()))
@@ -1133,6 +1135,7 @@ public class CheckoutExpressSecurityAndParityTests : IClassFixture<ServiceTestFi
 
         // Case 3: Replayed PaymentIntent already recorded on another invoice MUST NOT be voided or refunded
         const string recordedIntent = "pi_already_recorded_3";
+        await _checkoutSessionService.SaveActiveExpressOrderAsync(basket1.Id, recordedIntent, "stripe");
         var existingInvoice = _fixture.CreateDataBuilder().CreateInvoice(total: 45m);
         await _fixture.DbContext.SaveChangesAsync();
         _fixture.DbContext.ChangeTracker.Clear();
@@ -1751,6 +1754,286 @@ public class CheckoutExpressSecurityAndParityTests : IClassFixture<ServiceTestFi
         await _checkoutSessionService.SetCurrentStepAsync(basket.Id, CheckoutStep.Payment);
 
         _fixture.MockHttpContext.HttpContext!.Items["merchello:Basket"] = basket;
+    }
+
+    [Fact]
+    public async Task ExpressCheckout_WhenSessionInPickupMode_RejectsQuoteAndProcessWithLocalPickupNotSupported()
+    {
+        var (basket, session) = await SeedCheckoutBasketAsync("SKU-EXP-PICKUP", 45m);
+        await PersistBasketAndSessionAsync(basket, session);
+
+        // Switch persisted session into local pickup mode
+        await _checkoutSessionService.SaveFulfillmentModeAsync(
+            basket.Id,
+            "pickup",
+            Guid.NewGuid(),
+            ct: CancellationToken.None);
+
+        var expressService = CreateExpressService();
+
+        var quoteResult = await expressService.QuoteExpressCheckoutAsync(new ExpressQuoteRequestDto
+        {
+            CountryCode = "GB",
+            PostalCode = "SW1A 1AA"
+        });
+        var quoteDto = quoteResult.Payload.ShouldBeOfType<ExpressQuoteResponseDto>();
+        quoteDto.Success.ShouldBeFalse();
+        quoteDto.ErrorCode.ShouldBe("LOCAL_PICKUP_NOT_SUPPORTED");
+
+        var processResult = await expressService.ProcessExpressCheckoutAsync(new ExpressCheckoutRequestDto
+        {
+            ProviderAlias = "stripe",
+            MethodAlias = "applepay",
+            PaymentToken = "tok_pickup_rejected",
+            CustomerData = new ExpressCheckoutCustomerDataDto
+            {
+                Email = session.BillingAddress.Email!,
+                FullName = session.BillingAddress.Name,
+                ShippingAddress = MapToExpressAddress(session.ShippingAddress),
+                BillingAddress = MapToExpressAddress(session.BillingAddress)
+            }
+        });
+        var processDto = processResult.Payload.ShouldBeOfType<ExpressCheckoutResponseDto>();
+        processDto.Success.ShouldBeFalse();
+        processDto.ErrorMessage.ShouldNotBeNull();
+        processDto.ErrorMessage!.ShouldContain("pickup", Case.Insensitive);
+    }
+
+    [Fact]
+    public async Task S05_01_ProcessExpressCheckoutAsync_UnauthenticatedNullCustomerDataOrUnboundStripePi_NeverVoidsOrRefunds()
+    {
+        const string victimRenewalPi = "pi_victim_subscription_renewal_999";
+        var providerMock = new Mock<IPaymentProvider>();
+        providerMock.SetupGet(x => x.Metadata).Returns(new PaymentProviderMetadata
+        {
+            Alias = "stripe",
+            DisplayName = "Stripe",
+            SupportsRefunds = true
+        });
+        providerMock.Setup(x => x.GetAvailablePaymentMethods()).Returns(
+        [
+            new PaymentMethodDefinition
+            {
+                Alias = "applepay",
+                DisplayName = "Apple Pay",
+                IntegrationType = PaymentIntegrationType.Widget,
+                IsExpressCheckout = true
+            }
+        ]);
+        providerMock
+            .Setup(x => x.ProcessExpressCheckoutAsync(It.IsAny<ExpressCheckoutRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ExpressCheckoutResult.Failed("Amount mismatch", errorCode: "amount_mismatch"));
+
+        _fixture.PaymentProviderManagerMock
+            .Setup(x => x.GetProviderAsync("stripe", true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredPaymentProvider(providerMock.Object, new PaymentProviderSetting
+            {
+                ProviderAlias = "stripe",
+                DisplayName = "Stripe",
+                IsEnabled = true
+            }));
+
+        var expressService = CreateExpressService();
+
+        // Vector 1: Completely unauthenticated request with CustomerData = null and arbitrary Stripe pi_*
+        var nullCustomerResult = await expressService.ProcessExpressCheckoutAsync(new ExpressCheckoutRequestDto
+        {
+            ProviderAlias = "stripe",
+            MethodAlias = "applepay",
+            PaymentToken = victimRenewalPi,
+            CustomerData = null!
+        });
+        nullCustomerResult.StatusCode.ShouldBe(400);
+
+        // Vector 2: Empty basket with email supplied and arbitrary Stripe pi_*
+        var emptyBasketResult = await expressService.ProcessExpressCheckoutAsync(new ExpressCheckoutRequestDto
+        {
+            ProviderAlias = "stripe",
+            MethodAlias = "applepay",
+            PaymentToken = victimRenewalPi,
+            CustomerData = new ExpressCheckoutCustomerDataDto
+            {
+                Email = "attacker@example.com"
+            }
+        });
+        emptyBasketResult.StatusCode.ShouldBe(400);
+
+        // Vector 3: Valid attacker basket whose session is bound to a DIFFERENT pi_* (or none), submitting victim pi_*
+        var (basket, session) = await SeedCheckoutBasketAsync("SKU-S05-01-ORACLE", 40m);
+        await PersistBasketAndSessionAsync(basket, session);
+        await _checkoutSessionService.SaveActiveExpressOrderAsync(basket.Id, "pi_attacker_own_intent", "stripe");
+
+        var unboundResult = await expressService.ProcessExpressCheckoutAsync(new ExpressCheckoutRequestDto
+        {
+            ProviderAlias = "stripe",
+            MethodAlias = "applepay",
+            PaymentToken = victimRenewalPi,
+            CustomerData = new ExpressCheckoutCustomerDataDto
+            {
+                Email = session.BillingAddress.Email!,
+                FullName = session.BillingAddress.Name,
+                ShippingAddress = MapToExpressAddress(session.ShippingAddress),
+                BillingAddress = MapToExpressAddress(session.BillingAddress)
+            }
+        });
+        unboundResult.Payload.ShouldBeOfType<ExpressCheckoutResponseDto>().Success.ShouldBeFalse();
+
+        // Assert zero void or refund calls across all three exploit vectors
+        providerMock.Verify(x => x.VoidPaymentAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        providerMock.Verify(x => x.RefundPaymentAsync(It.IsAny<RefundRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task S05_01_CreateExpressPaymentIntentAsync_StampsExpressMetadataAndBindsSession()
+    {
+        PaymentRequest? capturedRequest = null;
+        var providerMock = new Mock<IPaymentProvider>();
+        providerMock.SetupGet(x => x.Metadata).Returns(new PaymentProviderMetadata
+        {
+            Alias = "stripe",
+            DisplayName = "Stripe",
+            SupportsRefunds = true
+        });
+        providerMock.Setup(x => x.GetAvailablePaymentMethods()).Returns(
+        [
+            new PaymentMethodDefinition
+            {
+                Alias = "applepay",
+                DisplayName = "Apple Pay",
+                IntegrationType = PaymentIntegrationType.Widget,
+                IsExpressCheckout = true
+            }
+        ]);
+        providerMock
+            .Setup(x => x.CreatePaymentSessionAsync(It.IsAny<PaymentRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<PaymentRequest, CancellationToken>((req, _) => capturedRequest = req)
+            .ReturnsAsync(PaymentSessionResult.Widget(
+                providerAlias: "stripe",
+                methodAlias: "applepay",
+                adapterUrl: "/adapter.js",
+                jsSdkUrl: "https://js.stripe.com/v3/",
+                sdkConfig: new Dictionary<string, object>(),
+                clientToken: "pi_bound_123_secret_abc",
+                sessionId: "pi_bound_123"));
+
+        _fixture.PaymentProviderManagerMock
+            .Setup(x => x.GetProviderAsync("stripe", true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredPaymentProvider(providerMock.Object, new PaymentProviderSetting
+            {
+                ProviderAlias = "stripe",
+                DisplayName = "Stripe",
+                IsEnabled = true
+            }));
+
+        var (basket, session) = await SeedCheckoutBasketAsync("SKU-S05-01-BIND", 40m);
+        await PersistBasketAndSessionAsync(basket, session);
+
+        var expressService = CreateExpressService();
+        var intentResult = await expressService.CreateExpressPaymentIntentAsync(new ExpressPaymentIntentRequestDto
+        {
+            ProviderAlias = "stripe",
+            MethodAlias = "applepay",
+            CountryCode = "US",
+            AcceptedTerms = true
+        });
+        intentResult.StatusCode.ShouldBe(200);
+
+        capturedRequest.ShouldNotBeNull();
+        capturedRequest.Metadata.ShouldNotBeNull();
+        capturedRequest.Metadata["expressCheckout"].ShouldBe("true");
+        capturedRequest.Metadata["basketId"].ShouldBe(basket.Id.ToString());
+
+        var savedSession = await _checkoutSessionService.GetSessionAsync(basket.Id);
+        savedSession.ActiveExpressOrderId.ShouldBe("pi_bound_123");
+        savedSession.ActiveExpressOrderProvider.ShouldBe("stripe");
+    }
+
+    [Fact]
+    public async Task XB02_And_S05_06_StripeRenewalAndMultiPartialRefundWebhooks_ReconcileCleanlyWithoutDrops()
+    {
+        // Legacy renewal payment stored with in_* TransactionId and stripe:subinv:in_* WebhookEventId
+        var legacyInvoice = _fixture.CreateDataBuilder().CreateInvoice(total: 100m);
+        await _fixture.DbContext.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var legacyRecord = await _paymentService.RecordPaymentAsync(new RecordPaymentParameters
+        {
+            InvoiceId = legacyInvoice.Id,
+            ProviderAlias = "stripe",
+            MethodAlias = "cards",
+            MethodDisplayName = "Stripe",
+            Amount = 100m,
+            CurrencyCode = legacyInvoice.CurrencyCode,
+            TransactionId = "in_legacy_renewal_77",
+            WebhookEventId = "stripe:subinv:in_legacy_renewal_77"
+        });
+        legacyRecord.Success.ShouldBeTrue();
+
+        // Refund webhook referencing pi_* with fallback in_legacy_renewal_77 resolves the legacy renewal payment
+        var legacyRefund = await _paymentService.RecordWebhookRefundAsync(new RecordWebhookRefundParameters
+        {
+            ProviderAlias = "stripe",
+            RefundTransactionId = "re_legacy_partial_1",
+            OriginalTransactionId = "pi_renewal_77",
+            FallbackOriginalTransactionIds = ["ch_renewal_77", "in_legacy_renewal_77"],
+            Amount = 20m,
+            CurrencyCode = legacyInvoice.CurrencyCode,
+            WebhookEventId = "evt_ref_legacy_1:re_legacy_partial_1",
+            IsCumulativeAmount = false
+        });
+        legacyRefund.Success.ShouldBeTrue();
+        legacyRefund.ResultObject.ShouldNotBeNull();
+        legacyRefund.ResultObject.Amount.ShouldBe(-20m);
+
+        // Second partial refund (re_legacy_partial_2) + replay of re_legacy_partial_1 leaves exact $50 total refunded
+        var secondPartial = await _paymentService.RecordWebhookRefundAsync(new RecordWebhookRefundParameters
+        {
+            ProviderAlias = "stripe",
+            RefundTransactionId = "re_legacy_partial_2",
+            OriginalTransactionId = "pi_renewal_77",
+            FallbackOriginalTransactionIds = ["ch_renewal_77", "in_legacy_renewal_77"],
+            Amount = 30m,
+            CurrencyCode = legacyInvoice.CurrencyCode,
+            WebhookEventId = "evt_ref_legacy_2:re_legacy_partial_2",
+            IsCumulativeAmount = false
+        });
+        secondPartial.Success.ShouldBeTrue();
+
+        var replayFirst = await _paymentService.RecordWebhookRefundAsync(new RecordWebhookRefundParameters
+        {
+            ProviderAlias = "stripe",
+            RefundTransactionId = "re_legacy_partial_1",
+            OriginalTransactionId = "pi_renewal_77",
+            FallbackOriginalTransactionIds = ["ch_renewal_77", "in_legacy_renewal_77"],
+            Amount = 20m,
+            CurrencyCode = legacyInvoice.CurrencyCode,
+            WebhookEventId = "evt_ref_legacy_2:re_legacy_partial_1",
+            IsCumulativeAmount = false
+        });
+        replayFirst.Success.ShouldBeTrue();
+
+        // Dispute webhook referencing pi_* with fallback in_legacy_renewal_77 also reconciles onto the legacy renewal
+        var legacyDispute = await _paymentService.RecordPaymentDisputeAsync(new RecordPaymentDisputeParameters
+        {
+            ProviderAlias = "stripe",
+            DisputeId = "dp_legacy_renewal_77",
+            OriginalTransactionId = "pi_renewal_77",
+            FallbackOriginalTransactionIds = ["ch_renewal_77", "in_legacy_renewal_77"],
+            IsResolved = false,
+            Amount = 50m,
+            CurrencyCode = legacyInvoice.CurrencyCode,
+            Reason = "fraudulent",
+            WebhookEventId = "evt_dp_legacy_77"
+        });
+        legacyDispute.Success.ShouldBeTrue();
+        legacyDispute.ResultObject.ShouldNotBeNull();
+        legacyDispute.ResultObject.IsDisputed.ShouldBeTrue();
+
+        var allPayments = (await _paymentService.GetPaymentsForInvoiceAsync(legacyInvoice.Id)).ToList();
+        var totalRefunded = allPayments
+            .Where(p => p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund)
+            .Sum(p => Math.Abs(p.Amount));
+        totalRefunded.ShouldBe(50m);
     }
 
     private static ExpressCheckoutAddressDto MapToExpressAddress(Merchello.Core.Locality.Models.Address address) => new()

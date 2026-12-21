@@ -1,4 +1,4 @@
-import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
+import { LitElement, html, css, nothing, live } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, property, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
@@ -8,6 +8,7 @@ import { DiscountMethod, getDiscountCategoryLabel } from "@discounts/types/disco
 import { formatRelativeDate } from "@shared/utils/formatting.js";
 import { getDiscountDetailHref } from "@shared/utils/navigation.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 
 /** Event detail for discount click */
@@ -210,21 +211,25 @@ export class MerchelloDiscountTableElement extends UmbElementMixin(LitElement) {
     const partiallySelected = this._isPartiallySelected();
 
     return html`
-      <uui-table>
-        <uui-table-head>
-          ${this.selectable
-            ? html`
-                <uui-table-head-cell class="checkbox-col">
-                  <uui-checkbox
-                    aria-label=${localizeTerm(this, "merchelloDiscounts_selectAll", "Select all discounts")}
-                    @change=${this._handleSelectAll}
-                    .checked=${allSelected}
-                    .indeterminate=${partiallySelected}
-                    ?disabled=${this.discounts.length === 0}
-                  ></uui-checkbox>
-                </uui-table-head-cell>
-              `
-            : nothing}
+      <div class="table-container">
+        <uui-table>
+          <uui-table-head>
+            ${this.selectable
+              ? html`
+                  <uui-table-head-cell class="checkbox-col" @click=${(e: Event) => e.stopPropagation()}>
+                    <uui-checkbox
+                      label=${localizeTerm(this, "merchelloDiscounts_selectAll", "Select all discounts")}
+                      aria-label=${localizeTerm(this, "merchelloDiscounts_selectAll", "Select all discounts")}
+                      @change=${this._handleSelectAll}
+                      .checked=${live(allSelected)}
+                      .indeterminate=${live(partiallySelected)}
+                      ?disabled=${this.discounts.length === 0}
+                    >
+                      <uui-visually-hidden>${localizeTerm(this, "merchelloDiscounts_selectAll", "Select all discounts")}</uui-visually-hidden>
+                    </uui-checkbox>
+                  </uui-table-head-cell>
+                `
+              : nothing}
           <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_name", "Name")}</uui-table-head-cell>
           <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_type", "Type")}</uui-table-head-cell>
           <uui-table-head-cell>${localizeTerm(this, "merchelloDiscounts_method", "Method")}</uui-table-head-cell>
@@ -244,18 +249,33 @@ export class MerchelloDiscountTableElement extends UmbElementMixin(LitElement) {
             >
               ${this.selectable
                 ? html`
-                    <uui-table-cell class="checkbox-col">
+                    <uui-table-cell class="checkbox-col" @click=${(e: Event) => e.stopPropagation()}>
                       <uui-checkbox
+                        label=${localizeTerm(
+                          this,
+                          "merchelloDiscounts_selectDiscount",
+                          "Select discount %0%",
+                          discount.name || discount.id,
+                        )}
                         aria-label=${localizeTerm(
                           this,
                           "merchelloDiscounts_selectDiscount",
                           "Select discount %0%",
                           discount.name || discount.id,
                         )}
-                        .checked=${this.selectedIds.includes(discount.id)}
+                        .checked=${live(this.selectedIds.includes(discount.id))}
                         @change=${(e: Event) => this._handleSelectDiscount(discount.id, e)}
                         @click=${(e: Event) => e.stopPropagation()}
-                      ></uui-checkbox>
+                      >
+                        <uui-visually-hidden>
+                          ${localizeTerm(
+                            this,
+                            "merchelloDiscounts_selectDiscount",
+                            "Select discount %0%",
+                            discount.name || discount.id,
+                          )}
+                        </uui-visually-hidden>
+                      </uui-checkbox>
                     </uui-table-cell>
                   `
                 : nothing}
@@ -313,12 +333,14 @@ export class MerchelloDiscountTableElement extends UmbElementMixin(LitElement) {
             </uui-table-row>
           `
         )}
-      </uui-table>
+        </uui-table>
+      </div>
     `;
   }
 
   static override readonly styles = [
     badgeStyles,
+    merchelloTableStyles,
     css`
       :host {
         display: block;

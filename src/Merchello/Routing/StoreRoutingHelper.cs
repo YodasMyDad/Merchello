@@ -1,6 +1,7 @@
 using Merchello.Core;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ViewEngines;
@@ -169,6 +170,75 @@ internal static class StoreRoutingHelper
     }
 
     /// <summary>
+    /// Resolves a safe storefront home URL for the active store. Only returns <c>/{prefix}/</c> when an
+    /// Umbraco content root or domain actually exists for that path prefix; host-agnostic path-prefix stores
+    /// without a dedicated Umbraco root fall back to <c>/</c> so "Return to store" links never 404.
+    /// </summary>
+    public static string ResolveSafeStoreHomeUrl(
+        HttpContext? httpContext,
+        IUmbracoContextAccessor? umbracoContextAccessor = null)
+    {
+        var prefix = GetStashedPathPrefix(httpContext);
+        if (string.IsNullOrEmpty(prefix))
+        {
+            return "/";
+        }
+
+        IUmbracoContext? umbracoContext = null;
+        if (umbracoContextAccessor != null)
+        {
+            umbracoContextAccessor.TryGetUmbracoContext(out umbracoContext);
+        }
+
+        return HasUmbracoRootForPrefix(httpContext, umbracoContext, prefix) ? $"{prefix}/" : "/";
+    }
+
+    public static bool HasUmbracoRootForPrefix(
+        HttpContext? httpContext,
+        IUmbracoContext? umbracoContext,
+        string normalizedPrefix)
+    {
+        if (umbracoContext == null)
+        {
+            return false;
+        }
+
+        if (httpContext?.Items.TryGetValue(StashedRootKeyItemKey, out var rootObj) == true &&
+            rootObj is Guid rootKey &&
+            rootKey != Guid.Empty &&
+            umbracoContext.Content?.GetById(rootKey) != null)
+        {
+            return true;
+        }
+
+        var domains = umbracoContext.Domains?.GetAll(includeWildcards: false);
+        if (domains != null)
+        {
+            foreach (var domain in domains)
+            {
+                var domainPath = domain.Name;
+                if (Uri.TryCreate(domainPath, UriKind.Absolute, out var uri))
+                {
+                    domainPath = uri.AbsolutePath;
+                }
+                else if (domainPath.Contains('/'))
+                {
+                    var slashIndex = domainPath.IndexOf('/');
+                    domainPath = domainPath[slashIndex..];
+                }
+
+                var domainPrefix = NormalizePathPrefix(domainPath);
+                if (string.Equals(domainPrefix, normalizedPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Returns <c>true</c> when <paramref name="redirectUrl"/> targets the checkout post-purchase step,
     /// matching both default (<c>/checkout/post-purchase/...</c>) and path-prefixed
     /// (<c>/{prefix}/checkout/post-purchase/...</c>) local routes.
@@ -279,37 +349,44 @@ internal static class StoreRoutingHelper
         // before falling back to the root node's store picker or root key.
         MerchelloStore? resolvedStore = null;
         var isMultiStoreActive = false;
-        if (string.IsNullOrWhiteSpace(explicitToken) &&
-            string.IsNullOrEmpty(domainPathPrefix) &&
-            !string.Equals(rawPath, "/", StringComparison.Ordinal))
+        try
         {
-            var (pathMatchedStore, pathMultiStore) = await multiStoreService.ResolveStoreAsync(
-                explicitStoreToken: null,
-                umbracoRootKey: null,
-                host,
-                rawPath);
-
-            if (pathMatchedStore != null)
+            if (string.IsNullOrWhiteSpace(explicitToken) &&
+                string.IsNullOrEmpty(domainPathPrefix) &&
+                !string.Equals(rawPath, "/", StringComparison.Ordinal))
             {
-                var matchedPrefix = ResolveStorePathPrefixForRequest(pathMatchedStore, host, rawPath);
-                if (!string.IsNullOrEmpty(matchedPrefix) && MatchesPathPrefix(rawPath, matchedPrefix))
+                var (pathMatchedStore, pathMultiStore) = await multiStoreService.ResolveStoreAsync(
+                    explicitStoreToken: null,
+                    umbracoRootKey: null,
+                    host,
+                    rawPath);
+
+                if (pathMatchedStore != null)
                 {
-                    resolvedStore = pathMatchedStore;
-                    isMultiStoreActive = pathMultiStore;
-                    umbracoRootKey = pathMatchedStore.Domains
-                        .FirstOrDefault(d => d.UmbracoRootKey.HasValue)?.UmbracoRootKey;
-                    pickerToken = null;
+                    var matchedPrefix = ResolveStorePathPrefixForRequest(pathMatchedStore, host, rawPath);
+                    if (!string.IsNullOrEmpty(matchedPrefix) && MatchesPathPrefix(rawPath, matchedPrefix))
+                    {
+                        resolvedStore = pathMatchedStore;
+                        isMultiStoreActive = pathMultiStore;
+                        umbracoRootKey = pathMatchedStore.Domains
+                            .FirstOrDefault(d => d.UmbracoRootKey.HasValue)?.UmbracoRootKey;
+                        pickerToken = null;
+                    }
                 }
             }
-        }
 
-        if (resolvedStore == null)
+            if (resolvedStore == null)
+            {
+                (resolvedStore, isMultiStoreActive) = await multiStoreService.ResolveStoreAsync(
+                    effectiveToken,
+                    umbracoRootKey,
+                    host,
+                    rawPath);
+            }
+        }
+        catch (Exception ex) when (StartupStepGuard.IsMissingTableException(ex))
         {
-            (resolvedStore, isMultiStoreActive) = await multiStoreService.ResolveStoreAsync(
-                effectiveToken,
-                umbracoRootKey,
-                host,
-                rawPath);
+            return (null, false, domainPathPrefix ?? string.Empty);
         }
 
         // Determine path prefix to strip: prefer matched Umbraco domain prefix or matched MerchelloStoreDomain prefix.

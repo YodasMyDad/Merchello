@@ -15,6 +15,8 @@ using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Notifications.Product;
+using Merchello.Core.Notifications.Return;
+using Merchello.Core.Notifications.Reviews;
 using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Notifications.Subscription;
 using Merchello.Core.Payments.Models;
@@ -59,6 +61,9 @@ public class WebhookNotificationHandler(
       INotificationAsyncHandler<PaymentCreatedNotification>,
       INotificationAsyncHandler<PaymentCapturedNotification>,
       INotificationAsyncHandler<PaymentRefundedNotification>,
+      INotificationAsyncHandler<PaymentFailedNotification>,
+      INotificationAsyncHandler<PaymentDisputeOpenedNotification>,
+      INotificationAsyncHandler<PaymentDisputeResolvedNotification>,
       INotificationAsyncHandler<ProductCreatedNotification>,
       INotificationAsyncHandler<ProductSavedNotification>,
       INotificationAsyncHandler<ProductDeletedNotification>,
@@ -105,10 +110,22 @@ public class WebhookNotificationHandler(
       INotificationAsyncHandler<SubscriptionCreatedNotification>,
       INotificationAsyncHandler<SubscriptionRenewedNotification>,
       INotificationAsyncHandler<SubscriptionPaymentFailedNotification>,
+      INotificationAsyncHandler<SubscriptionTrialEndingNotification>,
       INotificationAsyncHandler<SubscriptionCancelledNotification>,
       INotificationAsyncHandler<SubscriptionPausedNotification>,
       INotificationAsyncHandler<SubscriptionResumedNotification>,
-      INotificationAsyncHandler<SubscriptionEndedNotification>
+      INotificationAsyncHandler<SubscriptionEndedNotification>,
+      INotificationAsyncHandler<ReturnRequestedNotification>,
+      INotificationAsyncHandler<ReturnApprovedNotification>,
+      INotificationAsyncHandler<ReturnRejectedNotification>,
+      INotificationAsyncHandler<ReturnReceivedNotification>,
+      INotificationAsyncHandler<ReturnRefundedNotification>,
+      INotificationAsyncHandler<ReturnStatusChangedNotification>,
+      INotificationAsyncHandler<ReviewCreatedNotification>,
+      INotificationAsyncHandler<ReviewApprovedNotification>,
+      INotificationAsyncHandler<ReviewStatusChangedNotification>,
+      INotificationAsyncHandler<ReviewRepliedNotification>,
+      INotificationAsyncHandler<ReviewDeletedNotification>
 {
     private const string WebhooksQueuedStateKey = "WebhooksQueued";
     private const string LastWebhookDeliveryIdStateKey = "LastWebhookDeliveryId";
@@ -116,35 +133,33 @@ public class WebhookNotificationHandler(
     #region Orders
 
     public Task HandleAsync(OrderCreatedNotification notification, CancellationToken ct)
-        => DispatchScopedAsync(Constants.WebhookTopics.OrderCreated, notification, new
-        {
+        => DispatchScopedAsync(
+            Constants.WebhookTopics.OrderCreated,
+            notification,
+            BuildOrderPayload(notification.Order),
             notification.Order.Id,
-            notification.Order.InvoiceId,
-            notification.Order.Status,
-            notification.Order.DateCreated
-        }, notification.Order.Id, "Order", token => ResolveOrderStoreScopeTargetAsync(notification.Order, token), ct);
+            "Order",
+            token => ResolveOrderStoreScopeTargetAsync(notification.Order, token),
+            ct);
 
     public Task HandleAsync(OrderSavedNotification notification, CancellationToken ct)
-        => DispatchScopedAsync(Constants.WebhookTopics.OrderUpdated, notification, new
-        {
+        => DispatchScopedAsync(
+            Constants.WebhookTopics.OrderUpdated,
+            notification,
+            BuildOrderPayload(notification.Order),
             notification.Order.Id,
-            notification.Order.InvoiceId,
-            notification.Order.Status,
-            notification.Order.DateUpdated
-        }, notification.Order.Id, "Order", token => ResolveOrderStoreScopeTargetAsync(notification.Order, token), ct);
+            "Order",
+            token => ResolveOrderStoreScopeTargetAsync(notification.Order, token),
+            ct);
 
     public Task HandleAsync(OrderStatusChangedNotification notification, CancellationToken ct)
         => DispatchScopedAsync(Constants.WebhookTopics.OrderStatusChanged, notification, new
         {
-            Order = new
-            {
-                notification.Order.Id,
-                notification.Order.InvoiceId,
-                notification.Order.Status
-            },
+            Order = BuildOrderSummary(notification.Order),
             PreviousStatus = notification.OldStatus.ToString(),
             NewStatus = notification.NewStatus.ToString(),
-            notification.Reason
+            notification.Reason,
+            notification.Order.DateUpdated
         }, notification.Order.Id, "Order", token => ResolveOrderStoreScopeTargetAsync(notification.Order, token), ct);
 
     public async Task HandleAsync(OrderCustomStatusChangedNotification notification, CancellationToken ct)
@@ -153,12 +168,7 @@ public class WebhookNotificationHandler(
         {
             var payload = new
             {
-                Order = new
-                {
-                    notification.Order.Id,
-                    notification.Order.InvoiceId,
-                    notification.Order.Status
-                },
+                Order = BuildOrderSummary(notification.Order),
                 PreviousCustomStatus = notification.PreviousStatus == null ? null : new
                 {
                     notification.PreviousStatus.Id,
@@ -199,23 +209,26 @@ public class WebhookNotificationHandler(
     #region Invoices
 
     public Task HandleAsync(InvoiceSavedNotification notification, CancellationToken ct)
-        => DispatchForStoreAsync(Constants.WebhookTopics.InvoiceCreated, notification, new
-        {
+        => DispatchForStoreAsync(
+            Constants.WebhookTopics.InvoiceCreated,
+            notification,
+            BuildInvoicePayload(notification.Invoice),
             notification.Invoice.Id,
-            notification.Invoice.InvoiceNumber,
-            notification.Invoice.CurrencyCode,
-            notification.Invoice.StoreCurrencyCode,
-            notification.Invoice.Total,
-            notification.Invoice.TotalInStoreCurrency,
-            notification.Invoice.PricingExchangeRate,
-            notification.Invoice.DateCreated
-        }, notification.Invoice.Id, "Invoice", notification.Invoice.StoreId, ct);
+            "Invoice",
+            notification.Invoice.StoreId,
+            ct);
 
     public Task HandleAsync(InvoiceDeletedNotification notification, CancellationToken ct)
         => DispatchForStoreAsync(Constants.WebhookTopics.InvoiceDeleted, notification, new
         {
             notification.Invoice.Id,
-            notification.Invoice.InvoiceNumber
+            notification.Invoice.InvoiceNumber,
+            notification.Invoice.StoreId,
+            notification.Invoice.CustomerId,
+            notification.Invoice.CurrencyCode,
+            notification.Invoice.Total,
+            notification.Invoice.TotalInStoreCurrency,
+            notification.Invoice.DateDeleted
         }, notification.Invoice.Id, "Invoice", notification.Invoice.StoreId, ct);
 
     public Task HandleAsync(InvoiceCancelledNotification notification, CancellationToken ct)
@@ -223,18 +236,170 @@ public class WebhookNotificationHandler(
         {
             notification.Invoice.Id,
             notification.Invoice.InvoiceNumber,
-            notification.Reason
+            notification.Invoice.StoreId,
+            notification.Invoice.CustomerId,
+            notification.Invoice.CurrencyCode,
+            notification.Invoice.StoreCurrencyCode,
+            notification.Invoice.SubTotal,
+            notification.Invoice.Discount,
+            notification.Invoice.Tax,
+            notification.Invoice.Total,
+            notification.Invoice.TotalInStoreCurrency,
+            notification.Invoice.Channel,
+            Source = notification.Invoice.Source?.Type,
+            CustomerEmail = notification.Invoice.BillingAddress?.Email,
+            BillingAddress = BuildAddressPayload(notification.Invoice.BillingAddress),
+            ShippingAddress = BuildAddressPayload(notification.Invoice.ShippingAddress),
+            Orders = notification.Invoice.Orders?.Select(BuildOrderSummary).ToList() ?? [],
+            notification.Reason,
+            notification.Invoice.DateCancelled,
+            notification.Invoice.CancelledBy
         }, notification.Invoice.Id, "Invoice", notification.Invoice.StoreId, ct);
 
     #endregion
 
     #region Payments
 
-    public Task HandleAsync(PaymentCreatedNotification notification, CancellationToken ct)
-        => HandlePaymentSettledWebhookAsync(notification, notification.Payment, ct);
+    public async Task HandleAsync(PaymentCreatedNotification notification, CancellationToken ct)
+    {
+        var payment = notification.Payment;
+        if (payment.PaymentSuccess && payment.PaymentType == PaymentType.Payment)
+        {
+            if (payment.CaptureStatus == PaymentCaptureStatus.Authorized)
+            {
+                await DispatchScopedAsync(Constants.WebhookTopics.PaymentAuthorized, notification, new
+                {
+                    payment.Id,
+                    payment.InvoiceId,
+                    InvoiceNumber = payment.Invoice?.InvoiceNumber,
+                    CustomerId = payment.Invoice?.CustomerId,
+                    payment.Amount,
+                    AuthorizedAmount = payment.AuthorizedAmount ?? payment.Amount,
+                    payment.CurrencyCode,
+                    payment.AmountInStoreCurrency,
+                    payment.PaymentProviderAlias,
+                    payment.PaymentMethod,
+                    payment.TransactionId,
+                    CaptureStatus = payment.CaptureStatus.ToString(),
+                    payment.DateCreated
+                }, payment.Id, "Payment", token => ResolvePaymentStoreScopeTargetAsync(payment, token), ct);
+            }
+            else if (payment.CaptureStatus == PaymentCaptureStatus.Captured)
+            {
+                await DispatchScopedAsync(Constants.WebhookTopics.PaymentCaptured, notification, new
+                {
+                    payment.Id,
+                    payment.InvoiceId,
+                    InvoiceNumber = payment.Invoice?.InvoiceNumber,
+                    CustomerId = payment.Invoice?.CustomerId,
+                    payment.Amount,
+                    CapturedAmount = payment.Amount,
+                    payment.AuthorizedAmount,
+                    payment.CurrencyCode,
+                    payment.AmountInStoreCurrency,
+                    payment.PaymentProviderAlias,
+                    payment.PaymentMethod,
+                    payment.TransactionId,
+                    CaptureStatus = payment.CaptureStatus.ToString(),
+                    DateCapturedUtc = payment.DateCapturedUtc ?? payment.DateCreated,
+                    payment.DateCreated
+                }, payment.Id, "Payment", token => ResolvePaymentStoreScopeTargetAsync(payment, token), ct);
+            }
+        }
 
-    public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken ct)
-        => HandlePaymentSettledWebhookAsync(notification, notification.Payment, ct);
+        await HandlePaymentSettledWebhookAsync(notification, payment, ct);
+    }
+
+    public async Task HandleAsync(PaymentCapturedNotification notification, CancellationToken ct)
+    {
+        var payment = notification.Payment;
+        await DispatchScopedAsync(Constants.WebhookTopics.PaymentCaptured, notification, new
+        {
+            payment.Id,
+            payment.InvoiceId,
+            InvoiceNumber = payment.Invoice?.InvoiceNumber,
+            CustomerId = payment.Invoice?.CustomerId,
+            payment.Amount,
+            notification.CapturedAmount,
+            payment.AuthorizedAmount,
+            payment.CurrencyCode,
+            payment.AmountInStoreCurrency,
+            payment.PaymentProviderAlias,
+            payment.PaymentMethod,
+            payment.TransactionId,
+            CaptureStatus = payment.CaptureStatus.ToString(),
+            DateCapturedUtc = payment.DateCapturedUtc ?? DateTime.UtcNow,
+            payment.DateCreated
+        }, payment.Id, "Payment", token => ResolvePaymentStoreScopeTargetAsync(payment, token), ct);
+
+        await HandlePaymentSettledWebhookAsync(notification, payment, ct);
+    }
+
+    public Task HandleAsync(PaymentFailedNotification notification, CancellationToken ct)
+        => DispatchScopedAsync(Constants.WebhookTopics.PaymentFailed, notification, new
+        {
+            notification.InvoiceId,
+            InvoiceNumber = notification.Invoice?.InvoiceNumber,
+            CustomerId = notification.Invoice?.CustomerId,
+            notification.ProviderAlias,
+            notification.TransactionId,
+            notification.IsCancelled,
+            notification.Reason,
+            notification.Amount,
+            CurrencyCode = notification.CurrencyCode ?? notification.Invoice?.CurrencyCode,
+            FailedAtUtc = DateTime.UtcNow
+        }, notification.InvoiceId ?? Guid.Empty, "Invoice", async token =>
+        {
+            if (notification.Invoice != null)
+            {
+                return await ResolveEntityStoreScopeTargetAsync(notification.Invoice.StoreId, token);
+            }
+
+            if (notification.InvoiceId.HasValue && notification.InvoiceId.Value != Guid.Empty && invoiceService != null)
+            {
+                var inv = await invoiceService.GetInvoiceAsync(notification.InvoiceId.Value, token);
+                if (inv != null)
+                {
+                    return await ResolveEntityStoreScopeTargetAsync(inv.StoreId, token);
+                }
+            }
+
+            return await ResolveAmbientOrDefaultStoreScopeTargetAsync(token);
+        }, ct);
+
+    public Task HandleAsync(PaymentDisputeOpenedNotification notification, CancellationToken ct)
+        => DispatchScopedAsync(Constants.WebhookTopics.PaymentDisputeOpened, notification, new
+        {
+            notification.Payment.Id,
+            notification.Payment.InvoiceId,
+            InvoiceNumber = notification.Payment.Invoice?.InvoiceNumber,
+            CustomerId = notification.Payment.Invoice?.CustomerId,
+            notification.DisputeId,
+            notification.Reason,
+            Amount = notification.Amount ?? notification.Payment.Amount,
+            notification.Payment.CurrencyCode,
+            notification.Payment.PaymentProviderAlias,
+            notification.Payment.TransactionId,
+            notification.Payment.DisputeStatus,
+            notification.Payment.DateDisputedUtc
+        }, notification.Payment.Id, "Payment", token => ResolvePaymentStoreScopeTargetAsync(notification.Payment, token), ct);
+
+    public Task HandleAsync(PaymentDisputeResolvedNotification notification, CancellationToken ct)
+        => DispatchScopedAsync(Constants.WebhookTopics.PaymentDisputeResolved, notification, new
+        {
+            notification.Payment.Id,
+            notification.Payment.InvoiceId,
+            InvoiceNumber = notification.Payment.Invoice?.InvoiceNumber,
+            CustomerId = notification.Payment.Invoice?.CustomerId,
+            notification.DisputeId,
+            notification.Outcome,
+            Amount = notification.Amount ?? notification.Payment.Amount,
+            notification.Payment.CurrencyCode,
+            notification.Payment.PaymentProviderAlias,
+            notification.Payment.TransactionId,
+            notification.Payment.DisputeStatus,
+            notification.Payment.DateDisputedUtc
+        }, notification.Payment.Id, "Payment", token => ResolvePaymentStoreScopeTargetAsync(notification.Payment, token), ct);
 
     private async Task HandlePaymentSettledWebhookAsync(MerchelloNotification notification, Accounting.Models.Payment payment, CancellationToken ct)
     {
@@ -264,11 +429,18 @@ public class WebhookNotificationHandler(
         {
             payment.Id,
             payment.InvoiceId,
+            InvoiceNumber = payment.Invoice?.InvoiceNumber,
+            CustomerId = payment.Invoice?.CustomerId,
+            InvoiceTotal = payment.Invoice?.Total,
             payment.Amount,
             payment.CurrencyCode,
             payment.AmountInStoreCurrency,
             payment.PaymentSuccess,
-            payment.PaymentProviderAlias
+            payment.PaymentProviderAlias,
+            payment.PaymentMethod,
+            payment.TransactionId,
+            CaptureStatus = payment.CaptureStatus.ToString(),
+            payment.DateCreated
         }, payment.InvoiceId, "Invoice", token => ResolvePaymentStoreScopeTargetAsync(payment, token), ct);
     }
 
@@ -277,10 +449,16 @@ public class WebhookNotificationHandler(
         {
             notification.RefundPayment.Id,
             notification.RefundPayment.InvoiceId,
+            InvoiceNumber = notification.RefundPayment.Invoice?.InvoiceNumber ?? notification.OriginalPayment?.Invoice?.InvoiceNumber,
+            CustomerId = notification.RefundPayment.Invoice?.CustomerId ?? notification.OriginalPayment?.Invoice?.CustomerId,
+            ParentPaymentId = notification.OriginalPayment?.Id ?? notification.RefundPayment.ParentPaymentId,
             notification.RefundAmount,
             notification.RefundPayment.CurrencyCode,
             notification.RefundPayment.AmountInStoreCurrency,
-            notification.RefundReason
+            notification.RefundPayment.PaymentProviderAlias,
+            notification.RefundPayment.TransactionId,
+            notification.RefundReason,
+            notification.RefundPayment.DateCreated
         }, notification.RefundPayment.InvoiceId, "Invoice", token => ResolvePaymentStoreScopeTargetAsync(notification.RefundPayment, token), ct);
 
     #endregion
@@ -288,24 +466,29 @@ public class WebhookNotificationHandler(
     #region Products
 
     public Task HandleAsync(ProductCreatedNotification notification, CancellationToken ct)
-        => DispatchAmbientAsync(Constants.WebhookTopics.ProductCreated, notification, new
-        {
+        => DispatchAmbientAsync(
+            Constants.WebhookTopics.ProductCreated,
+            notification,
+            BuildProductPayload(notification.Product),
             notification.Product.Id,
-            Name = notification.Product.RootName
-        }, notification.Product.Id, "ProductRoot", ct);
+            "ProductRoot",
+            ct);
 
     public Task HandleAsync(ProductSavedNotification notification, CancellationToken ct)
-        => DispatchAmbientAsync(Constants.WebhookTopics.ProductUpdated, notification, new
-        {
+        => DispatchAmbientAsync(
+            Constants.WebhookTopics.ProductUpdated,
+            notification,
+            BuildProductPayload(notification.Product),
             notification.Product.Id,
-            Name = notification.Product.RootName
-        }, notification.Product.Id, "ProductRoot", ct);
+            "ProductRoot",
+            ct);
 
     public Task HandleAsync(ProductDeletedNotification notification, CancellationToken ct)
         => DispatchAmbientAsync(Constants.WebhookTopics.ProductDeleted, notification, new
         {
             Id = notification.ProductId,
-            Name = notification.ProductName
+            Name = notification.ProductName,
+            DeletedAtUtc = DateTime.UtcNow
         }, notification.ProductId, "ProductRoot", ct);
 
     #endregion
@@ -313,30 +496,28 @@ public class WebhookNotificationHandler(
     #region Customers
 
     public Task HandleAsync(CustomerCreatedNotification notification, CancellationToken ct)
-        => DispatchAmbientAsync(Constants.WebhookTopics.CustomerCreated, notification, new
-        {
+        => DispatchAmbientAsync(
+            Constants.WebhookTopics.CustomerCreated,
+            notification,
+            BuildCustomerPayload(notification.Customer),
             notification.Customer.Id,
-            notification.Customer.Email,
-            notification.Customer.FirstName,
-            notification.Customer.LastName,
-            notification.Customer.DateCreated
-        }, notification.Customer.Id, "Customer", ct);
+            "Customer",
+            ct);
 
     public Task HandleAsync(CustomerSavedNotification notification, CancellationToken ct)
-        => DispatchAmbientAsync(Constants.WebhookTopics.CustomerUpdated, notification, new
-        {
+        => DispatchAmbientAsync(
+            Constants.WebhookTopics.CustomerUpdated,
+            notification,
+            BuildCustomerPayload(notification.Customer),
             notification.Customer.Id,
-            notification.Customer.Email,
-            notification.Customer.FirstName,
-            notification.Customer.LastName,
-            notification.Customer.DateUpdated
-        }, notification.Customer.Id, "Customer", ct);
+            "Customer",
+            ct);
 
     public Task HandleAsync(CustomerDeletedNotification notification, CancellationToken ct)
         => DispatchAmbientAsync(Constants.WebhookTopics.CustomerDeleted, notification, new
         {
             notification.Customer.Id,
-            notification.Customer.Email
+            DeletedAtUtc = DateTime.UtcNow
         }, notification.Customer.Id, "Customer", ct);
 
     public Task HandleAsync(CustomersMergedNotification notification, CancellationToken ct)
@@ -394,6 +575,7 @@ public class WebhookNotificationHandler(
         {
             notification.Shipment.Id,
             notification.Shipment.OrderId,
+            ShipmentType = notification.Shipment.ShipmentType.ToString(),
             PreviousStatus = notification.OldStatus.ToString(),
             NewStatus = notification.NewStatus.ToString(),
             Status = notification.Shipment.Status.ToString(),
@@ -401,7 +583,10 @@ public class WebhookNotificationHandler(
             notification.Shipment.TrackingNumber,
             notification.Shipment.TrackingUrl,
             notification.Shipment.ShippedDate,
-            notification.Shipment.ActualDeliveryDate
+            notification.Shipment.ActualDeliveryDate,
+            notification.Shipment.ReadyForPickupDate,
+            notification.Shipment.PickedUpDate,
+            notification.Shipment.PickedUpBy
         }, notification.Shipment.Id, "Shipment", token => ResolveShipmentStoreScopeTargetAsync(notification.Shipment, token), ct);
 
     #endregion
@@ -876,6 +1061,17 @@ public class WebhookNotificationHandler(
             Reason = notification.FailureReason
         }, notification.Subscription.Id, "Subscription", notification.Subscription.StoreId, ct);
 
+    public Task HandleAsync(SubscriptionTrialEndingNotification notification, CancellationToken ct)
+        => DispatchForStoreAsync(Constants.WebhookTopics.SubscriptionTrialEnding, notification, new
+        {
+            notification.Subscription.Id,
+            notification.Subscription.PlanName,
+            notification.Subscription.ProviderSubscriptionId,
+            Status = notification.Subscription.Status.ToString(),
+            notification.Subscription.TrialEndsAt,
+            notification.Subscription.CustomerId
+        }, notification.Subscription.Id, "Subscription", notification.Subscription.StoreId, ct);
+
     public Task HandleAsync(SubscriptionCancelledNotification notification, CancellationToken ct)
         => DispatchForStoreAsync(Constants.WebhookTopics.SubscriptionCancelled, notification, new
         {
@@ -916,6 +1112,392 @@ public class WebhookNotificationHandler(
 
     #endregion
 
+    #region Returns
+
+    public Task HandleAsync(ReturnRequestedNotification notification, CancellationToken ct)
+        => DispatchForStoreAsync(Constants.WebhookTopics.ReturnRequested, notification, new
+        {
+            notification.Return.Id,
+            notification.Return.RmaNumber,
+            notification.Return.InvoiceId,
+            notification.Return.CustomerId,
+            Status = notification.Return.Status.ToString(),
+            ReturnType = notification.Return.ReturnType.ToString(),
+            notification.Return.RefundAmount,
+            notification.Return.CurrencyCode,
+            ItemCount = notification.Return.LineItems?.Sum(li => li.QuantityRequested) ?? 0,
+            notification.Return.DateRequested
+        }, notification.Return.Id, "Return", notification.Return.StoreId ?? notification.Return.Invoice?.StoreId, ct);
+
+    public Task HandleAsync(ReturnApprovedNotification notification, CancellationToken ct)
+        => DispatchForStoreAsync(Constants.WebhookTopics.ReturnApproved, notification, new
+        {
+            notification.Return.Id,
+            notification.Return.RmaNumber,
+            notification.Return.InvoiceId,
+            Status = notification.Return.Status.ToString(),
+            ReturnType = notification.Return.ReturnType.ToString(),
+            notification.Return.ApprovedBy,
+            notification.Return.Carrier,
+            notification.Return.TrackingNumber,
+            notification.Return.DateApproved
+        }, notification.Return.Id, "Return", notification.Return.StoreId ?? notification.Return.Invoice?.StoreId, ct);
+
+    public Task HandleAsync(ReturnRejectedNotification notification, CancellationToken ct)
+        => DispatchForStoreAsync(Constants.WebhookTopics.ReturnRejected, notification, new
+        {
+            notification.Return.Id,
+            notification.Return.RmaNumber,
+            notification.Return.InvoiceId,
+            Status = notification.Return.Status.ToString(),
+            notification.RejectionReason,
+            notification.Return.DateRejected
+        }, notification.Return.Id, "Return", notification.Return.StoreId ?? notification.Return.Invoice?.StoreId, ct);
+
+    public Task HandleAsync(ReturnReceivedNotification notification, CancellationToken ct)
+        => DispatchForStoreAsync(Constants.WebhookTopics.ReturnReceived, notification, new
+        {
+            notification.Return.Id,
+            notification.Return.RmaNumber,
+            notification.Return.InvoiceId,
+            Status = notification.Return.Status.ToString(),
+            ReceivedQuantity = notification.Return.LineItems?.Sum(li => li.QuantityReceived) ?? 0,
+            notification.Return.RefundAmount,
+            notification.Return.CurrencyCode,
+            notification.Return.DateReceived
+        }, notification.Return.Id, "Return", notification.Return.StoreId ?? notification.Return.Invoice?.StoreId, ct);
+
+    public Task HandleAsync(ReturnRefundedNotification notification, CancellationToken ct)
+        => DispatchForStoreAsync(Constants.WebhookTopics.ReturnRefunded, notification, new
+        {
+            notification.Return.Id,
+            notification.Return.RmaNumber,
+            notification.Return.InvoiceId,
+            Status = notification.Return.Status.ToString(),
+            ReturnType = notification.Return.ReturnType.ToString(),
+            notification.RefundAmount,
+            notification.Return.RestockingFee,
+            notification.Return.CurrencyCode,
+            notification.Return.RefundAmountInStoreCurrency,
+            notification.Return.RefundPaymentId,
+            notification.Return.GiftCardId,
+            notification.Return.ExchangeInvoiceId,
+            notification.Return.DateCompleted
+        }, notification.Return.Id, "Return", notification.Return.StoreId ?? notification.Return.Invoice?.StoreId, ct);
+
+    public Task HandleAsync(ReturnStatusChangedNotification notification, CancellationToken ct)
+        => DispatchForStoreAsync(Constants.WebhookTopics.ReturnStatusChanged, notification, new
+        {
+            notification.Return.Id,
+            notification.Return.RmaNumber,
+            notification.Return.InvoiceId,
+            PreviousStatus = notification.OldStatus.ToString(),
+            NewStatus = notification.NewStatus.ToString(),
+            notification.Reason
+        }, notification.Return.Id, "Return", notification.Return.StoreId ?? notification.Return.Invoice?.StoreId, ct);
+
+    #endregion
+
+    #region Reviews
+
+    public Task HandleAsync(ReviewCreatedNotification notification, CancellationToken ct)
+        => DispatchForStoreAsync(
+            Constants.WebhookTopics.ReviewCreated,
+            notification,
+            BuildReviewPayload(notification.Review),
+            notification.Review.Id,
+            "ProductReview",
+            notification.Review.StoreId,
+            ct);
+
+    public Task HandleAsync(ReviewApprovedNotification notification, CancellationToken ct)
+        => DispatchForStoreAsync(
+            Constants.WebhookTopics.ReviewApproved,
+            notification,
+            BuildReviewPayload(notification.Review),
+            notification.Review.Id,
+            "ProductReview",
+            notification.Review.StoreId,
+            ct);
+
+    public Task HandleAsync(ReviewStatusChangedNotification notification, CancellationToken ct)
+        => DispatchForStoreAsync(Constants.WebhookTopics.ReviewStatusChanged, notification, new
+        {
+            notification.Review.Id,
+            notification.Review.ProductRootId,
+            notification.Review.CustomerId,
+            notification.Review.InvoiceId,
+            notification.Review.AuthorName,
+            notification.Review.Rating,
+            notification.Review.Title,
+            PreviousStatus = notification.OldStatus.ToString(),
+            NewStatus = notification.NewStatus.ToString(),
+            Status = notification.Review.Status.ToString(),
+            IsVerifiedPurchase = notification.Review.IsVerifiedBuyer,
+            notification.Review.DateUpdatedUtc
+        }, notification.Review.Id, "ProductReview", notification.Review.StoreId, ct);
+
+    public Task HandleAsync(ReviewRepliedNotification notification, CancellationToken ct)
+        => DispatchForStoreAsync(Constants.WebhookTopics.ReviewReplied, notification, new
+        {
+            notification.Review.Id,
+            notification.Review.ProductRootId,
+            notification.Review.AuthorName,
+            notification.Review.Rating,
+            notification.Review.Title,
+            notification.Review.MerchantReply,
+            notification.Review.MerchantReplyAuthorName,
+            DateRepliedUtc = notification.Review.MerchantReplyDateUtc,
+            notification.Review.DateUpdatedUtc
+        }, notification.Review.Id, "ProductReview", notification.Review.StoreId, ct);
+
+    public Task HandleAsync(ReviewDeletedNotification notification, CancellationToken ct)
+        => DispatchForStoreAsync(Constants.WebhookTopics.ReviewDeleted, notification, new
+        {
+            Id = notification.ReviewId,
+            notification.ProductRootId,
+            PreviousStatus = notification.PreviousStatus.ToString(),
+            DeletedAtUtc = DateTime.UtcNow
+        }, notification.ReviewId, "ProductReview", notification.StoreId, ct);
+
+    #endregion
+
+    #region Rich Payload Builders
+
+    private static object BuildOrderPayload(Accounting.Models.Order order) => new
+    {
+        order.Id,
+        order.InvoiceId,
+        InvoiceNumber = order.Invoice?.InvoiceNumber,
+        StoreId = order.StoreId ?? order.Invoice?.StoreId,
+        order.WarehouseId,
+        order.Status,
+        StatusName = order.Status.ToString(),
+        FulfillmentType = order.FulfillmentType.ToString(),
+        order.ShippingOptionId,
+        order.ShippingProviderKey,
+        order.ShippingServiceCode,
+        order.ShippingServiceName,
+        order.ShippingCost,
+        order.ShippingCostInStoreCurrency,
+        CurrencyCode = order.Invoice?.CurrencyCode,
+        CustomStatusAlias = order.CustomOrderStatus?.Alias,
+        order.RequestedDeliveryDate,
+        order.CancellationReason,
+        order.DateCreated,
+        order.DateUpdated,
+        LineItems = order.LineItems?.Select(li => new
+        {
+            li.Id,
+            li.ProductId,
+            li.Sku,
+            li.Name,
+            li.Quantity,
+            li.Amount,
+            li.AmountInStoreCurrency,
+            li.Cost,
+            li.TaxRate,
+            li.IsTaxable,
+            LineItemType = li.LineItemType.ToString()
+        }).ToList() ?? [],
+        Shipments = order.Shipments?.Select(s => new
+        {
+            s.Id,
+            Status = s.Status.ToString(),
+            ShipmentType = s.ShipmentType.ToString(),
+            s.Carrier,
+            s.TrackingNumber,
+            s.TrackingUrl,
+            s.ShippedDate,
+            s.ActualDeliveryDate
+        }).ToList() ?? [],
+        Customer = order.Invoice == null ? null : new
+        {
+            order.Invoice.CustomerId,
+            Email = order.Invoice.BillingAddress?.Email,
+            BillingName = order.Invoice.BillingAddress?.Name
+        }
+    };
+
+    private static object BuildOrderSummary(Accounting.Models.Order order) => new
+    {
+        order.Id,
+        order.InvoiceId,
+        InvoiceNumber = order.Invoice?.InvoiceNumber,
+        order.WarehouseId,
+        order.Status,
+        StatusName = order.Status.ToString(),
+        FulfillmentType = order.FulfillmentType.ToString(),
+        order.ShippingCost,
+        LineItemCount = order.LineItems?.Sum(li => li.Quantity) ?? 0
+    };
+
+    private static object BuildInvoicePayload(Accounting.Models.Invoice invoice) => new
+    {
+        invoice.Id,
+        invoice.InvoiceNumber,
+        invoice.StoreId,
+        invoice.CustomerId,
+        invoice.Channel,
+        Source = invoice.Source?.Type,
+        invoice.PurchaseOrder,
+        invoice.CurrencyCode,
+        invoice.StoreCurrencyCode,
+        invoice.SubTotal,
+        invoice.SubTotalInStoreCurrency,
+        invoice.Discount,
+        invoice.DiscountInStoreCurrency,
+        invoice.Tax,
+        invoice.TaxInStoreCurrency,
+        ShippingTotal = invoice.Orders?.Sum(o => o.ShippingCost) ?? 0m,
+        invoice.Total,
+        invoice.TotalInStoreCurrency,
+        invoice.PricingExchangeRate,
+        invoice.PricesIncludeTax,
+        invoice.MarketId,
+        invoice.Culture,
+        invoice.IsCancelled,
+        invoice.IsArchived,
+        invoice.Tags,
+        invoice.CustomerNote,
+        invoice.DeliveryInstructions,
+        invoice.IsGift,
+        invoice.UtmSource,
+        invoice.UtmMedium,
+        invoice.UtmCampaign,
+        BillingAddress = BuildAddressPayload(invoice.BillingAddress),
+        ShippingAddress = BuildAddressPayload(invoice.ShippingAddress),
+        Orders = invoice.Orders?.Select(o => new
+        {
+            o.Id,
+            o.WarehouseId,
+            o.Status,
+            StatusName = o.Status.ToString(),
+            FulfillmentType = o.FulfillmentType.ToString(),
+            o.ShippingCost,
+            LineItems = o.LineItems?.Select(li => new
+            {
+                li.Id,
+                li.ProductId,
+                li.Sku,
+                li.Name,
+                li.Quantity,
+                li.Amount,
+                li.TaxRate,
+                LineItemType = li.LineItemType.ToString()
+            }).ToList() ?? []
+        }).ToList() ?? [],
+        invoice.DateCreated,
+        invoice.DateUpdated
+    };
+
+    private static object? BuildAddressPayload(Locality.Models.Address? address) =>
+        address == null
+            ? null
+            : new
+            {
+                address.Name,
+                address.Company,
+                address.AddressOne,
+                address.AddressTwo,
+                address.TownCity,
+                CountyState = address.CountyState?.Name,
+                RegionCode = address.CountyState?.RegionCode,
+                address.PostalCode,
+                address.Country,
+                address.CountryCode,
+                address.Email,
+                address.Phone
+            };
+
+    private static object BuildProductPayload(Products.Models.ProductRoot product) => new
+    {
+        product.Id,
+        Name = product.RootName,
+        product.RootUrl,
+        Status = product.Status.ToString(),
+        product.Vendor,
+        product.ProductTypeId,
+        product.TaxGroupId,
+        product.IsDigitalProduct,
+        product.AllowExternalCarrierShipping,
+        product.PublishAtUtc,
+        product.UnpublishAtUtc,
+        Tags = product.ProductRootTags?
+            .Where(t => t.ProductTag != null && !string.IsNullOrWhiteSpace(t.ProductTag.Name))
+            .Select(t => t.ProductTag!.Name)
+            .ToList() ?? [],
+        Collections = product.Collections?
+            .Select(c => new { c.Id, c.Name, c.Slug })
+            .ToList() ?? [],
+        Variants = product.Products?.Select(v => new
+        {
+            v.Id,
+            v.Sku,
+            v.Name,
+            v.Url,
+            v.Price,
+            v.PreviousPrice,
+            v.OnSale,
+            v.SaleStartUtc,
+            v.SaleEndUtc,
+            v.CostOfGoods,
+            v.Gtin,
+            v.HsCode,
+            v.AvailableForPurchase,
+            v.CanPurchase,
+            IsDefault = v.Default,
+            v.IsPreOrder,
+            v.ExpectedReleaseDateUtc
+        }).ToList() ?? []
+    };
+
+    private static object BuildCustomerPayload(Customers.Models.Customer customer) => new
+    {
+        customer.Id,
+        customer.Email,
+        customer.FirstName,
+        customer.LastName,
+        customer.Phone,
+        customer.MemberKey,
+        customer.AcceptsMarketing,
+        MarketingOptInLevel = customer.MarketingOptInLevel.ToString(),
+        customer.TaxExempt,
+        customer.TaxExemptionNumber,
+        customer.HasAccountTerms,
+        customer.PaymentTermsDays,
+        customer.CreditLimit,
+        customer.IsFlagged,
+        customer.PreferredCulture,
+        customer.Tags,
+        customer.IsAnonymized,
+        customer.DateCreated,
+        customer.DateUpdated
+    };
+
+    private static object BuildReviewPayload(Reviews.Models.ProductReview review) => new
+    {
+        review.Id,
+        review.ProductRootId,
+        review.ProductId,
+        review.CustomerId,
+        review.InvoiceId,
+        review.AuthorName,
+        review.Rating,
+        review.Title,
+        review.Body,
+        Status = review.Status.ToString(),
+        IsVerifiedPurchase = review.IsVerifiedBuyer,
+        review.MerchantReply,
+        review.MerchantReplyAuthorName,
+        DateRepliedUtc = review.MerchantReplyDateUtc,
+        review.DateReviewedUtc,
+        review.DateCreatedUtc,
+        review.DateUpdatedUtc
+    };
+
+    #endregion
+
     private async Task<(Guid StoreId, string? StoreKey, bool IsDefault)?> ResolveEntityStoreScopeTargetAsync(Guid? entityStoreId, CancellationToken ct)
     {
         if (storeContext == null)
@@ -947,7 +1529,7 @@ public class WebhookNotificationHandler(
             return Task.FromResult<(Guid StoreId, string? StoreKey, bool IsDefault)?>(null);
         }
 
-        if (storeContext.IsAllStoresScope)
+        if (storeContext.IsAllStoresScope || storeContext.CurrentStoreId == Guid.Empty)
         {
             return ResolveEntityStoreScopeTargetAsync(null, ct);
         }

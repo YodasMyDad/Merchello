@@ -10,6 +10,7 @@ using Merchello.Core.GiftCards.Extensions;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Models;
+using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Products.Extensions;
@@ -19,6 +20,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Subscriptions.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
@@ -36,7 +38,8 @@ public class CustomerAccountService(
     IProductService? productService = null,
     ICheckoutService? checkoutService = null,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : ICustomerAccountService
+    IMerchelloMultiStoreService? multiStoreService = null,
+    ISellingPlanService? sellingPlanService = null) : ICustomerAccountService
 {
     public async Task<CustomerProfileDto?> GetProfileAsync(Guid customerId, CancellationToken ct = default)
     {
@@ -70,6 +73,8 @@ public class CustomerAccountService(
                 .Sum(r => r.Total),
             storeCurrency);
 
+        var storeDecimals = currencyService.GetDecimalPlaces(storeCurrency);
+
         return new CustomerProfileDto
         {
             Id = customer.Id,
@@ -77,10 +82,13 @@ public class CustomerAccountService(
             FirstName = customer.FirstName,
             LastName = customer.LastName,
             AcceptsMarketing = customer.AcceptsMarketing,
+            AcceptsMarketingUpdatedAtUtc = customer.AcceptsMarketingUpdatedAtUtc,
+            MarketingConsentSource = customer.MarketingConsentSource,
+            MarketingOptInLevel = customer.MarketingOptInLevel,
             DateCreated = customer.DateCreated,
             OrderCount = invoiceTotals.Count,
             TotalSpent = totalSpent,
-            FormattedTotalSpent = currencyService.FormatWithSymbol(totalSpent, storeSymbol)
+            FormattedTotalSpent = currencyService.FormatWithSymbol(totalSpent, storeSymbol, storeDecimals)
         };
     }
 
@@ -97,12 +105,18 @@ public class CustomerAccountService(
             return result;
         }
 
+        var hasMarketingChange = dto.AcceptsMarketing.HasValue || dto.CancelPendingMarketingConfirmation == true;
         var updateResult = await customerService.UpdateAsync(new UpdateCustomerParameters
         {
             Id = customerId,
             FirstName = dto.FirstName ?? existing.FirstName,
             LastName = dto.LastName ?? existing.LastName,
-            AcceptsMarketing = dto.AcceptsMarketing ?? existing.AcceptsMarketing
+            AcceptsMarketing = dto.AcceptsMarketing,
+            CancelPendingMarketingConfirmation = dto.CancelPendingMarketingConfirmation ?? false,
+            MarketingConsentSource = hasMarketingChange
+                ? Constants.MarketingConsentSources.AccountPortal
+                : null,
+            HonorDoubleOptIn = dto.AcceptsMarketing == true
         }, ct);
 
         if (!updateResult.Success)
@@ -174,17 +188,20 @@ public class CustomerAccountService(
                 .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.GiftCard)
                 .Sum(li => Math.Max(0, li.Quantity));
 
+            var decimals = currencyService.GetDecimalPlaces(inv.CurrencyCode);
+
             return new CustomerOrderListItemDto
             {
                 Id = inv.Id,
                 InvoiceNumber = inv.InvoiceNumber,
                 DateCreated = inv.DateCreated,
                 Total = inv.Total,
-                FormattedTotal = currencyService.FormatWithSymbol(inv.Total, inv.CurrencySymbol),
+                FormattedTotal = currencyService.FormatWithSymbol(inv.Total, inv.CurrencySymbol, decimals),
                 CurrencyCode = inv.CurrencyCode,
                 CurrencySymbol = inv.CurrencySymbol,
                 PaymentStatus = payStatus.StatusDisplay,
                 FulfillmentStatus = ResolveFulfillmentSummary(orderList),
+                IsCancelled = inv.IsCancelled,
                 ItemCount = itemCount
             };
         }).ToList();
@@ -235,6 +252,7 @@ public class CustomerAccountService(
 
         var orders = invoice.Orders ?? [];
         var shippingTotal = orders.Sum(o => o.ShippingCost);
+        var decimals = currencyService.GetDecimalPlaces(invoice.CurrencyCode);
         var lineItems = orders
             .SelectMany(o => o.LineItems ?? [])
             .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon or LineItemType.GiftCard)
@@ -256,8 +274,8 @@ public class CustomerAccountService(
                     Quantity = li.Quantity,
                     UnitPrice = li.Amount,
                     Total = lineTotal,
-                    FormattedUnitPrice = currencyService.FormatWithSymbol(li.Amount, invoice.CurrencySymbol),
-                    FormattedTotal = currencyService.FormatWithSymbol(lineTotal, invoice.CurrencySymbol),
+                    FormattedUnitPrice = currencyService.FormatWithSymbol(li.Amount, invoice.CurrencySymbol, decimals),
+                    FormattedTotal = currencyService.FormatWithSymbol(lineTotal, invoice.CurrencySymbol, decimals),
                     ImageUrl = imageUrl
                 };
             })
@@ -281,6 +299,19 @@ public class CustomerAccountService(
             .ToList();
 
         var paymentFee = invoice.PaymentFee ?? 0m;
+        var selfServiceReturnsEnabled = true;
+        if (storeSettingsService != null)
+        {
+            var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+            selfServiceReturnsEnabled = runtimeSettings.Returns?.EnableCustomerSelfServiceReturns ?? true;
+        }
+
+        var canRequestReturn =
+            selfServiceReturnsEnabled &&
+            !invoice.IsCancelled &&
+            payStatus.TotalPaid > 0m &&
+            payStatus.Status != InvoicePaymentStatus.ChargedBack &&
+            payStatus.Status != InvoicePaymentStatus.Refunded;
 
         return new CustomerOrderDetailDto
         {
@@ -298,14 +329,17 @@ public class CustomerAccountService(
             Total = invoice.Total,
             CurrencyCode = invoice.CurrencyCode,
             CurrencySymbol = invoice.CurrencySymbol,
-            FormattedSubTotal = currencyService.FormatWithSymbol(invoice.SubTotal, invoice.CurrencySymbol),
-            FormattedDiscount = currencyService.FormatWithSymbol(invoice.Discount, invoice.CurrencySymbol),
-            FormattedShipping = currencyService.FormatWithSymbol(shippingTotal, invoice.CurrencySymbol),
-            FormattedPaymentFee = currencyService.FormatWithSymbol(paymentFee, invoice.CurrencySymbol),
-            FormattedTax = currencyService.FormatWithSymbol(invoice.Tax, invoice.CurrencySymbol),
-            FormattedTotal = currencyService.FormatWithSymbol(invoice.Total, invoice.CurrencySymbol),
+            FormattedSubTotal = currencyService.FormatWithSymbol(invoice.SubTotal, invoice.CurrencySymbol, decimals),
+            FormattedDiscount = currencyService.FormatWithSymbol(invoice.Discount, invoice.CurrencySymbol, decimals),
+            FormattedShipping = currencyService.FormatWithSymbol(shippingTotal, invoice.CurrencySymbol, decimals),
+            FormattedPaymentFee = currencyService.FormatWithSymbol(paymentFee, invoice.CurrencySymbol, decimals),
+            FormattedTax = currencyService.FormatWithSymbol(invoice.Tax, invoice.CurrencySymbol, decimals),
+            FormattedTotal = currencyService.FormatWithSymbol(invoice.Total, invoice.CurrencySymbol, decimals),
             PaymentStatus = payStatus.StatusDisplay,
             FulfillmentStatus = ResolveFulfillmentSummary(orders),
+            IsCancelled = invoice.IsCancelled,
+            SelfServiceReturnsEnabled = selfServiceReturnsEnabled,
+            CanRequestReturn = canRequestReturn,
             Shipments = shipments
         };
     }
@@ -389,6 +423,20 @@ public class CustomerAccountService(
                 continue;
             }
 
+            if (sellingPlanService != null)
+            {
+                var spResolution = await sellingPlanService.ResolveSellingPlanForProductAsync(
+                    product.ProductRootId,
+                    sellingPlanId: null,
+                    preloadedProductRoot: product.ProductRoot,
+                    ct);
+                if (!spResolution.IsValid)
+                {
+                    unavailable.Add(item.Name);
+                    continue;
+                }
+            }
+
             var errorsBefore = basket.Errors.Count;
             var qtyBefore = basket.LineItems
                 .Where(li => li.ProductId == product.Id)
@@ -457,7 +505,21 @@ public class CustomerAccountService(
                 CurrencyCode = c.CurrencyCode,
                 FormattedBalance = currencyService.FormatWithSymbol(c.CurrentBalance, currencyInfo.Symbol, currencyInfo.DecimalPlaces),
                 Status = c.Status.GetStatusLabel(),
-                ExpirationDate = c.ExpirationDate
+                ExpirationDate = c.ExpirationDate,
+                CardType = c.CardType,
+                CardTypeLabel = c.CardType switch
+                {
+                    GiftCards.Models.GiftCardType.StoreCredit => "Store Credit",
+                    GiftCards.Models.GiftCardType.Physical => "Physical",
+                    _ => "Digital"
+                },
+                IsReloadable = c.IsReloadable,
+                HasPin = !string.IsNullOrWhiteSpace(c.PinHash),
+                EligibleForOneClickCheckout = c.CardType == GiftCards.Models.GiftCardType.StoreCredit &&
+                    c.Status == GiftCards.Models.GiftCardStatus.Active &&
+                    c.CurrentBalance > 0m &&
+                    string.IsNullOrWhiteSpace(c.PinHash) &&
+                    (!c.ExpirationDate.HasValue || c.ExpirationDate.Value > DateTime.UtcNow)
             };
         }).ToList();
     }

@@ -4,10 +4,16 @@ import type { OrderListItemDto } from "@orders/types/order.types.js";
 export interface MarkAsPaidModalData {
   /** The invoices to mark as paid */
   invoices: OrderListItemDto[];
-  /** Currency code for formatting */
+  /** Currency code for formatting the combined total */
   currencyCode: string;
+  /** Store reporting currency code */
+  storeCurrencyCode?: string;
   /** Pre-calculated total balance due across all invoices */
   totalBalanceDue: number;
+  /** True when the combined total is an approximate store-currency equivalent */
+  isApproximate?: boolean;
+  /** True when mixed-currency invoices lack store-currency conversion amounts */
+  hasUnconvertedMultiCurrency?: boolean;
 }
 
 export interface MarkAsPaidModalValue {

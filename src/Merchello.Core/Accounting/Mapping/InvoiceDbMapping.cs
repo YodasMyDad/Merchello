@@ -108,6 +108,27 @@ public class InvoiceDbMapping : IEntityTypeConfiguration<Invoice>
         builder.Property(x => x.CancellationReason).HasMaxLength(1000);
         builder.Property(x => x.CancelledBy).HasMaxLength(200);
 
+        // Order ops: tags, archiving, and checkout notes / gift mode (additive nullable/defaulted)
+        builder.Property(x => x.TagsJson).IsRequired(false);
+        builder.Property(x => x.IsArchived).HasDefaultValue(false);
+        builder.Property(x => x.ArchivedAtUtc).IsRequired(false);
+        builder.Property(x => x.CustomerNote).HasMaxLength(2000);
+        builder.Property(x => x.DeliveryInstructions).HasMaxLength(1000);
+        builder.Property(x => x.IsGift).HasDefaultValue(false);
+        builder.Property(x => x.GiftMessage).HasMaxLength(1000);
+
+        // Marketing / order attribution (additive nullable columns)
+        builder.Property(x => x.UtmSource).HasMaxLength(200);
+        builder.Property(x => x.UtmMedium).HasMaxLength(200);
+        builder.Property(x => x.UtmCampaign).HasMaxLength(200);
+        builder.Property(x => x.UtmTerm).HasMaxLength(200);
+        builder.Property(x => x.UtmContent).HasMaxLength(200);
+        builder.Property(x => x.ClickId).HasMaxLength(300);
+        builder.Property(x => x.ReferringSite).HasMaxLength(1000);
+        builder.Property(x => x.LandingPage).HasMaxLength(1000);
+        builder.HasIndex(x => x.UtmSource).HasFilter("[UtmSource] IS NOT NULL");
+        builder.HasIndex(x => x.UtmCampaign).HasFilter("[UtmCampaign] IS NOT NULL");
+
         // Payment due date for account customers
         builder.Property(x => x.DueDate).IsRequired(false);
         builder.HasIndex(x => x.DueDate).HasFilter("[DueDate] IS NOT NULL");
@@ -116,6 +137,7 @@ public class InvoiceDbMapping : IEntityTypeConfiguration<Invoice>
         // Indexes for efficient filtering
         builder.HasIndex(x => x.IsDeleted);
         builder.HasIndex(x => x.IsCancelled);
+        builder.HasIndex(x => x.IsArchived);
         builder.HasIndex(x => x.CurrencyCode);
         builder.HasIndex(x => x.DateCreated);
         builder.HasIndex(x => x.CustomerId);

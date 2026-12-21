@@ -20,12 +20,15 @@ Merchello creates and matches customers automatically at checkout (no storefront
 
 ## Checkout Auto-Creation and Member Linking
 
-During checkout, [`ICustomerService.GetOrCreateByEmailAsync()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Customers/Services/Interfaces/ICustomerService.cs#L61) looks up the normalized lowercase billing email:
+During checkout, [`ICustomerService.GetOrCreateByEmailAsync()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Customers/Services/Interfaces/ICustomerService.cs) looks up the normalized lowercase billing email:
 
-- **Existing customer:** links the new invoice, backfills `FirstName`/`LastName` from `BillingAddress.Name` if empty, and ratchets `AcceptsMarketing` upward (`false → true` only; never downgrades).
-- **New customer:** creates a record from the billing email and address so guest checkout works out of the box.
+- **Existing customer:** links the new invoice, backfills `FirstName`/`LastName` from `BillingAddress.Name` if empty, and updates `AcceptsMarketing` only when an explicit marketing preference is submitted (respecting both opt-in and explicit opt-out, while preserving existing consent when omitted on non-consent flows such as sign-in, manual/draft orders, or express checkout without a checkbox). Also stamps `AcceptsMarketingUpdatedAtUtc`, `MarketingConsentSource`, and `MarketingOptInLevel`.
+- **New customer:** creates a record from the billing email and address so guest checkout works out of the box. When **Require Marketing Double Opt-In** (`Checkout.RequireMarketingDoubleOptIn`, default `false`) is enabled in **Merchello → Configuration → Store Settings → Checkout**, storefront opt-ins stay in `PendingConfirmation` (`AcceptsMarketing = false`) until confirmed via the signed email link (`/marketing/confirm`).
 
 Merchello `Customer` (buyer record: invoices, tags, segments, saved payment methods, B2B terms) and Umbraco `Member` (site login) are separate entities. Link them optionally via `Customer.MemberKey` to power logged-in order history and saved payment methods.
+
+!!! warning "Guest-to-Member auto-linking security invariant"
+    Unverified checkout account creation or sign-in **never** auto-links an unlinked guest `Customer` that already has prior history or privileged attributes (non-deleted invoices, saved addresses, saved payment methods, subscriptions, or `TaxExempt` status), enforced fail-closed via `ICustomerService.HasCustomerHistoryAsync(customerId, ct)`. Inside checkout member creation, Merchello uses `ICustomerService.HasCustomerHistoryOutsideCheckoutAsync(customerId, checkoutBasketId, ct)`, which ignores only the current basket's own unpaid, payment-free invoice (created when an embedded payment form loads) while still blocking auto-linking if any other invoice or any payment record exists. To let migrated or historical guest shoppers claim an existing record safely, send a signed single-use **Account Activation Invite** below.
 
 ## Storefront Lookup
 
@@ -48,16 +51,24 @@ public class AccountController(ICustomerService customerService)
 | `GetByMemberKeyAsync(memberKey)` | Lookup linked to an Umbraco Member |
 | `GetByIdAsync(customerId)` | Lookup by Merchello customer ID |
 | `GetOrCreateByEmailAsync(parameters)` | Checkout lookup-or-create (called by checkout pipeline; avoid calling directly from storefront views) |
+| `ConfirmMarketingOptInAsync(token)` | Validates a 7-day signed double-opt-in token and activates `AcceptsMarketing = true` (`ConfirmedOptIn`) |
 
 !!! warning "Keep storefront controllers read-only"
     Mutation methods (`CreateAsync`, `UpdateAsync`, `DeleteAsync`, tag/account updates) return `CrudResult<T>` and belong in backoffice workflows (`/umbraco/api/v1/customers*`), not public storefront controllers.
 
 ## Backoffice Capabilities
 
-Manage customer records in **Merchello > Customers** or via `/umbraco/api/v1/customers`:
+Manage customer records in **Merchello → Sales → Customers** or via `/umbraco/api/v1/customers`:
 
-- **Manual creation & editing:** Create customers (`POST /umbraco/api/v1/customers`) or update contact details, `Tags`, `IsFlagged`, `AcceptsMarketing`, `Notes`, and `MemberKey` links (`PUT /umbraco/api/v1/customers/{id}`).
-- **B2B account terms & tax exemptions:** Configure `HasAccountTerms`, `PaymentTermsDays`, soft `CreditLimit` warnings (orders still proceed if exceeded), and B2B tax exemption flags (`TaxExempt`, `TaxExemptionNumber` forwarded to tax providers during checkout and invoicing; see [Tax Overview](../tax/tax-overview.md#customer-tax-exemptions)).
+- **Customers list cockpit:** Inspect **Lifetime spend (LTV)**, **Location**, **Marketing status**, **Tags**, **Account terms / Tax exempt**, **Orders**, and **Created** columns; sort by Name, Email, Orders, Lifetime spend, or Created; filter by Marketing status, Tag, Segment, Country, Flagged, Tax exempt, Account terms, **Member account** (`Linked account` / `No account` via `hasMemberAccount`), and Anonymised status; and execute built-in bulk actions (bulk add/remove tags, bulk add/remove manual segment membership, **Send activation invites**, and formula-safe CSV export of selected or filtered rows via `POST /umbraco/api/v1/customers/export`).
+- **Migrated Customer Account Activation:** Invite unlinked or migrated customers to set a password and securely claim their imported `Customer` record and order history via **Send activation invites** in **Merchello → Sales → Customers**, the bulk selection bar, Customer Detail (**Linked member** panel), or **Merchello → Catalog & Marketing → Import & Export → Store Migration Studio** (`GET /umbraco/api/v1/customers/account-activation/summary`, `POST /umbraco/api/v1/customers/account-activation/send`, `POST /umbraco/api/v1/customers/{id}/send-account-activation`):
+  - **Signed single-use invites & email:** Issues ASP.NET Data Protection-signed tokens (`Merchello.CustomerAccountActivation.v1`) backed by a single-use SHA-256 nonce hash (resending supersedes prior links), defaulting to **`7` days** expiry (configurable **`1–30` days**). Delivered via the `customer.account_activation` topic and built-in starter template **`CustomerAccountActivation.cshtml`**.
+  - **Batch caps:** Explicit selection accepts up to **`200`** customers per request (`MaxExplicitCustomerBatchSize`); segment or store-wide waves send up to **`500`** eligible customers per run (`MaxWaveBatchSize`, returning `hasMoreEligible` for subsequent waves).
+  - **Storefront redemption & protections:** Rendered by `CustomerAccountActivationController` using the `Checkout/ActivateAccount.cshtml` view (`<merchello-account-activation>`) at `/account/activate` (and store-prefixed `/{storePrefix}/account/activate`). `GET` performs read-only token validation without consuming the nonce (safe for email link scanners), `POST` enforces `[ValidateAntiForgeryToken]` and password complexity checks before creating/linking the Umbraco Member, both responses send `Cache-Control: no-store` and `Referrer-Policy: no-referrer`, and per-IP rate limits enforce **`20`/min on `GET`** (`account-activate-page:{ip}`) and **`10`/min on `POST`** (`account-activate-submit:{ip}`), with full GDPR DSAR/erasure hygiene and zero weakening of `HasCustomerHistoryAsync`.
+- **Unified Customer Detail workspace:** Click any customer row to open the routable Customer Detail workspace (`edit/customers/customer/:id`, backed by `GET /umbraco/api/v1/customers/{id}/detail` and `ICustomerProfileService`) organized into three tabs:
+  - **Profile & orders:** Lifetime spend (LTV), Average Order Value (AOV), order count, outstanding balance & store credit KPIs, paginated order history table, full Saved Addresses CRUD (`POST`/`PUT`/`DELETE /umbraco/api/v1/customers/{id}/addresses` with Country + Region dropdowns), internal notes, tags, active segments, and editable contact, **Preferred language / culture** (`PreferredCulture`), marketing consent (with pending double-opt-in resend/cancel), `IsFlagged`, B2B account terms (`HasAccountTerms`, `PaymentTermsDays`, soft `CreditLimit`), tax exemption (`TaxExempt`, `TaxExemptionNumber`), and the **Privacy & lifecycle** sidebar card (DSAR, Anonymise/Erase, Merge).
+  - **Billing & commerce:** Vaulted saved payment methods (with provider revocation via `DELETE /umbraco/api/v1/customers/{id}/payment-methods/{paymentMethodId}`, requiring `Merchello.Customers.Erase`), gift cards & store credit balances (masked codes only), subscriptions, and abandoned checkouts.
+  - **Emails & consent:** Marketing consent audit history (`AuditTrailEntries` with `Source == "MarketingConsent"`) and exact-match outbound email delivery log.
 - **Customer merging & GDPR privacy:** Deduplicate guest/member accounts with atomic merging, download GDPR DSAR data packages, delete zero-history customers, or execute Right-to-Erasure PII anonymization while preserving financial/tax records. See [GDPR, Privacy & Customer Merging](gdpr-and-privacy.md).
 
 ## Customer Segments
@@ -84,19 +95,20 @@ Customer Segments group buyers in the backoffice to target discounts and promoti
 
 ### Criteria Fields (Automated Segments)
 
-Rules target fields from [`SegmentCriteriaField.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Customers/Models/SegmentCriteriaField.cs):
+Rules target 24 fields from [`SegmentCriteriaField.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Customers/Models/SegmentCriteriaField.cs) with rich backoffice editors (populated Country/Collection/Culture/Currency dropdowns, Tag & Channel autocomplete, Yes/No boolean selectors, and zero-GUID Product Picker):
 
 | Category | Fields |
 | --- | --- |
-| Order metrics | `OrderCount`, `TotalSpend`, `AverageOrderValue`, `FirstOrderDate`, `LastOrderDate`, `DaysSinceLastOrder` |
-| Customer properties | `DateCreated`, `Email`, `Country` |
-| Custom | `Tag` |
+| Order metrics & context | `OrderCount`, `TotalSpend`, `AverageOrderValue`, `FirstOrderDate`, `LastOrderDate`, `DaysSinceLastOrder`, `OrderCurrency`, `OrderChannel` |
+| Purchase history | `PurchasedProduct`, `PurchasedSku`, `PurchasedCollection` |
+| Customer profile & B2B | `DateCreated`, `Email`, `CountryCode` *(replaces legacy `Country` text field, which stays supported for existing segments)*, `Tag`, `PreferredCulture`, `IsRegisteredMember`, `TaxExempt`, `HasAccountTerms`, `IsFlagged` |
+| Engagement | `AcceptsMarketing`, `HasActiveSubscription`, `HasAbandonedCheckout` |
 
-Rules combine via `SegmentMatchMode` (`All` = AND, `Any` = OR) and `SegmentCriteriaOperator` (`Equals`, `NotEquals`, `GreaterThan`, `GreaterThanOrEqual`, `LessThan`, `LessThanOrEqual`, `Between`, `Contains`, `NotContains`, `StartsWith`, `EndsWith`, `IsEmpty`, `IsNotEmpty`). Only `IsActive = true` segments evaluate; built-in `IsSystemSegment = true` segments cannot be deleted.
+Rules combine via `SegmentMatchMode` (`All` = AND, `Any` = OR) and `SegmentCriteriaOperator` (`Equals`, `NotEquals`, `GreaterThan`, `GreaterThanOrEqual`, `LessThan`, `LessThanOrEqual`, `Between`, `Contains`, `NotContains`, `StartsWith`, `EndsWith`, `IsEmpty`, `IsNotEmpty`). Automated segments support **live pre-save preview** (`POST /umbraco/api/v1/customer-segments/preview`) with KPI statistics and clickable customer profile rows before saving, plus **1-click CSV export** (`GET /umbraco/api/v1/customer-segments/{id}/export`) from both the Segments list and Segment Detail header for ESP or CRM sync. Only `IsActive = true` segments evaluate; built-in `IsSystemSegment = true` segments cannot be deleted.
 
 ### Storefront Discount Evaluation
 
-No storefront segment API calls are needed. When a discount uses `DiscountEligibilityType.CustomerSegments` ([Segment Targeting](../discounts/discounts-overview.md#segment-targeting)), the discount engine checks [`ICustomerSegmentService.IsCustomerInSegmentAsync(segmentId, customerId, ct)`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Customers/Services/Interfaces/ICustomerSegmentService.cs#L76), handling both manual DB checks and automated criteria evaluation transparently.
+No storefront segment API calls are needed. When a discount uses `DiscountEligibilityType.CustomerSegments` ([Segment Targeting](../discounts/discounts-overview.md#segment-targeting)), the discount engine checks [`ICustomerSegmentService.IsCustomerInSegmentAsync(segmentId, customerId, ct)`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Customers/Services/Interfaces/ICustomerSegmentService.cs), handling both manual DB checks and automated criteria evaluation transparently.
 
 ## Related Topics
 

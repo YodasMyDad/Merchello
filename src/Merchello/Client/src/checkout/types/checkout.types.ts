@@ -61,6 +61,17 @@ export interface CheckoutLineItemDto {
   isSubscription?: boolean;
   subscriptionBillingInterval?: string | null;
   subscriptionBillingIntervalCount?: number | null;
+  subscriptionTrialDays?: number | null;
+  sellingPlanId?: string | null;
+  sellingPlanName?: string | null;
+  isZeroUpfrontTrial?: boolean;
+  displayRecurringUnitPrice?: number | null;
+  formattedDisplayRecurringUnitPrice?: string | null;
+  displayRecurringLineTotal?: number | null;
+  formattedDisplayRecurringLineTotal?: string | null;
+  isBackorder?: boolean;
+  isPreOrder?: boolean;
+  expectedReleaseDateUtc?: string | null;
 }
 
 export interface AppliedDiscountDto {
@@ -76,10 +87,26 @@ export interface AppliedGiftCardDto {
   giftCardId: string;
   maskedCode: string;
   currencyCode: string;
+  cardType?: "Standard" | "StoreCredit" | string;
+  isStoreCredit?: boolean;
   appliedAmount: number;
   formattedAppliedAmount: string;
   availableBalance: number;
   formattedAvailableBalance: string;
+}
+
+export interface AvailableStoreCreditDto {
+  totalBalance: number;
+  formattedTotalBalance: string;
+  currencyCode: string;
+  cardCount: number;
+  appliedAmount: number;
+  formattedAppliedAmount: string;
+  remainingAvailableBalance: number;
+  formattedRemainingAvailableBalance: string;
+  isApplied: boolean;
+  canApply: boolean;
+  unavailableReason?: string | null;
 }
 
 export interface GiftCardCheckoutResultDto {
@@ -91,6 +118,7 @@ export interface GiftCardCheckoutResultDto {
   remainingBalanceDue: number;
   formattedRemainingBalanceDue: string;
   isFullyCoveredByGiftCards: boolean;
+  availableStoreCredit?: AvailableStoreCreditDto | null;
 }
 
 export interface SavedCustomerAddressDto {
@@ -163,6 +191,7 @@ export interface CheckoutBasketDto {
   billingAddress?: Partial<AddressDto> | null;
   shippingAddress?: Partial<AddressDto> | null;
   appliedDiscounts: AppliedDiscountDto[];
+  pendingDiscountCode?: string | null;
   errors: BasketErrorDto[];
   warnings?: string[];
   isEmpty: boolean;
@@ -177,6 +206,13 @@ export interface ShippingGroupLineItemDto {
   quantity: number;
   amount: number;
   formattedAmount: string;
+}
+
+export interface WarehousePickupHoursEntryDto {
+  dayOfWeek: number;
+  isOpen: boolean;
+  openTime?: string | null;
+  closeTime?: string | null;
 }
 
 export interface CheckoutShippingOptionDto {
@@ -201,6 +237,15 @@ export interface CheckoutShippingOptionDto {
   nextDayCutOffTime?: string | null;
   allowedDaysOfWeek?: string | null;
   isDeliveryDateGuaranteed: boolean;
+  isLocalPickup?: boolean;
+  pickupWarehouseId?: string | null;
+  pickupAddressSummary?: string | null;
+  pickupInstructions?: string | null;
+  expectedReadyTimeLabel?: string | null;
+  pickupOperatingHours?: WarehousePickupHoursEntryDto[] | null;
+  isAvailable?: boolean;
+  unavailableReason?: string | null;
+  hasBackorderedItems?: boolean;
 }
 
 export interface ShippingGroupDto {
@@ -236,6 +281,7 @@ export interface PaymentMethodDto {
   checkoutStyle?: PaymentMethodCheckoutStyleDto | null;
   description?: string | null;
   integrationType: number;
+  requiresInvoiceBeforeSession?: boolean;
   supportsVaulting: boolean;
   isExpressCheckout: boolean;
   sortOrder: number;
@@ -298,6 +344,12 @@ export interface PaymentSessionResultDto {
   adapterUrl?: string | null;
   sdkConfiguration?: Record<string, unknown> | null;
   formFields?: PaymentFormFieldDto[] | null;
+}
+
+export interface UpdatePaymentSessionVaultResultDto {
+  success: boolean;
+  errorMessage?: string | null;
+  savePaymentMethod?: boolean;
 }
 
 export interface ProcessPaymentResultDto {
@@ -512,6 +564,7 @@ export interface CheckoutStateDto {
   shippingSameAsBilling: boolean;
   email: string;
   acceptsMarketing: boolean;
+  requireMarketingDoubleOptIn?: boolean;
   currentStep: string;
   hasDigitalProducts: boolean;
   requiresShipping: boolean;
@@ -538,6 +591,29 @@ export interface CheckoutStateDto {
   remainingBalanceDue?: number;
   formattedRemainingBalanceDue?: string;
   isFullyCoveredByGiftCards?: boolean;
+  availableStoreCredit?: AvailableStoreCreditDto | null;
+  customerNote?: string | null;
+  deliveryInstructions?: string | null;
+  isGift?: boolean;
+  giftMessage?: string | null;
+  guestCheckoutPolicy?: "AllowGuest" | "RequireAccount" | "GuestOnly" | string;
+  companyFieldMode?: "Hidden" | "Optional" | "Required" | string;
+  showAddressTwoField?: boolean;
+  showMarketingOptIn?: boolean;
+  defaultMarketingOptIn?: boolean;
+  showGiftCardInput?: boolean;
+  showOrderNotes?: boolean;
+  showDeliveryInstructions?: boolean;
+  showGiftOptions?: boolean;
+  refundPolicyUrl?: string | null;
+  shippingPolicyUrl?: string | null;
+  hasRefundPolicyContent?: boolean;
+  hasShippingPolicyContent?: boolean;
+  fulfillmentMode?: "ship" | "pickup" | string;
+  hasPickupLocations?: boolean;
+  selectedPickupWarehouseId?: string | null;
+  pickupLocations?: CheckoutShippingOptionDto[];
+  pendingDiscountCode?: string | null;
 }
 
 export interface CheckoutInitialPayload {
@@ -586,12 +662,18 @@ export interface CheckoutEngineState {
   shippingGroups: ShippingGroupDto[];
   shippingSelections: Record<string, string>;
   deliveryDates: Record<string, string>;
+  fulfillmentMode: "ship" | "pickup";
+  hasPickupLocations: boolean;
+  selectedPickupWarehouseId: string | null;
+  pickupLocations: CheckoutShippingOptionDto[];
+  isUpdatingFulfillmentMode: boolean;
   isShippingLoading: boolean;
   showSlowShippingMessage: boolean;
   shippingError: string | null;
   hasCalculatedShipping: boolean;
   email: string;
   acceptsMarketing: boolean;
+  requireMarketingDoubleOptIn: boolean;
   shippingAddress: AddressDto;
   billingAddress: AddressDto;
   billingSameAsShipping: boolean;
@@ -602,6 +684,21 @@ export interface CheckoutEngineState {
   isDigitalOnly: boolean;
   hasActiveCodeDiscounts: boolean;
   isBillingPhoneRequired: boolean;
+  guestCheckoutPolicy: "AllowGuest" | "RequireAccount" | "GuestOnly";
+  companyFieldMode: "Hidden" | "Optional" | "Required";
+  showAddressTwoField: boolean;
+  showMarketingOptIn: boolean;
+  defaultMarketingOptIn: boolean;
+  showGiftCardInput: boolean;
+  showOrderNotes: boolean;
+  showDeliveryInstructions: boolean;
+  showGiftOptions: boolean;
+  customerNote: string;
+  deliveryInstructions: string;
+  isGift: boolean;
+  giftMessage: string;
+  isSavingOrderNotes: boolean;
+  orderNotesError: string;
   isSimpleMode: boolean;
   currencyDecimalPlaces: number;
   orderTerms: OrderTermsConfig;
@@ -639,10 +736,13 @@ export interface CheckoutEngineState {
   discountError: string;
   discountSuccess: string;
   discountWarnings: string[];
+  pendingDiscountCode: string | null;
+  dismissedPendingDiscountCode: string | null;
 
   // Gift Cards (Split-Tender)
   giftCardCodeInput: string;
   giftCardPinInput: string;
+  showGiftCardPinInput: boolean;
   isApplyingGiftCard: boolean;
   removingGiftCardId: string | null;
   giftCardError: string;
@@ -653,6 +753,10 @@ export interface CheckoutEngineState {
   remainingBalanceDue: number;
   formattedRemainingBalanceDue: string;
   isFullyCoveredByGiftCards: boolean;
+  availableStoreCredit: AvailableStoreCreditDto | null;
+  isApplyingStoreCredit: boolean;
+  storeCreditError: string;
+  storeCreditSuccess: string;
 
   // Saved Customer Addresses
   savedAddresses: SavedCustomerAddressDto[];

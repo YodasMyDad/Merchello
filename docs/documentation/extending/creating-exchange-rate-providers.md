@@ -48,7 +48,7 @@ public class AcmeExchangeRateProvider(IHttpClientFactory httpClientFactory, ILog
         var b = baseCurrency.ToUpperInvariant();
         try
         {
-            using var res = await httpClientFactory.CreateClient().GetAsync(
+            using var res = await httpClientFactory.CreateClient("AcmeExchangeRates").GetAsync(
                 $"https://api.acme.com/rates?base={Uri.EscapeDataString(b)}&apikey={Uri.EscapeDataString(_config?.GetValue("apiKey") ?? "")}", ct);
             if (!res.IsSuccessStatusCode) return new(false, b, new(), DateTime.UtcNow, $"API returned {res.StatusCode}");
             var data = await res.Content.ReadFromJsonAsync<AcmeRatesResponse>(ct);
@@ -68,8 +68,9 @@ public class AcmeExchangeRateProvider(IHttpClientFactory httpClientFactory, ILog
 }
 ```
 
-## Contracts & Reference
+## Outbound `HttpClient` Hardening & Reference
 
+- **Hardened named `HttpClient`:** Register a named client (e.g., `"AcmeExchangeRates"`) in your `IComposer` / `Program.cs` using `ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false, PooledConnectionLifetime = TimeSpan.FromMinutes(2) })` so outbound rate calls prevent redirect-based SSRF, avoid unintended proxy leaks, and honor DNS rotation.
 - **`ExchangeRateResult`:** `record ExchangeRateResult(bool Success, string BaseCurrency, Dictionary<string, decimal> Rates, DateTime TimestampUtc, string? ErrorMessage)`.
 - **No settings needed?** Return `[]` from `GetConfigurationFieldsAsync()` and `ValueTask.CompletedTask` from `ConfigureAsync()`.
 - **Built-in:** [FrankfurterExchangeRateProvider.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ExchangeRates/Providers/FrankfurterExchangeRateProvider.cs) (free ECB rates via `api.frankfurter.dev/v1`, no API key).

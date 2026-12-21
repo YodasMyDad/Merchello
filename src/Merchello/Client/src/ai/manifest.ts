@@ -4,6 +4,8 @@ import {
   MERCHELLO_EMAILS_ENTITY_TYPE,
   MERCHELLO_ORDERS_ENTITY_TYPE,
   MERCHELLO_PRODUCTS_ENTITY_TYPE,
+  MERCHELLO_RETURNS_ENTITY_TYPE,
+  MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE,
   MERCHELLO_UPSELLS_ENTITY_TYPE,
 } from "@tree/types/tree.types.js";
 import {
@@ -30,6 +32,20 @@ export const manifests: Array<ManifestUaiEntityAdapter> = [
     name: "Merchello Order Entity Adapter",
     forEntityType: MERCHELLO_ORDERS_ENTITY_TYPE,
     api: () => import("@ai/adapters/order-entity.adapter.js"),
+  },
+  {
+    type: UAI_ENTITY_ADAPTER_EXTENSION_TYPE,
+    alias: "Merchello.AI.EntityAdapter.Return",
+    name: "Merchello Return Entity Adapter",
+    forEntityType: MERCHELLO_RETURNS_ENTITY_TYPE,
+    api: () => import("@ai/adapters/return-entity.adapter.js"),
+  },
+  {
+    type: UAI_ENTITY_ADAPTER_EXTENSION_TYPE,
+    alias: "Merchello.AI.EntityAdapter.Subscription",
+    name: "Merchello Subscription Entity Adapter",
+    forEntityType: MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE,
+    api: () => import("@ai/adapters/subscription-entity.adapter.js"),
   },
   {
     type: UAI_ENTITY_ADAPTER_EXTENSION_TYPE,

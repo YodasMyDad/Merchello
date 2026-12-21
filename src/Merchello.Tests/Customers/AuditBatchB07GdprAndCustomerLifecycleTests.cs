@@ -500,4 +500,36 @@ public class AuditBatchB07GdprAndCustomerLifecycleTests : IClassFixture<ServiceT
         (await _customerService.HasCustomerHistoryAsync(emailGiftCardGuest.Id)).ShouldBeTrue();
         (await _customerService.HasCustomerHistoryAsync(draftOrderGuest.Id)).ShouldBeTrue();
     }
+
+    [Fact]
+    public async Task HasCustomerHistoryOutsideCheckoutAsync_IgnoresOnlyTheUnpaidInvoiceOfTheCheckoutInProgress()
+    {
+        var checkoutBasketId = Guid.NewGuid();
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var midCheckoutGuest = dataBuilder.CreateCustomer(email: "mid.checkout@example.com");
+        var otherBasketGuest = dataBuilder.CreateCustomer(email: "other.basket@example.com");
+        var noBasketGuest = dataBuilder.CreateCustomer(email: "no.basket@example.com");
+        var paidGuest = dataBuilder.CreateCustomer(email: "paid.same.basket@example.com");
+
+        // The checkout in progress: the card form loaded, so its unpaid invoice already exists.
+        dataBuilder.CreateInvoice(total: 45m, customer: midCheckoutGuest).BasketId = checkoutBasketId;
+        // Earlier activity in a different basket, or with no basket at all, is real history.
+        dataBuilder.CreateInvoice(total: 45m, customer: otherBasketGuest).BasketId = Guid.NewGuid();
+        dataBuilder.CreateInvoice(total: 45m, customer: noBasketGuest).BasketId = null;
+        // The same basket once any payment has been recorded against it.
+        var paidInvoice = dataBuilder.CreateInvoice(total: 45m, customer: paidGuest);
+        paidInvoice.BasketId = checkoutBasketId;
+        dataBuilder.CreatePayment(paidInvoice);
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        (await _customerService.HasCustomerHistoryOutsideCheckoutAsync(midCheckoutGuest.Id, checkoutBasketId)).ShouldBeFalse();
+        (await _customerService.HasCustomerHistoryOutsideCheckoutAsync(otherBasketGuest.Id, checkoutBasketId)).ShouldBeTrue();
+        (await _customerService.HasCustomerHistoryOutsideCheckoutAsync(noBasketGuest.Id, checkoutBasketId)).ShouldBeTrue();
+        (await _customerService.HasCustomerHistoryOutsideCheckoutAsync(paidGuest.Id, checkoutBasketId)).ShouldBeTrue();
+
+        // The strict check is unchanged, and an empty basket id never relaxes it.
+        (await _customerService.HasCustomerHistoryAsync(midCheckoutGuest.Id)).ShouldBeTrue();
+        (await _customerService.HasCustomerHistoryOutsideCheckoutAsync(midCheckoutGuest.Id, Guid.Empty)).ShouldBeTrue();
+    }
 }

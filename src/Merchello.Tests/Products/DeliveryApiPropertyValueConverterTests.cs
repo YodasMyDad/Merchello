@@ -135,8 +135,21 @@ public class DeliveryApiPropertyValueConverterTests
     {
         var id1 = Guid.NewGuid();
         var id2 = Guid.NewGuid();
-        var col1 = new ProductCollection { Id = id1, Name = "Featured" };
-        var col2 = new ProductCollection { Id = id2, Name = "Summer Sale" };
+        var imageKey = Guid.NewGuid();
+        var col1 = new ProductCollection { Id = id1, Name = "Featured", Slug = "featured" };
+        var col2 = new ProductCollection
+        {
+            Id = id2,
+            Name = "Summer Sale",
+            Slug = "summer-sale",
+            Description = "Warm weather picks",
+            ImageMediaKey = imageKey,
+            PageTitle = "Summer Sale SEO",
+            MetaDescription = "Save up to 40%",
+            NoIndex = true,
+            DefaultSortOrder = CollectionSortOrder.PriceAsc,
+            CollectionType = CollectionType.Automated
+        };
         var root = new ProductRoot { Id = Guid.NewGuid(), RootName = "Hat", Collections = [col1] };
         col1.Products = [root];
 
@@ -145,7 +158,14 @@ public class DeliveryApiPropertyValueConverterTests
             .Setup(x => x.GetCollectionsByIds(It.IsAny<IEnumerable<Guid>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync([col1, col2]);
 
-        var converter = new CollectionPickerValueConverter(CreateScopeFactory(s => s.AddSingleton(serviceMock.Object)));
+        var mediaUrlResolverMock = new Mock<IMediaUrlResolver>();
+        mediaUrlResolverMock.Setup(x => x.ResolveMediaUrl(imageKey)).Returns("/media/summer-sale.jpg");
+
+        var converter = new CollectionPickerValueConverter(CreateScopeFactory(s =>
+        {
+            s.AddSingleton(serviceMock.Object);
+            s.AddSingleton(mediaUrlResolverMock.Object);
+        }));
         var owner = new Mock<IPublishedElement>().Object;
         var propType = new Mock<IPublishedPropertyType>().Object;
 
@@ -158,9 +178,19 @@ public class DeliveryApiPropertyValueConverterTests
         var dtos = output.ShouldBeAssignableTo<IEnumerable<DeliveryApiCollectionDto>>()!.ToList();
         dtos.Select(c => c.Id).ShouldBe([id2, id1]);
         dtos[0].Name.ShouldBe("Summer Sale");
+        dtos[0].Slug.ShouldBe("summer-sale");
+        dtos[0].Description.ShouldBe("Warm weather picks");
+        dtos[0].ImageMediaKey.ShouldBe(imageKey);
+        dtos[0].ImageUrl.ShouldBe("/media/summer-sale.jpg");
+        dtos[0].PageTitle.ShouldBe("Summer Sale SEO");
+        dtos[0].MetaDescription.ShouldBe("Save up to 40%");
+        dtos[0].NoIndex.ShouldBeTrue();
+        dtos[0].DefaultSortOrder.ShouldBe(CollectionSortOrder.PriceAsc);
+        dtos[0].CollectionType.ShouldBe(CollectionType.Automated);
 
         var json = JsonSerializer.Serialize(dtos, CamelCaseJson);
         json.ShouldContain("Summer Sale");
+        json.ShouldContain("/media/summer-sale.jpg");
     }
 
     [Fact]

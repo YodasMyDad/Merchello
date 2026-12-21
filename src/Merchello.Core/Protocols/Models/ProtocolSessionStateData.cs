@@ -22,6 +22,20 @@ public class ProtocolSessionStateData
 
     public bool AcceptsMarketing { get; set; }
 
+    public bool? HasExplicitMarketingPreference { get; set; }
+
+    public string? CustomerNote { get; set; }
+
+    public string? DeliveryInstructions { get; set; }
+
+    public bool IsGift { get; set; }
+
+    public string? GiftMessage { get; set; }
+
+    public string FulfillmentMode { get; set; } = "ship";
+
+    public Guid? SelectedPickupWarehouseId { get; set; }
+
     public string? BuyerFirstName { get; set; }
 
     public string? BuyerLastName { get; set; }

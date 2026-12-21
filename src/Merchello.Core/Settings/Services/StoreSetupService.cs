@@ -40,7 +40,8 @@ public class StoreSetupService(
     ISeedDataInstallationState seedDataInstallationState,
     IOptions<MerchelloSettings> settings,
     ILogger<StoreSetupService> logger,
-    IStarterSiteSetupContributor? starterSiteSetupContributor = null) : IStoreSetupService
+    IStarterSiteSetupContributor? starterSiteSetupContributor = null,
+    IStoreContext? storeContext = null) : IStoreSetupService
 {
     public async Task<StoreSetupStatusDto> GetSetupStatusAsync(CancellationToken ct = default)
     {
@@ -234,6 +235,12 @@ public class StoreSetupService(
         CancellationToken ct = default)
     {
         var result = new CrudResult<CompleteStoreSetupResultDto>();
+        if (storeContext is { IsAllStoresScope: true })
+        {
+            result.AddErrorMessage("Cannot complete store setup while 'All Stores' is selected. Select a specific store first.");
+            return result;
+        }
+
         if (request == null)
         {
             result.AddErrorMessage("Setup request is required.");

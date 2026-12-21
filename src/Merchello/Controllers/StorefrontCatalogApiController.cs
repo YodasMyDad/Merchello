@@ -113,7 +113,30 @@ public class StorefrontCatalogApiController(
     {
         if (CheckRateLimit() is { } rateLimitResult) return rateLimitResult;
         if (!await IsAuthorizedAsync(ct)) return Unauthorized("Valid X-Merchello-Api-Key header is required.");
-        return Ok(await catalogService.GetCollectionsAsync(ResolveCulture(culture), ct));
+        var collections = await catalogService.GetCollectionsAsync(ResolveCulture(culture), ct);
+        return Ok(CloneWithResolvedCollectionImageUrls(collections));
+    }
+
+    [HttpGet("collections/{slug}")]
+    [ProducesResponseType<CatalogCollectionDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    public async Task<IActionResult> GetCollection(
+        string slug,
+        [FromQuery] string? culture = null,
+        CancellationToken ct = default)
+    {
+        if (CheckRateLimit() is { } rateLimitResult) return rateLimitResult;
+        if (!await IsAuthorizedAsync(ct)) return Unauthorized("Valid X-Merchello-Api-Key header is required.");
+
+        var collection = await catalogService.GetCollectionAsync(slug, ResolveCulture(culture), ct);
+        if (collection == null)
+        {
+            return NotFound();
+        }
+
+        return Ok(CloneWithResolvedCollectionImageUrl(collection));
     }
 
     [HttpGet("collections/{slug}/products")]
@@ -129,7 +152,7 @@ public class StorefrontCatalogApiController(
         [FromQuery] decimal? minPrice = null,
         [FromQuery] decimal? maxPrice = null,
         [FromQuery] bool? inStockOnly = null,
-        [FromQuery] string sortBy = "name-asc",
+        [FromQuery] string? sortBy = null,
         [FromQuery] string? culture = null,
         [FromQuery] string? currency = null,
         [FromQuery] string? country = null,
@@ -150,7 +173,7 @@ public class StorefrontCatalogApiController(
             MinPrice = minPrice,
             MaxPrice = maxPrice,
             InStockOnly = inStockOnly,
-            SortBy = sortBy,
+            SortBy = string.IsNullOrWhiteSpace(sortBy) ? "default" : sortBy,
             Culture = ResolveCulture(culture),
             CurrencyCode = currency,
             CountryCode = country
@@ -246,6 +269,45 @@ public class StorefrontCatalogApiController(
         return Ok(await catalogService.SuggestAsync(q ?? string.Empty, maxResults, ResolveCulture(culture), ct));
     }
 
+    private List<CatalogCollectionDto> CloneWithResolvedCollectionImageUrls(IEnumerable<CatalogCollectionDto>? collections)
+    {
+        if (collections == null)
+        {
+            return [];
+        }
+
+        return collections.Select(CloneWithResolvedCollectionImageUrl).ToList();
+    }
+
+    private CatalogCollectionDto CloneWithResolvedCollectionImageUrl(CatalogCollectionDto collection)
+    {
+        var raw = collection.ImageUrl ?? collection.ImageMediaKey?.ToString();
+        var resolvedUrl = !string.IsNullOrWhiteSpace(raw)
+            ? StorefrontMediaUrlResolver.Resolve(
+                raw,
+                mediaCache,
+                mediaService,
+                mediaUrlGenerators,
+                width: 900)
+            : collection.ImageUrl;
+
+        return new CatalogCollectionDto
+        {
+            Id = collection.Id,
+            Name = collection.Name,
+            Slug = collection.Slug,
+            Description = collection.Description,
+            ImageMediaKey = collection.ImageMediaKey,
+            ImageUrl = resolvedUrl,
+            PageTitle = collection.PageTitle,
+            MetaDescription = collection.MetaDescription,
+            NoIndex = collection.NoIndex,
+            DefaultSortOrder = collection.DefaultSortOrder,
+            CollectionType = collection.CollectionType,
+            ProductCount = collection.ProductCount
+        };
+    }
+
     private void ResolveSummaryImageUrls(IEnumerable<CatalogProductSummaryDto>? items)
     {
         if (items == null)
@@ -291,6 +353,23 @@ public class StorefrontCatalogApiController(
                         .Cast<string>()
                         .ToList();
                 }
+
+                if (variant.BundleComponents is { Count: > 0 })
+                {
+                    foreach (var component in variant.BundleComponents)
+                    {
+                        if (!string.IsNullOrWhiteSpace(component.ImageUrl))
+                        {
+                            component.ImageUrl = StorefrontMediaUrlResolver.Resolve(
+                                component.ImageUrl,
+                                mediaCache,
+                                mediaService,
+                                mediaUrlGenerators,
+                                width: 120,
+                                height: 120);
+                        }
+                    }
+                }
             }
         }
     }
@@ -332,7 +411,8 @@ public class StorefrontCatalogApiController(
     {
         if (!string.IsNullOrWhiteSpace(explicitCulture))
         {
-            return explicitCulture.Trim();
+            var trimmed = explicitCulture.Trim();
+            return IsValidBcp47Culture(trimmed) ? trimmed : null;
         }
 
         var acceptLanguage = Request?.Headers.AcceptLanguage.ToString();
@@ -356,11 +436,45 @@ public class StorefrontCatalogApiController(
 
             if (best?.Value.HasValue == true)
             {
-                return best.Value.Value.Trim();
+                var candidate = best.Value.Value.Trim();
+                return IsValidBcp47Culture(candidate) ? candidate : null;
             }
         }
 
         var primary = acceptLanguage.Split(',')[0].Split(';')[0].Trim();
-        return string.IsNullOrWhiteSpace(primary) || primary == "*" ? null : primary;
+        return string.IsNullOrWhiteSpace(primary) || primary == "*" || !IsValidBcp47Culture(primary)
+            ? null
+            : primary;
+    }
+
+    private static bool IsValidBcp47Culture(string culture)
+    {
+        if (culture.Length is < 2 or > 20)
+        {
+            return false;
+        }
+
+        var segments = culture.Split('-');
+        if (segments.Length is < 1 or > 3)
+        {
+            return false;
+        }
+
+        var primary = segments[0];
+        if (primary.Length is < 2 or > 3 || !primary.All(char.IsAsciiLetter))
+        {
+            return false;
+        }
+
+        for (var i = 1; i < segments.Length; i++)
+        {
+            var seg = segments[i];
+            if (seg.Length is < 2 or > 8 || !seg.All(char.IsAsciiLetterOrDigit))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

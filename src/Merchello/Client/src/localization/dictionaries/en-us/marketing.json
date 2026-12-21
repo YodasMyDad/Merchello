@@ -13,5 +13,8 @@
     "styleModalHeadline": "Upsell Style Customization",
     "textColour": "Text color",
     "borderColour": "Border color"
+  },
+  "merchelloDiscounts": {
+    "firstOrderOnlyDescription": "Only allow shoppers with no prior non-canceled orders (checked by customer account and normalized email address)."
   }
 }

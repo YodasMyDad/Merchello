@@ -31,5 +31,6 @@ public class ReturnLineItemDbMapping : IEntityTypeConfiguration<ReturnLineItem>
             .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasIndex(x => x.ReturnId);
+        builder.HasIndex(x => x.OriginalLineItemId);
     }
 }

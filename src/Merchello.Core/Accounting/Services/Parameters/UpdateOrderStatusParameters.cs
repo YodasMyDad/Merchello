@@ -21,4 +21,10 @@ public class UpdateOrderStatusParameters
     /// Optional reason for the status change.
     /// </summary>
     public string? Reason { get; set; }
+
+    /// <summary>
+    /// Optional expected current status guard. When set, the transition fails cleanly if the order's
+    /// current status no longer matches (e.g., concurrent cancellation or promotion).
+    /// </summary>
+    public OrderStatus? ExpectedCurrentStatus { get; set; }
 }

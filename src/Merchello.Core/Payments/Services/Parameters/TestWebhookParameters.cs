@@ -31,6 +31,11 @@ public class TestWebhookParameters
     public string Currency { get; init; } = "USD";
 
     /// <summary>
+    /// Optional dispute outcome for simulated dispute resolution webhooks (e.g., "lost", "won").
+    /// </summary>
+    public string? DisputeOutcome { get; init; }
+
+    /// <summary>
     /// Optional custom payload JSON (for advanced testing).
     /// If provided, this overrides the generated payload.
     /// </summary>

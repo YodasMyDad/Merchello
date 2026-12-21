@@ -1,10 +1,11 @@
-import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
+import { html, css, nothing, live } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import type { CustomerPickerModalData, CustomerPickerModalValue } from "@customers/modals/customer-picker-modal.token.js";
 import type { CustomerListItemDto } from "@customers/types/customer.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-customer-picker-modal")
@@ -20,7 +21,9 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
   @state() private _errorMessage: string | null = null;
 
   private _searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private _selectedCustomersById = new Map<string, CustomerListItemDto>();
   #isConnected = false;
+  #searchRequestId = 0;
 
   private get _isMultiSelect(): boolean {
     return this.data?.multiSelect !== false;
@@ -54,11 +57,20 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
   }
 
   private async _loadInitialCustomers(): Promise<void> {
+    if (this._searchDebounceTimer) {
+      clearTimeout(this._searchDebounceTimer);
+      this._searchDebounceTimer = null;
+    }
+    const requestId = ++this.#searchRequestId;
     this._isLoading = true;
     this._errorMessage = null;
 
-    const { data, error } = await MerchelloApi.getCustomers({ page: 1, pageSize: 25 });
-    if (!this.#isConnected) return;
+    const { data, error } = await MerchelloApi.searchCustomersForSegment(
+      "",
+      this.data?.excludeCustomerIds,
+      25
+    );
+    if (!this.#isConnected || requestId !== this.#searchRequestId) return;
 
     this._isLoading = false;
     this._hasSearched = true;
@@ -78,11 +90,13 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
 
     if (this._searchDebounceTimer) {
       clearTimeout(this._searchDebounceTimer);
+      this._searchDebounceTimer = null;
     }
 
     const trimmed = this._searchTerm.trim();
     if (trimmed.length >= 2) {
       this._searchDebounceTimer = setTimeout(() => {
+        this._searchDebounceTimer = null;
         void this._performSearch();
       }, 300);
       return;
@@ -97,6 +111,10 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
   }
 
   private _handleSearchClear(): void {
+    if (this._searchDebounceTimer) {
+      clearTimeout(this._searchDebounceTimer);
+      this._searchDebounceTimer = null;
+    }
     this._searchTerm = "";
     this._errorMessage = null;
     void this._loadInitialCustomers();
@@ -106,6 +124,7 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
     const search = this._searchTerm.trim();
     if (search.length < 2) return;
 
+    const requestId = ++this.#searchRequestId;
     this._isLoading = true;
     this._errorMessage = null;
 
@@ -115,7 +134,7 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
       50
     );
 
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || requestId !== this.#searchRequestId) return;
 
     if (error) {
       this._errorMessage = error.message;
@@ -130,16 +149,25 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
   }
 
   private _toggleSelection(customerId: string): void {
+    const customer = this._customers.find((c) => c.id === customerId);
     if (this._selectedIds.includes(customerId)) {
       this._selectedIds = this._selectedIds.filter((id) => id !== customerId);
+      this._selectedCustomersById.delete(customerId);
       return;
     }
 
     if (this._isMultiSelect) {
       this._selectedIds = [...this._selectedIds, customerId];
+      if (customer) {
+        this._selectedCustomersById.set(customerId, customer);
+      }
       return;
     }
 
+    this._selectedCustomersById.clear();
+    if (customer) {
+      this._selectedCustomersById.set(customerId, customer);
+    }
     this._selectedIds = [customerId];
   }
 
@@ -150,16 +178,23 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
 
     if (this._isAllVisibleSelected) {
       this._selectedIds = this._selectedIds.filter((id) => !visibleIds.has(id));
+      visibleIds.forEach((id) => this._selectedCustomersById.delete(id));
       return;
     }
 
     const selectedIds = new Set(this._selectedIds);
-    this._customers.forEach((customer) => selectedIds.add(customer.id));
+    this._customers.forEach((customer) => {
+      selectedIds.add(customer.id);
+      this._selectedCustomersById.set(customer.id, customer);
+    });
     this._selectedIds = [...selectedIds];
   }
 
   private _handleSubmit(): void {
-    this.value = { selectedCustomerIds: this._selectedIds };
+    const selectedCustomers = this._selectedIds
+      .map((id) => this._selectedCustomersById.get(id) ?? this._customers.find((c) => c.id === id))
+      .filter((c): c is CustomerListItemDto => Boolean(c));
+    this.value = { selectedCustomerIds: this._selectedIds, selectedCustomers };
     this.modalContext?.submit();
   }
 
@@ -187,7 +222,7 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
       return html`
         <uui-checkbox
           aria-label=${label}
-          .checked=${isSelected}
+          .checked=${live(isSelected)}
           @click=${(e: Event) => e.stopPropagation()}
           @change=${() => this._toggleSelection(customer.id)}>
         </uui-checkbox>
@@ -197,7 +232,7 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
     return html`
       <uui-radio
         aria-label=${label}
-        .checked=${isSelected}
+        .checked=${live(isSelected)}
         @click=${(e: Event) => e.stopPropagation()}
         @change=${() => this._toggleSelection(customer.id)}>
       </uui-radio>
@@ -236,14 +271,27 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
     `;
   }
 
+  private _handleRowKeydown(e: KeyboardEvent, customerId: string): void {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    const target = e.target as HTMLElement | null;
+    if (target && (target.tagName === "UUI-CHECKBOX" || target.tagName === "UUI-RADIO" || target.tagName === "INPUT")) {
+      return;
+    }
+    e.preventDefault();
+    this._toggleSelection(customerId);
+  }
+
   private _renderCustomerRow(customer: CustomerListItemDto): unknown {
     const isSelected = this._selectedIds.includes(customer.id);
 
     return html`
       <uui-table-row
+        class="clickable"
+        tabindex="0"
         selectable
         ?selected=${isSelected}
-        @click=${() => this._toggleSelection(customer.id)}>
+        @click=${() => this._toggleSelection(customer.id)}
+        @keydown=${(e: KeyboardEvent) => this._handleRowKeydown(e, customer.id)}>
         <uui-table-cell class="selection-cell">
           ${this._renderSelectionCell(customer)}
         </uui-table-cell>
@@ -251,41 +299,46 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
           <span class="customer-name">${this._getCustomerName(customer)}</span>
         </uui-table-cell>
         <uui-table-cell>${customer.email}</uui-table-cell>
-        <uui-table-cell class="center">${customer.orderCount}</uui-table-cell>
+        <uui-table-cell class="numeric-col">${customer.orderCount}</uui-table-cell>
       </uui-table-row>
     `;
   }
 
   private _renderCustomerList(): unknown {
     if (this._customers.length === 0) {
+      const trimmedSearch = this._searchTerm.trim();
       return html`
         <p class="empty-state">
-          ${localizeTerm(this, "merchelloCustomers_noCustomersFoundForQuery", 'No customers found for "%0%".', this._searchTerm)}
+          ${trimmedSearch.length > 0
+            ? localizeTerm(this, "merchelloCustomers_noCustomersFoundForQuery", 'No customers found for "%0%".', trimmedSearch)
+            : localizeTerm(this, "merchelloCustomers_noCustomersFound", "No customers found")}
         </p>
       `;
     }
 
     return html`
-      <uui-table class="customers-table">
-        <uui-table-head>
-          <uui-table-head-cell class="selection-cell">
-            ${this._isMultiSelect
-              ? html`
-                  <uui-checkbox
-                    aria-label=${localizeTerm(this, "merchelloCustomers_selectAllCustomers", "Select all customers")}
-                    .checked=${this._isAllVisibleSelected}
-                    .indeterminate=${this._isPartiallySelected}
-                    @change=${() => this._toggleSelectAll()}>
-                  </uui-checkbox>
-                `
-              : nothing}
-          </uui-table-head-cell>
-          <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_name", "Name")}</uui-table-head-cell>
-          <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_email", "Email")}</uui-table-head-cell>
-          <uui-table-head-cell class="center">${localizeTerm(this, "merchello_orders", "Orders")}</uui-table-head-cell>
-        </uui-table-head>
-        ${this._customers.map((customer) => this._renderCustomerRow(customer))}
-      </uui-table>
+      <div class="table-container">
+        <uui-table class="customers-table">
+          <uui-table-head>
+            <uui-table-head-cell class="selection-cell">
+              ${this._isMultiSelect
+                ? html`
+                    <uui-checkbox
+                      aria-label=${localizeTerm(this, "merchelloCustomers_selectAllCustomers", "Select all customers")}
+                      .checked=${live(this._isAllVisibleSelected)}
+                      .indeterminate=${live(this._isPartiallySelected)}
+                      @change=${() => this._toggleSelectAll()}>
+                    </uui-checkbox>
+                  `
+                : nothing}
+            </uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_name", "Name")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_email", "Email")}</uui-table-head-cell>
+            <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchello_orders", "Orders")}</uui-table-head-cell>
+          </uui-table-head>
+          ${this._customers.map((customer) => this._renderCustomerRow(customer))}
+        </uui-table>
+      </div>
     `;
   }
 
@@ -323,8 +376,12 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
   }
 
   override render() {
+    const headline = this._isMultiSelect
+      ? localizeTerm(this, "merchelloCustomers_selectCustomers", "Select customers")
+      : localizeTerm(this, "merchelloCustomers_selectCustomer", "Select customer");
+
     return html`
-      <umb-body-layout headline=${localizeTerm(this, "merchelloCustomers_selectCustomers", "Select customers")}>
+      <umb-body-layout headline=${headline}>
         <div id="main">
           <uui-box>
             ${this._renderSearchBox()}
@@ -369,6 +426,7 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
 
   static override readonly styles = [
     modalLayoutStyles,
+    merchelloTableStyles,
     css`
     :host {
       display: block;
@@ -417,11 +475,6 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
 
     .selection-cell {
       width: 44px;
-      text-align: center;
-    }
-
-    uui-table-head-cell.center,
-    uui-table-cell.center {
       text-align: center;
     }
 

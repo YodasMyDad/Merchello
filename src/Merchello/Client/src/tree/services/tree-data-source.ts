@@ -32,6 +32,7 @@ import {
   MERCHELLO_SHIPPING_ENTITY_TYPE,
   MERCHELLO_EMAILS_ENTITY_TYPE,
   MERCHELLO_PROVIDERS_ENTITY_TYPE,
+  MERCHELLO_REVIEWS_ENTITY_TYPE,
   MERCHELLO_WEBHOOKS_ENTITY_TYPE,
   MERCHELLO_NOTIFICATIONS_ENTITY_TYPE,
   MERCHELLO_UPSELLS_ENTITY_TYPE,
@@ -61,12 +62,15 @@ export class MerchelloTreeDataSource extends UmbControllerBase implements UmbTre
     const canReadReports = hasPermission(MERCHELLO_PERMISSIONS.reportsRead);
     const canReadDiscounts = hasPermission(MERCHELLO_PERMISSIONS.discountsRead);
     const canReadSettings = hasPermission(MERCHELLO_PERMISSIONS.settingsRead);
+    const canReadReviews = hasPermission(MERCHELLO_PERMISSIONS.reviewsRead);
     const canManageProviders = hasPermission(MERCHELLO_PERMISSIONS.providersManage);
     const canAccessImportExport = hasAnyPermission([
       MERCHELLO_PERMISSIONS.catalogRead,
       MERCHELLO_PERMISSIONS.catalogWrite,
       MERCHELLO_PERMISSIONS.customersExport,
       MERCHELLO_PERMISSIONS.customersWrite,
+      MERCHELLO_PERMISSIONS.reviewsRead,
+      MERCHELLO_PERMISSIONS.reviewsWrite,
     ]);
 
     const logisticsItems: Array<MerchelloTreeItemModel> = !canReadSettings
@@ -227,6 +231,19 @@ export class MerchelloTreeDataSource extends UmbControllerBase implements UmbTre
         hasChildren: false,
         isFolder: false,
         icon: "icon-megaphone",
+        parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
+        ancestors: [],
+      });
+    }
+
+    if (canReadReviews) {
+      rootItems.push({
+        entityType: MERCHELLO_REVIEWS_ENTITY_TYPE,
+        unique: "reviews",
+        name: "Reviews",
+        hasChildren: false,
+        isFolder: false,
+        icon: "icon-rate",
         parent: { unique: null, entityType: MERCHELLO_ROOT_ENTITY_TYPE },
         ancestors: [],
       });

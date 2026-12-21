@@ -66,10 +66,10 @@ public static class MerchelloAutomateConstants
             """[{ "alias": "items", "value": [{ "name": "Pending", "value": "Pending" }, { "name": "Awaiting Stock", "value": "AwaitingStock" }, { "name": "Ready To Fulfill", "value": "ReadyToFulfill" }, { "name": "Processing", "value": "Processing" }, { "name": "Partially Shipped", "value": "PartiallyShipped" }, { "name": "Shipped", "value": "Shipped" }, { "name": "Completed", "value": "Completed" }, { "name": "Cancelled", "value": "Cancelled" }, { "name": "On Hold", "value": "OnHold" }, { "name": "Fulfilment Failed", "value": "FulfilmentFailed" }] }]""";
 
         public const string ShipmentStatusesOptional =
-            """[{ "alias": "placeholder", "value": "Any status" }, { "alias": "items", "value": [{ "name": "Preparing", "value": "Preparing" }, { "name": "Shipped", "value": "Shipped" }, { "name": "Delivered", "value": "Delivered" }, { "name": "Cancelled", "value": "Cancelled" }] }]""";
+            """[{ "alias": "placeholder", "value": "Any status" }, { "alias": "items", "value": [{ "name": "Preparing", "value": "Preparing" }, { "name": "Ready for Pickup", "value": "ReadyForPickup" }, { "name": "Shipped", "value": "Shipped" }, { "name": "Delivered", "value": "Delivered" }, { "name": "Picked Up", "value": "PickedUp" }, { "name": "Cancelled", "value": "Cancelled" }] }]""";
 
         public const string ShipmentStatusesRequired =
-            """[{ "alias": "items", "value": [{ "name": "Preparing", "value": "Preparing" }, { "name": "Shipped", "value": "Shipped" }, { "name": "Delivered", "value": "Delivered" }, { "name": "Cancelled", "value": "Cancelled" }] }]""";
+            """[{ "alias": "items", "value": [{ "name": "Preparing", "value": "Preparing" }, { "name": "Ready for Pickup", "value": "ReadyForPickup" }, { "name": "Shipped", "value": "Shipped" }, { "name": "Delivered", "value": "Delivered" }, { "name": "Picked Up", "value": "PickedUp" }, { "name": "Cancelled", "value": "Cancelled" }] }]""";
 
         public const string InvoiceSourcesOptional =
             """[{ "alias": "placeholder", "value": "Any source" }, { "alias": "items", "value": [{ "name": "Web Checkout (web)", "value": "web" }, { "name": "Universal Commerce Protocol (ucp)", "value": "ucp" }, { "name": "API (api)", "value": "api" }, { "name": "Point of Sale (pos)", "value": "pos" }, { "name": "Draft / Manual (draft)", "value": "draft" }, { "name": "Mobile (mobile)", "value": "mobile" }, { "name": "Import (import)", "value": "import" }, { "name": "Other (other)", "value": "other" }] }]""";
@@ -88,6 +88,9 @@ public static class MerchelloAutomateConstants
 
         public const string DiscountStatusesOptional =
             """[{ "alias": "placeholder", "value": "Any status" }, { "alias": "items", "value": [{ "name": "Draft", "value": "Draft" }, { "name": "Active", "value": "Active" }, { "name": "Scheduled", "value": "Scheduled" }, { "name": "Expired", "value": "Expired" }, { "name": "Disabled", "value": "Disabled" }] }]""";
+
+        public const string ReturnTypesOptional =
+            """[{ "alias": "placeholder", "value": "Any return type" }, { "alias": "items", "value": [{ "name": "Refund", "value": "Refund" }, { "name": "Exchange", "value": "Exchange" }, { "name": "Store Credit", "value": "StoreCredit" }] }]""";
 
         public const string StorePickerTriggerOptional =
             """[{ "alias": "allowEmpty", "value": true }, { "alias": "emptyLabel", "value": "Any store" }]""";
@@ -184,7 +187,16 @@ public static class MerchelloAutomateConstants
         public const string DraftOrderConverted = "merchello.draftOrderConverted";
         public const string SubscriptionCreated = "merchello.subscriptionCreated";
         public const string SubscriptionRenewed = "merchello.subscriptionRenewed";
+        public const string SubscriptionPaymentFailed = "merchello.subscriptionPaymentFailed";
+        public const string SubscriptionTrialEnding = "merchello.subscriptionTrialEnding";
+        public const string SubscriptionPaused = "merchello.subscriptionPaused";
+        public const string SubscriptionResumed = "merchello.subscriptionResumed";
         public const string SubscriptionCancelled = "merchello.subscriptionCancelled";
+        public const string SubscriptionEnded = "merchello.subscriptionEnded";
+        public const string ReturnRequested = "merchello.returnRequested";
+        public const string ReturnApproved = "merchello.returnApproved";
+        public const string ReturnReceived = "merchello.returnReceived";
+        public const string ReturnRefunded = "merchello.returnRefunded";
     }
 
     public static class ActionAliases
@@ -219,5 +231,7 @@ public static class MerchelloAutomateConstants
         public const string CreateDraftOrderPaymentLink = "merchello.createDraftOrderPaymentLink";
         public const string CancelSubscription = "merchello.cancelSubscription";
         public const string PauseSubscription = "merchello.pauseSubscription";
+        public const string ResumeSubscription = "merchello.resumeSubscription";
+        public const string UpdateSubscriptionQuantity = "merchello.updateSubscriptionQuantity";
     }
 }

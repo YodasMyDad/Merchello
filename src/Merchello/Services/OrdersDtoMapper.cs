@@ -105,7 +105,8 @@ public class OrdersDtoMapper(
             IsOverdue = !invoice.IsCancelled &&
                         invoice.DueDate.HasValue &&
                         invoice.DueDate.Value < DateTime.UtcNow &&
-                        paymentDetails.Status != InvoicePaymentStatus.Refunded &&
+                        paymentDetails.Status is not (InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack) &&
+                        paymentDetails.TotalChargedBack <= 0m &&
                         paymentDetails.BalanceDue > 0,
             DaysUntilDue = invoice.DueDate.HasValue ? (int)(invoice.DueDate.Value.Date - DateTime.UtcNow.Date).TotalDays : null,
             SourceType = invoice.Source?.Type,
@@ -116,7 +117,14 @@ public class OrdersDtoMapper(
             CustomOrderStatusId = primaryCustomStatus?.Id,
             CustomOrderStatusAlias = primaryCustomStatus?.Alias,
             CustomOrderStatusName = primaryCustomStatus?.Name,
-            CustomOrderStatusColorHex = primaryCustomStatus?.ColorHex
+            CustomOrderStatusColorHex = primaryCustomStatus?.ColorHex,
+            Tags = invoice.Tags,
+            IsArchived = invoice.IsArchived,
+            ArchivedAtUtc = invoice.ArchivedAtUtc,
+            IsGift = invoice.IsGift,
+            HasCustomerNote = !string.IsNullOrWhiteSpace(invoice.CustomerNote) ||
+                              !string.IsNullOrWhiteSpace(invoice.DeliveryInstructions) ||
+                              !string.IsNullOrWhiteSpace(invoice.GiftMessage)
         };
     }
 
@@ -216,6 +224,36 @@ public class OrdersDtoMapper(
             }
         }
 
+        var isSettledOrInactive = paymentDetails.Status is InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack || invoice.IsCancelled;
+        var balanceStatus = isSettledOrInactive
+            ? (invoice.IsCancelled
+                ? "Cancelled"
+                : paymentDetails.Status == InvoicePaymentStatus.ChargedBack
+                    ? Constants.StatusLabels.Payment.ChargedBack
+                    : "Refunded")
+            : (paymentDetails.BalanceDue, paymentDetails.CreditDue) switch
+            {
+                ( > 0, _) => "Underpaid",
+                (_, > 0) => "Overpaid",
+                _ => "Balanced"
+            };
+        var balanceStatusCssClass = isSettledOrInactive
+            ? "balanced"
+            : (paymentDetails.BalanceDue, paymentDetails.CreditDue) switch
+            {
+                ( > 0, _) => "underpaid",
+                (_, > 0) => "overpaid",
+                _ => "balanced"
+            };
+        var balanceStatusLabel = isSettledOrInactive
+            ? ""
+            : (paymentDetails.BalanceDue, paymentDetails.CreditDue) switch
+            {
+                ( > 0, _) => "Balance Due",
+                (_, > 0) => "Credit Due",
+                _ => ""
+            };
+
         return new OrderDetailDto
         {
             Id = invoice.Id,
@@ -246,29 +284,17 @@ public class OrdersDtoMapper(
             TotalInStoreCurrency = invoice.TotalInStoreCurrency,
             AmountPaid = paymentDetails.NetPayment,
             TotalRefunded = paymentDetails.TotalRefunded,
+            TotalChargedBack = paymentDetails.TotalChargedBack,
+            TotalChargedBackInStoreCurrency = paymentDetails.TotalChargedBackInStoreCurrency,
+            HasActiveDispute = paymentDetails.HasActiveDispute,
             BalanceDue = paymentDetails.BalanceDue,
             AmountPaidInStoreCurrency = paymentDetails.NetPaymentInStoreCurrency,
             BalanceDueInStoreCurrency = paymentDetails.BalanceDueInStoreCurrency,
             CreditDue = paymentDetails.CreditDue,
             CreditDueInStoreCurrency = paymentDetails.CreditDueInStoreCurrency,
-            BalanceStatus = (paymentDetails.BalanceDue, paymentDetails.CreditDue) switch
-            {
-                ( > 0, _) => "Underpaid",
-                (_, > 0) => "Overpaid",
-                _ => "Balanced"
-            },
-            BalanceStatusCssClass = (paymentDetails.BalanceDue, paymentDetails.CreditDue) switch
-            {
-                ( > 0, _) => "underpaid",
-                (_, > 0) => "overpaid",
-                _ => "balanced"
-            },
-            BalanceStatusLabel = (paymentDetails.BalanceDue, paymentDetails.CreditDue) switch
-            {
-                ( > 0, _) => "Balance Due",
-                (_, > 0) => "Credit Due",
-                _ => ""
-            },
+            BalanceStatus = balanceStatus,
+            BalanceStatusCssClass = balanceStatusCssClass,
+            BalanceStatusLabel = balanceStatusLabel,
             PaymentStatus = paymentDetails.Status,
             PaymentStatusDisplay = paymentDetails.StatusDisplay,
             PaymentStatusCssClass = paymentDetails.Status.GetPaymentStatusCssClass(),
@@ -298,7 +324,8 @@ public class OrdersDtoMapper(
             IsOverdue = !invoice.IsCancelled &&
                         invoice.DueDate.HasValue &&
                         invoice.DueDate.Value < DateTime.UtcNow &&
-                        paymentDetails.Status != InvoicePaymentStatus.Refunded &&
+                        paymentDetails.Status is not (InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack) &&
+                        paymentDetails.TotalChargedBack <= 0m &&
                         paymentDetails.BalanceDue > 0,
             DaysUntilDue = invoice.DueDate.HasValue ? (int)(invoice.DueDate.Value.Date - DateTime.UtcNow.Date).TotalDays : null,
             Source = invoice.Source != null ? new InvoiceSourceDto
@@ -311,8 +338,49 @@ public class OrdersDtoMapper(
                 SessionId = invoice.Source.SessionId
             } : null,
             ExtendedData = mergedExtendedData,
-            ProtectedExtendedData = mergedProtectedData
+            ProtectedExtendedData = mergedProtectedData,
+            Tags = invoice.Tags,
+            IsArchived = invoice.IsArchived,
+            ArchivedAtUtc = invoice.ArchivedAtUtc,
+            CustomerNote = invoice.CustomerNote,
+            DeliveryInstructions = invoice.DeliveryInstructions,
+            IsGift = invoice.IsGift,
+            GiftMessage = invoice.GiftMessage,
+            UtmSource = invoice.UtmSource,
+            UtmMedium = invoice.UtmMedium,
+            UtmCampaign = invoice.UtmCampaign,
+            UtmTerm = invoice.UtmTerm,
+            UtmContent = invoice.UtmContent,
+            ClickId = invoice.ClickId,
+            ReferringSite = invoice.ReferringSite,
+            LandingPage = invoice.LandingPage,
+            CanEdit = CanEditInvoiceForDetail(invoice, orders)
         };
+    }
+
+    private static bool CanEditInvoiceForDetail(Invoice invoice, List<Order> orders)
+    {
+        if (invoice.IsCancelled || orders.Any(o => o.Status == OrderStatus.Cancelled))
+        {
+            return false;
+        }
+
+        if (orders.Count == 0)
+        {
+            return true;
+        }
+
+        if (orders.All(o => o.Status is OrderStatus.Shipped or OrderStatus.Completed))
+        {
+            return false;
+        }
+
+        if (orders.Any(o => o.Shipments?.Any(s => s.Status is ShipmentStatus.Preparing or ShipmentStatus.ReadyForPickup) == true))
+        {
+            return false;
+        }
+
+        return true;
     }
 
     public AddressDto? MapAddress(Core.Locality.Models.Address? address)
@@ -341,12 +409,15 @@ public class OrdersDtoMapper(
 
     public ShipmentDetailDto MapToShipmentDetail(Shipment shipment, Dictionary<Guid, string?> productImages)
     {
+        var isLocalPickup = shipment.ShipmentType == ShipmentType.LocalPickup;
         return new ShipmentDetailDto
         {
             Id = shipment.Id,
             OrderId = shipment.OrderId,
             InvoiceId = shipment.Order?.InvoiceId,
             InvoiceNumber = shipment.Order?.Invoice?.InvoiceNumber,
+            ShipmentType = shipment.ShipmentType,
+            IsLocalPickup = isLocalPickup,
             Status = shipment.Status,
             StatusLabel = shipment.Status.ToLabel(),
             StatusCssClass = shipment.Status.ToCssClass(),
@@ -356,9 +427,15 @@ public class OrdersDtoMapper(
             DateCreated = shipment.DateCreated,
             ShippedDate = shipment.ShippedDate,
             ActualDeliveryDate = shipment.ActualDeliveryDate,
-            CanMarkAsShipped = shipment.Status == ShipmentStatus.Preparing,
-            CanMarkAsDelivered = shipment.Status == ShipmentStatus.Shipped,
-            CanCancel = shipment.Status != ShipmentStatus.Delivered && shipment.Status != ShipmentStatus.Cancelled,
+            ReadyForPickupDate = shipment.ReadyForPickupDate,
+            PickedUpDate = shipment.PickedUpDate,
+            PickedUpBy = shipment.PickedUpBy,
+            PickupConfirmedByUser = shipment.PickupConfirmedByUser,
+            CanMarkAsShipped = !isLocalPickup && shipment.Status == ShipmentStatus.Preparing,
+            CanMarkAsDelivered = !isLocalPickup && shipment.Status == ShipmentStatus.Shipped,
+            CanMarkAsReadyForPickup = isLocalPickup && shipment.Status == ShipmentStatus.Preparing,
+            CanMarkAsPickedUp = isLocalPickup && shipment.Status == ShipmentStatus.ReadyForPickup,
+            CanCancel = shipment.Status is not (ShipmentStatus.Delivered or ShipmentStatus.PickedUp or ShipmentStatus.Cancelled),
             LineItems = shipment.LineItems?.Select(li => new ShipmentLineItemDto
             {
                 Id = Guid.NewGuid(), // Generate new ID for the shipment line item reference
@@ -451,16 +528,19 @@ public class OrdersDtoMapper(
         bool invoiceIsCancelled,
         Dictionary<Guid, string> shippingOptionNames,
         Dictionary<Guid, string?> productImages,
-        IReadOnlyDictionary<Guid, (string? WarehouseName, string? ProviderKey, string? ProviderName, SupplierDirectSubmissionTrigger SubmissionTrigger)> orderFulfilmentContexts,
+        IReadOnlyDictionary<Guid, (string? WarehouseName, string? ProviderKey, string? ProviderName, SupplierDirectSubmissionTrigger SubmissionTrigger, string? PickupAddressSummary, string? PickupInstructions, string? ExpectedReadyTimeLabel)> orderFulfilmentContexts,
         InvoicePaymentStatus invoicePaymentStatus)
     {
         orderFulfilmentContexts.TryGetValue(order.Id, out var fulfilmentContext);
 
-        var effectiveProviderKey = order.FulfilmentProviderConfiguration?.ProviderKey
-                                   ?? fulfilmentContext.ProviderKey;
-        var effectiveProviderName = order.FulfilmentProviderConfiguration?.DisplayName
-                                    ?? fulfilmentContext.ProviderName;
-        var isSupplierDirect = string.Equals(
+        var isLocalPickup = order.FulfillmentType == ShipmentType.LocalPickup;
+        var effectiveProviderKey = isLocalPickup
+            ? null
+            : (order.FulfilmentProviderConfiguration?.ProviderKey ?? fulfilmentContext.ProviderKey);
+        var effectiveProviderName = isLocalPickup
+            ? null
+            : (order.FulfilmentProviderConfiguration?.DisplayName ?? fulfilmentContext.ProviderName);
+        var isSupplierDirect = !isLocalPickup && string.Equals(
             effectiveProviderKey,
             SupplierDirectProviderDefaults.ProviderKey,
             StringComparison.OrdinalIgnoreCase);
@@ -469,12 +549,14 @@ public class OrdersDtoMapper(
             : SupplierDirectSubmissionTrigger.OnPaid;
         var isOrderClosed = invoiceIsCancelled ||
                             order.Status is OrderStatus.Cancelled or OrderStatus.OnHold or OrderStatus.Shipped or OrderStatus.Completed;
-        var canReleaseSupplierDirect = !isOrderClosed &&
+        var canReleaseSupplierDirect = !isLocalPickup &&
+                                       !isOrderClosed &&
                                        isSupplierDirect &&
                                        supplierDirectSubmissionTrigger == SupplierDirectSubmissionTrigger.ExplicitRelease &&
                                        string.IsNullOrWhiteSpace(order.FulfilmentProviderReference) &&
                                        invoicePaymentStatus == InvoicePaymentStatus.Paid;
-        var canRetryFulfilment = !isOrderClosed &&
+        var canRetryFulfilment = !isLocalPickup &&
+                                 !isOrderClosed &&
                                  !string.IsNullOrWhiteSpace(effectiveProviderKey) &&
                                  string.IsNullOrWhiteSpace(order.FulfilmentProviderReference) &&
                                  (order.Status == OrderStatus.FulfilmentFailed ||
@@ -589,20 +671,43 @@ public class OrdersDtoMapper(
             mappedLineItems.AddRange(orphanAddons);
         }
 
+        var statusLabel = order.Status.ToLabel();
+        var statusCssClass = order.Status.ToCssClass();
+        if (isLocalPickup)
+        {
+            if (order.Status == OrderStatus.Completed)
+            {
+                statusLabel = "Picked Up";
+            }
+            else if (order.Status == OrderStatus.Processing &&
+                     order.Shipments?.Any(s => s.Status == ShipmentStatus.ReadyForPickup) == true)
+            {
+                statusLabel = "Ready for Pickup";
+                statusCssClass = "ready-for-pickup";
+            }
+        }
+
         return new FulfillmentOrderDto
         {
             Id = order.Id,
             WarehouseId = order.WarehouseId,
             WarehouseName = fulfilmentContext.WarehouseName,
             Status = order.Status,
-            StatusLabel = order.Status.ToLabel(),
-            StatusCssClass = order.Status.ToCssClass(),
+            StatusLabel = statusLabel,
+            StatusCssClass = statusCssClass,
+            FulfillmentType = order.FulfillmentType,
+            IsLocalPickup = isLocalPickup,
+            PickupAddressSummary = isLocalPickup ? fulfilmentContext.PickupAddressSummary : null,
+            PickupInstructions = isLocalPickup ? fulfilmentContext.PickupInstructions : null,
+            ExpectedReadyTimeLabel = isLocalPickup ? fulfilmentContext.ExpectedReadyTimeLabel : null,
             DeliveryMethod = deliveryMethod,
             ShippingCost = order.ShippingCost,
             LineItems = mappedLineItems,
             Shipments = order.Shipments?.Select(s => new ShipmentDto
             {
                 Id = s.Id,
+                ShipmentType = s.ShipmentType,
+                IsLocalPickup = s.ShipmentType == ShipmentType.LocalPickup,
                 Status = s.Status,
                 StatusLabel = s.Status.ToLabel(),
                 StatusCssClass = s.Status.ToCssClass(),
@@ -610,7 +715,11 @@ public class OrdersDtoMapper(
                 TrackingUrl = s.TrackingUrl,
                 Carrier = s.Carrier,
                 ShippedDate = s.ShippedDate,
-                ActualDeliveryDate = s.ActualDeliveryDate
+                ActualDeliveryDate = s.ActualDeliveryDate,
+                ReadyForPickupDate = s.ReadyForPickupDate,
+                PickedUpDate = s.PickedUpDate,
+                PickedUpBy = s.PickedUpBy,
+                PickupConfirmedByUser = s.PickupConfirmedByUser
             }).ToList() ?? [],
 
             // Fulfilment provider information
@@ -635,12 +744,12 @@ public class OrdersDtoMapper(
         };
     }
 
-    private async Task<Dictionary<Guid, (string? WarehouseName, string? ProviderKey, string? ProviderName, SupplierDirectSubmissionTrigger SubmissionTrigger)>> ResolveOrderFulfilmentContextsAsync(
+    private async Task<Dictionary<Guid, (string? WarehouseName, string? ProviderKey, string? ProviderName, SupplierDirectSubmissionTrigger SubmissionTrigger, string? PickupAddressSummary, string? PickupInstructions, string? ExpectedReadyTimeLabel)>> ResolveOrderFulfilmentContextsAsync(
         List<Order> orders,
         CancellationToken ct)
     {
-        Dictionary<Guid, (string? WarehouseName, string? ProviderKey, string? ProviderName, SupplierDirectSubmissionTrigger SubmissionTrigger)> contexts = [];
-        Dictionary<Guid, (string? WarehouseName, string? ProviderKey, string? ProviderName, SupplierDirectSubmissionTrigger SubmissionTrigger)> warehouseContexts = [];
+        Dictionary<Guid, (string? WarehouseName, string? ProviderKey, string? ProviderName, SupplierDirectSubmissionTrigger SubmissionTrigger, string? PickupAddressSummary, string? PickupInstructions, string? ExpectedReadyTimeLabel)> contexts = [];
+        Dictionary<Guid, (string? WarehouseName, string? ProviderKey, string? ProviderName, SupplierDirectSubmissionTrigger SubmissionTrigger, string? PickupAddressSummary, string? PickupInstructions, string? ExpectedReadyTimeLabel)> warehouseContexts = [];
 
         var warehouseIds = orders
             .Select(o => o.WarehouseId)
@@ -657,6 +766,7 @@ public class OrdersDtoMapper(
 
             var warehouse = await _warehouseService.GetWarehouseByIdAsync(warehouseId, ct);
             var warehouseName = warehouse?.Name;
+            var pickupAddressSummary = FormatWarehouseAddressSummary(warehouse?.Address);
 
             if (string.Equals(providerKey, SupplierDirectProviderDefaults.ProviderKey, StringComparison.OrdinalIgnoreCase) &&
                 warehouse?.Supplier?.ExtendedData?.TryGetValue(SupplierDirectExtendedDataKeys.Profile, out var profileRaw) == true)
@@ -669,20 +779,59 @@ public class OrdersDtoMapper(
                 }
             }
 
-            warehouseContexts[warehouseId] = (warehouseName, providerKey, providerName, submissionTrigger);
+            warehouseContexts[warehouseId] = (
+                warehouseName,
+                providerKey,
+                providerName,
+                submissionTrigger,
+                pickupAddressSummary,
+                warehouse?.PickupInstructions,
+                warehouse?.ExpectedReadyTimeLabel);
         }
 
         foreach (var order in orders)
         {
             warehouseContexts.TryGetValue(order.WarehouseId, out var warehouseContext);
-            var effectiveProviderKey = order.FulfilmentProviderConfiguration?.ProviderKey
-                                       ?? warehouseContext.ProviderKey;
-            var effectiveProviderName = order.FulfilmentProviderConfiguration?.DisplayName
-                                        ?? warehouseContext.ProviderName;
-            contexts[order.Id] = (warehouseContext.WarehouseName, effectiveProviderKey, effectiveProviderName, warehouseContext.SubmissionTrigger);
+            var effectiveProviderKey = order.FulfillmentType == ShipmentType.LocalPickup
+                ? null
+                : (order.FulfilmentProviderConfiguration?.ProviderKey ?? warehouseContext.ProviderKey);
+            var effectiveProviderName = order.FulfillmentType == ShipmentType.LocalPickup
+                ? null
+                : (order.FulfilmentProviderConfiguration?.DisplayName ?? warehouseContext.ProviderName);
+            contexts[order.Id] = (
+                warehouseContext.WarehouseName,
+                effectiveProviderKey,
+                effectiveProviderName,
+                warehouseContext.SubmissionTrigger,
+                warehouseContext.PickupAddressSummary,
+                warehouseContext.PickupInstructions,
+                warehouseContext.ExpectedReadyTimeLabel);
         }
 
         return contexts;
+    }
+
+    private static string? FormatWarehouseAddressSummary(Core.Locality.Models.Address? address)
+    {
+        if (address == null)
+        {
+            return null;
+        }
+
+        var parts = new[]
+        {
+            address.AddressOne,
+            address.AddressTwo,
+            address.TownCity,
+            address.CountyState?.Name ?? address.CountyState?.RegionCode,
+            address.PostalCode,
+            address.Country ?? address.CountryCode
+        }
+        .Where(p => !string.IsNullOrWhiteSpace(p))
+        .Select(p => p!.Trim());
+
+        var summary = string.Join(", ", parts);
+        return string.IsNullOrWhiteSpace(summary) ? null : summary;
     }
 
     private static DiscountLineItemDto MapDiscountLineItem(LineItem d)

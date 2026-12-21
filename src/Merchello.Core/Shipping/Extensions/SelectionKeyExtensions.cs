@@ -6,12 +6,14 @@ namespace Merchello.Core.Shipping.Extensions;
 /// and dynamic provider services:
 /// - Flat-rate: "so:{guid}" (e.g., "so:a1b2c3d4-...")
 /// - Dynamic: "dyn:{provider}:{serviceCode}" (e.g., "dyn:fedex:FEDEX_GROUND")
+/// - Local pickup: "pickup:{warehouseId}" (e.g., "pickup:a1b2c3d4-...")
 /// - Legacy: plain Guid string (for backward compatibility)
 /// </summary>
 public static class SelectionKeyExtensions
 {
     private const string ShippingOptionPrefix = "so:";
     private const string DynamicProviderPrefix = "dyn:";
+    private const string LocalPickupPrefix = "pickup:";
 
     /// <summary>
     /// Parses a SelectionKey into its components.
@@ -84,7 +86,30 @@ public static class SelectionKeyExtensions
     /// </summary>
     public static bool IsShippingOption(string? key)
         => key?.StartsWith(ShippingOptionPrefix, StringComparison.Ordinal) == true
-           || (key != null && !key.StartsWith(DynamicProviderPrefix, StringComparison.Ordinal) && Guid.TryParse(key, out _));
+           || (key != null &&
+               !key.StartsWith(DynamicProviderPrefix, StringComparison.Ordinal) &&
+               !key.StartsWith(LocalPickupPrefix, StringComparison.Ordinal) &&
+               Guid.TryParse(key, out _));
+
+    /// <summary>
+    /// Determines if the SelectionKey represents a local pickup (Click &amp; Collect) warehouse selection.
+    /// </summary>
+    public static bool IsLocalPickup(string? key)
+        => key?.StartsWith(LocalPickupPrefix, StringComparison.Ordinal) == true;
+
+    /// <summary>
+    /// Parses a local pickup SelectionKey ("pickup:{warehouseId}") into its warehouse ID.
+    /// </summary>
+    public static bool TryParseLocalPickup(string? key, out Guid warehouseId)
+    {
+        warehouseId = Guid.Empty;
+        if (string.IsNullOrEmpty(key) || !key.StartsWith(LocalPickupPrefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return Guid.TryParse(key.AsSpan(LocalPickupPrefix.Length), out warehouseId) && warehouseId != Guid.Empty;
+    }
 
     /// <summary>
     /// Creates a SelectionKey for a flat-rate ShippingOption.
@@ -97,4 +122,10 @@ public static class SelectionKeyExtensions
     /// </summary>
     public static string ForDynamicProvider(string providerKey, string serviceCode)
         => $"{DynamicProviderPrefix}{providerKey}:{serviceCode}";
+
+    /// <summary>
+    /// Creates a SelectionKey for a local pickup warehouse.
+    /// </summary>
+    public static string ForLocalPickup(Guid warehouseId)
+        => $"{LocalPickupPrefix}{warehouseId}";
 }

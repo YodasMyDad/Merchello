@@ -152,6 +152,7 @@ vi.mock("@stores/controllers/active-store.controller.js", () => ({
 
 vi.mock("@stores/services/active-store.store.js", () => ({
   ALL_STORES_TOKEN: "all",
+  MERCHELLO_STORE_CHANGED_EVENT: "merchello:store-changed",
   getActiveStoreId: () => "store-1",
   refreshAccessibleStores: vi.fn().mockResolvedValue(undefined),
   setActiveStore: vi.fn(),

@@ -372,6 +372,7 @@ public class AuditBatchB07GiftCardSecurityAndSplitTenderTests : IClassFixture<Se
             invoice,
             session,
             tracker1,
+            authenticatedCustomerId: null,
             CancellationToken.None);
 
         attempt1.Success.ShouldBeTrue();
@@ -386,6 +387,7 @@ public class AuditBatchB07GiftCardSecurityAndSplitTenderTests : IClassFixture<Se
             invoice,
             session,
             tracker2,
+            authenticatedCustomerId: null,
             CancellationToken.None);
 
         attempt2.Success.ShouldBeTrue();

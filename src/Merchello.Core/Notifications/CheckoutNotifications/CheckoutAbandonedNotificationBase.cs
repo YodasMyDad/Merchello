@@ -34,6 +34,11 @@ public abstract class CheckoutAbandonedNotificationBase : MerchelloNotification
     public decimal BasketTotal { get; set; }
 
     /// <summary>
+    /// The total value of the abandoned basket in the store's currency (optional, populated when available).
+    /// </summary>
+    public decimal? BasketTotalInStoreCurrency { get; set; }
+
+    /// <summary>
     /// The currency code (e.g., "USD", "GBP").
     /// </summary>
     public string? CurrencyCode { get; set; }

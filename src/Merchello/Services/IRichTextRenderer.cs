@@ -12,6 +12,7 @@ public interface IRichTextRenderer
     /// </summary>
     /// <param name="richTextJson">The JSON string containing markup and optional blocks</param>
     /// <returns>HTML-encoded string safe for Razor rendering</returns>
+    [Obsolete("Use RenderAsync instead to avoid sync-over-async blocking.")]
     IHtmlEncodedString Render(string? richTextJson);
 
     /// <summary>

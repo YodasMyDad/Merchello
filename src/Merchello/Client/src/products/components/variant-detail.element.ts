@@ -25,7 +25,10 @@ import "@products/components/variant-stock-display.element.js";
 import "@products/components/product-packages.element.js";
 import "@products/components/product-filters.element.js";
 import "@products/components/product-shipping-exclusions.element.js";
-import type { StockSettingsChangeDetail } from "@products/components/variant-stock-display.element.js";
+import type {
+  StockSettingsChangeDetail,
+  StockValidationChangeDetail,
+} from "@products/components/variant-stock-display.element.js";
 import type { PackagesChangeDetail } from "@products/components/product-packages.element.js";
 import type { FiltersChangeDetail } from "@products/components/product-filters.element.js";
 import type { ShippingExclusionsChangeDetail } from "@products/components/product-shipping-exclusions.element.js";
@@ -76,6 +79,8 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
 
   /** Copy of variant data for editing */
   @state() private _formData: Partial<ProductVariantDto> = {};
+  @state() private _fieldErrors: Record<string, string> = {};
+  @state() private _stockValidationErrors: Record<string, string> = {};
 
   // ============================================
   // State: Filters
@@ -111,6 +116,11 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
         !this._isSaving &&
         Boolean(this._variant) &&
         this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite),
+      isDirty: () => this._hasUnsavedChanges(),
+      sameWorkspacePrefix: () =>
+        this._product?.id && this._variant?.id
+          ? `edit/products/${this._product.id}/variant/${this._variant.id}/tab/`
+          : undefined,
     });
     this.consumeContext(UMB_WORKSPACE_CONTEXT, (context) => {
       this.#workspaceContext = context as MerchelloProductsWorkspaceContext;
@@ -173,6 +183,7 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
 
     this._variant = variant;
     this._formData = { ...variant };
+    this._stockValidationErrors = {};
     this._isLoading = false;
     this._errorMessage = null;
     // Load filters for this variant
@@ -356,13 +367,34 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
     this._formData = { ...this._formData, url: this._getStringFromPropertyValue(values.url) };
   }
 
+  private _hasUnsavedChanges(): boolean {
+    if (!this._variant || this._isSaving) return false;
+
+    if (JSON.stringify(this._formData) !== JSON.stringify(this._variant)) {
+      return true;
+    }
+
+    const sortedAssigned = [...this._assignedFilterIds].sort();
+    const sortedOriginal = [...this._originalAssignedFilterIds].sort();
+    if (JSON.stringify(sortedAssigned) !== JSON.stringify(sortedOriginal)) {
+      return true;
+    }
+
+    const originalExcluded = [...(this._variant.excludedShippingOptionIds ?? [])].sort();
+    const currentExcluded = [...this._variantExcludedOptionIds].sort();
+    return JSON.stringify(currentExcluded) !== JSON.stringify(originalExcluded);
+  }
+
   private async _handleSave(): Promise<void> {
     if (!this._product || !this._variant) return;
 
     const validation = validateVariant(this._formData);
-    if (!validation.isValid) {
+    this._fieldErrors = validation.errors;
+    const stockErrors = Object.values(this._stockValidationErrors).filter(Boolean);
+    if (!validation.isValid || stockErrors.length > 0) {
       const firstError =
         Object.values(validation.errors)[0] ||
+        stockErrors[0] ||
         localizeTerm(
           this,
           "merchelloProducts_fixValidationErrorsBeforeSaving",
@@ -388,6 +420,14 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
         costOfGoods: this._formData.costOfGoods,
         onSale: this._formData.onSale,
         previousPrice: this._formData.previousPrice ?? undefined,
+        clearPreviousPrice:
+          (this._formData.previousPrice === null || this._formData.previousPrice === undefined) &&
+          this._variant.previousPrice !== null &&
+          this._variant.previousPrice !== undefined,
+        saleStartUtc: this._formData.saleStartUtc ?? null,
+        clearSaleStartUtc: !this._formData.saleStartUtc && Boolean(this._variant.saleStartUtc),
+        saleEndUtc: this._formData.saleEndUtc ?? null,
+        clearSaleEndUtc: !this._formData.saleEndUtc && Boolean(this._variant.saleEndUtc),
         availableForPurchase: this._formData.availableForPurchase,
         canPurchase: this._formData.canPurchase,
         images: this._formData.images,
@@ -405,11 +445,17 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
         shoppingFeedWidth: this._formData.shoppingFeedWidth ?? undefined,
         shoppingFeedHeight: this._formData.shoppingFeedHeight ?? undefined,
         removeFromFeed: this._formData.removeFromFeed,
+        isPreOrder: this._formData.isPreOrder ?? false,
+        expectedReleaseDateUtc: this._formData.expectedReleaseDateUtc ?? null,
+        clearExpectedReleaseDateUtc: !this._formData.expectedReleaseDateUtc && Boolean(this._variant.expectedReleaseDateUtc),
         warehouseStock: this._formData.warehouseStock?.map((ws) => ({
           warehouseId: ws.warehouseId,
           stock: ws.stock,
           reorderPoint: ws.reorderPoint,
           trackStock: ws.trackStock,
+          allowBackorder: ws.allowBackorder ?? false,
+          backorderLimit: ws.backorderLimit ?? null,
+          clearBackorderLimit: ws.backorderLimit === null,
         })),
       };
 
@@ -496,8 +542,14 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
       <div class="tab-content">
         <merchello-variant-basic-info
           .formData=${this._formData}
+          .fieldErrors=${this._fieldErrors}
           .showVariantName=${true}
-          @variant-change=${(e: CustomEvent) => (this._formData = e.detail)}>
+          @variant-change=${(e: CustomEvent) => {
+            this._formData = e.detail;
+            if (Object.keys(this._fieldErrors).length > 0) {
+              this._fieldErrors = validateVariant(this._formData).errors;
+            }
+          }}>
         </merchello-variant-basic-info>
       </div>
     `;
@@ -715,7 +767,10 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
           .warehouseStock=${this._formData.warehouseStock ?? []}
           .totalAvailableStock=${this._formData.totalStock ?? 0}
           .totalReservedStock=${this._formData.totalReservedStock ?? 0}
-          @stock-settings-change=${this._handleStockSettingsChange}>
+          @stock-settings-change=${this._handleStockSettingsChange}
+          @stock-validation-change=${(e: CustomEvent<StockValidationChangeDetail>) => {
+            this._stockValidationErrors = e.detail.errors;
+          }}>
         </merchello-variant-stock-display>
       </div>
     `;
@@ -746,7 +801,7 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
   }
 
   private _handleStockSettingsChange(e: CustomEvent<StockSettingsChangeDetail>): void {
-    const { warehouseId, stock, reorderPoint, trackStock } = e.detail;
+    const { warehouseId, stock, reorderPoint, trackStock, allowBackorder, backorderLimit, clearBackorderLimit } = e.detail;
     const updatedStock = (this._formData.warehouseStock ?? []).map((ws) => {
       if (ws.warehouseId !== warehouseId) return ws;
       return {
@@ -754,6 +809,8 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
         ...(stock !== undefined && { stock }),
         ...(reorderPoint !== undefined && { reorderPoint }),
         ...(trackStock !== undefined && { trackStock }),
+        ...(allowBackorder !== undefined && { allowBackorder }),
+        ...(clearBackorderLimit ? { backorderLimit: null } : backorderLimit !== undefined ? { backorderLimit } : {}),
       };
     });
     this._formData = { ...this._formData, warehouseStock: updatedStock };

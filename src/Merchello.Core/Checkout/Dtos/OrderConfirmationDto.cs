@@ -2,6 +2,7 @@ namespace Merchello.Core.Checkout.Dtos;
 
 using Merchello.Core.DigitalProducts.Dtos;
 using Merchello.Core.Locality.Dtos;
+using Merchello.Core.Subscriptions.Dtos;
 using Merchello.Core.Upsells.Dtos;
 
 /// <summary>
@@ -299,5 +300,45 @@ public class OrderConfirmationDto
     /// Confirmation-location upsell suggestions for the completed order.
     /// </summary>
     public List<UpsellSuggestionDto> ConfirmationUpsells { get; set; } = [];
+
+    /// <summary>
+    /// Recurring subscriptions provisioned from this order (including any pending provider approval URLs such as PayPal).
+    /// </summary>
+    public List<SubscriptionListItemDto> Subscriptions { get; set; } = [];
+
+    /// <summary>
+    /// Whether the customer's marketing opt-in is currently pending email double-opt-in confirmation.
+    /// </summary>
+    public bool MarketingConfirmationPending { get; set; }
+
+    /// <summary>
+    /// Optional customer-provided order note captured during checkout.
+    /// </summary>
+    public string? CustomerNote { get; set; }
+
+    /// <summary>
+    /// Optional delivery instructions captured during checkout.
+    /// </summary>
+    public string? DeliveryInstructions { get; set; }
+
+    /// <summary>
+    /// Whether the customer marked this order as a gift.
+    /// </summary>
+    public bool IsGift { get; set; }
+
+    /// <summary>
+    /// Optional gift message captured during checkout.
+    /// </summary>
+    public string? GiftMessage { get; set; }
+
+    /// <summary>
+    /// Persistent HMAC-signed order status &amp; tracking URL that remains valid after the 24-hour confirmation cookie expires.
+    /// </summary>
+    public string? OrderStatusUrl { get; set; }
+
+    /// <summary>
+    /// True when any order on this invoice is Click &amp; Collect local pickup.
+    /// </summary>
+    public bool IsLocalPickup { get; set; }
 }
 

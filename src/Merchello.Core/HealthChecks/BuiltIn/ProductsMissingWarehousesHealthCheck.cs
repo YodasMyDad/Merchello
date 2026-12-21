@@ -170,43 +170,62 @@ public class ProductsMissingWarehousesHealthCheck(
                 return (results, total);
             }
 
-            var allRows = await db.RootProducts
-                .AsNoTracking()
-                .Where(pr => !pr.IsDigitalProduct)
-                .Select(pr => new
-                {
-                    pr.Id,
-                    pr.RootName,
-                    WarehouseIds = pr.ProductRootWarehouses.Select(prw => prw.WarehouseId).ToList(),
-                })
-                .ToListAsync(ct);
+            var paged = new List<HealthCheckDetailItem>(pageSize);
+            var filteredTotal = 0;
+            var offset = 0;
 
-            var filtered = allRows
-                .Where(r =>
-                    (allowedProductRootIds == null || allowedProductRootIds.Contains(r.Id)) &&
-                    (allowedWarehouseIds == null
-                        ? r.WarehouseIds.Count == 0
-                        : !r.WarehouseIds.Any(allowedWarehouseIds.Contains)))
-                .OrderBy(r => r.RootName)
-                .ThenBy(r => r.Id)
-                .ToList();
-
-            var filteredTotal = filtered.Count;
-            if (skipLong >= filteredTotal)
+            while (true)
             {
-                return (new List<HealthCheckDetailItem>(), filteredTotal);
-            }
+                var chunk = await db.RootProducts
+                    .AsNoTracking()
+                    .Where(pr => !pr.IsDigitalProduct)
+                    .OrderBy(pr => pr.RootName)
+                    .ThenBy(pr => pr.Id)
+                    .Skip(offset)
+                    .Take(MaxInClauseBatchSize)
+                    .Select(pr => new
+                    {
+                        pr.Id,
+                        pr.RootName,
+                        WarehouseIds = pr.ProductRootWarehouses.Select(prw => prw.WarehouseId).ToList(),
+                    })
+                    .ToListAsync(ct);
 
-            var paged = filtered
-                .Skip((int)skipLong)
-                .Take(pageSize)
-                .Select(pr => new HealthCheckDetailItem
+                if (chunk.Count == 0)
                 {
-                    Id = pr.Id.ToString(),
-                    Name = pr.RootName ?? "Unnamed product",
-                    EditPath = $"section/merchello/workspace/merchello-products/edit/products/{pr.Id}",
-                })
-                .ToList();
+                    break;
+                }
+
+                offset += chunk.Count;
+
+                foreach (var r in chunk)
+                {
+                    if ((allowedProductRootIds != null && !allowedProductRootIds.Contains(r.Id)) ||
+                        (allowedWarehouseIds == null
+                            ? r.WarehouseIds.Count != 0
+                            : r.WarehouseIds.Any(allowedWarehouseIds.Contains)))
+                    {
+                        continue;
+                    }
+
+                    if (filteredTotal >= skipLong && paged.Count < pageSize)
+                    {
+                        paged.Add(new HealthCheckDetailItem
+                        {
+                            Id = r.Id.ToString(),
+                            Name = r.RootName ?? "Unnamed product",
+                            EditPath = $"section/merchello/workspace/merchello-products/edit/products/{r.Id}",
+                        });
+                    }
+
+                    filteredTotal++;
+                }
+
+                if (chunk.Count < MaxInClauseBatchSize)
+                {
+                    break;
+                }
+            }
 
             return (paged, filteredTotal);
         });

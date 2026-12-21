@@ -1,3 +1,5 @@
+using Merchello.Core.Locality.Dtos;
+
 namespace Merchello.Core.Customers.Dtos;
 
 /// <summary>
@@ -32,6 +34,8 @@ public class DsarSubscriptionDto
     public DateTime? CancelledAtUtc { get; set; }
 
     public string? CancellationReason { get; set; }
+
+    public AddressDto? ShippingAddress { get; set; }
 
     public DateTime DateCreatedUtc { get; set; }
 }

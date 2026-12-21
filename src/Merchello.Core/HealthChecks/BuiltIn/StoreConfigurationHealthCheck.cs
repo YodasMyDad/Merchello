@@ -138,7 +138,9 @@ public class StoreConfigurationHealthCheck(
                     testProviders = await db.ProviderConfigurations
                         .OfType<PaymentProviderSetting>()
                         .AsNoTracking()
-                        .Where(p => p.IsEnabled && p.IsTestMode && p.ProviderKey != Constants.PaymentProviders.Aliases.Manual)
+                        .Where(p => p.IsEnabled &&
+                                    EF.Property<bool?>(p, nameof(PaymentProviderSetting.IsTestMode)) == true &&
+                                    p.ProviderKey != Constants.PaymentProviders.Aliases.Manual)
                         .Select(p => p.DisplayName ?? p.ProviderKey)
                         .ToListAsync(ct);
                 }
@@ -150,7 +152,14 @@ public class StoreConfigurationHealthCheck(
                         .AsNoTracking()
                         .Where(p => p.ProviderKey != Constants.PaymentProviders.Aliases.Manual &&
                                     (p.StoreId == null || p.StoreId == activeStoreId))
-                        .Select(p => new { p.ProviderKey, p.DisplayName, p.StoreId, p.IsEnabled, p.IsTestMode })
+                        .Select(p => new
+                        {
+                            p.ProviderKey,
+                            p.DisplayName,
+                            p.StoreId,
+                            p.IsEnabled,
+                            IsTestMode = EF.Property<bool?>(p, nameof(PaymentProviderSetting.IsTestMode)) ?? false
+                        })
                         .ToListAsync(ct);
 
                     testProviders = candidates
@@ -174,7 +183,14 @@ public class StoreConfigurationHealthCheck(
                             .AsNoTracking()
                             .Where(p => p.ProviderKey != Constants.PaymentProviders.Aliases.Manual &&
                                         (p.StoreId == null || (p.StoreId.HasValue && allowedStoreIds.Contains(p.StoreId.Value))))
-                            .Select(p => new { p.ProviderKey, p.DisplayName, p.StoreId, p.IsEnabled, p.IsTestMode })
+                            .Select(p => new
+                            {
+                                p.ProviderKey,
+                                p.DisplayName,
+                                p.StoreId,
+                                p.IsEnabled,
+                                IsTestMode = EF.Property<bool?>(p, nameof(PaymentProviderSetting.IsTestMode)) ?? false
+                            })
                             .ToListAsync(ct);
 
                         var effectiveTestNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -199,7 +215,10 @@ public class StoreConfigurationHealthCheck(
                     testProviders = await db.ProviderConfigurations
                         .OfType<PaymentProviderSetting>()
                         .AsNoTracking()
-                        .Where(p => p.StoreId == null && p.IsEnabled && p.IsTestMode && p.ProviderKey != Constants.PaymentProviders.Aliases.Manual)
+                        .Where(p => p.StoreId == null &&
+                                    p.IsEnabled &&
+                                    EF.Property<bool?>(p, nameof(PaymentProviderSetting.IsTestMode)) == true &&
+                                    p.ProviderKey != Constants.PaymentProviders.Aliases.Manual)
                         .Select(p => p.DisplayName ?? p.ProviderKey)
                         .ToListAsync(ct);
                 }
@@ -217,7 +236,7 @@ public class StoreConfigurationHealthCheck(
                 Id: "missing-download-token-secret",
                 Title: "Digital Download Signing Secret Missing",
                 Summary: $"Digital products exist in your catalog, but Merchello:DownloadTokenSecret is not configured with at least {MinDownloadSecretLength} characters. Customers will fail to receive download links after payment.",
-                EditPath: "section/merchello/workspace/merchello-settings",
+                EditPath: "section/merchello/workspace/merchello-root",
                 IsError: true));
         }
 
@@ -228,7 +247,7 @@ public class StoreConfigurationHealthCheck(
                 Id: "seed-data-enabled-non-dev",
                 Title: "Sample Seed Data Enabled Outside Development",
                 Summary: "Merchello:InstallSeedData is set to true in a non-Development environment. Set it to false in production appsettings.json.",
-                EditPath: "section/merchello/workspace/merchello-settings",
+                EditPath: "section/merchello/workspace/merchello-root",
                 IsError: false));
         }
 
@@ -238,7 +257,7 @@ public class StoreConfigurationHealthCheck(
                 Id: "payment-providers-in-test-mode",
                 Title: "Payment Providers Running in Test Mode",
                 Summary: $"Enabled payment provider(s) still in Test Mode outside Development: {string.Join(", ", testModePaymentProviders)}. Switch to Live Mode before accepting real orders.",
-                EditPath: "section/merchello/workspace/merchello-providers",
+                EditPath: "section/merchello/workspace/merchello-provider-payments/edit/payments",
                 IsError: false));
         }
 
@@ -253,7 +272,7 @@ public class StoreConfigurationHealthCheck(
                     Id: "lingering-merchant-appsettings",
                     Title: "Redundant Merchant Settings in appsettings.json",
                     Summary: $"Store settings are managed in Backoffice (Merchello > Settings), so these appsettings.json keys are ignored: {preview}{extra}. Remove them from appsettings.json to keep configuration clean.",
-                    EditPath: "section/merchello/workspace/merchello-settings",
+                    EditPath: "section/merchello/workspace/merchello-root",
                     IsError: false));
             }
         }

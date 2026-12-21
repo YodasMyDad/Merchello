@@ -4,6 +4,7 @@ using Merchello.Core.Localization.Services.Interfaces;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Services;
 using Merchello.Factories;
 using Merchello.Models;
 using Microsoft.AspNetCore.Http;
@@ -60,63 +61,89 @@ public class ProductContentFinder(
 
         // Check full path first (handles both "black-belt-ryujin" and "products/black-belt-ryujin"),
         // then split on the last slash to match "{rootUrl}/{variantUrl}".
-        var productRoot = await productService.GetByRootUrlAsync(path);
+        ProductRoot? productRoot;
         string? variantUrl = null;
-
-        if (productRoot is null)
+        try
         {
-            var lastSlashIndex = path.LastIndexOf('/');
-            if (lastSlashIndex > 0 && lastSlashIndex < path.Length - 1)
+            productRoot = await productService.GetByRootUrlAsync(path);
+
+            if (productRoot is null)
             {
-                var rootCandidate = path[..lastSlashIndex];
-                variantUrl = path[(lastSlashIndex + 1)..];
-                productRoot = await productService.GetByRootUrlAsync(rootCandidate);
+                var lastSlashIndex = path.LastIndexOf('/');
+                if (lastSlashIndex > 0 && lastSlashIndex < path.Length - 1)
+                {
+                    var rootCandidate = path[..lastSlashIndex];
+                    variantUrl = path[(lastSlashIndex + 1)..];
+                    productRoot = await productService.GetByRootUrlAsync(rootCandidate);
+                }
+            }
+
+            // P4.3: Fallback to localized URL lookup (including optional leading culture segment e.g. "da/produkter/blaa-jakke")
+            if (productRoot is null && localizationService is not null)
+            {
+                variantUrl = null;
+                var candidatePath = path;
+                var resolvedCulture = requestedCulture;
+
+                var firstSlash = path.IndexOf('/');
+                if (firstSlash > 0 && firstSlash < path.Length - 1)
+                {
+                    var firstSegment = path[..firstSlash];
+                    var languagesOverview = await localizationService.GetConfiguredLanguagesAsync();
+                    var matchedLang = languagesOverview.Languages.FirstOrDefault(l =>
+                        string.Equals(l.IsoCode, firstSegment, StringComparison.OrdinalIgnoreCase));
+                    if (matchedLang == null)
+                    {
+                        var neutralMatches = languagesOverview.Languages
+                            .Where(l => string.Equals(l.IsoCode.Split('-')[0], firstSegment, StringComparison.OrdinalIgnoreCase))
+                            .ToList();
+                        if (neutralMatches.Count == 1)
+                        {
+                            matchedLang = neutralMatches[0];
+                        }
+                        else if (neutralMatches.Count > 1 && !string.IsNullOrWhiteSpace(requestedCulture))
+                        {
+                            matchedLang = neutralMatches.FirstOrDefault(l =>
+                                string.Equals(l.IsoCode, requestedCulture, StringComparison.OrdinalIgnoreCase));
+                        }
+                    }
+
+                    if (matchedLang != null)
+                    {
+                        resolvedCulture = matchedLang.IsoCode;
+                        candidatePath = path[(firstSlash + 1)..];
+                    }
+                }
+
+                var localizedRootId = await localizationService.ResolveProductRootIdByLocalizedUrlAsync(resolvedCulture, candidatePath);
+                if (!localizedRootId.HasValue)
+                {
+                    var lastSlash = candidatePath.LastIndexOf('/');
+                    if (lastSlash > 0 && lastSlash < candidatePath.Length - 1)
+                    {
+                        var locRootCandidate = candidatePath[..lastSlash];
+                        variantUrl = candidatePath[(lastSlash + 1)..];
+                        localizedRootId = await localizationService.ResolveProductRootIdByLocalizedUrlAsync(resolvedCulture, locRootCandidate);
+                    }
+                }
+
+                if (localizedRootId.HasValue)
+                {
+                    productRoot = await productService.GetProductRoot(localizedRootId.Value);
+                    if (productRoot != null)
+                    {
+                        requestedCulture = resolvedCulture;
+                    }
+                }
             }
         }
-
-        // P4.3: Fallback to localized URL lookup (including optional leading culture segment e.g. "da/produkter/blaa-jakke")
-        if (productRoot is null && localizationService is not null)
+        catch (Exception ex) when (StartupStepGuard.IsMissingTableException(ex))
         {
-            variantUrl = null;
-            var candidatePath = path;
-            var resolvedCulture = requestedCulture;
-
-            var firstSlash = path.IndexOf('/');
-            if (firstSlash > 0 && firstSlash < path.Length - 1)
-            {
-                var firstSegment = path[..firstSlash];
-                var languagesOverview = await localizationService.GetConfiguredLanguagesAsync();
-                var matchedLang = languagesOverview.Languages.FirstOrDefault(l =>
-                    string.Equals(l.IsoCode, firstSegment, StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(l.IsoCode.Split('-')[0], firstSegment, StringComparison.OrdinalIgnoreCase));
-                if (matchedLang != null)
-                {
-                    resolvedCulture = matchedLang.IsoCode;
-                    candidatePath = path[(firstSlash + 1)..];
-                }
-            }
-
-            var localizedRootId = await localizationService.ResolveProductRootIdByLocalizedUrlAsync(resolvedCulture, candidatePath);
-            if (!localizedRootId.HasValue)
-            {
-                var lastSlash = candidatePath.LastIndexOf('/');
-                if (lastSlash > 0 && lastSlash < candidatePath.Length - 1)
-                {
-                    var locRootCandidate = candidatePath[..lastSlash];
-                    variantUrl = candidatePath[(lastSlash + 1)..];
-                    localizedRootId = await localizationService.ResolveProductRootIdByLocalizedUrlAsync(resolvedCulture, locRootCandidate);
-                }
-            }
-
-            if (localizedRootId.HasValue)
-            {
-                productRoot = await productService.GetProductRoot(localizedRootId.Value);
-                if (productRoot != null)
-                {
-                    requestedCulture = resolvedCulture;
-                }
-            }
+            logger.LogDebug(ex, "Skipping product content lookup for '{Path}' because Merchello tables are not yet available.", path);
+            return false;
         }
+
+        var effectiveStoreId = resolvedStore?.Id ?? storeContext?.CurrentStoreId ?? Guid.Empty;
 
         if (productRoot is null)
         {
@@ -131,7 +158,6 @@ public class ProductContentFinder(
         }
 
         // Enforce multi-store catalog restriction (if active store restricts catalog to assigned products)
-        var effectiveStoreId = resolvedStore?.Id ?? storeContext?.CurrentStoreId ?? Guid.Empty;
         if (multiStoreService != null && effectiveStoreId != Guid.Empty)
         {
             var allowedProductIds = await multiStoreService.GetAllowedProductRootIdsAsync(effectiveStoreId);

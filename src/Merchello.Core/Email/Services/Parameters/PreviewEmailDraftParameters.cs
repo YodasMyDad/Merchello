@@ -14,4 +14,11 @@ public class PreviewEmailDraftParameters
     public string? FromExpression { get; set; }
     public string? ReplyToExpression { get; set; }
     public List<string>? AttachmentAliases { get; set; }
+    public bool UseCustomCopy { get; set; }
+    public string? HeadingExpression { get; set; }
+    public string? BodyContent { get; set; }
+    public string? CtaLabelExpression { get; set; }
+    public string? CtaUrlExpression { get; set; }
+    public string? FooterCopyExpression { get; set; }
+    public bool IncludeOrderSummary { get; set; } = true;
 }

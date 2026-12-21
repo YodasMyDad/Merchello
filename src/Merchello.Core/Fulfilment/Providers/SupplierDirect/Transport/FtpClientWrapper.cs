@@ -17,6 +17,8 @@ public sealed class FtpClientWrapper : IFtpClient
     /// <summary>The validated IP address sockets are pinned to, or null when the host name is resolved at connect time.</summary>
     internal string? ResolvedConnectAddress => _client.PinnedAddress;
 
+    internal FtpDataConnectionType ConfiguredDataConnectionType => _client.Config.DataConnectionType;
+
     public FtpClientWrapper(FtpConnectionSettings settings, ILogger<FtpClientWrapper> logger)
         : this(settings, logger, resolvedConnectAddress: null)
     {
@@ -44,8 +46,10 @@ public sealed class FtpClientWrapper : IFtpClient
         {
             Config = new FtpConfig
             {
+                // PASVEX ignores server-supplied PASV IP addresses and connects data channels to the control host,
+                // preventing malicious FTP servers from pivoting data sockets to cloud metadata or internal IPs.
                 DataConnectionType = _settings.UsePassiveMode
-                    ? FtpDataConnectionType.AutoPassive
+                    ? FtpDataConnectionType.PASVEX
                     : FtpDataConnectionType.AutoActive,
                 EncryptionMode = _settings.UseTls
                     ? FtpEncryptionMode.Explicit

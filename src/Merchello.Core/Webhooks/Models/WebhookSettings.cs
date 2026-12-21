@@ -35,4 +35,11 @@ public class WebhookSettings
     /// Number of days to retain delivery logs.
     /// </summary>
     public int DeliveryLogRetentionDays { get; set; } = 30;
+
+    /// <summary>
+    /// Number of consecutive failed non-test webhook deliveries before the circuit breaker
+    /// automatically disables a dead subscription endpoint. Set to 0 or negative to disable auto-disabling.
+    /// Default: 10.
+    /// </summary>
+    public int CircuitBreakerFailureThreshold { get; set; } = 10;
 }

@@ -29,4 +29,19 @@ public class UpdateVariantStockParameters
     /// Whether to track stock for this variant
     /// </summary>
     public bool TrackStock { get; init; } = true;
+
+    /// <summary>
+    /// Optional override for allowing backorders when tracked stock reaches zero.
+    /// </summary>
+    public bool? AllowBackorder { get; init; }
+
+    /// <summary>
+    /// Optional maximum number of backordered units permitted.
+    /// </summary>
+    public int? BackorderLimit { get; init; }
+
+    /// <summary>
+    /// When true, clears <see cref="BackorderLimit"/> back to null (unlimited when backorders are enabled).
+    /// </summary>
+    public bool ClearBackorderLimit { get; init; }
 }

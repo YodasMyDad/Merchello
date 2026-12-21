@@ -41,7 +41,9 @@ public class EmailTemplateDiscoveryServiceTests : IClassFixture<ServiceTestFixtu
             "InvoiceReminder.cshtml",
             "InvoiceOverdue.cshtml",
             "ShipmentPreparing.cshtml",
+            "ShipmentReadyForPickup.cshtml",
             "ShipmentShipped.cshtml",
+            "ShipmentPickedUp.cshtml",
             "ShipmentDelivered.cshtml",
             "ShipmentCancelled.cshtml",
             "CustomerWelcome.cshtml",
@@ -132,19 +134,38 @@ public class EmailTemplateDiscoveryServiceTests : IClassFixture<ServiceTestFixtu
         var configService = _fixture.GetService<IEmailConfigurationService>();
 
         var firstRun = await presetsService.CreateStarterConfigurationsAsync();
-        firstRun.CreatedCount.ShouldBe(20);
+        firstRun.CreatedCount.ShouldBe(40);
         firstRun.SkippedExistingCount.ShouldBe(0);
 
         var allConfigs = (await configService.QueryAsync(new EmailConfigurationQueryParameters { Page = 1, PageSize = 100 })).Items.ToList();
-        allConfigs.Count.ShouldBe(20);
+        allConfigs.Count.ShouldBe(40);
         allConfigs.All(c => !c.Enabled).ShouldBeTrue();
         allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.PaymentFailed && c.TemplatePath == "PaymentFailed.cshtml");
         allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.CheckoutAbandonedFirst && c.TemplatePath == "AbandonedCartFirst.cshtml");
+        allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.ReviewRequest && c.TemplatePath == "ReviewRequest.cshtml");
+        allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.CustomerMarketingConfirmation && c.TemplatePath == "CustomerMarketingConfirmation.cshtml");
+        allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.CustomerAccountActivation && c.TemplatePath == "CustomerAccountActivation.cshtml");
+        allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.ReturnRequested && c.TemplatePath == "ReturnRequested.cshtml");
+        allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.ReturnApproved && c.TemplatePath == "ReturnApproved.cshtml");
+        allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.ReturnRejected && c.TemplatePath == "ReturnRejected.cshtml");
+        allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.ReturnReceived && c.TemplatePath == "ReturnReceived.cshtml");
+        allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.ReturnRefunded && c.TemplatePath == "ReturnRefunded.cshtml");
+        allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.SubscriptionCreated && c.TemplatePath == "SubscriptionCreated.cshtml");
+        allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.SubscriptionRenewed && c.TemplatePath == "SubscriptionRenewed.cshtml");
+        allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.SubscriptionPaymentFailed && c.TemplatePath == "SubscriptionPaymentFailed.cshtml");
+        allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.SubscriptionTrialEnding && c.TemplatePath == "SubscriptionTrialEnding.cshtml");
+        allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.SubscriptionPaused && c.TemplatePath == "SubscriptionPaused.cshtml");
+        allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.SubscriptionResumed && c.TemplatePath == "SubscriptionResumed.cshtml");
+        allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.SubscriptionCancelled && c.TemplatePath == "SubscriptionCancelled.cshtml");
+        allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.SubscriptionEnded && c.TemplatePath == "SubscriptionEnded.cshtml");
+        allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.ShipmentReadyForPickup && c.TemplatePath == "ShipmentReadyForPickup.cshtml");
+        allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.ShipmentPickedUp && c.TemplatePath == "ShipmentPickedUp.cshtml");
+        allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.InventoryBackInStock && c.TemplatePath == "BackInStock.cshtml");
 
-        // Second run must skip all 20 existing topics cleanly
+        // Second run must skip all 40 existing topics cleanly
         var secondRun = await presetsService.CreateStarterConfigurationsAsync();
         secondRun.CreatedCount.ShouldBe(0);
-        secondRun.SkippedExistingCount.ShouldBe(20);
+        secondRun.SkippedExistingCount.ShouldBe(40);
     }
 
     [Fact]

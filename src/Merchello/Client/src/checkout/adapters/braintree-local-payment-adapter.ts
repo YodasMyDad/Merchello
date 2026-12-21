@@ -170,7 +170,7 @@ function renderLocalPaymentButton(
   button.type = "button";
   button.id = "braintree-local-payment-btn";
   button.className =
-    "w-full max-w-xs h-12 px-4 inline-flex items-center justify-center gap-2 rounded-lg border border-gray-300 bg-gray-100 hover:bg-gray-200 text-sm font-medium text-gray-800 transition-colors disabled:opacity-60";
+    "checkout-button-secondary w-full max-w-xs disabled:opacity-60";
   button.textContent = `Pay with ${displayName}`;
 
   const info = document.createElement("p");
@@ -179,7 +179,7 @@ function renderLocalPaymentButton(
 
   const errorEl = document.createElement("div");
   errorEl.id = "braintree-local-payment-error";
-  errorEl.className = "text-sm text-red-600 text-center";
+  errorEl.className = "checkout-error text-center";
   errorEl.setAttribute("role", "alert");
 
   wrapper.append(button, info, errorEl);
@@ -187,20 +187,28 @@ function renderLocalPaymentButton(
 
   button.addEventListener("click", async () => {
     if (button.disabled) return;
+    if (window.MerchelloPayment?.beginExternalSubmit && !window.MerchelloPayment.beginExternalSubmit()) {
+      errorEl.textContent = "Another payment is already in progress.";
+      return;
+    }
     button.disabled = true;
     errorEl.textContent = "";
+    let didRedirect = false;
 
     try {
-      await startLocalPayment(methodAlias, config);
+      didRedirect = await startLocalPayment(methodAlias, config);
     } catch (error) {
       errorEl.textContent = error instanceof Error ? error.message : "Payment failed. Please try again.";
     } finally {
       button.disabled = false;
+      if (!didRedirect) {
+        window.MerchelloPayment?.endExternalSubmit?.();
+      }
     }
   });
 }
 
-async function startLocalPayment(methodAlias: string, config: Record<string, unknown>): Promise<void> {
+async function startLocalPayment(methodAlias: string, config: Record<string, unknown>): Promise<boolean> {
   if (!localPaymentInstance) {
     throw new Error("Local payment not initialized.");
   }
@@ -264,11 +272,12 @@ async function startLocalPayment(methodAlias: string, config: Record<string, unk
 
   try {
     const payload = await localPaymentInstance.startPayment(paymentOptions);
-    await submitLocalPaymentNonce(payload);
+    const result = await submitLocalPaymentNonce(payload);
+    return Boolean(result?.success);
   } catch (error) {
     const code = (error as { code?: string })?.code;
     if (code === "LOCAL_PAYMENT_POPUP_CLOSED" || code === "LOCAL_PAYMENT_WINDOW_CLOSED") {
-      return;
+      return false;
     }
     throw error;
   }

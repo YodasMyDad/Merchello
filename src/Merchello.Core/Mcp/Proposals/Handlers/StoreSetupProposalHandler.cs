@@ -12,7 +12,8 @@ namespace Merchello.Core.Mcp.Proposals.Handlers;
 
 public class StoreSetupProposalHandler(
     IStoreSetupService storeSetupService,
-    IWarehouseService warehouseService) : IMcpProposalHandler
+    IWarehouseService warehouseService,
+    IStoreContext? storeContext = null) : IMcpProposalHandler
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -28,6 +29,10 @@ public class StoreSetupProposalHandler(
 
     public bool RequiresTypedConfirm => true;
 
+    public bool RequiresAdministrator => true;
+
+    public bool RequiresGlobalResourceAuthorization(JsonElement payload, IStoreContext? currentStoreContext) => true;
+
     public string? BuildConfirmationPhrase(McpProposalPreview preview) => "APPLY SETUP";
 
     public async Task<CrudResult<McpStagedProposalData>> StageAsync(
@@ -36,6 +41,11 @@ public class StoreSetupProposalHandler(
         CancellationToken ct = default)
     {
         var result = new CrudResult<McpStagedProposalData>();
+        if (storeContext?.IsAllStoresScope == true)
+        {
+            result.AddErrorMessage("Select a specific store before staging store setup. 'All Stores' is read-only for store configuration.");
+            return result;
+        }
         CompleteStoreSetupDto? request;
         try
         {
@@ -254,6 +264,10 @@ public class StoreSetupProposalHandler(
             }
         };
 
+        var effectivePermissions = request.ConfigureTax
+            ? (IReadOnlyList<string>)[MerchelloPermissions.Settings.Write, MerchelloPermissions.Providers.Manage]
+            : RequiredPermissions;
+
         result.ResultObject = new McpStagedProposalData
         {
             ActionKind = ActionKind,
@@ -266,7 +280,7 @@ public class StoreSetupProposalHandler(
             SnapshotHash = snapshotHash,
             RequiresTypedConfirm = RequiresTypedConfirm,
             ConfirmationPhrase = BuildConfirmationPhrase(preview),
-            RequiredPermissions = RequiredPermissions
+            RequiredPermissions = effectivePermissions
         };
 
         return result;

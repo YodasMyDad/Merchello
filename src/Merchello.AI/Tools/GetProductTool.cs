@@ -113,22 +113,29 @@ public sealed class GetProductTool(
                     v.SkuSuffix
                 }).ToList()
             }).ToList(),
-            variants = product.Variants.Select(v => new
+            variants = product.Variants.Select(v =>
             {
-                v.Id,
-                Name = MerchelloAIOutputSanitizer.WrapText(v.Name),
-                Sku = MerchelloAIOutputSanitizer.WrapText(v.Sku),
-                v.Gtin,
-                v.Default,
-                v.Price,
-                v.CostOfGoods,
-                v.OnSale,
-                v.PreviousPrice,
-                v.AvailableForPurchase,
-                v.CanPurchase,
-                v.TotalStock,
-                v.TotalReservedStock,
-                stockStatus = v.StockStatusLabel
+                var sale = Core.Products.Extensions.ProductSalePricingExtensions.GetEffectiveSalePricing(
+                    v.Price, v.OnSale, v.PreviousPrice, v.SaleStartUtc, v.SaleEndUtc);
+                return new
+                {
+                    v.Id,
+                    Name = MerchelloAIOutputSanitizer.WrapText(v.Name),
+                    Sku = MerchelloAIOutputSanitizer.WrapText(v.Sku),
+                    v.Gtin,
+                    v.Default,
+                    Price = sale.EffectivePrice,
+                    v.CostOfGoods,
+                    OnSale = sale.IsOnSale,
+                    PreviousPrice = sale.CompareAtPrice,
+                    v.SaleStartUtc,
+                    v.SaleEndUtc,
+                    v.AvailableForPurchase,
+                    v.CanPurchase,
+                    v.TotalStock,
+                    v.TotalReservedStock,
+                    stockStatus = v.StockStatusLabel
+                };
             }).ToList()
         };
     }

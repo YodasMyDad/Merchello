@@ -35,7 +35,34 @@
     "providersDiscoveredHint": "Anbieter werden automatisch aus installierten Paketen erkannt.",
     "saved": "Gespeichert",
     "unexpectedError": "Unerwarteter Fehler",
-    "unexpectedErrorOccurred": "Ein unerwarteter Fehler ist aufgetreten."
+    "unexpectedErrorOccurred": "Ein unerwarteter Fehler ist aufgetreten.",
+    "hideNamed": "%0% ausblenden",
+    "restrictedAllStoresBody": "Ihr Konto hat keinen Zugriff auf globale Anbieter-Standardeinstellungen. Wählen Sie unten einen Ihrer zugewiesenen Shops aus, um shopspezifische Anbieter-Überschreibungen anzuzeigen oder zu konfigurieren.",
+    "showNamed": "%0% anzeigen",
+    "storeOverrideSecretsHeadline": "Shop-Überschreibung erstellen",
+    "storeOverrideSecretsMessage": "Geerbte globale Geheimschlüssel werden niemals in Shop-Überschreibungen kopiert. Geben Sie vor dem Speichern die Zugangsdaten für diesen Shop ein.",
+    "overviewHeadline": "Anbieterkategorien",
+    "overviewIntro": "Wählen Sie unten eine Anbieterkategorie aus oder klappen Sie Anbieter in der Seitenleiste auf, um Integrationen, Zugangsdaten und Funktionstests zu konfigurieren.",
+    "overviewPaymentsDesc": "Verbinden Sie Zahlungsanbieter, Express-Wallets, Kartenspeicherung und Checkout-Zahlungsarten.",
+    "overviewShippingDesc": "Konfigurieren Sie Live-Versandtarifanbieter wie FedEx, UPS oder Plugins für Pauschalpreise.",
+    "overviewTaxDesc": "Wählen Sie zwischen integrierten manuellen Steuertabellen oder Echtzeit-Steueranbietern.",
+    "overviewExchangeRatesDesc": "Automatisieren Sie Wechselkurse für Mehrwährungspreise und Berichte.",
+    "overviewAddressLookupDesc": "Aktivieren Sie Adress-Autovervollständigung und Postleitzahlenprüfung im Checkout.",
+    "overviewFulfilmentDesc": "Integrieren Sie 3PL-Lager, Lieferanten-Fulfilment und automatische Versand-Webhooks.",
+    "overviewReviewsDesc": "Wählen Sie native Merchello-Produktbewertungen oder synchronisieren Sie externe Bewertungsplattformen.",
+    "overviewSearchDesc": "Konfigurieren Sie Such-Backends für den Shop-Katalog, Indexierungsstatus und Neuindizierung.",
+    "overviewActiveSingle": "Aktiv: %0%",
+    "overviewEnabledList": "%0% aktiviert (%1%)",
+    "overviewEnabledListMore": "%0% aktiviert (%1% +%2%)",
+    "scopeGlobal": "Global",
+    "scopeStoreOverride": "Shop-Überschreibung",
+    "scopeInheritsGlobal": "Erbt global",
+    "categoryGlobalHeadline": "%0% — Global",
+    "categoryStoreOverridesHeadline": "%0% — %1% (Shop-Überschreibungen)",
+    "categoryGlobalDefaultsHeadline": "%0% — Globale Standards",
+    "enterpriseModeRequiredHeadline": "Enterprise-Modus erforderlich",
+    "enterpriseModeRequiredBody": "Fulfilment-Anbieter sind im Enterprise-Modus (Mehr-Lager) verfügbar. Wechseln Sie in den Shopeinstellungen zum Enterprise-Modus oder wählen Sie eine andere Kategorie.",
+    "backToProviders": "Alle Anbieter"
   },
   "merchelloPayments": {
     "loadingProviders": "Zahlungsanbieter werden geladen...",
@@ -421,6 +448,9 @@
     "requiresCredentials": "Zugangsdaten erforderlich",
     "noCredentialsRequired": "Keine Zugangsdaten erforderlich",
     "connectionSuccess": "Verbindung zum Anbieter erfolgreich",
-    "testInstructions": "Führen Sie einen Test durch, um zu bestätigen, dass dieser Anbieter eine Verbindung herstellen und Adressvorschläge zurückgeben kann. Dabei werden keine Kundendaten gespeichert."
+    "testInstructions": "Führen Sie einen Test durch, um zu bestätigen, dass dieser Anbieter eine Verbindung herstellen und Adressvorschläge zurückgeben kann. Dabei werden keine Kundendaten gespeichert.",
+    "configureBeforeActivatingHeadline": "Konfiguration erforderlich",
+    "configureBeforeActivatingMessage": "Konfigurieren Sie die Zugangsdaten für %0%, bevor Sie den Dienst für den Checkout aktivieren.",
+    "setupRequired": "Einrichtung erforderlich"
   }
 }

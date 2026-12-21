@@ -1,5 +1,6 @@
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.GiftCards.Models;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.Notifications;
@@ -33,13 +34,15 @@ public class GiftCardRefundClawbackHandler(
     IMerchelloMultiStoreService? multiStoreService = null)
     : INotificationAsyncHandler<PaymentRefundedNotification>,
       INotificationAsyncHandler<InvoiceCancelledNotification>,
-      INotificationAsyncHandler<PaymentDisputeOpenedNotification>
+      INotificationAsyncHandler<PaymentDisputeOpenedNotification>,
+      INotificationAsyncHandler<PaymentDisputeResolvedNotification>
 {
     private enum ClawbackTrigger
     {
         Refund,
         Cancellation,
-        Dispute
+        Dispute,
+        ChargebackLost
     }
 
     public Task HandleAsync(PaymentRefundedNotification notification, CancellationToken cancellationToken)
@@ -50,6 +53,16 @@ public class GiftCardRefundClawbackHandler(
 
     public Task HandleAsync(PaymentDisputeOpenedNotification notification, CancellationToken cancellationToken)
         => HandleClawbackAsync(notification.Payment.InvoiceId, ClawbackTrigger.Dispute, cancellationToken);
+
+    public Task HandleAsync(PaymentDisputeResolvedNotification notification, CancellationToken cancellationToken)
+    {
+        if (!string.Equals(notification.Outcome?.Trim(), "lost", StringComparison.OrdinalIgnoreCase))
+        {
+            return Task.CompletedTask;
+        }
+
+        return HandleClawbackAsync(notification.Payment.InvoiceId, ClawbackTrigger.ChargebackLost, cancellationToken);
+    }
 
     private async Task HandleClawbackAsync(
         Guid invoiceId,
@@ -65,7 +78,11 @@ public class GiftCardRefundClawbackHandler(
         {
             await InvoicePaymentLocks.ExecuteLockedAsync(invoiceId, async () =>
             {
-                var issuedCards = await giftCardService.GetGiftCardsBySourceInvoiceAsync(invoiceId, cancellationToken);
+                // Exclude Store Credit cards (such as RMA-issued store credit refunds):
+                // only genuine purchased gift cards are subject to purchase-invoice refund/dispute clawback.
+                var issuedCards = (await giftCardService.GetGiftCardsBySourceInvoiceAsync(invoiceId, cancellationToken))
+                    .Where(c => c.CardType != GiftCardType.StoreCredit)
+                    .ToList();
                 if (issuedCards.Count == 0)
                 {
                     return;
@@ -130,6 +147,7 @@ public class GiftCardRefundClawbackHandler(
                 {
                     ClawbackTrigger.Cancellation => "Purchasing invoice was cancelled",
                     ClawbackTrigger.Dispute => "Payment dispute opened on purchasing invoice",
+                    ClawbackTrigger.ChargebackLost => "Chargeback lost on purchasing invoice",
                     _ => suspendOnly
                         ? "Partial refund affected purchased gift card value on purchasing invoice"
                         : "Purchasing invoice was refunded"
@@ -202,7 +220,7 @@ public class GiftCardRefundClawbackHandler(
                 if (reviewNotes.Count > 0)
                 {
                     using var noteScope = efCoreScopeProvider.CreateScope();
-                    await noteScope.ExecuteWithContextAsync<bool>(async db =>
+                    await noteScope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
                         var trackedInvoice = await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoiceId, cancellationToken);
                         if (trackedInvoice == null)

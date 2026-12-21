@@ -3,6 +3,7 @@ using Merchello.Core.Authorization;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 
@@ -23,6 +24,8 @@ public class ManageCollectionProposalHandler(IProductCollectionService collectio
     public IReadOnlyList<string> RequiredPermissions => [MerchelloPermissions.Catalog.Write];
 
     public bool RequiresTypedConfirm => false;
+
+    public bool RequiresGlobalResourceAuthorization(JsonElement payload, IStoreContext? storeContext) => true;
 
     public string? BuildConfirmationPhrase(McpProposalPreview preview) => null;
 

@@ -33,6 +33,9 @@ public class KlarnaPaymentProvider(
     private static readonly Lazy<HttpClient> FallbackHttpClient = new(() => new HttpClient(new SocketsHttpHandler
     {
         PooledConnectionLifetime = TimeSpan.FromMinutes(15),
+        UseProxy = false,
+        Proxy = null,
+        AllowAutoRedirect = false,
         AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
     })
     {
@@ -950,7 +953,20 @@ public class KlarnaPaymentProvider(
             long? authoritativeOrderMinor = null;
             long? authoritativeCapturedMinor = null;
 
+            var isSimulatedTestWebhook = IsTestMode &&
+                headers.TryGetValue("X-Merchello-Skip-Validation", out var skipVal) &&
+                string.Equals(skipVal, "true", StringComparison.OrdinalIgnoreCase);
+
             // Always verify authoritative Klarna order state on PaymentCompleted webhooks (and when enriching missing fields)
+            if (eventType == WebhookEventType.PaymentCompleted &&
+                _config != null &&
+                !isSimulatedTestWebhook &&
+                string.IsNullOrWhiteSpace(orderId))
+            {
+                logger.LogWarning("Failing closed on Klarna {Event} webhook: missing order_id for authoritative verification.", effectiveEvent);
+                return WebhookProcessingResult.Failure("Klarna webhook missing order_id for authoritative payment verification.");
+            }
+
             var shouldFetchOrder = !string.IsNullOrWhiteSpace(orderId) &&
                 _config != null &&
                 (eventType == WebhookEventType.PaymentCompleted ||
@@ -995,9 +1011,18 @@ public class KlarnaPaymentProvider(
             var resolvedCurrency = currency ?? "EUR";
             var upperOrderStatus = (authoritativeOrderStatus ?? string.Empty).Trim().ToUpperInvariant();
 
-            // Fail closed when authoritative order status contradicts a PaymentCompleted event
-            if (eventType == WebhookEventType.PaymentCompleted && !string.IsNullOrEmpty(upperOrderStatus))
+            // Fail closed when authoritative order status is blank or contradicts a PaymentCompleted event
+            if (eventType == WebhookEventType.PaymentCompleted &&
+                (shouldFetchOrder || !string.IsNullOrEmpty(upperOrderStatus)))
             {
+                if (string.IsNullOrEmpty(upperOrderStatus))
+                {
+                    logger.LogWarning(
+                        "Failing closed on Klarna {Event} webhook for order {OrderId}: authoritative order status was empty.",
+                        effectiveEvent,
+                        orderId);
+                    return WebhookProcessingResult.Failure("Klarna authoritative order response did not include a payment status.");
+                }
                 if (upperOrderStatus is "CANCELLED" or "EXPIRED")
                 {
                     logger.LogWarning(

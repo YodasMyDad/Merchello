@@ -1,5 +1,6 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { UmbModalBaseElement, UMB_MODAL_MANAGER_CONTEXT, UMB_CONFIRM_MODAL } from "@umbraco-cms/backoffice/modal";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
@@ -7,12 +8,13 @@ import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notificatio
 import { MerchelloApi } from "@api/merchello-api.js";
 import { isSimpleMode } from "@api/store-settings.js";
 import { formatCurrency, formatItemCount, formatShortDate, getSafeHttpUrl } from "@shared/utils/formatting.js";
-import type {
-  FulfillmentSummaryDto,
-  OrderFulfillmentDto,
-  FulfillmentLineItemDto,
-  CreateShipmentDto,
-  ShipmentDetailDto,
+import {
+  ShipmentStatus,
+  type FulfillmentSummaryDto,
+  type OrderFulfillmentDto,
+  type FulfillmentLineItemDto,
+  type CreateShipmentDto,
+  type ShipmentDetailDto,
 } from "@orders/types/order.types.js";
 import type { FulfillmentModalData, FulfillmentModalValue } from "@orders/modals/fulfillment-modal.token.js";
 
@@ -36,6 +38,7 @@ interface OrderTrackingInfo {
   trackingNumber: string;
   trackingUrl: string;
   markAsShipped: boolean;
+  markAsReadyForPickup: boolean;
 }
 
 @customElement("merchello-fulfillment-modal")
@@ -122,6 +125,7 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
             trackingNumber: "",
             trackingUrl: "",
             markAsShipped: false,
+            markAsReadyForPickup: Boolean(order.isLocalPickup),
           });
           newExpanded.add(order.orderId);
 
@@ -349,13 +353,18 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
         lineItems[lineItemId] = clamped;
       }
 
-      const request: CreateShipmentDto = {
-        lineItems,
-        carrier: trackingInfo?.carrier.trim() || undefined,
-        trackingNumber: trackingInfo?.trackingNumber.trim() || undefined,
-        trackingUrl: trackingInfo?.trackingUrl.trim() || undefined,
-        markAsShipped: trackingInfo?.markAsShipped ?? false,
-      };
+      const request: CreateShipmentDto = order.isLocalPickup
+        ? {
+            lineItems,
+            markAsReadyForPickup: trackingInfo?.markAsReadyForPickup ?? true,
+          }
+        : {
+            lineItems,
+            carrier: trackingInfo?.carrier.trim() || undefined,
+            trackingNumber: trackingInfo?.trackingNumber.trim() || undefined,
+            trackingUrl: trackingInfo?.trackingUrl.trim() || undefined,
+            markAsShipped: trackingInfo?.markAsShipped ?? false,
+          };
 
       const { error } = await MerchelloApi.createShipment(order.orderId, request);
 
@@ -421,7 +430,21 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
   private async _deleteShipment(shipmentId: string): Promise<void> {
     if (this._deletingShipmentId) return;
 
-    const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
+    if (!this.#modalManager) {
+      this.#notificationContext?.peek("warning", {
+        data: {
+          headline: localizeTerm(this, "merchelloCommon_error", "Error"),
+          message: localizeTerm(
+            this,
+            "merchelloOrders_deleteConfirmUnavailable",
+            "Confirmation modal is unavailable. Please refresh and try again.",
+          ),
+        },
+      });
+      return;
+    }
+
+    const modalContext = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
       data: {
         headline: localizeTerm(this, "merchelloOrders_deleteShipmentHeadline", "Delete Shipment"),
         content: localizeTerm(
@@ -527,12 +550,19 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
                     totalSelected,
                     totalRemaining,
                   )
-                : localizeTerm(
-                    this,
-                    "merchelloOrders_itemsToShipCount",
-                    "%0% to ship",
-                    formatItemCount(totalRemaining),
-                  )}
+                : order.isLocalPickup
+                  ? localizeTerm(
+                      this,
+                      "merchelloOrders_itemsToPrepareCount",
+                      "%0% to prepare",
+                      formatItemCount(totalRemaining),
+                    )
+                  : localizeTerm(
+                      this,
+                      "merchelloOrders_itemsToShipCount",
+                      "%0% to ship",
+                      formatItemCount(totalRemaining),
+                    )}
             </span>
           </div>
           <div class="header-meta">
@@ -568,7 +598,11 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
                   : nothing}
                 <div class="items-section">
                   <div class="items-header">
-                    <h4>${localizeTerm(this, "merchelloOrders_itemsToShipHeading", "Items to ship")}</h4>
+                    <h4>
+                      ${order.isLocalPickup
+                        ? localizeTerm(this, "merchelloOrders_itemsForPickupHeading", "Items for pickup")
+                        : localizeTerm(this, "merchelloOrders_itemsToShipHeading", "Items to ship")}
+                    </h4>
                     <div class="selection-actions">
                       <uui-button
                         look="secondary"
@@ -598,7 +632,38 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
                 </div>
 
                 ${selectedCount > 0
-                  ? html`
+                  ? order.isLocalPickup
+                    ? html`
+                        <div class="tracking-section">
+                          <h4>${localizeTerm(this, "merchelloOrders_localPickupHeading", "Click & Collect (Local Pickup)")}</h4>
+                          ${order.pickupAddressSummary
+                            ? html`<p class="pickup-summary-note">${order.pickupAddressSummary}</p>`
+                            : nothing}
+                          <div class="ship-now-option">
+                            <uui-checkbox
+                              label=${localizeTerm(
+                                this,
+                                "merchelloOrders_markAsReadyForPickupImmediately",
+                                "Mark as ready for pickup immediately (notifies customer)",
+                              )}
+                              ?checked=${trackingInfo?.markAsReadyForPickup ?? true}
+                              @change=${(e: Event) =>
+                                this._updateOrderTracking(
+                                  order.orderId,
+                                  "markAsReadyForPickup",
+                                  (e.target as HTMLInputElement).checked,
+                                )}
+                            >
+                              ${localizeTerm(
+                                this,
+                                "merchelloOrders_markAsReadyForPickupImmediately",
+                                "Mark as ready for pickup immediately (notifies customer)",
+                              )}
+                            </uui-checkbox>
+                          </div>
+                        </div>
+                      `
+                    : html`
                       <div class="tracking-section">
                         <h4>${localizeTerm(this, "merchelloOrders_trackingInfoOptionalHeading", "Tracking Information (optional)")}</h4>
                         <div class="tracking-fields">
@@ -784,7 +849,9 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
                           ${localizeStatusLabel(this, shipment.statusLabel, shipment.statusCssClass)}
                         </span>
                         <span class="carrier">
-                          ${shipment.carrier || localizeTerm(this, "merchelloOrders_noCarrier", "No carrier")}
+                          ${shipment.isLocalPickup
+                            ? localizeTerm(this, "merchelloOrders_localPickupBadge", "Local Pickup")
+                            : shipment.carrier || localizeTerm(this, "merchelloOrders_noCarrier", "No carrier")}
                         </span>
                         ${shipment.trackingNumber
                           ? html`<span class="tracking">${shipment.trackingNumber}</span>`
@@ -803,18 +870,22 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
                               </a>
                             `
                           : nothing}
-                        <uui-button
-                          look="secondary"
-                          color="danger"
-                          compact
-                          label=${localizeTerm(this, "merchelloOrders_deleteShipmentLabel", "Delete shipment")}
-                          ?disabled=${isDeleting}
-                          @click=${() => this._deleteShipment(shipment.id)}
-                        >
-                          ${isDeleting
-                            ? localizeTerm(this, "merchelloCommon_deleting", "Deleting...")
-                            : localizeTerm(this, "merchelloCommon_delete", "Delete")}
-                        </uui-button>
+                        ${shipment.status === ShipmentStatus.Preparing || shipment.status === ShipmentStatus.Cancelled
+                          ? html`
+                              <uui-button
+                                look="secondary"
+                                color="danger"
+                                compact
+                                label=${localizeTerm(this, "merchelloOrders_deleteShipmentLabel", "Delete shipment")}
+                                ?disabled=${isDeleting}
+                                @click=${() => this._deleteShipment(shipment.id)}
+                              >
+                                ${isDeleting
+                                  ? localizeTerm(this, "merchelloCommon_deleting", "Deleting...")
+                                  : localizeTerm(this, "merchelloCommon_delete", "Delete")}
+                              </uui-button>
+                            `
+                          : nothing}
                       </div>
                     </div>
                   `;
@@ -851,27 +922,44 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
     const hasPreparingItems = this._summary?.orders.some((o) =>
       o.lineItems.some((li) => li.preparingQuantity > 0),
     );
+    const isAllPickup =
+      (this._summary?.orders.length ?? 0) > 0 &&
+      (this._summary?.orders.every((o) => o.isLocalPickup) ?? false);
 
     return html`
       <div class="all-fulfilled">
         <uui-icon name="icon-check"></uui-icon>
         <h3>
           ${hasPreparingItems
-            ? localizeTerm(this, "merchelloOrders_allItemsAssigned", "All items assigned to shipments")
+            ? isAllPickup
+              ? localizeTerm(this, "merchelloOrders_allPickupItemsAssigned", "All items assigned to pickups")
+              : localizeTerm(this, "merchelloOrders_allItemsAssigned", "All items assigned to shipments")
             : localizeTerm(this, "merchelloOrders_allItemsFulfilled", "All items fulfilled")}
         </h3>
         <p>
           ${hasPreparingItems
-            ? localizeTerm(
-                this,
-                "merchelloOrders_allItemsAssignedDescription",
-                "All items are in shipments being prepared. Mark shipments as shipped to complete fulfilment.",
-              )
-            : localizeTerm(
-                this,
-                "merchelloOrders_allItemsFulfilledDescription",
-                "All items in this order have been shipped.",
-              )}
+            ? isAllPickup
+              ? localizeTerm(
+                  this,
+                  "merchelloOrders_allPickupItemsAssignedDescription",
+                  "All items are being prepared for local pickup. Mark pickups as ready or collected to complete fulfilment.",
+                )
+              : localizeTerm(
+                  this,
+                  "merchelloOrders_allItemsAssignedDescription",
+                  "All items are in shipments being prepared. Mark shipments as shipped to complete fulfilment.",
+                )
+            : isAllPickup
+              ? localizeTerm(
+                  this,
+                  "merchelloOrders_allPickupItemsFulfilledDescription",
+                  "All items in this order have been prepared or collected for pickup.",
+                )
+              : localizeTerm(
+                  this,
+                  "merchelloOrders_allItemsFulfilledDescription",
+                  "All items in this order have been shipped.",
+                )}
         </p>
       </div>
     `;
@@ -978,10 +1066,14 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
     const ordersWithSelections = this._getOrdersWithSelections();
     const totalItemsToShip = this._getTotalItemsToShip();
     const hasSelections = ordersWithSelections.length > 0;
+    const allSelectedPickup = hasSelections && ordersWithSelections.every((o) => o.isLocalPickup);
     const closeLabel = localizeTerm(this, "merchelloCommon_close", "Close");
     const headline = this._summary?.invoiceNumber
       ? localizeTerm(this, "merchelloOrders_fulfilOrderHeadline", "Fulfil Order %0%", this._summary.invoiceNumber)
       : localizeTerm(this, "merchelloOrders_fulfilOrderHeadlineGeneric", "Fulfil Order");
+    const primaryActionLabel = allSelectedPickup
+      ? localizeTerm(this, "merchelloOrders_preparePickup", "Prepare Pickup")
+      : localizeTerm(this, "merchelloOrders_createShipmentsLabel", "Create Shipments");
 
     return html`
       <umb-body-layout headline=${headline}>
@@ -990,7 +1082,13 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
         </div>
 
         <div slot="actions">
-          <uui-button look="secondary" label=${closeLabel} ?disabled=${this._isCreating} @click=${this._handleClose}>
+          <uui-button
+            look="secondary"
+            label=${closeLabel}
+            ?disabled=${this._isCreating}
+            @click=${this._handleClose}
+            ${!hasSelections ? umbFocus() : nothing}
+          >
             ${closeLabel}
           </uui-button>
           ${hasSelections
@@ -998,27 +1096,44 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
                 <uui-button
                   look="primary"
                   color="positive"
-                  label=${localizeTerm(this, "merchelloOrders_createShipmentsLabel", "Create Shipments")}
+                  label=${primaryActionLabel}
                   ?disabled=${this._isCreating}
                   @click=${this._createAllShipments}
+                  ${umbFocus()}
                 >
                   ${this._isCreating
                     ? localizeTerm(this, "merchelloCommon_creating", "Creating...")
-                    : ordersWithSelections.length === 1
-                      ? localizeTerm(
-                          this,
-                          "merchelloOrders_createShipmentsCountSingular",
-                          "Create %0% Shipment (%1%)",
-                          ordersWithSelections.length,
-                          formatItemCount(totalItemsToShip),
-                        )
-                      : localizeTerm(
-                          this,
-                          "merchelloOrders_createShipmentsCountPlural",
-                          "Create %0% Shipments (%1%)",
-                          ordersWithSelections.length,
-                          formatItemCount(totalItemsToShip),
-                        )}
+                    : allSelectedPickup
+                      ? ordersWithSelections.length === 1
+                        ? localizeTerm(
+                            this,
+                            "merchelloOrders_preparePickupCountSingular",
+                            "Prepare %0% Pickup (%1%)",
+                            ordersWithSelections.length,
+                            formatItemCount(totalItemsToShip),
+                          )
+                        : localizeTerm(
+                            this,
+                            "merchelloOrders_preparePickupCountPlural",
+                            "Prepare %0% Pickups (%1%)",
+                            ordersWithSelections.length,
+                            formatItemCount(totalItemsToShip),
+                          )
+                      : ordersWithSelections.length === 1
+                        ? localizeTerm(
+                            this,
+                            "merchelloOrders_createShipmentsCountSingular",
+                            "Create %0% Shipment (%1%)",
+                            ordersWithSelections.length,
+                            formatItemCount(totalItemsToShip),
+                          )
+                        : localizeTerm(
+                            this,
+                            "merchelloOrders_createShipmentsCountPlural",
+                            "Create %0% Shipments (%1%)",
+                            ordersWithSelections.length,
+                            formatItemCount(totalItemsToShip),
+                          )}
                 </uui-button>
               `
             : nothing}
@@ -1109,7 +1224,9 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
 
     .payment-warning uui-icon {
       color: var(--merchello-color-warning-status-background, #8a6500);
+      font-size: 1.25rem;
       flex-shrink: 0;
+      margin-top: 2px;
     }
 
     .provider-notice {
@@ -1131,10 +1248,11 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
       color: var(--uui-color-interactive);
     }
 
-    .payment-warning uui-icon {
-      font-size: 1.25rem;
-      flex-shrink: 0;
-      margin-top: 2px;
+    .pickup-summary-note {
+      margin: 0 0 var(--uui-size-space-2);
+      font-size: 0.875rem;
+      color: var(--uui-color-text-alt);
+      line-height: 1.45;
     }
 
     .payment-warning-content strong {
@@ -1435,12 +1553,14 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
       color: #fff;
     }
 
-    .shipment-status-badge.shipped {
-      background: var(--uui-color-interactive);
+    .shipment-status-badge.shipped,
+    .shipment-status-badge.ready-for-pickup {
+      background: var(--uui-color-selected);
       color: var(--uui-color-selected-contrast, #fff);
     }
 
-    .shipment-status-badge.delivered {
+    .shipment-status-badge.delivered,
+    .shipment-status-badge.picked-up {
       background: var(--uui-color-positive-standalone);
       color: var(--uui-color-positive-contrast);
     }

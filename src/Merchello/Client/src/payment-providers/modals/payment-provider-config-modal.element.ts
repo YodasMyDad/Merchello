@@ -4,7 +4,11 @@ import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { MerchelloApi } from "@api/merchello-api.js";
 import type { PaymentProviderFieldDto } from '@payment-providers/types/payment-providers.types.js';
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
-import { isMaskedProviderSecret } from "@shared/utils/provider-secret.js";
+import {
+  hasProviderConnectionTargetChanged,
+  isCreatingProviderStoreOverride,
+  isMaskedProviderSecret,
+} from "@shared/utils/provider-secret.js";
 import type {
   PaymentProviderConfigModalData,
   PaymentProviderConfigModalValue,
@@ -29,6 +33,8 @@ export class MerchelloPaymentProviderConfigModalElement extends UmbModalBaseElem
   @state() private _savedSecretKeys: Set<string> = new Set();
 
   #isConnected = false;
+  #initialIsTestMode = true;
+  #initialValues: Record<string, string> = {};
 
   override connectedCallback(): void {
     super.connectedCallback();
@@ -62,6 +68,7 @@ export class MerchelloPaymentProviderConfigModalElement extends UmbModalBaseElem
     this._displayName = setting?.displayName ?? provider.displayName;
     this._isEnabled = setting?.isEnabled ?? true;
     this._isTestMode = setting?.isTestMode ?? true;
+    this.#initialIsTestMode = this._isTestMode;
     this._isVaultingEnabled = setting?.isVaultingEnabled ?? false;
 
     // Load configuration fields
@@ -80,18 +87,22 @@ export class MerchelloPaymentProviderConfigModalElement extends UmbModalBaseElem
 
     // Initialize values from existing configuration or defaults
     const existingConfig = setting?.configuration ?? {};
+    const isCreatingStoreOverride = isCreatingProviderStoreOverride(setting);
     this._values = {};
     const savedSecrets = new Set<string>();
 
     for (const field of this._fields) {
       const rawValue = existingConfig[field.key];
       if ((field.isSensitive || field.fieldType === "Password") && isMaskedProviderSecret(rawValue)) {
-        savedSecrets.add(field.key);
+        if (!isCreatingStoreOverride) {
+          savedSecrets.add(field.key);
+        }
         this._values[field.key] = "";
       } else {
         this._values[field.key] = rawValue ?? field.defaultValue ?? "";
       }
     }
+    this.#initialValues = { ...this._values };
     this._savedSecretKeys = savedSecrets;
 
     this._isLoading = false;
@@ -115,6 +126,18 @@ export class MerchelloPaymentProviderConfigModalElement extends UmbModalBaseElem
     this._values = { ...this._values, [key]: checked ? "true" : "false" };
   }
 
+  private _hasEffectiveSavedSecret(key: string): boolean {
+    if (!this._savedSecretKeys.has(key)) {
+      return false;
+    }
+
+    if (this.data?.setting != null && this._isTestMode !== this.#initialIsTestMode) {
+      return false;
+    }
+
+    return !hasProviderConnectionTargetChanged(this._fields, this.#initialValues, this._values);
+  }
+
   private async _handleSave(): Promise<void> {
     const provider = this.data?.provider;
     const setting = this.data?.setting;
@@ -126,7 +149,7 @@ export class MerchelloPaymentProviderConfigModalElement extends UmbModalBaseElem
 
     // Validate required fields (saved masked secrets remain valid when left blank to preserve existing value)
     for (const field of this._fields) {
-      if (field.isRequired && !this._values[field.key] && !this._savedSecretKeys.has(field.key)) {
+      if (field.isRequired && !this._values[field.key] && !this._hasEffectiveSavedSecret(field.key)) {
         this._errorMessage = localizeTerm(
           this,
           "merchelloProviders_fieldIsRequired",
@@ -242,7 +265,7 @@ export class MerchelloPaymentProviderConfigModalElement extends UmbModalBaseElem
 
       case "Password": {
         const isVisible = this._visibleSecrets.has(field.key);
-        const hasSavedSecret = this._savedSecretKeys.has(field.key);
+        const hasSavedSecret = this._hasEffectiveSavedSecret(field.key);
         return html`
           <div class="form-field">
             <label for="${field.key}">${field.label}${field.isRequired ? " *" : ""}</label>
@@ -336,6 +359,29 @@ export class MerchelloPaymentProviderConfigModalElement extends UmbModalBaseElem
           </div>
         `;
 
+      case "Number":
+      case "Percentage":
+      case "Currency":
+        return html`
+          <div class="form-field">
+            <label for="${field.key}">${field.label}${field.isRequired ? " *" : ""}</label>
+            ${field.description
+              ? html`<p class="field-description">${field.description}</p>`
+              : nothing}
+            <uui-input
+              id="${field.key}"
+              label="${field.label}"
+              type="number"
+              step="any"
+              .value=${value}
+              placeholder="${field.placeholder ?? ""}"
+              ?required=${field.isRequired}
+              @input=${(e: Event) =>
+                this._handleValueChange(field.key, (e.target as HTMLInputElement).value)}
+            ></uui-input>
+          </div>
+        `;
+
       case "Select":
         return html`
           <div class="form-field">
@@ -394,6 +440,30 @@ export class MerchelloPaymentProviderConfigModalElement extends UmbModalBaseElem
                       <div class="error-message">
                         <uui-icon name="icon-alert"></uui-icon>
                         ${this._errorMessage}
+                      </div>
+                    `
+                  : nothing}
+
+                ${isCreatingProviderStoreOverride(this.data?.setting)
+                  ? html`
+                      <div class="info-banner" role="note">
+                        <uui-icon name="icon-info"></uui-icon>
+                        <div>
+                          <strong>
+                            ${localizeTerm(
+                              this,
+                              "merchelloProviders_storeOverrideSecretsHeadline",
+                              "Creating a store override",
+                            )}
+                          </strong>
+                          <p>
+                            ${localizeTerm(
+                              this,
+                              "merchelloProviders_storeOverrideSecretsMessage",
+                              "Inherited global secrets are never copied into store overrides. Enter credentials for this store before saving.",
+                            )}
+                          </p>
+                        </div>
                       </div>
                     `
                   : nothing}
@@ -551,6 +621,27 @@ export class MerchelloPaymentProviderConfigModalElement extends UmbModalBaseElem
       color: var(--uui-color-danger-contrast);
       border-radius: var(--uui-border-radius);
       margin-bottom: var(--uui-size-space-4);
+    }
+
+    .info-banner {
+      display: flex;
+      gap: var(--uui-size-space-3);
+      padding: var(--uui-size-space-3);
+      background: var(--uui-color-surface-alt);
+      border-radius: var(--uui-border-radius);
+      margin-bottom: var(--uui-size-space-4);
+      color: var(--uui-color-text);
+    }
+
+    .info-banner uui-icon {
+      font-size: 1.2rem;
+      color: var(--uui-color-interactive);
+    }
+
+    .info-banner p {
+      margin: 4px 0 0 0;
+      color: var(--uui-color-text-alt);
+      font-size: 0.875rem;
     }
 
     h3 {

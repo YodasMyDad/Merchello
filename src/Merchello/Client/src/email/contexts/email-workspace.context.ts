@@ -202,7 +202,12 @@ export class MerchelloEmailsWorkspaceContext
       path === "fromExpression" ||
       path === "replyToExpression" ||
       path === "ccExpression" ||
-      path === "bccExpression"
+      path === "bccExpression" ||
+      path === "headingExpression" ||
+      path === "bodyContent" ||
+      path === "ctaLabelExpression" ||
+      path === "ctaUrlExpression" ||
+      path === "footerCopyExpression"
     ) {
       const updated = { ...current, [path]: typeof value === "string" ? value : null };
       this.#email.setValue(updated);
@@ -212,6 +217,17 @@ export class MerchelloEmailsWorkspaceContext
           updated.name || (lookupLocalizedTerm("merchelloEmail_untitledEmail") ?? "Untitled Email"),
         );
       }
+      return { success: true };
+    }
+
+    if (
+      path === "enabled" ||
+      path === "useCustomCopy" ||
+      path === "includeOrderSummary"
+    ) {
+      const updated = { ...current, [path]: Boolean(value) };
+      this.#email.setValue(updated);
+      this.#draftEmail = updated;
       return { success: true };
     }
 
@@ -302,6 +318,13 @@ export class MerchelloEmailsWorkspaceContext
       replyToExpression: null,
       description: null,
       attachmentAliases: [],
+      useCustomCopy: false,
+      headingExpression: null,
+      bodyContent: null,
+      ctaLabelExpression: null,
+      ctaUrlExpression: null,
+      footerCopyExpression: null,
+      includeOrderSummary: true,
       dateCreated: new Date().toISOString(),
       dateModified: new Date().toISOString(),
       totalSent: 0,

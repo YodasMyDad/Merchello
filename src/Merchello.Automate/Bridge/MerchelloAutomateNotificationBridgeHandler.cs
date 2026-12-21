@@ -2,10 +2,12 @@ using Merchello.Automate.Bridge.Notifications;
 using Merchello.Automate.Configuration;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Notifications;
 using Merchello.Core.DigitalProducts.Services.Interfaces;
 using Merchello.Core.ExchangeRates.Notifications;
+using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Fulfilment.Notifications;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.CheckoutNotifications;
@@ -18,10 +20,12 @@ using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Notifications.Product;
+using Merchello.Core.Notifications.Return;
 using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Notifications.Subscription;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
@@ -90,7 +94,16 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
       INotificationAsyncHandler<DraftOrderConvertedNotification>,
       INotificationAsyncHandler<SubscriptionCreatedNotification>,
       INotificationAsyncHandler<SubscriptionRenewedNotification>,
-      INotificationAsyncHandler<SubscriptionCancelledNotification>
+      INotificationAsyncHandler<SubscriptionPaymentFailedNotification>,
+      INotificationAsyncHandler<SubscriptionTrialEndingNotification>,
+      INotificationAsyncHandler<SubscriptionPausedNotification>,
+      INotificationAsyncHandler<SubscriptionResumedNotification>,
+      INotificationAsyncHandler<SubscriptionCancelledNotification>,
+      INotificationAsyncHandler<SubscriptionEndedNotification>,
+      INotificationAsyncHandler<ReturnRequestedNotification>,
+      INotificationAsyncHandler<ReturnApprovedNotification>,
+      INotificationAsyncHandler<ReturnReceivedNotification>,
+      INotificationAsyncHandler<ReturnRefundedNotification>
 {
     public async Task HandleAsync(OrderCreatedNotification notification, CancellationToken cancellationToken)
     {
@@ -681,8 +694,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                 : null;
             var warehouseName = await ResolveWarehouseNameAsync(scope.ServiceProvider, notification.WarehouseId, cancellationToken);
 
-            await PublishBridgedAsync(
-                new MerchelloAutomateLowStockNotification
+            await PublishForCatalogOrWarehouseStoresAsync(
+                () => new MerchelloAutomateLowStockNotification
                 {
                     ProductId = notification.ProductId,
                     ProductRootId = product?.ProductRootId,
@@ -695,7 +708,8 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
-                null,
+                product?.ProductRootId,
+                notification.WarehouseId,
                 scope.ServiceProvider,
                 cancellationToken);
         }
@@ -752,6 +766,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             notification.CustomerEmail,
             notification.CustomerName,
             notification.BasketTotal,
+            notification.BasketTotalInStoreCurrency,
             notification.CurrencyCode,
             notification.FormattedTotal,
             notification.ItemCount,
@@ -779,6 +794,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             notification.CustomerEmail,
             notification.CustomerName,
             notification.BasketTotal,
+            notification.BasketTotalInStoreCurrency,
             notification.CurrencyCode,
             notification.FormattedTotal,
             notification.ItemCount,
@@ -793,6 +809,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
         string? customerEmail,
         string? customerName,
         decimal basketTotal,
+        decimal? basketTotalInStoreCurrency,
         string? currencyCode,
         string formattedTotal,
         int itemCount,
@@ -816,6 +833,50 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                 storeCurrency = runtimeSettings.Merchello.StoreCurrencyCode;
             }
 
+            decimal resolvedStoreTotal;
+            if (basketTotalInStoreCurrency.HasValue)
+            {
+                resolvedStoreTotal = basketTotalInStoreCurrency.Value;
+            }
+            else if (string.IsNullOrWhiteSpace(currencyCode) ||
+                     string.Equals(currencyCode, storeCurrency, StringComparison.OrdinalIgnoreCase))
+            {
+                resolvedStoreTotal = basketTotal;
+            }
+            else
+            {
+                decimal? persistedOrConverted = null;
+
+                var abandonedCheckoutService = scope.ServiceProvider.GetService<IAbandonedCheckoutService>();
+                if (abandonedCheckoutService is not null && abandonedCheckoutId != Guid.Empty)
+                {
+                    var checkout = await abandonedCheckoutService.GetByIdAsync(abandonedCheckoutId, cancellationToken);
+                    if (checkout?.BasketTotalInStoreCurrency is { } persistedTotal)
+                    {
+                        persistedOrConverted = persistedTotal;
+                    }
+                }
+
+                if (!persistedOrConverted.HasValue)
+                {
+                    var exchangeRateCache = scope.ServiceProvider.GetService<IExchangeRateCache>();
+                    if (exchangeRateCache is not null)
+                    {
+                        var storeToPresentmentRate = await exchangeRateCache.GetRateAsync(storeCurrency, currencyCode, cancellationToken);
+                        if (storeToPresentmentRate is > 0m)
+                        {
+                            var rawConverted = basketTotal / storeToPresentmentRate.Value;
+                            var currencyService = scope.ServiceProvider.GetService<ICurrencyService>();
+                            persistedOrConverted = currencyService is not null
+                                ? currencyService.Round(rawConverted, storeCurrency)
+                                : Math.Round(rawConverted, 2, MidpointRounding.AwayFromZero);
+                        }
+                    }
+                }
+
+                resolvedStoreTotal = persistedOrConverted ?? 0m;
+            }
+
             await PublishBridgedAsync(
                 new MerchelloAutomateCheckoutAbandonedNotification
                 {
@@ -827,7 +888,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     CustomerName = customerName,
                     BasketTotal = basketTotal,
                     CurrencyCode = currencyCode ?? storeCurrency,
-                    BasketTotalInStoreCurrency = basketTotal,
+                    BasketTotalInStoreCurrency = resolvedStoreTotal,
                     StoreCurrencyCode = storeCurrency,
                     FormattedTotal = formattedTotal,
                     ItemCount = itemCount,
@@ -872,8 +933,9 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                         ? "Decreased"
                         : "Unchanged";
 
-            await PublishBridgedAsync(
-                new MerchelloAutomateStockAdjustedNotification
+            var adjustedAtUtc = DateTime.UtcNow;
+            await PublishForCatalogOrWarehouseStoresAsync(
+                () => new MerchelloAutomateStockAdjustedNotification
                 {
                     ProductId = notification.ProductId,
                     ProductRootId = product?.ProductRootId,
@@ -886,11 +948,12 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     Change = notification.Change,
                     Direction = direction,
                     Reason = notification.Reason,
-                    AdjustedAtUtc = DateTime.UtcNow,
+                    AdjustedAtUtc = adjustedAtUtc,
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
-                null,
+                product?.ProductRootId,
+                notification.WarehouseId,
                 scope.ServiceProvider,
                 cancellationToken);
         }
@@ -912,10 +975,15 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             var root = notification.Product;
             var origin = automationOriginAccessor?.Current;
             var variants = root.Products?.ToList() ?? [];
-            var prices = variants.Select(v => v.Price).ToList();
+            var prices = variants.Select(v => v.GetEffectiveSalePricing().EffectivePrice).ToList();
 
-            await PublishBridgedAsync(
-                new MerchelloAutomateProductCreatedNotification
+            var occurredAtUtc = DateTime.UtcNow;
+            var primarySku = variants.FirstOrDefault(v => v.Default)?.Sku ?? variants.FirstOrDefault()?.Sku;
+            decimal? minPrice = prices.Count > 0 ? prices.Min() : null;
+            decimal? maxPrice = prices.Count > 0 ? prices.Max() : null;
+
+            await PublishForCatalogOrWarehouseStoresAsync(
+                () => new MerchelloAutomateProductCreatedNotification
                 {
                     ProductRootId = root.Id,
                     RootName = root.RootName,
@@ -923,15 +991,16 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     IsDigitalProduct = root.IsDigitalProduct,
                     AllowExternalCarrierShipping = root.AllowExternalCarrierShipping,
                     VariantCount = variants.Count,
-                    PrimarySku = variants.FirstOrDefault(v => v.Default)?.Sku ?? variants.FirstOrDefault()?.Sku,
-                    MinPrice = prices.Count > 0 ? prices.Min() : null,
-                    MaxPrice = prices.Count > 0 ? prices.Max() : null,
-                    OccurredAtUtc = DateTime.UtcNow,
+                    PrimarySku = primarySku,
+                    MinPrice = minPrice,
+                    MaxPrice = maxPrice,
+                    OccurredAtUtc = occurredAtUtc,
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
-                null,
-                null,
+                root.Id,
+                warehouseId: null,
+                existingScopeProvider: null,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -952,10 +1021,15 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             var root = notification.Product;
             var origin = automationOriginAccessor?.Current;
             var variants = root.Products?.ToList() ?? [];
-            var prices = variants.Select(v => v.Price).ToList();
+            var prices = variants.Select(v => v.GetEffectiveSalePricing().EffectivePrice).ToList();
 
-            await PublishBridgedAsync(
-                new MerchelloAutomateProductSavedNotification
+            var occurredAtUtc = DateTime.UtcNow;
+            var primarySku = variants.FirstOrDefault(v => v.Default)?.Sku ?? variants.FirstOrDefault()?.Sku;
+            decimal? minPrice = prices.Count > 0 ? prices.Min() : null;
+            decimal? maxPrice = prices.Count > 0 ? prices.Max() : null;
+
+            await PublishForCatalogOrWarehouseStoresAsync(
+                () => new MerchelloAutomateProductSavedNotification
                 {
                     ProductRootId = root.Id,
                     RootName = root.RootName,
@@ -963,15 +1037,16 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     IsDigitalProduct = root.IsDigitalProduct,
                     AllowExternalCarrierShipping = root.AllowExternalCarrierShipping,
                     VariantCount = variants.Count,
-                    PrimarySku = variants.FirstOrDefault(v => v.Default)?.Sku ?? variants.FirstOrDefault()?.Sku,
-                    MinPrice = prices.Count > 0 ? prices.Min() : null,
-                    MaxPrice = prices.Count > 0 ? prices.Max() : null,
-                    OccurredAtUtc = DateTime.UtcNow,
+                    PrimarySku = primarySku,
+                    MinPrice = minPrice,
+                    MaxPrice = maxPrice,
+                    OccurredAtUtc = occurredAtUtc,
                     OriginRunId = origin?.RunId,
                     OriginAutomationChain = origin?.AutomationChain
                 },
-                null,
-                null,
+                root.Id,
+                warehouseId: null,
+                existingScopeProvider: null,
                 cancellationToken);
         }
         catch (Exception ex)
@@ -1815,6 +1890,447 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
         catch (Exception ex)
         {
             LogBridgeError(ex, nameof(SubscriptionCancelledNotification));
+        }
+    }
+
+    public async Task HandleAsync(SubscriptionPaymentFailedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!await ShouldBridgeAsync(MerchelloAutomateConstants.TriggerAliases.SubscriptionPaymentFailed, cancellationToken))
+            {
+                return;
+            }
+
+            var sub = notification.Subscription;
+            var origin = automationOriginAccessor?.Current;
+
+            await PublishBridgedAsync(
+                new MerchelloAutomateSubscriptionPaymentFailedNotification
+                {
+                    StoreId = sub.StoreId,
+                    SubscriptionId = sub.Id,
+                    CustomerId = sub.CustomerId,
+                    PlanName = sub.PlanName,
+                    PaymentProviderAlias = sub.PaymentProviderAlias,
+                    Status = sub.Status.ToString(),
+                    FailureReason = notification.FailureReason,
+                    DateUpdatedUtc = sub.DateUpdated,
+                    OriginRunId = origin?.RunId,
+                    OriginAutomationChain = origin?.AutomationChain
+                },
+                sub.StoreId,
+                null,
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            LogBridgeError(ex, nameof(SubscriptionPaymentFailedNotification));
+        }
+    }
+
+    public async Task HandleAsync(SubscriptionTrialEndingNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!await ShouldBridgeAsync(MerchelloAutomateConstants.TriggerAliases.SubscriptionTrialEnding, cancellationToken))
+            {
+                return;
+            }
+
+            var sub = notification.Subscription;
+            var origin = automationOriginAccessor?.Current;
+
+            await PublishBridgedAsync(
+                new MerchelloAutomateSubscriptionTrialEndingNotification
+                {
+                    StoreId = sub.StoreId,
+                    SubscriptionId = sub.Id,
+                    CustomerId = sub.CustomerId,
+                    PlanName = sub.PlanName,
+                    PaymentProviderAlias = sub.PaymentProviderAlias,
+                    TrialEndsAtUtc = sub.TrialEndsAt,
+                    DateUpdatedUtc = sub.DateUpdated,
+                    OriginRunId = origin?.RunId,
+                    OriginAutomationChain = origin?.AutomationChain
+                },
+                sub.StoreId,
+                null,
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            LogBridgeError(ex, nameof(SubscriptionTrialEndingNotification));
+        }
+    }
+
+    public async Task HandleAsync(SubscriptionPausedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!await ShouldBridgeAsync(MerchelloAutomateConstants.TriggerAliases.SubscriptionPaused, cancellationToken))
+            {
+                return;
+            }
+
+            var sub = notification.Subscription;
+            var origin = automationOriginAccessor?.Current;
+
+            await PublishBridgedAsync(
+                new MerchelloAutomateSubscriptionPausedNotification
+                {
+                    StoreId = sub.StoreId,
+                    SubscriptionId = sub.Id,
+                    CustomerId = sub.CustomerId,
+                    PlanName = sub.PlanName,
+                    PaymentProviderAlias = sub.PaymentProviderAlias,
+                    ResumeAtUtc = sub.ResumeAt,
+                    DateUpdatedUtc = sub.DateUpdated,
+                    OriginRunId = origin?.RunId,
+                    OriginAutomationChain = origin?.AutomationChain
+                },
+                sub.StoreId,
+                null,
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            LogBridgeError(ex, nameof(SubscriptionPausedNotification));
+        }
+    }
+
+    public async Task HandleAsync(SubscriptionResumedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!await ShouldBridgeAsync(MerchelloAutomateConstants.TriggerAliases.SubscriptionResumed, cancellationToken))
+            {
+                return;
+            }
+
+            var sub = notification.Subscription;
+            var origin = automationOriginAccessor?.Current;
+
+            await PublishBridgedAsync(
+                new MerchelloAutomateSubscriptionResumedNotification
+                {
+                    StoreId = sub.StoreId,
+                    SubscriptionId = sub.Id,
+                    CustomerId = sub.CustomerId,
+                    PlanName = sub.PlanName,
+                    PaymentProviderAlias = sub.PaymentProviderAlias,
+                    NextBillingDateUtc = sub.NextBillingDate,
+                    DateUpdatedUtc = sub.DateUpdated,
+                    OriginRunId = origin?.RunId,
+                    OriginAutomationChain = origin?.AutomationChain
+                },
+                sub.StoreId,
+                null,
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            LogBridgeError(ex, nameof(SubscriptionResumedNotification));
+        }
+    }
+
+    public async Task HandleAsync(SubscriptionEndedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!await ShouldBridgeAsync(MerchelloAutomateConstants.TriggerAliases.SubscriptionEnded, cancellationToken))
+            {
+                return;
+            }
+
+            var sub = notification.Subscription;
+            var origin = automationOriginAccessor?.Current;
+
+            await PublishBridgedAsync(
+                new MerchelloAutomateSubscriptionEndedNotification
+                {
+                    StoreId = sub.StoreId,
+                    SubscriptionId = sub.Id,
+                    CustomerId = sub.CustomerId,
+                    PlanName = sub.PlanName,
+                    PaymentProviderAlias = sub.PaymentProviderAlias,
+                    EndedAtUtc = sub.EndedAt,
+                    DateUpdatedUtc = sub.DateUpdated,
+                    OriginRunId = origin?.RunId,
+                    OriginAutomationChain = origin?.AutomationChain
+                },
+                sub.StoreId,
+                null,
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            LogBridgeError(ex, nameof(SubscriptionEndedNotification));
+        }
+    }
+
+    public async Task HandleAsync(ReturnRequestedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!await ShouldBridgeAsync(MerchelloAutomateConstants.TriggerAliases.ReturnRequested, cancellationToken))
+            {
+                return;
+            }
+
+            var ret = notification.Return;
+            var origin = automationOriginAccessor?.Current;
+
+            using var scope = serviceScopeFactory.CreateScope();
+            var invoice = await ResolveInvoiceAsync(scope.ServiceProvider, ret.Invoice, ret.InvoiceId, cancellationToken);
+            var (_, customerEmail) = await ResolveCustomerContextAsync(scope.ServiceProvider, invoice, cancellationToken);
+            var storeId = ret.StoreId ?? invoice?.StoreId;
+
+            await PublishBridgedAsync(
+                new MerchelloAutomateReturnRequestedNotification
+                {
+                    StoreId = storeId,
+                    ReturnId = ret.Id,
+                    RmaNumber = ret.RmaNumber,
+                    InvoiceId = ret.InvoiceId,
+                    InvoiceNumber = invoice?.InvoiceNumber ?? string.Empty,
+                    CustomerId = ret.CustomerId,
+                    CustomerEmail = customerEmail,
+                    ReturnType = ret.ReturnType.ToString(),
+                    Status = ret.Status.ToString(),
+                    RefundAmount = ret.RefundAmount,
+                    CurrencyCode = ret.CurrencyCode,
+                    ItemCount = ret.LineItems?.Sum(li => li.QuantityRequested) ?? 0,
+                    DateRequestedUtc = ret.DateRequested,
+                    OriginRunId = origin?.RunId,
+                    OriginAutomationChain = origin?.AutomationChain
+                },
+                storeId,
+                scope.ServiceProvider,
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            LogBridgeError(ex, nameof(ReturnRequestedNotification));
+        }
+    }
+
+    public async Task HandleAsync(ReturnApprovedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!await ShouldBridgeAsync(MerchelloAutomateConstants.TriggerAliases.ReturnApproved, cancellationToken))
+            {
+                return;
+            }
+
+            var ret = notification.Return;
+            var origin = automationOriginAccessor?.Current;
+
+            using var scope = serviceScopeFactory.CreateScope();
+            var invoice = await ResolveInvoiceAsync(scope.ServiceProvider, ret.Invoice, ret.InvoiceId, cancellationToken);
+            var (_, customerEmail) = await ResolveCustomerContextAsync(scope.ServiceProvider, invoice, cancellationToken);
+            var storeId = ret.StoreId ?? invoice?.StoreId;
+
+            await PublishBridgedAsync(
+                new MerchelloAutomateReturnApprovedNotification
+                {
+                    StoreId = storeId,
+                    ReturnId = ret.Id,
+                    RmaNumber = ret.RmaNumber,
+                    InvoiceId = ret.InvoiceId,
+                    InvoiceNumber = invoice?.InvoiceNumber ?? string.Empty,
+                    CustomerId = ret.CustomerId,
+                    CustomerEmail = customerEmail,
+                    ReturnType = ret.ReturnType.ToString(),
+                    ApprovedBy = ret.ApprovedBy,
+                    Carrier = ret.Carrier,
+                    TrackingNumber = ret.TrackingNumber,
+                    DateApprovedUtc = ret.DateApproved ?? ret.DateUpdated,
+                    OriginRunId = origin?.RunId,
+                    OriginAutomationChain = origin?.AutomationChain
+                },
+                storeId,
+                scope.ServiceProvider,
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            LogBridgeError(ex, nameof(ReturnApprovedNotification));
+        }
+    }
+
+    public async Task HandleAsync(ReturnReceivedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!await ShouldBridgeAsync(MerchelloAutomateConstants.TriggerAliases.ReturnReceived, cancellationToken))
+            {
+                return;
+            }
+
+            var ret = notification.Return;
+            var origin = automationOriginAccessor?.Current;
+
+            using var scope = serviceScopeFactory.CreateScope();
+            var invoice = await ResolveInvoiceAsync(scope.ServiceProvider, ret.Invoice, ret.InvoiceId, cancellationToken);
+            var (_, customerEmail) = await ResolveCustomerContextAsync(scope.ServiceProvider, invoice, cancellationToken);
+            var storeId = ret.StoreId ?? invoice?.StoreId;
+
+            await PublishBridgedAsync(
+                new MerchelloAutomateReturnReceivedNotification
+                {
+                    StoreId = storeId,
+                    ReturnId = ret.Id,
+                    RmaNumber = ret.RmaNumber,
+                    InvoiceId = ret.InvoiceId,
+                    InvoiceNumber = invoice?.InvoiceNumber ?? string.Empty,
+                    CustomerId = ret.CustomerId,
+                    CustomerEmail = customerEmail,
+                    ReturnType = ret.ReturnType.ToString(),
+                    ReceivedQuantity = ret.LineItems?.Sum(li => li.QuantityReceived) ?? 0,
+                    RefundAmount = ret.RefundAmount,
+                    CurrencyCode = ret.CurrencyCode,
+                    DateReceivedUtc = ret.DateReceived ?? ret.DateUpdated,
+                    OriginRunId = origin?.RunId,
+                    OriginAutomationChain = origin?.AutomationChain
+                },
+                storeId,
+                scope.ServiceProvider,
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            LogBridgeError(ex, nameof(ReturnReceivedNotification));
+        }
+    }
+
+    public async Task HandleAsync(ReturnRefundedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!await ShouldBridgeAsync(MerchelloAutomateConstants.TriggerAliases.ReturnRefunded, cancellationToken))
+            {
+                return;
+            }
+
+            var ret = notification.Return;
+            var origin = automationOriginAccessor?.Current;
+
+            using var scope = serviceScopeFactory.CreateScope();
+            var invoice = await ResolveInvoiceAsync(scope.ServiceProvider, ret.Invoice, ret.InvoiceId, cancellationToken);
+            var (_, customerEmail) = await ResolveCustomerContextAsync(scope.ServiceProvider, invoice, cancellationToken);
+            var storeId = ret.StoreId ?? invoice?.StoreId;
+
+            await PublishBridgedAsync(
+                new MerchelloAutomateReturnRefundedNotification
+                {
+                    StoreId = storeId,
+                    ReturnId = ret.Id,
+                    RmaNumber = ret.RmaNumber,
+                    InvoiceId = ret.InvoiceId,
+                    InvoiceNumber = invoice?.InvoiceNumber ?? string.Empty,
+                    CustomerId = ret.CustomerId,
+                    CustomerEmail = customerEmail,
+                    ReturnType = ret.ReturnType.ToString(),
+                    RefundAmount = notification.RefundAmount,
+                    RestockingFee = ret.RestockingFee,
+                    CurrencyCode = ret.CurrencyCode,
+                    RefundAmountInStoreCurrency = ret.RefundAmountInStoreCurrency,
+                    RefundPaymentId = ret.RefundPaymentId,
+                    GiftCardId = ret.GiftCardId,
+                    ExchangeInvoiceId = ret.ExchangeInvoiceId,
+                    DateCompletedUtc = ret.DateCompleted ?? ret.DateUpdated,
+                    OriginRunId = origin?.RunId,
+                    OriginAutomationChain = origin?.AutomationChain
+                },
+                storeId,
+                scope.ServiceProvider,
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            LogBridgeError(ex, nameof(ReturnRefundedNotification));
+        }
+    }
+
+    private async Task PublishForCatalogOrWarehouseStoresAsync<TNotification>(
+        Func<TNotification> createNotification,
+        Guid? productRootId,
+        Guid? warehouseId,
+        IServiceProvider? existingScopeProvider,
+        CancellationToken cancellationToken)
+        where TNotification : MerchelloAutomateBridgeNotificationBase
+    {
+        IServiceScope? ownedScope = null;
+        try
+        {
+            var provider = existingScopeProvider;
+            if (provider is null)
+            {
+                ownedScope = serviceScopeFactory.CreateScope();
+                provider = ownedScope.ServiceProvider;
+            }
+
+            var storeContext = provider.GetService<IStoreContext>();
+            var ambientStoreId = storeContext is { IsAllStoresScope: false }
+                ? storeContext.GetStampStoreId()
+                : null;
+
+            if (ambientStoreId.HasValue && ambientStoreId.Value != Guid.Empty)
+            {
+                await PublishBridgedAsync(createNotification(), ambientStoreId, provider, cancellationToken);
+                return;
+            }
+
+            var multiStoreService = provider.GetService<IMerchelloMultiStoreService>();
+            if (multiStoreService is null)
+            {
+                await PublishBridgedAsync(createNotification(), null, provider, cancellationToken);
+                return;
+            }
+
+            var activeStores = await multiStoreService.GetAllStoresAsync(includeInactive: false, cancellationToken);
+            if (activeStores.Count == 0)
+            {
+                await PublishBridgedAsync(createNotification(), null, provider, cancellationToken);
+                return;
+            }
+
+            List<(Guid StoreId, string StoreKey)> targetStores = [];
+            foreach (var store in activeStores)
+            {
+                if (productRootId.HasValue && store.RestrictCatalogToAssignedProducts)
+                {
+                    var allowedProducts = await multiStoreService.GetAllowedProductRootIdsAsync(store.Id, cancellationToken);
+                    if (allowedProducts != null && !allowedProducts.Contains(productRootId.Value))
+                    {
+                        continue;
+                    }
+                }
+
+                if (warehouseId.HasValue && store.RestrictWarehousesToAssigned)
+                {
+                    var allowedWarehouses = await multiStoreService.GetAllowedWarehouseIdsAsync(store.Id, cancellationToken);
+                    if (allowedWarehouses != null && !allowedWarehouses.Contains(warehouseId.Value))
+                    {
+                        continue;
+                    }
+                }
+
+                targetStores.Add((store.Id, store.StoreKey));
+            }
+
+            foreach (var (storeId, storeKey) in targetStores)
+            {
+                var notification = createNotification();
+                notification.StoreKey = storeKey;
+                await PublishBridgedAsync(notification, storeId, provider, cancellationToken);
+            }
+        }
+        finally
+        {
+            ownedScope?.Dispose();
         }
     }
 

@@ -19,7 +19,7 @@ public static class MultiStoreBackgroundJobHelper
         Func<IServiceProvider, MerchelloStore?, CancellationToken, Task> action,
         CancellationToken ct)
     {
-        List<MerchelloStore> activeStores = [];
+        List<MerchelloStore> activeStores;
         try
         {
             activeStores = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync<List<MerchelloStore>>(
@@ -35,18 +35,39 @@ public static class MultiStoreBackgroundJobHelper
                 $"{jobName} store discovery",
                 ct);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            logger.LogDebug(ex, "{JobName}: failed to enumerate active stores; falling back to default store.", jobName);
+            throw;
+        }
+        catch (Exception ex) when (IsDatabaseNotReadyException(ex))
+        {
+            logger.LogDebug(ex, "{JobName}: store table not ready yet; falling back to default store.", jobName);
+            activeStores = [];
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(
+                ex,
+                "{JobName}: failed to enumerate active stores after retries; aborting tick so secondary stores are not silently skipped.",
+                jobName);
+            return;
         }
 
         if (activeStores.Count == 0)
         {
-            using var scope = serviceScopeFactory.CreateScope();
-            await action(scope.ServiceProvider, null, ct);
+            await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                async () =>
+                {
+                    using var scope = serviceScopeFactory.CreateScope();
+                    await action(scope.ServiceProvider, null, ct);
+                },
+                logger,
+                $"{jobName} (default store)",
+                ct);
             return;
         }
 
+        var isMultiStoreActive = activeStores.Count > 1;
         foreach (var store in activeStores)
         {
             ct.ThrowIfCancellationRequested();
@@ -58,7 +79,11 @@ public static class MultiStoreBackgroundJobHelper
                     {
                         using var scope = serviceScopeFactory.CreateScope();
                         var storeContext = scope.ServiceProvider.GetService<IStoreContext>();
-                        using var storeScope = storeContext?.BeginScope(store.Id, store.StoreKey, store.IsDefault);
+                        using var storeScope = storeContext?.BeginScope(
+                            store.Id,
+                            store.StoreKey,
+                            store.IsDefault,
+                            isMultiStoreActive);
                         await action(scope.ServiceProvider, store, ct);
                     },
                     logger,
@@ -74,5 +99,12 @@ public static class MultiStoreBackgroundJobHelper
                 logger.LogError(ex, "{JobName}: error processing store {StoreKey} ({StoreId})", jobName, store.StoreKey, store.Id);
             }
         }
+    }
+
+    private static bool IsDatabaseNotReadyException(Exception ex)
+    {
+        var msg = ex.ToString();
+        return msg.Contains("no such table", StringComparison.OrdinalIgnoreCase) ||
+               msg.Contains("Invalid object name", StringComparison.OrdinalIgnoreCase);
     }
 }

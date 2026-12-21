@@ -45,7 +45,7 @@ var regionName = await localityCatalog.TryGetRegionNameAsync("US", "CA", ct);  /
 ```
 
 - Use `GetStoreCountriesAsync()` for backoffice configuration dropdowns (returns all countries).
-- For storefront shipping destination dropdowns limited to countries your warehouses actually serve, use `ILocationsService.GetAvailableCountriesAsync()`.
+- For storefront shipping destination dropdowns limited to countries your warehouses actually serve, use `ILocationsService.GetAvailableCountriesAsync(new GetAvailableCountriesParameters(), ct)`.
 
 ## Caching
 

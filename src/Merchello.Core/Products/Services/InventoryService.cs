@@ -1,5 +1,6 @@
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Products.Factories;
@@ -35,9 +36,17 @@ public class InventoryService(
     internal static SemaphoreSlim GetStockLock(Guid productId, Guid warehouseId) =>
         StockLocks[GetStockLockIndex(productId, warehouseId)];
 
-    private static List<SemaphoreSlim> GetSortedStockLocks(IEnumerable<Guid> productIds, Guid warehouseId) =>
+    internal static List<SemaphoreSlim> GetSortedStockLocks(IEnumerable<Guid> productIds, Guid warehouseId) =>
         productIds
             .Select(pid => GetStockLockIndex(pid, warehouseId))
+            .Distinct()
+            .OrderBy(idx => idx)
+            .Select(idx => StockLocks[idx])
+            .ToList();
+
+    internal static List<SemaphoreSlim> GetSortedStockLocks(IEnumerable<(Guid ProductId, Guid WarehouseId)> keys) =>
+        keys
+            .Select(k => GetStockLockIndex(k.ProductId, k.WarehouseId))
             .Distinct()
             .OrderBy(idx => idx)
             .Select(idx => StockLocks[idx])
@@ -77,40 +86,13 @@ public class InventoryService(
             return [];
         }
 
-        var leafTotals = new Dictionary<Guid, int>();
-        var queue = new Queue<(Guid ProductId, int Multiplier, HashSet<Guid> Path)>();
-        queue.Enqueue((productId, 1, [productId]));
-
-        const int maxNodes = 256;
-        var visitedCount = 0;
-
-        while (queue.Count > 0 && visitedCount < maxNodes)
-        {
-            var (currId, mult, path) = queue.Dequeue();
-            visitedCount++;
-
-            var children = await db.ProductBundleComponents
-                .AsNoTracking()
-                .Include(c => c.ComponentProduct)
-                .Where(c => c.BundleProductId == currId && !c.IsOptional && c.Quantity > 0)
-                .OrderBy(c => c.SortOrder)
-                .ToListAsync(ct);
-
-            foreach (var child in children)
-            {
-                var nextQty = Math.Max(1, child.Quantity) * mult;
-                if (child.ComponentProduct is { IsBundle: true, BundleFulfilmentMode: BundleFulfilmentMode.ExplodeComponents } &&
-                    !path.Contains(child.ComponentProductId))
-                {
-                    var nextPath = new HashSet<Guid>(path) { child.ComponentProductId };
-                    queue.Enqueue((child.ComponentProductId, nextQty, nextPath));
-                }
-                else
-                {
-                    leafTotals[child.ComponentProductId] = leafTotals.GetValueOrDefault(child.ComponentProductId) + nextQty;
-                }
-            }
-        }
+        // Delegate to ProductBundleService's memoized cycle-safe DAG resolution (checked math, explicit cycle rejection,
+        // and zero silent 256-node truncation on diamond sub-bundle DAGs).
+        var leafTotals = await ProductBundleService.ResolveLeafComponentQuantitiesAsync(
+            db,
+            productId,
+            multiplier: 1,
+            ct);
 
         return leafTotals
             .OrderBy(kvp => kvp.Key)
@@ -123,7 +105,27 @@ public class InventoryService(
             .ToList();
     }
 
-    private async Task<CrudResult<bool>> ExecuteAtomicBundleStockOperationAsync(
+    private static long GetReservableQuantity(ProductWarehouse pw)
+    {
+        if (!pw.TrackStock)
+        {
+            return long.MaxValue;
+        }
+
+        if (!pw.AllowBackorder)
+        {
+            return (long)pw.Stock - pw.ReservedStock;
+        }
+
+        if (!pw.BackorderLimit.HasValue)
+        {
+            return long.MaxValue;
+        }
+
+        return (long)pw.Stock + pw.BackorderLimit.Value - pw.ReservedStock;
+    }
+
+    private async Task<(CrudResult<bool> Result, bool IsBackordered)> ExecuteAtomicBundleStockOperationAsync(
         Guid bundleProductId,
         List<ProductBundleComponent> components,
         Guid warehouseId,
@@ -133,6 +135,7 @@ public class InventoryService(
         CancellationToken ct)
     {
         var result = new CrudResult<bool>();
+        var anyBackordered = false;
 
         // Publish cancelable "Before" notifications for each component before acquiring locks / opening DB transaction
         foreach (var comp in components)
@@ -150,7 +153,7 @@ public class InventoryService(
                             Message = n.CancelReason ?? "Stock reservation was cancelled.",
                             ResultMessageType = ResultMessageType.Error
                         });
-                        return result;
+                        return (result, false);
                     }
                     break;
                 }
@@ -164,7 +167,7 @@ public class InventoryService(
                             Message = n.CancelReason ?? "Stock release was cancelled.",
                             ResultMessageType = ResultMessageType.Error
                         });
-                        return result;
+                        return (result, false);
                     }
                     break;
                 }
@@ -178,7 +181,7 @@ public class InventoryService(
                             Message = n.CancelReason ?? "Stock allocation was cancelled.",
                             ResultMessageType = ResultMessageType.Error
                         });
-                        return result;
+                        return (result, false);
                     }
                     break;
                 }
@@ -200,12 +203,13 @@ public class InventoryService(
             for (var attempt = 1; attempt <= MaxRetryAttempts; attempt++)
             {
                 mutatedComponents.Clear();
+                anyBackordered = false;
                 try
                 {
                     var committed = false;
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        committed = await scope.ExecuteWithContextAsync<bool>(async db =>
+                        committed = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                         {
                             var compIds = components.Select(c => c.ComponentProductId).Distinct().ToList();
                             var warehousesByProduct = await db.ProductWarehouses
@@ -231,12 +235,13 @@ public class InventoryService(
 
                                 if (action == BundleStockAction.Reserve)
                                 {
-                                    var available = pw.Stock - pw.ReservedStock;
-                                    if (available < requiredQty)
+                                    var reservable = GetReservableQuantity(pw);
+                                    if (reservable < requiredQty)
                                     {
+                                        var availableDisplay = Math.Max(0L, reservable);
                                         result.Messages.Add(new ResultMessage
                                         {
-                                            Message = $"Insufficient bundle component stock for {comp.ComponentProductId}. Available: {available}, Requested: {requiredQty}.",
+                                            Message = $"Insufficient bundle component stock for {comp.ComponentProductId}. Available: {availableDisplay}, Requested: {requiredQty}.",
                                             ResultMessageType = ResultMessageType.Error
                                         });
                                         return false;
@@ -269,8 +274,14 @@ public class InventoryService(
                                 {
                                     case BundleStockAction.Reserve:
                                         pw.ReservedStock += reqQty;
+                                        if (pw.ReservedStock > pw.Stock)
+                                        {
+                                            anyBackordered = true;
+                                        }
                                         movementType = InventoryMovementType.Reserved;
-                                        reason = $"Bundle ({bundleProductId}) component reservation";
+                                        reason = pw.ReservedStock > pw.Stock
+                                            ? $"Bundle ({bundleProductId}) component backorder reservation"
+                                            : $"Bundle ({bundleProductId}) component reservation";
                                         break;
                                     case BundleStockAction.Release:
                                         pw.ReservedStock = Math.Max(0, pw.ReservedStock - reqQty);
@@ -348,7 +359,7 @@ public class InventoryService(
                         ResultMessageType = ResultMessageType.Error
                     });
                     result.ResultObject = false;
-                    return result;
+                    return (result, false);
                 }
             }
         }
@@ -424,32 +435,40 @@ public class InventoryService(
             }
         }
 
-        return result;
+        return (result, anyBackordered);
     }
 
-    public Task<CrudResult<bool>> ReserveStockWithReferenceAsync(
+    public async Task<CrudResult<bool>> ReserveStockWithReferenceAsync(
         Guid productId,
         Guid warehouseId,
         int quantity,
         Guid? referenceLineItemId = null,
-        CancellationToken cancellationToken = default) =>
-        ReserveStockInternalAsync(productId, warehouseId, quantity, referenceLineItemId, cancellationToken);
+        CancellationToken cancellationToken = default)
+    {
+        var detailed = await ReserveStockDetailedAsync(productId, warehouseId, quantity, referenceLineItemId, cancellationToken);
+        var result = new CrudResult<bool> { ResultObject = detailed.ResultObject?.Reserved == true };
+        result.Messages.AddRange(detailed.Messages);
+        return result;
+    }
 
     public Task<CrudResult<bool>> ReserveStockAsync(
         Guid productId,
         Guid warehouseId,
         int quantity,
         CancellationToken cancellationToken = default) =>
-        ReserveStockInternalAsync(productId, warehouseId, quantity, null, cancellationToken);
+        ReserveStockWithReferenceAsync(productId, warehouseId, quantity, null, cancellationToken);
 
-    private async Task<CrudResult<bool>> ReserveStockInternalAsync(
+    public async Task<CrudResult<StockReservationResult>> ReserveStockDetailedAsync(
         Guid productId,
         Guid warehouseId,
         int quantity,
-        Guid? referenceLineItemId,
-        CancellationToken cancellationToken)
+        Guid? referenceLineItemId = null,
+        CancellationToken cancellationToken = default)
     {
-        var result = new CrudResult<bool>();
+        var result = new CrudResult<StockReservationResult>
+        {
+            ResultObject = new StockReservationResult(false, false, 0)
+        };
 
         if (quantity <= 0)
         {
@@ -465,8 +484,11 @@ public class InventoryService(
         var bundleComponents = await TryGetExplodedBundleComponentsAsync(productId, cancellationToken);
         if (bundleComponents.Count > 0)
         {
-            return await ExecuteAtomicBundleStockOperationAsync(
+            var (bundleRes, isBundleBackordered) = await ExecuteAtomicBundleStockOperationAsync(
                 productId, bundleComponents, warehouseId, quantity, BundleStockAction.Reserve, referenceLineItemId, cancellationToken);
+            result.Messages.AddRange(bundleRes.Messages);
+            result.ResultObject = new StockReservationResult(bundleRes.ResultObject, isBundleBackordered, 0);
+            return result;
         }
 
         // Publish "Before" notification - handlers can cancel
@@ -481,8 +503,10 @@ public class InventoryService(
             return result;
         }
 
-        // Variable to capture remaining available stock for notification
-        int remainingAvailable = 0;
+        // Variables to capture remaining available stock & backorder state for notification/result
+        var remainingAvailable = 0;
+        var isBackordered = false;
+        var reservedOk = false;
         var stockMutated = false;
 
         var stockLock = GetStockLock(productId, warehouseId);
@@ -496,7 +520,7 @@ public class InventoryService(
                 {
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        stockMutated = await scope.ExecuteWithContextAsync<bool>(async db =>
+                        stockMutated = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                         {
                             var productWarehouse = await db.ProductWarehouses
                                 .FirstOrDefaultAsync(pw => pw.ProductId == productId && pw.WarehouseId == warehouseId, cancellationToken);
@@ -516,27 +540,33 @@ public class InventoryService(
                             {
                                 logger.LogInformation("Stock reservation skipped for product {ProductId} in warehouse {WarehouseId} (TrackStock=false)",
                                     productId, warehouseId);
-                                result.ResultObject = true;
+                                reservedOk = true;
+                                isBackordered = false;
                                 remainingAvailable = int.MaxValue;
                                 return false;
                             }
 
-                            // Check if sufficient stock is available
-                            var availableStock = productWarehouse.Stock - productWarehouse.ReservedStock;
-                            if (availableStock < quantity)
+                            // Check immediate stock or backorder capacity
+                            var immediateAvailable = productWarehouse.Stock - productWarehouse.ReservedStock;
+                            var reservable = GetReservableQuantity(productWarehouse);
+                            if (reservable < quantity)
                             {
+                                var errorMessage = productWarehouse.AllowBackorder
+                                    ? $"Backorder limit exceeded. Remaining capacity: {Math.Max(0L, reservable)}, Requested: {quantity}"
+                                    : $"Insufficient stock. Available: {immediateAvailable}, Requested: {quantity}";
                                 result.Messages.Add(new ResultMessage
                                 {
-                                    Message = $"Insufficient stock. Available: {availableStock}, Requested: {quantity}",
+                                    Message = errorMessage,
                                     ResultMessageType = ResultMessageType.Error
                                 });
                                 return false;
                             }
 
-                            // Reserve the stock
+                            // Reserve the stock (may push ReservedStock > Stock when AllowBackorder is true)
                             var reservedBefore = productWarehouse.ReservedStock;
                             productWarehouse.ReservedStock += quantity;
-                            remainingAvailable = availableStock - quantity;
+                            isBackordered = productWarehouse.ReservedStock > productWarehouse.Stock;
+                            remainingAvailable = Math.Max(0, productWarehouse.Stock - productWarehouse.ReservedStock);
 
                             db.InventoryMovements.Add(_movementFactory.Create(
                                 productId,
@@ -546,7 +576,7 @@ public class InventoryService(
                                 stockAfter: productWarehouse.Stock,
                                 reservedBefore: reservedBefore,
                                 reservedAfter: productWarehouse.ReservedStock,
-                                reason: "Order stock reservation",
+                                reason: isBackordered ? "Backorder stock reservation" : "Order stock reservation",
                                 referenceId: referenceLineItemId,
                                 referenceType: referenceLineItemId.HasValue ? "LineItem" : null,
                                 actorName: "System"));
@@ -554,10 +584,10 @@ public class InventoryService(
                             await db.SaveChangesAsync(cancellationToken);
 
                             logger.LogInformation("Reserved {Quantity} units of product {ProductId} in warehouse {WarehouseId}. " +
-                                                 "Reserved stock: {ReservedStock}, Available: {Available}",
-                                quantity, productId, warehouseId, productWarehouse.ReservedStock, remainingAvailable);
+                                                 "Reserved stock: {ReservedStock}, Available: {Available}, Backordered: {IsBackordered}",
+                                quantity, productId, warehouseId, productWarehouse.ReservedStock, remainingAvailable, isBackordered);
 
-                            result.ResultObject = true;
+                            reservedOk = true;
                             return true;
                         });
 
@@ -590,8 +620,10 @@ public class InventoryService(
             stockLock.Release();
         }
 
+        result.ResultObject = new StockReservationResult(reservedOk, isBackordered, remainingAvailable);
+
         // Publish "After" notification outside stock lock & scope, only when tracked stock was actually mutated
-        if (stockMutated && result.ResultObject)
+        if (stockMutated && reservedOk)
         {
             await notificationPublisher.PublishAsync(
                 new StockReservedNotification(productId, warehouseId, quantity, remainingAvailable),
@@ -622,8 +654,8 @@ public class InventoryService(
         var releaseBundleComponents = await TryGetExplodedBundleComponentsAsync(productId, cancellationToken);
         if (releaseBundleComponents.Count > 0)
         {
-            return await ExecuteAtomicBundleStockOperationAsync(
-                productId, releaseBundleComponents, warehouseId, quantity, BundleStockAction.Release, null, cancellationToken);
+            return (await ExecuteAtomicBundleStockOperationAsync(
+                productId, releaseBundleComponents, warehouseId, quantity, BundleStockAction.Release, null, cancellationToken)).Result;
         }
 
         // Publish "Before" notification - handlers can cancel
@@ -650,7 +682,7 @@ public class InventoryService(
                 {
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        stockMutated = await scope.ExecuteWithContextAsync<bool>(async db =>
+                        stockMutated = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                         {
                             var productWarehouse = await db.ProductWarehouses
                                 .FirstOrDefaultAsync(pw => pw.ProductId == productId && pw.WarehouseId == warehouseId, cancellationToken);
@@ -759,8 +791,8 @@ public class InventoryService(
         var allocateBundleComponents = await TryGetExplodedBundleComponentsAsync(productId, cancellationToken);
         if (allocateBundleComponents.Count > 0)
         {
-            return await ExecuteAtomicBundleStockOperationAsync(
-                productId, allocateBundleComponents, warehouseId, quantity, BundleStockAction.Allocate, null, cancellationToken);
+            return (await ExecuteAtomicBundleStockOperationAsync(
+                productId, allocateBundleComponents, warehouseId, quantity, BundleStockAction.Allocate, null, cancellationToken)).Result;
         }
 
         // Publish "Before" notification - handlers can cancel
@@ -792,7 +824,7 @@ public class InventoryService(
                 {
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        stockMutated = await scope.ExecuteWithContextAsync<bool>(async db =>
+                        stockMutated = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                         {
                             var productWarehouse = await db.ProductWarehouses
                                 .Include(pw => pw.Product)
@@ -1073,10 +1105,11 @@ public class InventoryService(
                 if (!productWarehouse.TrackStock)
                     continue;
 
-                var availableStock = Math.Max(0, productWarehouse.Stock - productWarehouse.ReservedStock);
-                if (availableStock < demand.Quantity)
+                var reservable = GetReservableQuantity(productWarehouse);
+                if (reservable < demand.Quantity)
                 {
-                    validationErrors.Add($"Insufficient stock for {demand.Name}. Available: {availableStock}, Required: {demand.Quantity}");
+                    var availableDisplay = Math.Max(0L, reservable);
+                    validationErrors.Add($"Insufficient stock for {demand.Name}. Available: {availableDisplay}, Required: {demand.Quantity}");
                 }
             }
 
@@ -1149,8 +1182,8 @@ public class InventoryService(
         var reverseBundleComponents = await TryGetExplodedBundleComponentsAsync(productId, cancellationToken);
         if (reverseBundleComponents.Count > 0)
         {
-            return await ExecuteAtomicBundleStockOperationAsync(
-                productId, reverseBundleComponents, warehouseId, quantity, BundleStockAction.Reverse, null, cancellationToken);
+            return (await ExecuteAtomicBundleStockOperationAsync(
+                productId, reverseBundleComponents, warehouseId, quantity, BundleStockAction.Reverse, null, cancellationToken)).Result;
         }
 
         // Variables to capture for notification
@@ -1169,7 +1202,7 @@ public class InventoryService(
                 {
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        stockMutated = await scope.ExecuteWithContextAsync<bool>(async db =>
+                        stockMutated = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                         {
                             var productWarehouse = await db.ProductWarehouses
                                 .FirstOrDefaultAsync(pw => pw.ProductId == productId && pw.WarehouseId == warehouseId, cancellationToken);
@@ -1281,8 +1314,8 @@ public class InventoryService(
         var restoreBundleComponents = await TryGetExplodedBundleComponentsAsync(productId, cancellationToken);
         if (restoreBundleComponents.Count > 0)
         {
-            return await ExecuteAtomicBundleStockOperationAsync(
-                productId, restoreBundleComponents, warehouseId, quantity, BundleStockAction.RestoreToReservation, null, cancellationToken);
+            return (await ExecuteAtomicBundleStockOperationAsync(
+                productId, restoreBundleComponents, warehouseId, quantity, BundleStockAction.RestoreToReservation, null, cancellationToken)).Result;
         }
 
         var previousStock = 0;
@@ -1299,7 +1332,7 @@ public class InventoryService(
                 {
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        stockMutated = await scope.ExecuteWithContextAsync<bool>(async db =>
+                        stockMutated = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                         {
                             var productWarehouse = await db.ProductWarehouses
                                 .FirstOrDefaultAsync(pw => pw.ProductId == productId && pw.WarehouseId == warehouseId, cancellationToken);
@@ -1458,14 +1491,14 @@ public class InventoryService(
                 if (!pw.TrackStock)
                     continue;
 
-                var available = Math.Max(0, pw.Stock - pw.ReservedStock);
-                if (available < quantity)
+                var reservable = GetReservableQuantity(pw);
+                if (reservable < quantity)
                 {
                     issues.Add(new StockValidationItem(
                         productId,
                         pw.Product?.Name ?? "Unknown",
                         quantity,
-                        available,
+                        (int)Math.Clamp(reservable, 0L, int.MaxValue),
                         warehouseId));
                 }
             }

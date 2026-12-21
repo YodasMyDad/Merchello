@@ -69,6 +69,7 @@ public class ReportingService(
     {
         var (start, end) = NormalizeDateRange(parameters.StartDate, parameters.EndDate);
         var comparisonRange = ResolveComparisonRange(start, end, parameters);
+        var effectiveGranularity = ResolveEffectiveGranularity(start, end, parameters.Granularity);
         var reportingCurrencyCode = await GetStoreCurrencyCodeAsync(cancellationToken);
 
         List<AnalyticsInvoiceProjection> rawCurrentInvoices;
@@ -163,7 +164,7 @@ public class ReportingService(
                     .Where(o => o.Invoice != null && !o.Invoice.IsDeleted && !o.Invoice.IsCancelled
                         && o.CompletedDate >= start && o.CompletedDate <= end
                         && o.Status == OrderStatus.Completed)
-                    .Select(o => o.CompletedDate!.Value.Date)
+                    .Select(o => o.CompletedDate!.Value)
                     .ToListAsync(cancellationToken);
 
                 return (current, comparison, currentFulfilled, compFulfilled, priorEmails, compPriorEmails, fulfilled);
@@ -241,27 +242,31 @@ public class ReportingService(
             returningRateChange = CalculatePercentChange(returningRate, comparisonReturningRate);
         }
 
-        // Sparkline data - daily values for the period
-        var grossSalesSparkline = GetDailySparklineData(currentInvoices, start, end, i => i.SubTotal);
-        var totalOrdersSparkline = GetDailySparklineData(currentInvoices, start, end, _ => 1m);
+        // Sparkline data - hourly for hourly granularity (e.g. Today), daily otherwise
+        var sparklineGranularity = effectiveGranularity == TimeSeriesGranularity.Hourly
+            ? TimeSeriesGranularity.Hourly
+            : TimeSeriesGranularity.Daily;
+        var sparklineBuckets = GenerateTimeBuckets(start, end, sparklineGranularity);
 
-        var fulfilledByDay = fulfilledOrders
-            .GroupBy(d => d)
+        var grossSalesSparkline = GetSparklineData(currentInvoices, sparklineBuckets, sparklineGranularity, i => i.SubTotal);
+        var totalOrdersSparkline = GetSparklineData(currentInvoices, sparklineBuckets, sparklineGranularity, _ => 1m);
+
+        var fulfilledByBucket = fulfilledOrders
+            .GroupBy(d => GetTimeBucketKey(d, sparklineGranularity))
             .ToDictionary(g => g.Key, g => g.Count());
 
-        List<decimal> ordersFulfilledSparkline = [];
-        for (var date = start; date <= end; date = date.AddDays(1))
+        List<decimal> ordersFulfilledSparkline = new(sparklineBuckets.Count);
+        foreach (var bucket in sparklineBuckets)
         {
-            var count = fulfilledByDay.GetValueOrDefault(date, 0);
-            ordersFulfilledSparkline.Add(count);
+            ordersFulfilledSparkline.Add(fulfilledByBucket.GetValueOrDefault(bucket, 0));
         }
 
-        // Daily returning customer rate sparkline (real data)
-        var returningCustomerSparkline = GetDailyReturningCustomerSparkline(
+        // Returning customer rate sparkline (real data)
+        var returningCustomerSparkline = GetReturningCustomerSparkline(
             currentInvoices,
             priorReturningEmails,
-            start,
-            end);
+            sparklineBuckets,
+            sparklineGranularity);
 
         fx.LogSkipped(logger, "Analytics summary");
 
@@ -291,7 +296,7 @@ public class ReportingService(
         var comparisonRange = TryCreatePreviousPeriodRange(start, periodLength);
 
         var result = await GetInvoiceTimeSeriesWithTotalsInternalAsync(
-            start, end, comparisonRange, isAverage: false, cancellationToken);
+            start, end, comparisonRange, isAverage: false, TimeSeriesGranularity.Daily, cancellationToken);
         return result.DataPoints;
     }
 
@@ -305,7 +310,7 @@ public class ReportingService(
         var comparisonRange = TryCreatePreviousPeriodRange(start, periodLength);
 
         var result = await GetInvoiceTimeSeriesWithTotalsInternalAsync(
-            start, end, comparisonRange, isAverage: true, cancellationToken);
+            start, end, comparisonRange, isAverage: true, TimeSeriesGranularity.Daily, cancellationToken);
         return result.DataPoints;
     }
 
@@ -325,9 +330,10 @@ public class ReportingService(
     {
         var (start, end) = NormalizeDateRange(parameters.StartDate, parameters.EndDate);
         var comparisonRange = ResolveComparisonRange(start, end, parameters);
+        var granularity = ResolveEffectiveGranularity(start, end, parameters.Granularity);
 
         return await GetInvoiceTimeSeriesWithTotalsInternalAsync(
-            start, end, comparisonRange, isAverage: false, cancellationToken);
+            start, end, comparisonRange, isAverage: false, granularity, cancellationToken);
     }
 
     public Task<TimeSeriesResultDto> GetAverageOrderValueTimeSeriesWithTotalsAsync(
@@ -346,9 +352,10 @@ public class ReportingService(
     {
         var (start, end) = NormalizeDateRange(parameters.StartDate, parameters.EndDate);
         var comparisonRange = ResolveComparisonRange(start, end, parameters);
+        var granularity = ResolveEffectiveGranularity(start, end, parameters.Granularity);
 
         return await GetInvoiceTimeSeriesWithTotalsInternalAsync(
-            start, end, comparisonRange, isAverage: true, cancellationToken);
+            start, end, comparisonRange, isAverage: true, granularity, cancellationToken);
     }
 
     private async Task<TimeSeriesResultDto> GetInvoiceTimeSeriesWithTotalsInternalAsync(
@@ -356,6 +363,7 @@ public class ReportingService(
         DateTime end,
         (DateTime comparisonStart, DateTime comparisonEnd)? comparisonRange,
         bool isAverage,
+        TimeSeriesGranularity granularity,
         CancellationToken cancellationToken)
     {
         var reportingCurrencyCode = await GetStoreCurrencyCodeAsync(cancellationToken);
@@ -429,7 +437,7 @@ public class ReportingService(
             .ToList();
 
         var currentData = currentInvoices
-            .GroupBy(i => i.DateCreated.Date)
+            .GroupBy(i => GetTimeBucketKey(i.DateCreated, granularity))
             .ToDictionary(
                 g => g.Key,
                 g => isAverage ? g.Average(i => i.Total) : g.Sum(i => i.Total));
@@ -440,8 +448,9 @@ public class ReportingService(
             : periodSum;
 
         Dictionary<DateTime, decimal>? comparisonData = null;
+        List<DateTime>? comparisonBuckets = null;
         decimal comparisonTotal = 0m;
-        if (comparisonRange.HasValue)
+        if (comparisonRange is { } compRange)
         {
             var comparisonInvoices = rawComparisonInvoices
                 .Select(i => new
@@ -460,10 +469,11 @@ public class ReportingService(
                 .ToList();
 
             comparisonData = comparisonInvoices
-                .GroupBy(i => i.DateCreated.Date)
+                .GroupBy(i => GetTimeBucketKey(i.DateCreated, granularity))
                 .ToDictionary(
                     g => g.Key,
                     g => isAverage ? g.Average(i => i.Total) : g.Sum(i => i.Total));
+            comparisonBuckets = GenerateTimeBuckets(compRange.comparisonStart, compRange.comparisonEnd, granularity);
 
             var compSum = comparisonInvoices.Sum(i => i.Total);
             comparisonTotal = isAverage
@@ -471,22 +481,22 @@ public class ReportingService(
                 : compSum;
         }
 
-        List<TimeSeriesDataPointDto> dataPoints = [];
-        var dayIndex = 0;
+        var currentBuckets = GenerateTimeBuckets(start, end, granularity);
+        List<TimeSeriesDataPointDto> dataPoints = new(currentBuckets.Count);
 
-        for (var date = start; date <= end; date = date.AddDays(1))
+        for (var i = 0; i < currentBuckets.Count; i++)
         {
-            var currentValue = currentData.GetValueOrDefault(date, 0);
+            var bucketDate = currentBuckets[i];
+            var currentValue = currentData.GetValueOrDefault(bucketDate, 0);
             decimal? comparisonValue = null;
 
-            if (comparisonRange is { } cr && comparisonData != null)
+            if (comparisonData != null && comparisonBuckets != null && i < comparisonBuckets.Count)
             {
-                var comparisonDate = cr.comparisonStart.AddDays(dayIndex);
+                var comparisonDate = comparisonBuckets[i];
                 comparisonValue = comparisonData.TryGetValue(comparisonDate, out var val) ? val : null;
             }
 
-            dataPoints.Add(new TimeSeriesDataPointDto(date, currentValue, comparisonValue));
-            dayIndex++;
+            dataPoints.Add(new TimeSeriesDataPointDto(bucketDate, currentValue, comparisonValue));
         }
 
         var hasComparison = dataPoints.Any(d => d.ComparisonValue.HasValue);
@@ -501,7 +511,10 @@ public class ReportingService(
             PeriodTotal: periodTotal,
             ComparisonTotal: hasComparison ? comparisonTotal : null,
             PercentChange: percentChange
-        );
+        )
+        {
+            Granularity = granularity
+        };
     }
 
     public Task<SalesBreakdownDto> GetSalesBreakdownAsync(
@@ -548,10 +561,15 @@ public class ReportingService(
             (currentRaw, comparisonRaw) = dbData;
         }
 
-        var sourceCurrencies = currentRaw.Invoices.Select(i => i.StoreCurrencyCode);
+        var sourceCurrencies = currentRaw.Invoices.Select(i => i.StoreCurrencyCode)
+            .Concat(currentRaw.Refunds.Select(r => r.StoreCurrencyCode))
+            .Concat(currentRaw.CompletedReturns.Select(r => r.StoreCurrencyCode));
         if (comparisonRaw != null)
         {
-            sourceCurrencies = sourceCurrencies.Concat(comparisonRaw.Invoices.Select(i => i.StoreCurrencyCode));
+            sourceCurrencies = sourceCurrencies
+                .Concat(comparisonRaw.Invoices.Select(i => i.StoreCurrencyCode))
+                .Concat(comparisonRaw.Refunds.Select(r => r.StoreCurrencyCode))
+                .Concat(comparisonRaw.CompletedReturns.Select(r => r.StoreCurrencyCode));
         }
 
         var fx = await BuildReportingCurrencyConverterAsync(sourceCurrencies, reportingCurrencyCode, cancellationToken);
@@ -584,7 +602,12 @@ public class ReportingService(
             GrossProfitChange: comparisonRange.HasValue ? CalculatePercentChange(currentBreakdown.GrossProfit, comparisonBreakdown.GrossProfit) : 0,
             GrossProfitMargin: currentBreakdown.GrossProfitMargin,
             GrossProfitMarginChange: comparisonRange.HasValue ? currentBreakdown.GrossProfitMargin - comparisonBreakdown.GrossProfitMargin : 0
-        );
+        )
+        {
+            PaymentFees = currentBreakdown.PaymentFees,
+            PaymentFeesChange = comparisonRange.HasValue ? CalculatePercentChange(currentBreakdown.PaymentFees, comparisonBreakdown.PaymentFees) : 0,
+            CurrencyCode = reportingCurrencyCode
+        };
     }
 
     public async Task<List<Product>> GetBestSellersAsync(
@@ -698,9 +721,59 @@ public class ReportingService(
                 i.AdjustedSubTotal))
             .ToListAsync(cancellationToken);
 
+        // Calculate returns and lost chargebacks attributed to the period when the refund/chargeback occurred
+        // (by refund/chargeback Payment.DateCreated, not original Invoice.DateCreated, so closed prior periods never shift retroactively).
+        var refundPayments = await db.Payments
+            .AsNoTracking()
+            .ApplyStoreScope(storeContext, p => p.Invoice.StoreId)
+            .Where(p => p.PaymentSuccess &&
+                        (p.PaymentType == PaymentType.Refund ||
+                         p.PaymentType == PaymentType.PartialRefund ||
+                         p.PaymentType == PaymentType.Chargeback) &&
+                        !p.Invoice.IsDeleted &&
+                        !p.Invoice.IsCancelled &&
+                        p.DateCreated >= start &&
+                        p.DateCreated <= end)
+            .Select(p => new BreakdownRefundProjection(
+                p.InvoiceId,
+                p.Amount,
+                p.AmountInStoreCurrency,
+                string.IsNullOrEmpty(p.Invoice.CurrencyCode) ? p.CurrencyCode : p.Invoice.CurrencyCode,
+                p.Invoice.StoreCurrencyCode,
+                p.Invoice.PricingExchangeRate,
+                p.Invoice.Tax,
+                p.Invoice.Total))
+            .ToListAsync(cancellationToken);
+
+        // Completed RMA returns in period: captures restocking fees and non-payment Store Credit settlements
+        var completedReturns = await db.Returns
+            .AsNoTracking()
+            .ApplyStoreScope(storeContext, r => r.StoreId)
+            .Where(r => r.Status == Returns.Models.ReturnStatus.Completed &&
+                        r.DateCompleted.HasValue &&
+                        r.DateCompleted.Value >= start &&
+                        r.DateCompleted.Value <= end &&
+                        r.Invoice != null &&
+                        !r.Invoice.IsDeleted &&
+                        !r.Invoice.IsCancelled)
+            .Select(r => new BreakdownCompletedReturnProjection(
+                r.InvoiceId,
+                r.RefundAmount,
+                r.RefundAmountInStoreCurrency,
+                r.RestockingFee,
+                r.GiftCardId.HasValue && !r.RefundPaymentId.HasValue,
+                string.IsNullOrEmpty(r.CurrencyCode) ? r.Invoice!.CurrencyCode : r.CurrencyCode,
+                r.Invoice!.StoreCurrencyCode,
+                r.Invoice.PricingExchangeRate,
+                r.Invoice.Tax,
+                r.Invoice.Total))
+            .ToListAsync(cancellationToken);
+
         if (invoices.Count == 0)
         {
-            return BreakdownPeriodRaw.Empty;
+            return refundPayments.Count == 0 && completedReturns.Count == 0
+                ? BreakdownPeriodRaw.Empty
+                : new BreakdownPeriodRaw([], [], refundPayments, completedReturns, [], [], null, []);
         }
 
         // Owning stores' ShippingPricesIncludeTax (fallback when a gross invoice carries no locked snapshot/override).
@@ -770,22 +843,6 @@ public class ReportingService(
                 o.ShippingCostInStoreCurrency))
             .ToListAsync(cancellationToken);
 
-        // Calculate returns (successful refunds are stored as negative amounts)
-        var refundPayments = await db.Payments
-            .AsNoTracking()
-            .ApplyStoreScope(storeContext, p => p.Invoice.StoreId)
-            .Where(p => p.PaymentSuccess &&
-                        (p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund) &&
-                        !p.Invoice.IsDeleted &&
-                        !p.Invoice.IsCancelled &&
-                        p.Invoice.DateCreated >= start &&
-                        p.Invoice.DateCreated <= end)
-            .Select(p => new BreakdownRefundProjection(
-                p.InvoiceId,
-                p.Amount,
-                p.AmountInStoreCurrency))
-            .ToListAsync(cancellationToken);
-
         // Calculate cost of goods from order line items (Product, Addon, and Custom types)
         var costLines = await db.LineItems
             .AsNoTracking()
@@ -810,6 +867,7 @@ public class ReportingService(
             invoices,
             orders,
             refundPayments,
+            completedReturns,
             costLines,
             storeShippingPricesIncludeTax,
             defaultStoreShippingPricesIncludeTax,
@@ -821,7 +879,7 @@ public class ReportingService(
         ReportingCurrencyConverter fx,
         bool runtimeShippingPricesIncludeTax)
     {
-        if (raw.Invoices.Count == 0)
+        if (raw.Invoices.Count == 0 && raw.Refunds.Count == 0 && raw.CompletedReturns.Count == 0)
         {
             return BreakdownData.Empty;
         }
@@ -829,9 +887,6 @@ public class ReportingService(
         var reportingCurrencyCode = fx.ReportingCurrencyCode;
         var ordersByInvoice = raw.Orders
             .GroupBy(o => o.InvoiceId)
-            .ToDictionary(g => g.Key, g => g.ToList());
-        var refundsByInvoice = raw.Refunds
-            .GroupBy(r => r.InvoiceId)
             .ToDictionary(g => g.Key, g => g.ToList());
         var costsByInvoice = raw.CostLines
             .GroupBy(c => c.InvoiceId)
@@ -908,15 +963,6 @@ public class ReportingService(
                 }
             }
 
-            var invoiceReturns = 0m;
-            if (refundsByInvoice.TryGetValue(inv.Id, out var invRefunds))
-            {
-                foreach (var refund in invRefunds)
-                {
-                    invoiceReturns += Math.Abs(ToReporting(refund.AmountInStoreCurrency, refund.Amount));
-                }
-            }
-
             var invoiceCost = 0m;
             if (costsByInvoice.TryGetValue(inv.Id, out var invCosts))
             {
@@ -932,7 +978,6 @@ public class ReportingService(
                 continue;
             }
 
-            returns += invoiceReturns;
             totalCost += invoiceCost;
 
             if (!inv.PricesIncludeTax)
@@ -1017,11 +1062,97 @@ public class ReportingService(
             }
         }
 
-        // Return fees are typically 0 unless you have a specific return fee model
+        foreach (var refund in raw.Refunds)
+        {
+            var refundStoreCurrency = string.IsNullOrWhiteSpace(refund.StoreCurrencyCode)
+                ? reportingCurrencyCode
+                : refund.StoreCurrencyCode;
+            var converted = ResolveReportingAmount(
+                refund.CurrencyCode,
+                refundStoreCurrency,
+                refund.PricingExchangeRate,
+                refund.AmountInStoreCurrency,
+                refund.Amount,
+                fx,
+                recordSkipped: false);
+
+            if (!converted.HasValue)
+            {
+                RecordUnconvertibleInvoice(
+                    fx,
+                    refund.CurrencyCode,
+                    refundStoreCurrency,
+                    refund.PricingExchangeRate,
+                    refund.AmountInStoreCurrency,
+                    refund.Amount);
+                continue;
+            }
+
+            var grossRefund = Math.Abs(converted.Value);
+            var taxRatio = refund.InvoiceTotal > 0m && refund.InvoiceTax > 0m
+                ? Math.Clamp(refund.InvoiceTax / refund.InvoiceTotal, 0m, 1m)
+                : 0m;
+            var refundedTax = taxRatio > 0m
+                ? currencyService.Round(grossRefund * taxRatio, reportingCurrencyCode)
+                : 0m;
+            returns += grossRefund - refundedTax;
+            taxes -= refundedTax;
+        }
+
         var returnFees = 0m;
+        foreach (var completedReturn in raw.CompletedReturns)
+        {
+            var retStoreCurrency = string.IsNullOrWhiteSpace(completedReturn.StoreCurrencyCode)
+                ? reportingCurrencyCode
+                : completedReturn.StoreCurrencyCode;
+
+            // Store credit settlements have no Payment refund row, so include them in Returns (splitting out refunded tax)
+            if (completedReturn.IsStoreCreditWithoutPayment && completedReturn.RefundAmount > 0m)
+            {
+                var creditConverted = ResolveReportingAmount(
+                    completedReturn.CurrencyCode,
+                    retStoreCurrency,
+                    completedReturn.PricingExchangeRate,
+                    completedReturn.RefundAmountInStoreCurrency,
+                    completedReturn.RefundAmount,
+                    fx,
+                    recordSkipped: false);
+                if (creditConverted.HasValue)
+                {
+                    var grossCredit = Math.Abs(creditConverted.Value);
+                    var taxRatio = completedReturn.InvoiceTotal > 0m && completedReturn.InvoiceTax > 0m
+                        ? Math.Clamp(completedReturn.InvoiceTax / completedReturn.InvoiceTotal, 0m, 1m)
+                        : 0m;
+                    var refundedTax = taxRatio > 0m
+                        ? currencyService.Round(grossCredit * taxRatio, reportingCurrencyCode)
+                        : 0m;
+                    returns += grossCredit - refundedTax;
+                    taxes -= refundedTax;
+                }
+            }
+
+            // Restocking fees represent retained return fee revenue: add to gross Returns and offset in ReturnFees
+            if (completedReturn.RestockingFee > 0m)
+            {
+                var feeConverted = ResolveReportingAmount(
+                    completedReturn.CurrencyCode,
+                    retStoreCurrency,
+                    completedReturn.PricingExchangeRate,
+                    null,
+                    completedReturn.RestockingFee,
+                    fx,
+                    recordSkipped: false);
+                if (feeConverted.HasValue)
+                {
+                    var feeAbs = Math.Abs(feeConverted.Value);
+                    returns += feeAbs;
+                    returnFees += feeAbs;
+                }
+            }
+        }
 
         var netSales = grossSales - discounts - returns;
-        var totalSales = netSales + shippingCharges + paymentFees + taxes - returnFees;
+        var totalSales = netSales + shippingCharges + paymentFees + taxes + returnFees;
         var grossProfit = netSales - totalCost;
         var grossProfitMargin = netSales > 0 ? Math.Round(grossProfit / netSales * 100, 2) : 0;
 
@@ -1031,6 +1162,7 @@ public class ReportingService(
             returns,
             netSales,
             shippingCharges,
+            paymentFees,
             returnFees,
             taxes,
             totalSales,
@@ -1085,7 +1217,24 @@ public class ReportingService(
     private sealed record BreakdownRefundProjection(
         Guid InvoiceId,
         decimal Amount,
-        decimal? AmountInStoreCurrency);
+        decimal? AmountInStoreCurrency,
+        string CurrencyCode,
+        string StoreCurrencyCode,
+        decimal? PricingExchangeRate,
+        decimal InvoiceTax,
+        decimal InvoiceTotal);
+
+    private sealed record BreakdownCompletedReturnProjection(
+        Guid InvoiceId,
+        decimal RefundAmount,
+        decimal? RefundAmountInStoreCurrency,
+        decimal RestockingFee,
+        bool IsStoreCreditWithoutPayment,
+        string CurrencyCode,
+        string StoreCurrencyCode,
+        decimal? PricingExchangeRate,
+        decimal InvoiceTax,
+        decimal InvoiceTotal);
 
     private sealed record BreakdownCostProjection(
         Guid InvoiceId,
@@ -1097,12 +1246,13 @@ public class ReportingService(
         List<BreakdownInvoiceProjection> Invoices,
         List<BreakdownOrderProjection> Orders,
         List<BreakdownRefundProjection> Refunds,
+        List<BreakdownCompletedReturnProjection> CompletedReturns,
         List<BreakdownCostProjection> CostLines,
         Dictionary<Guid, bool> StoreShippingPricesIncludeTax,
         bool? DefaultStoreShippingPricesIncludeTax,
         Dictionary<Guid, List<LineItem>> DiscountLinesByInvoice)
     {
-        public static BreakdownPeriodRaw Empty { get; } = new([], [], [], [], [], null, []);
+        public static BreakdownPeriodRaw Empty { get; } = new([], [], [], [], [], [], null, []);
     }
 
     private static (DateTime start, DateTime end) NormalizeDateRange(DateTime startDate, DateTime endDate)
@@ -1163,7 +1313,7 @@ public class ReportingService(
     private static decimal CalculatePercentChange(decimal current, decimal previous)
     {
         if (previous == 0)
-            return current > 0 ? 100 : 0;
+            return current > 0 ? 100 : current < 0 ? -100 : 0;
 
         return Math.Round((current - previous) / Math.Abs(previous) * 100, 1);
     }
@@ -1204,53 +1354,143 @@ public class ReportingService(
         return priorEmails;
     }
 
-    private static List<decimal> GetDailySparklineData(
-        List<InvoiceSummary> items,
+    internal static TimeSeriesGranularity ResolveEffectiveGranularity(
         DateTime start,
         DateTime end,
+        TimeSeriesGranularity? requested)
+    {
+        if (!requested.HasValue)
+        {
+            return TimeSeriesGranularity.Daily;
+        }
+
+        var totalDays = (end.Date - start.Date).Days + 1;
+        return requested.Value switch
+        {
+            TimeSeriesGranularity.Auto when totalDays <= 1 => TimeSeriesGranularity.Hourly,
+            TimeSeriesGranularity.Auto when totalDays <= 90 => TimeSeriesGranularity.Daily,
+            TimeSeriesGranularity.Auto when totalDays <= 365 => TimeSeriesGranularity.Weekly,
+            TimeSeriesGranularity.Auto => TimeSeriesGranularity.Monthly,
+            TimeSeriesGranularity.Hourly when totalDays > 31 => TimeSeriesGranularity.Daily,
+            _ => requested.Value
+        };
+    }
+
+    internal static DateTime GetTimeBucketKey(DateTime timestamp, TimeSeriesGranularity granularity)
+    {
+        return granularity switch
+        {
+            TimeSeriesGranularity.Hourly => new DateTime(timestamp.Year, timestamp.Month, timestamp.Day, timestamp.Hour, 0, 0, DateTimeKind.Utc),
+            TimeSeriesGranularity.Weekly => GetMondayOfWeek(timestamp.Date),
+            TimeSeriesGranularity.Monthly => new DateTime(timestamp.Year, timestamp.Month, 1, 0, 0, 0, DateTimeKind.Utc),
+            _ => new DateTime(timestamp.Year, timestamp.Month, timestamp.Day, 0, 0, 0, DateTimeKind.Utc)
+        };
+    }
+
+    internal static List<DateTime> GenerateTimeBuckets(DateTime start, DateTime end, TimeSeriesGranularity granularity)
+    {
+        List<DateTime> buckets = [];
+        switch (granularity)
+        {
+            case TimeSeriesGranularity.Hourly:
+            {
+                var startHour = new DateTime(start.Year, start.Month, start.Day, 0, 0, 0, DateTimeKind.Utc);
+                var endHour = new DateTime(end.Year, end.Month, end.Day, 23, 0, 0, DateTimeKind.Utc);
+                for (var dt = startHour; dt <= endHour; dt = dt.AddHours(1))
+                {
+                    buckets.Add(dt);
+                }
+                break;
+            }
+            case TimeSeriesGranularity.Weekly:
+            {
+                var startWeek = GetMondayOfWeek(start.Date);
+                var endWeek = GetMondayOfWeek(end.Date);
+                for (var dt = startWeek; dt <= endWeek; dt = dt.AddDays(7))
+                {
+                    buckets.Add(dt);
+                }
+                break;
+            }
+            case TimeSeriesGranularity.Monthly:
+            {
+                var startMonth = new DateTime(start.Year, start.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+                var endMonth = new DateTime(end.Year, end.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+                for (var dt = startMonth; dt <= endMonth; dt = dt.AddMonths(1))
+                {
+                    buckets.Add(dt);
+                }
+                break;
+            }
+            default:
+            {
+                var startDay = new DateTime(start.Year, start.Month, start.Day, 0, 0, 0, DateTimeKind.Utc);
+                var endDay = new DateTime(end.Year, end.Month, end.Day, 0, 0, 0, DateTimeKind.Utc);
+                for (var dt = startDay; dt <= endDay; dt = dt.AddDays(1))
+                {
+                    buckets.Add(dt);
+                }
+                break;
+            }
+        }
+
+        return buckets;
+    }
+
+    private static DateTime GetMondayOfWeek(DateTime date)
+    {
+        var diff = ((int)date.DayOfWeek - (int)DayOfWeek.Monday + 7) % 7;
+        var monday = date.AddDays(-diff);
+        return new DateTime(monday.Year, monday.Month, monday.Day, 0, 0, 0, DateTimeKind.Utc);
+    }
+
+    private static List<decimal> GetSparklineData(
+        List<InvoiceSummary> items,
+        List<DateTime> buckets,
+        TimeSeriesGranularity granularity,
         Func<InvoiceSummary, decimal> valueSelector)
     {
-        var totalsByDay = items
-            .GroupBy(i => i.DateCreated.Date)
+        var totalsByBucket = items
+            .GroupBy(i => GetTimeBucketKey(i.DateCreated, granularity))
             .ToDictionary(g => g.Key, g => g.Sum(valueSelector));
 
-        List<decimal> result = [];
-        for (var date = start; date <= end; date = date.AddDays(1))
+        List<decimal> result = new(buckets.Count);
+        foreach (var bucket in buckets)
         {
-            result.Add(totalsByDay.GetValueOrDefault(date, 0m));
+            result.Add(totalsByBucket.GetValueOrDefault(bucket, 0m));
         }
 
         return result;
     }
 
-    private static List<decimal> GetDailyReturningCustomerSparkline(
+    private static List<decimal> GetReturningCustomerSparkline(
         List<InvoiceSummary> items,
         HashSet<string> priorReturningEmails,
-        DateTime start,
-        DateTime end)
+        List<DateTime> buckets,
+        TimeSeriesGranularity granularity)
     {
-        var emailsByDay = items
+        var emailsByBucket = items
             .Where(i => !string.IsNullOrWhiteSpace(i.Email))
-            .GroupBy(i => i.DateCreated.Date)
+            .GroupBy(i => GetTimeBucketKey(i.DateCreated, granularity))
             .ToDictionary(
                 g => g.Key,
                 g => g.Select(i => i.Email!.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList());
 
         var seenInPeriod = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        List<decimal> result = [];
+        List<decimal> result = new(buckets.Count);
 
-        for (var date = start; date <= end; date = date.AddDays(1))
+        foreach (var bucket in buckets)
         {
-            if (!emailsByDay.TryGetValue(date, out var dayEmails) || dayEmails.Count == 0)
+            if (!emailsByBucket.TryGetValue(bucket, out var bucketEmails) || bucketEmails.Count == 0)
             {
                 result.Add(0m);
                 continue;
             }
 
-            var returningCount = dayEmails.Count(e => priorReturningEmails.Contains(e) || seenInPeriod.Contains(e));
-            result.Add(Math.Round((decimal)returningCount / dayEmails.Count * 100, 1));
+            var returningCount = bucketEmails.Count(e => priorReturningEmails.Contains(e) || seenInPeriod.Contains(e));
+            result.Add(Math.Round((decimal)returningCount / bucketEmails.Count * 100, 1));
 
-            foreach (var email in dayEmails)
+            foreach (var email in bucketEmails)
             {
                 seenInPeriod.Add(email);
             }
@@ -1323,12 +1563,16 @@ public class ReportingService(
                     .Where(p => p.PaymentSuccess &&
                                 ((p.PaymentType == PaymentType.Payment && p.CaptureStatus == PaymentCaptureStatus.Captured) ||
                                  p.PaymentType == PaymentType.Refund ||
-                                 p.PaymentType == PaymentType.PartialRefund))
+                                 p.PaymentType == PaymentType.PartialRefund ||
+                                 p.PaymentType == PaymentType.Chargeback))
                     .Select(p => new
                     {
                         p.InvoiceId,
                         PaidAmount = p.PaymentType == PaymentType.Payment ? (double)p.Amount : 0.0,
                         RefundAmount = p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund
+                            ? Math.Abs((double)p.Amount)
+                            : 0.0,
+                        ChargebackAmount = p.PaymentType == PaymentType.Chargeback
                             ? Math.Abs((double)p.Amount)
                             : 0.0
                     })
@@ -1337,7 +1581,8 @@ public class ReportingService(
                     {
                         InvoiceId = g.Key,
                         TotalPaid = g.Sum(x => x.PaidAmount),
-                        TotalRefunded = g.Sum(x => x.RefundAmount)
+                        TotalRefunded = g.Sum(x => x.RefundAmount),
+                        TotalChargedBack = g.Sum(x => x.ChargebackAmount)
                     });
 
                 var scopedInvoices = db.Invoices
@@ -1351,8 +1596,11 @@ public class ReportingService(
                     from pt in ptJoin.DefaultIfEmpty()
                     let totalPaid = (double?)pt.TotalPaid ?? 0.0
                     let totalRefunded = (double?)pt.TotalRefunded ?? 0.0
-                    where totalPaid < (double)i.Total - eps &&
-                          !(totalRefunded > eps && (totalPaid - totalRefunded) <= eps)
+                    let totalChargedBack = (double?)pt.TotalChargedBack ?? 0.0
+                    let netPaid = totalPaid - totalRefunded - totalChargedBack
+                    where (totalPaid - totalChargedBack) < (double)i.Total - eps &&
+                          !(totalRefunded > eps && netPaid <= eps) &&
+                          !(totalChargedBack > eps && netPaid <= eps)
                     select new OutstandingCandidateProjection(
                         i.Id,
                         i.Total,
@@ -1558,7 +1806,7 @@ public class ReportingService(
                         null))
                     .ToListAsync(cancellationToken);
 
-                // Product count (scoped to assigned store catalog allow-list when active store restricts catalog)
+                // Product count (scoped to assigned store catalog allow-list for both single-store and restricted All-Stores scope)
                 int prodCount;
                 if (storeContext != null &&
                     !storeContext.IsAllStoresScope &&
@@ -1577,6 +1825,41 @@ public class ReportingService(
                             .Where(sp => sp.StoreId == activeStoreId && db.RootProducts.Any(rp => rp.Id == sp.ProductRootId))
                             .CountAsync(cancellationToken)
                         : await db.RootProducts.AsNoTracking().CountAsync(cancellationToken);
+                }
+                else if (storeContext?.GetScopeFilter() is { IsAllStores: true, AllowedStoreIds: { } allowedStoreIds })
+                {
+                    if (allowedStoreIds.Count == 0)
+                    {
+                        prodCount = 0;
+                    }
+                    else
+                    {
+                        var allowedIdList = allowedStoreIds.ToList();
+                        var allowedStores = await db.MerchelloStores
+                            .AsNoTracking()
+                            .Where(s => allowedIdList.Contains(s.Id))
+                            .Select(s => new { s.Id, s.RestrictCatalogToAssignedProducts })
+                            .ToListAsync(cancellationToken);
+
+                        if (allowedStores.Count == 0)
+                        {
+                            prodCount = 0;
+                        }
+                        else if (allowedStores.Any(s => !s.RestrictCatalogToAssignedProducts))
+                        {
+                            prodCount = await db.RootProducts.AsNoTracking().CountAsync(cancellationToken);
+                        }
+                        else
+                        {
+                            var restrictedStoreIds = allowedStores.Select(s => s.Id).ToList();
+                            prodCount = await db.MerchelloStoreProducts
+                                .AsNoTracking()
+                                .Where(sp => restrictedStoreIds.Contains(sp.StoreId) && db.RootProducts.Any(rp => rp.Id == sp.ProductRootId))
+                                .Select(sp => sp.ProductRootId)
+                                .Distinct()
+                                .CountAsync(cancellationToken);
+                        }
+                    }
                 }
                 else
                 {
@@ -1688,6 +1971,8 @@ public class ReportingService(
         decimal? PricingExchangeRate,
         string? Email);
 
+    private const int MaxOrdersExportRows = 50_000;
+
     /// <inheritdoc />
     public async Task<List<OrderExportItemDto>> GetOrdersForExportAsync(
         DateTime fromDate,
@@ -1708,6 +1993,7 @@ public class ReportingService(
                     && i.DateCreated >= start
                     && i.DateCreated <= toDateEndOfDay)
                 .OrderBy(i => i.DateCreated)
+                .Take(MaxOrdersExportRows)
                 .Select(i => new
                 {
                     i.Id,
@@ -1731,30 +2017,34 @@ public class ReportingService(
                 return [];
             }
 
-            var orders = await db.Orders
-                .AsNoTracking()
-                .Where(o => o.Invoice != null
-                    && !o.Invoice.IsDeleted
-                    && !o.Invoice.IsCancelled
-                    && o.Invoice.DateCreated >= start
-                    && o.Invoice.DateCreated <= toDateEndOfDay)
-                .Select(o => new
-                {
-                    o.InvoiceId,
-                    o.ShippingCost,
-                    o.ShippingCostInStoreCurrency
-                })
-                .ToListAsync(cancellationToken);
-
-            var ordersByInvoice = orders
-                .GroupBy(o => o.InvoiceId)
-                .ToDictionary(g => g.Key, g => g.ToList());
-
-            var paymentsByInvoice = new Dictionary<Guid, List<Payment>>();
             var invoiceIds = invoices.Select(i => i.Id).ToList();
+            var ordersByInvoice = new Dictionary<Guid, List<(decimal ShippingCost, decimal? ShippingCostInStoreCurrency)>>();
+            var paymentsByInvoice = new Dictionary<Guid, List<Payment>>();
             foreach (var chunk in invoiceIds.Chunk(SqlInClauseChunkSize))
             {
                 var chunkIds = chunk.ToList();
+                var chunkOrders = await db.Orders
+                    .AsNoTracking()
+                    .Where(o => chunkIds.Contains(o.InvoiceId))
+                    .Select(o => new
+                    {
+                        o.InvoiceId,
+                        o.ShippingCost,
+                        o.ShippingCostInStoreCurrency
+                    })
+                    .ToListAsync(cancellationToken);
+
+                foreach (var order in chunkOrders)
+                {
+                    if (!ordersByInvoice.TryGetValue(order.InvoiceId, out var orderList))
+                    {
+                        orderList = [];
+                        ordersByInvoice[order.InvoiceId] = orderList;
+                    }
+
+                    orderList.Add((order.ShippingCost, order.ShippingCostInStoreCurrency));
+                }
+
                 var payments = await db.Payments
                     .AsNoTracking()
                     .Where(p => chunkIds.Contains(p.InvoiceId) && p.PaymentSuccess)
@@ -1940,7 +2230,8 @@ public class ReportingService(
 
     private static bool IsInvoiceSettledOrRefunded(PaymentStatusDetails paymentStatus, decimal invoiceTotal)
     {
-        if (paymentStatus.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Refunded)
+        if (paymentStatus.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack ||
+            paymentStatus.TotalChargedBack > 0m)
         {
             return true;
         }

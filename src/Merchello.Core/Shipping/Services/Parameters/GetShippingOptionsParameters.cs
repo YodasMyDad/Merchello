@@ -28,4 +28,14 @@ public class GetShippingOptionsParameters
     /// superseded on order creation, keyed by (ProductId, WarehouseId).
     /// </summary>
     public IReadOnlyDictionary<(Guid ProductId, Guid WarehouseId), int>? ReleasableReservations { get; init; }
+
+    /// <summary>
+    /// Optional fulfillment mode ("ship" or "pickup"). Defaults to "ship" when omitted.
+    /// </summary>
+    public string? FulfillmentMode { get; init; }
+
+    /// <summary>
+    /// Optional selected pickup warehouse ID when <see cref="FulfillmentMode"/> is "pickup".
+    /// </summary>
+    public Guid? SelectedPickupWarehouseId { get; init; }
 }

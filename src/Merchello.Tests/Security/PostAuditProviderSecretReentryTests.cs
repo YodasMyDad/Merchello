@@ -1,4 +1,5 @@
 using Merchello.Controllers;
+using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Fulfilment.Dtos;
 using Merchello.Core.Fulfilment.Models;
 using Merchello.Core.Fulfilment.Providers;
@@ -9,6 +10,8 @@ using Merchello.Core.Shared.Providers;
 using Microsoft.AspNetCore.Mvc;
 using Moq;
 using Shouldly;
+using Umbraco.Cms.Core.Models.Membership;
+using Umbraco.Cms.Core.Security;
 using Xunit;
 
 namespace Merchello.Tests.Security;
@@ -156,11 +159,21 @@ public class PostAuditProviderSecretReentryTests
             .ReturnsAsync((FulfilmentProviderConfiguration c, CancellationToken _) => c);
 
         // Single-store / Global context: the crossing guard does not apply, only the target-change guard.
+        var adminUser = Mock.Of<IUser>();
+        var backOfficeSecurity = new Mock<IBackOfficeSecurity>();
+        backOfficeSecurity.SetupGet(s => s.CurrentUser).Returns(adminUser);
+        var securityAccessor = new Mock<IBackOfficeSecurityAccessor>();
+        securityAccessor.SetupGet(a => a.BackOfficeSecurity).Returns(backOfficeSecurity.Object);
+        var permissionEvaluator = new Mock<IMerchelloPermissionEvaluator>();
+        permissionEvaluator.Setup(p => p.IsAdministrator(adminUser)).Returns(true);
+
         var controller = new FulfilmentProvidersApiController(
             manager.Object,
             Mock.Of<IFulfilmentService>(),
             Mock.Of<IFulfilmentSyncService>(),
-            new StoreContext());
+            new StoreContext(),
+            permissionEvaluator: permissionEvaluator.Object,
+            backOfficeSecurityAccessor: securityAccessor.Object);
 
         return (controller, configuration, saved);
     }

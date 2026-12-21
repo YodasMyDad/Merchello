@@ -5,6 +5,7 @@ using Merchello.Core.Data;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.ProductFeeds.Services.Interfaces;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -90,6 +91,7 @@ internal sealed class ProductFeedCatalogPipeline(
         public required Dictionary<string, string> ProviderDisplayNames { get; init; }
         public required Dictionary<Guid, int> VariantCountByRoot { get; init; }
         public HashSet<Guid>? AllowedProductRootIds { get; init; }
+        public Guid? RestrictedCatalogStoreId { get; init; }
         public HashSet<Guid>? AllowedWarehouseIds { get; init; }
         public required ProductFeedRunContext RunContext { get; init; }
         public Dictionary<Guid, decimal> TaxRatesByGroup { get; } = new();
@@ -227,11 +229,12 @@ internal sealed class ProductFeedCatalogPipeline(
 
         Dictionary<Guid, int> variantCountByRoot;
         HashSet<Guid>? allowedProductRootIds = null;
+        Guid? restrictedCatalogStoreId = null;
         HashSet<Guid>? allowedWarehouseIds = null;
         Dictionary<Guid, Dictionary<Guid, (int AvailableStock, bool IsTracked)>> explodedBundleStock;
         using (var countScope = efCoreScopeProvider.CreateScope())
         {
-            (variantCountByRoot, allowedProductRootIds, allowedWarehouseIds, explodedBundleStock) = await countScope.ExecuteWithContextAsync(async db =>
+            (variantCountByRoot, allowedProductRootIds, restrictedCatalogStoreId, allowedWarehouseIds, explodedBundleStock) = await countScope.ExecuteWithContextAsync(async db =>
             {
                 var counts = await db.Products
                     .AsNoTracking()
@@ -240,6 +243,7 @@ internal sealed class ProductFeedCatalogPipeline(
                     .ToDictionaryAsync(x => x.RootId, x => x.Count, cancellationToken);
 
                 HashSet<Guid>? allowed = null;
+                Guid? restrictedStoreId = null;
                 HashSet<Guid>? allowedWarehouses = null;
                 Guid? effectiveStoreId = feed.StoreId.HasValue && feed.StoreId.Value != Guid.Empty
                     ? feed.StoreId.Value
@@ -259,11 +263,14 @@ internal sealed class ProductFeedCatalogPipeline(
 
                     if (storeFlags?.RestrictCatalogToAssignedProducts == true)
                     {
-                        allowed = (await db.MerchelloStoreProducts
+                        restrictedStoreId = effectiveStoreId.Value;
+                        var hasAssignedProducts = await db.MerchelloStoreProducts
                             .AsNoTracking()
-                            .Where(sp => sp.StoreId == effectiveStoreId.Value)
-                            .Select(sp => sp.ProductRootId)
-                            .ToListAsync(cancellationToken)).ToHashSet();
+                            .AnyAsync(sp => sp.StoreId == effectiveStoreId.Value, cancellationToken);
+                        if (!hasAssignedProducts)
+                        {
+                            allowed = [];
+                        }
                     }
 
                     if (storeFlags?.RestrictWarehousesToAssigned == true)
@@ -276,8 +283,8 @@ internal sealed class ProductFeedCatalogPipeline(
                     }
                 }
 
-                var bundleStock = await LoadExplodedBundleStockAsync(db, allowed, allowedWarehouses, cancellationToken);
-                return (counts, allowed, allowedWarehouses, bundleStock);
+                var bundleStock = await LoadExplodedBundleStockAsync(db, allowed, restrictedStoreId, allowedWarehouses, cancellationToken);
+                return (counts, allowed, restrictedStoreId, allowedWarehouses, bundleStock);
             });
             countScope.Complete();
         }
@@ -342,6 +349,7 @@ internal sealed class ProductFeedCatalogPipeline(
             ProviderDisplayNames = providerDisplayNames,
             VariantCountByRoot = variantCountByRoot,
             AllowedProductRootIds = allowedProductRootIds,
+            RestrictedCatalogStoreId = restrictedCatalogStoreId,
             AllowedWarehouseIds = allowedWarehouseIds,
             RunContext = runContext
         };
@@ -353,7 +361,8 @@ internal sealed class ProductFeedCatalogPipeline(
         int batchSize,
         CancellationToken cancellationToken,
         HashSet<Guid>? allowedProductRootIds = null,
-        HashSet<Guid>? allowedWarehouseIds = null)
+        HashSet<Guid>? allowedWarehouseIds = null,
+        Guid? restrictedCatalogStoreId = null)
     {
         if (allowedProductRootIds is { Count: 0 })
         {
@@ -371,7 +380,13 @@ internal sealed class ProductFeedCatalogPipeline(
                             (p.ProductRoot.PublishAtUtc == null || p.ProductRoot.PublishAtUtc <= nowUtc) &&
                             (p.ProductRoot.UnpublishAtUtc == null || p.ProductRoot.UnpublishAtUtc > nowUtc));
 
-            if (allowedProductRootIds != null)
+            if (restrictedCatalogStoreId.HasValue && restrictedCatalogStoreId.Value != Guid.Empty)
+            {
+                var storeId = restrictedCatalogStoreId.Value;
+                query = query.Where(p =>
+                    db.MerchelloStoreProducts.Any(sp => sp.StoreId == storeId && sp.ProductRootId == p.ProductRootId));
+            }
+            else if (allowedProductRootIds != null)
             {
                 var allowedList = allowedProductRootIds.ToList();
                 query = query.Where(p => allowedList.Contains(p.ProductRootId));
@@ -416,36 +431,65 @@ internal sealed class ProductFeedCatalogPipeline(
 
             if (filterConfig.OnlyOnSale)
             {
+                var saleNowUtc = DateTime.UtcNow;
                 query = isSqlite
-                    ? query.Where(p => p.OnSale && p.PreviousPrice != null && (double)p.PreviousPrice > (double)p.Price)
-                    : query.Where(p => p.OnSale && p.PreviousPrice != null && p.PreviousPrice > p.Price);
+                    ? query.Where(p =>
+                        p.OnSale &&
+                        p.PreviousPrice != null &&
+                        (double)p.PreviousPrice > (double)p.Price &&
+                        (p.SaleStartUtc == null || p.SaleStartUtc <= saleNowUtc) &&
+                        (p.SaleEndUtc == null || p.SaleEndUtc >= saleNowUtc))
+                    : query.Where(p =>
+                        p.OnSale &&
+                        p.PreviousPrice != null &&
+                        p.PreviousPrice > p.Price &&
+                        (p.SaleStartUtc == null || p.SaleStartUtc <= saleNowUtc) &&
+                        (p.SaleEndUtc == null || p.SaleEndUtc >= saleNowUtc));
             }
 
             if (filterConfig.MinPrice.HasValue)
             {
+                var saleNow = DateTime.UtcNow;
                 if (isSqlite)
                 {
                     var minPrice = (double)filterConfig.MinPrice.Value;
-                    query = query.Where(p => (double)p.Price >= minPrice);
+                    query = query.Where(p =>
+                        (p.OnSale && p.PreviousPrice != null && (double)p.PreviousPrice.Value > (double)p.Price &&
+                         ((p.SaleStartUtc != null && p.SaleStartUtc > saleNow) || (p.SaleEndUtc != null && p.SaleEndUtc < saleNow))
+                            ? (double)p.PreviousPrice.Value
+                            : (double)p.Price) >= minPrice);
                 }
                 else
                 {
                     var minPrice = filterConfig.MinPrice.Value;
-                    query = query.Where(p => p.Price >= minPrice);
+                    query = query.Where(p =>
+                        (p.OnSale && p.PreviousPrice != null && p.PreviousPrice.Value > p.Price &&
+                         ((p.SaleStartUtc != null && p.SaleStartUtc > saleNow) || (p.SaleEndUtc != null && p.SaleEndUtc < saleNow))
+                            ? p.PreviousPrice.Value
+                            : p.Price) >= minPrice);
                 }
             }
 
             if (filterConfig.MaxPrice.HasValue)
             {
+                var saleNow = DateTime.UtcNow;
                 if (isSqlite)
                 {
                     var maxPrice = (double)filterConfig.MaxPrice.Value;
-                    query = query.Where(p => (double)p.Price <= maxPrice);
+                    query = query.Where(p =>
+                        (p.OnSale && p.PreviousPrice != null && (double)p.PreviousPrice.Value > (double)p.Price &&
+                         ((p.SaleStartUtc != null && p.SaleStartUtc > saleNow) || (p.SaleEndUtc != null && p.SaleEndUtc < saleNow))
+                            ? (double)p.PreviousPrice.Value
+                            : (double)p.Price) <= maxPrice);
                 }
                 else
                 {
                     var maxPrice = filterConfig.MaxPrice.Value;
-                    query = query.Where(p => p.Price <= maxPrice);
+                    query = query.Where(p =>
+                        (p.OnSale && p.PreviousPrice != null && p.PreviousPrice.Value > p.Price &&
+                         ((p.SaleStartUtc != null && p.SaleStartUtc > saleNow) || (p.SaleEndUtc != null && p.SaleEndUtc < saleNow))
+                            ? p.PreviousPrice.Value
+                            : p.Price) <= maxPrice);
                 }
             }
 
@@ -524,7 +568,9 @@ internal sealed class ProductFeedCatalogPipeline(
         Product product,
         List<string> warnings,
         bool forcePlainTextDescription,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        int maxTitleLength = 150,
+        int maxDescriptionLength = 5000)
     {
         var root = product.ProductRoot;
         var feed = run.Feed;
@@ -537,9 +583,22 @@ internal sealed class ProductFeedCatalogPipeline(
             options.ScopeStockToTargetCountry,
             run.RunContext);
 
-        if (run.FilterConfig.ExcludeOutOfStock && availability != "in_stock")
+        if (run.FilterConfig.ExcludeOutOfStock &&
+            string.Equals(availability, "out_of_stock", StringComparison.OrdinalIgnoreCase))
         {
             return null;
+        }
+
+        string? availabilityDate = null;
+        if ((string.Equals(availability, "preorder", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(availability, "backorder", StringComparison.OrdinalIgnoreCase)) &&
+            product.ExpectedReleaseDateUtc.HasValue)
+        {
+            var rawRelease = product.ExpectedReleaseDateUtc.Value;
+            var releaseUtc = rawRelease.Kind == DateTimeKind.Local
+                ? rawRelease.ToUniversalTime()
+                : DateTime.SpecifyKind(rawRelease, DateTimeKind.Utc);
+            availabilityDate = releaseUtc.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
         }
 
         var itemId = ResolveItemId(product, options.ProductIdSource);
@@ -551,8 +610,8 @@ internal sealed class ProductFeedCatalogPipeline(
             groupId = $"grp-{product.ProductRootId:N}";
         }
 
-        var title = ResolveTitle(product, root, options) ?? itemId;
-        var description = ResolveDescription(product, root, options, forcePlainTextDescription) ?? title;
+        var title = ResolveTitle(product, root, options, maxTitleLength) ?? itemId;
+        var description = ResolveDescription(product, root, options, forcePlainTextDescription, maxDescriptionLength) ?? title;
 
         var rawLink = BuildProductLink(run.BaseUrl, root.RootUrl, product.Url);
         if (string.IsNullOrWhiteSpace(rawLink))
@@ -581,28 +640,51 @@ internal sealed class ProductFeedCatalogPipeline(
 
         var productTaxRate = await ResolveProductTaxRateAsync(run, root.TaxGroupId, cancellationToken);
         var homeProductTaxRate = await ResolveHomeProductTaxRateAsync(run, root.TaxGroupId, cancellationToken);
+        var nowUtc = DateTime.UtcNow;
+        var effectiveSale = product.GetEffectiveSalePricing(nowUtc);
         var (currentFormatted, currentConverted) = FormatCatalogPrice(
             run,
-            product.Price,
+            effectiveSale.EffectivePrice,
             homeProductTaxRate,
             productTaxRate);
-        var hasValidSale = options.IncludeSalePrice && ProductFeedValueHelpers.HasValidSale(product);
+        var hasValidSale = options.IncludeSalePrice &&
+            effectiveSale.IsOnSale &&
+            effectiveSale.CompareAtPrice.HasValue &&
+            effectiveSale.CompareAtPrice.Value > effectiveSale.EffectivePrice;
         string regularPriceFormatted;
         decimal regularPriceConverted;
         string? salePriceFormatted = null;
         decimal? salePriceConverted = null;
+        string? salePriceEffectiveDate = null;
 
         if (hasValidSale)
         {
             var (prevFormatted, prevConverted) = FormatCatalogPrice(
                 run,
-                product.PreviousPrice!.Value,
+                effectiveSale.CompareAtPrice!.Value,
                 homeProductTaxRate,
                 productTaxRate);
-            regularPriceFormatted = prevFormatted;
-            regularPriceConverted = prevConverted;
-            salePriceFormatted = currentFormatted;
-            salePriceConverted = currentConverted;
+            if (prevConverted > currentConverted)
+            {
+                regularPriceFormatted = prevFormatted;
+                regularPriceConverted = prevConverted;
+                salePriceFormatted = currentFormatted;
+                salePriceConverted = currentConverted;
+                salePriceEffectiveDate = ProductSalePricingExtensions.FormatSalePriceEffectiveDate(
+                    product.OnSale,
+                    product.Price,
+                    product.PreviousPrice,
+                    product.SaleStartUtc,
+                    product.SaleEndUtc,
+                    nowUtc);
+            }
+            else
+            {
+                // Currency conversion/rounding collapsed sale price onto regular price — omit sale_price.
+                hasValidSale = false;
+                regularPriceFormatted = currentFormatted;
+                regularPriceConverted = currentConverted;
+            }
         }
         else
         {
@@ -616,9 +698,9 @@ internal sealed class ProductFeedCatalogPipeline(
         if (run.Channel == Constants.ProductFeedChannels.GoogleShopping &&
             run.AutoDiscountConfig.IsEnabled &&
             product.CostOfGoods > 0m &&
-            product.Price > 0m)
+            effectiveSale.EffectivePrice > 0m)
         {
-            var netUnitPrice = NormalizeCatalogAmountToNet(product.Price, run.PricesIncludeTax, homeProductTaxRate);
+            var netUnitPrice = NormalizeCatalogAmountToNet(effectiveSale.EffectivePrice, run.PricesIncludeTax, homeProductTaxRate);
             var cogsRatio = netUnitPrice > 0m ? product.CostOfGoods / netUnitPrice : 0m;
             if (cogsRatio >= 0.05m && cogsRatio <= 0.95m)
             {
@@ -756,6 +838,7 @@ internal sealed class ProductFeedCatalogPipeline(
             ImageLink = imageLink,
             AdditionalImageLinks = additionalImageLinks,
             Availability = availability,
+            AvailabilityDate = availabilityDate,
             SellableStock = sellableStock,
             Condition = condition,
             Brand = brand,
@@ -768,6 +851,7 @@ internal sealed class ProductFeedCatalogPipeline(
             HasValidSale = hasValidSale,
             SalePriceFormatted = salePriceFormatted,
             SalePriceConverted = salePriceConverted,
+            SalePriceEffectiveDate = salePriceEffectiveDate,
             CostOfGoodsFormatted = cogsFormatted,
             AutoPricingMinPriceFormatted = autoPricingMinPriceFormatted,
             Color = color,
@@ -1113,6 +1197,7 @@ internal sealed class ProductFeedCatalogPipeline(
     private static async Task<Dictionary<Guid, Dictionary<Guid, (int AvailableStock, bool IsTracked)>>> LoadExplodedBundleStockAsync(
         MerchelloDbContext db,
         HashSet<Guid>? allowedProductRootIds,
+        Guid? restrictedCatalogStoreId,
         HashSet<Guid>? allowedWarehouseIds,
         CancellationToken cancellationToken)
     {
@@ -1128,7 +1213,13 @@ internal sealed class ProductFeedCatalogPipeline(
                         p.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents &&
                         !p.RemoveFromFeed);
 
-        if (allowedProductRootIds != null)
+        if (restrictedCatalogStoreId.HasValue && restrictedCatalogStoreId.Value != Guid.Empty)
+        {
+            var storeId = restrictedCatalogStoreId.Value;
+            bundleQuery = bundleQuery.Where(p =>
+                db.MerchelloStoreProducts.Any(sp => sp.StoreId == storeId && sp.ProductRootId == p.ProductRootId));
+        }
+        else if (allowedProductRootIds != null)
         {
             var allowedList = allowedProductRootIds.ToList();
             bundleQuery = bundleQuery.Where(p => allowedList.Contains(p.ProductRootId));
@@ -1418,7 +1509,7 @@ internal sealed class ProductFeedCatalogPipeline(
         };
     }
 
-    private static string? ResolveTitle(Product product, ProductRoot root, ProductFeedOptions options)
+    private static string? ResolveTitle(Product product, ProductRoot root, ProductFeedOptions options, int maxTitleLength = 150)
     {
         var baseTitle = FirstNonEmpty(product.ShoppingFeedTitle);
         if (string.IsNullOrWhiteSpace(baseTitle))
@@ -1450,14 +1541,15 @@ internal sealed class ProductFeedCatalogPipeline(
         if (!string.IsNullOrWhiteSpace(options.TitleSuffix)) parts.Add(options.TitleSuffix.Trim());
 
         var combined = string.Join(" ", parts);
-        return options.TruncateLongFields ? ProductFeedValueHelpers.TruncateText(combined, 150) : combined;
+        return options.TruncateLongFields ? ProductFeedValueHelpers.TruncateText(combined, Math.Max(1, maxTitleLength)) : combined;
     }
 
     private static string? ResolveDescription(
         Product product,
         ProductRoot root,
         ProductFeedOptions options,
-        bool forcePlainText)
+        bool forcePlainText,
+        int maxDescriptionLength = 5000)
     {
         var raw = FirstNonEmpty(
             ProductFeedValueHelpers.ExtractTipTapMarkup(product.ShoppingFeedDescription),
@@ -1474,7 +1566,7 @@ internal sealed class ProductFeedCatalogPipeline(
             ? ProductFeedValueHelpers.StripHtmlToPlainText(raw) ?? raw
             : raw;
 
-        return options.TruncateLongFields ? ProductFeedValueHelpers.TruncateText(result, 5000) : result;
+        return options.TruncateLongFields ? ProductFeedValueHelpers.TruncateText(result, Math.Max(1, maxDescriptionLength)) : result;
     }
 
     private static string? ResolveBrand(Product product, ProductRoot root, string storeName, ProductFeedOptions options)
@@ -1598,10 +1690,7 @@ internal sealed class ProductFeedCatalogPipeline(
             return null;
         }
 
-        // Umbraco media paths (/media/...) are served at the host origin root, not under store path prefixes like /eu.
-        return resolved.TrimStart().StartsWith("/media/", StringComparison.OrdinalIgnoreCase)
-            ? StoreUrlHelper.TryBuildOriginRootUrl(baseUrl, resolved)
-            : ToAbsoluteUrl(baseUrl, resolved);
+        return ToAbsoluteImageUrl(baseUrl, resolved);
     }
 
     private static void CollectUncachedImageRefs(
@@ -1765,6 +1854,19 @@ internal sealed class ProductFeedCatalogPipeline(
         }
 
         return StoreUrlHelper.TryBuildStorefrontUrl(baseUrl, value);
+    }
+
+    public static string? ToAbsoluteImageUrl(string baseUrl, string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        // Umbraco media paths (/media/...) are served at the host origin root, not under store path prefixes like /eu.
+        return value.TrimStart().StartsWith("/media/", StringComparison.OrdinalIgnoreCase)
+            ? StoreUrlHelper.TryBuildOriginRootUrl(baseUrl, value)
+            : ToAbsoluteUrl(baseUrl, value);
     }
 
     public static string? FirstNonEmpty(params string?[] values) =>

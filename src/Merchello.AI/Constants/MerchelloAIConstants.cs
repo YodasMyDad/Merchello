@@ -76,5 +76,8 @@ public static class MerchelloAIConstants
         public const string ListStores = "merchello_list_stores";
         public const string ListMarkets = "merchello_list_markets";
         public const string SearchSubscriptions = "merchello_search_subscriptions";
+        public const string GetSubscription = "merchello_get_subscription";
+        public const string SearchReturns = "merchello_search_returns";
+        public const string GetReturn = "merchello_get_return";
     }
 }

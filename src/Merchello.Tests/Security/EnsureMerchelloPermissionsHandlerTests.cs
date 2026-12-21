@@ -44,12 +44,12 @@ public class EnsureMerchelloPermissionsHandlerTests
             .Setup(s => s.UpdateAsync(It.IsAny<IUserGroup>(), It.IsAny<Guid>()))
             .ReturnsAsync((IUserGroup g, Guid _) => Attempt<IUserGroup, UserGroupOperationStatus>.Succeed(UserGroupOperationStatus.Success, g));
 
-        string? storedValue = null;
+        var storedValues = new Dictionary<string, string?>(StringComparer.Ordinal);
         var keyValueService = new Mock<IKeyValueService>();
-        keyValueService.Setup(k => k.GetValue(EnsureMerchelloPermissionsHandler.KeyValueKey))
-            .Returns(() => storedValue);
-        keyValueService.Setup(k => k.SetValue(EnsureMerchelloPermissionsHandler.KeyValueKey, It.IsAny<string>()))
-            .Callback<string, string>((_, v) => storedValue = v);
+        keyValueService.Setup(k => k.GetValue(It.IsAny<string>()))
+            .Returns((string key) => storedValues.GetValueOrDefault(key));
+        keyValueService.Setup(k => k.SetValue(It.IsAny<string>(), It.IsAny<string>()))
+            .Callback<string, string>((k, v) => storedValues[k] = v);
 
         var runtimeState = new Mock<IRuntimeState>();
         runtimeState.SetupGet(r => r.Level).Returns(RuntimeLevel.Run);
@@ -62,17 +62,59 @@ public class EnsureMerchelloPermissionsHandlerTests
 
         await handler.HandleAsync(new UmbracoApplicationStartedNotification(false), CancellationToken.None);
 
-        // store-staff gets all 18 verbs backfilled; support keeps its single verb; writers untouched
-        merchelloGroup.Object.Permissions.Count(MerchelloPermissions.IsMerchelloPermission).ShouldBe(18);
+        // store-staff gets all 20 verbs backfilled; support keeps its single verb; writers untouched
+        merchelloGroup.Object.Permissions.Count(MerchelloPermissions.IsMerchelloPermission).ShouldBe(20);
         alreadyConfiguredGroup.Object.Permissions.Count(MerchelloPermissions.IsMerchelloPermission).ShouldBe(1);
         unrelatedGroup.Object.Permissions.Any(MerchelloPermissions.IsMerchelloPermission).ShouldBeFalse();
         userGroupService.Verify(s => s.UpdateAsync(merchelloGroup.Object, It.IsAny<Guid>()), Times.Once);
-        storedValue.ShouldBe("true");
+        storedValues[EnsureMerchelloPermissionsHandler.KeyValueKey].ShouldBe("true");
+        storedValues[EnsureMerchelloPermissionsHandler.KeyValueKeyV2].ShouldBe("true");
 
-        // Second run is a no-op because marker is set (manual revocations respected!)
+        // Second run is a no-op because markers are set (manual revocations respected!)
         merchelloGroup.Object.Permissions.Remove(MerchelloPermissions.Settings.Write);
         await handler.HandleAsync(new UmbracoApplicationStartedNotification(false), CancellationToken.None);
         merchelloGroup.Object.Permissions.ShouldNotContain(MerchelloPermissions.Settings.Write);
         userGroupService.Verify(s => s.GetAllAsync(It.IsAny<int>(), It.IsAny<int>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task HandleAsync_V1ToV2Upgrade_BackfillsReviewsPermissionsToCatalogAndSettingsGroupsOnce()
+    {
+        var managerGroup = CreateMockGroup("managers", [Merchello.Core.Constants.Sections.Merchello], [MerchelloPermissions.Catalog.Write]);
+        var ordersOnlyGroup = CreateMockGroup("orders-support", [Merchello.Core.Constants.Sections.Merchello], [MerchelloPermissions.Orders.Read]);
+
+        var userGroupService = new Mock<IUserGroupService>();
+        userGroupService
+            .Setup(s => s.GetAllAsync(0, 200))
+            .ReturnsAsync(new PagedModel<IUserGroup>(2, [managerGroup.Object, ordersOnlyGroup.Object]));
+        userGroupService
+            .Setup(s => s.UpdateAsync(It.IsAny<IUserGroup>(), It.IsAny<Guid>()))
+            .ReturnsAsync((IUserGroup g, Guid _) => Attempt<IUserGroup, UserGroupOperationStatus>.Succeed(UserGroupOperationStatus.Success, g));
+
+        var storedValues = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            [EnsureMerchelloPermissionsHandler.KeyValueKey] = "true"
+        };
+        var keyValueService = new Mock<IKeyValueService>();
+        keyValueService.Setup(k => k.GetValue(It.IsAny<string>()))
+            .Returns((string key) => storedValues.GetValueOrDefault(key));
+        keyValueService.Setup(k => k.SetValue(It.IsAny<string>(), It.IsAny<string>()))
+            .Callback<string, string>((k, v) => storedValues[k] = v);
+
+        var runtimeState = new Mock<IRuntimeState>();
+        runtimeState.SetupGet(r => r.Level).Returns(RuntimeLevel.Run);
+
+        var handler = new EnsureMerchelloPermissionsHandler(
+            userGroupService.Object,
+            keyValueService.Object,
+            runtimeState.Object,
+            Mock.Of<ILogger<EnsureMerchelloPermissionsHandler>>());
+
+        await handler.HandleAsync(new UmbracoApplicationStartedNotification(false), CancellationToken.None);
+
+        managerGroup.Object.Permissions.ShouldContain(MerchelloPermissions.Reviews.Read);
+        managerGroup.Object.Permissions.ShouldContain(MerchelloPermissions.Reviews.Write);
+        ordersOnlyGroup.Object.Permissions.ShouldNotContain(MerchelloPermissions.Reviews.Read);
+        storedValues[EnsureMerchelloPermissionsHandler.KeyValueKeyV2].ShouldBe("true");
     }
 }

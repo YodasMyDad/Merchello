@@ -1,5 +1,6 @@
-using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Shared.Services;
+using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core;
@@ -16,10 +17,28 @@ namespace Merchello.Core.Payments.Handlers;
 public class EnsureBuiltInPaymentProvidersHandler(
     IServiceProvider serviceProvider,
     ILogger<EnsureBuiltInPaymentProvidersHandler> logger,
-    IRuntimeState runtimeState)
-    : INotificationAsyncHandler<UmbracoApplicationStartedNotification>
+    IRuntimeState runtimeState,
+    IMerchelloStartupState? startupState = null)
+    : INotificationAsyncHandler<UmbracoApplicationStartingNotification>,
+      INotificationAsyncHandler<UmbracoApplicationStartedNotification>
 {
-    public async Task HandleAsync(UmbracoApplicationStartedNotification notification, CancellationToken cancellationToken)
+    internal const string StepName = "EnsureBuiltInPaymentProviders";
+
+    public Task HandleAsync(UmbracoApplicationStartingNotification notification, CancellationToken cancellationToken)
+    {
+        if (notification.RuntimeLevel != RuntimeLevel.Run)
+        {
+            logger.LogDebug("Skipping payment providers setup - Umbraco starting runtime level is {Level}", notification.RuntimeLevel);
+            return Task.CompletedTask;
+        }
+
+        return ExecuteAsync(cancellationToken);
+    }
+
+    public Task HandleAsync(UmbracoApplicationStartedNotification notification, CancellationToken cancellationToken) =>
+        ExecuteAsync(cancellationToken);
+
+    private async Task ExecuteAsync(CancellationToken cancellationToken)
     {
         // Skip if Umbraco isn't fully installed/running (tables won't exist yet)
         if (runtimeState.Level != RuntimeLevel.Run)
@@ -28,18 +47,41 @@ public class EnsureBuiltInPaymentProvidersHandler(
             return;
         }
 
-        try
+        if (startupState?.IsStepCompleted(StepName) == true)
         {
-            // Create a scope to resolve scoped services
-            using var scope = serviceProvider.CreateScope();
-            var providerManager = scope.ServiceProvider.GetRequiredService<IPaymentProviderManager>();
-            await providerManager.EnsureBuiltInProvidersAsync(cancellationToken);
-
-            logger.LogInformation("Built-in payment providers verified.");
+            return;
         }
-        catch (Exception ex)
+
+        if (startupState?.MigrationFailed == true)
         {
-            logger.LogError(ex, "Failed to ensure built-in payment providers exist.");
+            logger.LogWarning("Skipping built-in payment providers setup because Merchello database migrations did not complete.");
+            return;
+        }
+
+        var completed = await StartupStepGuard.ExecuteAsync(
+            StepName,
+            async stepCt =>
+            {
+                await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                    async () =>
+                    {
+                        using var scope = serviceProvider.CreateScope();
+                        var providerManager = scope.ServiceProvider.GetRequiredService<IPaymentProviderManager>();
+                        await providerManager.EnsureBuiltInProvidersAsync(stepCt);
+                    },
+                    logger,
+                    StepName,
+                    stepCt);
+
+                logger.LogInformation("Built-in payment providers verified.");
+                return true;
+            },
+            logger,
+            cancellationToken);
+
+        if (completed)
+        {
+            startupState?.MarkStepCompleted(StepName);
         }
     }
 }

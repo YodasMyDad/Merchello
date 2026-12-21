@@ -29,6 +29,7 @@ vi.mock("@umbraco-cms/backoffice/external/lit", () => {
       return target;
     },
     state: () => (_proto: unknown, _key: string) => {},
+    property: () => (_proto: unknown, _key: string) => {},
   };
 });
 
@@ -43,6 +44,9 @@ vi.mock("@umbraco-cms/backoffice/element-api", () => ({
 vi.mock("@umbraco-cms/backoffice/modal", () => ({
   UMB_CONFIRM_MODAL: Symbol("UMB_CONFIRM_MODAL"),
   UMB_MODAL_MANAGER_CONTEXT: Symbol("UMB_MODAL_MANAGER_CONTEXT"),
+  UmbModalToken: class {
+    constructor(public alias: string) {}
+  },
 }));
 
 vi.mock("@umbraco-cms/backoffice/notification", () => ({
@@ -54,11 +58,20 @@ vi.mock("@api/merchello-api.js", () => ({
     getSubscriptions,
     getSubscriptionMetrics,
     getSubscription,
+    getCountries: vi.fn().mockResolvedValue({ data: [] }),
+    getLocalityRegions: vi.fn().mockResolvedValue({ data: [] }),
   },
 }));
 
 vi.mock("@shared/utils/formatting.js", () => ({
   formatCurrency: () => "$0.00",
+  formatNumber: (v: number) => String(v),
+}));
+
+vi.mock("@shared/components/pagination.element.js", () => ({}));
+vi.mock("@shared/components/merchello-status-badge.element.js", () => ({}));
+vi.mock("@shared/controllers/save-shortcut.controller.js", () => ({
+  MerchelloSaveShortcutController: class {},
 }));
 
 vi.mock("@permissions/controllers/permissions.controller.js", () => ({
@@ -67,6 +80,14 @@ vi.mock("@permissions/controllers/permissions.controller.js", () => ({
       return true;
     }
   },
+}));
+
+vi.mock("@permissions/services/permissions.store.js", () => ({
+  getCurrentUserPermissions: vi.fn().mockResolvedValue({
+    hasSectionAccess: true,
+    isAdmin: true,
+    permissions: [],
+  }),
 }));
 
 import { MerchelloSubscriptionsListElement } from "@subscriptions/components/subscriptions-list.element.js";
@@ -174,6 +195,7 @@ describe("MerchelloSubscriptionsListElement out-of-order response handling", () 
 
     const el = new MerchelloSubscriptionsListElement();
     document.body.appendChild(el);
+    await flushMicrotasks();
     const access = el as unknown as SubscriptionsTestAccess;
 
     const secondLoad = access._loadData();
@@ -214,6 +236,7 @@ describe("MerchelloSubscriptionsListElement out-of-order response handling", () 
 
     const el = new MerchelloSubscriptionsListElement();
     document.body.appendChild(el);
+    await flushMicrotasks();
     const access = el as unknown as SubscriptionsTestAccess;
 
     const secondLoad = access._loadData();
@@ -251,6 +274,7 @@ describe("MerchelloSubscriptionsListElement out-of-order response handling", () 
 
     const el = new MerchelloSubscriptionsListElement();
     document.body.appendChild(el);
+    await flushMicrotasks();
     const access = el as unknown as SubscriptionsTestAccess;
     access._items = [createSubscription("stale-a", "Store A")];
 

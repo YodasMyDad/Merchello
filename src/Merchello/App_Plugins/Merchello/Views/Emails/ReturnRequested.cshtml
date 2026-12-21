@@ -1,0 +1,53 @@
+@using Merchello.Core.Email.Models
+@using Merchello.Core.Notifications.Return
+@using Merchello.Core.Returns.Extensions
+@using Merchello.Email.Extensions
+@model EmailModel<ReturnRequestedNotification>
+@{
+    var ret = Model.Notification.Return;
+    var invoice = ret.Invoice;
+    var invoiceNumber = invoice?.InvoiceNumber ?? ret.InvoiceId.ToString("N")[..8].ToUpperInvariant();
+    var customerName = !string.IsNullOrWhiteSpace(invoice?.BillingAddress?.Name) ? invoice.BillingAddress.Name : "there";
+}
+
+@Html.Mjml().EmailStart(
+    $"Return Request {ret.RmaNumber} Received",
+    $"We received your return request for order #{invoiceNumber}")
+
+@Html.Mjml().Header(Model.Store)
+
+<mj-section>
+  <mj-column>
+    @Html.Mjml().Heading("Return Request Received")
+    @Html.Mjml().Text($"Hi {customerName},")
+    <mj-text>
+      We have received your return request <strong>@ret.RmaNumber</strong> for order <strong>#@invoiceNumber</strong>.
+      Our team will review your request and send you return instructions shortly.
+    </mj-text>
+  </mj-column>
+</mj-section>
+
+<mj-section padding="10px 20px">
+  <mj-column background-color="#f8f9fa" border-radius="6px" padding="16px">
+    <mj-table>
+      <tr>
+        <td style="padding: 6px 0; color: #666666;">RMA Number</td>
+        <td style="padding: 6px 0; text-align: right; font-weight: bold;">@ret.RmaNumber</td>
+      </tr>
+      <tr>
+        <td style="padding: 6px 0; color: #666666;">Resolution Type</td>
+        <td style="padding: 6px 0; text-align: right;">@ret.ReturnType.GetReturnTypeLabel()</td>
+      </tr>
+      @foreach (var item in ret.LineItems ?? [])
+      {
+      <tr>
+        <td style="padding: 6px 0; color: #333333;">@item.Name@(!string.IsNullOrWhiteSpace(item.Sku) ? $" ({item.Sku})" : string.Empty)</td>
+        <td style="padding: 6px 0; text-align: right;">Qty @item.QuantityRequested</td>
+      </tr>
+      }
+    </mj-table>
+  </mj-column>
+</mj-section>
+
+@Html.Mjml().Footer(Model.Store)
+@Html.Mjml().EmailEnd()

@@ -11,5 +11,6 @@ public class CustomerOrderListItemDto
     public string CurrencySymbol { get; set; } = string.Empty;
     public string PaymentStatus { get; set; } = string.Empty;
     public string FulfillmentStatus { get; set; } = string.Empty;
+    public bool IsCancelled { get; set; }
     public int ItemCount { get; set; }
 }

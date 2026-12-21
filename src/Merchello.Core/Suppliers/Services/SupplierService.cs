@@ -1,4 +1,5 @@
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect.Models;
 using Merchello.Core.Notifications;
@@ -101,7 +102,7 @@ public class SupplierService(
         bool saved;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 db.Suppliers.Add(supplier);
                 await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
@@ -207,7 +208,7 @@ public class SupplierService(
         bool saved;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var toUpdate = await db.Suppliers.FirstOrDefaultAsync(s => s.Id == parameters.SupplierId, cancellationToken);
                 if (toUpdate == null)
@@ -321,7 +322,7 @@ public class SupplierService(
         bool saved;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            saved = await scope.ExecuteWithContextAsync<bool>(async db =>
+            saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var supplier = await db.Suppliers
                     .Include(s => s.Warehouses)

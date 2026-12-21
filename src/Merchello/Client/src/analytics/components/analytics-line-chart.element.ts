@@ -9,7 +9,8 @@ import {
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { getActiveBackofficeLocale, localizeTerm } from "@localization/utils/localize.js";
 import { Chart, registerables } from "chart.js";
-import type { TimeSeriesDataPointDto } from "@analytics/types/analytics.types.js";
+import type { TimeSeriesDataPointDto, TimeSeriesGranularity } from "@analytics/types/analytics.types.js";
+import { formatTimeSeriesLabel, formatTimeSeriesTooltipTitle, normalizeTimeSeriesGranularity } from "@analytics/utils/date-range.utils.js";
 import { formatCurrency, formatNumber, getCurrencyDecimalPlaces } from "@shared/utils/formatting.js";
 
 // Register all Chart.js components
@@ -34,6 +35,9 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
 
   @property({ type: Boolean })
   isLoading = false;
+
+  @property({ type: String })
+  granularity: TimeSeriesGranularity = "Daily";
 
   /**
    * Period total from backend (required).
@@ -66,7 +70,8 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
       changedProps.has("isLoading") ||
       changedProps.has("showComparison") ||
       changedProps.has("valuePrefix") ||
-      changedProps.has("currencyCode")
+      changedProps.has("currencyCode") ||
+      changedProps.has("granularity")
     ) {
       if (this.isLoading || this.data.length === 0) {
         this._destroyChart();
@@ -88,23 +93,33 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
 
     this._destroyChart();
 
-    const labels = this.data.map((d) => this._formatDate(d.date));
+    const isMultiDay = this.data.length > 24;
+    const labels = this.data.map((d) => this._formatDate(d.date, isMultiDay));
     const currentValues = this.data.map((d) => d.value);
     const comparisonValues = this.data.map((d) => d.comparisonValue);
     const hasComparison = this.showComparison && comparisonValues.some((v) => v !== null && v !== undefined);
     const comparisonNonNullCount = comparisonValues.filter((v) => v !== null && v !== undefined && v !== 0).length;
 
+    const allFiniteValues = [
+      ...currentValues,
+      ...(hasComparison ? comparisonValues.filter((v): v is number => v !== null && v !== undefined) : []),
+    ].filter((v) => Number.isFinite(v));
+    const minVal = allFiniteValues.length > 0 ? Math.min(...allFiniteValues) : 0;
+    const maxVal = allFiniteValues.length > 0 ? Math.max(...allFiniteValues) : 0;
+    const isAllZero = minVal === 0 && maxVal === 0;
+
     const computed = getComputedStyle(this);
     const primaryColor = computed.getPropertyValue("--uui-color-interactive").trim() || "#3544b1";
     const mutedColor = computed.getPropertyValue("--uui-color-text-alt").trim() || "#64748b";
     const borderColor = computed.getPropertyValue("--uui-color-divider-standalone").trim() || "#e9e9eb";
+    const areaFill = this._buildAreaFill(primaryColor);
 
     const datasets = [
       {
         label: localizeTerm(this, "merchelloAnalytics_currentPeriod", "Current Period"),
         data: currentValues,
         borderColor: primaryColor,
-        backgroundColor: "rgba(53, 68, 177, 0.1)",
+        backgroundColor: areaFill,
         fill: true,
         tension: 0.35,
         pointRadius: 0,
@@ -170,6 +185,12 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
               size: 12,
             },
             callbacks: {
+              title: (items) => {
+                const idx = items[0]?.dataIndex;
+                const point = idx !== undefined ? this.data[idx] : undefined;
+                if (!point) return "";
+                return formatTimeSeriesTooltipTitle(point.date, this.granularity, getActiveBackofficeLocale(this));
+              },
               label: (context) => {
                 const value = context.parsed.y;
                 if (value === null || value === undefined) return "";
@@ -195,11 +216,13 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
             },
           },
           y: {
-            beginAtZero: true,
+            beginAtZero: minVal >= 0,
+            suggestedMax: isAllZero ? 10 : undefined,
             grid: {
               color: borderColor,
             },
             ticks: {
+              precision: isAllZero ? 0 : undefined,
               font: {
                 family: chartFontFamily,
                 size: 11,
@@ -213,12 +236,63 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
     });
   }
 
-  private _formatDate(dateStr: string): string {
-    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
-    const date = match
-      ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
-      : new Date(dateStr);
-    return date.toLocaleDateString(getActiveBackofficeLocale(this), { month: "short", day: "numeric" });
+  private _buildAreaFill(color: string): string {
+    const trimmed = color.trim();
+    const hexMatch = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(trimmed);
+    if (hexMatch) {
+      const hex = hexMatch[1];
+      const full = hex.length === 3 ? hex.split("").map((c) => c + c).join("") : hex;
+      const r = parseInt(full.slice(0, 2), 16);
+      const g = parseInt(full.slice(2, 4), 16);
+      const b = parseInt(full.slice(4, 6), 16);
+      return `rgba(${r}, ${g}, ${b}, 0.12)`;
+    }
+
+    const rgbMatch = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i.exec(trimmed);
+    if (rgbMatch) {
+      return `rgba(${rgbMatch[1]}, ${rgbMatch[2]}, ${rgbMatch[3]}, 0.12)`;
+    }
+
+    return "color-mix(in srgb, var(--uui-color-interactive) 12%, transparent)";
+  }
+
+  private _formatDate(dateStr: string, isMultiDay: boolean): string {
+    return formatTimeSeriesLabel(dateStr, this.granularity, getActiveBackofficeLocale(this), {
+      isMultiDay,
+      includeUtcSuffix: !isMultiDay,
+    });
+  }
+
+  private _getGranularityBadgeLabel(): string {
+    const resolved = normalizeTimeSeriesGranularity(this.granularity) ?? "Daily";
+    switch (resolved) {
+      case "Hourly":
+        return localizeTerm(this, "merchelloAnalytics_granularityHourlyUtc", "Hourly (UTC)");
+      case "Weekly":
+        return localizeTerm(this, "merchelloAnalytics_granularityWeekly", "Weekly");
+      case "Monthly":
+        return localizeTerm(this, "merchelloAnalytics_granularityMonthly", "Monthly");
+      default:
+        return localizeTerm(this, "merchelloAnalytics_granularityDaily", "Daily");
+    }
+  }
+
+  private _buildScreenReaderSummary(): string {
+    if (this.data.length === 0) return "";
+    const values = this.data.map((d) => d.value).filter((v) => Number.isFinite(v));
+    if (values.length === 0) return "";
+    const min = Math.min(...values);
+    const max = Math.max(...values);
+    return localizeTerm(
+      this,
+      "merchelloAnalytics_seriesSummaryAria",
+      "%0%: total %1%, range %2% to %3% across %4% intervals.",
+      this.headline,
+      this._formatDisplayValue(this.periodTotal),
+      this._formatDisplayValue(min),
+      this._formatDisplayValue(max),
+      formatNumber(values.length)
+    );
   }
 
   private _formatDisplayValue(value: number): string {
@@ -276,7 +350,12 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
     return html`
       <uui-box>
         <div class="chart-header">
-          <div class="headline">${this.headline}</div>
+          <div class="headline-row">
+            <div class="headline">${this.headline}</div>
+            ${!this.isLoading && this.data.length > 0
+              ? html`<span class="granularity-pill">${this._getGranularityBadgeLabel()}</span>`
+              : ""}
+          </div>
           <div class="summary">
             <span class="total-value">${hasTotalValue ? this._formatDisplayValue(totalValue) : "—"}</span>
             ${hasPercentChange
@@ -295,7 +374,10 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
             ? html`<div class="loading"><uui-loader></uui-loader></div>`
             : this.data.length === 0
               ? html`<div class="empty">${localizeTerm(this, "merchelloAnalytics_noDataForPeriod", "No data available for this period")}</div>`
-              : html`<canvas role="img" aria-label=${localizeTerm(this, "merchelloAnalytics_chartAriaLabel", "%0% chart", this.headline)}></canvas>`}
+              : html`
+                  <canvas role="img" aria-label=${localizeTerm(this, "merchelloAnalytics_chartAriaLabel", "%0% chart", this.headline)}></canvas>
+                  <p class="sr-only">${this._buildScreenReaderSummary()}</p>
+                `}
         </div>
       </uui-box>
     `;
@@ -314,10 +396,39 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
       margin-bottom: var(--uui-size-space-4);
     }
 
+    .headline-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--uui-size-space-2);
+      margin-bottom: var(--uui-size-space-2);
+    }
+
     .headline {
       font-size: var(--uui-type-small-size);
       color: var(--uui-color-text-alt);
-      margin-bottom: var(--uui-size-space-2);
+    }
+
+    .granularity-pill {
+      font-size: 0.75rem;
+      font-weight: 500;
+      padding: 2px 8px;
+      border-radius: 12px;
+      background: var(--uui-color-surface-alt);
+      color: var(--uui-color-text-alt);
+      white-space: nowrap;
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
     }
 
     .summary {

@@ -37,6 +37,10 @@ public class ProductListItemDto
 
     public string ProductTypeName { get; set; } = string.Empty;
 
+    public string? Vendor { get; set; }
+
+    public List<string> Tags { get; set; } = [];
+
     public List<string> CollectionNames { get; set; } = [];
 
     public string? ImageUrl { get; set; }
@@ -71,9 +75,18 @@ public class ProductListItemDto
     /// <summary>Publishing lifecycle status (Draft, Active, Archived) (P5.3).</summary>
     public ProductStatus Status { get; set; } = ProductStatus.Active;
 
+    /// <summary>Display label for publishing lifecycle status (backend source of truth).</summary>
+    public string StatusLabel { get; set; } = string.Empty;
+
+    /// <summary>CSS class for publishing lifecycle status badge (backend source of truth).</summary>
+    public string StatusCssClass { get; set; } = string.Empty;
+
     /// <summary>Whether this product is a recurring subscription product (P5.1).</summary>
     public bool IsSubscriptionProduct { get; set; }
 
     /// <summary>Whether this variant is configured as a product bundle (P5.2).</summary>
     public bool IsBundle { get; set; }
+
+    /// <summary>Number of unreviewed product URL/slug changes awaiting redirect activation or dismissal.</summary>
+    public int PendingUrlChangeCount { get; set; }
 }

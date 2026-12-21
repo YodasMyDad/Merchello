@@ -13,9 +13,9 @@ Merchello exports **4 formal Umbraco Backoffice extension manifest types** (`src
 
 ```mermaid
 flowchart LR
-    Reg["umbExtensionsRegistry\nYour umbraco-package.json / manifests.ts"] --> W["merchelloAnalyticsWidget\nAnalytics Dashboard (&lt;merchello-analytics-widgets-slot&gt;)\nReceives storeId &amp; timeframe"]
-    Reg --> L["merchelloOrderLineAction\nOrder Detail Line Items (&lt;merchello-order-line-actions-slot&gt;)\nReceives invoiceId, lineItemId, sku, qty"]
-    Reg --> P["merchelloOrderProperty\nOrder Detail Sidebar (&lt;merchello-order-properties-slot&gt;)\nBound to ExtendedData; respects ProtectedExtendedData"]
+    Reg["umbExtensionsRegistry\nYour umbraco-package.json / manifests.ts"] --> W["merchelloAnalyticsWidget\nAnalytics Dashboard (merchello-analytics-widgets-slot)\nReceives storeId & timeframe"]
+    Reg --> L["merchelloOrderLineAction\nOrder Detail Line Items (merchello-order-line-actions-slot)\nReceives invoiceId, lineItemId, quantity (+ optional orderId, sku, name)"]
+    Reg --> P["merchelloOrderProperty\nOrder Detail Sidebar (merchello-order-properties-slot)\nBound to ExtendedData; respects ProtectedExtendedData"]
     Reg --> B["merchelloBulkAction\nOrders / Products / Customers / Gift Cards\nReceives target, selectedIds, storeId"]
 ```
 
@@ -23,7 +23,7 @@ flowchart LR
 
 | Extension Type | Where It Renders | Key `meta` Fields |
 | --- | --- | --- |
-| **`merchelloAnalyticsWidget`** | Bottom grid of **Merchello &gt; Analytics** | `label`, `description`, `columnSpan` (`1` or `2`); mounts custom `element`/`js`/`elementName` web components with live `storeId` &amp; `timeframe` properties |
+| **`merchelloAnalyticsWidget`** | Bottom grid of **Merchello → Sales → Analytics** | `label`, `description`, `columnSpan` (`1` or `2`); mounts custom `element`/`js`/`elementName` web components with live `storeId` & `timeframe` properties |
 | **`merchelloOrderLineAction`** | Inline next to every line item on **Order Detail** | `label`, `icon`, `look`, `color`, `onExecute(context)` (caught errors display a Backoffice notification toast) |
 | **`merchelloOrderProperty`** | Sidebar card on **Order Detail** | `alias`, `label`, `description`, `readOnly`, `isProtected`; editable values persist via `PUT /umbraco/api/v1/orders/{invoiceId}/extended-data` (`OrdersWrite`), while keys in `ProtectedExtendedData` are locked read-only in both UI and API |
 | **`merchelloBulkAction`** | Toolbar slot on target list tables | `label`, `icon`, `targets` (`"orders" \| "products" \| "customers" \| "gift-cards"`), `color`, `onExecute(context)` |
@@ -99,4 +99,4 @@ export const onInit: UmbEntryPointOnInit = (_host, extensionRegistry) => {
 
 - [Backoffice UI Development](../backoffice/backoffice-overview.md)
 - [Actions System](../advanced/actions-system.md)
-- [Config Sync, uSync &amp; Deploy](config-sync-and-devops.md)
+- [Config Sync, uSync & Deploy](config-sync-and-devops.md)

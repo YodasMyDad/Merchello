@@ -375,6 +375,55 @@ public class CheckoutServiceConcurrencyTests : IClassFixture<ServiceTestFixture>
         updatedBasket.LineItems.First(li => li.Id == lineItemB.Id).Quantity.ShouldBe(6);
     }
 
+    [Fact]
+    public async Task S04_01_SaveBasketAsync_WhenBasketConcurrentlyModified_ThrowsAndPreservesConcurrentItem()
+    {
+        var basket = _checkoutService.CreateBasket();
+        var lineItemA = CreateLineItem("Item A", "ITEM-A", 1, 10m);
+        lineItemA.Id = Guid.NewGuid();
+        basket.LineItems.Add(lineItemA);
+
+        _fixture.DbContext.Baskets.Add(basket);
+        await _fixture.DbContext.SaveChangesAsync();
+
+        _checkoutSessionService.CacheBasket(basket);
+
+        // Concurrent request adds Item B and advances ConcurrencyStamp
+        var lineItemB = CreateLineItem("Item B", "ITEM-B", 2, 25m);
+        lineItemB.Id = Guid.NewGuid();
+        using (var concurrentContext = _fixture.CreateDbContext())
+        {
+            var concurrentBasket = await concurrentContext.Baskets.FirstAsync(b => b.Id == basket.Id);
+            concurrentBasket.LineItems.Add(lineItemB);
+            concurrentBasket.ConcurrencyStamp = Guid.NewGuid().ToString();
+            await concurrentContext.SaveChangesAsync();
+        }
+
+        // Stale caller mutates its old snapshot (e.g., setting email or discount) and calls SaveBasketAsync
+        basket.BillingAddress.Email = "stale@example.com";
+        await Should.ThrowAsync<DbUpdateConcurrencyException>(() =>
+            _checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }));
+
+        // Verify Item B was NOT silently overwritten in the database
+        using (var verifyContext = _fixture.CreateDbContext())
+        {
+            var persisted = await verifyContext.Baskets.AsNoTracking().FirstAsync(b => b.Id == basket.Id);
+            persisted.LineItems.Any(li => li.Id == lineItemB.Id).ShouldBeTrue();
+            persisted.BillingAddress.Email.ShouldNotBe("stale@example.com");
+        }
+
+        // Verify stale per-request cache was evicted and reloading + saving preserves BOTH Item B and the new email
+        var reloaded = await _checkoutService.GetBasketByIdAsync(new GetBasketByIdParameters { BasketId = basket.Id });
+        reloaded.ShouldNotBeNull();
+        reloaded.BillingAddress.Email = "merged@example.com";
+        await _checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = reloaded });
+
+        using var finalContext = _fixture.CreateDbContext();
+        var finalBasket = await finalContext.Baskets.AsNoTracking().FirstAsync(b => b.Id == basket.Id);
+        finalBasket.LineItems.Any(li => li.Id == lineItemB.Id).ShouldBeTrue();
+        finalBasket.BillingAddress.Email.ShouldBe("merged@example.com");
+    }
+
     private static LineItem CreateLineItem(string name, string sku, int quantity, decimal amount)
     {
         var lineItem = LineItemFactory.CreateCustomLineItem(

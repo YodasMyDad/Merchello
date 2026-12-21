@@ -21,12 +21,10 @@ public static class DisplayPriceExtensions
         ICurrencyService currencyService,
         CancellationToken ct = default)
     {
-        // Price = current selling price (what customer pays)
-        // PreviousPrice = "was" price for strikethrough display when OnSale
-        var netPrice = product.Price;
-        var netCompareAtPrice = product.OnSale && product.PreviousPrice.HasValue
-            ? product.PreviousPrice.Value
-            : (decimal?)null;
+        // Resolve active selling price and compare-at price honoring scheduled sale windows (SaleStartUtc / SaleEndUtc)
+        var effectiveSale = product.GetEffectiveSalePricing();
+        var netPrice = effectiveSale.EffectivePrice;
+        var netCompareAtPrice = effectiveSale.CompareAtPrice;
 
         // Get applicable tax rate for customer's location
         decimal taxRate = 0m;

@@ -3,6 +3,8 @@ export enum DataSyncEntityType {
   Inventory = 1,
   Customers = 2,
   Orders = 3,
+  Shipping = 4,
+  Reviews = 5,
 }
 
 export enum DataSyncDirection {
@@ -127,6 +129,7 @@ export interface DataSyncImportOptionsDto {
   urlPrefix: string;
   allowUrlChangeOnUpdate: boolean;
   localizeBodyHtmlImages: boolean;
+  localizeReviewPhotos?: boolean;
   continueOnImageFailure: boolean;
   normalizeOptionValues: boolean;
   createMissingProductTypes: boolean;
@@ -134,6 +137,8 @@ export interface DataSyncImportOptionsDto {
   defaultWarehouseId: string | null;
   locationWarehouseMap: Record<string, string>;
   inventoryStockSource: DataSyncInventoryStockSource;
+  syncWarehouseServiceRegions: boolean;
+  createMissingWarehouses: boolean;
   missingEmailPolicy: DataSyncMissingEmailPolicy;
   paymentReconciliationMode: DataSyncPaymentReconciliationMode;
   preserveInvoiceNumbers: boolean;
@@ -357,10 +362,13 @@ export interface DataSyncMigrationOverviewDto {
   productRootCount: number;
   variantCount: number;
   warehouseCount: number;
+  shippingOptionCount?: number;
   customerCount: number;
   customerAddressCount: number;
+  pendingActivationCustomerCount?: number;
   totalInvoiceCount: number;
   importedInvoiceCount: number;
+  reviewCount?: number;
   storeCurrencyCode: string;
   invoiceNumberPrefix: string;
   isSimpleMode: boolean;

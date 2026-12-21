@@ -1,6 +1,7 @@
 using Merchello.Core.Customers.Dtos;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Parameters;
+using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 
 namespace Merchello.Core.Customers.Services.Interfaces;
@@ -46,6 +47,18 @@ public interface ICustomerService
         Task.FromResult(true);
 
     /// <summary>
+    /// Same check as <see cref="HasCustomerHistoryAsync"/>, for a shopper creating an account inside the checkout
+    /// of <paramref name="checkoutBasketId"/>: the unpaid invoice that checkout itself created (an embedded card
+    /// form creates it as soon as it loads) is not prior history. Invoices of any other basket, and any invoice
+    /// that has a payment record, still count.
+    /// </summary>
+    /// <remarks>
+    /// Defaults to the stricter <see cref="HasCustomerHistoryAsync"/> for implementations that do not override it.
+    /// </remarks>
+    Task<bool> HasCustomerHistoryOutsideCheckoutAsync(Guid customerId, Guid checkoutBasketId, CancellationToken ct = default) =>
+        HasCustomerHistoryAsync(customerId, ct);
+
+    /// <summary>
     /// Creates a new customer
     /// </summary>
     Task<CrudResult<Customer>> CreateAsync(CreateCustomerParameters parameters, CancellationToken ct = default);
@@ -70,6 +83,30 @@ public interface ICustomerService
     /// has a linked customer.
     /// </summary>
     Task<Customer> GetOrCreateByEmailAsync(GetOrCreateCustomerParameters parameters, CancellationToken ct = default);
+
+    /// <summary>
+    /// Confirms a customer's marketing opt-in using a signed double-opt-in token,
+    /// upgrading <see cref="Customer.AcceptsMarketing"/> to <c>true</c> and
+    /// <see cref="Customer.MarketingOptInLevel"/> to <see cref="MarketingOptInLevel.ConfirmedOptIn"/>.
+    /// </summary>
+    Task<MarketingConsentConfirmationResult> ConfirmMarketingOptInAsync(string token, CancellationToken ct = default) =>
+        Task.FromResult(new MarketingConsentConfirmationResult
+        {
+            Success = false,
+            Status = MarketingConsentConfirmationStatus.Invalid,
+            Message = "Marketing confirmation is not supported by this implementation."
+        });
+
+    /// <summary>
+    /// Re-issues a signed double-opt-in confirmation email for a customer currently in
+    /// <see cref="MarketingOptInLevel.PendingConfirmation"/>, superseding any previous confirmation links.
+    /// </summary>
+    Task<CrudResult<Customer>> ResendMarketingConfirmationAsync(Guid customerId, CancellationToken ct = default)
+    {
+        var result = new CrudResult<Customer>();
+        result.AddErrorMessage("Resending marketing confirmation is not supported by this implementation.");
+        return Task.FromResult(result);
+    }
 
     // =====================================================
     // Search & Query
@@ -153,4 +190,44 @@ public interface ICustomerService
         string? name,
         int limit = 10,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// Resolves ordered customer IDs matching the given query parameters in a single pass (for streaming exports).
+    /// </summary>
+    async Task<List<Guid>> GetFilteredCustomerIdsAsync(
+        CustomerQueryParameters parameters,
+        int maxResults = 100_000,
+        CancellationToken ct = default)
+    {
+        List<Guid> ids = [];
+        var page = 1;
+        int totalPages;
+        var cap = Math.Max(1, maxResults);
+        do
+        {
+            var pageResult = await GetPagedAsync(new CustomerQueryParameters
+            {
+                Search = parameters.Search,
+                Page = page,
+                PageSize = Math.Min(200, cap - ids.Count),
+                IncludeAnonymized = parameters.IncludeAnonymized,
+                ExcludeIds = parameters.ExcludeIds,
+                MarketingStatus = parameters.MarketingStatus,
+                Tag = parameters.Tag,
+                IsFlagged = parameters.IsFlagged,
+                TaxExempt = parameters.TaxExempt,
+                HasAccountTerms = parameters.HasAccountTerms,
+                HasMemberAccount = parameters.HasMemberAccount,
+                CountryCode = parameters.CountryCode,
+                SegmentId = parameters.SegmentId,
+                SortBy = parameters.SortBy,
+                SortDir = parameters.SortDir
+            }, ct);
+            ids.AddRange(pageResult.Items.Select(c => c.Id));
+            totalPages = pageResult.TotalPages;
+            page++;
+        } while (page <= totalPages && ids.Count < cap);
+
+        return ids;
+    }
 }

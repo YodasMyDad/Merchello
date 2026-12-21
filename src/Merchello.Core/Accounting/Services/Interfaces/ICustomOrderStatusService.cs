@@ -22,4 +22,10 @@ public interface ICustomOrderStatusService
     Task<CrudResult<bool>> DeleteAsync(Guid id, CancellationToken ct = default);
 
     Task<CrudResult<Order>> AssignToOrderAsync(AssignCustomOrderStatusParameters parameters, CancellationToken ct = default);
+
+    /// <summary>
+    /// Atomically updates the display order of custom order statuses in the active store scope.
+    /// </summary>
+    Task<CrudResult<bool>> ReorderAsync(List<Guid> orderedIds, CancellationToken ct = default)
+        => Task.FromResult(new CrudResult<bool> { ResultObject = false });
 }

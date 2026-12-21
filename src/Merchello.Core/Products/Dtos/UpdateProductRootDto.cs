@@ -16,6 +16,19 @@ public class UpdateProductRootDto
     [MaxLength(1000)]
     public string? GoogleShoppingFeedCategory { get; set; }
 
+    [MaxLength(200)]
+    public string? Vendor { get; set; }
+
+    /// <summary>
+    /// When true, clears <see cref="Vendor"/> back to null.
+    /// </summary>
+    public bool ClearVendor { get; set; }
+
+    /// <summary>
+    /// When provided (non-null), replaces the product's normalized tags with these values.
+    /// </summary>
+    public List<string>? Tags { get; set; }
+
     [MaxLength(150)]
     public string? ShoppingFeedBrand { get; set; }
 
@@ -66,7 +79,7 @@ public class UpdateProductRootDto
     public string? PageTitle { get; set; }
     public bool? NoIndex { get; set; }
 
-    [MaxLength(50)]
+    [MaxLength(255)]
     public string? OpenGraphImage { get; set; }
 
     [MaxLength(1000)]
@@ -116,4 +129,13 @@ public class UpdateProductRootDto
 
     /// <summary>Optional subscription free trial days (P5.1).</summary>
     public int? SubscriptionTrialDays { get; set; }
+
+    /// <summary>Optional pre-configured Stripe Price ID (price_...) override for recurring billing (empty string clears).</summary>
+    public string? StripePriceId { get; set; }
+
+    /// <summary>Optional pre-configured PayPal Plan ID (P-...) override for recurring billing (empty string clears).</summary>
+    public string? PayPalPlanId { get; set; }
+
+    /// <summary>Optional pre-configured Braintree Plan ID for recurring billing (empty string clears).</summary>
+    public string? BraintreePlanId { get; set; }
 }

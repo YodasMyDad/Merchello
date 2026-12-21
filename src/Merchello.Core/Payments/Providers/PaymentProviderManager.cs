@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
@@ -28,15 +29,20 @@ public class PaymentProviderManager(
     IProviderSettingsProtector? providerSettingsProtector = null,
     IStoreContext? storeContext = null) : IPaymentProviderManager, IDisposable, IAsyncDisposable
 {
+    private static readonly TimeSpan RetiredSlotGracePeriod = TimeSpan.FromMinutes(1);
     private readonly SemaphoreSlim _cacheLock = new(1, 1);
     private readonly ConcurrentDictionary<Guid, ProviderStoreScopeHelper.CacheSlot<RegisteredPaymentProvider>> _storeCaches = new();
-    private volatile bool _disposed;
+    private readonly ConcurrentQueue<(ProviderStoreScopeHelper.CacheSlot<RegisteredPaymentProvider> Slot, DateTime RetiredAtUtc)> _retiredSlots = new();
+    private long _cacheVersion;
+    private int _disposed;
+
+    private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
     /// <inheritdoc />
     public async Task<IReadOnlyCollection<RegisteredPaymentProvider>> GetAvailableProvidersAsync(
         CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
 
         var cacheKey = ProviderStoreScopeHelper.ResolveCacheKey(storeContext);
 
@@ -55,6 +61,8 @@ public class PaymentProviderManager(
                 return cachedSlot.Providers;
             }
 
+            DrainExpiredRetiredSlots();
+            var versionBeforeLoad = Volatile.Read(ref _cacheVersion);
             var newScope = serviceScopeFactory.CreateScope();
             List<RegisteredPaymentProvider> registeredProviders = [];
             try
@@ -75,7 +83,7 @@ public class PaymentProviderManager(
                 // Discover fresh isolated provider implementations
                 var providerInstances = extensionManager.GetInstances<IPaymentProvider>(
                         predicate: null,
-                        useCaching: true,
+                        useCaching: cacheKey == Guid.Empty,
                         serviceProvider: newScope.ServiceProvider)
                     .Where(p => p != null)
                     .Cast<IPaymentProvider>()
@@ -140,7 +148,21 @@ public class PaymentProviderManager(
                     registeredProviders.Add(new RegisteredPaymentProvider(provider, setting));
                 }
 
-                _storeCaches[cacheKey] = new ProviderStoreScopeHelper.CacheSlot<RegisteredPaymentProvider>(registeredProviders, newScope);
+                var newSlot = new ProviderStoreScopeHelper.CacheSlot<RegisteredPaymentProvider>(registeredProviders, newScope);
+                if (Volatile.Read(ref _cacheVersion) == versionBeforeLoad)
+                {
+                    if (_storeCaches.TryGetValue(cacheKey, out var previousSlot))
+                    {
+                        RetireSlot(previousSlot);
+                    }
+
+                    _storeCaches[cacheKey] = newSlot;
+                }
+                else
+                {
+                    RetireSlot(newSlot);
+                }
+
                 return registeredProviders;
             }
             catch
@@ -221,7 +243,11 @@ public class PaymentProviderManager(
 
         foreach (var setting in effectiveSettings)
         {
-            setting.Configuration = TryUnprotectSettingsJson(setting.Configuration, setting.ProviderAlias);
+            setting.Configuration = TryUnprotectSettingsJson(
+                setting.Configuration,
+                setting.ProviderAlias,
+                out var decryptionFailed);
+            setting.HasUnreadableConfiguration = decryptionFailed;
         }
 
         return effectiveSettings;
@@ -253,7 +279,11 @@ public class PaymentProviderManager(
             return null;
         }
 
-        setting.Configuration = TryUnprotectSettingsJson(setting.Configuration, setting.ProviderAlias);
+        setting.Configuration = TryUnprotectSettingsJson(
+            setting.Configuration,
+            setting.ProviderAlias,
+            out var decryptionFailed);
+        setting.HasUnreadableConfiguration = decryptionFailed;
         return setting;
     }
 
@@ -294,13 +324,17 @@ public class PaymentProviderManager(
             return result;
         }
 
-        var protectedConfiguration = ProtectSettingsJson(plaintextConfiguration);
+        var preserveExistingConfiguration = setting.PreserveExistingConfiguration ||
+                                            (setting.HasUnreadableConfiguration && plaintextConfiguration == null);
+        var protectedConfiguration = preserveExistingConfiguration
+            ? null
+            : ProtectSettingsJson(plaintextConfiguration);
         var ambientTargetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
         var targetStoreId = ambientTargetStoreId ?? setting.StoreId;
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var existing = await db.ProviderConfigurations
                     .OfType<PaymentProviderSetting>()
@@ -331,7 +365,10 @@ public class PaymentProviderManager(
                     existing.IsEnabled = setting.IsEnabled;
                     existing.IsTestMode = setting.IsTestMode;
                     existing.IsVaultingEnabled = setting.IsVaultingEnabled;
-                    existing.Configuration = protectedConfiguration;
+                    if (!preserveExistingConfiguration)
+                    {
+                        existing.Configuration = protectedConfiguration;
+                    }
                     existing.SortOrder = setting.SortOrder;
                     existing.DateUpdated = DateTime.UtcNow;
                     result.ResultObject = existing;
@@ -353,7 +390,9 @@ public class PaymentProviderManager(
                     }
 
                     setting.StoreId = targetStoreId;
-                    setting.Configuration = protectedConfiguration;
+                    setting.Configuration = preserveExistingConfiguration
+                        ? ProtectSettingsJson(plaintextConfiguration)
+                        : protectedConfiguration;
                     setting.DateCreated = DateTime.UtcNow;
                     setting.DateUpdated = DateTime.UtcNow;
                     db.ProviderConfigurations.Add(setting);
@@ -369,11 +408,23 @@ public class PaymentProviderManager(
         // Restore unprotected JSON on the detached return value so callers (e.g. controllers) can mask fields
         if (result.ResultObject != null)
         {
-            result.ResultObject.Configuration = plaintextConfiguration;
+            if (preserveExistingConfiguration)
+            {
+                result.ResultObject.Configuration = TryUnprotectSettingsJson(
+                    result.ResultObject.Configuration,
+                    result.ResultObject.ProviderAlias,
+                    out var resultDecryptionFailed);
+                result.ResultObject.HasUnreadableConfiguration = resultDecryptionFailed;
+            }
+            else
+            {
+                result.ResultObject.Configuration = plaintextConfiguration;
+                result.ResultObject.HasUnreadableConfiguration = false;
+            }
         }
 
         // Refresh cache so provider gets reconfigured
-        await RefreshCacheAsync(CancellationToken.None);
+        await RefreshCacheForStoreAsync(targetStoreId, CancellationToken.None);
 
         return result;
     }
@@ -388,7 +439,7 @@ public class PaymentProviderManager(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var setting = await db.ProviderConfigurations
                     .OfType<PaymentProviderSetting>()
@@ -413,7 +464,7 @@ public class PaymentProviderManager(
         }
 
         // Refresh cache
-        await RefreshCacheAsync(CancellationToken.None);
+        await RefreshCacheForStoreAsync(targetStoreId, CancellationToken.None);
 
         return result;
     }
@@ -429,7 +480,7 @@ public class PaymentProviderManager(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var setting = await db.ProviderConfigurations
                     .OfType<PaymentProviderSetting>()
@@ -472,7 +523,8 @@ public class PaymentProviderManager(
                             IsEnabled = enabled,
                             IsTestMode = setting.IsTestMode,
                             IsVaultingEnabled = setting.IsVaultingEnabled,
-                            Configuration = setting.Configuration,
+                            // Never clone global credentials into a store shadow or override row.
+                            Configuration = null,
                             MethodSettingsJson = setting.MethodSettingsJson,
                             SortOrder = setting.SortOrder,
                             DateCreated = DateTime.UtcNow,
@@ -499,7 +551,7 @@ public class PaymentProviderManager(
         }
 
         // Refresh cache
-        await RefreshCacheAsync(CancellationToken.None);
+        await RefreshCacheForStoreAsync(targetStoreId, CancellationToken.None);
 
         return result;
     }
@@ -530,7 +582,7 @@ public class PaymentProviderManager(
         {
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                await scope.ExecuteWithContextAsync<bool>(async db =>
+                await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     var settings = await db.ProviderConfigurations
                         .OfType<PaymentProviderSetting>()
@@ -596,39 +648,21 @@ public class PaymentProviderManager(
     /// <inheritdoc />
     public void RefreshCache()
     {
-        if (_disposed)
+        if (IsDisposed)
         {
             return;
         }
 
-        try
-        {
-            _cacheLock.Wait();
-        }
-        catch (ObjectDisposedException) when (_disposed)
-        {
-            return;
-        }
-
-        try
-        {
-            if (_disposed)
-            {
-                return;
-            }
-
-            DisposeProviders();
-        }
-        finally
-        {
-            _cacheLock.Release();
-        }
+        EvictAndRetireSlots(storeId: null);
     }
 
     /// <inheritdoc />
-    public async Task RefreshCacheAsync(CancellationToken cancellationToken = default)
+    public Task RefreshCacheAsync(CancellationToken cancellationToken = default) =>
+        RefreshCacheForStoreAsync(storeId: null, cancellationToken);
+
+    private async Task RefreshCacheForStoreAsync(Guid? storeId, CancellationToken cancellationToken)
     {
-        if (_disposed)
+        if (IsDisposed)
         {
             return;
         }
@@ -637,23 +671,72 @@ public class PaymentProviderManager(
         {
             await _cacheLock.WaitAsync(cancellationToken);
         }
-        catch (ObjectDisposedException) when (_disposed)
+        catch (ObjectDisposedException) when (IsDisposed)
         {
             return;
         }
 
         try
         {
-            if (_disposed)
+            if (IsDisposed)
             {
                 return;
             }
 
-            DisposeProviders();
+            EvictAndRetireSlots(storeId);
         }
         finally
         {
-            _cacheLock.Release();
+            try
+            {
+                _cacheLock.Release();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Ignore if disposed concurrently
+            }
+        }
+    }
+
+    private void EvictAndRetireSlots(Guid? storeId)
+    {
+        Interlocked.Increment(ref _cacheVersion);
+
+        if (storeId.HasValue && storeId.Value != Guid.Empty)
+        {
+            if (_storeCaches.TryRemove(storeId.Value, out var evictedSlot))
+            {
+                RetireSlot(evictedSlot);
+            }
+        }
+        else
+        {
+            foreach (var key in _storeCaches.Keys.ToList())
+            {
+                if (_storeCaches.TryRemove(key, out var evictedSlot))
+                {
+                    RetireSlot(evictedSlot);
+                }
+            }
+        }
+
+        DrainExpiredRetiredSlots();
+    }
+
+    private void RetireSlot(ProviderStoreScopeHelper.CacheSlot<RegisteredPaymentProvider> slot)
+    {
+        _retiredSlots.Enqueue((slot, DateTime.UtcNow));
+    }
+
+    private void DrainExpiredRetiredSlots()
+    {
+        var cutoffUtc = DateTime.UtcNow - RetiredSlotGracePeriod;
+        while (_retiredSlots.TryPeek(out var oldest) && oldest.RetiredAtUtc <= cutoffUtc)
+        {
+            if (_retiredSlots.TryDequeue(out var dequeued))
+            {
+                DisposeSlot(dequeued.Slot);
+            }
         }
     }
 
@@ -795,14 +878,16 @@ public class PaymentProviderManager(
         }
     }
 
-    private string? TryUnprotectSettingsJson(string? settingsJson, string providerAlias)
+    private string? TryUnprotectSettingsJson(string? settingsJson, string providerAlias, out bool decryptionFailed)
     {
+        decryptionFailed = false;
         try
         {
             return UnprotectSettingsJson(settingsJson, providerAlias);
         }
         catch
         {
+            decryptionFailed = true;
             return null;
         }
     }
@@ -867,6 +952,7 @@ public class PaymentProviderManager(
                     CheckoutStyle = checkoutStyle,
                     Description = methodDef.Description,
                     IntegrationType = methodDef.IntegrationType,
+                    RequiresInvoiceBeforeSession = methodDef.RequiresInvoiceBeforeSession,
                     SupportsVaulting = registered.Metadata.SupportsVaultedPayments
                         && registered.Setting?.IsVaultingEnabled == true
                         && (methodDef.IntegrationType == PaymentIntegrationType.HostedFields
@@ -1261,7 +1347,7 @@ public class PaymentProviderManager(
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var setting = await ResolveWritableProviderSettingForMethodMutationAsync(
                     db, providerSettingId, targetStoreId, cancellationToken);
@@ -1357,7 +1443,7 @@ public class PaymentProviderManager(
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var setting = await ResolveWritableProviderSettingForMethodMutationAsync(
                     db, providerSettingId, targetStoreId, cancellationToken);
@@ -1565,7 +1651,7 @@ public class PaymentProviderManager(
         {
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                await scope.ExecuteWithContextAsync<bool>(async db =>
+                await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     var trackedSetting = await ResolveWritableProviderSettingForMethodMutationAsync(
                         db, providerSettingId, targetStoreId, cancellationToken);
@@ -1697,7 +1783,8 @@ public class PaymentProviderManager(
                 IsEnabled = setting.IsEnabled,
                 IsTestMode = setting.IsTestMode,
                 IsVaultingEnabled = setting.IsVaultingEnabled,
-                SettingsJson = setting.SettingsJson,
+                // Never clone global credentials into a store shadow or override row.
+                SettingsJson = null,
                 MethodSettingsJson = setting.MethodSettingsJson,
                 SortOrder = setting.SortOrder,
                 CreateDate = now,
@@ -1719,7 +1806,7 @@ public class PaymentProviderManager(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 const string giftCardProviderAlias = Constants.PaymentProviders.Aliases.GiftCard;
                 var existingKeys = await db.ProviderConfigurations
@@ -1817,34 +1904,44 @@ public class PaymentProviderManager(
     /// </summary>
     private void DisposeProviders()
     {
-        var slots = _storeCaches.Values.ToList();
-        _storeCaches.Clear();
-
-        foreach (var slot in slots)
+        foreach (var key in _storeCaches.Keys.ToList())
         {
-            foreach (var registered in slot.Providers)
+            if (_storeCaches.TryRemove(key, out var slot))
             {
-                if (registered.Provider is IDisposable disposable)
+                DisposeSlot(slot);
+            }
+        }
+
+        while (_retiredSlots.TryDequeue(out var retired))
+        {
+            DisposeSlot(retired.Slot);
+        }
+    }
+
+    private void DisposeSlot(ProviderStoreScopeHelper.CacheSlot<RegisteredPaymentProvider> slot)
+    {
+        foreach (var registered in slot.Providers)
+        {
+            if (registered.Provider is IDisposable disposable)
+            {
+                try
                 {
-                    try
-                    {
-                        disposable.Dispose();
-                    }
-                    catch (Exception ex)
-                    {
-                        logger.LogWarning(ex, "Error disposing payment provider {ProviderAlias}", registered.Metadata.Alias);
-                    }
+                    disposable.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Error disposing payment provider {ProviderAlias}", registered.Metadata.Alias);
                 }
             }
+        }
 
-            try
-            {
-                slot.ServiceScope.Dispose();
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Error disposing payment provider scope");
-            }
+        try
+        {
+            slot.ServiceScope.Dispose();
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Error disposing payment provider scope");
         }
     }
 
@@ -1853,22 +1950,19 @@ public class PaymentProviderManager(
     /// </summary>
     public async ValueTask DisposeAsync()
     {
-        if (_disposed) return;
-
-        await _cacheLock.WaitAsync();
-        try
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
-            if (_disposed) return;
-            _disposed = true;
-
-            DisposeProviders();
+            return;
         }
-        finally
+
+        DisposeProviders();
+
+        if (await _cacheLock.WaitAsync(0))
         {
             _cacheLock.Release();
+            _cacheLock.Dispose();
         }
 
-        _cacheLock.Dispose();
         GC.SuppressFinalize(this);
     }
 
@@ -1877,22 +1971,19 @@ public class PaymentProviderManager(
     /// </summary>
     public void Dispose()
     {
-        if (_disposed) return;
-
-        _cacheLock.Wait();
-        try
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
-            if (_disposed) return;
-            _disposed = true;
-
-            DisposeProviders();
+            return;
         }
-        finally
+
+        DisposeProviders();
+
+        if (_cacheLock.Wait(0))
         {
             _cacheLock.Release();
+            _cacheLock.Dispose();
         }
 
-        _cacheLock.Dispose();
         GC.SuppressFinalize(this);
     }
 }

@@ -58,6 +58,33 @@ public interface IWarehouseService
     Task<List<WarehouseInventoryItem>> GetLowStockProducts(Guid? warehouseId = null, CancellationToken cancellationToken = default);
     Task<InventoryMovementPageDto> GetInventoryMovementsAsync(InventoryMovementQueryParameters parameters, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Queries paginated inventory levels across one or all accessible warehouses in the active store.
+    /// Default interface method preserves backward compatibility for custom implementations.
+    /// </summary>
+    Task<WarehouseInventoryPageDto> GetCrossLocationInventoryPagedAsync(
+        CrossLocationInventoryQueryParameters parameters,
+        CancellationToken cancellationToken = default) =>
+        parameters.WarehouseId.HasValue
+            ? GetWarehouseInventoryPagedAsync(
+                new WarehouseInventoryQueryParameters
+                {
+                    WarehouseId = parameters.WarehouseId.Value,
+                    Search = parameters.Search,
+                    LowStockOnly = parameters.LowStockOnly,
+                    Page = parameters.Page,
+                    PageSize = parameters.PageSize
+                },
+                cancellationToken)
+            : Task.FromResult(new WarehouseInventoryPageDto
+            {
+                Items = [],
+                Page = Math.Max(1, parameters.Page),
+                PageSize = Math.Clamp(parameters.PageSize, 1, 200),
+                TotalItems = 0,
+                TotalPages = 0
+            });
+
     // Warehouse List and Detail DTOs
     /// <summary>
     /// Gets all warehouses as list DTOs with summary data

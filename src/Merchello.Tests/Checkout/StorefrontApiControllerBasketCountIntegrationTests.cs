@@ -1,4 +1,5 @@
 using Merchello.Controllers;
+using Microsoft.AspNetCore.Http;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
@@ -391,7 +392,7 @@ public class StorefrontApiControllerBasketCountIntegrationTests : IClassFixture<
         IStorefrontContextService? storefrontContext = null,
         IProductService? productService = null)
     {
-        return new StorefrontApiController(
+        var controller = new StorefrontApiController(
             _checkoutService,
             Mock.Of<ICheckoutDiscountService>(),
             storefrontContext ?? Mock.Of<IStorefrontContextService>(),
@@ -400,6 +401,10 @@ public class StorefrontApiControllerBasketCountIntegrationTests : IClassFixture<
             _currencyService,
             _storefrontDtoMapper,
             _settings);
+        var httpContext = new DefaultHttpContext();
+        httpContext.Request.Headers["X-Requested-With"] = "fetch";
+        controller.ControllerContext = new ControllerContext { HttpContext = httpContext };
+        return controller;
     }
 
     private static Mock<IStorefrontContextService> CreateStorefrontContextMockForDisplay()

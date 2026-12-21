@@ -3,6 +3,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Payments.Models;
@@ -11,6 +12,7 @@ using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
@@ -43,10 +45,10 @@ public class InvoiceReminderService(
 
         // Phase 1 (read scope): Push unsettled-invoice filtering into SQL so historical fully paid and refunded
         // invoices are never hydrated with Payments/Orders/LineItems into memory.
-        List<Guid> candidateInvoiceIds;
-        using (var scope = efCoreScopeProvider.CreateScope())
+        var candidateInvoiceIds = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
         {
-            candidateInvoiceIds = await scope.ExecuteWithContextAsync(async db =>
+            using var scope = efCoreScopeProvider.CreateScope();
+            var ids = await scope.ExecuteWithContextAsync(async db =>
             {
                 const double eps = 0.00001;
                 var paymentTotalsByInvoice = db.Payments
@@ -54,12 +56,16 @@ public class InvoiceReminderService(
                     .Where(p => p.PaymentSuccess &&
                                 ((p.PaymentType == PaymentType.Payment && p.CaptureStatus == PaymentCaptureStatus.Captured) ||
                                  p.PaymentType == PaymentType.Refund ||
-                                 p.PaymentType == PaymentType.PartialRefund))
+                                 p.PaymentType == PaymentType.PartialRefund ||
+                                 p.PaymentType == PaymentType.Chargeback))
                     .Select(p => new
                     {
                         p.InvoiceId,
                         PaidAmount = p.PaymentType == PaymentType.Payment ? (double)p.Amount : 0.0,
                         RefundAmount = p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund
+                            ? Math.Abs((double)p.Amount)
+                            : 0.0,
+                        ChargebackAmount = p.PaymentType == PaymentType.Chargeback
                             ? Math.Abs((double)p.Amount)
                             : 0.0
                     })
@@ -68,7 +74,8 @@ public class InvoiceReminderService(
                     {
                         InvoiceId = g.Key,
                         TotalPaid = g.Sum(x => x.PaidAmount),
-                        TotalRefunded = g.Sum(x => x.RefundAmount)
+                        TotalRefunded = g.Sum(x => x.RefundAmount),
+                        TotalChargedBack = g.Sum(x => x.ChargebackAmount)
                     });
 
                 var scopedInvoices = db.Invoices
@@ -82,14 +89,18 @@ public class InvoiceReminderService(
                     from pt in ptJoin.DefaultIfEmpty()
                     let totalPaid = (double?)pt.TotalPaid ?? 0.0
                     let totalRefunded = (double?)pt.TotalRefunded ?? 0.0
+                    let totalChargedBack = (double?)pt.TotalChargedBack ?? 0.0
+                    let netPaid = totalPaid - totalRefunded - totalChargedBack
                     where (double)i.Total > eps &&
+                          totalChargedBack <= eps &&
                           totalPaid < (double)i.Total - eps &&
-                          !(totalRefunded > eps && (totalPaid - totalRefunded) <= eps)
+                          !(totalRefunded > eps && netPaid <= eps)
                     orderby i.DueDate, i.Id
                     select i.Id).ToListAsync(cancellationToken);
             });
             scope.Complete();
-        }
+            return ids;
+        }, logger, "invoice reminder candidate discovery", cancellationToken);
 
         if (candidateInvoiceIds.Count == 0)
         {
@@ -104,18 +115,32 @@ public class InvoiceReminderService(
         {
             var chunkIds = chunk.ToList();
             List<Invoice> batchInvoices;
-            using (var batchScope = efCoreScopeProvider.CreateScope())
+            try
             {
-                batchInvoices = await batchScope.ExecuteWithContextAsync(async db =>
-                    await db.Invoices
-                        .AsNoTracking()
-                        .Include(i => i.Payments)
-                        .Include(i => i.Orders!)
-                            .ThenInclude(o => o.LineItems)
-                        .AsSplitQuery()
-                        .Where(i => chunkIds.Contains(i.Id))
-                        .ToListAsync(cancellationToken));
-                batchScope.Complete();
+                batchInvoices = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
+                {
+                    using var batchScope = efCoreScopeProvider.CreateScope();
+                    var rows = await batchScope.ExecuteWithContextAsync(async db =>
+                        await db.Invoices
+                            .AsNoTracking()
+                            .Include(i => i.Payments)
+                            .Include(i => i.Orders!)
+                                .ThenInclude(o => o.LineItems)
+                            .AsSplitQuery()
+                            .Where(i => chunkIds.Contains(i.Id))
+                            .ToListAsync(cancellationToken));
+                    batchScope.Complete();
+                    return rows;
+                }, logger, "invoice reminder batch hydration", cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Failed to hydrate invoice reminder batch ({Count} invoice(s)); skipping chunk.", chunkIds.Count);
+                continue;
             }
 
             var invoiceLookup = batchInvoices.ToDictionary(i => i.Id);
@@ -134,8 +159,9 @@ public class InvoiceReminderService(
                     CurrencyCode = invoice.CurrencyCode
                 });
 
-                // Skip paid, refunded, and settled partially-refunded invoices
-                if (paymentStatus.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Refunded ||
+                // Skip paid, refunded, charged-back (full or partial), and settled partially-refunded invoices
+                if (paymentStatus.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack ||
+                    paymentStatus.TotalChargedBack > 0m ||
                     (paymentStatus.Status == InvoicePaymentStatus.PartiallyRefunded && paymentStatus.TotalPaid >= invoice.Total) ||
                     paymentStatus.BalanceDue <= 0m)
                 {
@@ -145,15 +171,27 @@ public class InvoiceReminderService(
                 var dueDate = invoice.DueDate!.Value;
                 var isOverdue = dueDate < now;
 
-                if (isOverdue)
+                try
                 {
-                    var sent = await TrySendOverdueReminderAsync(invoice, dueDate, now, settings, cancellationToken);
-                    if (sent) overdueRemindersSent++;
+                    if (isOverdue)
+                    {
+                        var sent = await TrySendOverdueReminderAsync(invoice, dueDate, now, settings, cancellationToken);
+                        if (sent) overdueRemindersSent++;
+                    }
+                    else
+                    {
+                        var sent = await TrySendDueSoonReminderAsync(invoice, dueDate, now, cancellationToken);
+                        if (sent) remindersSent++;
+                    }
                 }
-                else
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
-                    var sent = await TrySendDueSoonReminderAsync(invoice, dueDate, now, cancellationToken);
-                    if (sent) remindersSent++;
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    // Isolate per-invoice failures so earlier reminders are never replayed by whole-store retry
+                    logger.LogError(ex, "Failed processing reminder for invoice {InvoiceId}", invoice.Id);
                 }
             }
         }
@@ -176,22 +214,22 @@ public class InvoiceReminderService(
         }
 
         var daysUntilDue = (int)Math.Ceiling((dueDate - now).TotalDays);
-
-        // Publish notification outside DB scope
-        await notificationPublisher.PublishAsync(
-            new InvoiceReminderNotification(invoice, daysUntilDue),
-            cancellationToken);
-
-        // Persist reminder tracking in a short write scope
         var sentTimestamp = now.ToString("O", CultureInfo.InvariantCulture);
-        invoice.ExtendedData[LastReminderSentKey] = sentTimestamp;
 
-        using (var writeScope = efCoreScopeProvider.CreateScope())
+        // Persist reminder tracking BEFORE publishing external notification so SQLite retries never duplicate emails/webhooks
+        var claimed = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
         {
-            await writeScope.ExecuteWithContextAsync<bool>(async db =>
+            using var writeScope = efCoreScopeProvider.CreateScope();
+            var didClaim = await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var trackedInvoice = await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoice.Id, cancellationToken);
                 if (trackedInvoice == null)
+                {
+                    return false;
+                }
+
+                if (trackedInvoice.ExtendedData.TryGetValue(LastReminderSentKey, out var existingSent) &&
+                    TryParseUtcDateTime(existingSent, out _))
                 {
                     return false;
                 }
@@ -201,7 +239,20 @@ public class InvoiceReminderService(
                 return true;
             });
             writeScope.Complete();
+            return didClaim;
+        }, logger, $"persist due-soon reminder for invoice {invoice.Id}", cancellationToken);
+
+        if (!claimed)
+        {
+            return false;
         }
+
+        invoice.ExtendedData[LastReminderSentKey] = sentTimestamp;
+
+        // Publish notification outside DB scope after idempotency state is durably committed
+        await notificationPublisher.PublishAsync(
+            new InvoiceReminderNotification(invoice, daysUntilDue),
+            CancellationToken.None);
 
         logger.LogDebug("Sent due-soon reminder for invoice {InvoiceNumber} (due in {Days} days)",
             invoice.InvoiceNumber, daysUntilDue);
@@ -242,39 +293,64 @@ public class InvoiceReminderService(
         }
 
         var daysOverdue = (int)Math.Floor((now - dueDate).TotalDays);
-        var reminderNumber = overdueCount + 1;
-
-        // Publish notification outside DB scope
-        await notificationPublisher.PublishAsync(
-            new InvoiceOverdueNotification(invoice, daysOverdue, reminderNumber),
-            cancellationToken);
-
-        // Persist overdue reminder tracking in a short write scope
-        var reminderNumberStr = reminderNumber.ToString(CultureInfo.InvariantCulture);
         var sentTimestamp = now.ToString("O", CultureInfo.InvariantCulture);
-        invoice.ExtendedData[OverdueReminderCountKey] = reminderNumberStr;
-        invoice.ExtendedData[LastOverdueReminderSentKey] = sentTimestamp;
 
-        using (var writeScope = efCoreScopeProvider.CreateScope())
+        // Persist overdue reminder tracking BEFORE publishing external notification so SQLite retries never duplicate emails/webhooks
+        var claimedReminderNumber = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
         {
-            await writeScope.ExecuteWithContextAsync<bool>(async db =>
+            using var writeScope = efCoreScopeProvider.CreateScope();
+            var nextNumber = await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var trackedInvoice = await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoice.Id, cancellationToken);
                 if (trackedInvoice == null)
                 {
-                    return false;
+                    return 0;
                 }
 
-                trackedInvoice.ExtendedData[OverdueReminderCountKey] = reminderNumberStr;
+                var currentCount = 0;
+                if (trackedInvoice.ExtendedData.TryGetValue(OverdueReminderCountKey, out var trackedCountValue) &&
+                    int.TryParse(trackedCountValue.UnwrapJsonElement()?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedTrackedCount))
+                {
+                    currentCount = parsedTrackedCount;
+                }
+
+                if (currentCount >= settings.MaxOverdueReminders)
+                {
+                    return 0;
+                }
+
+                if (trackedInvoice.ExtendedData.TryGetValue(LastOverdueReminderSentKey, out var trackedLastOverdue) &&
+                    TryParseUtcDateTime(trackedLastOverdue, out var trackedLastOverdueUtc) &&
+                    (now - trackedLastOverdueUtc).TotalDays < settings.OverdueReminderIntervalDays)
+                {
+                    return 0;
+                }
+
+                var nextReminderNumber = currentCount + 1;
+                trackedInvoice.ExtendedData[OverdueReminderCountKey] = nextReminderNumber.ToString(CultureInfo.InvariantCulture);
                 trackedInvoice.ExtendedData[LastOverdueReminderSentKey] = sentTimestamp;
                 await db.SaveChangesAsync(cancellationToken);
-                return true;
+                return nextReminderNumber;
             });
             writeScope.Complete();
+            return nextNumber;
+        }, logger, $"persist overdue reminder for invoice {invoice.Id}", cancellationToken);
+
+        if (claimedReminderNumber <= 0)
+        {
+            return false;
         }
 
+        invoice.ExtendedData[OverdueReminderCountKey] = claimedReminderNumber.ToString(CultureInfo.InvariantCulture);
+        invoice.ExtendedData[LastOverdueReminderSentKey] = sentTimestamp;
+
+        // Publish notification outside DB scope after idempotency state is durably committed
+        await notificationPublisher.PublishAsync(
+            new InvoiceOverdueNotification(invoice, daysOverdue, claimedReminderNumber),
+            CancellationToken.None);
+
         logger.LogDebug("Sent overdue reminder #{ReminderNumber} for invoice {InvoiceNumber} ({Days} days overdue)",
-            reminderNumber, invoice.InvoiceNumber, daysOverdue);
+            claimedReminderNumber, invoice.InvoiceNumber, daysOverdue);
 
         return true;
     }

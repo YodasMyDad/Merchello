@@ -15,4 +15,10 @@ public class BasketOperationResultDto
     public string? DisplayCurrencyCode { get; set; }
     public string? DisplayCurrencySymbol { get; set; }
     public List<string> Warnings { get; set; } = [];
+
+    /// <summary>
+    /// Optional shareable discount code captured via <c>/discount/{code}</c> or <c>?discount=</c>
+    /// that is still queued waiting for an eligible basket after this operation.
+    /// </summary>
+    public string? PendingDiscountCode { get; set; }
 }

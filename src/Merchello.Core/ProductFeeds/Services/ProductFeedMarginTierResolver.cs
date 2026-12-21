@@ -1,6 +1,7 @@
 using System.Globalization;
 using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.ProductFeeds.Services.Interfaces;
+using Merchello.Core.Products.Extensions;
 
 namespace Merchello.Core.ProductFeeds.Services;
 
@@ -19,7 +20,7 @@ public class ProductFeedMarginTierResolver : IProductFeedValueResolver, IProduct
         IReadOnlyDictionary<string, string> args,
         CancellationToken cancellationToken = default)
     {
-        var price = context.Product.Price;
+        var price = context.Product.GetEffectiveSalePricing().EffectivePrice;
         var cogs = context.Product.CostOfGoods;
         if (price <= 0m || cogs <= 0m)
         {

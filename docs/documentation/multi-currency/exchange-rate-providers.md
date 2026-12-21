@@ -10,9 +10,9 @@ Merchello fetches exchange rates through a pluggable provider system, shipping w
 
 Providers implement [`IExchangeRateProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ExchangeRates/Providers/Interfaces/IExchangeRateProvider.cs):
 
-- **Discovery:** Auto-discovered at startup by `ExtensionManager` (one of 17 plugin interfaces scanned in `Startup.DiscoverProviderAssemblies()`). Pass external unloaded assemblies to `builder.AddMerchello(pluginAssemblies)`.
+- **Discovery:** Auto-discovered at startup by `ExtensionManager` (one of 18 plugin interfaces scanned in `Startup.DiscoverProviderAssemblies()`). Pass external unloaded assemblies to `builder.AddMerchello(pluginAssemblies)`.
 - **Configuration:** Dynamic backoffice fields via `GetConfigurationFieldsAsync()` and `ConfigureAsync()`.
-- **Single active provider:** Only one provider can be active at a time (radio selection enforced by [`ExchangeRateProviderManager.SetActiveProviderAsync()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ExchangeRates/Providers/ExchangeRateProviderManager.cs#L149)). If none is active, [`GetActiveProviderAsync()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ExchangeRates/Providers/ExchangeRateProviderManager.cs#L117) defaults to `"frankfurter"` (or the first discovered provider) and persists activation.
+- **Single active provider:** Only one provider can be active at a time (radio selection enforced by [`ExchangeRateProviderManager.SetActiveProviderAsync()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ExchangeRates/Providers/ExchangeRateProviderManager.cs)). If none is active, [`GetActiveProviderAsync()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ExchangeRates/Providers/ExchangeRateProviderManager.cs) defaults to `"frankfurter"` (or the first discovered provider) and persists activation.
 
 ## Built-in: Frankfurter (ECB Rates)
 
@@ -43,7 +43,10 @@ Set **API Base URL** (`baseUrl`) in the provider settings to point Merchello at 
 [`IExchangeRateCache`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ExchangeRates/Services/Interfaces/IExchangeRateCache.cs) avoids per-request HTTP calls with a three-layer lookup:
 
 ```text
-Request -> 1. ICacheService ("merchello:exchange-rates:{storeCurrency}", tag "merchello-exchange-rates")
+Request -> 1. ICacheService
+              - Store-scoped: "merchello:s:{storeId:N}:exchange-rates:{currency}"
+              - Global / default: "merchello:exchange-rates:{currency}"
+              - Cache tag: "merchello-exchange-rates"
         -> 2. Database snapshot (ExchangeRateProviderSetting.LastRatesJson)
         -> 3. RefreshAsync() -> Active provider API -> Persist DB snapshot + invalidate cache
 ```
@@ -79,7 +82,7 @@ The cache stores one snapshot keyed to `StoreCurrencyCode` and computes any requ
 
 ## Background Refresh Job and Snapshots
 
-[`ExchangeRateRefreshJob`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ExchangeRates/Services/ExchangeRateRefreshJob.cs) inherits `BackgroundService` (one of 24 hosted jobs registered by `AddMerchello()`) and uses `HostedServiceRuntimeGate` (waits for `RuntimeLevel.Run` and retries transient SQLite locks). On each tick it:
+[`ExchangeRateRefreshJob`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ExchangeRates/Services/ExchangeRateRefreshJob.cs) inherits `BackgroundService` (one of 29 hosted jobs registered by `AddMerchello()`) and uses `HostedServiceRuntimeGate` (waits for `RuntimeLevel.Run` and retries transient SQLite locks). On each tick it:
 
 1. Calls `GetRatesAsync(storeCurrency)` on the active provider.
 2. Persists an `ExchangeRateSnapshot` (`ProviderAlias`, `BaseCurrency`, `Rates`, `TimestampUtc`) into `ExchangeRateProviderSetting.LastRatesJson` (with `LastFetchedAt`) in `merchelloProviderConfigurations` and invalidates the cache tag.

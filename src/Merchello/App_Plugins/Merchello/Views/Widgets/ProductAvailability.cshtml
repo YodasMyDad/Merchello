@@ -1,4 +1,8 @@
 @model MerchelloProductAvailabilityViewModel
+@{
+    var culture = ViewData["Culture"] as string ?? CultureInfo.CurrentUICulture.Name;
+    var lowStockThreshold = ViewData["LowStockThreshold"] is int threshold && threshold > 0 ? threshold : 5;
+}
 @if (Model.IncludeScript)
 {
     <script type="module" src="/App_Plugins/Merchello/js/storefront/product-availability.js"></script>
@@ -7,5 +11,7 @@
                                 product-id="@(Model.ProductId == Guid.Empty ? null : Model.ProductId.ToString())"
                                 quantity="@Model.Quantity"
                                 show-stock-count="@(Model.ShowStockCount ? "true" : "false")"
+                                low-stock-threshold="@lowStockThreshold"
                                 api-base="@Model.ApiBase"
-                                store-key="@Model.StoreKey"></merchello-product-availability>
+                                store-key="@Model.StoreKey"
+                                culture="@culture"></merchello-product-availability>

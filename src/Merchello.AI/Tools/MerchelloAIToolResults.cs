@@ -59,10 +59,9 @@ internal static class MerchelloAIToolResults
 
         // Enforce active single-store scope match first so an explicit storeKey (or Store B scope)
         // never returns entities owned by the Default Store (StoreId == null) or another store.
-        if (storeContext is not null &&
-            !storeContext.IsAllStoresScope &&
-            storeContext.CurrentStoreId != Guid.Empty &&
-            !entityStoreId.MatchesStoreScope(storeContext))
+        if (storeContext is { IsAllStoresScope: false } activeStoreContext &&
+            activeStoreContext.CurrentStoreId != Guid.Empty &&
+            !entityStoreId.MatchesStoreScope(activeStoreContext))
         {
             return false;
         }

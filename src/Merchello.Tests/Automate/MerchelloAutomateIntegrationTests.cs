@@ -443,6 +443,8 @@ public class MerchelloAutomateIntegrationTests(ServiceTestFixture fixture) : IAs
         var serviceAccount = new Mock<IUser>();
         serviceAccount.SetupGet(u => u.Key).Returns(serviceAccountKey);
         serviceAccount.SetupGet(u => u.Username).Returns("automate-capped-bot");
+        serviceAccount.SetupGet(u => u.IsApproved).Returns(true);
+        serviceAccount.SetupGet(u => u.IsLockedOut).Returns(false);
         serviceAccount.SetupGet(u => u.AllowedSections).Returns([Constants.Sections.Merchello]);
         serviceAccount.SetupGet(u => u.Groups).Returns([group.Object]);
 

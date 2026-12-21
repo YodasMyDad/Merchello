@@ -1,5 +1,7 @@
 using Merchello.Controllers;
 using Merchello.Core;
+using Merchello.Core.ApiKeys.Models;
+using Merchello.Core.ApiKeys.Security;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -64,8 +66,13 @@ public class MerchelloStoreContextMiddleware(
 
         try
         {
-            var explicitHeader = context.Request.Headers[Constants.MultiStore.StoreHeaderName].FirstOrDefault();
-            var explicitQuery = context.Request.Query[Constants.MultiStore.StoreQueryParam].FirstOrDefault();
+            var isPublicSitemapPath = IsPublicSitemapPath(path);
+            var explicitHeader = isPublicSitemapPath
+                ? null
+                : context.Request.Headers[Constants.MultiStore.StoreHeaderName].FirstOrDefault();
+            var explicitQuery = isPublicSitemapPath
+                ? null
+                : context.Request.Query[Constants.MultiStore.StoreQueryParam].FirstOrDefault();
             var explicitToken = !string.IsNullOrWhiteSpace(explicitHeader) ? explicitHeader.Trim() : explicitQuery?.Trim();
             hasExplicitRequestToken = !string.IsNullOrWhiteSpace(explicitToken);
 
@@ -180,6 +187,45 @@ public class MerchelloStoreContextMiddleware(
                     context.RequestAborted);
             }
 
+            var (isApiKeyRequest, pinnedApiKeyStoreId) = isBackofficeApi
+                ? ResolveApiKeyScope(context)
+                : (false, (Guid?)null);
+
+            // Enforce store pinning for M2M Admin API keys BEFORE unknown/inactive store 404 checks
+            // so store-pinned callers always get a uniform 403 for any store other than their pinned store
+            // (preventing store-existence / inactive-store enumeration).
+            if (isApiKeyRequest && pinnedApiKeyStoreId.HasValue)
+            {
+                if (isAllRequested)
+                {
+                    await WriteForbiddenAsync(context, "This API key is pinned to a specific store and cannot use All Stores scope.");
+                    return;
+                }
+
+                var pinnedStore = resolvedStore != null && resolvedStore.Id == pinnedApiKeyStoreId.Value
+                    ? resolvedStore
+                    : await multiStoreService.GetStoreByIdAsync(pinnedApiKeyStoreId.Value, context.RequestAborted);
+                if (pinnedStore == null || !pinnedStore.IsActive)
+                {
+                    await WriteForbiddenAsync(context, "The store pinned to this API key is inactive or no longer exists.");
+                    return;
+                }
+
+                if (hasExplicitRequestToken)
+                {
+                    var matchesPinnedById = Guid.TryParse(explicitToken, out var requestedPinnedId) &&
+                                            pinnedStore.Id == requestedPinnedId;
+                    var matchesPinnedByKey = string.Equals(pinnedStore.StoreKey, explicitToken, StringComparison.OrdinalIgnoreCase);
+                    if (!matchesPinnedById && !matchesPinnedByKey)
+                    {
+                        await WriteForbiddenAsync(context, "This API key is not authorized to access the requested store.");
+                        return;
+                    }
+                }
+
+                resolvedStore = pinnedStore;
+            }
+
             // Fail closed when a caller explicitly targets an unknown or archived/inactive store
             // (allow the switcher bootstrap endpoint to recover stale client sessionStorage cleanly).
             if (hasExplicitRequestToken && !isAllRequested && !isAccessibleBootstrap && resolvedStore != null)
@@ -195,6 +241,22 @@ public class MerchelloStoreContextMiddleware(
 
             if (isBackofficeApi && resolvedStore != null)
             {
+                if (isApiKeyRequest)
+                {
+                    if (!pinnedApiKeyStoreId.HasValue && isAllRequested)
+                    {
+                        storeContext.SetStore(
+                            resolvedStore.Id,
+                            resolvedStore.StoreKey,
+                            resolvedStore.IsDefault,
+                            isMultiStoreActive,
+                            isAllStoresScope: true);
+                        storeContext.SetAllowedStores(null);
+                        skipSingleStoreApply = true;
+                    }
+                }
+                else
+                {
                 var currentUser = ResolveBackOfficeUser(context, backOfficeSecurityAccessor, authorizationHelper);
                 if (currentUser != null)
                 {
@@ -217,12 +279,11 @@ public class MerchelloStoreContextMiddleware(
                         else if (accessible.Count >= 2)
                         {
                             var includesDefaultStore = accessible.Any(s => s.IsDefault);
-                            if (!includesDefaultStore &&
-                                IsMutatingProviderManagementRequest(context.Request.Method, path))
+                            if (IsMutatingProviderManagementRequest(context.Request.Method, path))
                             {
                                 await WriteForbiddenAsync(
                                     context,
-                                    "Select a specific store to manage store provider overrides. Modifying global provider defaults requires Default Store access.");
+                                    "Select a specific store to manage store provider overrides. Modifying global provider defaults requires access to all active stores or Administrator privileges.");
                                 return;
                             }
 
@@ -277,6 +338,7 @@ public class MerchelloStoreContextMiddleware(
                             return;
                         }
                     }
+                }
                 }
             }
 
@@ -340,6 +402,22 @@ public class MerchelloStoreContextMiddleware(
         await next(context);
     }
 
+    private static (bool IsApiKey, Guid? PinnedStoreId) ResolveApiKeyScope(HttpContext context)
+    {
+        if (context.Items.TryGetValue(CommerceApiKeyAuthenticationDefaults.AuthenticatedKeyItemKey, out var stashedObj) &&
+            stashedObj is CommerceApiKey stashedKey)
+        {
+            return (true, stashedKey.StoreId.HasValue && stashedKey.StoreId.Value != Guid.Empty ? stashedKey.StoreId : null);
+        }
+
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(context.User))
+        {
+            return (true, CommerceApiKeyPrincipalHelper.GetPinnedStoreId(context.User));
+        }
+
+        return (false, null);
+    }
+
     private static IUser? ResolveBackOfficeUser(
         HttpContext context,
         IBackOfficeSecurityAccessor? backOfficeSecurityAccessor,
@@ -395,6 +473,7 @@ public class MerchelloStoreContextMiddleware(
             || route.StartsWith("/exchange-rate-providers", StringComparison.OrdinalIgnoreCase)
             || route.StartsWith("/address-lookup-providers", StringComparison.OrdinalIgnoreCase)
             || route.StartsWith("/search-providers", StringComparison.OrdinalIgnoreCase)
+            || route.StartsWith("/review-providers", StringComparison.OrdinalIgnoreCase)
             || route.StartsWith("/upgrade", StringComparison.OrdinalIgnoreCase)
             || (route.StartsWith("/tax-groups", StringComparison.OrdinalIgnoreCase) &&
                 !route.StartsWith("/tax-groups/preview-custom-item", StringComparison.OrdinalIgnoreCase));
@@ -438,6 +517,47 @@ public class MerchelloStoreContextMiddleware(
         await context.Response.WriteAsync(
             """{"error":"The requested store was not found or is inactive."}""",
             context.RequestAborted);
+    }
+
+    private static bool IsPublicSitemapPath(string path)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            return false;
+        }
+
+        var trimmed = path.TrimEnd('/');
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            return false;
+        }
+
+        var lastSlash = trimmed.LastIndexOf('/');
+        var segment = lastSlash >= 0 ? trimmed.AsSpan(lastSlash + 1) : trimmed.AsSpan();
+        if (segment.Equals("sitemap-products.xml", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        const string prefix = "sitemap-products-";
+        const string suffix = ".xml";
+        if (segment.Length > prefix.Length + suffix.Length &&
+            segment.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+            segment.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+        {
+            var digits = segment.Slice(prefix.Length, segment.Length - prefix.Length - suffix.Length);
+            foreach (var ch in digits)
+            {
+                if (!char.IsAsciiDigit(ch))
+                {
+                    return false;
+                }
+            }
+
+            return digits.Length > 0;
+        }
+
+        return false;
     }
 
     private static bool ShouldSkipPath(string path)

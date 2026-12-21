@@ -59,7 +59,14 @@
     "estimatedAbbrev": "gesch.",
     "calculatedAtCheckout": "Berekend bij afrekenen",
     "addSelected": "Selectie toevoegen",
-    "addSelectedCount": "Selectie toevoegen (%0%)"
+    "addSelectedCount": "Selectie toevoegen (%0%)",
+    "searchEntityProduct": "Product",
+    "searchEntityOrder": "Bestelling",
+    "searchEntityCustomer": "Klant",
+    "searchEntityDiscount": "Korting",
+    "searchEntityDraftOrder": "Conceptbestelling",
+    "searchFailedHeadline": "Zoeken mislukt",
+    "searchFailedMessage": "Kan Merchello momenteel niet doorzoeken."
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Kan winkeloverzicht niet laden.",
@@ -443,7 +450,10 @@
     "colWebhookUrl": "Webhook-URL van winkel",
     "storeOverride": "Winkeloverschrijving",
     "inheritsGlobal": "Neemt globaal over",
-    "copyWebhookUrl": "Webhook-URL kopiëren"
+    "copyWebhookUrl": "Webhook-URL kopiëren",
+    "discardInspectorUnsavedContent": "Je hebt niet-opgeslagen wijzigingen voor %0%. Als je doorgaat, gaan deze verloren.",
+    "domainRowValidationError": "Elke domeinkoppeling moet ten minste een hostnaam, padvoorvoegsel of Umbraco-hoofdpagina bevatten. Verwijder lege rijen of rijen met alleen een taalcultuur voordat je opslaat.",
+    "unnamedWarehouse": "Naamloos magazijn"
   },
   "merchelloHealthChecks": {
     "notChecked": "Niet gecontroleerd",

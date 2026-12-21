@@ -16,14 +16,22 @@ export interface EmailConfigurationDto {
   totalFailed: number;
   lastSentUtc: string | null;
   attachmentAliases: string[];
+  useCustomCopy?: boolean;
 }
 
-// Email configuration detail DTO (includes CC/BCC/From/ReplyTo)
+// Email configuration detail DTO (includes CC/BCC/From/ReplyTo + custom no-code copy)
 export interface EmailConfigurationDetailDto extends EmailConfigurationDto {
   ccExpression: string | null;
   bccExpression: string | null;
   fromExpression: string | null;
   replyToExpression: string | null;
+  useCustomCopy: boolean;
+  headingExpression: string | null;
+  bodyContent: string | null;
+  ctaLabelExpression: string | null;
+  ctaUrlExpression: string | null;
+  footerCopyExpression: string | null;
+  includeOrderSummary: boolean;
 }
 
 // Create email configuration DTO
@@ -40,6 +48,13 @@ export interface CreateEmailConfigurationDto {
   replyToExpression?: string | null;
   description?: string | null;
   attachmentAliases?: string[];
+  useCustomCopy?: boolean;
+  headingExpression?: string | null;
+  bodyContent?: string | null;
+  ctaLabelExpression?: string | null;
+  ctaUrlExpression?: string | null;
+  footerCopyExpression?: string | null;
+  includeOrderSummary?: boolean;
 }
 
 // Update email configuration DTO
@@ -56,6 +71,13 @@ export interface UpdateEmailConfigurationDto {
   replyToExpression?: string | null;
   description?: string | null;
   attachmentAliases?: string[];
+  useCustomCopy?: boolean;
+  headingExpression?: string | null;
+  bodyContent?: string | null;
+  ctaLabelExpression?: string | null;
+  ctaUrlExpression?: string | null;
+  footerCopyExpression?: string | null;
+  includeOrderSummary?: boolean;
 }
 
 // Preview unsaved email configuration draft DTO
@@ -69,6 +91,24 @@ export interface PreviewEmailDraftDto {
   fromExpression?: string | null;
   replyToExpression?: string | null;
   attachmentAliases?: string[];
+  useCustomCopy?: boolean;
+  headingExpression?: string | null;
+  bodyContent?: string | null;
+  ctaLabelExpression?: string | null;
+  ctaUrlExpression?: string | null;
+  footerCopyExpression?: string | null;
+  includeOrderSummary?: boolean;
+}
+
+// Starter copy suggestion for a topic in the no-code email editor
+export interface EmailStarterCopyDto {
+  topic: string;
+  headingExpression: string;
+  bodyContent: string;
+  ctaLabelExpression: string | null;
+  ctaUrlExpression: string | null;
+  footerCopyExpression: string | null;
+  includeOrderSummary: boolean;
 }
 
 // Send test email DTO

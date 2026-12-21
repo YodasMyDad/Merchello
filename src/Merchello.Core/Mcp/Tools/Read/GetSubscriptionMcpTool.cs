@@ -14,7 +14,7 @@ public class GetSubscriptionMcpTool(ISubscriptionService subscriptionService) : 
     public IReadOnlyList<string> RequiredPermissions => [MerchelloPermissions.Orders.Read];
     public bool IsStageTool => false;
     public string InputSchemaJson => """{"type":"object","required":["subscriptionId"],"properties":{"subscriptionId":{"type":"string","format":"uuid"}}}""";
-    public IReadOnlySet<string> UntrustedOutputKeys { get; } = new HashSet<string>(["customerName", "planName", "cancellationReason"], StringComparer.OrdinalIgnoreCase);
+    public IReadOnlySet<string> UntrustedOutputKeys { get; } = new HashSet<string>(["customerName", "planName", "productName", "cancellationReason", "lastPaymentFailureReason"], StringComparer.OrdinalIgnoreCase);
 
     public async Task<McpToolResult> ExecuteAsync(
         McpToolExecutionContext context,
@@ -40,6 +40,9 @@ public class GetSubscriptionMcpTool(ISubscriptionService subscriptionService) : 
             detail.CustomerName,
             maskedEmail = SearchCustomersMcpTool.MaskEmail(detail.CustomerEmail),
             detail.ProductId,
+            detail.ProductName,
+            detail.ProductSku,
+            detail.IsDigitalProduct,
             detail.PlanName,
             detail.PaymentProviderAlias,
             status = detail.Status.ToString(),
@@ -62,6 +65,10 @@ public class GetSubscriptionMcpTool(ISubscriptionService subscriptionService) : 
             detail.IsPaused,
             detail.PausedAt,
             detail.ResumeAt,
+            detail.PaymentFailureCount,
+            detail.LastPaymentFailedAtUtc,
+            detail.LastPaymentFailureReason,
+            detail.Capabilities,
             detail.DateCreated,
             detail.DateUpdated,
             invoices = detail.Invoices.Select(inv => new

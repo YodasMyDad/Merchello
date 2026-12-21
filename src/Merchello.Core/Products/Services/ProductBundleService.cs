@@ -1,9 +1,11 @@
 using Merchello.Core;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Product;
 using Merchello.Core.Products.Dtos;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Factories;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
@@ -33,81 +35,169 @@ public class ProductBundleService(
     {
         if (productId == Guid.Empty) return null;
 
+        var configs = await GetBundleConfigsAsync([productId], warehouseId, ct);
+        return configs.GetValueOrDefault(productId);
+    }
+
+    public async Task<Dictionary<Guid, ProductBundleConfigDto>> GetBundleConfigsAsync(
+        IReadOnlyCollection<Guid> productIds,
+        Guid? warehouseId = null,
+        CancellationToken ct = default)
+    {
+        var results = new Dictionary<Guid, ProductBundleConfigDto>();
+        var distinctIds = productIds.Where(id => id != Guid.Empty).Distinct().ToList();
+        if (distinctIds.Count == 0) return results;
+
         var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
-        if (allowedProductRootIds is { Count: 0 }) return null;
+        if (allowedProductRootIds is { Count: 0 }) return results;
 
-        HashSet<Guid>? allowedWarehouseIds = warehouseId.HasValue
-            ? await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, ct)
-            : null;
+        var allowedWarehouseIds = await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, ct);
 
-        Product? product;
+        List<Product> products;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            product = await scope.ExecuteWithContextAsync(async db =>
+            products = await scope.ExecuteWithContextAsync(async db =>
                 await db.Products
                     .AsNoTracking()
                     .Include(p => p.BundleComponents)
                         .ThenInclude(c => c.ComponentProduct)
+                            .ThenInclude(cp => cp!.ProductRoot)
+                    .Include(p => p.BundleComponents)
+                        .ThenInclude(c => c.ComponentProduct)
+                            .ThenInclude(cp => cp!.ProductWarehouses)
                     .AsSplitQuery()
-                    .FirstOrDefaultAsync(p => p.Id == productId, ct));
+                    .Where(p => distinctIds.Contains(p.Id))
+                    .ToListAsync(ct));
             scope.Complete();
         }
 
-        if (product == null ||
-            (allowedProductRootIds != null && !allowedProductRootIds.Contains(product.ProductRootId)))
+        foreach (var product in products)
         {
-            return null;
-        }
+            if (allowedProductRootIds != null && !allowedProductRootIds.Contains(product.ProductRootId))
+            {
+                continue;
+            }
 
-        var visibleComponents = allowedProductRootIds == null
-            ? product.BundleComponents
-            : product.BundleComponents
-                .Where(c => c.ComponentProduct != null && allowedProductRootIds.Contains(c.ComponentProduct.ProductRootId))
+            var visibleComponents = allowedProductRootIds == null
+                ? product.BundleComponents
+                : product.BundleComponents
+                    .Where(c => c.ComponentProduct != null && allowedProductRootIds.Contains(c.ComponentProduct.ProductRootId))
+                    .ToList();
+
+            var components = visibleComponents
+                .OrderBy(c => c.SortOrder)
+                .ThenBy(c => c.ComponentProduct?.Sku)
+                .Select(c =>
+                {
+                    var cp = c.ComponentProduct;
+                    var cpRoot = cp?.ProductRoot;
+                    var isPublished = cpRoot == null || cpRoot.IsCurrentlyPublished();
+                    string? componentUrl = null;
+                    if (cp != null && cpRoot != null && isPublished && !string.IsNullOrWhiteSpace(cpRoot.RootUrl))
+                    {
+                        var rootSlug = cpRoot.RootUrl.Trim('/');
+                        componentUrl = !string.IsNullOrWhiteSpace(cp.Url) && !cp.Default
+                            ? $"/{rootSlug}/{cp.Url.Trim('/')}"
+                            : $"/{rootSlug}";
+                    }
+
+                    var componentImageUrl = cp?.Images.FirstOrDefault() ?? cpRoot?.RootImages.FirstOrDefault();
+                    var componentAvailable = cp != null && cp.AvailableForPurchase && cp.CanPurchase && isPublished;
+                    var componentInStock = ComputeComponentInStock(cp, cpRoot, c.Quantity, componentAvailable, allowedWarehouseIds);
+
+                    return new ProductBundleComponentDto
+                    {
+                        Id = c.Id,
+                        BundleProductId = c.BundleProductId,
+                        ComponentProductId = c.ComponentProductId,
+                        ComponentName = cp?.Name ?? string.Empty,
+                        ComponentProductRootName = cpRoot?.RootName,
+                        ComponentSku = cp?.Sku ?? string.Empty,
+                        ComponentProductUrl = componentUrl,
+                        ComponentImageUrl = componentImageUrl,
+                        ComponentAvailableForPurchase = componentAvailable,
+                        ComponentInStock = componentInStock,
+                        ComponentPrice = cp?.GetEffectiveSalePricing().EffectivePrice ?? 0m,
+                        ComponentCostOfGoods = cp?.CostOfGoods ?? 0m,
+                        Quantity = c.Quantity,
+                        IsOptional = c.IsOptional,
+                        PriceAdjustment = c.PriceAdjustment,
+                        SortOrder = c.SortOrder
+                    };
+                })
                 .ToList();
 
-        var components = visibleComponents
-            .OrderBy(c => c.SortOrder)
-            .ThenBy(c => c.ComponentProduct?.Sku)
-            .Select(c => new ProductBundleComponentDto
+            var cogs = product.IsBundle && product.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents
+                ? await CalculateBundleCogsAsync(product.Id, ct)
+                : components
+                    .Where(c => !c.IsOptional)
+                    .Sum(c => c.ComponentCostOfGoods * c.Quantity);
+
+            int? computedStock = null;
+            if (product.IsBundle &&
+                product.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents &&
+                warehouseId.HasValue &&
+                (allowedWarehouseIds == null || allowedWarehouseIds.Contains(warehouseId.Value)))
             {
-                Id = c.Id,
-                BundleProductId = c.BundleProductId,
-                ComponentProductId = c.ComponentProductId,
-                ComponentName = c.ComponentProduct?.Name ?? string.Empty,
-                ComponentSku = c.ComponentProduct?.Sku ?? string.Empty,
-                ComponentPrice = c.ComponentProduct?.Price ?? 0m,
-                ComponentCostOfGoods = c.ComponentProduct?.CostOfGoods ?? 0m,
-                Quantity = c.Quantity,
-                IsOptional = c.IsOptional,
-                PriceAdjustment = c.PriceAdjustment,
-                SortOrder = c.SortOrder
-            })
-            .ToList();
+                computedStock = await CalculateBundleAvailableStockAsync(product.Id, warehouseId.Value, ct);
+            }
 
-        var cogs = product.IsBundle && product.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents
-            ? await CalculateBundleCogsAsync(productId, ct)
-            : components
-                .Where(c => !c.IsOptional)
-                .Sum(c => c.ComponentCostOfGoods * c.Quantity);
-
-        int? computedStock = null;
-        if (product.IsBundle &&
-            product.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents &&
-            warehouseId.HasValue &&
-            (allowedWarehouseIds == null || allowedWarehouseIds.Contains(warehouseId.Value)))
-        {
-            computedStock = await CalculateBundleAvailableStockAsync(productId, warehouseId.Value, ct);
+            results[product.Id] = new ProductBundleConfigDto
+            {
+                ProductId = product.Id,
+                IsBundle = product.IsBundle,
+                FulfilmentMode = product.BundleFulfilmentMode,
+                ComputedComponentCogs = cogs,
+                ComputedAvailableStock = computedStock,
+                Components = components
+            };
         }
 
-        return new ProductBundleConfigDto
+        return results;
+    }
+
+    private static bool ComputeComponentInStock(
+        Product? cp,
+        ProductRoot? cpRoot,
+        int requiredQuantity,
+        bool isAvailable,
+        HashSet<Guid>? allowedWarehouseIds)
+    {
+        if (!isAvailable || cp == null)
         {
-            ProductId = product.Id,
-            IsBundle = product.IsBundle,
-            FulfilmentMode = product.BundleFulfilmentMode,
-            ComputedComponentCogs = cogs,
-            ComputedAvailableStock = computedStock,
-            Components = components
-        };
+            return false;
+        }
+
+        if (cpRoot?.IsDigitalProduct == true)
+        {
+            return true;
+        }
+
+        var required = Math.Max(1, requiredQuantity);
+        var warehouses = allowedWarehouseIds == null
+            ? cp.ProductWarehouses.ToList()
+            : cp.ProductWarehouses.Where(pw => allowedWarehouseIds.Contains(pw.WarehouseId)).ToList();
+
+        if (allowedWarehouseIds != null && warehouses.Count == 0)
+        {
+            return false;
+        }
+
+        var tracked = warehouses.Where(pw => pw.TrackStock).ToList();
+        if (tracked.Count == 0)
+        {
+            return true;
+        }
+
+        var totalAvailable = tracked.Sum(pw => Math.Max(0, pw.Stock - pw.ReservedStock));
+        if (totalAvailable >= required)
+        {
+            return true;
+        }
+
+        return tracked.Any(pw =>
+            pw.AllowBackorder &&
+            (!pw.BackorderLimit.HasValue || (pw.Stock + pw.BackorderLimit.Value - pw.ReservedStock) >= required));
     }
 
     public async Task<CrudResult<ProductBundleConfigDto>> SaveBundleConfigAsync(
@@ -170,7 +260,7 @@ public class ProductBundleService(
         ProductRoot? savedProductRoot = null;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var ok = await scope.ExecuteWithContextAsync(async db =>
+            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var product = await db.Products
                     .Include(p => p.ProductRoot)
@@ -313,13 +403,29 @@ public class ProductBundleService(
         IReadOnlyDictionary<(Guid ProductId, Guid WarehouseId), int>? releasableComponentReservations,
         CancellationToken ct = default)
     {
+        var capacity = await CalculateBundleStockCapacityAsync(
+            bundleProductId,
+            warehouseId,
+            alreadyAllocatedComponentStock,
+            releasableComponentReservations,
+            ct);
+        return capacity.ImmediateAvailable;
+    }
+
+    public async Task<BundleStockCapacity> CalculateBundleStockCapacityAsync(
+        Guid bundleProductId,
+        Guid warehouseId,
+        IReadOnlyDictionary<(Guid ProductId, Guid WarehouseId), int>? alreadyAllocatedComponentStock = null,
+        IReadOnlyDictionary<(Guid ProductId, Guid WarehouseId), int>? releasableComponentReservations = null,
+        CancellationToken ct = default)
+    {
         using var scope = efCoreScopeProvider.CreateScope();
-        var available = await scope.ExecuteWithContextAsync(async db =>
+        var capacity = await scope.ExecuteWithContextAsync(async db =>
         {
             var leafQuantities = await ResolveLeafComponentQuantitiesAsync(db, bundleProductId, 1, ct);
             if (leafQuantities.Count == 0)
             {
-                return 0;
+                return new BundleStockCapacity(0, false, 0);
             }
 
             var compIds = leafQuantities.Keys.ToList();
@@ -328,12 +434,15 @@ public class ProductBundleService(
                 .Where(pw => pw.WarehouseId == warehouseId && compIds.Contains(pw.ProductId))
                 .ToDictionaryAsync(pw => pw.ProductId, ct);
 
-            var floorMin = int.MaxValue;
+            var immediateFloor = int.MaxValue;
+            int? maxOrderableFloor = null;
+            var anyTrackedAllowsBackorder = false;
+
             foreach (var (compId, requiredPerBundle) in leafQuantities)
             {
                 if (!stockRows.TryGetValue(compId, out var pw))
                 {
-                    return 0;
+                    return new BundleStockCapacity(0, false, 0);
                 }
 
                 if (!pw.TrackStock)
@@ -341,6 +450,7 @@ public class ProductBundleService(
                     continue;
                 }
 
+                var req = Math.Max(1, requiredPerBundle);
                 var releasableOffset = releasableComponentReservations != null &&
                     releasableComponentReservations.TryGetValue((compId, warehouseId), out var rel)
                     ? Math.Max(0, rel)
@@ -350,18 +460,47 @@ public class ProductBundleService(
                     alreadyAllocatedComponentStock.TryGetValue((compId, warehouseId), out var allocated)
                     ? Math.Max(0, allocated)
                     : 0;
+
                 var compAvail = Math.Max(0, pw.Stock - effectiveReserved - alreadyAllocated);
-                var kitsPossible = compAvail / Math.Max(1, requiredPerBundle);
-                if (kitsPossible < floorMin)
+                var kitsImmediate = compAvail / req;
+                if (kitsImmediate < immediateFloor)
                 {
-                    floorMin = kitsPossible;
+                    immediateFloor = kitsImmediate;
+                }
+
+                if (!pw.AllowBackorder)
+                {
+                    maxOrderableFloor = maxOrderableFloor.HasValue
+                        ? Math.Min(maxOrderableFloor.Value, kitsImmediate)
+                        : kitsImmediate;
+                }
+                else
+                {
+                    anyTrackedAllowsBackorder = true;
+                    if (pw.BackorderLimit.HasValue)
+                    {
+                        var reservable = (long)pw.Stock + pw.BackorderLimit.Value - effectiveReserved - alreadyAllocated;
+                        var kitsWithBackorder = reservable <= 0
+                            ? 0
+                            : (int)Math.Min(int.MaxValue, reservable / req);
+                        maxOrderableFloor = maxOrderableFloor.HasValue
+                            ? Math.Min(maxOrderableFloor.Value, kitsWithBackorder)
+                            : kitsWithBackorder;
+                    }
                 }
             }
 
-            return floorMin;
+            if (immediateFloor == int.MaxValue)
+            {
+                return new BundleStockCapacity(int.MaxValue, false, null);
+            }
+
+            var allowsBackorder = anyTrackedAllowsBackorder &&
+                (!maxOrderableFloor.HasValue || maxOrderableFloor.Value > immediateFloor);
+            return new BundleStockCapacity(immediateFloor, allowsBackorder, maxOrderableFloor);
         });
         scope.Complete();
-        return available;
+        return capacity ?? new BundleStockCapacity(0, false, 0);
     }
 
     public async Task<decimal> CalculateBundleCogsAsync(Guid bundleProductId, CancellationToken ct = default)

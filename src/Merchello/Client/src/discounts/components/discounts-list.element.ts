@@ -20,6 +20,7 @@ import { MERCHELLO_SELECT_DISCOUNT_TYPE_MODAL } from "@discounts/modals/select-d
 import { navigateToDiscountDetail, navigateToDiscountCreate } from "@shared/utils/navigation.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
@@ -56,13 +57,14 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
 
   #handleStoreChanged = (): void => {
     this._page = 1;
+    this._selectedDiscounts = new Set();
     void this._initializeAndLoad();
   };
 
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
-    window.addEventListener("merchello:store-changed", this.#handleStoreChanged);
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     this._initializeAndLoad();
   }
 
@@ -76,7 +78,7 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
-    window.removeEventListener("merchello:store-changed", this.#handleStoreChanged);
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     if (this._searchDebounceTimer) {
       clearTimeout(this._searchDebounceTimer);
     }
@@ -356,11 +358,12 @@ export class MerchelloDiscountsListElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderDiscountsTable(): unknown {
+    const canWrite = this.#permissions.has(MERCHELLO_PERMISSIONS.discountsWrite);
     return html`
       <div class="table-container">
         <merchello-discount-table
           .discounts=${this._discounts}
-          .selectable=${true}
+          .selectable=${canWrite}
           .selectedIds=${Array.from(this._selectedDiscounts)}
           @selection-change=${this._handleSelectionChange}
           @discount-click=${this._handleDiscountClick}

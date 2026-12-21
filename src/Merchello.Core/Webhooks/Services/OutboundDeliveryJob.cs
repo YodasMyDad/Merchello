@@ -1,4 +1,5 @@
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Email;
 using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Settings.Services;
@@ -77,11 +78,9 @@ public class OutboundDeliveryJob(
                 }
                 else if (HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(OutboundDeliveryJob)))
                 {
-                    await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                        () => ProcessPendingRetriesAsync(stoppingToken),
-                        logger,
-                        "outbound delivery retry processing",
-                        stoppingToken);
+                    // Never wrap external email/webhook network delivery batches in a whole-job SQLite retry;
+                    // individual DB claim and persistence steps inside EmailService/WebhookService handle SQLite retries locally.
+                    await ProcessPendingRetriesAsync(stoppingToken);
 
                     if (DateTime.UtcNow - _lastCleanupUtc >= CleanupInterval)
                     {
@@ -150,10 +149,6 @@ public class OutboundDeliveryJob(
                 {
                     throw;
                 }
-                catch (Exception ex) when (HostedServiceRuntimeGate.IsTransientSqliteLockException(ex))
-                {
-                    throw;
-                }
                 catch (Exception ex) when (!IsDatabaseNotReadyException(ex))
                 {
                     logger.LogError(ex, "Error processing pending webhook delivery retries");
@@ -168,10 +163,6 @@ public class OutboundDeliveryJob(
                         await emailService.ProcessPendingRetriesAsync(ct);
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                    {
-                        throw;
-                    }
-                    catch (Exception ex) when (HostedServiceRuntimeGate.IsTransientSqliteLockException(ex))
                     {
                         throw;
                     }
@@ -200,7 +191,7 @@ public class OutboundDeliveryJob(
         var emailCutoff = now.AddDays(-emailRetentionDays);
 
         using var scope = efCoreScopeProvider.CreateScope();
-        var (deletedWebhookRows, deletedEmailRows) = await scope.ExecuteWithContextAsync(async db =>
+        var (deletedWebhookRows, deletedEmailRows) = await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var webhooks = await db.OutboundDeliveries
                 .Where(d => d.DeliveryType == OutboundDeliveryType.Webhook &&

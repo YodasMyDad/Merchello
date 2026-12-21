@@ -1,6 +1,7 @@
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
@@ -36,7 +37,7 @@ public class BasketCleanupService(
             int deletedInBatch;
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                deletedInBatch = await scope.ExecuteWithContextAsync(async db =>
+                deletedInBatch = await scope.ExecuteWriteWithContextAsync(async db =>
                 {
                     var candidateIds = await db.Baskets
                         .AsNoTracking()

@@ -35,7 +35,34 @@
     "providersDiscoveredHint": "系统会自动从已安装的包中发现服务商。",
     "saved": "已保存",
     "unexpectedError": "意外错误",
-    "unexpectedErrorOccurred": "发生了意外错误。"
+    "unexpectedErrorOccurred": "发生了意外错误。",
+    "hideNamed": "隐藏 %0%",
+    "restrictedAllStoresBody": "您的账户无权访问全局服务提供商默认设置。请在下方选择一个已分配给您的商店，以查看或配置特定商店的服务提供商覆盖项。",
+    "showNamed": "显示 %0%",
+    "storeOverrideSecretsHeadline": "创建商店覆盖项",
+    "storeOverrideSecretsMessage": "继承的全局密钥永远不会复制到商店覆盖项中。请在保存前输入此商店的凭据。",
+    "overviewHeadline": "提供商分类",
+    "overviewIntro": "在下方选择提供商分类，或在左侧边栏展开“提供商”以配置集成、凭据和连接测试。",
+    "overviewPaymentsDesc": "连接支付网关、快捷钱包、卡密托管和结账支付方式。",
+    "overviewShippingDesc": "配置 FedEx、UPS 等实时运费提供商或固定运费插件。",
+    "overviewTaxDesc": "选择内置手动税率表或实时税务计算提供商。",
+    "overviewExchangeRatesDesc": "自动化多币种汇率转换，用于展示价格和报表统计。",
+    "overviewAddressLookupDesc": "启用结账地址自动补全和邮政编码验证服务。",
+    "overviewFulfilmentDesc": "集成 3PL 仓库、供应商履约流程和自动发货 Webhook。",
+    "overviewReviewsDesc": "选择 Merchello 原生商品评价或与第三方评价平台同步。",
+    "overviewSearchDesc": "配置店面目录搜索后端、索引状态及重建触发器。",
+    "overviewActiveSingle": "当前启用：%0%",
+    "overviewEnabledList": "已启用 %0% 项（%1%）",
+    "overviewEnabledListMore": "已启用 %0% 项（%1% +%2%）",
+    "scopeGlobal": "全局",
+    "scopeStoreOverride": "店铺覆盖",
+    "scopeInheritsGlobal": "继承全局",
+    "categoryGlobalHeadline": "%0% — 全局",
+    "categoryStoreOverridesHeadline": "%0% — %1%（店铺覆盖）",
+    "categoryGlobalDefaultsHeadline": "%0% — 全局默认",
+    "enterpriseModeRequiredHeadline": "需要企业模式",
+    "enterpriseModeRequiredBody": "履约提供商仅在企业（多仓库）店铺模式下可用。请在店铺设置中切换为企业模式或选择其他分类。",
+    "backToProviders": "所有提供商"
   },
   "merchelloPayments": {
     "loadingProviders": "正在加载支付服务商...",
@@ -421,6 +448,9 @@
     "requiresCredentials": "需要凭据",
     "noCredentialsRequired": "无需凭据",
     "connectionSuccess": "提供程序连接成功",
-    "testInstructions": "运行测试以确认此提供程序可以连接并返回地址建议。此操作不会存储任何客户数据。"
+    "testInstructions": "运行测试以确认此提供程序可以连接并返回地址建议。此操作不会存储任何客户数据。",
+    "configureBeforeActivatingHeadline": "需要配置",
+    "configureBeforeActivatingMessage": "在结账流程中启用 %0% 之前，请先配置其凭据。",
+    "setupRequired": "需要设置"
   }
 }

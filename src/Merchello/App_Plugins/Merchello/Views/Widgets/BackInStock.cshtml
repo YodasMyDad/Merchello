@@ -1,0 +1,11 @@
+@model MerchelloBackInStockViewModel
+@if (Model.IncludeScript)
+{
+    <script type="module" src="/App_Plugins/Merchello/js/storefront/back-in-stock.js"></script>
+}
+<merchello-back-in-stock class="@Model.CssClass"
+                         product-id="@(Model.ProductId == Guid.Empty ? null : Model.ProductId.ToString())"
+                         email="@Model.Email"
+                         culture="@Model.Culture"
+                         api-base="@Model.ApiBase"
+                         store-key="@Model.StoreKey"></merchello-back-in-stock>

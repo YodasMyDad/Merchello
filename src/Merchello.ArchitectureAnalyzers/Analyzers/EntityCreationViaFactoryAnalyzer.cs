@@ -51,7 +51,19 @@ public sealed class EntityCreationViaFactoryAnalyzer : DiagnosticAnalyzer
         "ProductFilterGroup",
         "InventoryMovement",
         "ProductFeed",
-        "ProductBundle"
+        "ProductBundle",
+        "ProductReview",
+        "ReviewInvitation",
+        "ReviewVote",
+        "CommerceApiKey",
+        "Return",
+        "SellingPlanGroup",
+        "BackInStockSubscription",
+        "DataSyncSession",
+        "DataSyncRun",
+        "UrlRedirect",
+        "ProductUrlHistory",
+        "ProductTag"
     };
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics

@@ -7,6 +7,7 @@ using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.DraftOrders.Dtos;
 using Merchello.Core.DraftOrders.Factories;
 using Merchello.Core.DraftOrders.Models;
@@ -23,6 +24,7 @@ using Merchello.Core.Notifications.Order;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Models;
@@ -40,6 +42,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using PdfSharp.Drawing;
+using PdfSharp.Pdf;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.DraftOrders.Services;
@@ -66,7 +69,8 @@ public class DraftOrderService(
     IPdfService? pdfService = null,
     IStoreContext? storeContext = null,
     IExchangeRateCache? exchangeRateCache = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : IDraftOrderService
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IMediaContentResolver? mediaContentResolver = null) : IDraftOrderService
 {
     private readonly IInvoiceNumberGenerator _invoiceNumberGenerator = invoiceNumberGenerator ?? new SequentialInvoiceNumberGenerator();
     private static readonly SemaphoreSlim DraftNumberLock = new(1, 1);
@@ -116,8 +120,22 @@ public class DraftOrderService(
             ? DateTime.UtcNow.AddMinutes(Math.Clamp(dto.ReserveInventoryMinutes ?? 1440, 15, 43200))
             : null;
 
-        await PopulateAndCalculateLineItemsAsync(draft, dto.LineItems, defaultCountry, ct);
+        var digitalProductIds = await PopulateAndCalculateLineItemsAsync(draft, dto.LineItems, defaultCountry, ct);
 
+        var reservedDraftStock = false;
+        if (draft.ReserveInventory)
+        {
+            var (reservedAll, reserveError) = await ReserveDraftInventoryAsync(draft, digitalProductIds, ct);
+            if (!reservedAll)
+            {
+                result.AddErrorMessage(reserveError ?? "Unable to hold inventory for this draft order.");
+                return result;
+            }
+
+            reservedDraftStock = true;
+        }
+
+        var persisted = false;
         await DraftNumberLock.WaitAsync(ct);
         try
         {
@@ -127,13 +145,14 @@ public class DraftOrderService(
                 try
                 {
                     using var scope = efCoreScopeProvider.CreateScope();
-                    await scope.ExecuteWithContextAsync(async db =>
+                    await scope.ExecuteWriteWithContextAsync(async db =>
                     {
                         db.DraftOrders.Add(draft);
                         await db.SaveChangesAsync(ct);
                         return true;
                     });
                     scope.Complete();
+                    persisted = true;
                     break;
                 }
                 catch (DbUpdateException) when (attempt < 4)
@@ -142,23 +161,32 @@ public class DraftOrderService(
                 }
             }
         }
+        catch
+        {
+            if (reservedDraftStock)
+            {
+                await ReleaseDraftInventoryAsync(draft, CancellationToken.None);
+            }
+
+            throw;
+        }
         finally
         {
             DraftNumberLock.Release();
         }
 
-        if (draft.ReserveInventory)
+        if (!persisted)
         {
-            var reservedAll = await ReserveDraftInventoryAsync(draft, ct);
-            if (!reservedAll)
+            if (reservedDraftStock)
             {
-                await ClearReserveInventoryFlagAsync(draft.Id, ct);
-                draft.ReserveInventory = false;
-                draft.ReserveInventoryUntilUtc = null;
+                await ReleaseDraftInventoryAsync(draft, CancellationToken.None);
             }
+
+            result.AddErrorMessage("Unable to generate a unique draft order number.");
+            return result;
         }
 
-        await notificationPublisher.PublishAsync(new DraftOrderCreatedNotification(draft), ct);
+        await notificationPublisher.PublishAsync(new DraftOrderCreatedNotification(draft), CancellationToken.None);
         result.ResultObject = draft;
         return result;
     }
@@ -183,7 +211,55 @@ public class DraftOrderService(
                 return result;
             }
 
-            await ReleaseInventoryHoldInternalAsync(existing, ct);
+            // Block editing a draft that already has an active or paid checkout invoice;
+            // capture any stale unpaid payment-free checkout invoice to cancel on update.
+            Guid? staleUnpaidCheckoutInvoiceId = null;
+            List<(Guid ProductId, Guid WarehouseId, int Quantity)> staleInvoiceReservationsToRelease = [];
+            if (existing.ConvertedInvoiceId.HasValue)
+            {
+                Invoice? activeCheckoutInv;
+                using (var priorCheckScope = efCoreScopeProvider.CreateScope())
+                {
+                    activeCheckoutInv = await priorCheckScope.ExecuteWithContextAsync(async db =>
+                        await db.Invoices
+                            .AsNoTracking()
+                            .Include(i => i.Payments)
+                            .Include(i => i.Orders!)
+                                .ThenInclude(o => o.LineItems)
+                            .AsSplitQuery()
+                            .FirstOrDefaultAsync(i => i.Id == existing.ConvertedInvoiceId.Value && !i.IsDeleted && !i.IsCancelled, ct));
+                    priorCheckScope.Complete();
+                }
+
+                if (activeCheckoutInv != null)
+                {
+                    var hasFulfilledOrders = (activeCheckoutInv.Orders ?? [])
+                        .Any(o => o.Status is OrderStatus.Shipped or OrderStatus.PartiallyShipped or OrderStatus.Completed);
+                    if (hasFulfilledOrders ||
+                        GetConvertedInvoicePaymentState(activeCheckoutInv) != DraftOrderCheckoutPaymentState.None)
+                    {
+                        result.AddErrorMessage("Cannot edit a draft order that already has an active payment in progress or has been completed.");
+                        return result;
+                    }
+
+                    staleUnpaidCheckoutInvoiceId = activeCheckoutInv.Id;
+                    foreach (var order in activeCheckoutInv.Orders ?? [])
+                    {
+                        if (order.WarehouseId == Guid.Empty)
+                        {
+                            continue;
+                        }
+
+                        foreach (var li in order.LineItems ?? [])
+                        {
+                            if (li.ProductId.HasValue && li.Quantity > 0 && li.LineItemType == LineItemType.Product)
+                            {
+                                staleInvoiceReservationsToRelease.Add((li.ProductId.Value, order.WarehouseId, li.Quantity));
+                            }
+                        }
+                    }
+                }
+            }
 
             var (storeCurrency, _, defaultCountry) = await ResolveStoreDefaultsAsync(ct);
             var currencyCode = string.IsNullOrWhiteSpace(dto.CurrencyCode)
@@ -210,84 +286,151 @@ public class DraftOrderService(
                 taxExempt: dto.TaxExempt,
                 createdBy: existing.CreatedBy);
             computedWorking.Id = existing.Id;
+            computedWorking.StoreId = existing.StoreId;
             computedWorking.SelectedShippingOptionId = dto.SelectedShippingOptionId;
             computedWorking.ShippingName = dto.ShippingName?.Trim();
             computedWorking.ShippingAmount = Math.Max(0m, currencyService.Round(dto.ShippingAmount, currencyCode));
             computedWorking.DiscountAmount = Math.Max(0m, currencyService.Round(dto.DiscountAmount, currencyCode));
             computedWorking.DiscountDescription = dto.DiscountDescription?.Trim();
             computedWorking.LineItems = [];
-            await PopulateAndCalculateLineItemsAsync(computedWorking, dto.LineItems, defaultCountry, ct);
+            var digitalProductIds = await PopulateAndCalculateLineItemsAsync(computedWorking, dto.LineItems, defaultCountry, ct);
+
+            var hadExistingHold = await ReleaseInventoryHoldInternalAsync(existing, ct);
+            var reservedNewHold = false;
+            if (dto.ReserveInventory)
+            {
+                var (reservedAll, reserveError) = await ReserveDraftInventoryAsync(computedWorking, digitalProductIds, ct);
+                if (!reservedAll)
+                {
+                    if (hadExistingHold)
+                    {
+                        var (restored, _) = await ReserveDraftInventoryAsync(existing, [], CancellationToken.None);
+                        if (restored)
+                        {
+                            await RestoreReserveInventoryFlagAsync(existing.Id, existing.ReserveInventoryUntilUtc);
+                        }
+                    }
+
+                    result.AddErrorMessage(reserveError ?? "Unable to hold inventory for the updated draft order.");
+                    return result;
+                }
+
+                reservedNewHold = true;
+            }
 
             DraftOrder? updated = null;
-            using (var scope = efCoreScopeProvider.CreateScope())
+            try
             {
-                updated = await scope.ExecuteWithContextAsync(async db =>
+                using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    var tracked = await db.DraftOrders
-                        .ApplyStoreScope(storeContext, d => d.StoreId)
-                        .Include(d => d.LineItems)
-                        .AsSplitQuery()
-                        .FirstOrDefaultAsync(d => d.Id == id, ct);
-                    if (tracked == null)
+                    updated = await scope.ExecuteWriteWithContextAsync(async db =>
                     {
-                        return null;
-                    }
+                        var tracked = await db.DraftOrders
+                            .ApplyStoreScope(storeContext, d => d.StoreId)
+                            .Include(d => d.LineItems)
+                            .AsSplitQuery()
+                            .FirstOrDefaultAsync(d => d.Id == id, ct);
+                        if (tracked == null)
+                        {
+                            return null;
+                        }
 
-                    tracked.CustomerId = dto.CustomerId;
-                    tracked.CustomerEmail = string.IsNullOrWhiteSpace(dto.CustomerEmail) ? dto.BillingAddress?.Email : dto.CustomerEmail.Trim();
-                    tracked.BillingAddress = computedWorking.BillingAddress;
-                    tracked.ShippingAddress = computedWorking.ShippingAddress;
-                    tracked.ShippingSameAsBilling = computedWorking.ShippingSameAsBilling;
-                    tracked.CurrencyCode = computedWorking.CurrencyCode;
-                    tracked.CurrencySymbol = computedWorking.CurrencySymbol;
-                    tracked.StoreCurrencyCode = computedWorking.StoreCurrencyCode;
-                    tracked.TaxExempt = computedWorking.TaxExempt;
-                    tracked.SelectedShippingOptionId = computedWorking.SelectedShippingOptionId;
-                    tracked.ShippingName = computedWorking.ShippingName;
-                    tracked.ShippingAmount = computedWorking.ShippingAmount;
-                    tracked.DiscountAmount = computedWorking.DiscountAmount;
-                    tracked.DiscountDescription = computedWorking.DiscountDescription;
-                    tracked.SubTotal = computedWorking.SubTotal;
-                    tracked.Tax = computedWorking.Tax;
-                    tracked.Total = computedWorking.Total;
-                    tracked.PurchaseOrder = dto.PurchaseOrder?.Trim();
-                    tracked.Notes = dto.Notes?.Trim();
-                    tracked.ReserveInventory = dto.ReserveInventory;
-                    tracked.ReserveInventoryUntilUtc = dto.ReserveInventory
-                        ? DateTime.UtcNow.AddMinutes(Math.Clamp(dto.ReserveInventoryMinutes ?? 1440, 15, 43200))
-                        : null;
-                    tracked.DateUpdated = DateTime.UtcNow;
+                        tracked.CustomerId = dto.CustomerId;
+                        tracked.CustomerEmail = string.IsNullOrWhiteSpace(dto.CustomerEmail) ? dto.BillingAddress?.Email : dto.CustomerEmail.Trim();
+                        tracked.BillingAddress = computedWorking.BillingAddress;
+                        tracked.ShippingAddress = computedWorking.ShippingAddress;
+                        tracked.ShippingSameAsBilling = computedWorking.ShippingSameAsBilling;
+                        tracked.CurrencyCode = computedWorking.CurrencyCode;
+                        tracked.CurrencySymbol = computedWorking.CurrencySymbol;
+                        tracked.StoreCurrencyCode = computedWorking.StoreCurrencyCode;
+                        tracked.TaxExempt = computedWorking.TaxExempt;
+                        tracked.SelectedShippingOptionId = computedWorking.SelectedShippingOptionId;
+                        tracked.ShippingName = computedWorking.ShippingName;
+                        tracked.ShippingAmount = computedWorking.ShippingAmount;
+                        tracked.DiscountAmount = computedWorking.DiscountAmount;
+                        tracked.DiscountDescription = computedWorking.DiscountDescription;
+                        tracked.SubTotal = computedWorking.SubTotal;
+                        tracked.Tax = computedWorking.Tax;
+                        tracked.Total = computedWorking.Total;
+                        tracked.PurchaseOrder = dto.PurchaseOrder?.Trim();
+                        tracked.Notes = dto.Notes?.Trim();
+                        tracked.ReserveInventory = dto.ReserveInventory;
+                        tracked.ReserveInventoryUntilUtc = dto.ReserveInventory
+                            ? DateTime.UtcNow.AddMinutes(Math.Clamp(dto.ReserveInventoryMinutes ?? 1440, 15, 43200))
+                            : null;
+                        tracked.DateUpdated = DateTime.UtcNow;
 
-                    db.DraftOrderLineItems.RemoveRange(tracked.LineItems);
-                    tracked.LineItems.Clear();
+                        db.DraftOrderLineItems.RemoveRange(tracked.LineItems);
+                        tracked.LineItems.Clear();
 
-                    foreach (var li in computedWorking.LineItems)
+                        foreach (var li in computedWorking.LineItems)
+                        {
+                            tracked.LineItems.Add(li);
+                            db.DraftOrderLineItems.Add(li);
+                        }
+
+                        if (staleUnpaidCheckoutInvoiceId.HasValue)
+                        {
+                            var staleInv = await db.Invoices
+                                .FirstOrDefaultAsync(i => i.Id == staleUnpaidCheckoutInvoiceId.Value && !i.IsDeleted && !i.IsCancelled, ct);
+                            if (staleInv != null)
+                            {
+                                staleInv.IsCancelled = true;
+                                staleInv.CancellationReason = "Draft order quote updated";
+                                staleInv.DateCancelled = DateTime.UtcNow;
+                                staleInv.DateUpdated = DateTime.UtcNow;
+                            }
+
+                            if (tracked.ConvertedInvoiceId == staleUnpaidCheckoutInvoiceId.Value)
+                            {
+                                tracked.ConvertedInvoiceId = null;
+                            }
+                        }
+
+                        await db.SaveChangesAsync(ct);
+                        return tracked;
+                    });
+                    scope.Complete();
+                }
+            }
+            catch
+            {
+                if (reservedNewHold)
+                {
+                    await ReleaseDraftInventoryAsync(computedWorking, CancellationToken.None);
+                }
+
+                throw;
+            }
+
+            if (updated != null && staleInvoiceReservationsToRelease.Count > 0)
+            {
+                foreach (var (productId, warehouseId, quantity) in staleInvoiceReservationsToRelease)
+                {
+                    try
                     {
-                        tracked.LineItems.Add(li);
-                        db.DraftOrderLineItems.Add(li);
+                        await inventoryService.ReleaseReservationAsync(productId, warehouseId, quantity, CancellationToken.None);
                     }
-
-                    await db.SaveChangesAsync(ct);
-                    return tracked;
-                });
-                scope.Complete();
+                    catch (Exception ex)
+                    {
+                        logger.LogWarning(
+                            ex,
+                            "Failed to release reservation on cancelled stale draft invoice {InvoiceId} for product {ProductId}",
+                            staleUnpaidCheckoutInvoiceId,
+                            productId);
+                    }
+                }
             }
 
             if (updated == null)
             {
+                if (reservedNewHold)
+                {
+                    await ReleaseDraftInventoryAsync(computedWorking, CancellationToken.None);
+                }
+
                 result.AddErrorMessage("Draft order not found.");
                 return result;
-            }
-
-            if (updated.ReserveInventory)
-            {
-                var reservedAll = await ReserveDraftInventoryAsync(updated, ct);
-                if (!reservedAll)
-                {
-                    await ClearReserveInventoryFlagAsync(updated.Id, ct);
-                    updated.ReserveInventory = false;
-                    updated.ReserveInventoryUntilUtc = null;
-                }
             }
 
             result.ResultObject = updated;
@@ -357,11 +500,20 @@ public class DraftOrderService(
             if (!string.IsNullOrWhiteSpace(parameters.Search))
             {
                 var term = parameters.Search.Trim().ToLowerInvariant();
-                query = query.Where(d =>
-                    d.DraftNumber.ToLower().Contains(term) ||
-                    (d.CustomerEmail != null && d.CustomerEmail.ToLower().Contains(term)) ||
-                    (d.PurchaseOrder != null && d.PurchaseOrder.ToLower().Contains(term)) ||
-                    (d.BillingAddress.Name != null && d.BillingAddress.Name.ToLower().Contains(term)));
+                if (parameters.CanSearchCustomerEmail)
+                {
+                    query = query.Where(d =>
+                        d.DraftNumber.ToLower().Contains(term) ||
+                        (d.CustomerEmail != null && d.CustomerEmail.ToLower().Contains(term)) ||
+                        (d.PurchaseOrder != null && d.PurchaseOrder.ToLower().Contains(term)) ||
+                        (d.BillingAddress.Name != null && d.BillingAddress.Name.ToLower().Contains(term)));
+                }
+                else
+                {
+                    query = query.Where(d =>
+                        d.DraftNumber.ToLower().Contains(term) ||
+                        (d.PurchaseOrder != null && d.PurchaseOrder.ToLower().Contains(term)));
+                }
             }
 
             var totalCount = await query.CountAsync(ct);
@@ -423,7 +575,7 @@ public class DraftOrderService(
         DraftOrder? updated = null;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var ok = await scope.ExecuteWithContextAsync(async db =>
+            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var tracked = await db.DraftOrders
                     .ApplyStoreScope(storeContext, d => d.StoreId)
@@ -744,7 +896,7 @@ public class DraftOrderService(
 
                 using (var pinScope = efCoreScopeProvider.CreateScope())
                 {
-                    holdPinned = await pinScope.ExecuteWithContextAsync(async db =>
+                    holdPinned = await pinScope.ExecuteWriteWithContextAsync(async db =>
                     {
                         var rows = await db.DraftOrders
                             .ApplyStoreScope(storeContext, d => d.StoreId)
@@ -765,6 +917,7 @@ public class DraftOrderService(
             // Lines with an explicit WarehouseId are already held by ReserveDraftInventoryAsync when holdPinned is true;
             // reserve any remaining physical lines (and all lines when no active hold exists).
             var newlyReserved = new List<(Guid ProductId, Guid WarehouseId, int Quantity)>();
+            var backorderedStockKeys = new HashSet<(Guid ProductId, Guid WarehouseId)>();
             var reservationFailed = false;
             foreach (var item in draft.LineItems
                          .OrderBy(li => li.SortOrder)
@@ -778,13 +931,22 @@ public class DraftOrderService(
 
                 if (holdPinned && item.WarehouseId.HasValue)
                 {
+                    if (IsLineItemMarkedBackordered(item.ExtendedData))
+                    {
+                        backorderedStockKeys.Add((item.ProductId!.Value, targetWarehouseId));
+                    }
+
                     continue;
                 }
 
-                CrudResult<bool> reserveRes;
+                CrudResult<StockReservationResult> reserveRes;
                 try
                 {
-                    reserveRes = await inventoryService.ReserveStockAsync(item.ProductId!.Value, targetWarehouseId, item.Quantity, ct);
+                    reserveRes = await inventoryService.ReserveStockDetailedAsync(
+                        item.ProductId!.Value,
+                        targetWarehouseId,
+                        item.Quantity,
+                        cancellationToken: ct);
                 }
                 catch (Exception ex)
                 {
@@ -800,7 +962,7 @@ public class DraftOrderService(
                     break;
                 }
 
-                if (!reserveRes.Success || !reserveRes.ResultObject)
+                if (!reserveRes.Success || reserveRes.ResultObject?.Reserved != true)
                 {
                     var errorDetail = reserveRes.Messages.FirstOrDefault()?.Message ?? "Insufficient stock.";
                     logger.LogWarning(
@@ -816,6 +978,10 @@ public class DraftOrderService(
                 }
 
                 newlyReserved.Add((item.ProductId.Value, targetWarehouseId, item.Quantity));
+                if (reserveRes.ResultObject.IsBackordered)
+                {
+                    backorderedStockKeys.Add((item.ProductId.Value, targetWarehouseId));
+                }
             }
 
             if (reservationFailed)
@@ -856,7 +1022,7 @@ public class DraftOrderService(
                     try
                     {
                         using var scope = efCoreScopeProvider.CreateScope();
-                        var ok = await scope.ExecuteWithContextAsync(async db =>
+                        var ok = await scope.ExecuteWriteWithContextAsync(async db =>
                         {
                             // Atomic status guard inside transaction prevents concurrent double-conversion
                             var claimed = await db.DraftOrders
@@ -1004,13 +1170,18 @@ public class DraftOrderService(
                                     ? ConvertToStoreCurrency(trackedDraft.ShippingAmount)
                                     : 0m;
 
+                                var anyBackordered = group.Any(item =>
+                                    item.ProductId.HasValue &&
+                                    item.Quantity > 0 &&
+                                    backorderedStockKeys.Contains((item.ProductId.Value, groupWarehouseId)));
+
                                 var order = orderFactory.Create(
                                     invoice,
                                     groupWarehouseId,
                                     orderShippingOptionId,
                                     orderShippingCost,
                                     orderShippingCostInStore,
-                                    OrderStatus.Pending);
+                                    anyBackordered ? OrderStatus.AwaitingStock : OrderStatus.Pending);
                                 order.StoreId = invoice.StoreId;
 
                                 foreach (var item in group)
@@ -1031,6 +1202,12 @@ public class DraftOrderService(
                                     if (item.TaxGroupId.HasValue)
                                     {
                                         li.ExtendedData[Constants.ExtendedDataKeys.TaxGroupId] = item.TaxGroupId.Value.ToString();
+                                    }
+
+                                    if (item.ProductId.HasValue &&
+                                        backorderedStockKeys.Contains((item.ProductId.Value, groupWarehouseId)))
+                                    {
+                                        li.ExtendedData[Constants.ExtendedDataKeys.IsBackorder] = true;
                                     }
 
                                     order.LineItems!.Add(li);
@@ -1249,7 +1426,7 @@ public class DraftOrderService(
 
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                await scope.ExecuteWithContextAsync(async db =>
+                await scope.ExecuteWriteWithContextAsync(async db =>
                 {
                     var tracked = await db.DraftOrders
                         .ApplyStoreScope(storeContext, d => d.StoreId)
@@ -1302,7 +1479,7 @@ public class DraftOrderService(
             Invoice? invoice = null;
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                transitioned = await scope.ExecuteWithContextAsync(async db =>
+                transitioned = await scope.ExecuteWriteWithContextAsync(async db =>
                 {
                     var rows = await db.DraftOrders
                         .ApplyStoreScope(storeContext, d => d.StoreId)
@@ -1356,7 +1533,7 @@ public class DraftOrderService(
             await ReleaseInventoryHoldInternalAsync(existing, ct);
 
             using var scope = efCoreScopeProvider.CreateScope();
-            var deleted = await scope.ExecuteWithContextAsync(async db =>
+            var deleted = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var tracked = await db.DraftOrders
                     .ApplyStoreScope(storeContext, d => d.StoreId)
@@ -1431,7 +1608,7 @@ public class DraftOrderService(
 
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    var outcome = await scope.ExecuteWithContextAsync(async db =>
+                    var outcome = await scope.ExecuteWriteWithContextAsync(async db =>
                     {
                         var checkNow = DateTime.UtcNow;
                         DraftOrder? linkSnapshot = null;
@@ -1548,74 +1725,203 @@ public class DraftOrderService(
             ? runtime!.Merchello.Store.Name
             : settings.Value.Store.Name;
         var storeAddress = runtime?.Merchello.Store.Address ?? settings.Value.Store.Address;
+        var logoMediaKey = runtime?.Merchello.Store.LogoMediaKey ?? settings.Value.Store.LogoMediaKey;
+        var taxRegNumber = runtime?.Merchello.Store.TaxRegistrationNumber ?? settings.Value.Store.TaxRegistrationNumber;
+        var footerNotes = runtime?.Merchello.Store.DocumentFooterNotes ?? settings.Value.Store.DocumentFooterNotes;
+        var logoBytes = mediaContentResolver != null && logoMediaKey.HasValue
+            ? await mediaContentResolver.ReadMediaBytesAsync(logoMediaKey, ct)
+            : null;
 
         using var document = pdfService.CreateDocument($"Quote {draft.DraftNumber}");
         var (page, gfx) = pdfService.AddPage(document);
-        var y = pdfService.DrawHeader(gfx, page, $"QUOTE / PROFORMA — {draft.DraftNumber}", string.IsNullOrWhiteSpace(storeName) ? "Merchello Store" : storeName, storeAddress);
+        var renderedPages = new List<PdfPage> { page };
+        var effectiveStoreName = string.IsNullOrWhiteSpace(storeName) ? "Merchello Store" : storeName;
 
-        y += 10;
-        pdfService.DrawText(gfx, $"Quote Number: {draft.DraftNumber}", pdfService.Margins.Left, y, pdfService.Fonts.BodyBold);
-        pdfService.DrawText(gfx, $"Date: {draft.DateCreated:yyyy-MM-dd}", 340, y, pdfService.Fonts.Body);
-        y += 16;
-
-        if (!string.IsNullOrWhiteSpace(draft.BillingAddress.Name) || !string.IsNullOrWhiteSpace(draft.CustomerEmail))
+        try
         {
-            pdfService.DrawText(gfx, $"Customer: {draft.BillingAddress.Name ?? draft.CustomerEmail}", pdfService.Margins.Left, y, pdfService.Fonts.Body);
+            var headerBranding = new PdfHeaderBranding(
+                LogoBytes: logoBytes,
+                TaxRegistrationNumber: taxRegNumber);
+            var y = pdfService.DrawHeader(gfx, page, $"QUOTE / PROFORMA — {draft.DraftNumber}", effectiveStoreName, storeAddress, headerBranding);
+
+            var leftX = pdfService.Margins.Left;
+            var printableWidth = Math.Max(120.0, page.Width.Point - pdfService.Margins.Left - pdfService.Margins.Right);
+            var rightMetaX = page.Width.Point - pdfService.Margins.Right - 185;
+            var footerReservedHeight = pdfService.MeasureFooterHeight(gfx, page, footerNotes);
+
+            double DrawQuoteContinuationHeader(PdfPage contPage, XGraphics contGfx)
+            {
+                var topY = pdfService.Margins.Top;
+                var rightWidth = contGfx.MeasureString(effectiveStoreName, pdfService.Fonts.Small).Width;
+                pdfService.DrawText(contGfx, effectiveStoreName, contPage.Width.Point - pdfService.Margins.Right - rightWidth, topY, pdfService.Fonts.Small, XBrushes.DimGray);
+                pdfService.DrawText(contGfx, $"QUOTE / PROFORMA — {draft.DraftNumber} (continued)", leftX, topY, pdfService.Fonts.BodyBold);
+                var lineY = topY + 12;
+                pdfService.DrawLine(contGfx, lineY, pdfService.Margins.Left, pdfService.Margins.Right, contPage);
+                return lineY + 14;
+            }
+
+            void EnsureSpace(double neededHeight)
+            {
+                if (y + neededHeight > page.Height.Point - footerReservedHeight)
+                {
+                    gfx.Dispose();
+                    (page, gfx) = pdfService.AddPage(document);
+                    renderedPages.Add(page);
+                    y = DrawQuoteContinuationHeader(page, gfx);
+                }
+            }
+
+            y += 8;
+            pdfService.DrawText(gfx, $"Quote Number: {draft.DraftNumber}", leftX, y, pdfService.Fonts.BodyBold);
+            pdfService.DrawText(gfx, $"Date: {draft.DateCreated.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}", rightMetaX, y, pdfService.Fonts.Body);
+            y += 16;
+
+            var customerDisplay = !string.IsNullOrWhiteSpace(draft.BillingAddress.Name)
+                ? draft.BillingAddress.Name.Trim()
+                : !string.IsNullOrWhiteSpace(draft.CustomerEmail)
+                    ? draft.CustomerEmail.Trim()
+                    : "Guest";
+            pdfService.DrawText(gfx, $"Customer: {customerDisplay}", leftX, y, pdfService.Fonts.Body);
             if (draft.PaymentLinkExpiresAtUtc.HasValue)
             {
-                pdfService.DrawText(gfx, $"Valid Until: {draft.PaymentLinkExpiresAtUtc.Value:yyyy-MM-dd HH:mm} UTC", 340, y, pdfService.Fonts.Body);
+                pdfService.DrawText(gfx, $"Valid Until: {draft.PaymentLinkExpiresAtUtc.Value.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC", rightMetaX, y, pdfService.Fonts.Body);
             }
 
             y += 16;
-        }
 
-        y += 10;
-        var columns = new List<PdfTableColumn>
-        {
-            new("Item", 220, PdfTextAlignment.Left),
-            new("SKU", 90, PdfTextAlignment.Left),
-            new("Qty", 50, PdfTextAlignment.Right),
-            new("Unit Price", 75, PdfTextAlignment.Right),
-            new("Total", 80, PdfTextAlignment.Right)
-        };
-
-        var rows = draft.LineItems.Select(li =>
-        {
-            var lineTotal = currencyService.Round(li.UnitPrice * li.Quantity, draft.CurrencyCode);
-            return new[]
+            if (!string.IsNullOrWhiteSpace(draft.CustomerEmail) &&
+                !string.Equals(draft.CustomerEmail.Trim(), customerDisplay, StringComparison.OrdinalIgnoreCase))
             {
-                li.Name,
-                li.Sku ?? "-",
-                li.Quantity.ToString(),
-                currencyService.FormatWithSymbol(li.UnitPrice, draft.CurrencySymbol),
-                currencyService.FormatWithSymbol(lineTotal, draft.CurrencySymbol)
+                pdfService.DrawText(gfx, $"Email: {draft.CustomerEmail.Trim()}", leftX, y, pdfService.Fonts.Small, XBrushes.DimGray);
+                y += 14;
+            }
+
+            if (!string.IsNullOrWhiteSpace(draft.PurchaseOrder) || draft.TaxExempt)
+            {
+                if (!string.IsNullOrWhiteSpace(draft.PurchaseOrder))
+                {
+                    pdfService.DrawText(gfx, $"PO #: {draft.PurchaseOrder.Trim()}", leftX, y, pdfService.Fonts.Body);
+                }
+
+                if (draft.TaxExempt)
+                {
+                    pdfService.DrawText(gfx, "Tax Status: Tax Exempt (B2B)", rightMetaX, y, pdfService.Fonts.BodyBold, XBrushes.DimGray);
+                }
+
+                y += 16;
+            }
+
+            var billingLines = FormatQuoteAddressLines(draft.BillingAddress);
+            var shippingLines = draft.ShippingSameAsBilling
+                ? billingLines
+                : FormatQuoteAddressLines(draft.ShippingAddress);
+            if (billingLines.Count > 0 || shippingLines.Count > 0)
+            {
+                y += 6;
+                var colWidth = (printableWidth / 2.0) - 10.0;
+                var shipX = leftX + (printableWidth / 2.0) + 4.0;
+                var billY = DrawQuoteAddressColumn(pdfService, gfx, "Bill To:", billingLines, leftX, y, colWidth);
+                var shipY = DrawQuoteAddressColumn(pdfService, gfx, "Ship To:", shippingLines, shipX, y, colWidth);
+                y = Math.Max(billY, shipY) + 12;
+            }
+            else
+            {
+                y += 10;
+            }
+
+            var columns = new List<PdfTableColumn>
+            {
+                new("Item", Math.Round(printableWidth * 0.43, 2), PdfTextAlignment.Left),
+                new("SKU", Math.Round(printableWidth * 0.18, 2), PdfTextAlignment.Left),
+                new("Qty", Math.Round(printableWidth * 0.10, 2), PdfTextAlignment.Right),
+                new("Unit Price", Math.Round(printableWidth * 0.14, 2), PdfTextAlignment.Right),
+                new("Total", Math.Round(printableWidth * 0.15, 2), PdfTextAlignment.Right)
             };
-        }).ToList();
 
-        y = pdfService.DrawTable(gfx, y, columns, rows, pdfService.Margins.Left);
-        y += 16;
+            var rows = draft.LineItems.OrderBy(li => li.SortOrder).Select(li =>
+            {
+                var lineTotal = currencyService.Round(li.UnitPrice * li.Quantity, draft.CurrencyCode);
+                return new[]
+                {
+                    li.Name,
+                    li.Sku ?? "-",
+                    li.Quantity.ToString(CultureInfo.InvariantCulture),
+                    currencyService.FormatWithSymbol(li.UnitPrice, draft.CurrencySymbol),
+                    currencyService.FormatWithSymbol(lineTotal, draft.CurrencySymbol)
+                };
+            }).ToList();
 
-        void DrawSummaryRow(string label, decimal amount, bool bold = false)
+            (page, gfx, y) = pdfService.DrawPaginatedTable(
+                document,
+                page,
+                gfx,
+                y,
+                columns,
+                rows,
+                leftX,
+                accentColorHex: null,
+                footerReservedHeight,
+                DrawQuoteContinuationHeader,
+                contPage => renderedPages.Add(contPage));
+            y += 14;
+
+            var summaryRowCount = 3 + (draft.DiscountAmount > 0m ? 1 : 0) + (draft.ShippingAmount > 0m ? 1 : 0);
+            var summaryHeight = (summaryRowCount * 16.0) + 12.0;
+            var notesHeight = !string.IsNullOrWhiteSpace(draft.Notes)
+                ? 24.0 + pdfService.MeasureWrappedTextHeight(gfx, draft.Notes.Trim(), printableWidth, pdfService.Fonts.Small, lineHeight: 12.0)
+                : 0.0;
+
+            EnsureSpace(summaryHeight);
+
+            var totalsLabelX = page.Width.Point - pdfService.Margins.Right - 180;
+            var totalsValueX = totalsLabelX + 95;
+
+            void DrawSummaryRow(string label, decimal amount, bool bold = false)
+            {
+                var font = bold ? pdfService.Fonts.BodyBold : pdfService.Fonts.Body;
+                pdfService.DrawText(gfx, label, totalsLabelX, y, font);
+                pdfService.DrawText(gfx, currencyService.FormatWithSymbol(amount, draft.CurrencySymbol), totalsValueX, y, font);
+                y += 16;
+            }
+
+            DrawSummaryRow("Subtotal:", draft.SubTotal);
+            if (draft.DiscountAmount > 0m) DrawSummaryRow("Discount:", -draft.DiscountAmount);
+            if (draft.ShippingAmount > 0m) DrawSummaryRow("Shipping:", draft.ShippingAmount);
+            DrawSummaryRow(draft.TaxExempt ? "Tax (Exempt):" : "Tax:", draft.Tax);
+            pdfService.DrawLine(gfx, y - 4, totalsLabelX, pdfService.Margins.Right, page);
+            y += 6;
+            DrawSummaryRow("Total:", draft.Total, bold: true);
+
+            if (!string.IsNullOrWhiteSpace(draft.Notes))
+            {
+                y += 8;
+                EnsureSpace(notesHeight);
+                pdfService.DrawText(gfx, "Notes / Terms:", leftX, y, pdfService.Fonts.BodyBold);
+                y += 14;
+                y = pdfService.DrawWrappedText(gfx, draft.Notes.Trim(), leftX, y, printableWidth, pdfService.Fonts.Small, XBrushes.DimGray, lineHeight: 12.0);
+            }
+
+            if (!string.IsNullOrWhiteSpace(draft.PaymentLinkUrl))
+            {
+                y += 10;
+                var linkText = $"Pay online: {draft.PaymentLinkUrl}";
+                var linkHeight = pdfService.MeasureWrappedTextHeight(gfx, linkText, printableWidth, pdfService.Fonts.Small, lineHeight: 12.0);
+                EnsureSpace(linkHeight + 8);
+                pdfService.DrawWrappedText(gfx, linkText, leftX, y, printableWidth, pdfService.Fonts.Small, XBrushes.DimGray, lineHeight: 12.0);
+            }
+        }
+        finally
         {
-            var font = bold ? pdfService.Fonts.BodyBold : pdfService.Fonts.Body;
-            pdfService.DrawText(gfx, label, 360, y, font);
-            pdfService.DrawText(gfx, currencyService.FormatWithSymbol(amount, draft.CurrencySymbol), 460, y, font);
-            y += 16;
+            gfx.Dispose();
         }
 
-        DrawSummaryRow("Subtotal:", draft.SubTotal);
-        if (draft.DiscountAmount > 0m) DrawSummaryRow("Discount:", -draft.DiscountAmount);
-        if (draft.ShippingAmount > 0m) DrawSummaryRow("Shipping:", draft.ShippingAmount);
-        DrawSummaryRow("Tax:", draft.Tax);
-        DrawSummaryRow("Total:", draft.Total, bold: true);
-
-        if (!string.IsNullOrWhiteSpace(draft.PaymentLinkUrl))
+        var generatedUtc = DateTime.UtcNow;
+        var totalPages = Math.Max(1, renderedPages.Count);
+        for (var i = 0; i < renderedPages.Count; i++)
         {
-            y += 12;
-            pdfService.DrawText(gfx, $"Pay online: {draft.PaymentLinkUrl}", pdfService.Margins.Left, y, pdfService.Fonts.Small);
+            using var footerGfx = XGraphics.FromPdfPage(renderedPages[i], XGraphicsPdfPageOptions.Append);
+            pdfService.DrawFooter(footerGfx, renderedPages[i], i + 1, totalPages, generatedUtc, footerNotes);
         }
-
-        pdfService.DrawFooter(gfx, page, 1, 1, DateTime.UtcNow);
 
         return new RenderedDocumentResult
         {
@@ -1625,7 +1931,51 @@ public class DraftOrderService(
         };
     }
 
-    private async Task PopulateAndCalculateLineItemsAsync(
+    private static List<string> FormatQuoteAddressLines(Address? address)
+    {
+        if (address == null)
+        {
+            return [];
+        }
+
+        var lines = new List<string>();
+        if (!string.IsNullOrWhiteSpace(address.Name)) lines.Add(address.Name.Trim());
+        if (!string.IsNullOrWhiteSpace(address.Company)) lines.Add(address.Company.Trim());
+        if (!string.IsNullOrWhiteSpace(address.AddressOne)) lines.Add(address.AddressOne.Trim());
+        if (!string.IsNullOrWhiteSpace(address.AddressTwo)) lines.Add(address.AddressTwo.Trim());
+        var cityStatePostal = string.Join(", ",
+            new[] { address.TownCity, address.CountyState?.Name ?? address.CountyState?.RegionCode, address.PostalCode }
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Select(s => s!.Trim()));
+        if (!string.IsNullOrWhiteSpace(cityStatePostal)) lines.Add(cityStatePostal);
+        var country = !string.IsNullOrWhiteSpace(address.Country) ? address.Country.Trim() : address.CountryCode?.Trim();
+        if (!string.IsNullOrWhiteSpace(country)) lines.Add(country);
+        if (!string.IsNullOrWhiteSpace(address.Phone)) lines.Add(address.Phone.Trim());
+        return lines;
+    }
+
+    private static double DrawQuoteAddressColumn(
+        IPdfService pdf,
+        XGraphics graphics,
+        string heading,
+        List<string> lines,
+        double x,
+        double startY,
+        double maxWidth)
+    {
+        var y = startY;
+        pdf.DrawText(graphics, heading, x, y, pdf.Fonts.BodyBold);
+        y += 14;
+
+        foreach (var line in lines)
+        {
+            y = pdf.DrawWrappedText(graphics, line, x, y, maxWidth, pdf.Fonts.Small, XBrushes.Black, lineHeight: 12.0);
+        }
+
+        return y;
+    }
+
+    private async Task<HashSet<Guid>> PopulateAndCalculateLineItemsAsync(
         DraftOrder draft,
         List<CreateDraftOrderLineItemDto> incomingItems,
         string defaultCountry,
@@ -1649,25 +1999,202 @@ public class DraftOrderService(
             ? runtime!.Merchello.HomeTaxCountryCode!
             : defaultCountry;
 
+        // Hydrate product tax groups, costs, SKUs, and fulfilling warehouses in a single read scope for any catalog-backed line items.
+        var catalogProductIds = incomingItems
+            .Where(i => i.ProductId.HasValue && i.ProductId.Value != Guid.Empty)
+            .Select(i => i.ProductId!.Value)
+            .Distinct()
+            .ToList();
+
+        var allowedWarehouseIds = catalogProductIds.Count > 0
+            ? await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, ct)
+            : null;
+
+        Dictionary<Guid, (Guid ProductRootId, Guid? TaxGroupId, bool IsDigitalProduct, decimal CostOfGoods, string? Sku)> productLookup = [];
+        Dictionary<Guid, List<Guid>> rootWarehousePriorityLookup = [];
+        Dictionary<Guid, List<(Guid WarehouseId, bool TrackStock, int Stock, int ReservedStock, bool AllowBackorder, int? BackorderLimit)>> productWarehousesLookup = [];
+        var fallbackWarehouseId = Guid.Empty;
+        var digitalProductIds = new HashSet<Guid>();
+
+        if (catalogProductIds.Count > 0)
+        {
+            using var productScope = efCoreScopeProvider.CreateScope();
+            var loaded = await productScope.ExecuteWithContextAsync(async db =>
+            {
+                var rows = await db.Products
+                    .AsNoTracking()
+                    .Where(p => catalogProductIds.Contains(p.Id))
+                    .Select(p => new
+                    {
+                        p.Id,
+                        p.ProductRootId,
+                        TaxGroupId = (Guid?)p.ProductRoot.TaxGroupId,
+                        p.ProductRoot.IsDigitalProduct,
+                        p.CostOfGoods,
+                        p.Sku
+                    })
+                    .ToListAsync(ct);
+
+                var rootIds = rows.Select(r => r.ProductRootId).Distinct().ToList();
+                var rootWarehouses = rootIds.Count > 0
+                    ? await db.ProductRootWarehouses
+                        .AsNoTracking()
+                        .Where(prw => rootIds.Contains(prw.ProductRootId))
+                        .OrderBy(prw => prw.PriorityOrder)
+                        .ThenBy(prw => prw.WarehouseId)
+                        .Select(prw => new { prw.ProductRootId, prw.WarehouseId })
+                        .ToListAsync(ct)
+                    : [];
+
+                var prodWarehouses = await db.ProductWarehouses
+                    .AsNoTracking()
+                    .Where(pw => catalogProductIds.Contains(pw.ProductId))
+                    .OrderBy(pw => pw.WarehouseId)
+                    .Select(pw => new
+                    {
+                        pw.ProductId,
+                        pw.WarehouseId,
+                        pw.TrackStock,
+                        pw.Stock,
+                        pw.ReservedStock,
+                        pw.AllowBackorder,
+                        pw.BackorderLimit
+                    })
+                    .ToListAsync(ct);
+
+                var needsFallback = incomingItems.Any(i => i.ProductId.HasValue && (!i.WarehouseId.HasValue || i.WarehouseId.Value == Guid.Empty));
+                var fallbackWh = needsFallback
+                    ? await StoreWarehouseFallbackHelper.ResolveFallbackWarehouseIdAsync(
+                        db,
+                        draft.StoreId,
+                        runtime?.DefaultWarehouseId,
+                        requireShippingOptions: false,
+                        ct)
+                    : Guid.Empty;
+
+                return (rows, rootWarehouses, prodWarehouses, fallbackWh);
+            });
+            productScope.Complete();
+
+            fallbackWarehouseId = loaded.fallbackWh;
+            productLookup = loaded.rows.ToDictionary(
+                r => r.Id,
+                r => (r.ProductRootId, r.TaxGroupId == Guid.Empty ? null : r.TaxGroupId, r.IsDigitalProduct, r.CostOfGoods, r.Sku));
+
+            foreach (var r in loaded.rows.Where(r => r.IsDigitalProduct))
+            {
+                digitalProductIds.Add(r.Id);
+            }
+
+            rootWarehousePriorityLookup = loaded.rootWarehouses
+                .GroupBy(rw => rw.ProductRootId)
+                .ToDictionary(g => g.Key, g => g.Select(x => x.WarehouseId).ToList());
+
+            productWarehousesLookup = loaded.prodWarehouses
+                .GroupBy(pw => pw.ProductId)
+                .ToDictionary(
+                    g => g.Key,
+                    g => g.Select(x => (x.WarehouseId, x.TrackStock, x.Stock, x.ReservedStock, x.AllowBackorder, x.BackorderLimit)).ToList());
+        }
+
+        Guid? ResolveWarehouseId(CreateDraftOrderLineItemDto dtoItem, bool hasProductMeta, (Guid ProductRootId, Guid? TaxGroupId, bool IsDigitalProduct, decimal CostOfGoods, string? Sku) productMeta)
+        {
+            if (dtoItem.WarehouseId is { } explicitWh && explicitWh != Guid.Empty)
+            {
+                return explicitWh;
+            }
+
+            if (!dtoItem.ProductId.HasValue || !hasProductMeta || productMeta.IsDigitalProduct)
+            {
+                return null;
+            }
+
+            bool IsAllowed(Guid warehouseId) =>
+                allowedWarehouseIds == null || allowedWarehouseIds.Contains(warehouseId);
+
+            bool HasReservableStock((Guid WarehouseId, bool TrackStock, int Stock, int ReservedStock, bool AllowBackorder, int? BackorderLimit) pw, int qty)
+            {
+                if (!pw.TrackStock) return true;
+                if (!pw.AllowBackorder) return ((long)pw.Stock - pw.ReservedStock) >= qty;
+                if (!pw.BackorderLimit.HasValue) return true;
+                return ((long)pw.Stock + pw.BackorderLimit.Value - pw.ReservedStock) >= qty;
+            }
+
+            var priorityWarehouseIds = rootWarehousePriorityLookup.TryGetValue(productMeta.ProductRootId, out var rws)
+                ? rws.Where(IsAllowed).ToList()
+                : [];
+            var variantWarehouses = productWarehousesLookup.TryGetValue(dtoItem.ProductId.Value, out var pws)
+                ? pws.Where(pw => IsAllowed(pw.WarehouseId)).ToList()
+                : [];
+            var variantByWh = variantWarehouses.ToDictionary(pw => pw.WarehouseId);
+
+            // 1. Highest-priority root warehouse with enough stock
+            foreach (var whId in priorityWarehouseIds)
+            {
+                if (variantByWh.TryGetValue(whId, out var pw) && HasReservableStock(pw, dtoItem.Quantity))
+                {
+                    return whId;
+                }
+            }
+
+            // 2. Any variant warehouse with enough stock
+            var stockedVariantWh = variantWarehouses.FirstOrDefault(pw => HasReservableStock(pw, dtoItem.Quantity));
+            if (stockedVariantWh.WarehouseId != Guid.Empty)
+            {
+                return stockedVariantWh.WarehouseId;
+            }
+
+            // 3. Highest-priority root warehouse (even if insufficient stock, so reservation checks report real stock shortage)
+            if (priorityWarehouseIds.Count > 0)
+            {
+                return priorityWarehouseIds[0];
+            }
+
+            // 4. Any variant warehouse row
+            if (variantWarehouses.Count > 0)
+            {
+                return variantWarehouses[0].WarehouseId;
+            }
+
+            // 5. Store-scoped fallback warehouse (if configured)
+            return fallbackWarehouseId != Guid.Empty && IsAllowed(fallbackWarehouseId)
+                ? fallbackWarehouseId
+                : null;
+        }
+
         var calcItems = new List<LineItem>();
         for (var i = 0; i < incomingItems.Count; i++)
         {
             var dtoItem = incomingItems[i];
+            (Guid ProductRootId, Guid? TaxGroupId, bool IsDigitalProduct, decimal CostOfGoods, string? Sku) productMeta = default;
+            var hasProductMeta = dtoItem.ProductId.HasValue &&
+                productLookup.TryGetValue(dtoItem.ProductId.Value, out productMeta);
+            var effectiveTaxGroupId = dtoItem.IsTaxable
+                ? dtoItem.TaxGroupId ?? (hasProductMeta ? productMeta.TaxGroupId : null)
+                : null;
+            var effectiveCost = dtoItem.Cost != 0m ? dtoItem.Cost : (hasProductMeta ? productMeta.CostOfGoods : 0m);
+            var effectiveSku = !string.IsNullOrWhiteSpace(dtoItem.Sku) ? dtoItem.Sku : (hasProductMeta ? productMeta.Sku : null);
+            var effectiveWarehouseId = ResolveWarehouseId(dtoItem, hasProductMeta, productMeta);
+
             decimal taxRate = 0m;
             if (dtoItem.IsTaxable)
             {
                 if (!draft.TaxExempt)
                 {
-                    if (dtoItem.TaxRate.HasValue)
+                    if (dtoItem.IsManualTaxRateOverride && dtoItem.TaxRate.HasValue)
                     {
                         taxRate = dtoItem.TaxRate.Value;
                     }
-                    else if (dtoItem.TaxGroupId.HasValue)
+                    else if (effectiveTaxGroupId.HasValue)
                     {
-                        taxRate = await taxService.GetApplicableRateAsync(dtoItem.TaxGroupId.Value, countryCode, regionCode, ct);
+                        taxRate = await taxService.GetApplicableRateAsync(effectiveTaxGroupId.Value, countryCode, regionCode, ct);
+                    }
+                    else if (dtoItem.TaxRate.HasValue)
+                    {
+                        taxRate = dtoItem.TaxRate.Value;
                     }
                 }
-                else if (pricesIncludeTax && !dtoItem.TaxGroupId.HasValue && dtoItem.TaxRate.HasValue)
+                else if (pricesIncludeTax && !effectiveTaxGroupId.HasValue && dtoItem.TaxRate.HasValue)
                 {
                     // Preserve embedded home VAT rate on custom gross-priced taxable items so
                     // TaxCalculationService (and draft checkout) can strip embedded home VAT while charging 0 tax.
@@ -1680,13 +2207,13 @@ public class DraftOrderService(
                 dtoItem.Name,
                 dtoItem.Quantity,
                 currencyService.Round(dtoItem.UnitPrice, draft.CurrencyCode),
-                currencyService.Round(dtoItem.Cost, draft.CurrencyCode),
+                currencyService.Round(effectiveCost, draft.CurrencyCode),
                 dtoItem.IsTaxable,
-                dtoItem.TaxGroupId,
+                effectiveTaxGroupId,
                 taxRate,
                 dtoItem.ProductId,
-                dtoItem.WarehouseId,
-                dtoItem.Sku,
+                effectiveWarehouseId,
+                effectiveSku,
                 dtoItem.LineItemType,
                 i);
             draft.LineItems.Add(entity);
@@ -1756,26 +2283,60 @@ public class DraftOrderService(
         draft.SubTotal = totals.SubTotal;
         draft.Tax = draft.TaxExempt ? 0m : totals.Tax;
         draft.Total = totals.Total;
+
+        return digitalProductIds;
     }
 
-    private async Task<bool> ReserveDraftInventoryAsync(DraftOrder draft, CancellationToken ct)
+    private async Task<(bool Success, string? FailureReason)> ReserveDraftInventoryAsync(
+        DraftOrder draft,
+        HashSet<Guid> digitalProductIds,
+        CancellationToken ct)
     {
+        var physicalCatalogLines = draft.LineItems
+            .Where(li => li.ProductId.HasValue && li.Quantity > 0 && !digitalProductIds.Contains(li.ProductId.Value))
+            .ToList();
+
+        if (physicalCatalogLines.Count == 0)
+        {
+            return (false, "No physical catalog products are available to hold inventory.");
+        }
+
+        var unresolvedLine = physicalCatalogLines.FirstOrDefault(li => !li.WarehouseId.HasValue);
+        if (unresolvedLine != null)
+        {
+            return (false, $"Unable to hold inventory for '{unresolvedLine.Name}': no fulfilling warehouse is assigned.");
+        }
+
         var reserved = new List<(Guid ProductId, Guid WarehouseId, int Quantity)>();
-        foreach (var item in draft.LineItems.Where(li => li.ProductId.HasValue && li.WarehouseId.HasValue && li.Quantity > 0))
+        foreach (var item in physicalCatalogLines)
         {
             try
             {
-                var res = await inventoryService.ReserveStockAsync(item.ProductId!.Value, item.WarehouseId!.Value, item.Quantity, ct);
-                if (!res.Success)
+                var res = await inventoryService.ReserveStockDetailedAsync(
+                    item.ProductId!.Value,
+                    item.WarehouseId!.Value,
+                    item.Quantity,
+                    cancellationToken: ct);
+                if (!res.Success || res.ResultObject?.Reserved != true)
                 {
+                    var reason = res.Messages.FirstOrDefault()?.Message ?? $"Insufficient stock to hold '{item.Name}'.";
                     logger.LogWarning("Unable to reserve temporary draft stock for product {ProductId} on draft {DraftNumber}: {Error}",
-                        item.ProductId, draft.DraftNumber, res.Messages.FirstOrDefault()?.Message);
+                        item.ProductId, draft.DraftNumber, reason);
                     foreach (var r in reserved)
                     {
-                        await inventoryService.ReleaseReservationAsync(r.ProductId, r.WarehouseId, r.Quantity, ct);
+                        await inventoryService.ReleaseReservationAsync(r.ProductId, r.WarehouseId, r.Quantity, CancellationToken.None);
                     }
 
-                    return false;
+                    return (false, reason);
+                }
+
+                if (res.ResultObject.IsBackordered)
+                {
+                    item.ExtendedData[Constants.ExtendedDataKeys.IsBackorder] = true;
+                }
+                else
+                {
+                    item.ExtendedData.Remove(Constants.ExtendedDataKeys.IsBackorder);
                 }
 
                 reserved.Add((item.ProductId.Value, item.WarehouseId.Value, item.Quantity));
@@ -1785,14 +2346,33 @@ public class DraftOrderService(
                 logger.LogWarning(ex, "Unable to reserve temporary draft stock for product {ProductId} on draft {DraftNumber}", item.ProductId, draft.DraftNumber);
                 foreach (var r in reserved)
                 {
-                    await inventoryService.ReleaseReservationAsync(r.ProductId, r.WarehouseId, r.Quantity, ct);
+                    await inventoryService.ReleaseReservationAsync(r.ProductId, r.WarehouseId, r.Quantity, CancellationToken.None);
                 }
 
-                return false;
+                return (false, $"Unable to hold inventory for '{item.Name}': {ex.Message}");
             }
         }
 
-        return true;
+        return (true, null);
+    }
+
+    private async Task RestoreReserveInventoryFlagAsync(Guid draftId, DateTime? holdUntilUtc)
+    {
+        try
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            await scope.ExecuteWriteWithContextAsync(async db =>
+                await db.DraftOrders
+                    .Where(d => d.Id == draftId)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(d => d.ReserveInventory, true)
+                        .SetProperty(d => d.ReserveInventoryUntilUtc, holdUntilUtc), CancellationToken.None));
+            scope.Complete();
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Unable to restore inventory hold flag on draft {DraftId}", draftId);
+        }
     }
 
     private async Task<bool> ReleaseInventoryHoldInternalAsync(DraftOrder draft, CancellationToken ct)
@@ -1800,7 +2380,7 @@ public class DraftOrderService(
         int claimed;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            claimed = await scope.ExecuteWithContextAsync(async db =>
+            claimed = await scope.ExecuteWriteWithContextAsync(async db =>
                 await db.DraftOrders
                     .Where(d => d.Id == draft.Id && d.ReserveInventory)
                     .ExecuteUpdateAsync(s => s
@@ -1819,24 +2399,12 @@ public class DraftOrderService(
         return true;
     }
 
-    private async Task ClearReserveInventoryFlagAsync(Guid draftId, CancellationToken ct)
-    {
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync(async db =>
-            await db.DraftOrders
-                .Where(d => d.Id == draftId)
-                .ExecuteUpdateAsync(s => s
-                    .SetProperty(d => d.ReserveInventory, false)
-                    .SetProperty(d => d.ReserveInventoryUntilUtc, (DateTime?)null), ct));
-        scope.Complete();
-    }
-
     private async Task RestoreInventoryHoldExpiryAsync(Guid draftId, DateTime? originalHoldUntilUtc)
     {
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWithContextAsync(async db =>
+            await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 await db.DraftOrders
                     .ApplyStoreScope(storeContext, d => d.StoreId)
@@ -1968,6 +2536,22 @@ public class DraftOrderService(
             dto.Company,
             dto.Phone,
             dto.Email);
+    }
+
+    private static bool IsLineItemMarkedBackordered(Dictionary<string, object>? extendedData)
+    {
+        if (extendedData == null || !extendedData.TryGetValue(Constants.ExtendedDataKeys.IsBackorder, out var raw))
+        {
+            return false;
+        }
+
+        var unwrapped = raw.UnwrapJsonElement();
+        return unwrapped switch
+        {
+            bool b => b,
+            string s when bool.TryParse(s, out var parsed) => parsed,
+            _ => false
+        };
     }
 
     private Address CloneAddress(Address source) =>

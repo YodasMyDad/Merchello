@@ -10,6 +10,7 @@ public class CheckGiftCardBalanceResult
     public decimal CurrentBalance { get; set; }
     public string? CurrencyCode { get; set; }
     public GiftCardStatus? Status { get; set; }
+    public GiftCardType CardType { get; set; } = GiftCardType.Digital;
     public DateTime? ExpirationDate { get; set; }
     public string? ErrorMessage { get; set; }
 

@@ -14,5 +14,7 @@ public class TaxProviderDto
     public bool RequiresApiCredentials { get; init; }
     public string? SetupInstructions { get; init; }
     public bool IsActive { get; init; }
+    public bool IsStoreOverride { get; init; }
+    public bool InheritsGlobal { get; init; }
     public Dictionary<string, string>? Configuration { get; init; }
 }

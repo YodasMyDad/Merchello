@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Tax.Models;
 using Merchello.Core.Tax.Providers.Interfaces;
 using Merchello.Core.Tax.Providers.Models;
 using Microsoft.Extensions.Logging;
@@ -537,7 +538,14 @@ public class StripeTaxProvider(
             return TaxTransactionLifecycleResult.NotApplicable();
         }
 
-        var reference = Truncate(NullIfWhiteSpace(request.InvoiceNumber) ?? request.InvoiceId.ToString("N"), MaxReferenceLength)!;
+        var baseReference = NullIfWhiteSpace(request.InvoiceNumber) ?? request.InvoiceId.ToString("N");
+        var amendmentSeq = request.ExtendedData != null &&
+                           request.ExtendedData.TryGetValue(TaxLifecycleExtendedDataKeys.AmendmentSequence, out var rawSeq) &&
+                           int.TryParse(rawSeq, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedSeq) &&
+                           parsedSeq > 0
+            ? parsedSeq
+            : 0;
+        var reference = Truncate(amendmentSeq > 0 ? $"{baseReference}-rev-{amendmentSeq}" : baseReference, MaxReferenceLength)!;
         var requestOptions = new RequestOptions
         {
             IdempotencyKey = FormatIdempotencyKey($"merchello-tax-commit-{request.InvoiceId:N}-{calculationId}")
@@ -592,7 +600,10 @@ public class StripeTaxProvider(
             return TaxTransactionLifecycleResult.NotApplicable();
         }
 
-        var reference = Truncate($"{request.InvoiceNumber}-void", MaxReferenceLength)!;
+        var referenceSuffix = NullIfWhiteSpace(request.ReferenceSuffix);
+        var reference = Truncate(
+            referenceSuffix != null ? $"{request.InvoiceNumber}-void-{referenceSuffix}" : $"{request.InvoiceNumber}-void",
+            MaxReferenceLength)!;
         var requestOptions = new RequestOptions
         {
             IdempotencyKey = FormatIdempotencyKey($"merchello-tax-void-{request.InvoiceId:N}-{transactionId}")
@@ -1259,7 +1270,10 @@ public class StripeTaxProvider(
             _fallbackHttpClient ??= new HttpClient(new SocketsHttpHandler
             {
                 AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
-                PooledConnectionLifetime = TimeSpan.FromMinutes(10)
+                PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+                UseProxy = false,
+                Proxy = null,
+                AllowAutoRedirect = false
             })
             {
                 Timeout = TimeSpan.FromSeconds(30)

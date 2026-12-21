@@ -1,10 +1,13 @@
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Fulfilment.Models;
 using Merchello.Core.Fulfilment.Notifications;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Services.Interfaces;
 using Merchello.Core.Fulfilment.Services.Parameters;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Products.Factories;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services;
@@ -49,7 +52,7 @@ public class FulfilmentSyncService(
         // Create initial log entry
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 db.FulfilmentSyncLogs.Add(syncLog);
                 await db.SaveChangesAsync(cancellationToken);
@@ -171,7 +174,7 @@ public class FulfilmentSyncService(
         // Create initial log entry
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWithContextAsync<bool>(async db =>
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 db.FulfilmentSyncLogs.Add(syncLog);
                 await db.SaveChangesAsync(cancellationToken);
@@ -541,7 +544,7 @@ public class FulfilmentSyncService(
     private async Task SaveSyncLogAsync(FulfilmentSyncLog syncLog, CancellationToken cancellationToken)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             var existing = await db.FulfilmentSyncLogs.FirstOrDefaultAsync(x => x.Id == syncLog.Id, cancellationToken);
             if (existing == null)
@@ -800,18 +803,24 @@ public class FulfilmentSyncService(
         string providerKey,
         CancellationToken cancellationToken)
     {
+        var stockAdjusted = false;
+        var stockBeforeAdjustment = 0;
+        var stockAfterAdjustment = 0;
+        var handled = false;
+
         var stockLock = InventoryService.GetStockLock(productId, warehouseId);
         await stockLock.WaitAsync(cancellationToken);
         try
         {
+            var succeededAttempt = false;
             for (var attempt = 1; attempt <= MaxInventoryRetryAttempts; attempt++)
             {
+                stockAdjusted = false;
                 try
                 {
-                    bool handled;
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
-                        handled = await scope.ExecuteWithContextAsync(async db =>
+                        handled = await scope.ExecuteWriteWithContextAsync(async db =>
                         {
                             var productWarehouse = await db.ProductWarehouses
                                 .FirstOrDefaultAsync(
@@ -831,24 +840,72 @@ public class FulfilmentSyncService(
                             }
 
                             // Apply update based on sync mode.
-                            // Providers report absolute available quantities; preserve local ReservedStock invariant (Stock = Available + Reserved).
+                            // Providers report absolute available quantities. Only preserve local in-flight
+                            // reservations that are backed by physical stock and NOT on unsubmitted AwaitingStock
+                            // backorders; never add unbacked backorder deficits onto Stock or floor Stock at ReservedStock.
+                            var awaitingOrderLines = await db.LineItems
+                                .AsNoTracking()
+                                .Where(li =>
+                                    li.LineItemType == LineItemType.Product &&
+                                    li.ProductId.HasValue &&
+                                    li.Quantity > 0 &&
+                                    li.Order != null &&
+                                    li.Order.WarehouseId == warehouseId &&
+                                    li.Order.Status == OrderStatus.AwaitingStock &&
+                                    li.Order.Invoice != null &&
+                                    !li.Order.Invoice.IsCancelled &&
+                                    !li.Order.Invoice.IsDeleted)
+                                .Select(li => new { ProductId = li.ProductId!.Value, li.Quantity })
+                                .ToListAsync(cancellationToken);
+
+                            var awaitingReserved = 0;
+                            Dictionary<Guid, List<ProductBundleComponent>>? bundleCache = null;
+                            foreach (var line in awaitingOrderLines)
+                            {
+                                if (line.ProductId == productId)
+                                {
+                                    awaitingReserved += line.Quantity;
+                                }
+                                else
+                                {
+                                    bundleCache ??= [];
+                                    if (!bundleCache.TryGetValue(line.ProductId, out var comps))
+                                    {
+                                        comps = await InventoryService.ResolveExplodedBundleComponentsInDbAsync(db, line.ProductId, cancellationToken);
+                                        bundleCache[line.ProductId] = comps;
+                                    }
+
+                                    foreach (var comp in comps)
+                                    {
+                                        if (comp.ComponentProductId == productId)
+                                        {
+                                            awaitingReserved += comp.Quantity * line.Quantity;
+                                        }
+                                    }
+                                }
+                            }
+
                             var stockBefore = productWarehouse.Stock;
+                            var reportedAvailable = Math.Max(0, level.AvailableQuantity);
+                            var nonAwaitingReserved = Math.Max(0, productWarehouse.ReservedStock - awaitingReserved);
+                            var physicalInFlightReserved = Math.Min(Math.Max(0, stockBefore), nonAwaitingReserved);
+
                             switch (syncMode)
                             {
                                 case InventorySyncMode.Full:
-                                    var fullTargetStock = Math.Max(productWarehouse.ReservedStock, level.AvailableQuantity + productWarehouse.ReservedStock);
-                                    productWarehouse.Stock = fullTargetStock;
-                                    logger.LogDebug("Full sync: Set stock for SKU {Sku} to {Stock} (available {Available}, reserved {Reserved})",
-                                        level.Sku, productWarehouse.Stock, level.AvailableQuantity, productWarehouse.ReservedStock);
+                                    productWarehouse.Stock = Math.Max(0, reportedAvailable + physicalInFlightReserved);
+                                    logger.LogDebug(
+                                        "Full sync: Set stock for SKU {Sku} to {Stock} (available {Available}, physicalReserved {PhysicalReserved}, awaitingReserved {AwaitingReserved}, totalReserved {Reserved})",
+                                        level.Sku, productWarehouse.Stock, reportedAvailable, physicalInFlightReserved, awaitingReserved, productWarehouse.ReservedStock);
                                     break;
 
                                 case InventorySyncMode.Delta:
-                                    var currentAvailable = productWarehouse.Stock - productWarehouse.ReservedStock;
-                                    var adjustment = level.AvailableQuantity - currentAvailable;
+                                    var currentAvailable = Math.Max(0, stockBefore - physicalInFlightReserved);
+                                    var adjustment = reportedAvailable - currentAvailable;
 
                                     if (adjustment != 0)
                                     {
-                                        productWarehouse.Stock = Math.Max(productWarehouse.ReservedStock, productWarehouse.Stock + adjustment);
+                                        productWarehouse.Stock = Math.Max(0, stockBefore + adjustment);
                                         logger.LogDebug("Delta sync: Adjusted stock for SKU {Sku} by {Adjustment} to {Stock}",
                                             level.Sku, adjustment, productWarehouse.Stock);
                                     }
@@ -857,6 +914,10 @@ public class FulfilmentSyncService(
 
                             if (productWarehouse.Stock != stockBefore)
                             {
+                                stockAdjusted = true;
+                                stockBeforeAdjustment = stockBefore;
+                                stockAfterAdjustment = productWarehouse.Stock;
+
                                 db.InventoryMovements.Add(_movementFactory.Create(
                                     productWarehouse.ProductId,
                                     productWarehouse.WarehouseId,
@@ -879,7 +940,8 @@ public class FulfilmentSyncService(
                         scope.Complete();
                     }
 
-                    return handled;
+                    succeededAttempt = true;
+                    break;
                 }
                 catch (DbUpdateConcurrencyException ex) when (attempt < MaxInventoryRetryAttempts)
                 {
@@ -894,12 +956,29 @@ public class FulfilmentSyncService(
                 }
             }
 
-            throw new DbUpdateConcurrencyException(
-                $"Failed to sync inventory for SKU {level.Sku} after {MaxInventoryRetryAttempts} attempts due to concurrent modifications.");
+            if (!succeededAttempt)
+            {
+                throw new DbUpdateConcurrencyException(
+                    $"Failed to sync inventory for SKU {level.Sku} after {MaxInventoryRetryAttempts} attempts due to concurrent modifications.");
+            }
         }
         finally
         {
             stockLock.Release();
         }
+
+        if (handled && stockAdjusted)
+        {
+            await notificationPublisher.PublishAsync(
+                new StockAdjustedNotification(
+                    productId,
+                    warehouseId,
+                    stockBeforeAdjustment,
+                    stockAfterAdjustment,
+                    $"Fulfilment {syncMode} inventory sync ({providerKey})"),
+                cancellationToken);
+        }
+
+        return handled;
     }
 }

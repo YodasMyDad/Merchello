@@ -1,12 +1,16 @@
 using System.Collections.Concurrent;
 using System.Net.Mail;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Merchello.Core.Accounting;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Checkout;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
+using Merchello.Core.Discounts.Models;
 using Merchello.Core.Email;
+using Merchello.Core.Email.Models;
 using Merchello.Core.Mcp.Security;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Protocols.Models;
@@ -69,12 +73,21 @@ public class MerchelloStoreSettingsService(
     private const int MaxStorePhoneLength = 50;
     private const int MaxStoreWebsiteUrlLength = 500;
     private const int MaxStoreAddressLength = 2000;
+    private const int MaxTaxRegistrationNumberLength = 100;
+    private const int MaxDocumentFooterNotesLength = 1000;
     private const int MaxEmailFromNameLength = 200;
+    private const int MaxEmailFooterTextLength = 1000;
+    private const int MaxEmailSocialLinks = 10;
+    private const int MaxSocialLabelLength = 60;
+    private const int MaxSocialUrlLength = 500;
+    private const int MinEmailLogoMaxWidth = 40;
+    private const int MaxEmailLogoMaxWidth = 400;
     private const int MaxFontFamilyLength = 200;
     private const int MinWebhookTimeoutSeconds = 1;
     private const int MaxWebhookTimeoutSeconds = 300;
     private static readonly Regex HexColorRegex = new(@"^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$", RegexOptions.Compiled);
     private static readonly Regex SafeFontFamilyRegex = new(@"^[a-zA-Z0-9\s,'-]+$", RegexOptions.Compiled);
+    private static readonly Regex HtmlTagRegex = new(@"<[^>]+>", RegexOptions.Compiled);
 
     public StoreConfigurationDto GetStoreConfiguration() =>
         GetStoreConfigurationAsync().GetAwaiter().GetResult();
@@ -104,7 +117,7 @@ public class MerchelloStoreSettingsService(
     public async Task<MerchelloStoreRuntimeSettings> GetRuntimeSettingsAsync(CancellationToken ct = default)
     {
         var activeStoreKey = GetActiveStoreKey();
-        var store = await ResolveStoreAsync(activeStoreKey, ct);
+        var (store, isErrorFallback) = await ResolveStoreWithStatusAsync(activeStoreKey, ct);
         var existsInDb = store.IsPersistedInDatabase;
 
         var checkoutSection = store.Checkout ?? new MerchelloStoreCheckoutSettings();
@@ -116,6 +129,9 @@ public class MerchelloStoreSettingsService(
         var policiesSection = store.Policies ?? new MerchelloStorePoliciesSettings();
         var ucpSection = store.Ucp ?? new MerchelloStoreUcpSettings();
         var mcpSection = store.Mcp ?? new MerchelloStoreMcpSettings();
+        var reviewsSection = store.Reviews ?? new MerchelloStoreReviewsSettings();
+        var returnsSection = store.Returns ?? new MerchelloStoreReturnsSettings();
+        var backInStockSection = store.BackInStock ?? new MerchelloStoreBackInStockSettings();
 
         var effectiveTermsUrl = ResolveEffectivePolicyUrl(
             policiesSection.TermsUrl,
@@ -125,6 +141,12 @@ public class MerchelloStoreSettingsService(
             policiesSection.PrivacyUrl,
             ucpSection.PrivacyUrl,
             existsInDb ? null : merchelloOptions.CurrentValue.Store?.PrivacyUrl);
+        var effectiveRefundPolicyUrl = NullIfWhiteSpace(policiesSection.RefundPolicyUrl)
+            ?? (!existsInDb ? NullIfWhiteSpace(merchelloOptions.CurrentValue.Store?.RefundPolicyUrl) : null)
+            ?? (HasPolicyContent(policiesSection.RefundPolicyContent) ? "/checkout/refund-policy" : null);
+        var effectiveShippingPolicyUrl = NullIfWhiteSpace(policiesSection.ShippingPolicyUrl)
+            ?? (!existsInDb ? NullIfWhiteSpace(merchelloOptions.CurrentValue.Store?.ShippingPolicyUrl) : null)
+            ?? (HasPolicyContent(policiesSection.ShippingPolicyContent) ? "/checkout/shipping-policy" : null);
 
         var merchello = CloneMerchelloSettings(merchelloOptions.CurrentValue);
         merchello.StoreCurrencyCode = ResolveCurrencyCode(store.StoreCurrencyCode);
@@ -132,6 +154,7 @@ public class MerchelloStoreSettingsService(
         merchello.InvoiceNumberPrefix = store.InvoiceNumberPrefix;
         merchello.InvoiceNumberTemplate = NullIfWhiteSpace(store.InvoiceNumberTemplate);
         merchello.OrderRoundingMode = store.OrderRoundingMode;
+        merchello.DiscountSelectionMode = store.DiscountSelectionMode;
         merchello.TaxCalculationSource = store.TaxCalculationSource;
         merchello.MeasurementSystem = store.MeasurementSystem;
         merchello.FreezeBasketPrices = store.FreezeBasketPrices;
@@ -146,14 +169,21 @@ public class MerchelloStoreSettingsService(
         merchello.Store.Name = store.StoreName;
         merchello.Store.Email = store.StoreEmail;
         merchello.Store.Phone = store.StorePhone;
+        merchello.Store.LogoMediaKey = store.StoreLogoMediaKey;
         merchello.Store.LogoUrl = mediaUrlResolver.ResolveMediaUrl(store.StoreLogoMediaKey)
             ?? (!existsInDb ? NullIfWhiteSpace(merchello.Store.LogoUrl) : null);
         merchello.Store.WebsiteUrl = ResolveRuntimeWebsiteUrl(
             store.StoreWebsiteUrl,
             !existsInDb ? merchello.Store.WebsiteUrl : null);
         merchello.Store.Address = store.StoreAddress;
+        merchello.Store.TaxRegistrationNumber = NullIfWhiteSpace(policiesSection.TaxRegistrationNumber)
+            ?? (!existsInDb ? NullIfWhiteSpace(merchello.Store.TaxRegistrationNumber) : null);
+        merchello.Store.DocumentFooterNotes = NullIfWhiteSpace(policiesSection.DocumentFooterNotes)
+            ?? (!existsInDb ? NullIfWhiteSpace(merchello.Store.DocumentFooterNotes) : null);
         merchello.Store.TermsUrl = effectiveTermsUrl;
         merchello.Store.PrivacyUrl = effectivePrivacyUrl;
+        merchello.Store.RefundPolicyUrl = effectiveRefundPolicyUrl;
+        merchello.Store.ShippingPolicyUrl = effectiveShippingPolicyUrl;
 
         var checkout = CloneCheckoutSettings(checkoutOptions.CurrentValue);
         checkout.HeaderBackgroundImageUrl = mediaUrlResolver.ResolveMediaUrl(checkoutSection.HeaderBackgroundImageMediaKey)
@@ -169,6 +199,16 @@ public class MerchelloStoreSettingsService(
         checkout.HeadingFontFamily = checkoutSection.HeadingFontFamily;
         checkout.BodyFontFamily = checkoutSection.BodyFontFamily;
         checkout.BillingPhoneRequired = checkoutSection.BillingPhoneRequired;
+        checkout.RequireMarketingDoubleOptIn = checkoutSection.RequireMarketingDoubleOptIn;
+        checkout.GuestCheckoutPolicy = checkoutSection.GuestCheckoutPolicy;
+        checkout.CompanyFieldMode = checkoutSection.CompanyFieldMode;
+        checkout.ShowAddressTwoField = checkoutSection.ShowAddressTwoField;
+        checkout.ShowMarketingOptIn = checkoutSection.ShowMarketingOptIn;
+        checkout.DefaultMarketingOptIn = checkoutSection.DefaultMarketingOptIn;
+        checkout.HideGiftCardInputWhenUnused = checkoutSection.HideGiftCardInputWhenUnused;
+        checkout.ShowOrderNotes = checkoutSection.ShowOrderNotes;
+        checkout.ShowDeliveryInstructions = checkoutSection.ShowDeliveryInstructions;
+        checkout.ShowGiftOptions = checkoutSection.ShowGiftOptions;
         checkout.ConfirmationRedirectUrl = checkoutSection.ConfirmationRedirectUrl;
         checkout.CustomScriptUrl = checkoutSection.CustomScriptUrl;
         checkout.OrderTerms ??= new OrderTermsSettings();
@@ -197,6 +237,23 @@ public class MerchelloStoreSettingsService(
         email.DefaultFromAddress = emailSection.DefaultFromAddress;
         email.DefaultFromName = emailSection.DefaultFromName;
         email.DefaultReplyToAddress = emailSection.DefaultReplyToAddress;
+        email.HeaderLogoMediaKey = emailSection.HeaderLogoMediaKey;
+        email.HeaderLogoUrl = mediaUrlResolver.ResolveMediaUrl(emailSection.HeaderLogoMediaKey)
+            ?? (!existsInDb ? NullIfWhiteSpace(email.HeaderLogoUrl) : null);
+        email.HeaderBackgroundColor = NullIfWhiteSpace(emailSection.HeaderBackgroundColor);
+        email.LogoMaxWidth = emailSection.LogoMaxWidth > 0
+            ? Math.Clamp(emailSection.LogoMaxWidth, MinEmailLogoMaxWidth, MaxEmailLogoMaxWidth)
+            : 150;
+        email.DefaultFooterText = NullIfWhiteSpace(emailSection.DefaultFooterText);
+        email.SocialLinks = (emailSection.SocialLinks ?? [])
+            .Where(s => !string.IsNullOrWhiteSpace(s.Url))
+            .Select(s => new EmailSocialLink
+            {
+                Platform = s.Platform?.Trim() ?? string.Empty,
+                Label = NullIfWhiteSpace(s.Label),
+                Url = s.Url.Trim()
+            })
+            .ToList();
         email.Theme.PrimaryColor = emailThemeSection.PrimaryColor;
         email.Theme.TextColor = emailThemeSection.TextColor;
         email.Theme.BackgroundColor = emailThemeSection.BackgroundColor;
@@ -208,10 +265,19 @@ public class MerchelloStoreSettingsService(
         var runtimePolicies = ClonePoliciesSettings(policiesSection);
         runtimePolicies.TermsUrl = effectiveTermsUrl;
         runtimePolicies.PrivacyUrl = effectivePrivacyUrl;
+        runtimePolicies.RefundPolicyUrl = effectiveRefundPolicyUrl;
+        runtimePolicies.ShippingPolicyUrl = effectiveShippingPolicyUrl;
 
         var runtimeUcp = CloneUcpSettings(ucpSection);
         runtimeUcp.TermsUrl = effectiveTermsUrl;
         runtimeUcp.PrivacyUrl = effectivePrivacyUrl;
+        if (isErrorFallback)
+        {
+            // Fail closed on transient DB/cache read failures so a store with DB-configured UCP
+            // AllowedAgents restrictions cannot silently fall open to wildcard appsettings defaults.
+            runtimeUcp.AllowedAgents = [];
+            effectiveProtocols.Ucp.AllowedAgents = [];
+        }
 
         var runtimeSettings = new MerchelloStoreRuntimeSettings
         {
@@ -228,10 +294,17 @@ public class MerchelloStoreSettingsService(
             Protocols = effectiveProtocols,
             Policies = runtimePolicies,
             Ucp = runtimeUcp,
-            Mcp = CloneMcpSettings(mcpSection)
+            Mcp = CloneMcpSettings(mcpSection),
+            Reviews = CloneReviewsSettings(reviewsSection),
+            Returns = CloneReturnsSettings(returnsSection),
+            BackInStock = CloneBackInStockSettings(backInStockSection)
         };
 
-        RuntimeSnapshotCache[activeStoreKey] = (runtimeSettings, DateTime.UtcNow.Add(RuntimeSnapshotTtl));
+        if (!isErrorFallback)
+        {
+            RuntimeSnapshotCache[activeStoreKey] = (runtimeSettings, DateTime.UtcNow.Add(RuntimeSnapshotTtl));
+        }
+
         return runtimeSettings;
     }
 
@@ -292,6 +365,11 @@ public class MerchelloStoreSettingsService(
         var requestedCurrency = NormalizeCurrencyCode(configuration.Store?.StoreCurrencyCode);
         var isCurrencyChanging = requestedCurrency != null &&
             !string.Equals(requestedCurrency, currentCurrency, StringComparison.OrdinalIgnoreCase);
+        var previousWebsiteUrl = NullIfWhiteSpace(existingStore.StoreWebsiteUrl);
+        var requestedWebsiteUrl = configuration.Store != null
+            ? NullIfWhiteSpace(configuration.Store.WebsiteUrl)
+            : previousWebsiteUrl;
+        var isWebsiteUrlChanging = !string.Equals(previousWebsiteUrl, requestedWebsiteUrl, StringComparison.OrdinalIgnoreCase);
 
         var hasInvoices = await HasAnyInvoicesAsync(existingStore, ct);
         if (isCurrencyChanging && hasInvoices)
@@ -308,6 +386,10 @@ public class MerchelloStoreSettingsService(
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreDirectory, ct);
         await cacheService.RemoveByTagAsync(ProtocolsCacheTag, ct);
+        if (isWebsiteUrlChanging)
+        {
+            await cacheService.RemoveByTagAsync(Constants.CacheTags.Sitemap, ct);
+        }
         if (isCurrencyChanging)
         {
             await cacheService.RemoveByTagAsync(Constants.CacheTags.ExchangeRates, ct);
@@ -693,7 +775,7 @@ public class MerchelloStoreSettingsService(
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            var persisted = await scope.ExecuteWithContextAsync(async db =>
+            var persisted = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var store = await db.MerchelloStores
                     .FirstOrDefaultAsync(x => x.StoreKey == normalizedStoreKey, ct);
@@ -726,7 +808,7 @@ public class MerchelloStoreSettingsService(
                 normalizedStoreKey);
 
             using var retryScope = efCoreScopeProvider.CreateScope();
-            var persisted = await retryScope.ExecuteWithContextAsync(async db =>
+            var persisted = await retryScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var store = await db.MerchelloStores
                     .FirstOrDefaultAsync(x => x.StoreKey == normalizedStoreKey, ct)
@@ -753,7 +835,7 @@ public class MerchelloStoreSettingsService(
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            var outcome = await scope.ExecuteWithContextAsync(async db =>
+            var outcome = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 var store = await db.MerchelloStores
                     .FirstOrDefaultAsync(x => x.StoreKey == normalizedStoreKey, ct);
@@ -796,7 +878,7 @@ public class MerchelloStoreSettingsService(
                 normalizedStoreKey);
 
             using var retryScope = efCoreScopeProvider.CreateScope();
-            var outcome = await retryScope.ExecuteWithContextAsync(async db =>
+            var outcome = await retryScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var store = await db.MerchelloStores
                     .FirstOrDefaultAsync(x => x.StoreKey == normalizedStoreKey, ct)
@@ -952,7 +1034,10 @@ public class MerchelloStoreSettingsService(
             ct);
     }
 
-    private async Task<MerchelloStore> ResolveStoreAsync(string storeKey, CancellationToken ct)
+    private async Task<MerchelloStore> ResolveStoreAsync(string storeKey, CancellationToken ct) =>
+        (await ResolveStoreWithStatusAsync(storeKey, ct)).Store;
+
+    private async Task<(MerchelloStore Store, bool IsErrorFallback)> ResolveStoreWithStatusAsync(string storeKey, CancellationToken ct)
     {
         var normalizedStoreKey = NormalizeStoreKey(storeKey);
 
@@ -961,12 +1046,12 @@ public class MerchelloStoreSettingsService(
             var cached = await GetCachedStoreAsync(normalizedStoreKey, ct);
             if (cached == null)
             {
-                return CreateDefaultStore(normalizedStoreKey);
+                return (CreateDefaultStore(normalizedStoreKey), false);
             }
 
             if (cached.IsPersistedInDatabase)
             {
-                return cached;
+                return (cached, false);
             }
 
             // No persisted DB row yet: bootstrap values dynamically from current appsettings
@@ -976,14 +1061,14 @@ public class MerchelloStoreSettingsService(
             bootstrapped.SetupCompleted = cached.SetupCompleted;
             bootstrapped.SetupCompletedUtc = cached.SetupCompletedUtc;
             bootstrapped.DefaultWarehouseId = cached.DefaultWarehouseId;
-            return bootstrapped;
+            return (bootstrapped, false);
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex,
-                "Failed to resolve DB-backed store settings for key {StoreKey}. Falling back to in-memory defaults.",
+                "Failed to resolve DB-backed store settings for key {StoreKey}. Falling back to in-memory defaults without caching.",
                 normalizedStoreKey);
-            return CreateDefaultStore(normalizedStoreKey);
+            return (CreateDefaultStore(normalizedStoreKey), true);
         }
     }
 
@@ -1027,6 +1112,9 @@ public class MerchelloStoreSettingsService(
         var theme = email.Theme ?? new MerchelloStoreEmailThemeSettings();
         var ucp = store.Ucp;
         var mcp = store.Mcp ?? new MerchelloStoreMcpSettings();
+        var reviews = store.Reviews ?? new MerchelloStoreReviewsSettings();
+        var returns = store.Returns ?? new MerchelloStoreReturnsSettings();
+        var backInStock = store.BackInStock ?? new MerchelloStoreBackInStockSettings();
         var effectiveProtocols = BuildEffectiveProtocolSettings(protocolOptions?.CurrentValue, ucp);
 
         var effectiveTermsUrl = ResolveEffectivePolicyUrl(
@@ -1051,6 +1139,7 @@ public class MerchelloStoreSettingsService(
                 InvoiceNumberPrefix = store.InvoiceNumberPrefix,
                 InvoiceNumberTemplate = NullIfWhiteSpace(store.InvoiceNumberTemplate),
                 OrderRoundingMode = store.OrderRoundingMode,
+                DiscountSelectionMode = store.DiscountSelectionMode,
                 TaxCalculationSource = store.TaxCalculationSource,
                 MeasurementSystem = store.MeasurementSystem,
                 FreezeBasketPrices = store.FreezeBasketPrices,
@@ -1060,6 +1149,10 @@ public class MerchelloStoreSettingsService(
                 Phone = store.StorePhone,
                 WebsiteUrl = configuredWebsiteUrl,
                 Address = store.StoreAddress,
+                TaxRegistrationNumber = NullIfWhiteSpace(policies.TaxRegistrationNumber)
+                    ?? (!existsInDb ? NullIfWhiteSpace(merchelloOptions.CurrentValue.Store?.TaxRegistrationNumber) : null),
+                DocumentFooterNotes = NullIfWhiteSpace(policies.DocumentFooterNotes)
+                    ?? (!existsInDb ? NullIfWhiteSpace(merchelloOptions.CurrentValue.Store?.DocumentFooterNotes) : null),
                 LogoMediaKey = store.StoreLogoMediaKey,
                 LogoUrl = mediaUrlResolver.ResolveMediaUrl(store.StoreLogoMediaKey)
                     ?? (!existsInDb ? NullIfWhiteSpace(merchelloOptions.CurrentValue.Store?.LogoUrl) : null),
@@ -1089,7 +1182,13 @@ public class MerchelloStoreSettingsService(
                 TermsContent = policies.TermsContent,
                 PrivacyContent = policies.PrivacyContent,
                 TermsUrl = effectiveTermsUrl,
-                PrivacyUrl = effectivePrivacyUrl
+                PrivacyUrl = effectivePrivacyUrl,
+                RefundPolicyContent = policies.RefundPolicyContent,
+                ShippingPolicyContent = policies.ShippingPolicyContent,
+                RefundPolicyUrl = NullIfWhiteSpace(policies.RefundPolicyUrl)
+                    ?? (!existsInDb ? NullIfWhiteSpace(merchelloOptions.CurrentValue.Store?.RefundPolicyUrl) : null),
+                ShippingPolicyUrl = NullIfWhiteSpace(policies.ShippingPolicyUrl)
+                    ?? (!existsInDb ? NullIfWhiteSpace(merchelloOptions.CurrentValue.Store?.ShippingPolicyUrl) : null)
             },
             Checkout = new StoreConfigurationCheckoutDto
             {
@@ -1107,6 +1206,16 @@ public class MerchelloStoreSettingsService(
                 HeadingFontFamily = checkout.HeadingFontFamily,
                 BodyFontFamily = checkout.BodyFontFamily,
                 BillingPhoneRequired = checkout.BillingPhoneRequired,
+                RequireMarketingDoubleOptIn = checkout.RequireMarketingDoubleOptIn,
+                GuestCheckoutPolicy = checkout.GuestCheckoutPolicy.ToString(),
+                CompanyFieldMode = checkout.CompanyFieldMode.ToString(),
+                ShowAddressTwoField = checkout.ShowAddressTwoField,
+                ShowMarketingOptIn = checkout.ShowMarketingOptIn,
+                DefaultMarketingOptIn = checkout.DefaultMarketingOptIn,
+                HideGiftCardInputWhenUnused = checkout.HideGiftCardInputWhenUnused,
+                ShowOrderNotes = checkout.ShowOrderNotes,
+                ShowDeliveryInstructions = checkout.ShowDeliveryInstructions,
+                ShowGiftOptions = checkout.ShowGiftOptions,
                 ConfirmationRedirectUrl = checkout.ConfirmationRedirectUrl,
                 CustomScriptUrl = checkout.CustomScriptUrl,
                 OrderTerms = new StoreConfigurationOrderTermsDto
@@ -1133,6 +1242,18 @@ public class MerchelloStoreSettingsService(
                 DefaultFromAddress = email.DefaultFromAddress,
                 DefaultFromName = email.DefaultFromName,
                 DefaultReplyToAddress = email.DefaultReplyToAddress,
+                HeaderLogoMediaKey = email.HeaderLogoMediaKey,
+                HeaderBackgroundColor = email.HeaderBackgroundColor,
+                LogoMaxWidth = email.LogoMaxWidth > 0 ? email.LogoMaxWidth : 150,
+                DefaultFooterText = email.DefaultFooterText,
+                SocialLinks = (email.SocialLinks ?? [])
+                    .Select(s => new StoreConfigurationEmailSocialLinkDto
+                    {
+                        Platform = s.Platform,
+                        Label = s.Label,
+                        Url = s.Url
+                    })
+                    .ToList(),
                 Theme = new StoreConfigurationEmailThemeDto
                 {
                     PrimaryColor = theme.PrimaryColor,
@@ -1149,7 +1270,7 @@ public class MerchelloStoreSettingsService(
                 PrivacyUrl = effectivePrivacyUrl,
                 PublicBaseUrl = NullIfWhiteSpace(ucp?.PublicBaseUrl)
                     ?? (!existsInDb ? NullIfWhiteSpace(effectiveProtocols.PublicBaseUrl) : null),
-                AllowedAgents = ucp?.AllowedAgents is { Count: > 0 }
+                AllowedAgents = ucp?.AllowedAgents != null
                     ? [.. ucp.AllowedAgents]
                     : [.. effectiveProtocols.Ucp.AllowedAgents],
                 CapabilityCheckout = ucp?.CapabilityCheckout ?? effectiveProtocols.Ucp.Capabilities.Checkout,
@@ -1172,6 +1293,44 @@ public class MerchelloStoreSettingsService(
                 DailyToolCallQuota = mcp.DailyToolCallQuota > 0 ? mcp.DailyToolCallQuota : 2000,
                 DefaultRateLimitPerMinute = mcp.DefaultRateLimitPerMinute > 0 ? mcp.DefaultRateLimitPerMinute : 60,
                 AllowedScopes = mcp.AllowedScopes is { Count: > 0 } ? [.. mcp.AllowedScopes] : []
+            },
+            Reviews = new StoreConfigurationReviewsDto
+            {
+                Enabled = reviews.Enabled,
+                AutoApproveVerified = reviews.AutoApproveVerified,
+                AutoApproveUnverified = reviews.AutoApproveUnverified,
+                AllowGuestReviews = reviews.AllowGuestReviews,
+                RequireVerifiedToReview = reviews.RequireVerifiedToReview,
+                AllowPhotoUploads = reviews.AllowPhotoUploads,
+                MaxPhotosPerReview = Math.Clamp(reviews.MaxPhotosPerReview, 0, 10),
+                MaxPhotoSizeMb = Math.Clamp(reviews.MaxPhotoSizeMb, 1, 20),
+                EnableReviewInvitations = reviews.EnableReviewInvitations,
+                InvitationTrigger = reviews.InvitationTrigger,
+                InvitationDelayDays = Math.Clamp(reviews.InvitationDelayDays, 0, 90),
+                SendReminderEmail = reviews.SendReminderEmail,
+                ReminderDelayDays = Math.Clamp(reviews.ReminderDelayDays, 1, 90),
+                RequireMarketingConsent = reviews.RequireMarketingConsent,
+                DefaultSort = reviews.DefaultSort
+            },
+            Returns = new StoreConfigurationReturnsDto
+            {
+                EnableCustomerSelfServiceReturns = returns.EnableCustomerSelfServiceReturns,
+                ReturnWindowDays = Math.Clamp(returns.ReturnWindowDays, 0, 3650),
+                RequireShippedForSelfService = returns.RequireShippedForSelfService,
+                DefaultRestockingFeePercentage = Math.Clamp(returns.DefaultRestockingFeePercentage, 0m, 100m),
+                AllowRefundResolution = returns.AllowRefundResolution,
+                AllowStoreCreditResolution = returns.AllowStoreCreditResolution,
+                AllowExchangeResolution = returns.AllowExchangeResolution,
+                AutoRestockResellableByDefault = returns.AutoRestockResellableByDefault,
+                ReturnAddressOverride = returns.ReturnAddressOverride
+            },
+            BackInStock = new StoreConfigurationBackInStockDto
+            {
+                Enabled = backInStock.Enabled,
+                MinimumAvailableStock = Math.Clamp(backInStock.MinimumAvailableStock, 1, 10000),
+                NotificationBatchSize = Math.Clamp(backInStock.NotificationBatchSize, 1, 1000),
+                MaxNotificationsPerRun = Math.Clamp(backInStock.MaxNotificationsPerRun, 1, 5000),
+                ExpireAfterDays = Math.Clamp(backInStock.ExpireAfterDays, 0, 3650)
             }
         };
     }
@@ -1308,6 +1467,17 @@ public class MerchelloStoreSettingsService(
                 result.AddErrorMessage($"Store address must be {MaxStoreAddressLength} characters or fewer.");
             }
 
+            var taxRegistrationNumber = NullIfWhiteSpace(storePanel.TaxRegistrationNumber);
+            if (taxRegistrationNumber != null && taxRegistrationNumber.Length > MaxTaxRegistrationNumberLength)
+            {
+                result.AddErrorMessage($"VAT / Tax registration number must be {MaxTaxRegistrationNumberLength} characters or fewer.");
+            }
+
+            if (storePanel.DocumentFooterNotes != null && storePanel.DocumentFooterNotes.Length > MaxDocumentFooterNotesLength)
+            {
+                result.AddErrorMessage($"PDF document footer notes must be {MaxDocumentFooterNotesLength} characters or fewer.");
+            }
+
             if (!string.IsNullOrWhiteSpace(storePanel.StoreCurrencyCode) &&
                 NormalizeCurrencyCode(storePanel.StoreCurrencyCode) == null)
             {
@@ -1363,6 +1533,50 @@ public class MerchelloStoreSettingsService(
                 }
             }
 
+            var headerBgColor = NullIfWhiteSpace(email.HeaderBackgroundColor);
+            if (headerBgColor != null)
+            {
+                ValidateHexColor(headerBgColor, "Email header background color", result);
+            }
+
+            if (email.LogoMaxWidth != 0 && (email.LogoMaxWidth < MinEmailLogoMaxWidth || email.LogoMaxWidth > MaxEmailLogoMaxWidth))
+            {
+                result.AddErrorMessage($"Email logo max width must be between {MinEmailLogoMaxWidth} and {MaxEmailLogoMaxWidth} pixels.");
+            }
+
+            var defaultFooterText = NullIfWhiteSpace(email.DefaultFooterText);
+            if (defaultFooterText != null && defaultFooterText.Length > MaxEmailFooterTextLength)
+            {
+                result.AddErrorMessage($"Email default footer text must be {MaxEmailFooterTextLength} characters or fewer.");
+            }
+
+            if (email.SocialLinks is { Count: > 0 })
+            {
+                if (email.SocialLinks.Count > MaxEmailSocialLinks)
+                {
+                    result.AddErrorMessage($"At most {MaxEmailSocialLinks} email social links are allowed.");
+                }
+
+                foreach (var link in email.SocialLinks)
+                {
+                    var linkUrl = NullIfWhiteSpace(link?.Url);
+                    if (linkUrl == null)
+                    {
+                        continue;
+                    }
+
+                    if (linkUrl.Length > MaxSocialUrlLength || !IsValidAbsoluteHttpUrl(linkUrl))
+                    {
+                        result.AddErrorMessage($"Social link URL '{linkUrl}' must be a valid HTTP or HTTPS URL.");
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(link?.Label) && link.Label.Trim().Length > MaxSocialLabelLength)
+                    {
+                        result.AddErrorMessage($"Social link label must be {MaxSocialLabelLength} characters or fewer.");
+                    }
+                }
+            }
+
             var emailTheme = email.Theme;
             if (emailTheme != null)
             {
@@ -1401,11 +1615,34 @@ public class MerchelloStoreSettingsService(
             {
                 result.AddErrorMessage("Privacy URL must be a valid HTTP/HTTPS URL or a relative path starting with '/'.");
             }
+
+            var policyRefundUrl = NullIfWhiteSpace(policies.RefundPolicyUrl);
+            if (policyRefundUrl != null && !IsValidHttpOrRelativeUrl(policyRefundUrl))
+            {
+                result.AddErrorMessage("Refund Policy URL must be a valid HTTP/HTTPS URL or a relative path starting with '/'.");
+            }
+
+            var policyShippingUrl = NullIfWhiteSpace(policies.ShippingPolicyUrl);
+            if (policyShippingUrl != null && !IsValidHttpOrRelativeUrl(policyShippingUrl))
+            {
+                result.AddErrorMessage("Shipping Policy URL must be a valid HTTP/HTTPS URL or a relative path starting with '/'.");
+            }
         }
 
         var checkout = configuration.Checkout;
         if (checkout != null)
         {
+            if (!string.IsNullOrWhiteSpace(checkout.GuestCheckoutPolicy) &&
+                !Enum.TryParse<GuestCheckoutPolicy>(checkout.GuestCheckoutPolicy, true, out _))
+            {
+                result.AddErrorMessage("Invalid Guest Checkout Policy value.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(checkout.CompanyFieldMode) &&
+                !Enum.TryParse<CheckoutFieldRequirement>(checkout.CompanyFieldMode, true, out _))
+            {
+                result.AddErrorMessage("Invalid Company Field Mode value.");
+            }
             var confirmationRedirectUrl = NullIfWhiteSpace(checkout.ConfirmationRedirectUrl);
             if (confirmationRedirectUrl != null && !IsValidHttpOrRelativeUrl(confirmationRedirectUrl))
             {
@@ -1489,6 +1726,81 @@ public class MerchelloStoreSettingsService(
                 {
                     result.AddErrorMessage($"Unknown MCP scope(s): {string.Join(", ", invalidScopes)}.");
                 }
+            }
+        }
+
+        var reviews = configuration.Reviews;
+        if (reviews != null)
+        {
+            if (reviews.MaxPhotosPerReview is < 0 or > 10)
+            {
+                result.AddErrorMessage("Maximum photos per review must be between 0 and 10.");
+            }
+
+            if (reviews.MaxPhotoSizeMb is < 1 or > 20)
+            {
+                result.AddErrorMessage("Maximum review photo size must be between 1 and 20 MB.");
+            }
+
+            if (reviews.InvitationDelayDays is < 0 or > 90)
+            {
+                result.AddErrorMessage("Review invitation delay must be between 0 and 90 days.");
+            }
+
+            if (reviews.ReminderDelayDays is < 1 or > 90)
+            {
+                result.AddErrorMessage("Review reminder delay must be between 1 and 90 days.");
+            }
+        }
+
+        var returns = configuration.Returns;
+        if (returns != null)
+        {
+            if (returns.ReturnWindowDays is < 0 or > 3650)
+            {
+                result.AddErrorMessage("Return window must be between 0 and 3,650 days (0 = unlimited).");
+            }
+
+            if (returns.DefaultRestockingFeePercentage is < 0m or > 100m)
+            {
+                result.AddErrorMessage("Default restocking fee percentage must be between 0 and 100.");
+            }
+
+            if (returns.EnableCustomerSelfServiceReturns &&
+                !returns.AllowRefundResolution &&
+                !returns.AllowStoreCreditResolution &&
+                !returns.AllowExchangeResolution)
+            {
+                result.AddErrorMessage("Enable at least one return resolution type (Refund, Store Credit, or Exchange) when customer self-service returns are enabled.");
+            }
+
+            if (!string.IsNullOrEmpty(returns.ReturnAddressOverride) && returns.ReturnAddressOverride.Trim().Length > 2000)
+            {
+                result.AddErrorMessage("Return address override cannot exceed 2,000 characters.");
+            }
+        }
+
+        var backInStock = configuration.BackInStock;
+        if (backInStock != null)
+        {
+            if (backInStock.MinimumAvailableStock is < 1 or > 10000)
+            {
+                result.AddErrorMessage("Back-in-stock minimum available stock must be between 1 and 10,000.");
+            }
+
+            if (backInStock.NotificationBatchSize is < 1 or > 1000)
+            {
+                result.AddErrorMessage("Back-in-stock notification batch size must be between 1 and 1,000.");
+            }
+
+            if (backInStock.MaxNotificationsPerRun is < 1 or > 5000)
+            {
+                result.AddErrorMessage("Back-in-stock max notifications per run must be between 1 and 5,000.");
+            }
+
+            if (backInStock.ExpireAfterDays is < 0 or > 3650)
+            {
+                result.AddErrorMessage("Back-in-stock subscription expiry must be between 0 and 3,650 days (0 = never expire).");
             }
         }
     }
@@ -1638,7 +1950,7 @@ public class MerchelloStoreSettingsService(
         }
     }
 
-    private static bool IsAllowedCheckoutUrl(
+    internal static bool IsAllowedCheckoutUrl(
         string value,
         HashSet<string> allowedStoreHosts,
         bool requireHttpsForAbsolute)
@@ -1712,6 +2024,9 @@ public class MerchelloStoreSettingsService(
         store.OrderRoundingMode = Enum.IsDefined(storePanel.OrderRoundingMode)
             ? storePanel.OrderRoundingMode
             : OrderRoundingMode.Default;
+        store.DiscountSelectionMode = Enum.IsDefined(storePanel.DiscountSelectionMode)
+            ? storePanel.DiscountSelectionMode
+            : DiscountSelectionMode.Priority;
         store.TaxCalculationSource = Enum.IsDefined(storePanel.TaxCalculationSource)
             ? storePanel.TaxCalculationSource
             : TaxCalculationSource.Destination;
@@ -1748,7 +2063,7 @@ public class MerchelloStoreSettingsService(
             TermsUrl = resolvedTermsUrl,
             PrivacyUrl = resolvedPrivacyUrl,
             PublicBaseUrl = NullIfWhiteSpace(ucp.PublicBaseUrl),
-            AllowedAgents = sanitizedAllowedAgents is { Count: > 0 } ? sanitizedAllowedAgents : null,
+            AllowedAgents = sanitizedAllowedAgents,
             CapabilityCheckout = ucp.CapabilityCheckout,
             CapabilityOrder = ucp.CapabilityOrder,
             CapabilityIdentityLinking = ucp.CapabilityIdentityLinking,
@@ -1775,7 +2090,13 @@ public class MerchelloStoreSettingsService(
             TermsContent = policies.TermsContent,
             PrivacyContent = policies.PrivacyContent,
             TermsUrl = resolvedTermsUrl,
-            PrivacyUrl = resolvedPrivacyUrl
+            PrivacyUrl = resolvedPrivacyUrl,
+            RefundPolicyContent = policies.RefundPolicyContent,
+            ShippingPolicyContent = policies.ShippingPolicyContent,
+            RefundPolicyUrl = NullIfWhiteSpace(policies.RefundPolicyUrl),
+            ShippingPolicyUrl = NullIfWhiteSpace(policies.ShippingPolicyUrl),
+            TaxRegistrationNumber = NullIfWhiteSpace(storePanel.TaxRegistrationNumber),
+            DocumentFooterNotes = NullIfWhiteSpace(storePanel.DocumentFooterNotes)
         };
 
         store.Checkout = new MerchelloStoreCheckoutSettings
@@ -1792,6 +2113,16 @@ public class MerchelloStoreSettingsService(
             HeadingFontFamily = string.IsNullOrWhiteSpace(checkout.HeadingFontFamily) ? "system-ui" : checkout.HeadingFontFamily,
             BodyFontFamily = string.IsNullOrWhiteSpace(checkout.BodyFontFamily) ? "system-ui" : checkout.BodyFontFamily,
             BillingPhoneRequired = checkout.BillingPhoneRequired,
+            RequireMarketingDoubleOptIn = checkout.RequireMarketingDoubleOptIn,
+            GuestCheckoutPolicy = ParseGuestCheckoutPolicy(checkout.GuestCheckoutPolicy),
+            CompanyFieldMode = ParseCheckoutFieldRequirement(checkout.CompanyFieldMode),
+            ShowAddressTwoField = checkout.ShowAddressTwoField,
+            ShowMarketingOptIn = checkout.ShowMarketingOptIn,
+            DefaultMarketingOptIn = checkout.DefaultMarketingOptIn,
+            HideGiftCardInputWhenUnused = checkout.HideGiftCardInputWhenUnused,
+            ShowOrderNotes = checkout.ShowOrderNotes,
+            ShowDeliveryInstructions = checkout.ShowDeliveryInstructions,
+            ShowGiftOptions = checkout.ShowGiftOptions,
             ConfirmationRedirectUrl = NullIfWhiteSpace(checkout.ConfirmationRedirectUrl),
             CustomScriptUrl = NullIfWhiteSpace(checkout.CustomScriptUrl),
             OrderTerms = new OrderTermsSettings
@@ -1822,6 +2153,22 @@ public class MerchelloStoreSettingsService(
             DefaultFromAddress = NullIfWhiteSpace(email.DefaultFromAddress),
             DefaultFromName = NullIfWhiteSpace(email.DefaultFromName),
             DefaultReplyToAddress = NullIfWhiteSpace(email.DefaultReplyToAddress),
+            HeaderLogoMediaKey = email.HeaderLogoMediaKey,
+            HeaderBackgroundColor = NullIfWhiteSpace(email.HeaderBackgroundColor),
+            LogoMaxWidth = email.LogoMaxWidth > 0
+                ? Math.Clamp(email.LogoMaxWidth, MinEmailLogoMaxWidth, MaxEmailLogoMaxWidth)
+                : 150,
+            DefaultFooterText = NullIfWhiteSpace(email.DefaultFooterText),
+            SocialLinks = (email.SocialLinks ?? [])
+                .Where(s => !string.IsNullOrWhiteSpace(s?.Url))
+                .Take(MaxEmailSocialLinks)
+                .Select(s => new EmailSocialLink
+                {
+                    Platform = NullIfWhiteSpace(s.Platform)?.ToLowerInvariant() ?? "website",
+                    Label = NullIfWhiteSpace(s.Label),
+                    Url = s.Url.Trim()
+                })
+                .ToList(),
             Theme = new MerchelloStoreEmailThemeSettings
             {
                 PrimaryColor = string.IsNullOrWhiteSpace(theme.PrimaryColor) ? "#007bff" : theme.PrimaryColor.Trim(),
@@ -1846,6 +2193,56 @@ public class MerchelloStoreSettingsService(
                 AllowedScopes = [.. validScopes]
             };
         }
+
+        if (configuration.Reviews != null)
+        {
+            store.Reviews = new MerchelloStoreReviewsSettings
+            {
+                Enabled = configuration.Reviews.Enabled,
+                AutoApproveVerified = configuration.Reviews.AutoApproveVerified,
+                AutoApproveUnverified = configuration.Reviews.AutoApproveUnverified,
+                AllowGuestReviews = configuration.Reviews.AllowGuestReviews,
+                RequireVerifiedToReview = configuration.Reviews.RequireVerifiedToReview,
+                AllowPhotoUploads = configuration.Reviews.AllowPhotoUploads,
+                MaxPhotosPerReview = Math.Clamp(configuration.Reviews.MaxPhotosPerReview, 0, 10),
+                MaxPhotoSizeMb = Math.Clamp(configuration.Reviews.MaxPhotoSizeMb, 1, 20),
+                EnableReviewInvitations = configuration.Reviews.EnableReviewInvitations,
+                InvitationTrigger = configuration.Reviews.InvitationTrigger,
+                InvitationDelayDays = Math.Clamp(configuration.Reviews.InvitationDelayDays, 0, 90),
+                SendReminderEmail = configuration.Reviews.SendReminderEmail,
+                ReminderDelayDays = Math.Clamp(configuration.Reviews.ReminderDelayDays, 1, 90),
+                RequireMarketingConsent = configuration.Reviews.RequireMarketingConsent,
+                DefaultSort = configuration.Reviews.DefaultSort
+            };
+        }
+
+        if (configuration.Returns != null)
+        {
+            store.Returns = new MerchelloStoreReturnsSettings
+            {
+                EnableCustomerSelfServiceReturns = configuration.Returns.EnableCustomerSelfServiceReturns,
+                ReturnWindowDays = Math.Clamp(configuration.Returns.ReturnWindowDays, 0, 3650),
+                RequireShippedForSelfService = configuration.Returns.RequireShippedForSelfService,
+                DefaultRestockingFeePercentage = Math.Clamp(configuration.Returns.DefaultRestockingFeePercentage, 0m, 100m),
+                AllowRefundResolution = configuration.Returns.AllowRefundResolution,
+                AllowStoreCreditResolution = configuration.Returns.AllowStoreCreditResolution,
+                AllowExchangeResolution = configuration.Returns.AllowExchangeResolution,
+                AutoRestockResellableByDefault = configuration.Returns.AutoRestockResellableByDefault,
+                ReturnAddressOverride = NullIfWhiteSpace(configuration.Returns.ReturnAddressOverride)
+            };
+        }
+
+        if (configuration.BackInStock != null)
+        {
+            store.BackInStock = new MerchelloStoreBackInStockSettings
+            {
+                Enabled = configuration.BackInStock.Enabled,
+                MinimumAvailableStock = Math.Clamp(configuration.BackInStock.MinimumAvailableStock, 1, 10000),
+                NotificationBatchSize = Math.Clamp(configuration.BackInStock.NotificationBatchSize, 1, 1000),
+                MaxNotificationsPerRun = Math.Clamp(configuration.BackInStock.MaxNotificationsPerRun, 1, 5000),
+                ExpireAfterDays = Math.Clamp(configuration.BackInStock.ExpireAfterDays, 0, 3650)
+            };
+        }
     }
 
     private static LogoPosition ParseLogoPosition(string? value)
@@ -1853,6 +2250,20 @@ public class MerchelloStoreSettingsService(
         return Enum.TryParse<LogoPosition>(value, true, out var parsed)
             ? parsed
             : LogoPosition.Left;
+    }
+
+    private static GuestCheckoutPolicy ParseGuestCheckoutPolicy(string? value)
+    {
+        return Enum.TryParse<GuestCheckoutPolicy>(value, true, out var parsed)
+            ? parsed
+            : GuestCheckoutPolicy.AllowGuest;
+    }
+
+    private static CheckoutFieldRequirement ParseCheckoutFieldRequirement(string? value)
+    {
+        return Enum.TryParse<CheckoutFieldRequirement>(value, true, out var parsed)
+            ? parsed
+            : CheckoutFieldRequirement.Optional;
     }
 
     private static MerchelloSettings CloneMerchelloSettings(MerchelloSettings? source)
@@ -1870,6 +2281,7 @@ public class MerchelloStoreSettingsService(
             InvoiceNumberPrefix = source.InvoiceNumberPrefix,
             InvoiceNumberTemplate = source.InvoiceNumberTemplate,
             OrderRoundingMode = source.OrderRoundingMode,
+            DiscountSelectionMode = source.DiscountSelectionMode,
             TaxCalculationSource = source.TaxCalculationSource,
             MeasurementSystem = source.MeasurementSystem,
             FreezeBasketPrices = source.FreezeBasketPrices,
@@ -1881,11 +2293,16 @@ public class MerchelloStoreSettingsService(
                     Name = source.Store.Name,
                     Email = source.Store.Email,
                     Phone = source.Store.Phone,
+                    LogoMediaKey = source.Store.LogoMediaKey,
                     LogoUrl = source.Store.LogoUrl,
                     WebsiteUrl = source.Store.WebsiteUrl,
                     Address = source.Store.Address,
+                    TaxRegistrationNumber = source.Store.TaxRegistrationNumber,
+                    DocumentFooterNotes = source.Store.DocumentFooterNotes,
                     TermsUrl = source.Store.TermsUrl,
-                    PrivacyUrl = source.Store.PrivacyUrl
+                    PrivacyUrl = source.Store.PrivacyUrl,
+                    RefundPolicyUrl = source.Store.RefundPolicyUrl,
+                    ShippingPolicyUrl = source.Store.ShippingPolicyUrl
                 },
             Cookies = source.Cookies == null
                 ? new StorefrontCookieSettings()
@@ -1942,6 +2359,16 @@ public class MerchelloStoreSettingsService(
             HeadingFontFamily = source.HeadingFontFamily,
             BodyFontFamily = source.BodyFontFamily,
             BillingPhoneRequired = source.BillingPhoneRequired,
+            RequireMarketingDoubleOptIn = source.RequireMarketingDoubleOptIn,
+            GuestCheckoutPolicy = source.GuestCheckoutPolicy,
+            CompanyFieldMode = source.CompanyFieldMode,
+            ShowAddressTwoField = source.ShowAddressTwoField,
+            ShowMarketingOptIn = source.ShowMarketingOptIn,
+            DefaultMarketingOptIn = source.DefaultMarketingOptIn,
+            HideGiftCardInputWhenUnused = source.HideGiftCardInputWhenUnused,
+            ShowOrderNotes = source.ShowOrderNotes,
+            ShowDeliveryInstructions = source.ShowDeliveryInstructions,
+            ShowGiftOptions = source.ShowGiftOptions,
             ConfirmationRedirectUrl = source.ConfirmationRedirectUrl,
             OrderTerms = source.OrderTerms == null
                 ? null
@@ -2011,6 +2438,19 @@ public class MerchelloStoreSettingsService(
             DefaultFromAddress = source.DefaultFromAddress,
             DefaultFromName = source.DefaultFromName,
             DefaultReplyToAddress = source.DefaultReplyToAddress,
+            HeaderLogoMediaKey = source.HeaderLogoMediaKey,
+            HeaderLogoUrl = source.HeaderLogoUrl,
+            HeaderBackgroundColor = source.HeaderBackgroundColor,
+            LogoMaxWidth = source.LogoMaxWidth > 0 ? source.LogoMaxWidth : 150,
+            DefaultFooterText = source.DefaultFooterText,
+            SocialLinks = source.SocialLinks is { Count: > 0 }
+                ? source.SocialLinks.Select(s => new EmailSocialLink
+                {
+                    Platform = s.Platform,
+                    Label = s.Label,
+                    Url = s.Url
+                }).ToList()
+                : [],
             MaxRetries = source.MaxRetries,
             RetryDelaysSeconds = source.RetryDelaysSeconds != null ? [.. source.RetryDelaysSeconds] : [],
             DeliveryRetentionDays = source.DeliveryRetentionDays,
@@ -2044,7 +2484,13 @@ public class MerchelloStoreSettingsService(
             TermsContent = source.TermsContent,
             PrivacyContent = source.PrivacyContent,
             TermsUrl = source.TermsUrl,
-            PrivacyUrl = source.PrivacyUrl
+            PrivacyUrl = source.PrivacyUrl,
+            RefundPolicyContent = source.RefundPolicyContent,
+            ShippingPolicyContent = source.ShippingPolicyContent,
+            RefundPolicyUrl = source.RefundPolicyUrl,
+            ShippingPolicyUrl = source.ShippingPolicyUrl,
+            TaxRegistrationNumber = source.TaxRegistrationNumber,
+            DocumentFooterNotes = source.DocumentFooterNotes
         };
     }
 
@@ -2057,9 +2503,9 @@ public class MerchelloStoreSettingsService(
         var baseCapabilities = baseUcp.Capabilities ?? new UcpCapabilitySettings();
         var baseExtensions = baseUcp.Extensions ?? new UcpExtensionSettings();
 
-        var allowedAgents = ucpOverrides?.AllowedAgents is { Count: > 0 }
+        var allowedAgents = ucpOverrides?.AllowedAgents != null
             ? new List<string>(ucpOverrides.AllowedAgents)
-            : baseUcp.AllowedAgents is { Count: > 0 }
+            : baseUcp.AllowedAgents != null
                 ? new List<string>(baseUcp.AllowedAgents)
                 : ["*"];
 
@@ -2140,6 +2586,71 @@ public class MerchelloStoreSettingsService(
         };
     }
 
+    private static MerchelloStoreReviewsSettings CloneReviewsSettings(MerchelloStoreReviewsSettings? source)
+    {
+        if (source == null)
+        {
+            return new MerchelloStoreReviewsSettings();
+        }
+
+        return new MerchelloStoreReviewsSettings
+        {
+            Enabled = source.Enabled,
+            AutoApproveVerified = source.AutoApproveVerified,
+            AutoApproveUnverified = source.AutoApproveUnverified,
+            AllowGuestReviews = source.AllowGuestReviews,
+            RequireVerifiedToReview = source.RequireVerifiedToReview,
+            AllowPhotoUploads = source.AllowPhotoUploads,
+            MaxPhotosPerReview = Math.Clamp(source.MaxPhotosPerReview, 0, 10),
+            MaxPhotoSizeMb = Math.Clamp(source.MaxPhotoSizeMb, 1, 20),
+            EnableReviewInvitations = source.EnableReviewInvitations,
+            InvitationTrigger = source.InvitationTrigger,
+            InvitationDelayDays = Math.Clamp(source.InvitationDelayDays, 0, 90),
+            SendReminderEmail = source.SendReminderEmail,
+            ReminderDelayDays = Math.Clamp(source.ReminderDelayDays, 1, 90),
+            RequireMarketingConsent = source.RequireMarketingConsent,
+            DefaultSort = source.DefaultSort
+        };
+    }
+
+    private static MerchelloStoreReturnsSettings CloneReturnsSettings(MerchelloStoreReturnsSettings? source)
+    {
+        if (source == null)
+        {
+            return new MerchelloStoreReturnsSettings();
+        }
+
+        return new MerchelloStoreReturnsSettings
+        {
+            EnableCustomerSelfServiceReturns = source.EnableCustomerSelfServiceReturns,
+            ReturnWindowDays = Math.Clamp(source.ReturnWindowDays, 0, 3650),
+            RequireShippedForSelfService = source.RequireShippedForSelfService,
+            DefaultRestockingFeePercentage = Math.Clamp(source.DefaultRestockingFeePercentage, 0m, 100m),
+            AllowRefundResolution = source.AllowRefundResolution,
+            AllowStoreCreditResolution = source.AllowStoreCreditResolution,
+            AllowExchangeResolution = source.AllowExchangeResolution,
+            AutoRestockResellableByDefault = source.AutoRestockResellableByDefault,
+            ReturnAddressOverride = source.ReturnAddressOverride
+        };
+    }
+
+    private static MerchelloStoreBackInStockSettings CloneBackInStockSettings(MerchelloStoreBackInStockSettings? source)
+    {
+        if (source == null)
+        {
+            return new MerchelloStoreBackInStockSettings();
+        }
+
+        return new MerchelloStoreBackInStockSettings
+        {
+            Enabled = source.Enabled,
+            MinimumAvailableStock = Math.Clamp(source.MinimumAvailableStock, 1, 10000),
+            NotificationBatchSize = Math.Clamp(source.NotificationBatchSize, 1, 1000),
+            MaxNotificationsPerRun = Math.Clamp(source.MaxNotificationsPerRun, 1, 5000),
+            ExpireAfterDays = Math.Clamp(source.ExpireAfterDays, 0, 3650)
+        };
+    }
+
     private static void EnsureStoreSections(MerchelloStore store)
     {
         store.Ucp ??= new MerchelloStoreUcpSettings();
@@ -2152,6 +2663,9 @@ public class MerchelloStoreSettingsService(
         store.Email.Theme ??= new MerchelloStoreEmailThemeSettings();
         store.Mcp ??= new MerchelloStoreMcpSettings();
         store.Mcp.AllowedScopes ??= [];
+        store.Reviews ??= new MerchelloStoreReviewsSettings();
+        store.Returns ??= new MerchelloStoreReturnsSettings();
+        store.BackInStock ??= new MerchelloStoreBackInStockSettings();
     }
 
     private string? ResolveRuntimeWebsiteUrl(string? configuredWebsiteUrl, string? fallbackWebsiteUrl)
@@ -2196,6 +2710,40 @@ public class MerchelloStoreSettingsService(
         NullIfWhiteSpace(policiesUrl)
         ?? NullIfWhiteSpace(ucpUrl)
         ?? NullIfWhiteSpace(appsettingsFallbackUrl);
+
+    private static bool HasPolicyContent(string? richTextJson)
+    {
+        if (string.IsNullOrWhiteSpace(richTextJson))
+        {
+            return false;
+        }
+
+        var candidate = richTextJson.Trim();
+        if (candidate.StartsWith('{'))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(candidate);
+                if (doc.RootElement.TryGetProperty("markup", out var markupElement))
+                {
+                    candidate = markupElement.GetString() ?? string.Empty;
+                }
+            }
+            catch (JsonException)
+            {
+                // Fall back to plain markup handling
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(candidate))
+        {
+            return false;
+        }
+
+        var textOnly = HtmlTagRegex.Replace(candidate, string.Empty)
+            .Replace("&nbsp;", " ", StringComparison.OrdinalIgnoreCase);
+        return !string.IsNullOrWhiteSpace(textOnly);
+    }
 
     private static string? ResolveUpdatedPolicyUrl(
         string? incomingPoliciesUrl,
@@ -2291,6 +2839,7 @@ public class MerchelloStoreSettingsService(
         store.InvoiceNumberPrefix = NullIfWhiteSpace(baseMerchello.InvoiceNumberPrefix) ?? "INV-";
         store.InvoiceNumberTemplate = NullIfWhiteSpace(baseMerchello.InvoiceNumberTemplate);
         store.OrderRoundingMode = baseMerchello.OrderRoundingMode;
+        store.DiscountSelectionMode = baseMerchello.DiscountSelectionMode;
         store.TaxCalculationSource = baseMerchello.TaxCalculationSource;
         store.MeasurementSystem = baseMerchello.MeasurementSystem;
         store.FreezeBasketPrices = baseMerchello.FreezeBasketPrices;
@@ -2307,10 +2856,15 @@ public class MerchelloStoreSettingsService(
         store.StorePhone = NullIfWhiteSpace(baseStore.Phone);
         store.StoreWebsiteUrl = NullIfWhiteSpace(baseStore.WebsiteUrl);
         store.StoreAddress = baseStore.Address?.Trim() ?? string.Empty;
+        store.StoreLogoMediaKey = baseStore.LogoMediaKey;
         store.Policies = new MerchelloStorePoliciesSettings
         {
             TermsUrl = initialTermsUrl,
-            PrivacyUrl = initialPrivacyUrl
+            PrivacyUrl = initialPrivacyUrl,
+            RefundPolicyUrl = NullIfWhiteSpace(baseStore.RefundPolicyUrl),
+            ShippingPolicyUrl = NullIfWhiteSpace(baseStore.ShippingPolicyUrl),
+            TaxRegistrationNumber = NullIfWhiteSpace(baseStore.TaxRegistrationNumber),
+            DocumentFooterNotes = NullIfWhiteSpace(baseStore.DocumentFooterNotes)
         };
         store.Ucp = new MerchelloStoreUcpSettings
         {
@@ -2330,6 +2884,16 @@ public class MerchelloStoreSettingsService(
             HeadingFontFamily = string.IsNullOrWhiteSpace(baseCheckout.HeadingFontFamily) ? "system-ui" : baseCheckout.HeadingFontFamily,
             BodyFontFamily = string.IsNullOrWhiteSpace(baseCheckout.BodyFontFamily) ? "system-ui" : baseCheckout.BodyFontFamily,
             BillingPhoneRequired = baseCheckout.BillingPhoneRequired,
+            RequireMarketingDoubleOptIn = baseCheckout.RequireMarketingDoubleOptIn,
+            GuestCheckoutPolicy = baseCheckout.GuestCheckoutPolicy,
+            CompanyFieldMode = baseCheckout.CompanyFieldMode,
+            ShowAddressTwoField = baseCheckout.ShowAddressTwoField,
+            ShowMarketingOptIn = baseCheckout.ShowMarketingOptIn,
+            DefaultMarketingOptIn = baseCheckout.DefaultMarketingOptIn,
+            HideGiftCardInputWhenUnused = baseCheckout.HideGiftCardInputWhenUnused,
+            ShowOrderNotes = baseCheckout.ShowOrderNotes,
+            ShowDeliveryInstructions = baseCheckout.ShowDeliveryInstructions,
+            ShowGiftOptions = baseCheckout.ShowGiftOptions,
             ConfirmationRedirectUrl = NullIfWhiteSpace(baseCheckout.ConfirmationRedirectUrl),
             CustomScriptUrl = NullIfWhiteSpace(baseCheckout.CustomScriptUrl),
             OrderTerms = new OrderTermsSettings
@@ -2363,6 +2927,18 @@ public class MerchelloStoreSettingsService(
             DefaultFromAddress = NullIfWhiteSpace(baseEmail.DefaultFromAddress),
             DefaultFromName = NullIfWhiteSpace(baseEmail.DefaultFromName),
             DefaultReplyToAddress = NullIfWhiteSpace(baseEmail.DefaultReplyToAddress),
+            HeaderLogoMediaKey = baseEmail.HeaderLogoMediaKey,
+            HeaderBackgroundColor = NullIfWhiteSpace(baseEmail.HeaderBackgroundColor),
+            LogoMaxWidth = baseEmail.LogoMaxWidth > 0 ? baseEmail.LogoMaxWidth : 150,
+            DefaultFooterText = NullIfWhiteSpace(baseEmail.DefaultFooterText),
+            SocialLinks = baseEmail.SocialLinks is { Count: > 0 }
+                ? baseEmail.SocialLinks.Select(s => new EmailSocialLink
+                {
+                    Platform = s.Platform,
+                    Label = s.Label,
+                    Url = s.Url
+                }).ToList()
+                : [],
             Theme = new MerchelloStoreEmailThemeSettings
             {
                 PrimaryColor = string.IsNullOrWhiteSpace(baseEmailTheme.PrimaryColor) ? "#007bff" : baseEmailTheme.PrimaryColor,

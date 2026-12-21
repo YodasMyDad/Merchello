@@ -29,6 +29,18 @@ internal static class MerchelloAIOutputSanitizer
     internal static string? MaskEmail(string? email) =>
         string.IsNullOrWhiteSpace(email) ? null : AbandonedCheckoutService.MaskEmail(email);
 
+    internal static string? FormatCustomerEmail(string? email, bool canReadCustomerPii)
+    {
+        if (string.IsNullOrWhiteSpace(email))
+        {
+            return null;
+        }
+
+        return canReadCustomerPii
+            ? WrapText(email)
+            : WrapText(MaskEmail(email));
+    }
+
     internal static string? RedactText(string? value)
     {
         if (value is null)

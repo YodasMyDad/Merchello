@@ -1,6 +1,9 @@
+@using Merchello.Core.Accounting.Models
 @using Merchello.Core.Email.Models
 @using Merchello.Core.Notifications.Order
+@using Merchello.Core.Shared.Helpers
 @using Merchello.Email.Extensions
+@using Merchello.Email.Services
 @model EmailModel<OrderStatusChangedNotification>
 @{
     var order = Model.Notification.Order;
@@ -10,11 +13,36 @@
         ? invoice.BillingAddress.Name
         : "there";
     var storeUrl = Model.Store.WebsiteUrl?.TrimEnd('/');
+    var orderStatusUrl = !string.IsNullOrWhiteSpace(Model.OrderStatusUrl)
+        ? Model.OrderStatusUrl
+        : StoreUrlHelper.TryBuildStorefrontUrl(storeUrl, "/checkout/order-lookup");
+
+    static string HumanizeOrderStatus(OrderStatus status) => status switch
+    {
+        OrderStatus.Pending => "Pending",
+        OrderStatus.AwaitingStock => "Awaiting Stock",
+        OrderStatus.ReadyToFulfill => "Ready to Fulfil",
+        OrderStatus.Processing => "Processing",
+        OrderStatus.PartiallyShipped => "Partially Shipped",
+        OrderStatus.Shipped => "Shipped",
+        OrderStatus.Completed => "Completed",
+        OrderStatus.Cancelled => "Cancelled",
+        OrderStatus.OnHold => "On Hold",
+        OrderStatus.FulfilmentFailed => "Fulfilment Failed",
+        _ => status.ToString()
+    };
+
+    var oldStatusLabel = HumanizeOrderStatus(Model.Notification.OldStatus);
+    var newStatusLabel = !string.IsNullOrWhiteSpace(order.CustomOrderStatus?.Name)
+        ? order.CustomOrderStatus.Name
+        : HumanizeOrderStatus(Model.Notification.NewStatus);
+    var hidePrices = invoice?.IsGift == true;
+    var mjml = Html.Mjml() as MjmlHelper;
 }
 
-@Html.Mjml().EmailStart(
-    $"Order #{orderNumber} Status Update",
-    $"Your order status is now {Model.Notification.NewStatus}")
+@(mjml != null
+    ? mjml.EmailStart($"Order #{orderNumber} Status Update", $"Your order status is now {newStatusLabel}", invoice?.Culture)
+    : Html.Mjml().EmailStart($"Order #{orderNumber} Status Update", $"Your order status is now {newStatusLabel}"))
 
 @Html.Mjml().Header(Model.Store)
 
@@ -24,7 +52,7 @@
     @Html.Mjml().Text($"Hi {customerName},")
     <mj-text>
       Your order <strong>#@orderNumber</strong> has been updated from
-      <strong>@Model.Notification.OldStatus</strong> to <strong>@Model.Notification.NewStatus</strong>.
+      <strong>@oldStatusLabel</strong> to <strong>@newStatusLabel</strong>.
     </mj-text>
     @if (!string.IsNullOrWhiteSpace(Model.Notification.Reason))
     {
@@ -39,16 +67,18 @@
 {
 <mj-section padding="0 20px">
   <mj-column>
-    @Html.Mjml().LineItemsTable(order.LineItems, invoice?.CurrencyCode, invoice?.CurrencySymbol)
+    @(mjml != null
+        ? mjml.LineItemsTable(order.LineItems, invoice?.CurrencyCode, invoice?.CurrencySymbol, hidePrices, invoice?.Culture)
+        : Html.Mjml().LineItemsTable(order.LineItems, invoice?.CurrencyCode, invoice?.CurrencySymbol))
   </mj-column>
 </mj-section>
 }
 
-@if (!string.IsNullOrWhiteSpace(storeUrl) && invoice != null)
+@if (!string.IsNullOrWhiteSpace(orderStatusUrl) && invoice != null)
 {
 <mj-section>
   <mj-column>
-    @Html.Mjml().Button("View Order", $"{storeUrl}/account/orders/{invoice.Id}")
+    @Html.Mjml().Button("View Order Status", orderStatusUrl)
   </mj-column>
 </mj-section>
 }

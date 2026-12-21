@@ -55,4 +55,10 @@ public class CalculateBasketParameters
     /// zero-total orders, or express checkout).
     /// </summary>
     public bool ClearPaymentMethodSelection { get; init; }
+
+    /// <summary>
+    /// Optional warehouse ID to resolve the origin tax address from when <see cref="Tax.Models.TaxCalculationSource.Origin"/>
+    /// is enabled (e.g., the selected Click &amp; Collect pickup warehouse).
+    /// </summary>
+    public Guid? OriginWarehouseIdOverride { get; init; }
 }

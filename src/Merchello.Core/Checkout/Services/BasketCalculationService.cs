@@ -19,6 +19,7 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Providers.Interfaces;
@@ -117,9 +118,19 @@ public class BasketCalculationService(
         basket.TaxEstimationReason = null;
 
         // Resolve warehouse ship-from origin address for external tax providers and origin-based tax calculation
+        var protectedData = basket.GetProtectedExtendedData();
+        Guid? effectiveOriginWarehouseId = parameters.OriginWarehouseIdOverride;
+        if (!effectiveOriginWarehouseId.HasValue &&
+            protectedData.TryGetValue(Constants.ExtendedDataKeys.PickupOriginWarehouseId, out var rawPickupOrigin) &&
+            Guid.TryParse(rawPickupOrigin, out var parsedPickupOrigin) &&
+            parsedPickupOrigin != Guid.Empty)
+        {
+            effectiveOriginWarehouseId = parsedPickupOrigin;
+        }
+
         var taxSource = effectiveSettings.TaxCalculationSource;
         var originAddress = await ResolveOriginTaxAddressAsync(
-            runtimeSettings?.DefaultWarehouseId,
+            effectiveOriginWarehouseId ?? runtimeSettings?.DefaultWarehouseId,
             effectiveSettings,
             cancellationToken,
             fallbackToDefaultCountry: taxSource == TaxCalculationSource.Origin);
@@ -140,7 +151,6 @@ public class BasketCalculationService(
 
         basket.Errors = basket.Errors.Where(error => !error.IsShippingError).ToList();
 
-        var protectedData = basket.GetProtectedExtendedData();
         var hasStoredRawShipping = TryGetProtectedDecimal(protectedData, Constants.ExtendedDataKeys.RawQuotedShippingAmount, out var storedRawShipping);
         var hasStoredRawTaxableShipping = TryGetProtectedDecimal(protectedData, Constants.ExtendedDataKeys.RawQuotedTaxableShippingAmount, out var storedRawTaxableShipping);
         var hasStoredAdjustedShipping = TryGetProtectedDecimal(protectedData, Constants.ExtendedDataKeys.RawQuotedShippingAdjustedAmount, out var storedAdjustedShipping);
@@ -157,8 +167,9 @@ public class BasketCalculationService(
         var hasDraftShippingOverride =
             protectedData.ContainsKey(Constants.ExtendedDataKeys.DraftOrderId) &&
             TryGetProtectedDecimal(protectedData, Constants.ExtendedDataKeys.DraftShippingAmount, out draftLockedShipping);
-        var effectiveShippingOverride = parameters.ShippingAmountOverride
-            ?? (hasDraftShippingOverride ? draftLockedShipping : (decimal?)null);
+        var effectiveShippingOverride = hasDraftShippingOverride
+            ? draftLockedShipping
+            : parameters.ShippingAmountOverride;
 
         decimal shippingCost;
         decimal taxableShippingCost;
@@ -952,6 +963,18 @@ public class BasketCalculationService(
             return (false, null);
         }
 
+        // Enforce GuestCheckoutPolicy.GuestOnly consistently with InvoiceService: physical baskets
+        // under GuestOnly never apply ambient Umbraco member TaxExempt status.
+        if (storeSettingsService != null && !protectedData.ContainsKey(Constants.ExtendedDataKeys.DraftOrderId))
+        {
+            var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+            if (runtimeSettings.Checkout.GuestCheckoutPolicy == GuestCheckoutPolicy.GuestOnly &&
+                !HasDigitalOrSubscriptionLineItems(basket))
+            {
+                return (false, null);
+            }
+        }
+
         var customer = await customerService.GetByIdAsync(basket.CustomerId.Value, cancellationToken);
         if (customer == null || !customer.TaxExempt || !customer.MemberKey.HasValue)
         {
@@ -961,6 +984,32 @@ public class BasketCalculationService(
         return (true, string.IsNullOrWhiteSpace(customer.TaxExemptionNumber)
             ? null
             : customer.TaxExemptionNumber.Trim());
+    }
+
+    private static bool HasDigitalOrSubscriptionLineItems(Basket basket)
+    {
+        foreach (var lineItem in basket.LineItems)
+        {
+            if (IsBooleanExtendedFlag(lineItem, Constants.ExtendedDataKeys.IsSubscription) ||
+                IsBooleanExtendedFlag(lineItem, "IsDigital"))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsBooleanExtendedFlag(LineItem lineItem, string key)
+    {
+        if (!lineItem.ExtendedData.TryGetValue(key, out var value))
+        {
+            return false;
+        }
+
+        var unwrapped = value.UnwrapJsonElement();
+        return unwrapped is true ||
+               (unwrapped is string s && bool.TryParse(s, out var parsed) && parsed);
     }
 
     private List<TaxableLineItem> StripEmbeddedHomeVatFromTaxableLineItems(
@@ -1298,8 +1347,15 @@ public class BasketCalculationService(
                 continue;
             }
 
-            lineItem.TaxRate = lineResult.TaxRate;
-            lineItem.IsTaxable = lineResult.IsTaxable;
+            // External tax providers (Stripe Tax, Avalara, TaxJar) return TaxRate = 0 on $0 upfront trial lines;
+            // preserve the pre-resolved catalog tax rate so SubscriptionCheckoutHandler provisions recurring billing with accurate tax.
+            var isZeroUpfrontTrialLine = lineItem.Amount == 0m &&
+                Subscriptions.Extensions.SubscriptionLineItemExtensions.IsZeroUpfrontTrialLine(lineItem);
+            if (!(isZeroUpfrontTrialLine && lineResult.TaxRate <= 0m && lineItem.TaxRate > 0m))
+            {
+                lineItem.TaxRate = lineResult.TaxRate;
+                lineItem.IsTaxable = lineResult.IsTaxable;
+            }
         }
     }
 
@@ -1355,6 +1411,15 @@ public class BasketCalculationService(
         protectedData[Constants.ExtendedDataKeys.RawQuotedShippingAdjustedAmount] = adjustedShipping.ToString("G29", CultureInfo.InvariantCulture);
         protectedData[Constants.ExtendedDataKeys.RawQuotedShippingContextSignature] = contextSignature;
         protectedData[Constants.ExtendedDataKeys.RawQuotedShippingIsExplicitSelection] = isExplicitSelection ? "true" : "false";
+        if (basket.EffectiveShippingTaxRate.HasValue)
+        {
+            protectedData[Constants.ExtendedDataKeys.EffectiveShippingTaxRate] =
+                basket.EffectiveShippingTaxRate.Value.ToString("G29", CultureInfo.InvariantCulture);
+        }
+        else
+        {
+            protectedData.Remove(Constants.ExtendedDataKeys.EffectiveShippingTaxRate);
+        }
         basket.SetProtectedExtendedData(protectedData);
     }
 
@@ -1365,7 +1430,8 @@ public class BasketCalculationService(
             | protectedData.Remove(Constants.ExtendedDataKeys.RawQuotedTaxableShippingAmount)
             | protectedData.Remove(Constants.ExtendedDataKeys.RawQuotedShippingAdjustedAmount)
             | protectedData.Remove(Constants.ExtendedDataKeys.RawQuotedShippingContextSignature)
-            | protectedData.Remove(Constants.ExtendedDataKeys.RawQuotedShippingIsExplicitSelection);
+            | protectedData.Remove(Constants.ExtendedDataKeys.RawQuotedShippingIsExplicitSelection)
+            | protectedData.Remove(Constants.ExtendedDataKeys.EffectiveShippingTaxRate);
         if (removed)
         {
             basket.SetProtectedExtendedData(protectedData);

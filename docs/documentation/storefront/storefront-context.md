@@ -28,7 +28,7 @@ await fetch('/api/merchello/storefront/currency', {
 });
 ```
 
-For single-request SPA/header bootstrap, call `GET /api/merchello/storefront/context` (`credentials: 'include'`; include `X-Merchello-Store` on multi-store sites) → `{ store: { id, storeKey, displayName, storeCurrencyCode, storeCurrencySymbol, pathPrefix }, country, regionCode, regionName, currency, displayPricesIncTax, isLoggedIn, memberEmail, culture, marketId, basket }` (see [Storefront & Basket REST API](../api/storefront-api.md) for all Storefront REST schemas).
+For single-request SPA/header bootstrap, call `GET /api/merchello/storefront/context` (`credentials: 'include'`; include `X-Merchello-Store` on multi-store sites) → `{ store: { id, storeKey, displayName, storeCurrencyCode, storeCurrencySymbol, pathPrefix }, country, regionCode, regionName, currency, displayPricesIncTax, isLoggedIn, memberEmail, culture, marketId, pendingDiscountCode, basket }` (see [Storefront & Basket REST API](../api/storefront-api.md) for all Storefront REST schemas).
 
 ## `IStorefrontContextService` in C# and Razor
 
@@ -42,8 +42,8 @@ Inject `IStorefrontContextService` in controllers/services or `@inject Merchello
 | `ExchangeRate` | `decimal` | Store-to-customer display rate (`1.0m` when same currency) |
 | `StoreCurrencyCode` | `string` | Store's base currency (e.g. `"GBP"`) |
 | `DisplayPricesIncTax` | `bool` | Whether storefront prices display tax-inclusive (`runtime.DisplayPricesIncTax \|\| CatalogPricesIncludeTax`) |
-| `CatalogPricesIncludeTax` | `bool` | Whether catalog prices are stored gross (`MerchelloStore.PricesIncludeTax`) |
-| `ShippingPricesIncludeTax` | `bool` | Whether shipping rates are stored gross (`MerchelloStore.ShippingPricesIncludeTax`) |
+| `CatalogPricesIncludeTax` | `bool` | Whether catalog prices are stored gross (`activeMarket.PricesIncludeTax ?? runtime.Merchello.PricesIncludeTax` — an active Market's tax-inclusivity setting overrides the store default) |
+| `ShippingPricesIncludeTax` | `bool` | Whether shipping rates are stored gross (`activeMarket.ShippingPricesIncludeTax ?? runtime.Merchello.ShippingPricesIncludeTax` — overridden by the active Market when configured) |
 | `TaxCountryCode`, `TaxRegionCode` | `string`, `string?` | Country and optional state/region used for tax lookups |
 | `IsShippingTaxable`, `ShippingTaxRate`, `ShippingTaxMode` | `bool`, `decimal?`, `ShippingTaxMode` | Resolved via `ITaxProviderManager.GetShippingTaxConfigurationAsync()` (`NotTaxed`, `FixedRate`, `Proportional`, `ProviderCalculated`) |
 
@@ -58,22 +58,28 @@ Location resolution priority (cached in `HttpContext.Items`): (1) same-request `
 
 | Method | Return Type | Purpose |
 |--------|-------------|---------|
+| `SetShippingCountry(countryCode, regionCode?, currencyCodeOverride?)` | `void` | Writes shipping country/region (and optional explicit currency) cookies and clears per-request cache |
+| `ResolveCurrencyForCountryAsync(countryCode, ct)` | `StorefrontCurrency` | Resolves the target currency for a country (active Market currency → country-to-currency mapping → store currency fallback) without writing cookies |
 | `GetCurrencyAsync(ct)` | `StorefrontCurrency` | `CurrencyCode`, `CurrencySymbol`, `DecimalPlaces` (override → `Merchello.Currency` cookie → `StoreCurrencyCode`) |
 | `SetCurrency(currencyCode)` | `void` | Override currency independently of country (writes cookie, clears per-request cache) |
 | `GetExchangeRateAsync(ct)` | `decimal` | Store-to-customer exchange rate (`1.0m` if same/unavailable) |
 | `ConvertToCustomerCurrencyAsync(amount, ct)` | `decimal` | Converts (`amount * rate`) and rounds via `ICurrencyService.Round()` |
 | `GetCurrencyContextAsync(ct)` | `StorefrontCurrencyContext` | `CurrencyCode`, `CurrencySymbol`, `DecimalPlaces`, `ExchangeRate`, `StoreCurrencyCode` |
-| `GetProductAvailabilityAsync` / `GetProductAvailabilityForLocationAsync` / `CanShipToCustomerAsync` / `GetBasketAvailabilityAsync` | `ProductLocationAvailability` / `bool` / `BasketAvailability` | Location-aware shipping + stock checks ([Product Availability](./product-availability.md)) |
+| `GetDisplayContextForLocationAsync(countryCode, regionCode?, ct)` | `StorefrontDisplayContext` | Builds a complete display context (shipping tax config + Market tax inclusivity) for an explicit destination country/region |
+| `GetProductAvailabilityAsync` / `GetProductsAvailabilityAsync` / `GetProductAvailabilityForLocationAsync` | `ProductLocationAvailability` / `Dictionary<Guid, ProductLocationAvailability>` | Single-product, batch multi-variant, or explicit-location availability checks ([Product Availability](./product-availability.md)) |
+| `CanShipToCustomerAsync` / `GetBasketAvailabilityAsync` | `bool` / `BasketLocationAvailability` | Location-aware shipping reachability and whole-basket availability checks ([Product Availability](./product-availability.md)) |
 
 ## Cookies Reference
 
-| Cookie (`Constants.Cookies`) | Purpose | Multi-Store Non-Default Name | Default Flags (30-day expiry) |
-|------------------------------|---------|------------------------------|-------------------------------|
-| `Merchello.ShippingCountry` | Selected ISO country code | `Merchello.ShippingCountry_{storeKey}` | `HttpOnly = false`, `Secure = true`, `SameSite = Lax` |
-| `Merchello.ShippingRegion` | Selected state/region code (deleted when cleared) | `Merchello.ShippingRegion_{storeKey}` | `HttpOnly = false`, `Secure = true`, `SameSite = Lax` |
-| `Merchello.Currency` | Selected ISO 4217 currency code | `Merchello.Currency_{storeKey}` | `HttpOnly = false`, `Secure = true`, `SameSite = Lax` |
-| `MerchBasketId` | Links anonymous visitor to a persisted basket | `MerchBasketId_{storeKey}` | `HttpOnly = true`, `Secure = true`, `SameSite = Lax` |
-| `Merchello.ConfirmationToken` | Signed order receipt cookie | `Merchello.ConfirmationToken_{storeKey}` | `HttpOnly = true`, `Secure = true`, `SameSite = Strict` |
+| Cookie (`Constants.Cookies`) | Purpose | Multi-Store Non-Default Name | Default Flags |
+|------------------------------|---------|------------------------------|---------------|
+| `Merchello.ShippingCountry` | Selected ISO country code | `Merchello.ShippingCountry_{storeKey}` | `HttpOnly = false`, `Secure = true`, `SameSite = Lax`, 30 days |
+| `Merchello.ShippingRegion` | Selected state/region code (deleted when cleared) | `Merchello.ShippingRegion_{storeKey}` | `HttpOnly = false`, `Secure = true`, `SameSite = Lax`, 30 days |
+| `Merchello.Currency` | Selected ISO 4217 currency code | `Merchello.Currency_{storeKey}` | `HttpOnly = false`, `Secure = true`, `SameSite = Lax`, 30 days |
+| `MerchBasketId` | Links anonymous visitor to a persisted basket | `MerchBasketId_{storeKey}` | `HttpOnly = true`, `Secure = true`, `SameSite = Lax`, 30 days |
+| `Merchello.ConfirmationToken` | Signed order receipt cookie | `Merchello.ConfirmationToken_{storeKey}` | `HttpOnly = true`, `Secure = true`, `SameSite = Strict`, 30 days |
+| `Merchello.PendingDiscount` | DataProtection-signed pending discount code captured from shareable discount links | `Merchello.PendingDiscount_{storeKey}` | `HttpOnly = true`, `SameSite = Lax`, `IsEssential = true`, 7 days |
+| `Merchello.Attribution` | DataProtection-signed UTM, click ID (`gclid`/`fbclid`/etc.), and landing-page order attribution | `Merchello.Attribution_{storeKey}` | `HttpOnly = true`, `SameSite = Lax`, `IsEssential = false`, 30 days |
 
 Single-store installations and the default store (`default`) keep exact legacy cookie names; non-default stores automatically append `_{storeKey}` via `StorefrontCookieHelper.ResolveCookieName` so shared-host path-prefix storefronts (`/uk`, `/eu`) never collide ([Multi-Store Storefront, Routing & Checkout](../global-commerce/multi-store-storefront.md)). For split-origin SPAs, override `SameSite`, `Domain`, and `Path` globally via `Merchello:Cookies` in `appsettings.json` (`"SameSite": "None"` enforces `Secure = true` and aligns `SessionOptions.Cookie`; see [Headless & SPA Guide](../getting-started/headless-spa-guide.md)).
 
