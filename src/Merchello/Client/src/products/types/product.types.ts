@@ -342,6 +342,12 @@ export interface ShippingOptionExclusionDto {
   name?: string;
   warehouseName?: string;
   providerKey?: string;
+  daysFrom?: number;
+  daysTo?: number;
+  isNextDay?: boolean;
+  fixedCost?: number | null;
+  destinationSummary?: string | null;
+  isEnabled?: boolean;
   /** True when ALL variants have this option excluded */
   isExcluded: boolean;
   /** True when SOME (but not all) variants have this excluded - show indeterminate checkbox */

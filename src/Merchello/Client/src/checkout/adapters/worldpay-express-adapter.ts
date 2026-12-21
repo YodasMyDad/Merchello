@@ -469,6 +469,11 @@ async function renderGooglePay(
         };
         if (!isDigitalOnly) {
           paymentDataRequest.callbackIntents = ["SHIPPING_ADDRESS", "SHIPPING_OPTION"];
+          if (Array.isArray(config.allowedShippingCountries) && config.allowedShippingCountries.length > 0) {
+            paymentDataRequest.shippingAddressParameters = {
+              allowedCountryCodes: config.allowedShippingCountries,
+            };
+          }
         }
 
         const paymentData = await client.loadPaymentData(paymentDataRequest);

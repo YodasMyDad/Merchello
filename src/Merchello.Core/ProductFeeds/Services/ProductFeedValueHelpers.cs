@@ -100,7 +100,7 @@ public static partial class ProductFeedValueHelpers
         }
 
         var eligibleWarehouseIds = rootWarehouses
-            .Where(prw => prw.Warehouse != null && prw.Warehouse.CanServeRegion(countryCode, null))
+            .Where(prw => prw.Warehouse != null && prw.Warehouse.CanServeCountry(countryCode))
             .Select(prw => prw.WarehouseId)
             .ToHashSet();
 
@@ -227,16 +227,30 @@ public static partial class ProductFeedValueHelpers
 
         var allowedWarehouseIds = runContext?.GetState<HashSet<Guid>>(AllowedWarehouseIdsStateKey);
         var relevantWarehouses = ResolveRelevantProductWarehousesCore(product, root, countryCode, scopeToTargetCountry, allowedWarehouseIds);
-        if (relevantWarehouses.Count == 0 &&
-            allowedWarehouseIds != null &&
-            (allowedWarehouseIds.Count == 0 ||
-             product.ProductWarehouses.Count > 0 ||
-             (root.ProductRootWarehouses.Count > 0 && !root.ProductRootWarehouses.Any(prw => allowedWarehouseIds.Contains(prw.WarehouseId)))))
+        if (relevantWarehouses.Count == 0)
         {
-            return 0;
+            if (allowedWarehouseIds != null &&
+                (allowedWarehouseIds.Count == 0 ||
+                 product.ProductWarehouses.Count > 0 ||
+                 (root.ProductRootWarehouses.Count > 0 && !root.ProductRootWarehouses.Any(prw => allowedWarehouseIds.Contains(prw.WarehouseId)))))
+            {
+                return 0;
+            }
+
+            var scopedRootWarehouses = allowedWarehouseIds != null
+                ? root.ProductRootWarehouses.Where(prw => allowedWarehouseIds.Contains(prw.WarehouseId))
+                : root.ProductRootWarehouses;
+            if (scopeToTargetCountry &&
+                !string.IsNullOrWhiteSpace(countryCode) &&
+                scopedRootWarehouses.Any(prw => prw.Warehouse != null && prw.Warehouse.ServiceRegions.Count > 0))
+            {
+                return 0;
+            }
+
+            return null;
         }
 
-        if (relevantWarehouses.Count == 0 || relevantWarehouses.Any(w => !w.TrackStock))
+        if (relevantWarehouses.Any(w => !w.TrackStock))
         {
             return null;
         }
@@ -347,7 +361,7 @@ public static partial class ProductFeedValueHelpers
             scopedRootWarehouses.Count > 0)
         {
             var matching = scopedRootWarehouses
-                .Where(prw => prw.Warehouse != null && prw.Warehouse.CanServeRegion(countryCode, null))
+                .Where(prw => prw.Warehouse != null && prw.Warehouse.CanServeCountry(countryCode))
                 .Select(prw => prw.WarehouseId)
                 .ToHashSet();
 

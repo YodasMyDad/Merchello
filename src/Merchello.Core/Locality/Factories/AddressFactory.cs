@@ -38,7 +38,7 @@ public class AddressFactory
             CountyState = new CountyState
             {
                 Name = countyState,
-                RegionCode = regionCode ?? countyState
+                RegionCode = !string.IsNullOrWhiteSpace(regionCode) ? regionCode : countyState
             },
             Phone = phone,
             Email = email

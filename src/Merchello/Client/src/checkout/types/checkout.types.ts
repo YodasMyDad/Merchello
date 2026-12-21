@@ -399,6 +399,7 @@ export interface ExpressCheckoutConfigDto {
   basketId?: string;
   isDigitalOnly?: boolean;
   requiresShipping?: boolean;
+  allowedShippingCountries?: string[] | null;
   layout?: ExpressCheckoutLayout | string | null;
 }
 

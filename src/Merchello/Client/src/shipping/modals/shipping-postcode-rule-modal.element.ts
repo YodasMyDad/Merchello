@@ -5,6 +5,7 @@ import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getCurrencySymbol, getStoreSettings } from "@api/store-settings.js";
+import { getCurrencyStep } from "@shared/utils/formatting.js";
 import type { CreateShippingPostcodeRuleDto, PostcodeMatchType, PostcodeRuleAction } from "@shipping/types/shipping.types.js";
 import type { ShippingPostcodeRuleModalData, ShippingPostcodeRuleModalValue } from "@shipping/modals/shipping-postcode-rule-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
@@ -98,6 +99,17 @@ export class MerchelloShippingPostcodeRuleModalElement extends UmbModalBaseEleme
         selected: c.code === this._countryCode
       });
     });
+
+    if (
+      this._countryCode &&
+      !this._countries.some((c) => c.code.toUpperCase() === this._countryCode.toUpperCase())
+    ) {
+      options.push({
+        name: this.data?.rule?.countryDisplay || this._countryCode,
+        value: this._countryCode,
+        selected: true,
+      });
+    }
 
     return options;
   }
@@ -209,11 +221,11 @@ export class MerchelloShippingPostcodeRuleModalElement extends UmbModalBaseEleme
       return;
     }
 
-    if (this._action === "Surcharge" && this._surcharge <= 0) {
+    if (this._action === "Surcharge" && this._surcharge < 0) {
       this.#notificationContext?.peek("warning", {
         data: {
           headline: localizeTerm(this, "merchelloShipping_validation", "Validation"),
-          message: localizeTerm(this, "merchelloShipping_surchargeGreaterThanZero", "Surcharge must be greater than 0"),
+          message: localizeTerm(this, "merchelloShipping_surchargeNonNegative", "Surcharge must be 0 or greater"),
         },
       });
       return;
@@ -352,8 +364,8 @@ export class MerchelloShippingPostcodeRuleModalElement extends UmbModalBaseEleme
                       id="surcharge"
                       label=${localizeTerm(this, "merchelloShipping_surchargeAmount", "Surcharge Amount")}
                       type="number"
-                      step="0.01"
-                      min="0.01"
+                      step=${getCurrencyStep()}
+                      min="0"
                       .value=${this._surcharge.toString()}
                       @input=${(e: InputEvent) => (this._surcharge = parseFloat((e.target as HTMLInputElement).value) || 0)}
                       placeholder="0.00"

@@ -240,8 +240,6 @@ public static class LocalityData
                 ["A"] = "Alicante",
                 ["AB"] = "Albacete",
                 ["AL"] = "Almería",
-                ["AN"] = "Andalucìa",
-                ["AR"] = "Aragòn",
                 ["AV"] = "Ávila",
                 ["B"] = "Barcelona",
                 ["BA"] = "Badajoz",
@@ -251,7 +249,6 @@ public static class LocalityData
                 ["CA"] = "Cádiz",
                 ["CC"] = "Cáceres",
                 ["CE"] = "Ceuta",
-                ["CN"] = "Canarias",
                 ["CO"] = "Córdoba",
                 ["CR"] = "Ciudad Real",
                 ["CS"] = "Castellón/Castelló",
@@ -309,7 +306,7 @@ public static class LocalityData
                 ["PR"] = "El Progreso",
                 ["QC"] = "Quiché",
                 ["QZ"] = "Quetzaltenango",
-                ["Re"] = "Retalhuleu",
+                ["RE"] = "Retalhuleu",
                 ["SA"] = "Sacatepéquez",
                 ["SM"] = "San Marcos",
                 ["SO"] = "Sololá",
@@ -317,10 +314,6 @@ public static class LocalityData
                 ["SU"] = "Suchitepéquez",
                 ["TO"] = "Totonicapán",
                 ["ZA"] = "Zacapa"
-            },
-            ["HK"] = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-            {
-                ["HK"] = "Hong Kong"
             },
             ["ID"] = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
@@ -970,7 +963,7 @@ public static class LocalityData
                 ["TX"] = "Texas",
                 ["UT"] = "Utah",
                 ["VA"] = "Virginia",
-                ["VI"] = "Virgin Islands",
+                ["VI"] = "U.S. Virgin Islands",
                 ["VT"] = "Vermont",
                 ["WA"] = "Washington",
                 ["WI"] = "Wisconsin",

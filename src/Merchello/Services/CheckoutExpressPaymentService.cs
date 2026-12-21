@@ -787,7 +787,8 @@ public class CheckoutExpressPaymentService(
                     },
                     cancellationToken);
 
-                if (!groupingResult.Success || groupingResult.Groups.Count == 0)
+                var hasUnshippableGroup = groupingResult.Groups.Any(g => g.AvailableShippingOptions.Count == 0);
+                if (!groupingResult.Success || groupingResult.Groups.Count == 0 || hasUnshippableGroup)
                 {
                     string errorMessage;
                     string? errorCode = null;
@@ -807,14 +808,17 @@ public class CheckoutExpressPaymentService(
 
                         errorMessage = nonStockErrors.Count > 0
                             ? string.Join(" ", nonStockErrors)
-                            : "Unable to calculate shipping for your address. Please try a different address or use standard checkout.";
+                            : hasUnshippableGroup
+                                ? "We cannot ship to your selected address. Please choose a different shipping address."
+                                : "Unable to calculate shipping for your address. Please try a different address or use standard checkout.";
                     }
 
                     logger.LogWarning(
-                        "Express checkout: Order grouping failed for basket {BasketId}. Stock errors: {StockErrorCount}, Other errors: {OtherErrorCount}. Address not persisted.",
+                        "Express checkout: Order grouping failed for basket {BasketId}. Stock errors: {StockErrorCount}, Other errors: {OtherErrorCount}, Empty option groups: {HasUnshippableGroup}. Address not persisted.",
                         basket.Id,
                         groupingResult.StockErrors.Count,
-                        groupingResult.Errors.Count - groupingResult.StockErrors.Count);
+                        groupingResult.Errors.Count - groupingResult.StockErrors.Count,
+                        hasUnshippableGroup);
 
                     if (isSessionBoundPreConfirmedToken)
                     {
@@ -868,18 +872,22 @@ public class CheckoutExpressPaymentService(
                          existingSession.SelectedShippingOptions.Values.All(v =>
                              !Core.Shipping.Extensions.SelectionKeyExtensions.TryParseLocalPickup(v, out _)))
                 {
-                    shippingSelections = existingSession.SelectedShippingOptions;
+                    var allExistingValid = groupingResult.Groups.All(group =>
+                        existingSession.SelectedShippingOptions.TryGetValue(group.GroupId, out var existingKey) &&
+                        group.AvailableShippingOptions.Any(o => string.Equals(o.SelectionKey, existingKey, StringComparison.OrdinalIgnoreCase)));
 
-                    logger.LogInformation(
-                        "Express checkout: Using {Count} existing shipping selections from session for basket {BasketId}",
-                        shippingSelections.Count,
-                        basket.Id);
-
-                    var currentGroupIds = groupingResult.Groups.Select(g => g.GroupId).ToHashSet();
-                    if (!shippingSelections.Keys.All(k => currentGroupIds.Contains(k)))
+                    if (allExistingValid && existingSession.SelectedShippingOptions.Count == groupingResult.Groups.Count)
+                    {
+                        shippingSelections = new Dictionary<Guid, string>(existingSession.SelectedShippingOptions);
+                        logger.LogInformation(
+                            "Express checkout: Using {Count} existing shipping selections from session for basket {BasketId}",
+                            shippingSelections.Count,
+                            basket.Id);
+                    }
+                    else
                     {
                         logger.LogInformation(
-                            "Express checkout: Existing shipping selections don't match current groups for basket {BasketId}. Auto-selecting.",
+                            "Express checkout: Existing shipping selections are invalid or incomplete for wallet destination on basket {BasketId}. Auto-selecting.",
                             basket.Id);
                         shippingSelections = ShippingAutoSelector.SelectOptions(groupingResult.Groups);
                     }
@@ -894,7 +902,7 @@ public class CheckoutExpressPaymentService(
                         basket.Id);
                 }
 
-                if (shippingSelections.Count == 0)
+                if (shippingSelections.Count != groupingResult.Groups.Count)
                 {
                     logger.LogWarning(
                         "Express checkout: No shipping options available for basket {BasketId}. Address not persisted.",
@@ -1720,6 +1728,9 @@ public class CheckoutExpressPaymentService(
             cancellationToken);
 
         var requiresShipping = guardService.BasketRequiresShipping(basket);
+        var allowedShippingCountries = requiresShipping
+            ? await GetAllowedShippingCountryCodesAsync(cancellationToken)
+            : null;
         var config = new ExpressCheckoutConfigDto
         {
             Currency = amounts.Currency,
@@ -1732,6 +1743,7 @@ public class CheckoutExpressPaymentService(
             RequiresShipping = requiresShipping,
             IsDigitalOnly = !requiresShipping,
             Layout = expressLayout,
+            AllowedShippingCountries = allowedShippingCountries,
             Methods = []
         };
 
@@ -1778,6 +1790,9 @@ public class CheckoutExpressPaymentService(
                   ?? settings.Value.DefaultShippingCountry
                   ?? Constants.FallbackCountryCode);
         var requiresShipping = guardService.BasketRequiresShipping(basket);
+        var allowedShippingCountries = requiresShipping
+            ? await GetAllowedShippingCountryCodesAsync(ct)
+            : null;
 
         var config = new ExpressCheckoutConfigDto
         {
@@ -1791,6 +1806,7 @@ public class CheckoutExpressPaymentService(
             RequiresShipping = requiresShipping,
             IsDigitalOnly = !requiresShipping,
             Layout = expressLayout,
+            AllowedShippingCountries = allowedShippingCountries,
             Methods = []
         };
 
@@ -1800,6 +1816,27 @@ public class CheckoutExpressPaymentService(
         }
 
         return config;
+    }
+
+    private async Task<List<string>?> GetAllowedShippingCountryCodesAsync(CancellationToken ct)
+    {
+        var countries = await checkoutService.GetAvailableCountriesAsync(
+            new GetAvailableShippingCountriesParameters(),
+            ct);
+        if (countries is not { Count: > 0 })
+        {
+            return null;
+        }
+
+        var codes = countries
+            .Select(c => c.Code?.Trim().ToUpperInvariant())
+            .Where(c => !string.IsNullOrWhiteSpace(c) && c!.Length == 2 && c.All(char.IsAsciiLetter))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(c => c, StringComparer.OrdinalIgnoreCase)
+            .Cast<string>()
+            .ToList();
+
+        return codes.Count > 0 ? codes : null;
     }
 
     /// <inheritdoc />
@@ -1971,12 +2008,35 @@ public class CheckoutExpressPaymentService(
                 Session = tempSession
             },
             cancellationToken);
+        var hasPhysicalItems = guardService.BasketRequiresShipping(basket);
+        if (hasPhysicalItems &&
+            (!groupingResult.Success ||
+             groupingResult.Groups.Count == 0 ||
+             groupingResult.Groups.Any(g => g.AvailableShippingOptions.Count == 0)))
+        {
+            var errorMessage = groupingResult.Errors.Count > 0
+                ? string.Join(" ", groupingResult.Errors)
+                : "We cannot ship to your selected address. Please choose a different shipping address.";
+            logger.LogWarning(
+                "CreateExpressPaymentIntent rejected for basket {BasketId} to {Country}/{Region}: {Error}",
+                basket.Id,
+                shippingAddress.CountryCode,
+                shippingAddress.CountyState?.RegionCode,
+                errorMessage);
+
+            return CheckoutApiResult.BadRequest(new ExpressPaymentIntentResponseDto
+            {
+                Success = false,
+                ErrorMessage = errorMessage
+            });
+        }
+
         if (groupingResult.Success && groupingResult.Groups.Count > 0)
         {
             Dictionary<Guid, string> shippingSelections;
+            var autoSelections = ShippingAutoSelector.SelectOptions(groupingResult.Groups);
             if (!string.IsNullOrWhiteSpace(request.SelectedShippingKey))
             {
-                var autoSelections = ShippingAutoSelector.SelectOptions(groupingResult.Groups);
                 shippingSelections = new Dictionary<Guid, string>();
                 foreach (var group in groupingResult.Groups)
                 {
@@ -1999,9 +2059,14 @@ public class CheckoutExpressPaymentService(
             }
             else
             {
-                shippingSelections = existingSession.SelectedShippingOptions.Count > 0
-                    ? existingSession.SelectedShippingOptions
-                    : ShippingAutoSelector.SelectOptions(groupingResult.Groups);
+                var allExistingValid = existingSession.SelectedShippingOptions.Count == groupingResult.Groups.Count &&
+                    groupingResult.Groups.All(group =>
+                        existingSession.SelectedShippingOptions.TryGetValue(group.GroupId, out var existingKey) &&
+                        group.AvailableShippingOptions.Any(o => string.Equals(o.SelectionKey, existingKey, StringComparison.OrdinalIgnoreCase)));
+
+                shippingSelections = allExistingValid
+                    ? new Dictionary<Guid, string>(existingSession.SelectedShippingOptions)
+                    : autoSelections;
             }
 
             estimatedShipping = ShippingAutoSelector.CalculateCombinedTotal(

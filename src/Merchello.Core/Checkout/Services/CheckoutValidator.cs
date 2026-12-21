@@ -61,33 +61,67 @@ public partial class CheckoutValidator(
         if (localityCatalog != null)
         {
             if (request.BillingAddress != null &&
-                !string.IsNullOrWhiteSpace(request.BillingAddress.CountryCode) &&
-                string.IsNullOrWhiteSpace(request.BillingAddress.RegionCode) &&
-                string.IsNullOrWhiteSpace(request.BillingAddress.CountyState))
+                !string.IsNullOrWhiteSpace(request.BillingAddress.CountryCode))
             {
-                var billingRegions = await localityCatalog.GetRegionsAsync(request.BillingAddress.CountryCode, ct);
-                if (billingRegions.Count > 0)
-                {
-                    errors["billing.regionCode"] = "State or region is required.";
-                }
+                await ValidateSubdivisionAsync(request.BillingAddress, "billing", errors, ct);
             }
 
             if (!request.IsLocalPickup &&
                 !request.ShippingSameAsBilling &&
                 request.ShippingAddress != null &&
-                !string.IsNullOrWhiteSpace(request.ShippingAddress.CountryCode) &&
-                string.IsNullOrWhiteSpace(request.ShippingAddress.RegionCode) &&
-                string.IsNullOrWhiteSpace(request.ShippingAddress.CountyState))
+                !string.IsNullOrWhiteSpace(request.ShippingAddress.CountryCode))
             {
-                var shippingRegions = await localityCatalog.GetRegionsAsync(request.ShippingAddress.CountryCode, ct);
-                if (shippingRegions.Count > 0)
-                {
-                    errors["shipping.regionCode"] = "State or region is required.";
-                }
+                await ValidateSubdivisionAsync(request.ShippingAddress, "shipping", errors, ct);
             }
         }
 
         return errors;
+    }
+
+    private async Task ValidateSubdivisionAsync(
+        AddressDto address,
+        string prefix,
+        Dictionary<string, string> errors,
+        CancellationToken ct)
+    {
+        var regions = await localityCatalog!.GetRegionsAsync(address.CountryCode!.Trim(), ct);
+        if (regions.Count == 0)
+        {
+            return;
+        }
+
+        var rawCode = address.RegionCode?.Trim();
+        var rawName = address.CountyState?.Trim();
+        if (string.IsNullOrWhiteSpace(rawCode) && string.IsNullOrWhiteSpace(rawName))
+        {
+            errors[$"{prefix}.regionCode"] = "State or region is required.";
+            return;
+        }
+
+        var matched = !string.IsNullOrWhiteSpace(rawCode)
+            ? regions.FirstOrDefault(r =>
+                string.Equals(r.RegionCode, rawCode, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(r.Name, rawCode, StringComparison.OrdinalIgnoreCase))
+            : null;
+
+        matched ??= !string.IsNullOrWhiteSpace(rawName)
+            ? regions.FirstOrDefault(r =>
+                string.Equals(r.RegionCode, rawName, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(r.Name, rawName, StringComparison.OrdinalIgnoreCase))
+            : null;
+
+        if (matched == null)
+        {
+            errors[$"{prefix}.regionCode"] = "Please select a valid state or region.";
+            return;
+        }
+
+        // Normalize canonical subdivision code so downstream tax, shipping, and exclusion checks match reliably.
+        address.RegionCode = matched.RegionCode;
+        if (string.IsNullOrWhiteSpace(address.CountyState))
+        {
+            address.CountyState = matched.Name;
+        }
     }
 
     private Dictionary<string, string> ValidateAddressRequestCore(

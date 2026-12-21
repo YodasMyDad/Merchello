@@ -912,8 +912,9 @@ public class ShippingQuoteService(
         HashSet<string> enabledProviderKeys,
         HashSet<Guid>? allowedWarehouseIds)
     {
-        // Get allowed shipping options based on product restrictions, filtering out disabled providers and disallowed store warehouses
+        // Get allowed shipping options based on product restrictions, filtering out disabled options, disabled providers, and disallowed store warehouses
         var allowedOptions = product.GetAllowedShippingOptions()
+            .Where(o => o.IsEnabled)
             .Where(o => allowedWarehouseIds == null || allowedWarehouseIds.Contains(o.WarehouseId))
             .Where(o => string.Equals(o.ProviderKey, "flat-rate", StringComparison.OrdinalIgnoreCase) ||
                         enabledProviderKeys.Contains(o.ProviderKey));
@@ -947,8 +948,8 @@ public class ShippingQuoteService(
                 var usesLiveRates = usesLiveRatesLookup.GetValueOrDefault(option.ProviderKey, false);
 
                 // For live-rate providers, they're available if the warehouse can ship to the region
-                // For local-rate providers, they need a destination cost OR price/quantity tier configured
-                var hasTierRates = option.PriceTiers.Count > 0 || option.QuantityTiers.Count > 0;
+                // For local-rate providers, they need a destination cost OR a price/quantity tier matching this destination
+                var hasTierRates = HasTierMatchingDestination(option, countryCode, regionCode);
                 var canShipToDestination = !isExcludedForDestination && (usesLiveRates
                     ? canShip  // Live-rate providers calculate costs at runtime
                     : canShip && (destinationCost.HasValue || hasTierRates));  // Local-rate providers need cost or tier configured
@@ -1079,5 +1080,40 @@ public class ShippingQuoteService(
             string s => bool.TryParse(s, out var parsed) && parsed,
             _ => false
         };
+    }
+
+    private static bool HasTierMatchingDestination(ShippingOption option, string countryCode, string? regionCode)
+    {
+        if (option.PriceTiers.Count == 0 && option.QuantityTiers.Count == 0)
+        {
+            return false;
+        }
+
+        var normalizedCountry = countryCode.Trim();
+        var normalizedRegion = string.IsNullOrWhiteSpace(regionCode) ? null : regionCode.Trim();
+
+        static bool MatchesLocation(string tierCountry, string? tierRegion, string destCountry, string? destRegion)
+        {
+            if (tierCountry == "*")
+            {
+                return true;
+            }
+
+            if (!string.Equals(tierCountry, destCountry, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(tierRegion))
+            {
+                return true;
+            }
+
+            return !string.IsNullOrWhiteSpace(destRegion) &&
+                   string.Equals(tierRegion.Trim(), destRegion, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return option.PriceTiers.Any(t => MatchesLocation(t.CountryCode, t.RegionCode, normalizedCountry, normalizedRegion)) ||
+               option.QuantityTiers.Any(t => MatchesLocation(t.CountryCode, t.RegionCode, normalizedCountry, normalizedRegion));
     }
 }

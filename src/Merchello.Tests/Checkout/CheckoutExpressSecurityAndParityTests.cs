@@ -10,7 +10,16 @@ using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.ExchangeRates.Models;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
+using Merchello.Core.Caching.Models;
+using Merchello.Core.Caching.Services;
+using Merchello.Core.Caching.Services.Interfaces;
+using Merchello.Core.Data;
 using Merchello.Core.Locality.Factories;
+using Merchello.Core.Locality.Services;
+using Merchello.Core.Warehouses.Services;
+using Microsoft.Extensions.DependencyInjection;
+using Umbraco.Cms.Core.Cache;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Payments.Dtos;
@@ -1595,7 +1604,8 @@ public class CheckoutExpressSecurityAndParityTests : IClassFixture<ServiceTestFi
         IMerchelloStoreSettingsService? storeSettingsService = null,
         ITaxService? taxService = null,
         ITaxOrchestrationService? taxOrchestrationService = null,
-        IMemberManager? memberManager = null)
+        IMemberManager? memberManager = null,
+        ICheckoutService? checkoutService = null)
     {
         var guardService = CreateGuardService(memberManager);
         return new CheckoutExpressPaymentService(
@@ -1603,7 +1613,7 @@ public class CheckoutExpressSecurityAndParityTests : IClassFixture<ServiceTestFi
             _paymentService,
             _savedPaymentMethodService,
             invoiceService ?? _invoiceService,
-            _checkoutService,
+            checkoutService ?? _checkoutService,
             _checkoutSessionService,
             basketCalculationService ?? _fixture.GetService<IBasketCalculationService>(),
             _customerService,
@@ -1933,7 +1943,7 @@ public class CheckoutExpressSecurityAndParityTests : IClassFixture<ServiceTestFi
         {
             ProviderAlias = "stripe",
             MethodAlias = "applepay",
-            CountryCode = "US",
+            CountryCode = "GB",
             AcceptedTerms = true
         });
         intentResult.StatusCode.ShouldBe(200);
@@ -1946,6 +1956,123 @@ public class CheckoutExpressSecurityAndParityTests : IClassFixture<ServiceTestFi
         var savedSession = await _checkoutSessionService.GetSessionAsync(basket.Id);
         savedSession.ActiveExpressOrderId.ShouldBe("pi_bound_123");
         savedSession.ActiveExpressOrderProvider.ShouldBe("stripe");
+    }
+
+    [Fact]
+    public async Task ExpressCheckout_ExposesAllowedShippingCountries_AndRejectsUnserviceableDestination()
+    {
+        var providerMock = new Mock<IPaymentProvider>();
+        providerMock.SetupGet(x => x.Metadata).Returns(new PaymentProviderMetadata
+        {
+            Alias = "stripe",
+            DisplayName = "Stripe"
+        });
+        providerMock.Setup(x => x.GetAvailablePaymentMethods()).Returns(
+        [
+            new PaymentMethodDefinition
+            {
+                Alias = "applepay",
+                DisplayName = "Apple Pay",
+                IntegrationType = PaymentIntegrationType.Widget,
+                IsExpressCheckout = true
+            }
+        ]);
+        _fixture.PaymentProviderManagerMock
+            .Setup(x => x.GetProviderAsync("stripe", true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredPaymentProvider(providerMock.Object, new PaymentProviderSetting
+            {
+                ProviderAlias = "stripe",
+                DisplayName = "Stripe",
+                IsEnabled = true
+            }));
+        _fixture.PaymentProviderManagerMock
+            .Setup(x => x.GetExpressCheckoutMethodsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                new PaymentMethodDto
+                {
+                    ProviderAlias = "stripe",
+                    MethodAlias = "applepay",
+                    DisplayName = "Apple Pay",
+                    MethodType = "ApplePay",
+                    IsExpressCheckout = true
+                }
+            ]);
+
+        // SeedCheckoutBasketAsync creates a GB-only warehouse
+        var (basket, session) = await SeedCheckoutBasketAsync("SKU-EXP-UNSERV", 40m);
+        await PersistBasketAndSessionAsync(basket, session);
+
+        var cacheService = new CacheService(
+            new AppCaches(
+                new ObjectCacheAppCache(),
+                NoAppCache.Instance,
+                new IsolatedCaches(_ => new ObjectCacheAppCache())),
+            Options.Create(new CacheOptions { DefaultTtlSeconds = 300 }));
+        var realLocationsService = new LocationsService(
+            _fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>(),
+            new DefaultLocalityCatalog(cacheService),
+            cacheService);
+        using var scope = _fixture.CreateScope();
+        var realCheckoutService = ActivatorUtilities.CreateInstance<CheckoutService>(scope.ServiceProvider, realLocationsService);
+
+        var storefrontContextMock = new Mock<IStorefrontContextService>();
+        storefrontContextMock
+            .Setup(x => x.GetDisplayContextAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StorefrontDisplayContext(
+                CurrencyCode: "USD",
+                CurrencySymbol: "$",
+                DecimalPlaces: 2,
+                ExchangeRate: 1m,
+                StoreCurrencyCode: "USD",
+                DisplayPricesIncTax: false,
+                TaxCountryCode: "GB",
+                TaxRegionCode: null));
+        storefrontContextMock
+            .Setup(x => x.GetCurrencyContextAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StorefrontCurrencyContext("USD", "$", 2, 1m, "USD"));
+
+        var expressService = CreateExpressService(
+            storefrontContext: storefrontContextMock.Object,
+            checkoutService: realCheckoutService);
+
+        // 1. Config exposes AllowedShippingCountries = ["GB"]
+        var config = await expressService.GetExpressCheckoutConfigAsync();
+        config.AllowedShippingCountries.ShouldBe(["GB"]);
+
+        // 2. CreateExpressPaymentIntentAsync MUST reject unserviceable JP address with 400
+        var jpIntent = await expressService.CreateExpressPaymentIntentAsync(new ExpressPaymentIntentRequestDto
+        {
+            ProviderAlias = "stripe",
+            MethodAlias = "applepay",
+            CountryCode = "JP",
+            AcceptedTerms = true
+        });
+        jpIntent.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
+        jpIntent.Payload.ShouldBeOfType<ExpressPaymentIntentResponseDto>().Success.ShouldBeFalse();
+
+        // 3. ProcessExpressCheckoutAsync MUST reject unserviceable JP wallet address with 400
+        var jpProcess = await expressService.ProcessExpressCheckoutAsync(new ExpressCheckoutRequestDto
+        {
+            ProviderAlias = "stripe",
+            MethodAlias = "applepay",
+            PaymentToken = "pi_unserviceable_1",
+            AcceptedTerms = true,
+            CustomerData = new ExpressCheckoutCustomerDataDto
+            {
+                Email = "buyer@example.com",
+                FullName = "Test Buyer",
+                ShippingAddress = new ExpressCheckoutAddressDto
+                {
+                    AddressOne = "1 Shibuya",
+                    TownCity = "Tokyo",
+                    PostalCode = "150-0001",
+                    CountryCode = "JP"
+                }
+            }
+        });
+        jpProcess.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
+        jpProcess.Payload.ShouldBeOfType<ExpressCheckoutResponseDto>().Success.ShouldBeFalse();
     }
 
     [Fact]

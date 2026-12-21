@@ -57,6 +57,12 @@ public class ExpressCheckoutConfigDto
     public string Layout { get; set; } = "Auto";
 
     /// <summary>
+    /// Allowed ISO 3166-1 alpha-2 shipping country codes for native express wallets (Apple Pay, Google Pay, Stripe Express).
+    /// Null/empty when no shipping countries are configured or shipping is not required.
+    /// </summary>
+    public List<string>? AllowedShippingCountries { get; set; }
+
+    /// <summary>
     /// Available express checkout methods with their SDK configuration.
     /// </summary>
     public List<ExpressMethodConfigDto> Methods { get; set; } = [];

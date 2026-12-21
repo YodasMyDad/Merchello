@@ -122,6 +122,17 @@ export class MerchelloShippingDestinationExclusionModalElement extends UmbModalB
       });
     });
 
+    if (
+      this._countryCode &&
+      !this._countries.some((c) => c.code.toUpperCase() === this._countryCode.toUpperCase())
+    ) {
+      options.push({
+        name: this.data?.exclusion?.regionDisplay || this._countryCode,
+        value: this._countryCode,
+        selected: true,
+      });
+    }
+
     return options;
   }
 
