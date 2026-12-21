@@ -356,6 +356,216 @@ public class WarehousesApiControllerTests
         badRequestResult.Value.ShouldBe("DeliveryMethod must be either 'Ftp' or 'Sftp'.");
     }
 
+    [Fact]
+    public async Task CreateSupplier_InvalidSubjectTemplateDateFormat_ReturnsBadRequest()
+    {
+        var controller = CreateController();
+        var dto = new CreateSupplierDto
+        {
+            Name = "Belts Supplier",
+            SupplierDirectProfile = new SupplierDirectProfileDto
+            {
+                DeliveryMethod = "Email",
+                EmailSettings = new EmailDeliverySettingsDto
+                {
+                    RecipientEmail = "orders@belts.test",
+                    SubjectTemplate = "Belts Order {Date:Q}"
+                }
+            }
+        };
+
+        var result = await controller.CreateSupplier(dto, CancellationToken.None);
+
+        var badRequest = result.ShouldBeOfType<BadRequestObjectResult>();
+        badRequest.Value.ShouldNotBeNull();
+        badRequest.Value!.ToString()!.ShouldContain("subjectTemplate");
+    }
+
+    [Fact]
+    public async Task CreateSupplier_CrlfInSubjectOrFileNameTemplate_ReturnsBadRequest()
+    {
+        var controller = CreateController();
+
+        var subjectResult = await controller.CreateSupplier(
+            new CreateSupplierDto
+            {
+                Name = "Belts Supplier",
+                SupplierDirectProfile = new SupplierDirectProfileDto
+                {
+                    DeliveryMethod = "Email",
+                    EmailSettings = new EmailDeliverySettingsDto
+                    {
+                        RecipientEmail = "orders@belts.test",
+                        SubjectTemplate = "Order\r\nBcc: evil@attacker.test"
+                    }
+                }
+            },
+            CancellationToken.None);
+        subjectResult.ShouldBeOfType<BadRequestObjectResult>()
+            .Value!.ToString()!.ShouldContain("subjectTemplate");
+
+        var fileNameResult = await controller.CreateSupplier(
+            new CreateSupplierDto
+            {
+                Name = "Belts Supplier",
+                SupplierDirectProfile = new SupplierDirectProfileDto
+                {
+                    DeliveryMethod = "Email",
+                    EmailSettings = new EmailDeliverySettingsDto
+                    {
+                        RecipientEmail = "orders@belts.test",
+                        AttachCsv = true
+                    },
+                    CsvSettings = new CsvDeliverySettingsDto
+                    {
+                        FileNameTemplate = "Belts\n{OrderNumber}.csv"
+                    }
+                }
+            },
+            CancellationToken.None);
+        fileNameResult.ShouldBeOfType<BadRequestObjectResult>()
+            .Value!.ToString()!.ShouldContain("fileNameTemplate");
+    }
+
+    [Fact]
+    public async Task CreateSupplier_InvalidFileNameTemplateDateFormat_ReturnsBadRequest()
+    {
+        var controller = CreateController();
+        var result = await controller.CreateSupplier(
+            new CreateSupplierDto
+            {
+                Name = "Belts Supplier",
+                SupplierDirectProfile = new SupplierDirectProfileDto
+                {
+                    DeliveryMethod = "Email",
+                    EmailSettings = new EmailDeliverySettingsDto
+                    {
+                        RecipientEmail = "orders@belts.test",
+                        AttachCsv = true
+                    },
+                    CsvSettings = new CsvDeliverySettingsDto
+                    {
+                        FileNameTemplate = "Belts_{Date:Q}.csv"
+                    }
+                }
+            },
+            CancellationToken.None);
+
+        result.ShouldBeOfType<BadRequestObjectResult>()
+            .Value!.ToString()!.ShouldContain("fileNameTemplate");
+    }
+
+    [Fact]
+    public async Task CreateSupplier_UseEmptyBodyWithoutAttachCsv_ReturnsBadRequest()
+    {
+        var controller = CreateController();
+        var result = await controller.CreateSupplier(
+            new CreateSupplierDto
+            {
+                Name = "Belts Supplier",
+                SupplierDirectProfile = new SupplierDirectProfileDto
+                {
+                    DeliveryMethod = "Email",
+                    EmailSettings = new EmailDeliverySettingsDto
+                    {
+                        RecipientEmail = "orders@belts.test",
+                        AttachCsv = false,
+                        UseEmptyBody = true
+                    }
+                }
+            },
+            CancellationToken.None);
+
+        var badRequest = result.ShouldBeOfType<BadRequestObjectResult>();
+        badRequest.Value.ShouldBe("SupplierDirectProfile.emailSettings.useEmptyBody requires attachCsv to be enabled.");
+    }
+
+    [Fact]
+    public async Task UpdateSupplier_EmailWithCsvAndFormattingOverridesOnly_RoundTripsAllNewFields()
+    {
+        var supplierId = Guid.NewGuid();
+        var existingSupplier = new Supplier
+        {
+            Id = supplierId,
+            Name = "Belts Supplier"
+        };
+
+        UpdateSupplierParameters? capturedParameters = null;
+        var supplierServiceMock = new Mock<ISupplierService>();
+        supplierServiceMock
+            .Setup(x => x.GetSupplierByIdAsync(supplierId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(existingSupplier);
+        supplierServiceMock
+            .Setup(x => x.UpdateSupplierAsync(It.IsAny<UpdateSupplierParameters>(), It.IsAny<CancellationToken>()))
+            .Callback<UpdateSupplierParameters, CancellationToken>((parameters, _) => capturedParameters = parameters)
+            .ReturnsAsync((UpdateSupplierParameters parameters, CancellationToken _) =>
+            {
+                var supplier = new Supplier
+                {
+                    Id = supplierId,
+                    Name = parameters.Name ?? "Belts Supplier"
+                };
+                foreach (var entry in parameters.ExtendedData ?? [])
+                {
+                    supplier.ExtendedData[entry.Key] = entry.Value;
+                }
+
+                return new CrudResult<Supplier> { ResultObject = supplier };
+            });
+
+        var controller = CreateController(supplierService: supplierServiceMock.Object);
+        var dto = new UpdateSupplierDto
+        {
+            Name = "Belts Supplier",
+            SupplierDirectProfile = new SupplierDirectProfileDto
+            {
+                SubmissionTrigger = "OnPaid",
+                DeliveryMethod = "Email",
+                EmailSettings = new EmailDeliverySettingsDto
+                {
+                    RecipientEmail = "easycsv@belts.test",
+                    SubjectTemplate = "Belts Order {Date:yyyy-MM-dd}",
+                    AttachCsv = true,
+                    UseEmptyBody = true
+                },
+                CsvSettings = new CsvDeliverySettingsDto
+                {
+                    // No custom columns — formatting overrides must still persist!
+                    FileNameTemplate = "Belts_{OrderNumber}.csv",
+                    QuoteAllFields = true,
+                    IncludeUtf8Bom = false,
+                    SanitizeFormulas = false
+                }
+            }
+        };
+
+        var result = await controller.UpdateSupplier(supplierId, dto, CancellationToken.None);
+
+        var ok = result.ShouldBeOfType<OkObjectResult>();
+        var response = ok.Value.ShouldBeOfType<SupplierDetailDto>();
+        response.SupplierDirectProfile.ShouldNotBeNull();
+        response.SupplierDirectProfile!.EmailSettings.ShouldNotBeNull();
+        response.SupplierDirectProfile.EmailSettings!.SubjectTemplate.ShouldBe("Belts Order {Date:yyyy-MM-dd}");
+        response.SupplierDirectProfile.EmailSettings.AttachCsv.ShouldBeTrue();
+        response.SupplierDirectProfile.EmailSettings.UseEmptyBody.ShouldBeTrue();
+        response.SupplierDirectProfile.CsvSettings.ShouldNotBeNull();
+        response.SupplierDirectProfile.CsvSettings!.Columns.ShouldBeNull();
+        response.SupplierDirectProfile.CsvSettings.FileNameTemplate.ShouldBe("Belts_{OrderNumber}.csv");
+        response.SupplierDirectProfile.CsvSettings.QuoteAllFields.ShouldBeTrue();
+        response.SupplierDirectProfile.CsvSettings.IncludeUtf8Bom.ShouldBeFalse();
+        response.SupplierDirectProfile.CsvSettings.SanitizeFormulas.ShouldBeFalse();
+
+        capturedParameters.ShouldNotBeNull();
+        var persistedProfile = SupplierDirectProfile.FromJson(
+            capturedParameters!.ExtendedData![SupplierDirectExtendedDataKeys.Profile].ToString());
+        persistedProfile.ShouldNotBeNull();
+        persistedProfile!.CsvSettings.ShouldNotBeNull();
+        persistedProfile.CsvSettings!.QuoteAllFields.ShouldBeTrue();
+        persistedProfile.CsvSettings.IncludeUtf8Bom.ShouldBeFalse();
+        persistedProfile.CsvSettings.SanitizeFormulas.ShouldBeFalse();
+        persistedProfile.CsvSettings.FileNameTemplate.ShouldBe("Belts_{OrderNumber}.csv");
+    }
+
     private static WarehousesApiController CreateController(
         IFtpClientFactory? ftpClientFactory = null,
         ISupplierService? supplierService = null)

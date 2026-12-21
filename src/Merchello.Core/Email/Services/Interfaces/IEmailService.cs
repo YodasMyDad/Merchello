@@ -37,6 +37,24 @@ public interface IEmailService
         => QueueDeliveryAsync(config, notification, entityId, entityType, ct);
 
     /// <summary>
+    /// Queues an email for delivery using explicit options such as additional attachments,
+    /// empty plain-text body mode, and fail-fast attachment handling.
+    /// </summary>
+    Task<OutboundDelivery> QueueDeliveryAsync<TNotification>(
+        EmailConfiguration config,
+        TNotification notification,
+        QueueEmailDeliveryOptions options,
+        CancellationToken ct = default) where TNotification : MerchelloNotification
+        => QueueDeliveryAsync(
+            config,
+            notification,
+            options.EntityId,
+            options.EntityType,
+            options.ToOverride,
+            options.SuppressReviewAfs,
+            ct);
+
+    /// <summary>
     /// Attempts immediate delivery of a queued email within a short bounded timeout budget
     /// (falling back gracefully to background OutboundDeliveryJob retry on failure or timeout).
     /// </summary>

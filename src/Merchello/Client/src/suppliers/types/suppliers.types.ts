@@ -13,6 +13,9 @@ export interface SupplierListItemDto {
 export interface EmailDeliverySettingsDto {
   recipientEmail?: string;
   ccAddresses?: string[];
+  subjectTemplate?: string;
+  attachCsv?: boolean;
+  useEmptyBody?: boolean;
 }
 
 export interface FtpDeliverySettingsDto {
@@ -31,6 +34,10 @@ export interface FtpDeliverySettingsDto {
 export interface CsvDeliverySettingsDto {
   columns?: Record<string, string>;
   staticColumns?: Record<string, string>;
+  fileNameTemplate?: string;
+  quoteAllFields?: boolean;
+  includeUtf8Bom?: boolean;
+  sanitizeFormulas?: boolean;
 }
 
 export interface SupplierDirectProfileDto {

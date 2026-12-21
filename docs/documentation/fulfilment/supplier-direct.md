@@ -4,7 +4,7 @@ description: Transmit dropship orders directly to non-API suppliers via Email, F
 
 # Supplier Direct Fulfilment
 
-The built-in **Supplier Direct** provider (`key: "supplier-direct"`, [`SupplierDirectFulfilmentProvider.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/SupplierDirect/SupplierDirectFulfilmentProvider.cs)) transmits orders directly to dropship or non-API suppliers via **Email**, **FTP**, or **SFTP** (uploading a UTF-8 CSV file for FTP/SFTP). Enable or disable provider registration via `Merchello:Fulfilment:SupplierDirect:Enabled` (default: `true`).
+The built-in **Supplier Direct** provider (`key: "supplier-direct"`, [`SupplierDirectFulfilmentProvider.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/SupplierDirect/SupplierDirectFulfilmentProvider.cs)) transmits orders directly to dropship or non-API suppliers via **Email** (with optional CSV attachment and empty plain-text body mode for automated email-to-CSV parsers), **FTP**, or **SFTP** (uploading a UTF-8 CSV file). Enable or disable provider registration via `Merchello:Fulfilment:SupplierDirect:Enabled` (default: `true`).
 
 !!! note "Requires Advanced Mode"
     **Merchello → Logistics → Suppliers** and **Merchello → Configuration → Providers → Fulfilment** are only available when your store is in **Advanced Mode** (they are hidden in Simple Mode). Switch to **Advanced Mode** under **Merchello → Configuration → Store Settings** before setting up Supplier Direct (see [Store Settings & Modes](../store-configuration/store-settings.md)).
@@ -29,9 +29,9 @@ There are **no provider-level delivery defaults**. Each supplier must have a con
 
 | Method | Behavior & Defaults | Provider Reference |
 | ------ | ------------------- | ------------------ |
-| `Email` | Queues delivery for all enabled email configs on topic `fulfilment.supplier_order` (default subject `"New Order: {OrderNumber}"`; supports `{OrderNumber}` and `{SupplierName}` placeholders). Recipient priority: explicit `SupplierDirect:OrderEmail` > profile `recipientEmail` > `Supplier.ContactEmail`. Supports `ccAddresses` and sends a store copy. | `email:{deliveryId}` |
-| `Ftp` | Uploads UTF-8 (with BOM) CSV file. Default port `21`, passive mode and TLS (FTPS) enabled, 30 s timeout, default path `/orders`. | `ftp:{remoteFilePath}` |
-| `Sftp` | Uploads UTF-8 (with BOM) CSV over SSH (default port `22`, 30 s timeout). **Requires `HostFingerprint` (fail-closed)**; strongly recommended over FTP. | `sftp:{remoteFilePath}` |
+| `Email` | Queues delivery for all enabled email configs on topic `fulfilment.supplier_order` (default subject `"New Order: {OrderNumber}"`; supports `{OrderNumber}`, `{SupplierName}`, `{OrderId}`, `{Date}`, and `{Date:<format>}` placeholders via `subjectTemplate`). Recipient priority: explicit `SupplierDirect:OrderEmail` > profile `recipientEmail` > `Supplier.ContactEmail`. Supports `ccAddresses`, optional order CSV attachment (`attachCsv`) using the supplier's `csvSettings` with fail-fast retry if attachment storage fails, optional minimal plain-text body mode (`useEmptyBody`, skips MJML HTML rendering for automated CSV parsers), and sends a store copy. | `email:{deliveryId}` |
+| `Ftp` | Uploads UTF-8 CSV file (BOM, field quoting, formula sanitization, and filename template configurable via `csvSettings`). Default port `21`, passive mode and TLS (FTPS) enabled, 30 s timeout, default path `/orders`. | `ftp:{remoteFilePath}` |
+| `Sftp` | Uploads UTF-8 CSV file over SSH (default port `22`, 30 s timeout; same `csvSettings` formatting options). **Requires `HostFingerprint` (fail-closed)**; strongly recommended over FTP. | `sftp:{remoteFilePath}` |
 
 ### FTP Security (`PASVEX` & Host Pinning)
 
@@ -49,9 +49,9 @@ There are **no provider-level delivery defaults**. Each supplier must have a con
 - **Passwords encrypted at rest:** When saved on a supplier, FTP/SFTP passwords are automatically encrypted at rest using ASP.NET Core Data Protection (`IProviderSettingsProtector`) and decrypted only at upload time.
 - **Secret redaction:** All error messages pass through `SupplierDirectSecretRedactor` so passwords, tokens, and credentials are never written to logs or API error responses.
 
-### File Naming & Idempotency (FTP/SFTP)
+### File Naming & Idempotency (Email CSV, FTP, SFTP)
 
-Filenames are deterministic: `{OrderNumber}-{OrderId:N}.csv` (e.g., `sftp:/orders/incoming/ORD-0001-a1b2c3d4e5f6...csv`), sanitized by `CsvSanitizer` against path traversal and CSV formula injection. Overwrite is disabled by default. If the file already exists on the remote server during a retry, upload succeeds idempotently.
+By default, filenames are deterministic: `{OrderNumber}-{OrderId:N}.csv` (e.g., `sftp:/orders/incoming/ORD-0001-a1b2c3d4e5f6...csv`). You can override this per supplier with `csvSettings.fileNameTemplate` (e.g., `Belts_{OrderNumber}.csv` or `Orders_{Date:yyyy-MM-dd}_{OrderNumber}.csv`) supporting `{OrderNumber}`, `{OrderId}`, `{Date}`, and `{Date:<format>}` (formatted using `CultureInfo.InvariantCulture` against `OrderDateUtc`). All resolved filenames are sanitized by `CsvSanitizer` against path traversal and guaranteed to end with `.csv`. For FTP/SFTP, overwrite is disabled by default; if the file already exists on the remote server during a retry, upload succeeds idempotently.
 
 ## Trigger Policies
 
@@ -71,10 +71,13 @@ Configure per-supplier delivery settings in the backoffice (**Merchello → Logi
 ```json
 {
   "submissionTrigger": "OnPaid",
-  "deliveryMethod": "Sftp",
+  "deliveryMethod": "Email",
   "emailSettings": {
     "recipientEmail": "orders@supplier.com",
-    "ccAddresses": ["warehouse@supplier.com"]
+    "ccAddresses": ["warehouse@supplier.com"],
+    "subjectTemplate": "Belts Order {Date:yyyy-MM-dd}",
+    "attachCsv": true,
+    "useEmptyBody": true
   },
   "ftpSettings": {
     "host": "sftp.supplier.com",
@@ -86,18 +89,33 @@ Configure per-supplier delivery settings in the backoffice (**Merchello → Logi
     "hostFingerprint": "SHA256:AbCdEfGhIjKlMnOpQrStUvWxYz0123456789+/abcde"
   },
   "csvSettings": {
-    "columns": { "OrderNumber": "PO Number", "Sku": "Item Code", "Quantity": "Qty" },
+    "fileNameTemplate": "Belts_{OrderNumber}.csv",
+    "quoteAllFields": true,
+    "includeUtf8Bom": false,
+    "sanitizeFormulas": false,
+    "columns": {
+      "OrderNumber": "PO Number",
+      "OrderDate": "Order Date",
+      "Sku": "Item Code",
+      "Quantity": "Qty",
+      "CountyStateName": "County/State",
+      "CountryName": "Country"
+    },
     "staticColumns": { "AccountNumber": "MERCH-001" }
   }
 }
 ```
 
-## CSV Column Mapping
+## CSV Column Mapping & Formatting
 
-[`CsvColumnMapping`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/SupplierDirect/Csv/CsvColumnMapping.cs) defines:
+[`CsvColumnMapping`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/SupplierDirect/Csv/CsvColumnMapping.cs) defines per-supplier CSV generation options (used for **Email with CSV attachment**, **FTP**, and **SFTP**):
 
-- **`columns`:** Ordered map of internal field key → CSV header. Defaults to 14 columns: `OrderNumber`, `Sku`, `ProductName`, `Quantity`, `UnitPrice`, `RecipientName`, `Company`, `AddressOne`, `AddressTwo`, `TownCity`, `CountyState`, `PostalCode`, `CountryCode`, `Phone`. Additional built-in keys: `CustomerEmail`, `CustomerPhone`, `RequestedDeliveryDate`, `InternalNotes`, `ShippingServiceCode`, `Weight`, `Barcode`; any other key resolves from line-item then order `ExtendedData`.
+- **`columns`:** Ordered map of internal field key → CSV header. Defaults to 14 columns: `OrderNumber`, `Sku`, `ProductName`, `Quantity`, `UnitPrice`, `RecipientName`, `Company`, `AddressOne`, `AddressTwo`, `TownCity`, `CountyState`, `PostalCode`, `CountryCode`, `Phone`. Additional built-in keys: `OrderDate` (`yyyy-MM-dd`), `CustomerEmail`, `CustomerPhone`, `RequestedDeliveryDate`, `InternalNotes`, `CustomerNote`, `DeliveryInstructions`, `IsGift`, `GiftMessage`, `ShippingServiceCode`, `CurrencyCode`, `StoreCurrencyCode`, `UnitPriceInStoreCurrency`, `Weight`, `Barcode`, `CountyStateName` (full county/state name with fallback to `CountyState`), and `CountryName` (full country name with fallback to `CountryCode`); any other key resolves from line-item then order `ExtendedData`.
 - **`staticColumns`:** Fixed `Header: Value` pairs appended to every row.
+- **`fileNameTemplate`:** Optional filename template (defaults to `{OrderNumber}-{OrderId:N}.csv`). Supports `{OrderNumber}`, `{OrderId}`, `{Date}`, and `{Date:<format>}`.
+- **`quoteAllFields`** (default `false`): Wraps every header and cell value (including empty cells as `""`) in double quotes, doubling embedded quotes.
+- **`includeUtf8Bom`** (default `true`): Prepends a UTF-8 BOM (`0xEF 0xBB 0xBF`) for Excel compatibility; disable if a downstream parser rejects leading BOM bytes.
+- **`sanitizeFormulas`** (default `true`): Prefixes leading `=`, `+`, `-`, `@`, tab, CR, or LF characters with `'` to prevent spreadsheet formula injection. Disable only for automated machine parsers (such as EasyCSV or 3PL email parsers) that require raw leading `+` on international phone numbers (e.g. `+44...`).
 
 ## Error Handling & Retries
 

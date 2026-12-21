@@ -1,5 +1,7 @@
+using Merchello.Core.Email.Attachments;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Email.Services.Interfaces;
+using Merchello.Core.Email.Services.Parameters;
 using Merchello.Core.Fulfilment.Models;
 using Merchello.Core.Fulfilment.Notifications;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect.Csv;
@@ -148,9 +150,32 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
                 ErrorClassification.ConfigurationError.ToString());
         }
 
-        var resolvedSubject = SupplierDirectProviderDefaults.DefaultEmailSubjectTemplate
-            .Replace("{OrderNumber}", request.OrderNumber)
-            .Replace("{SupplierName}", supplierName);
+        var subjectTemplate = string.IsNullOrWhiteSpace(profile.EmailSettings?.SubjectTemplate)
+            ? SupplierDirectProviderDefaults.DefaultEmailSubjectTemplate
+            : profile.EmailSettings.SubjectTemplate.Trim();
+
+        if (!SupplierDirectTemplateResolver.TryValidateTemplate(subjectTemplate, out var subjectValidationError))
+        {
+            return FulfilmentOrderResult.Failed(
+                $"Invalid email subject template: {subjectValidationError}",
+                ErrorClassification.ConfigurationError.ToString());
+        }
+
+        string resolvedSubject;
+        try
+        {
+            resolvedSubject = SupplierDirectTemplateResolver.Resolve(
+                subjectTemplate,
+                request,
+                supplierName,
+                rejectLineBreaks: true);
+        }
+        catch (ArgumentException ex)
+        {
+            return FulfilmentOrderResult.Failed(
+                $"Invalid email subject: {ex.Message}",
+                ErrorClassification.ConfigurationError.ToString());
+        }
 
         var emailConfigs = await _emailConfigurationService.GetEnabledByTopicAsync(
             Constants.EmailTopics.FulfilmentSupplierOrder,
@@ -163,12 +188,48 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
                 ErrorClassification.ConfigurationError.ToString());
         }
 
+        var attachCsv = profile.EmailSettings?.AttachCsv == true;
+        var useEmptyBody = attachCsv && profile.EmailSettings?.UseEmptyBody == true;
+        IReadOnlyList<EmailAttachmentResult>? csvAttachments = null;
+        string? attachmentFileName = null;
+
+        if (attachCsv)
+        {
+            try
+            {
+                var csvMapping = ResolveCsvMapping(profile);
+                var csvBytes = _csvGenerator.Generate(request, csvMapping);
+                attachmentFileName = ResolveFileName(request, csvMapping);
+                csvAttachments =
+                [
+                    new EmailAttachmentResult
+                    {
+                        Content = csvBytes,
+                        FileName = attachmentFileName,
+                        ContentType = "text/csv"
+                    }
+                ];
+            }
+            catch (Exception ex)
+            {
+                var classification = SupplierDirectErrorClassifier.Classify(ex);
+                var safeError = SupplierDirectSecretRedactor.RedactSecrets(ex.Message);
+                _logger.LogError(
+                    ex,
+                    "Failed to generate CSV attachment for supplier order {OrderNumber}.",
+                    request.OrderNumber);
+                return FulfilmentOrderResult.Failed(
+                    $"Failed to generate supplier order CSV attachment: {safeError}",
+                    classification.ToString());
+            }
+        }
+
         var notification = new SupplierOrderNotification(
             request,
             supplierName,
             targetEmail,
             resolvedSubject);
-        var profileCcAddresses = profile?.EmailSettings?.CcAddresses;
+        var profileCcAddresses = profile.EmailSettings?.CcAddresses;
 
         Guid? firstQueuedDeliveryId = null;
         List<string> queueErrors = [];
@@ -183,12 +244,31 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
                     resolvedSubject,
                     SendCopyToStore,
                     profileCcAddresses);
-                var delivery = await _emailService.QueueDeliveryAsync(
-                    runtimeConfig,
-                    notification,
-                    request.OrderId,
-                    "Order",
-                    cancellationToken);
+                var delivery = attachCsv
+                    ? await _emailService.QueueDeliveryAsync(
+                        runtimeConfig,
+                        notification,
+                        new QueueEmailDeliveryOptions
+                        {
+                            EntityId = request.OrderId,
+                            EntityType = "Order",
+                            UseEmptyPlainTextBody = useEmptyBody,
+                            AdditionalAttachments = csvAttachments,
+                            FailOnAttachmentError = true
+                        },
+                        cancellationToken)
+                    : await _emailService.QueueDeliveryAsync(
+                        runtimeConfig,
+                        notification,
+                        request.OrderId,
+                        "Order",
+                        cancellationToken);
+
+                if (delivery == null)
+                {
+                    queueErrors.Add($"{config.Name}: Queueing failed");
+                    continue;
+                }
 
                 if (delivery.Status == OutboundDeliveryStatus.Failed || delivery.Status == OutboundDeliveryStatus.Abandoned)
                 {
@@ -220,15 +300,22 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
             targetEmail,
             providerReference);
 
+        var resultExtendedData = new Dictionary<string, object>
+        {
+            ["SupplierEmail"] = targetEmail,
+            ["DeliveryMethod"] = SupplierDirectDeliveryMethod.Email.ToString()
+        };
+
+        if (!string.IsNullOrWhiteSpace(attachmentFileName))
+        {
+            resultExtendedData["FileName"] = attachmentFileName;
+        }
+
         return new FulfilmentOrderResult
         {
             Success = true,
             ProviderReference = providerReference,
-            ExtendedData = new Dictionary<string, object>
-            {
-                ["SupplierEmail"] = targetEmail,
-                ["DeliveryMethod"] = SupplierDirectDeliveryMethod.Email.ToString()
-            }
+            ExtendedData = resultExtendedData
         };
     }
 
@@ -251,7 +338,7 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
         {
             var csvMapping = ResolveCsvMapping(profile);
             var csvBytes = _csvGenerator.Generate(request, csvMapping);
-            var fileName = ResolveFileName(request);
+            var fileName = ResolveFileName(request, csvMapping);
             var remoteFilePath = BuildRemoteFilePath(resolvedTransfer.ConnectionSettings.RemotePath, fileName);
             var uploadMode = resolvedTransfer.ConnectionSettings.UseSftp ? "SFTP" : "FTP";
 
@@ -385,6 +472,7 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
         return new EmailConfiguration
         {
             Id = source.Id,
+            StoreId = source.StoreId,
             Name = source.Name,
             Topic = source.Topic,
             Enabled = source.Enabled,
@@ -393,6 +481,7 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
             CcExpression = BuildCcExpression(source.CcExpression, additionalCcAddresses, sendCopyToStore),
             BccExpression = sendCopyToStore ? source.BccExpression : null,
             FromExpression = source.FromExpression,
+            ReplyToExpression = source.ReplyToExpression,
             SubjectExpression = subject,
             Description = source.Description,
             DateCreated = source.DateCreated,
@@ -401,7 +490,14 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
             TotalFailed = source.TotalFailed,
             LastSentUtc = source.LastSentUtc,
             ExtendedData = new Dictionary<string, object>(source.ExtendedData),
-            AttachmentAliases = source.AttachmentAliases.ToList()
+            AttachmentAliases = source.AttachmentAliases.ToList(),
+            UseCustomCopy = source.UseCustomCopy,
+            HeadingExpression = source.HeadingExpression,
+            BodyContent = source.BodyContent,
+            CtaLabelExpression = source.CtaLabelExpression,
+            CtaUrlExpression = source.CtaUrlExpression,
+            FooterCopyExpression = source.FooterCopyExpression,
+            IncludeOrderSummary = source.IncludeOrderSummary
         };
     }
 
@@ -509,7 +605,11 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
         return new CsvColumnMapping
         {
             Columns = columns,
-            StaticColumns = staticColumns
+            StaticColumns = staticColumns,
+            FileNameTemplate = profile.CsvSettings.FileNameTemplate,
+            QuoteAllFields = profile.CsvSettings.QuoteAllFields,
+            IncludeUtf8Bom = profile.CsvSettings.IncludeUtf8Bom,
+            SanitizeFormulas = profile.CsvSettings.SanitizeFormulas
         };
     }
 
@@ -549,10 +649,9 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
         }
     }
 
-    private static string ResolveFileName(FulfilmentOrderRequest request)
+    private static string ResolveFileName(FulfilmentOrderRequest request, CsvColumnMapping csvMapping)
     {
-        var resolved = SupplierDirectCsvGenerator.GenerateFileName(request);
-        resolved = CsvSanitizer.SanitizeFileName(resolved);
+        var resolved = SupplierDirectCsvGenerator.GenerateFileName(request, csvMapping.FileNameTemplate);
         return string.IsNullOrWhiteSpace(resolved)
             ? SupplierDirectCsvGenerator.GenerateFileName(request)
             : resolved;
