@@ -37,7 +37,7 @@ flowchart LR
 | **Print & Export Templates** | **Document Templates** (`IOrderDocumentRenderer`, `IOrderExportRenderer`) | Built-in PDF Invoices, Packing Slips, Pick Lists, and CSV/XML order exports. |
 | **Audit Trail & M2M API Access** *(custom)* | Built-in [Compliance Audit Trail](../store-configuration/audit-trail.md) & **M2M Admin API Keys** | Domain-wide automatic audit logging (~7-year default retention, sensitive-field redaction) plus scoped, store-bound M2M API keys. |
 | **Umbraco Commerce Checkout** | Built-in Zero-CDN `/checkout` + **30 Storefront Widgets** (13 Web Components + 17 overridable Razor Widgets) | Self-hosted Lit components + SSR Razor widgets with Razor slot injection and 28-language/RTL localization—no extra checkout add-on needed. |
-| **`Umbraco.Commerce.uSync` / `Deploy`** | `Umbraco.Community.Merchello.uSync` & `Umbraco.Community.Merchello.Deploy` | Deterministic zero-PII/zero-secret config sync plus built-in Backoffice **Store Settings → Config Sync** dry-run diff UI. |
+| **`Umbraco.Commerce.uSync` / `Deploy`** | `Umbraco.Community.Merchello.uSync` & `Umbraco.Community.Merchello.Deploy` | Deterministic zero-PII/zero-secret config sync plus built-in Backoffice **Developer → Config Sync** dry-run diff UI. |
 | **`Umbraco.Commerce.Testing`** | `Umbraco.Community.Merchello.Testing` | Fluent builders (`StoreBuilder`, `ProductBuilder`, `BasketBuilder`, `InvoiceBuilder`, `CustomerBuilder`) + SQLite `InMemoryMerchelloTestHost`. |
 | **EU Gateways (Buckaroo, Nets, Opayo, Kustom, Klarna, Mollie, Quickpay)** | All **17** shipped built-in | Zero separate paid gateway NuGet packages to track or license. |
 | **Backoffice UI Extensions** | `merchelloAnalyticsWidget`, `merchelloOrderLineAction`, `merchelloOrderProperty`, `merchelloBulkAction` | Formal Umbraco Backoffice extension manifest types registered via `umbraco-package.json` or `umbExtensionsRegistry`. |
@@ -60,7 +60,7 @@ flowchart LR
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
   <span class="merch-shot__dots"><span></span><span></span><span></span></span>
-  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-root?tab=config-sync</span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-config-sync/edit/config-sync</span>
   <span class="merch-shot__zoom-hint">Click to zoom</span>
 </div>
 

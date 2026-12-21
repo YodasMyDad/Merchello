@@ -55,7 +55,7 @@ When a shopper matches a **Fixed Price List** (for example, Store base currency 
 1. Merchello stores `PresentmentUnitPriceOverride = 22.99`, `PriceListId`, and `MarketId` on the basket line item.
 2. The customer is charged **exactly `€22.99`**—never drifting to `€22.98` or `€23.00` from reverse FX division.
 3. At invoice creation, Merchello locks `PricingExchangeRate` and populates `Invoice.*InStoreCurrency` (`Round(22.99 / fxRate)`) for accurate single-currency accounting and analytics.
-4. **Optional Basket Price Freeze (`IPriceFreezerService`):** Enable `FreezeBasketPrices` (`PriceFreezeDurationMinutes`, default `1440` min = 24h) under **Merchello → Configuration → Store Settings → Store & Operations → Store & Currency** to lock `FrozenUnitPrice` / `PriceFrozenAtUtc` on basket items so mid-session catalog edits or flash-sale changes never surprise shoppers during checkout.
+4. **Optional Basket Price Freeze (`IPriceFreezerService`):** Enable `FreezeBasketPrices` (`PriceFreezeDurationMinutes`, default `1440` min = 24h) under **Merchello → Configuration → Store Settings → General & Policies → Store & Currency** to lock `FrozenUnitPrice` / `PriceFrozenAtUtc` on basket items so mid-session catalog edits or flash-sale changes never surprise shoppers during checkout.
 
 ## Merchant Setup (Backoffice First)
 

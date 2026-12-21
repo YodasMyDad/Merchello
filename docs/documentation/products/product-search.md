@@ -13,7 +13,7 @@ Merchello provides a **cached Public Headless Catalog API** (`/api/merchello/sto
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
   <span class="merch-shot__dots"><span></span><span></span><span></span></span>
-  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-providers/edit/providers/view/search</span>
+  <span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-provider-search/edit/search</span>
   <span class="merch-shot__zoom-hint">Click to zoom</span>
 </div>
 
@@ -132,7 +132,7 @@ builder.AddMerchelloSearch(options =>
 
 ## Merchant Setup (Backoffice First)
 
-1. Navigate to **Merchello → Configuration → Providers → Search** (`/umbraco/section/merchello/workspace/merchello-providers/edit/providers/view/search`; legacy `?tab=search` deep-links auto-redirect here).
+1. Navigate to **Merchello → Configuration → Providers → Search** (`/umbraco/section/merchello/workspace/merchello-provider-search/edit/search`; legacy `?tab=search` deep-links auto-redirect here).
 2. Activate **`lucene`** (fast in-process BM25 relevance scoring), **`database`** (zero-index SQL search), **`umbraco-search`** (when `Umbraco.Community.Merchello.Search` is installed), or your custom external search provider.
 3. Click **Rebuild Search Index** anytime to perform a full catalog reindex (incremental updates happen automatically whenever products, stock, collections, reviews, or orders change).
 4. Optional: To restrict public headless catalog endpoints to trusted frontend servers, enable **Require API Key for Headless Catalog** (`MerchelloStore.HeadlessCatalogRequireApiKey`) on your store, create an **MCP Scoped API Key** with `catalog:read` under **Merchello → Configuration → Store Settings → Integrations → AI & MCP** *(distinct from M2M Admin API Keys under **Configuration → Developer → API Keys**)*, and send it in the `X-Merchello-Api-Key` header.

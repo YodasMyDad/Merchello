@@ -52,7 +52,7 @@ flowchart LR
   <span class="merch-shot__zoom-hint">Click to zoom</span>
 </div>
 
-![Environment Config Sync in Store Settings](../assets/screenshots/backoffice-config-sync.png){ loading=lazy }
+![Environment Config Sync under Developer Subtree](../assets/screenshots/backoffice-config-sync.png){ loading=lazy }
 
 <figcaption><strong>Zero-Secret Config Sync:</strong> Export deterministic JSON snapshots, paste or load a file on Staging/Production, inspect the dry-run diff table, and apply idempotently.</figcaption>
 </figure>

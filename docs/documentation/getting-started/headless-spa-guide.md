@@ -98,7 +98,7 @@ See [Web Components Reference](../widgets/web-components.md) for all 13 elements
 
 ## 3. Configure `appsettings.json`, Store Settings & `Program.cs`
 
-Disable Razor route hijacking in `appsettings.json` and set **Website URL** (e.g. `https://shop.example.com`) under **Merchello → Store Settings → Store & Currency**:
+Disable Razor route hijacking in `appsettings.json` and set **Website URL** (e.g. `https://shop.example.com`) under **Merchello → Store Settings → General & Policies → Store & Currency**:
 
 ```json
 {
@@ -117,7 +117,7 @@ Disable Razor route hijacking in `appsettings.json` and set **Website URL** (e.g
 | --- | --- |
 | `EnableCheckout: false` | Disables `/checkout/*` and `/checkout/reset-password` (`404`); all `/api/merchello/checkout/*` endpoints stay active. |
 | `EnableProductRendering: false` | Disables `ProductContentFinder` virtual product URLs. |
-| **Store Settings → Store & Currency → Website URL** | Canonical origin for email links, `POST /forgot-password` `resetBaseUrl` validation, and trusted WorldPay 3DS `postMessage` origin. |
+| **Store Settings → General & Policies → Store & Currency → Website URL** | Canonical origin for email links, `POST /forgot-password` `resetBaseUrl` validation, and trusted WorldPay 3DS `postMessage` origin. |
 | `Cookies:SameSite` / `Domain` / `Path` | Omit `SameSite` behind a same-origin proxy (keeps `Lax` + `Strict` for `ConfirmationToken`). Setting `"None"` enforces `Secure = true` across all storefront/checkout cookies and aligns `SessionOptions.Cookie`. Set `Domain` (e.g. `".example.com"`) to share cookies across subdomains. |
 | `AbandonedCheckout:RecoveryUrlBase` | Appended to `WebsiteUrl` in recovery emails (e.g. `/recover-cart/{token}`); your SPA calls `GET /api/merchello/checkout/recover/{token}`. |
 
@@ -221,7 +221,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
    - For persistent guest order tracking outside the session cookie, call `GET /api/merchello/checkout/order-status/{token}` (signed order-status link from emails) or `POST /api/merchello/checkout/order-lookup` (order number + email lookup).
 6. **Account portal, downloads, password reset & recovery:**
    - **Customer Account & Downloads:** `/api/merchello/account/*` and `/api/merchello/downloads/*` return **`401` JSON** (never HTML redirects) when unauthenticated.
-   - **CSRF origin rules:** On every mutating (`POST`/`PUT`/`DELETE`) call to the 8 CSRF-protected storefront/checkout/account/review controllers, send `X-Requested-With: XMLHttpRequest` (or `X-Merchello-Csrf: 1`), otherwise requests receive `403`. For split-origin SPAs, the origin must equal **Store Settings → Store & Currency → Website URL** or be allowed **with credentials** by your CORS policy (with `Access-Control-Allow-Headers` permitting `X-Requested-With` / `X-Merchello-Csrf`).
+   - **CSRF origin rules:** On every mutating (`POST`/`PUT`/`DELETE`) call to the 8 CSRF-protected storefront/checkout/account/review controllers, send `X-Requested-With: XMLHttpRequest` (or `X-Merchello-Csrf: 1`), otherwise requests receive `403`. For split-origin SPAs, the origin must equal **Store Settings → General & Policies → Store & Currency → Website URL** or be allowed **with credentials** by your CORS policy (with `Access-Control-Allow-Headers` permitting `X-Requested-With` / `X-Merchello-Csrf`).
    - **Password Reset:** `POST /api/merchello/checkout/forgot-password` with `{ email, resetBaseUrl }` (origin must match `Store:WebsiteUrl`) → `POST /validate-reset-token` → `POST /reset-password`.
    - **Abandoned Carts:** `GET /api/merchello/checkout/recover/{token}` restores `MerchBasketId`.
 
@@ -230,7 +230,7 @@ For full request/response DTOs and status codes, see [Storefront API Reference](
 ## 6. Headless Go-Live Checklist
 
 - [ ] `"Merchello:EnableCheckout": false` and `"Merchello:EnableProductRendering": false` set in `appsettings.json`
-- [ ] **Store Settings → Store & Currency → Website URL** matches your SPA's production HTTPS origin
+- [ ] **Store Settings → General & Policies → Store & Currency → Website URL** matches your SPA's production HTTPS origin
 - [ ] Same-origin proxy **or** explicit CORS (`AllowCredentials()` + `Access-Control-Allow-Headers` permitting `X-Requested-With` / `X-Merchello-Csrf`) + `Merchello:Cookies:SameSite = "None"` + `ConfigureApplicationCookie` over HTTPS
 - [ ] Every browser `fetch()` sends `credentials: 'include'` and mutating requests include `X-Requested-With: XMLHttpRequest` (or `X-Merchello-Csrf: 1`)
 - [ ] Payment gateway webhooks point to your Umbraco backend (`/umbraco/merchello/webhooks/payments/{providerAlias}`)

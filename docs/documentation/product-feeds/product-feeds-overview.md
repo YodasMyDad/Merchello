@@ -4,7 +4,7 @@ description: Configure, validate, and serve cached Google Shopping (XML, Promoti
 
 # Product Feeds (Google, Meta, TikTok, Pinterest & OpenAI)
 
-Merchello generates multi-channel commerce feeds from backoffice-configured definitions (**Merchello → Catalog & Marketing → Product Feeds**):
+Merchello generates multi-channel commerce feeds from backoffice-configured definitions (**Merchello → Catalog & Marketing → Products → Product Feeds**):
 
 - **Google Shopping (`google-shopping`):** RSS 2.0 XML product feeds (`{slug}.xml`), Google Merchant Promotions XML (`{slug}/promotions.xml`), and Google Automatic Discounts (`?pv2=<jwt>`).
 - **Meta Commerce Manager (`meta`):** Facebook & Instagram catalog feeds in **CSV (`.csv`, default)**, **TSV (`.tsv`)**, and **RSS 2.0 XML (`.xml`)** plus `.gz` archives with plain-text descriptions, space-separated availability (`in stock`, `out of stock`, `preorder`, `available for order`), and `inventory` stock counts.

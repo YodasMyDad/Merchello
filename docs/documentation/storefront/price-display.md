@@ -4,7 +4,7 @@ description: Render net, gross (tax-inclusive), and multi-currency product price
 
 # Price Display and Tax-Inclusive Pricing
 
-Merchello stores catalog prices in your **store currency** either **net** (`CatalogPricesIncludeTax = false`, default) or **gross / tax-inclusive** (`CatalogPricesIncludeTax = true`, configured via `MerchelloStore.PricesIncludeTax` in **Merchello → Store Settings → Store & Currency**). `StorefrontDisplayContext` pairs that catalog mode (including any active Market override) with customer-facing tax display (`DisplayPricesIncTax`) and live currency conversion.
+Merchello stores catalog prices in your **store currency** either **net** (`CatalogPricesIncludeTax = false`, default) or **gross / tax-inclusive** (`CatalogPricesIncludeTax = true`, configured via `MerchelloStore.PricesIncludeTax` in **Merchello → Store Settings → General & Policies → Store & Currency**). `StorefrontDisplayContext` pairs that catalog mode (including any active Market override) with customer-facing tax display (`DisplayPricesIncTax`) and live currency conversion.
 
 ## Display Pipeline
 
@@ -42,7 +42,7 @@ flowchart LR
 | Active Market override (`Market.PricesIncludeTax` / `Market.ShippingPricesIncludeTax`) | When a destination country resolves to a configured Market that specifies `PricesIncludeTax` or `ShippingPricesIncludeTax`, that Market setting overrides the store default on `StorefrontDisplayContext` and during checkout |
 | `Customer.TaxExempt = true` (B2B VAT stripping) | Under gross pricing, checkout strips embedded home VAT (`gross / (1 + homeRate)`, `tax = 0`) so exempt buyers never pay gross VAT. On storefront checkout, `TaxExempt` is granted **only** to authenticated member-linked customers (`MemberKey != null && basket.CustomerId == customer.Id`); Backoffice/Draft Orders remain unaffected. Note that when `GuestCheckoutPolicy` is set to **`GuestOnly`** (for non-digital, non-subscription baskets), checkout intentionally ignores member cookies, so `Customer.TaxExempt` does not apply during strict guest-only checkout. |
 
-*Setup Wizard auto-selects `DisplayPricesIncTax` by country preset; change any time in **Merchello → Store Settings → Store & Currency** ([Store Settings](../store-configuration/store-settings.md)).*
+*Setup Wizard auto-selects `DisplayPricesIncTax` by country preset; change any time in **Merchello → Store Settings → General & Policies → Store & Currency** ([Store Settings](../store-configuration/store-settings.md)).*
 
 ## Rendering Prices in Razor
 

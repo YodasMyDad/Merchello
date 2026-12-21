@@ -68,7 +68,7 @@ Collections group `ProductRoot` entities into browsable categories and merchandi
 
 ### Merchant Setup (Backoffice First)
 
-1. Open **Merchello → Catalog & Marketing → Collections** and click **Create Collection**.
+1. Open **Merchello → Catalog & Marketing → Products → Collections** and click **Create Collection**.
 2. Enter the collection **Name**, optional custom **Slug**, **Description**, **Cover Image**, **SEO** metadata (`PageTitle`, `MetaDescription`, `NoIndex`), and **Default Sort Order**.
 3. Choose **Manual** or **Automated (Smart)** collection type:
    - **Manual:** Click **Add Products** to curate products via the Product Picker (or assign the collection directly inside the Product Editor).

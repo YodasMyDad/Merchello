@@ -427,7 +427,7 @@ Pick your pace below: **Path A (Drop-In Widgets)** turns an existing Umbraco sit
 
 ## Step 1: Prepare Catalog Essentials
 
-In **Merchello**, either run **Install Sample Data** for local dev ([Seed Data](./seed-data.md)) or complete the **Setup Wizard** and create a **Collection** (**Catalog & Marketing → Collections**) plus your first **Product** (**Catalog & Marketing → Products**: name, URL slug like `classic-cotton-tee`, SKU, price, stock, tax group, collection).
+In **Merchello**, either run **Install Sample Data** for local dev ([Seed Data](./seed-data.md)) or complete the **Setup Wizard** and create a **Collection** (**Catalog & Marketing → Products → Collections**) plus your first **Product** (**Catalog & Marketing → Products**: name, URL slug like `classic-cotton-tee`, SKU, price, stock, tax group, collection).
 
 ---
 
@@ -636,7 +636,7 @@ Merchello uses a **single-owner configuration model** so every setting lives in 
 
 | Layer | Where Configured | What Belongs Here |
 | --- | --- | --- |
-| **Store & Merchant Settings** | **Backoffice (`Merchello → Store Settings` & Setup Wizard)** (`MerchelloStore`) | Store identity, base currency, default shipping country, `DisplayPricesIncTax`, `PricesIncludeTax`, `ShippingPricesIncludeTax`, `EnableCrossBorderDynamicVat`, `ShowStockLevels`, `LowStockThreshold`, `InvoiceNumberPrefix`, `InvoiceNumberTemplate`, `OrderRoundingMode`, `DiscountSelectionMode`, `TaxCalculationSource`, `MeasurementSystem`, `FreezeBasketPrices` / `PriceFreezeDurationMinutes`, Store Mode (`Simple`/`Advanced`), policies & legal (`Policies & Legal`), checkout branding/terms & field toggles (`GuestCheckoutPolicy`, `RequireMarketingDoubleOptIn`, `CompanyFieldMode`, address-two/order-notes/delivery-instructions/gift-options/gift-card visibility under `Checkout & Appearance`), Returns & RMA + Return Reasons (`Returns & RMA`), Product Reviews (`Product Reviews`), Back-in-Stock Waitlist (`Store & Currency`), Custom Order Statuses (`Order Statuses`), Document Templates (`Document Templates`), email sender & theme (`Email Branding & Theme`), abandoned checkout & invoice reminder schedules, UCP store toggles (`Universal Commerce (UCP)`), MCP store toggles/quotas (`AI & MCP`), and Config Sync (`Config Sync`). |
+| **Store & Merchant Settings** | **Backoffice (`Merchello → Store Settings` & Setup Wizard)** (`MerchelloStore`) | Store identity, base currency, default shipping country, `DisplayPricesIncTax`, `PricesIncludeTax`, `ShippingPricesIncludeTax`, `EnableCrossBorderDynamicVat`, `ShowStockLevels`, `LowStockThreshold`, `InvoiceNumberPrefix`, `InvoiceNumberTemplate`, `OrderRoundingMode`, `DiscountSelectionMode`, `TaxCalculationSource`, `MeasurementSystem`, `FreezeBasketPrices` / `PriceFreezeDurationMinutes`, Store Mode (`Simple`/`Advanced`), policies & legal (`Policies & Legal`), checkout branding/terms & field toggles (`GuestCheckoutPolicy`, `RequireMarketingDoubleOptIn`, `CompanyFieldMode`, address-two/order-notes/delivery-instructions/gift-options/gift-card visibility under `Checkout → Appearance` and `Checkout → Flow & Recovery`), Returns & RMA + Return Reasons (`Returns & RMA`), Product Reviews (`Product Reviews`), Back-in-Stock Waitlist (`Store & Currency`), Custom Order Statuses (`Order Statuses`), Document Templates (`Document Templates`), email sender & theme (`Email Branding & Theme`), abandoned checkout & invoice reminder schedules, UCP store toggles (`Universal Commerce (UCP)`), MCP store toggles/quotas (`AI & MCP`), while **Config Sync** lives under **Developer → Config Sync**. |
 | **Infrastructure & Deployment** | **`appsettings.json` / Environment Variables / Key Vault** (`"Merchello"`) | Headless routing toggles (`EnableCheckout`, `EnableProductRendering`), `InstallSeedData`, secrets (`DownloadTokenSecret`, `OrderStatusTokenSecret`), rounding/strategy overrides, view locations, session/expiration timeouts, RBAC rollout mode, compliance audit trail, reverse-proxy forwarded headers (`ReverseProxy`), storefront cookies, cache/worker/DataSync tuning, protocol TLS/base URL/agent allowlists, MCP host kill-switch/caps, and optional companion package options (`Automate`, `uSync`, plus `Merchello.Search` in code). |
 
 !!! tip "Zero `appsettings.json` required to start"
@@ -682,7 +682,7 @@ Merchello uses a **single-owner configuration model** so every setting lives in 
     }
     ```
 
-    Omit `"Cookies": { "SameSite": "None" }` behind a same-origin reverse proxy. Set **Website URL** in **Store Settings → Store & Currency** and see [Headless & SPA Guide](./headless-spa-guide.md).
+    Omit `"Cookies": { "SameSite": "None" }` behind a same-origin reverse proxy. Set **Website URL** in **Store Settings → General & Policies → Store & Currency** and see [Headless & SPA Guide](./headless-spa-guide.md).
 
 ## Top-Level Infrastructure (`Merchello`)
 
@@ -752,7 +752,7 @@ Opt-in ASP.NET Core forwarded-header middleware so rate limiting, audit logging,
 | `Checkout:LogSessionExpirations` | `true` | Logs warnings on session expiration. |
 | `Checkout:UnpaidInvoiceExpirationHours` / `UnpaidInvoiceExpirationIntervalMinutes` | `24` / `15` | Auto-cancels unconfirmed unpaid checkout ghost invoices and releases stock (`0` disables) / sweep interval. |
 | `Checkout:AnonymousBasketRetentionDays` / `BasketCleanupIntervalHours` | `30` / `6` | Purges stale guest baskets without active checkouts/unpaid invoices (`0` disables) / sweep interval. |
-| `AbandonedCheckout:RecoveryUrlBase` | `"/checkout/recover"` | Base URL path for cart recovery links (timings live in Backoffice **Store Settings → Checkout & Appearance**). |
+| `AbandonedCheckout:RecoveryUrlBase` | `"/checkout/recover"` | Base URL path for cart recovery links (timings live in Backoffice **Store Settings → Checkout → Flow & Recovery**). |
 | `Cache:DefaultTtlSeconds` | `300` | Default `ICacheService` TTL (`CacheOptions`). |
 | `ExchangeRates:CacheTtlMinutes` / `RefreshIntervalMinutes` | `60` / `60` | FX cache TTL and `ExchangeRateRefreshJob` polling interval (`ExchangeRateOptions`). |
 
@@ -901,7 +901,7 @@ See [Web Components Reference](../widgets/web-components.md) for all 13 elements
 
 ## 3. Configure `appsettings.json`, Store Settings & `Program.cs`
 
-Disable Razor route hijacking in `appsettings.json` and set **Website URL** (e.g. `https://shop.example.com`) under **Merchello → Store Settings → Store & Currency**:
+Disable Razor route hijacking in `appsettings.json` and set **Website URL** (e.g. `https://shop.example.com`) under **Merchello → Store Settings → General & Policies → Store & Currency**:
 
 ```json
 {
@@ -920,7 +920,7 @@ Disable Razor route hijacking in `appsettings.json` and set **Website URL** (e.g
 | --- | --- |
 | `EnableCheckout: false` | Disables `/checkout/*` and `/checkout/reset-password` (`404`); all `/api/merchello/checkout/*` endpoints stay active. |
 | `EnableProductRendering: false` | Disables `ProductContentFinder` virtual product URLs. |
-| **Store Settings → Store & Currency → Website URL** | Canonical origin for email links, `POST /forgot-password` `resetBaseUrl` validation, and trusted WorldPay 3DS `postMessage` origin. |
+| **Store Settings → General & Policies → Store & Currency → Website URL** | Canonical origin for email links, `POST /forgot-password` `resetBaseUrl` validation, and trusted WorldPay 3DS `postMessage` origin. |
 | `Cookies:SameSite` / `Domain` / `Path` | Omit `SameSite` behind a same-origin proxy (keeps `Lax` + `Strict` for `ConfirmationToken`). Setting `"None"` enforces `Secure = true` across all storefront/checkout cookies and aligns `SessionOptions.Cookie`. Set `Domain` (e.g. `".example.com"`) to share cookies across subdomains. |
 | `AbandonedCheckout:RecoveryUrlBase` | Appended to `WebsiteUrl` in recovery emails (e.g. `/recover-cart/{token}`); your SPA calls `GET /api/merchello/checkout/recover/{token}`. |
 
@@ -1024,7 +1024,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
    - For persistent guest order tracking outside the session cookie, call `GET /api/merchello/checkout/order-status/{token}` (signed order-status link from emails) or `POST /api/merchello/checkout/order-lookup` (order number + email lookup).
 6. **Account portal, downloads, password reset & recovery:**
    - **Customer Account & Downloads:** `/api/merchello/account/*` and `/api/merchello/downloads/*` return **`401` JSON** (never HTML redirects) when unauthenticated.
-   - **CSRF origin rules:** On every mutating (`POST`/`PUT`/`DELETE`) call to the 8 CSRF-protected storefront/checkout/account/review controllers, send `X-Requested-With: XMLHttpRequest` (or `X-Merchello-Csrf: 1`), otherwise requests receive `403`. For split-origin SPAs, the origin must equal **Store Settings → Store & Currency → Website URL** or be allowed **with credentials** by your CORS policy (with `Access-Control-Allow-Headers` permitting `X-Requested-With` / `X-Merchello-Csrf`).
+   - **CSRF origin rules:** On every mutating (`POST`/`PUT`/`DELETE`) call to the 8 CSRF-protected storefront/checkout/account/review controllers, send `X-Requested-With: XMLHttpRequest` (or `X-Merchello-Csrf: 1`), otherwise requests receive `403`. For split-origin SPAs, the origin must equal **Store Settings → General & Policies → Store & Currency → Website URL** or be allowed **with credentials** by your CORS policy (with `Access-Control-Allow-Headers` permitting `X-Requested-With` / `X-Merchello-Csrf`).
    - **Password Reset:** `POST /api/merchello/checkout/forgot-password` with `{ email, resetBaseUrl }` (origin must match `Store:WebsiteUrl`) → `POST /validate-reset-token` → `POST /reset-password`.
    - **Abandoned Carts:** `GET /api/merchello/checkout/recover/{token}` restores `MerchBasketId`.
 
@@ -1033,7 +1033,7 @@ For full request/response DTOs and status codes, see [Storefront API Reference](
 ## 6. Headless Go-Live Checklist
 
 - [ ] `"Merchello:EnableCheckout": false` and `"Merchello:EnableProductRendering": false` set in `appsettings.json`
-- [ ] **Store Settings → Store & Currency → Website URL** matches your SPA's production HTTPS origin
+- [ ] **Store Settings → General & Policies → Store & Currency → Website URL** matches your SPA's production HTTPS origin
 - [ ] Same-origin proxy **or** explicit CORS (`AllowCredentials()` + `Access-Control-Allow-Headers` permitting `X-Requested-With` / `X-Merchello-Csrf`) + `Merchello:Cookies:SameSite = "None"` + `ConfigureApplicationCookie` over HTTPS
 - [ ] Every browser `fetch()` sends `credentials: 'include'` and mutating requests include `X-Requested-With: XMLHttpRequest` (or `X-Merchello-Csrf: 1`)
 - [ ] Payment gateway webhooks point to your Umbraco backend (`/umbraco/merchello/webhooks/payments/{providerAlias}`)
@@ -1081,7 +1081,7 @@ flowchart LR
 | **Print & Export Templates** | **Document Templates** (`IOrderDocumentRenderer`, `IOrderExportRenderer`) | Built-in PDF Invoices, Packing Slips, Pick Lists, and CSV/XML order exports. |
 | **Audit Trail & M2M API Access** *(custom)* | Built-in [Compliance Audit Trail](../store-configuration/audit-trail.md) & **M2M Admin API Keys** | Domain-wide automatic audit logging (~7-year default retention, sensitive-field redaction) plus scoped, store-bound M2M API keys. |
 | **Umbraco Commerce Checkout** | Built-in Zero-CDN `/checkout` + **30 Storefront Widgets** (13 Web Components + 17 overridable Razor Widgets) | Self-hosted Lit components + SSR Razor widgets with Razor slot injection and 28-language/RTL localization—no extra checkout add-on needed. |
-| **`Umbraco.Commerce.uSync` / `Deploy`** | `Umbraco.Community.Merchello.uSync` & `Umbraco.Community.Merchello.Deploy` | Deterministic zero-PII/zero-secret config sync plus built-in Backoffice **Store Settings → Config Sync** dry-run diff UI. |
+| **`Umbraco.Commerce.uSync` / `Deploy`** | `Umbraco.Community.Merchello.uSync` & `Umbraco.Community.Merchello.Deploy` | Deterministic zero-PII/zero-secret config sync plus built-in Backoffice **Developer → Config Sync** dry-run diff UI. |
 | **`Umbraco.Commerce.Testing`** | `Umbraco.Community.Merchello.Testing` | Fluent builders (`StoreBuilder`, `ProductBuilder`, `BasketBuilder`, `InvoiceBuilder`, `CustomerBuilder`) + SQLite `InMemoryMerchelloTestHost`. |
 | **EU Gateways (Buckaroo, Nets, Opayo, Kustom, Klarna, Mollie, Quickpay)** | All **17** shipped built-in | Zero separate paid gateway NuGet packages to track or license. |
 | **Backoffice UI Extensions** | `merchelloAnalyticsWidget`, `merchelloOrderLineAction`, `merchelloOrderProperty`, `merchelloBulkAction` | Formal Umbraco Backoffice extension manifest types registered via `umbraco-package.json` or `umbExtensionsRegistry`. |
@@ -1142,11 +1142,11 @@ SOURCE: docs/documentation/getting-started/go-live-checklist.md
 ## 1. Store Configuration & Currency Lock
 
 - [ ] **Disable seed data:** Set `"Merchello:InstallSeedData": false` in production and confirm no sample products, customers, or test orders remain.
-- [ ] **Lock `StoreCurrencyCode`:** Confirm your ISO 4217 base currency in **Merchello → Store Settings → Store & Currency** — it locks permanently once the first invoice exists.
-- [ ] **Set `WebsiteUrl`:** Configure your canonical `https://` URL under **Store Settings → Store & Currency** (used for email links/logos, digital downloads, payment return URLs, and UCP discovery).
-- [ ] **Complete identity, policies & display flags:** Fill Store Name, Email, Phone, Address, Logo, Terms/Privacy URLs & modal content (**Store Settings → Policies & Legal**), and verify `DisplayPricesIncTax`, `PricesIncludeTax`, `ShowStockLevels`, `LowStockThreshold`, and Back-in-Stock Waitlist settings.
-- [ ] **Review Guest Checkout Policy & GDPR Double Opt-In:** Under **Store Settings → Checkout & Appearance**, verify `GuestCheckoutPolicy` (allow guest vs. require account) and `RequireMarketingDoubleOptIn` alongside checkout field toggles (phone, company, order notes, gift options).
-- [ ] **Configure Return Policy / RMA & Product Reviews:** Set return windows, auto-approval rules, and return reasons under **Store Settings → Returns & RMA**; configure your active review provider under **Providers → Reviews** (Merchello Native, Reviews.io, Trustpilot, or Feefo) and moderation/verified-buyer rules under **Store Settings → Product Reviews**.
+- [ ] **Lock `StoreCurrencyCode`:** Confirm your ISO 4217 base currency in **Merchello → Store Settings → General & Policies → Store & Currency** — it locks permanently once the first invoice exists.
+- [ ] **Set `WebsiteUrl`:** Configure your canonical `https://` URL under **Store Settings → General & Policies → Store & Currency** (used for email links/logos, digital downloads, payment return URLs, and UCP discovery).
+- [ ] **Complete identity, policies & display flags:** Fill Store Name, Email, Phone, Address, Logo, Terms/Privacy URLs & modal content (**Store Settings → General & Policies → Policies & Legal**), and verify `DisplayPricesIncTax`, `PricesIncludeTax`, `ShowStockLevels`, `LowStockThreshold`, and Back-in-Stock Waitlist settings.
+- [ ] **Review Guest Checkout Policy & GDPR Double Opt-In:** Under **Store Settings → Checkout → Flow & Recovery**, verify `GuestCheckoutPolicy` (allow guest vs. require account) and `RequireMarketingDoubleOptIn` alongside checkout field toggles (phone, company, order notes, gift options).
+- [ ] **Configure Return Policy / RMA & Product Reviews:** Set return windows, auto-approval rules, and return reasons under **Store Settings → Returns & Reviews → Returns & RMA**; configure your active review provider under **Providers → Reviews** (Merchello Native, Reviews.io, Trustpilot, or Feefo) and moderation/verified-buyer rules under **Store Settings → Returns & Reviews → Product Reviews**.
 - [ ] **Verify XML Sitemap & 301/302 Redirects:** Confirm product sitemaps and configure 301/302 URL redirects for any migrated legacy product or collection URLs ([Product SEO, Redirects & Sitemap](../products/product-seo.md)).
 - [ ] **Multi-store setups only:** Verify every store under **Merchello → Stores** has its production **Domains & Routing** (hostnames / path prefixes / Umbraco site roots), per-store `WebsiteUrl` & currency lock, per-store **User Group** access restrictions, and store-scoped webhook URLs (`/umbraco/merchello/webhooks/payments/{alias}/{storeKey}` and `/fulfilment/{key}/{storeKey}`) for any **Store Override** providers ([Multi-Store Guide](../global-commerce/multi-store.md)).
 
@@ -1162,7 +1162,7 @@ SOURCE: docs/documentation/getting-started/go-live-checklist.md
 - [ ] **Audit M2M Admin API Keys:** Remove any development keys, rotate staging secrets, and verify every production **M2M Admin API Key** is scoped to the minimum required permissions and stores.
 - [ ] **Verify Compliance Audit Trail:** Review `Merchello:AuditTrail` (`RetentionDays` defaults to `2555` / ~7 years for SOX/tax retention, `IncludeIpAddress`/`IncludeUserAgent`, and `SensitiveFields`; see [Compliance Audit Trail](../store-configuration/audit-trail.md)).
 - [ ] **Enforce HTTPS & check outbound URLs / webhook circuit breaker:** Outbound clients (webhooks, image imports, UCP) disable auto-redirects and block private/loopback IP ranges; confirm webhook endpoints use final `https://` URLs with no `301`/`302` hops, and review `Merchello:Webhooks:CircuitBreakerFailureThreshold` (default `10` consecutive failures before auto-disabling a dead subscription).
-- [ ] **Review Built-In MCP Server:** In **Store Settings → AI & MCP**, keep MCP disabled if unused (or set `"Merchello:Mcp:AllowEnable": false`), or verify production `PublicBaseUrl`, revoke dev tunnels/test grants, and restrict **Allow AI Write Proposals**.
+- [ ] **Review Built-In MCP Server:** In **Store Settings → Integrations → AI & MCP**, keep MCP disabled if unused (or set `"Merchello:Mcp:AllowEnable": false`), or verify production `PublicBaseUrl`, revoke dev tunnels/test grants, and restrict **Allow AI Write Proposals**.
 - [ ] **Headless / SPA deployments only:** Verify `EnableCheckout` / `EnableProductRendering`, **Website URL**, and either a same-origin proxy **or** explicit CORS (`AllowCredentials()` + `X-Requested-With`/`X-Merchello-Csrf` headers) + `"Merchello:Cookies": { "SameSite": "None" }` + `ConfigureApplicationCookie` over HTTPS ([Headless & SPA Guide](./headless-spa-guide.md)).
 
 ## 3. Payments
@@ -1182,7 +1182,7 @@ SOURCE: docs/documentation/getting-started/go-live-checklist.md
 
 ## 5. Email, Feeds, Recovery & Reminders
 
-- [ ] **Configure production SMTP / `IEmailSender`:** Set `DefaultFromAddress` and `DefaultFromName` in **Store Settings → Email Branding & Theme** and verify SPF/DKIM/DMARC DNS records.
+- [ ] **Configure production SMTP / `IEmailSender`:** Set `DefaultFromAddress` and `DefaultFromName` in **Store Settings → Email Branding** and verify SPF/DKIM/DMARC DNS records.
 - [ ] **Send test emails** from **Merchello → Emails** across active topics (order confirmation, shipping, refunds, digital downloads, return updates, review requests, back-in-stock alerts) to an external inbox.
 - [ ] **Verify Product Feeds (if enabled):** Confirm live feed URLs, currency/tax settings, and `Merchello:ProductFeeds:AutoRefreshEnabled` across active channels (**Google Shopping**, **OpenAI**, **Meta**, **TikTok**, and **Pinterest**; see [Product Feeds](../product-feeds/product-feeds-overview.md)).
 - [ ] **Confirm background schedules:** Review Abandoned Cart delays, Invoice Reminder schedules, and `Merchello:Checkout:UnpaidInvoiceExpirationHours` (`24h` default).
@@ -2801,7 +2801,7 @@ SOURCE: docs/documentation/storefront/price-display.md
 
 # Price Display and Tax-Inclusive Pricing
 
-Merchello stores catalog prices in your **store currency** either **net** (`CatalogPricesIncludeTax = false`, default) or **gross / tax-inclusive** (`CatalogPricesIncludeTax = true`, configured via `MerchelloStore.PricesIncludeTax` in **Merchello → Store Settings → Store & Currency**). `StorefrontDisplayContext` pairs that catalog mode (including any active Market override) with customer-facing tax display (`DisplayPricesIncTax`) and live currency conversion.
+Merchello stores catalog prices in your **store currency** either **net** (`CatalogPricesIncludeTax = false`, default) or **gross / tax-inclusive** (`CatalogPricesIncludeTax = true`, configured via `MerchelloStore.PricesIncludeTax` in **Merchello → Store Settings → General & Policies → Store & Currency**). `StorefrontDisplayContext` pairs that catalog mode (including any active Market override) with customer-facing tax display (`DisplayPricesIncTax`) and live currency conversion.
 
 ## Display Pipeline
 
@@ -2827,7 +2827,7 @@ flowchart LR
 | Active Market override (`Market.PricesIncludeTax` / `Market.ShippingPricesIncludeTax`) | When a destination country resolves to a configured Market that specifies `PricesIncludeTax` or `ShippingPricesIncludeTax`, that Market setting overrides the store default on `StorefrontDisplayContext` and during checkout |
 | `Customer.TaxExempt = true` (B2B VAT stripping) | Under gross pricing, checkout strips embedded home VAT (`gross / (1 + homeRate)`, `tax = 0`) so exempt buyers never pay gross VAT. On storefront checkout, `TaxExempt` is granted **only** to authenticated member-linked customers (`MemberKey != null && basket.CustomerId == customer.Id`); Backoffice/Draft Orders remain unaffected. Note that when `GuestCheckoutPolicy` is set to **`GuestOnly`** (for non-digital, non-subscription baskets), checkout intentionally ignores member cookies, so `Customer.TaxExempt` does not apply during strict guest-only checkout. |
 
-*Setup Wizard auto-selects `DisplayPricesIncTax` by country preset; change any time in **Merchello → Store Settings → Store & Currency** ([Store Settings](../store-configuration/store-settings.md)).*
+*Setup Wizard auto-selects `DisplayPricesIncTax` by country preset; change any time in **Merchello → Store Settings → General & Policies → Store & Currency** ([Store Settings](../store-configuration/store-settings.md)).*
 
 ## Rendering Prices in Razor
 
@@ -3260,8 +3260,8 @@ flowchart LR
      - **PayPal** automatically creates a PayPal Catalog Product and Billing Plan on demand using deterministic `PayPal-Request-Id` idempotency keys, returning a safe `https://` `ApprovalRedirectUrl` surfaced on Order Confirmation, the Customer Account Portal, and Backoffice until the subscriber activates recurring billing.
      - **Braintree** requires a pre-created Plan ID in the Braintree Control Panel; checkout automatically guards and hides Braintree whenever a subscription product lacks `Braintree:PlanId`.
 3. Optionally create ready-to-enable **Subscription Emails** (`SubscriptionCreated`, `SubscriptionRenewed`, `SubscriptionPaymentFailed`, `SubscriptionTrialEnding`, `SubscriptionPaused`, `SubscriptionResumed`, `SubscriptionCancelled`, `SubscriptionEnded`) via **Merchello → Configuration → Emails** (**Create Starter Emails**).
-4. Optionally create reusable **Subscribe & Save Selling Plan Groups** under **Merchello → Sales → Subscriptions → Selling Plans** to let shoppers choose **One-Time Purchase** OR **Subscribe & Save** (percentage off, fixed amount off, fixed recurring price, or **$0 upfront free trial**) across multiple intervals (weekly, monthly, quarterly, yearly), then attach groups to any product via the **Subscribe & Save Selling Plans** panel on the Product **Details** tab (existing single-cadence `Sell as a recurring subscription product` products continue working seamlessly via fallback).
-5. Manage live subscribers under **Merchello → Sales → Subscriptions** (`Trialing`, `Active`, `PastDue`, `Paused`, `Cancelled`, `Ended`, `Unpaid`), including one-click **Sync** from the payment provider, **Skip Next Delivery**, editable **Renewal Shipping Address** with recalculated shipping estimates, dunning failure counters/reasons, and clickable renewal invoice links.
+4. Optionally create reusable **Subscribe & Save Selling Plan Groups** under **Merchello → Sales → Orders → Subscriptions → Selling Plans** to let shoppers choose **One-Time Purchase** OR **Subscribe & Save** (percentage off, fixed amount off, fixed recurring price, or **$0 upfront free trial**) across multiple intervals (weekly, monthly, quarterly, yearly), then attach groups to any product via the **Subscribe & Save Selling Plans** panel on the Product **Details** tab (existing single-cadence `Sell as a recurring subscription product` products continue working seamlessly via fallback).
+5. Manage live subscribers under **Merchello → Sales → Orders → Subscriptions** (`Trialing`, `Active`, `PastDue`, `Paused`, `Cancelled`, `Ended`, `Unpaid`), including one-click **Sync** from the payment provider, **Skip Next Delivery**, editable **Renewal Shipping Address** with recalculated shipping estimates, dunning failure counters/reasons, and clickable renewal invoice links.
 
 ## Subscribe & Save Selling Plans & $0 Upfront Free Trials
 
@@ -3702,7 +3702,7 @@ builder.AddMerchelloSearch(options =>
 
 ## Merchant Setup (Backoffice First)
 
-1. Navigate to **Merchello → Configuration → Providers → Search** (`/umbraco/section/merchello/workspace/merchello-providers/edit/providers/view/search`; legacy `?tab=search` deep-links auto-redirect here).
+1. Navigate to **Merchello → Configuration → Providers → Search** (`/umbraco/section/merchello/workspace/merchello-provider-search/edit/search`; legacy `?tab=search` deep-links auto-redirect here).
 2. Activate **`lucene`** (fast in-process BM25 relevance scoring), **`database`** (zero-index SQL search), **`umbraco-search`** (when `Umbraco.Community.Merchello.Search` is installed), or your custom external search provider.
 3. Click **Rebuild Search Index** anytime to perform a full catalog reindex (incremental updates happen automatically whenever products, stock, collections, reviews, or orders change).
 4. Optional: To restrict public headless catalog endpoints to trusted frontend servers, enable **Require API Key for Headless Catalog** (`MerchelloStore.HeadlessCatalogRequireApiKey`) on your store, create an **MCP Scoped API Key** with `catalog:read` under **Merchello → Configuration → Store Settings → Integrations → AI & MCP** *(distinct from M2M Admin API Keys under **Configuration → Developer → API Keys**)*, and send it in the `X-Merchello-Api-Key` header.
@@ -3895,7 +3895,7 @@ Collections group `ProductRoot` entities into browsable categories and merchandi
 
 ### Merchant Setup (Backoffice First)
 
-1. Open **Merchello → Catalog & Marketing → Collections** and click **Create Collection**.
+1. Open **Merchello → Catalog & Marketing → Products → Collections** and click **Create Collection**.
 2. Enter the collection **Name**, optional custom **Slug**, **Description**, **Cover Image**, **SEO** metadata (`PageTitle`, `MetaDescription`, `NoIndex`), and **Default Sort Order**.
 3. Choose **Manual** or **Automated (Smart)** collection type:
    - **Manual:** Click **Add Products** to curate products via the Product Picker (or assign the collection directly inside the Product Editor).
@@ -4552,8 +4552,8 @@ Open **Manage → Catalog & Warehouses**:
 
 Click **Settings** or **Customize Checkout** on the store row (or switch into the store via the top-left **Active Store** switcher and open **Store Settings**):
 
-1. **Store & Operations → Store & Currency:** Set store identity (`Name`, `Email`, `Phone`, `Address`, `Logo`), canonical `WebsiteUrl`, `InvoiceNumberPrefix` (e.g. `UK-`, `EU-`), `DisplayPricesIncTax`, `PricesIncludeTax` (Gross vs. Net catalog pricing), `ShippingPricesIncludeTax`, and Back-in-Stock Waitlist settings.
-2. **Checkout & Branding → Checkout & Appearance** and **Store & Operations → Policies & Legal:** Customize header image/color (header text contrast adjusts automatically), logo position/width, brand colors, fonts, `BillingPhoneRequired`, custom analytics script URL, confirmation redirect URL, Order Terms checkbox, and Terms/Privacy policies—checking your changes live in the built-in **Live Checkout Preview**.
+1. **General & Policies → Store & Currency:** Set store identity (`Name`, `Email`, `Phone`, `Address`, `Logo`), canonical `WebsiteUrl`, `InvoiceNumberPrefix` (e.g. `UK-`, `EU-`), `DisplayPricesIncTax`, `PricesIncludeTax` (Gross vs. Net catalog pricing), `ShippingPricesIncludeTax`, and Back-in-Stock Waitlist settings.
+2. **Checkout → Appearance / Flow & Recovery** and **General & Policies → Policies & Legal:** Customize header image/color (header text contrast adjusts automatically), logo position/width, brand colors, fonts, `BillingPhoneRequired`, custom analytics script URL, confirmation redirect URL, Order Terms checkbox, and Terms/Privacy policies—checking your changes live in the built-in **Live Checkout Preview**.
 3. **Communications → Email Branding & Theme:** Set store-specific `DefaultFromAddress`, `DefaultFromName`, and MJML branding.
 
 ### 6. Configure Global vs. Store-Override Providers & Webhooks
@@ -4822,7 +4822,7 @@ Every store gets its own independent checkout experience across all three custom
 
 ### Layer 1: No-Code Per-Store Branding & Policies (Recommended First)
 
-Open **Merchello → Configuration → Stores** and click **Customize Checkout** on any store (or switch stores and open **Store Settings → Checkout & Branding → Checkout & Appearance** and **Store & Operations → Policies & Legal**):
+Open **Merchello → Configuration → Stores** and click **Customize Checkout** on any store (or switch stores and open **Store Settings → Checkout → Appearance / Flow & Recovery** and **General & Policies → Policies & Legal**):
 
 - Brand colors (`Primary`, `Accent`, `Background`, `Text`, `Error`), header background color/image (header text automatically picks high-contrast dark or light ink), logo image/width/alignment, heading & body fonts.
 - `BillingPhoneRequired`, custom analytics script URL (e.g. separate GA4 container per brand), confirmation redirect URL (e.g. `/uk/thank-you`), Order Terms checkbox, and Terms/Privacy modal content.
@@ -4969,7 +4969,7 @@ When a shopper matches a **Fixed Price List** (for example, Store base currency 
 1. Merchello stores `PresentmentUnitPriceOverride = 22.99`, `PriceListId`, and `MarketId` on the basket line item.
 2. The customer is charged **exactly `€22.99`**—never drifting to `€22.98` or `€23.00` from reverse FX division.
 3. At invoice creation, Merchello locks `PricingExchangeRate` and populates `Invoice.*InStoreCurrency` (`Round(22.99 / fxRate)`) for accurate single-currency accounting and analytics.
-4. **Optional Basket Price Freeze (`IPriceFreezerService`):** Enable `FreezeBasketPrices` (`PriceFreezeDurationMinutes`, default `1440` min = 24h) under **Merchello → Configuration → Store Settings → Store & Operations → Store & Currency** to lock `FrozenUnitPrice` / `PriceFrozenAtUtc` on basket items so mid-session catalog edits or flash-sale changes never surprise shoppers during checkout.
+4. **Optional Basket Price Freeze (`IPriceFreezerService`):** Enable `FreezeBasketPrices` (`PriceFreezeDurationMinutes`, default `1440` min = 24h) under **Merchello → Configuration → Store Settings → General & Policies → Store & Currency** to lock `FrozenUnitPrice` / `PriceFrozenAtUtc` on basket items so mid-session catalog edits or flash-sale changes never surprise shoppers during checkout.
 
 ## Merchant Setup (Backoffice First)
 
@@ -5250,7 +5250,7 @@ Merchello runs both its built-in `/checkout` UI and headless `/api/merchello/che
 
     - Works automatically with every enabled payment, shipping, tax, and address-lookup provider.
     - Supports multi-currency, tax-inclusive display, express wallets (Apple Pay, Google Pay, PayPal), saved payment methods, discounts, upsells, and abandoned-cart recovery.
-    - Customize branding, colors, fonts, and policies in **Merchello → Store Settings** (**Store & Currency**, **Policies & Legal**, and **Checkout & Appearance**), or inject Razor markup via named slots without forking the app ([Customizing Views](./checkout-razor.md)).
+    - Customize branding, colors, fonts, and policies in **Merchello → Configuration → Store Settings** (**General & Policies** and **Checkout**), or inject Razor markup via named slots without forking the app ([Customizing Views](./checkout-razor.md)).
 
 === "Path 2: Headless / Custom Checkout API"
 
@@ -5276,7 +5276,7 @@ flowchart TB
 - **Inventory reservation:** Adding to basket or opening `/checkout` does **not** lock stock. Tracked inventory is validated and reserved (`ReservedStock += qty`) when payment starts and the unpaid `Invoice` is created. `UnpaidInvoiceExpirationJob` cancels unpaid invoices after `UnpaidInvoiceExpirationHours` (default **24 hours**) and releases reservations.
 - **Invoice creation:** `POST /pay` (or `POST /express`) creates the `Invoice` and one `Order` per shipping group, locking the presentment-to-store exchange rate. Retrying payment reuses the matching unpaid invoice rather than creating duplicates. `DirectForm` methods (e.g. Purchase Order) defer invoice creation until validation passes in `POST /process-direct-payment`, unless the method opts into `RequiresInvoiceBeforeSession = true` (which creates/reuses the invoice up front so `CreatePaymentSessionAsync` receives the real `InvoiceId`, balance due, and currency).
 - **Basket & session clearing:** On payment confirmation, Merchello deletes the `MerchBasketId` cookie and clears `CheckoutSession`. Rendering `/checkout/confirmation/{invoiceId}` defensively clears both cookie and per-request cache before rendering or redirecting to `ConfirmationRedirectUrl`.
-- **Confirmation security & post-purchase:** `/checkout/confirmation/{invoiceId}` and `/checkout/post-purchase/{invoiceId}` require a Data Protection-signed, time-bound `Merchello.ConfirmationToken` cookie bound to `invoiceId` and emit `Cache-Control: no-store`. Set **Confirmation Redirect URL** in **Merchello → Store Settings → Checkout & Appearance** to redirect to `{url}?invoiceId={id}&invoiceNumber={number}`. Products with `DigitalDeliveryMethod.InstantDownload` show download links directly on confirmation ([Digital Products](../products/digital-products.md)). Eligible logged-in shoppers with a vaulted payment method see one-click offers at `/checkout/post-purchase/{invoiceId}`.
+- **Confirmation security & post-purchase:** `/checkout/confirmation/{invoiceId}` and `/checkout/post-purchase/{invoiceId}` require a Data Protection-signed, time-bound `Merchello.ConfirmationToken` cookie bound to `invoiceId` and emit `Cache-Control: no-store`. Set **Confirmation Redirect URL** in **Merchello → Store Settings → Checkout → Flow & Recovery** to redirect to `{url}?invoiceId={id}&invoiceNumber={number}`. Products with `DigitalDeliveryMethod.InstantDownload` show download links directly on confirmation ([Digital Products](../products/digital-products.md)). Eligible logged-in shoppers with a vaulted payment method see one-click offers at `/checkout/post-purchase/{invoiceId}`.
 
 !!! warning "Single source of truth invariant"
     Controllers never access `DbContext` or calculate money. All basket subtotals, discounts, tax, and shipping totals come from `ICheckoutService.CalculateBasketAsync()`. Never charge gateways from display-currency estimates; invoicing always uses the locked rate conversion path.
@@ -5337,7 +5337,7 @@ Sources: [CheckoutSession.cs](https://github.com/YodasMyDad/Merchello/blob/main/
 | `SelectedDeliveryDates` | `Dictionary<Guid, DateTime>` | Optional per-group requested delivery dates |
 | `CurrentStep` | `CheckoutStep` | Current progress (default `CheckoutStep.Information`) |
 | `AcceptsMarketing`, `HasExplicitMarketingPreference`, `MarketingConsentSource` | `bool` / `bool?` / `string?` | Marketing opt-in flag, whether consent was explicitly collected in this session, and audit source (`"checkout"`, `"express_checkout"`) |
-| `CustomerNote`, `DeliveryInstructions`, `IsGift`, `GiftMessage` | `string?` / `bool` | Optional order note, courier instructions, and gift mode (saved via **`POST /api/merchello/checkout/notes`** when enabled in **Store Settings → Checkout & Appearance**) |
+| `CustomerNote`, `DeliveryInstructions`, `IsGift`, `GiftMessage` | `string?` / `bool` | Optional order note, courier instructions, and gift mode (saved via **`POST /api/merchello/checkout/notes`** when enabled in **Store Settings → Checkout → Flow & Recovery**) |
 | `SelectedPaymentProviderAlias`, `SelectedPaymentMethodAlias` | `string?` | Selected payment method used for payment method fee calculation |
 | `AppliedGiftCards` | `List<AppliedGiftCardSessionItem>` | Gift cards and 1-click store credit applied for full or split-tender payment (`GetAppliedGiftCardsTotal()` sums applied amounts) |
 | `ActiveExpressOrderId`, `ActiveExpressOrderProvider` | `string?` | Active express provider order ID (e.g. PayPal Express order ID) bound to this session for server-side patch ownership checks |
@@ -5403,7 +5403,7 @@ Merchello wraps Umbraco's member system (`IMemberManager`, `IMemberSignInManager
 - **Guest:** Email only; a `Customer` record is auto-created at invoice creation without an Umbraco member.
 - **Sign in:** `POST /api/merchello/checkout/sign-in` authenticates an existing Umbraco member, links `MemberKey` onto `Customer` (refusing to auto-link an unlinked guest customer with existing history via `ICustomerService.HasCustomerHistoryAsync`), and immediately merges any anonymous cookie basket into the customer's basket.
 - **Inline sign up:** Including `password` in `POST /api/merchello/checkout/addresses` creates (or password-verifies) an Umbraco member (`DefaultMemberTypeAlias`), assigns `DefaultMemberGroup`, signs them in, and links `MemberKey` onto `Customer`. To protect historical guest accounts from unverified takeover while still allowing a shopper to create an account mid-checkout, `CheckoutMemberService.CreateMemberAsync` checks **`ICustomerService.HasCustomerHistoryOutsideCheckoutAsync(customerId, checkoutBasketId)`**, which ignores *only* the current checkout basket's own unpaid, payment-free invoice and blocks auto-linking if any other history exists.
-- **Guest Checkout Policy (`Merchello → Store Settings → Checkout & Appearance`):** Choose **`AllowGuest`** (default — shoppers can check out as guests or optionally sign in / create an account), **`RequireAccount`** (server-enforced across all payment paths), or **`GuestOnly`** (hides sign-in and account-creation prompts, blocks checkout sign-in/sign-out/account-creation/password-reset/card-vaulting server-side, and decouples standard orders from any active Umbraco Member session—ideal for sites with an existing Umbraco Members area). Digital products and recurring subscriptions still require an authenticated account regardless of policy.
+- **Guest Checkout Policy (`Merchello → Store Settings → Checkout → Flow & Recovery`):** Choose **`AllowGuest`** (default — shoppers can check out as guests or optionally sign in / create an account), **`RequireAccount`** (server-enforced across all payment paths), or **`GuestOnly`** (hides sign-in and account-creation prompts, blocks checkout sign-in/sign-out/account-creation/password-reset/card-vaulting server-side, and decouples standard orders from any active Umbraco Member session—ideal for sites with an existing Umbraco Members area). Digital products and recurring subscriptions still require an authenticated account regardless of policy.
 
 !!! warning "Digital products & subscriptions require an account"
     When a basket contains any digital product (`CheckoutViewModel.HasDigitalProducts = true`) or recurring subscription item, guest checkout is disabled. Enforced server-side via `ICheckoutService.BasketHasDigitalProductsAsync()` and `ICheckoutPaymentGuardService` across checkout initialization and all payment paths.
@@ -5427,7 +5427,7 @@ Merchello wraps Umbraco's member system (`IMemberManager`, `IMemberSignInManager
 ### Password Reset View & Security Rules
 
 - **View resolution:** `GET /checkout/reset-password?email=...&token=...` validates the token on load and renders logical view `"Checkout/ResetPassword"` with `PasswordResetViewModel` (`Email`, `Token`, `TokenValid`, `ErrorMessage`). ASP.NET Core checks **`~/Views/Checkout/ResetPassword.cshtml`**, then legacy `~/App_Plugins/Merchello/Views/Checkout/ResetPassword.cshtml`, then the embedded RCL view. Returns `404` when `EnableCheckout: false` so SPAs handle resets via `/validate-reset-token` and `/reset-password`.
-- **`resetBaseUrl` validation:** Defaults to `{MerchelloSettings.Store.WebsiteUrl}/checkout/reset-password` (configured in **Merchello → Store Settings → Store & Currency**). Custom values must be absolute HTTP/HTTPS URLs matching `Store.WebsiteUrl`'s scheme, host, and port; otherwise Merchello falls back to the default to prevent token leakage.
+- **`resetBaseUrl` validation:** Defaults to `{MerchelloSettings.Store.WebsiteUrl}/checkout/reset-password` (configured in **Merchello → Store Settings → General & Policies → Store & Currency**). Custom values must be absolute HTTP/HTTPS URLs matching `Store.WebsiteUrl`'s scheme, host, and port; otherwise Merchello falls back to the default to prevent token leakage.
 - **Canonical email enforcement:** `MerchelloCheckoutController` sets `CheckoutViewModel.IsLoggedIn` and `MemberEmail` and clears stale basket emails; `CheckoutApiController` enforces the signed-in member's canonical email on address and capture endpoints.
 - **Rate limits:** All auth rate limits run through `IRateLimiter` ([Rate Limiting](../advanced/rate-limiting.md)).
 
@@ -5621,7 +5621,7 @@ Physical orders also store `ShippingServiceName`, `ShippingServiceCategory`, `Qu
 ### Shareable Discount Links & Unified Promo Input
 
 - **Shareable links:** Share `/discount/{code}` (optionally with `?redirect=/shop`) or append `?discount={code}` to any storefront URL. Merchello stores the code in a Data Protection-signed, store-scoped `HttpOnly` cookie, validates local-only redirects (blocking open redirects), strips `?discount=` via a clean redirect, and automatically applies the code as soon as the shopper's basket qualifies.
-- **Unified checkout promo endpoint (`POST /api/merchello/checkout/promo-code/apply`):** Accepts `{ "code": "...", "pin": null }`, tries discount codes first, and falls back to gift cards when enabled (`appliedType: "discount" | "gift_card"`), honoring the **Hide gift card input when unused** setting in **Store Settings → Checkout & Appearance**.
+- **Unified checkout promo endpoint (`POST /api/merchello/checkout/promo-code/apply`):** Accepts `{ "code": "...", "pin": null }`, tries discount codes first, and falls back to gift cards when enabled (`appliedType: "discount" | "gift_card"`), honoring the **Hide gift card input when unused** setting in **Store Settings → Checkout → Flow & Recovery**.
 - **`POST /api/merchello/checkout/discount/apply`** (`{ "code": "SAVE10" }`):
   - `200 OK` (`ApplyDiscountResponseDto`): `{ "success": true, "message": "Discount applied successfully.", "basket": { ... }, "discountDelta": 5.00, "warnings": [] }` (`discountDelta` is the absolute change in `displayDiscount`, `>= 0`).
   - `400 Bad Request`: invalid/expired code, minimum purchase not met, usage limit reached, or customer ineligible.
@@ -5759,7 +5759,7 @@ Seven standard return reasons are seeded automatically per store on startup (`En
 
 ## Backoffice Workflows
 
-- **Returns Workspace (`Merchello → Sales → Returns`):**
+- **Returns Workspace (`Merchello → Sales → Orders → Returns`):**
   - Clickable KPI summary bar (`Pending Review`, `In Transit`, `Awaiting Settlement`, `Total Settled`) powered by `GET /returns/stats`.
   - Filter by status tabs (`All`, `Requested`, `Approved`, `In Transit`, `Received`, `Completed`, `Rejected`, `Cancelled`) with live counts, resolution type filter, sortable columns (`RMA`, `Status`, `Requested`), search across RMA/invoice/tracking/customer, URL query-parameter sync, and a direct **Create Return** button with built-in searchable order picker.
 - **Order Detail Integration:** Every order detail page includes a **Returns (RMA)** panel listing linked RMAs and a **Create Return / Item Refund** action opening the item-level eligibility modal.
@@ -5800,7 +5800,7 @@ SOURCE: docs/documentation/orders/draft-orders-and-quotes.md
 
 ## Draft Orders vs. Manual Orders — When to Use Which
 
-| Need | Use **Draft Orders (`Merchello → Sales → Draft Orders`)** | Use **[Manual Orders](manual-orders.md) (`Merchello → Sales → Orders → Create order`)** |
+| Need | Use **Draft Orders (`Merchello → Sales → Orders → Draft Orders`)** | Use **[Manual Orders](manual-orders.md) (`Merchello → Sales → Orders → Create order`)** |
 | --- | --- | --- |
 | **Customer approval / quote stage** | **Yes** — stays off revenue reports until approved or paid | No — creates a live `Invoice` immediately |
 | **Branded Quote PDF** | **Yes** (`Download Quote PDF` / `RenderQuotePdfAsync`) | Invoice PDF only |
@@ -5824,7 +5824,7 @@ flowchart LR
 
 ## Backoffice Workflow
 
-1. Open **Merchello → Sales → Draft Orders** and click **Create Draft Order**.
+1. Open **Merchello → Sales → Orders → Draft Orders** and click **Create Draft Order**.
 2. Click **Pick Customer** to select an existing customer (automatically populating contact details, `TaxExempt` status, and saved billing/shipping addresses with quick-apply dropdowns) or enter guest contact details and full Billing/Shipping addresses with Country & Region dropdowns.
 3. Click **Pick Products** to add catalog products (automatically hydrating `TaxGroupId`, SKU, and cost of goods for taxable items) or **+ Add Custom Item** for bespoke lines, toggle per-line **Taxable**, enter a **PO Number**, toggle **Tax Exempt**, and optionally enable **Reserve Inventory**.
 4. Click **Download Quote PDF** to send a formal branded quote (including store logo, VAT/tax registration number, and footer notes), **Generate Payment Link** (with custom expiry hours) to email a self-service checkout URL, or **Convert to Unpaid Invoice** / **Convert & Mark Paid** directly.
@@ -5920,7 +5920,7 @@ var pdf = await orderDocumentRenderer.RenderInvoicePdfAsync(
 // pdf.Content (byte[]), pdf.ContentType ("application/pdf"), pdf.FileName
 ```
 
-Use `IOrderExportRenderer` for batch CSV/XML/JSON exports. Configure invoice number templates (`INV-{YYYY}-{MM}-{SEQ:0000}`) in **Merchello → Configuration → Store Settings → Store & Operations → Store & Currency**, or replace `IInvoiceNumberGenerator` in DI for ERP-synchronized numbering.
+Use `IOrderExportRenderer` for batch CSV/XML/JSON exports. Configure invoice number templates (`INV-{YYYY}-{MM}-{SEQ:0000}`) in **Merchello → Configuration → Store Settings → General & Policies → Store & Currency**, or replace `IInvoiceNumberGenerator` in DI for ERP-synchronized numbering.
 
 ## PDF Generation (`IPdfService`)
 
@@ -6133,7 +6133,7 @@ SOURCE: docs/documentation/product-feeds/product-feeds-overview.md
 
 # Product Feeds (Google, Meta, TikTok, Pinterest & OpenAI)
 
-Merchello generates multi-channel commerce feeds from backoffice-configured definitions (**Merchello → Catalog & Marketing → Product Feeds**):
+Merchello generates multi-channel commerce feeds from backoffice-configured definitions (**Merchello → Catalog & Marketing → Products → Product Feeds**):
 
 - **Google Shopping (`google-shopping`):** RSS 2.0 XML product feeds (`{slug}.xml`), Google Merchant Promotions XML (`{slug}/promotions.xml`), and Google Automatic Discounts (`?pv2=<jwt>`).
 - **Meta Commerce Manager (`meta`):** Facebook & Instagram catalog feeds in **CSV (`.csv`, default)**, **TSV (`.tsv`)**, and **RSS 2.0 XML (`.xml`)** plus `.gz` archives with plain-text descriptions, space-separated availability (`in stock`, `out of stock`, `preorder`, `available for order`), and `inventory` stock counts.
@@ -6905,7 +6905,7 @@ Resolved rates cache for 5 minutes via `ICacheService` (`merchello:tax-rate:` / 
 
 ## Tax-Inclusive (Gross) vs. Tax-Exclusive (Net) Pricing
 
-Configure under **Merchello → Configuration → Store Settings → Store & Operations → Store & Currency** (with live Gross/Net calculator preview) or per `Market`:
+Configure under **Merchello → Configuration → Store Settings → General & Policies → Store & Currency** (with live Gross/Net calculator preview) or per `Market`:
 
 - **Net Base Pricing (`PricesIncludeTax = false`, default):** Prices store net of tax; enable `DisplayPricesIncTax = true` to multiply net prices by the visitor's rate for display.
 - **Gross Base Pricing (`PricesIncludeTax = true`):** Enter retail VAT-inclusive prices directly (e.g., `£19.99` @ 20% VAT). `ITaxCalculationService` backs out tax penny-accurately (`net = Round(gross / (1 + rate))`, `tax = gross - net` → Net `£16.66` + VAT `£3.33` = `£19.99`), applies discounts to gross before VAT back-out, and backs out proportional shipping VAT when `ShippingPricesIncludeTax = true`.
@@ -8257,7 +8257,7 @@ public sealed class AcmeReviewProvider(
 - **Multi-Store Credential Isolation:** [`ReviewProviderManager`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Reviews/Providers/ReviewProviderManager.cs) partitions its provider cache by `storeId` (`Guid.Empty` for Global Defaults) and calls `extensionManager.GetInstances<IReviewProvider>(predicate: null, useCaching: cacheKey == Guid.Empty, serviceProvider: ...)` so every Store Override receives an isolated provider instance (`useCaching: false`). Credentials never leak across stores, and saving settings invalidates `Constants.CacheTags.Reviews`.
 - **Assembly Discovery:** Providers in your main web project are discovered automatically. If your provider lives in a class library or NuGet package, pass its assembly to `AddMerchello([typeof(AcmeReviewProvider).Assembly])` in `Program.cs`, or call `AssemblyManager.AddAssembly(typeof(AcmeReviewProvider).Assembly)` inside a companion `IComposer` (safe regardless of composer execution order).
 - **Backoffice Configuration:**
-  1. Navigate to **Merchello → Configuration → Providers → Reviews** (`/umbraco/section/merchello/workspace/merchello-providers/edit/providers/view/reviews`).
+  1. Navigate to **Merchello → Configuration → Providers → Reviews** (`/umbraco/section/merchello/workspace/merchello-provider-reviews/edit/reviews`).
   2. Click **Configure** on your provider, enter settings, and run **Test Connection** (`TestConnectionAsync`).
   3. Click **Activate** to make it the active review provider for the current store (or configure a Store Override in multi-store setups).
   4. Configure invitation timing, trigger (`OrderPaid`, `ShipmentCreated`, `OrderDelivered`), and moderation rules under **Merchello → Configuration → Store Settings → Returns & Reviews → Product Reviews**.
@@ -9727,15 +9727,15 @@ Merchello registers **29 hosted `BackgroundService` workers** in [`MerchelloBuil
 | `FulfilmentPollingJob` | `PollingIntervalMinutes` (`15m`) | `Merchello:Fulfilment` | Polls 3PL providers for order/shipment status updates |
 | `FulfilmentRetryJob` | Fixed `1m` | `Merchello:Fulfilment` | Retries failed 3PL order submissions with configured backoff |
 | `FulfilmentCleanupJob` | Fixed `24h` | `Merchello:Fulfilment` | Purges expired `FulfilmentSyncLog` and `FulfilmentWebhookLog` rows |
-| `AbandonedCheckoutDetectionJob` | `CheckIntervalMinutes` (`15m`) | Backoffice (**Store Settings → Checkout & Appearance**) | Marks abandoned carts, triggers 3-stage recovery emails, expires old tokens |
+| `AbandonedCheckoutDetectionJob` | `CheckIntervalMinutes` (`15m`) | Backoffice (**Store Settings → Checkout → Flow & Recovery**) | Marks abandoned carts, triggers 3-stage recovery emails, expires old tokens |
 | `ProductFeedRefreshJob` | `RefreshIntervalHours` (`3h`) | `Merchello:ProductFeeds` | Rebuilds enabled Google Shopping (XML + Promotions), OpenAI (JSONL/JSON/CSV/TSV), and social catalog feeds (Meta, TikTok, Pinterest) |
 | `ProductSyncWorkerJob` | `WorkerIntervalSeconds` (`10s`) | `Merchello:ProductSync` | Processes queued legacy Shopify CSV import/export runs |
 | `ProductSyncCleanupJob` | Fixed `24h` | `Merchello:ProductSync` | Purges expired product sync runs and CSV artifact files |
 | `DataSyncWorkerJob` | Channel-signaled (fallback `10s`) | `Merchello:DataSync` | Processes queued universal DataSync multi-entity import/export runs (incl. AI-staged sessions) |
 | `DataSyncCleanupJob` | Fixed `6h` (`5m` delay) | `Merchello:DataSync` | Purges expired DataSync sessions, completed runs, and temporary CSV artifacts |
 | `McpMaintenanceJob` | Fixed `1h` (`2m` startup delay) | `Merchello:Mcp` | Expires stale pending AI proposals; purges expired OAuth requests/codes/grants/API keys and nulls completed proposal payloads >90d |
-| `InvoiceReminderJob` | `CheckIntervalHours` (`24h`) | Backoffice (**Store Settings → Store & Currency**) | Dispatches due-soon (`InvoiceReminderNotification`) and overdue (`InvoiceOverdueNotification`) alerts |
-| `UnpaidInvoiceExpirationJob` | `UnpaidInvoiceExpirationIntervalMinutes` (`15m`, min `5m`) | Backoffice (**Store Settings → Checkout & Appearance**) / `Merchello:Checkout` | Cancels unpaid, unconfirmed checkout ghost invoices older than `UnpaidInvoiceExpirationHours` (`24h`) and releases reserved stock *(Backoffice runtime settings take precedence per store over `Merchello:Checkout` defaults)* |
+| `InvoiceReminderJob` | `CheckIntervalHours` (`24h`) | Backoffice (**Store Settings → General & Policies → Store & Currency**) | Dispatches due-soon (`InvoiceReminderNotification`) and overdue (`InvoiceOverdueNotification`) alerts |
+| `UnpaidInvoiceExpirationJob` | `UnpaidInvoiceExpirationIntervalMinutes` (`15m`, min `5m`) | Backoffice (**Store Settings → Checkout → Flow & Recovery**) / `Merchello:Checkout` | Cancels unpaid, unconfirmed checkout ghost invoices older than `UnpaidInvoiceExpirationHours` (`24h`) and releases reserved stock *(Backoffice runtime settings take precedence per store over `Merchello:Checkout` defaults)* |
 | `BasketCleanupJob` | `BasketCleanupIntervalHours` (`6h`) | `Merchello:Checkout` | Purges inactive anonymous baskets (`CustomerId == null`) older than `AnonymousBasketRetentionDays` (`30d`) with no active abandoned checkout or unpaid invoice |
 | `CustomUploadCleanupJob` | Fixed `6h` (`10m` delay, `24h` orphan age) | *(none)* | Deletes unreferenced customer personalization uploads from `App_Data/Merchello/CustomUploads` |
 | `GiftCardExpirationJob` | Fixed `1h` (`2m` delay, `7d` pre-expiry warning) | *(none)* | Expires overdue active gift cards per store and emits pre-expiry warning notifications |
@@ -9743,7 +9743,7 @@ Merchello registers **29 hosted `BackgroundService` workers** in [`MerchelloBuil
 | `ProductPublishingScheduleJob` | Fixed `1m` (`45s` delay) | *(none)* | Transitions scheduled products `Draft → Active` at `PublishAtUtc` and `Active → Archived` at `UnpublishAtUtc`, detects sale-window transitions, and updates search indexes, Smart Collections, and catalog/sitemap caches |
 | `SmartCollectionReconciliationJob` | Fixed `15m` (`60s` delay) | *(none)* | Reconciles automated (Smart) product collection memberships in `merchelloProductRootCollections` (rolling `DateCreated` windows and out-of-band catalog/stock updates) |
 | `BackInStockNotificationJob` | Signal-driven (`5s` debounce) + `2m` safety poll (`45s` delay) | *(none)* | Dispatches FIFO batched Back-in-Stock Waitlist restock emails across active stores whenever tracked stock or exploded bundle capacity transitions `<= 0 → > 0` |
-| `ReviewInvitationJob` | Fixed `10m` (`45s` delay, batch `50`, max `3` attempts) | Backoffice (**Store Settings → Product Reviews**) | Dispatches scheduled post-purchase review invitations and single follow-up reminders across active stores via the active `IReviewProvider` |
+| `ReviewInvitationJob` | Fixed `10m` (`45s` delay, batch `50`, max `3` attempts) | Backoffice (**Store Settings → Returns & Reviews → Product Reviews**) | Dispatches scheduled post-purchase review invitations and single follow-up reminders across active stores via the active `IReviewProvider` |
 | `ReviewPhotoCleanupJob` | Fixed `6h` (`11m` delay, `24h` orphan age) | *(none)* | Deletes unreferenced storefront review photo uploads from `App_Data/Merchello/ReviewPhotos` |
 | `AuditTrailCleanupJob` | Fixed `24h` (`2m` delay) | `Merchello:AuditTrail` | Batch-purges `AuditTrailEntry` rows older than `RetentionDays` (`2555` default; `<= 0` disables cleanup) |
 | `ExchangeRateRefreshJob` | `RefreshIntervalMinutes` (`60m`) | `Merchello:ExchangeRates` | Refreshes currency rates from active provider; publishes refresh/failure notifications |
@@ -9813,8 +9813,8 @@ Infrastructure worker settings live in `appsettings.json` (configuring any retry
 
 Merchant-facing job schedules are configured in Backoffice (**Merchello → Store Settings**, persisted in `MerchelloStore`):
 
-- **Abandoned Checkout (`Checkout & Appearance` tab):** `CheckIntervalMinutes` (`15`), `AbandonmentThresholdHours` (`1.0`), `FirstEmailDelayHours` (`1`), `ReminderEmailDelayHours` (`24`), `FinalEmailDelayHours` (`48`), `MaxRecoveryEmails` (`3`), `RecoveryExpiryDays` (`30`). Only `Merchello:AbandonedCheckout:RecoveryUrlBase` (`"/checkout/recover"`) stays in `appsettings.json`.
-- **Unpaid Invoice Expiration (`Checkout & Appearance` tab):** Per-store runtime `UnpaidInvoiceExpirationHours` and `UnpaidInvoiceExpirationIntervalMinutes` override the `Merchello:Checkout` defaults in `appsettings.json`.
+- **Abandoned Checkout (`Checkout → Flow & Recovery` tab):** `CheckIntervalMinutes` (`15`), `AbandonmentThresholdHours` (`1.0`), `FirstEmailDelayHours` (`1`), `ReminderEmailDelayHours` (`24`), `FinalEmailDelayHours` (`48`), `MaxRecoveryEmails` (`3`), `RecoveryExpiryDays` (`30`). Only `Merchello:AbandonedCheckout:RecoveryUrlBase` (`"/checkout/recover"`) stays in `appsettings.json`.
+- **Unpaid Invoice Expiration (`Checkout → Flow & Recovery` tab):** Per-store runtime `UnpaidInvoiceExpirationHours` and `UnpaidInvoiceExpirationIntervalMinutes` override the `Merchello:Checkout` defaults in `appsettings.json`.
 - **Invoice Reminders (`Store & Currency` tab):** `CheckIntervalHours` (`24`), `ReminderDaysBeforeDue` (`7`), `OverdueReminderIntervalDays` (`7`), `MaxOverdueReminders` (`3`).
 - **Product Review Invitations (`Product Reviews` tab):** `Enabled` (`true`), `EnableReviewInvitations` (`false`), `InvitationTrigger` (`ShipmentCreated`), `InvitationDelayDays` (`7`), `SendReminderEmail` (`true`), `ReminderDelayDays` (`7`), `RequireMarketingConsent` (`false`).
 

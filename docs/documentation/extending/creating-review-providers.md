@@ -10,7 +10,7 @@ Merchello's review subsystem uses a pluggable provider architecture discovered v
 ## Built-In Review Providers (4)
 
 <figure class="merch-shot" markdown>
-  <div class="merch-shot__chrome"><span class="merch-shot__dots"><span></span><span></span><span></span></span><span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-providers/edit/providers/view/reviews</span><span class="merch-shot__zoom-hint">Click to zoom</span></div>
+  <div class="merch-shot__chrome"><span class="merch-shot__dots"><span></span><span></span><span></span></span><span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-provider-reviews/edit/reviews</span><span class="merch-shot__zoom-hint">Click to zoom</span></div>
 
   ![Backoffice Review Providers Management](../assets/screenshots/backoffice-providers-reviews.png)
 
@@ -363,7 +363,7 @@ public sealed class AcmeReviewProvider(
 - **Multi-Store Credential Isolation:** [`ReviewProviderManager`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Reviews/Providers/ReviewProviderManager.cs) partitions its provider cache by `storeId` (`Guid.Empty` for Global Defaults) and calls `extensionManager.GetInstances<IReviewProvider>(predicate: null, useCaching: cacheKey == Guid.Empty, serviceProvider: ...)` so every Store Override receives an isolated provider instance (`useCaching: false`). Credentials never leak across stores, and saving settings invalidates `Constants.CacheTags.Reviews`.
 - **Assembly Discovery:** Providers in your main web project are discovered automatically. If your provider lives in a class library or NuGet package, pass its assembly to `AddMerchello([typeof(AcmeReviewProvider).Assembly])` in `Program.cs`, or call `AssemblyManager.AddAssembly(typeof(AcmeReviewProvider).Assembly)` inside a companion `IComposer` (safe regardless of composer execution order).
 - **Backoffice Configuration:**
-  1. Navigate to **Merchello → Configuration → Providers → Reviews** (`/umbraco/section/merchello/workspace/merchello-providers/edit/providers/view/reviews`).
+  1. Navigate to **Merchello → Configuration → Providers → Reviews** (`/umbraco/section/merchello/workspace/merchello-provider-reviews/edit/reviews`).
   2. Click **Configure** on your provider, enter settings, and run **Test Connection** (`TestConnectionAsync`).
   3. Click **Activate** to make it the active review provider for the current store (or configure a Store Override in multi-store setups).
   4. Configure invitation timing, trigger (`OrderPaid`, `ShipmentCreated`, `OrderDelivered`), and moderation rules under **Merchello → Configuration → Store Settings → Returns & Reviews → Product Reviews**.

@@ -51,7 +51,7 @@ Admin-only via [`PaymentLinksApiController`](https://github.com/YodasMyDad/Merch
 
 ### Settings & Deduplication
 
-Configured in **Merchello → Configuration → Store Settings → Store & Operations → Store & Currency** via `IMerchelloStoreSettingsService` ([`InvoiceReminderSettings.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/InvoiceReminderSettings.cs); `Merchello:Invoices:Reminders` in `appsettings.json` is pre-DB bootstrap only):
+Configured in **Merchello → Configuration → Store Settings → General & Policies → Store & Currency** via `IMerchelloStoreSettingsService` ([`InvoiceReminderSettings.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Accounting/InvoiceReminderSettings.cs); `Merchello:Invoices:Reminders` in `appsettings.json` is pre-DB bootstrap only):
 
 - `ReminderDaysBeforeDue`: **`7`** · `OverdueReminderIntervalDays`: **`7`** (min `1`) · `MaxOverdueReminders`: **`3`** · `CheckIntervalHours`: **`24`** (min `1`)
 - Deduplicated via `Invoice.ExtendedData`: `InvoiceReminder:LastSent` (ISO-8601 UTC), `InvoiceReminder:OverdueCount`, `InvoiceReminder:LastOverdueSent`.

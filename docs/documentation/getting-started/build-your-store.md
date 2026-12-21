@@ -13,7 +13,7 @@ Pick your pace below: **Path A (Drop-In Widgets)** turns an existing Umbraco sit
 
 ## Step 1: Prepare Catalog Essentials
 
-In **Merchello**, either run **Install Sample Data** for local dev ([Seed Data](./seed-data.md)) or complete the **Setup Wizard** and create a **Collection** (**Catalog & Marketing → Collections**) plus your first **Product** (**Catalog & Marketing → Products**: name, URL slug like `classic-cotton-tee`, SKU, price, stock, tax group, collection).
+In **Merchello**, either run **Install Sample Data** for local dev ([Seed Data](./seed-data.md)) or complete the **Setup Wizard** and create a **Collection** (**Catalog & Marketing → Products → Collections**) plus your first **Product** (**Catalog & Marketing → Products**: name, URL slug like `classic-cotton-tee`, SKU, price, stock, tax group, collection).
 
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">

@@ -4,7 +4,7 @@ description: Track per-warehouse product stock, reservations, allocations, and c
 
 # Inventory and Stock Management
 
-Merchello tracks inventory per product variant per warehouse via `ProductWarehouse`, managed in **Merchello → Catalog & Marketing → Inventory** (`Stock Levels`, `Movement History`, and `Back-in-Stock Waitlist`).
+Merchello tracks inventory per product variant per warehouse via `ProductWarehouse`, managed in **Merchello → Catalog & Marketing → Products → Inventory** (`Stock Levels`, `Movement History`, and `Back-in-Stock Waitlist`).
 
 <figure class="merch-shot" markdown>
   <div class="merch-shot__chrome"><span class="merch-shot__dots"><span></span><span></span><span></span></span><span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-inventory</span><span class="merch-shot__zoom-hint">Click to zoom</span></div>
@@ -121,7 +121,7 @@ Enable backorders per variant & location on `ProductWarehouse` (`AllowBackorder 
 
 ## Dedicated Inventory Screen (Simple & Enterprise Modes)
 
-**Merchello → Catalog & Marketing → Inventory** is available in **both Simple Mode and Enterprise Mode** across three dedicated workspace tabs:
+**Merchello → Catalog & Marketing → Products → Inventory** is available in **both Simple Mode and Enterprise Mode** across three dedicated workspace tabs:
 
 - **Stock Levels:** Search across all tracked & untracked physical SKUs by product name, SKU, vendor, or location, filter by stock status (`In Stock`, `Low Stock`, `Out of Stock`, `Backordered / Backorder Open`, `Untracked`), and apply inline **Adjust (+/-)** or **Set Exact** stock changes with preset or custom reasons (plus **Transfer** between locations in multi-warehouse Enterprise Mode).
 - **Movement History:** Inspect the cross-location immutable inventory movement ledger filtered by location, movement type, or search query.

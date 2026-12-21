@@ -24,7 +24,7 @@ Zero JavaScript or Razor changes are required:
     - **Zero-balance / gift-card-covered orders**, and
     - **Unauthenticated shoppers when an account is required** (baskets containing **digital products**, or stores with `GuestCheckoutPolicy.RequireAccount` — shoppers must sign in before completing express payment).
 
-    When **Order Terms** (`CheckboxRequired`) is enabled in **Store Settings → Checkout & Appearance**, shoppers must accept terms inline before express wallet buttons unlock (`acceptedTerms: true` is enforced server-side).
+    When **Order Terms** (`CheckboxRequired`) is enabled in **Store Settings → Checkout → Flow & Recovery**, shoppers must accept terms inline before express wallet buttons unlock (`acceptedTerms: true` is enforced server-side).
 
 ### Supported Built-In Providers (`IsExpressCheckout = true`)
 

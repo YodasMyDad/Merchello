@@ -33,7 +33,7 @@ flowchart LR
   <figcaption><strong>Backoffice Reviews Moderation</strong> — Store rating KPIs, status filters, search, and approval workflow under <strong>Catalog &amp; Marketing &rarr; Reviews</strong>.</figcaption>
 </figure>
 <figure class="merch-shot" markdown>
-  <div class="merch-shot__chrome"><span class="merch-shot__dots"><span></span><span></span><span></span></span><span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-providers/edit/providers/view/reviews</span><span class="merch-shot__zoom-hint">Click to zoom</span></div>
+  <div class="merch-shot__chrome"><span class="merch-shot__dots"><span></span><span></span><span></span></span><span class="merch-shot__url">/umbraco/section/merchello/workspace/merchello-provider-reviews/edit/reviews</span><span class="merch-shot__zoom-hint">Click to zoom</span></div>
 
   ![Backoffice Review Providers Tab](../assets/screenshots/backoffice-providers-reviews.png)
 
