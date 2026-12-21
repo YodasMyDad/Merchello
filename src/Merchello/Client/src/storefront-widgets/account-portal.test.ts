@@ -134,7 +134,7 @@ describe("Customer Account Portal (Phase 2 completion)", () => {
       }
       if (url.endsWith("/orders/inv-1/invoice-pdf")) {
         return Promise.resolve(
-          new Response(new Blob(["%PDF-1.4 test"], { type: "application/pdf" }), {
+          new Response("%PDF-1.4 test", {
             status: 200,
             headers: {
               "Content-Type": "application/pdf",
