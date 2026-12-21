@@ -63,7 +63,8 @@
     "merchelloDiscounts": "折扣与商品促销",
     "merchelloCustomers": "客户与隐私",
     "merchelloReports": "报表与分析",
-    "merchelloSettings": "设置与服务提供商"
+    "merchelloSettings": "设置与服务提供商",
+    "merchelloReviews": "评价"
   },
   "merchelloPermissions": {
     "catalogReadLabel": "查看商品目录",

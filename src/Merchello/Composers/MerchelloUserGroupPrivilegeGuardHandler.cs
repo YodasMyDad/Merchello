@@ -28,6 +28,20 @@ public sealed class MerchelloUserGroupPrivilegeGuardHandler(
     IAuthorizationHelper? authorizationHelper = null)
     : INotificationAsyncHandler<UserGroupSavingNotification>
 {
+    private static readonly AsyncLocal<int> TrustedStartupScopeDepth = new();
+
+    /// <summary>
+    /// Marks the current async execution flow as a trusted Merchello startup user-group update
+    /// (such as <see cref="EnsureAdminSectionAccessHandler"/> or <see cref="EnsureMerchelloPermissionsHandler"/>)
+    /// so in-process Umbraco installer restarts (where <see cref="HttpContext"/> belongs to the installer request
+    /// and no Backoffice user is signed in yet) are permitted without weakening fail-closed HTTP enforcement.
+    /// </summary>
+    internal static IDisposable BeginTrustedStartupScope()
+    {
+        TrustedStartupScopeDepth.Value++;
+        return new TrustedStartupScopeHandle();
+    }
+
     public async Task HandleAsync(UserGroupSavingNotification notification, CancellationToken cancellationToken)
     {
         try
@@ -41,8 +55,10 @@ public sealed class MerchelloUserGroupPrivilegeGuardHandler(
 
             if (currentUser == null)
             {
-                // System/startup operations have no active HTTP request.
-                if (httpContext == null)
+                // System/startup operations either have no active HTTP request or run inside an explicit
+                // internal trusted startup scope (for example during Umbraco's interactive web installer
+                // in-process restart where HttpContext belongs to POST /umbraco/management/api/v1/install/setup).
+                if (httpContext == null || TrustedStartupScopeDepth.Value > 0)
                 {
                     return;
                 }
@@ -243,4 +259,20 @@ public sealed class MerchelloUserGroupPrivilegeGuardHandler(
         left.MaxRefundAmount == right.MaxRefundAmount &&
         left.EnforcePerInvoiceCumulative == right.EnforcePerInvoiceCumulative &&
         string.Equals(left.CurrencyCode, right.CurrencyCode, StringComparison.OrdinalIgnoreCase);
+
+    private sealed class TrustedStartupScopeHandle : IDisposable
+    {
+        private bool _disposed;
+
+        public void Dispose()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            TrustedStartupScopeDepth.Value = Math.Max(0, TrustedStartupScopeDepth.Value - 1);
+        }
+    }
 }

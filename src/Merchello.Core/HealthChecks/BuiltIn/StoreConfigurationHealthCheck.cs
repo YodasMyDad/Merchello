@@ -138,7 +138,9 @@ public class StoreConfigurationHealthCheck(
                     testProviders = await db.ProviderConfigurations
                         .OfType<PaymentProviderSetting>()
                         .AsNoTracking()
-                        .Where(p => p.IsEnabled && p.IsTestMode && p.ProviderKey != Constants.PaymentProviders.Aliases.Manual)
+                        .Where(p => p.IsEnabled &&
+                                    EF.Property<bool?>(p, nameof(PaymentProviderSetting.IsTestMode)) == true &&
+                                    p.ProviderKey != Constants.PaymentProviders.Aliases.Manual)
                         .Select(p => p.DisplayName ?? p.ProviderKey)
                         .ToListAsync(ct);
                 }
@@ -150,7 +152,14 @@ public class StoreConfigurationHealthCheck(
                         .AsNoTracking()
                         .Where(p => p.ProviderKey != Constants.PaymentProviders.Aliases.Manual &&
                                     (p.StoreId == null || p.StoreId == activeStoreId))
-                        .Select(p => new { p.ProviderKey, p.DisplayName, p.StoreId, p.IsEnabled, p.IsTestMode })
+                        .Select(p => new
+                        {
+                            p.ProviderKey,
+                            p.DisplayName,
+                            p.StoreId,
+                            p.IsEnabled,
+                            IsTestMode = EF.Property<bool?>(p, nameof(PaymentProviderSetting.IsTestMode)) ?? false
+                        })
                         .ToListAsync(ct);
 
                     testProviders = candidates
@@ -174,7 +183,14 @@ public class StoreConfigurationHealthCheck(
                             .AsNoTracking()
                             .Where(p => p.ProviderKey != Constants.PaymentProviders.Aliases.Manual &&
                                         (p.StoreId == null || (p.StoreId.HasValue && allowedStoreIds.Contains(p.StoreId.Value))))
-                            .Select(p => new { p.ProviderKey, p.DisplayName, p.StoreId, p.IsEnabled, p.IsTestMode })
+                            .Select(p => new
+                            {
+                                p.ProviderKey,
+                                p.DisplayName,
+                                p.StoreId,
+                                p.IsEnabled,
+                                IsTestMode = EF.Property<bool?>(p, nameof(PaymentProviderSetting.IsTestMode)) ?? false
+                            })
                             .ToListAsync(ct);
 
                         var effectiveTestNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -199,7 +215,10 @@ public class StoreConfigurationHealthCheck(
                     testProviders = await db.ProviderConfigurations
                         .OfType<PaymentProviderSetting>()
                         .AsNoTracking()
-                        .Where(p => p.StoreId == null && p.IsEnabled && p.IsTestMode && p.ProviderKey != Constants.PaymentProviders.Aliases.Manual)
+                        .Where(p => p.StoreId == null &&
+                                    p.IsEnabled &&
+                                    EF.Property<bool?>(p, nameof(PaymentProviderSetting.IsTestMode)) == true &&
+                                    p.ProviderKey != Constants.PaymentProviders.Aliases.Manual)
                         .Select(p => p.DisplayName ?? p.ProviderKey)
                         .ToListAsync(ct);
                 }

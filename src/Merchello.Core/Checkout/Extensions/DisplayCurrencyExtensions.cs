@@ -77,11 +77,19 @@ public static class DisplayCurrencyExtensions
         var effectiveDisplayPricesIncTax = isTaxExemptBasket && !effectiveCatalogPricesIncludeTax
             ? false
             : displayContext.DisplayPricesIncTax;
+        var basketEffectiveShippingTaxRate = basket.EffectiveShippingTaxRate;
+        if (!basketEffectiveShippingTaxRate.HasValue &&
+            protectedData.TryGetValue(Constants.ExtendedDataKeys.EffectiveShippingTaxRate, out var rawEffectiveShippingTaxRate) &&
+            decimal.TryParse(rawEffectiveShippingTaxRate, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var parsedEffectiveShippingTaxRate))
+        {
+            basketEffectiveShippingTaxRate = parsedEffectiveShippingTaxRate;
+        }
+
         var effectiveContext = displayContext with
         {
             DisplayPricesIncTax = effectiveDisplayPricesIncTax,
             IsShippingTaxable = isTaxExemptBasket ? false : displayContext.IsShippingTaxable,
-            ShippingTaxRate = isTaxExemptBasket ? 0m : (displayContext.ShippingTaxRate ?? basket.EffectiveShippingTaxRate),
+            ShippingTaxRate = isTaxExemptBasket ? 0m : (displayContext.ShippingTaxRate ?? basketEffectiveShippingTaxRate),
             CatalogPricesIncludeTax = effectiveCatalogPricesIncludeTax
         };
 

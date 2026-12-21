@@ -63,7 +63,8 @@
     "merchelloDiscounts": "Rabatter og salgsfremme",
     "merchelloCustomers": "Kunder og personvern",
     "merchelloReports": "Rapporter og analyse",
-    "merchelloSettings": "Innstillinger og tilbydere"
+    "merchelloSettings": "Innstillinger og tilbydere",
+    "merchelloReviews": "Anmeldelser"
   },
   "merchelloPermissions": {
     "catalogReadLabel": "Vis katalog",

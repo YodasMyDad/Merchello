@@ -63,7 +63,8 @@
     "merchelloDiscounts": "할인 및 상품 기획",
     "merchelloCustomers": "고객 및 개인정보 보호",
     "merchelloReports": "보고서 및 분석",
-    "merchelloSettings": "설정 및 공급자"
+    "merchelloSettings": "설정 및 공급자",
+    "merchelloReviews": "리뷰"
   },
   "merchelloPermissions": {
     "catalogReadLabel": "카탈로그 보기",

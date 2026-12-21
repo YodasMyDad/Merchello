@@ -77,7 +77,14 @@ public class CheckoutStateService(
         var effectiveCheckoutSettings = runtimeSettings.Checkout;
         var effectiveMerchelloSettings = runtimeSettings.Merchello;
 
-        var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
+        var basket = parameters.PrecomputedBasket ?? await checkoutService.GetBasket(new GetBasketParameters(), ct);
+        if (basket != null &&
+            !basket.EffectiveShippingTaxRate.HasValue &&
+            basket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.EffectiveShippingTaxRate, out var rawEffectiveShippingTaxRate) &&
+            decimal.TryParse(rawEffectiveShippingTaxRate, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var parsedEffectiveShippingTaxRate))
+        {
+            basket.EffectiveShippingTaxRate = parsedEffectiveShippingTaxRate;
+        }
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
         var storefrontLocation = await storefrontContext.GetShippingLocationAsync(ct);
 

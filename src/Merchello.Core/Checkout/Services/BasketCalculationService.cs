@@ -1411,6 +1411,15 @@ public class BasketCalculationService(
         protectedData[Constants.ExtendedDataKeys.RawQuotedShippingAdjustedAmount] = adjustedShipping.ToString("G29", CultureInfo.InvariantCulture);
         protectedData[Constants.ExtendedDataKeys.RawQuotedShippingContextSignature] = contextSignature;
         protectedData[Constants.ExtendedDataKeys.RawQuotedShippingIsExplicitSelection] = isExplicitSelection ? "true" : "false";
+        if (basket.EffectiveShippingTaxRate.HasValue)
+        {
+            protectedData[Constants.ExtendedDataKeys.EffectiveShippingTaxRate] =
+                basket.EffectiveShippingTaxRate.Value.ToString("G29", CultureInfo.InvariantCulture);
+        }
+        else
+        {
+            protectedData.Remove(Constants.ExtendedDataKeys.EffectiveShippingTaxRate);
+        }
         basket.SetProtectedExtendedData(protectedData);
     }
 
@@ -1421,7 +1430,8 @@ public class BasketCalculationService(
             | protectedData.Remove(Constants.ExtendedDataKeys.RawQuotedTaxableShippingAmount)
             | protectedData.Remove(Constants.ExtendedDataKeys.RawQuotedShippingAdjustedAmount)
             | protectedData.Remove(Constants.ExtendedDataKeys.RawQuotedShippingContextSignature)
-            | protectedData.Remove(Constants.ExtendedDataKeys.RawQuotedShippingIsExplicitSelection);
+            | protectedData.Remove(Constants.ExtendedDataKeys.RawQuotedShippingIsExplicitSelection)
+            | protectedData.Remove(Constants.ExtendedDataKeys.EffectiveShippingTaxRate);
         if (removed)
         {
             basket.SetProtectedExtendedData(protectedData);

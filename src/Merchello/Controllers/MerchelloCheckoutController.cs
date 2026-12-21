@@ -655,6 +655,7 @@ public class MerchelloCheckoutController(
             {
                 initialState = await checkoutStateService.GetCheckoutStateAsync(new GetCheckoutStateParameters
                 {
+                    PrecomputedBasket = basket,
                     CountryCode = defaultCountryCode,
                     RegionCode = defaultStateCode,
                     IncludePaymentOptions = true,

@@ -63,7 +63,8 @@
     "merchelloDiscounts": "Disgowntiau a Marchnata Nwyddau",
     "merchelloCustomers": "Cwsmeriaid a Phreifatrwydd",
     "merchelloReports": "Adroddiadau a Dadansoddeg",
-    "merchelloSettings": "Gosodiadau a Darparwyr"
+    "merchelloSettings": "Gosodiadau a Darparwyr",
+    "merchelloReviews": "Adolygiadau"
   },
   "merchelloPermissions": {
     "catalogReadLabel": "Gweld y Catalog",

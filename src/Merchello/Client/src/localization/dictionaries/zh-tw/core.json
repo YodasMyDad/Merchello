@@ -63,7 +63,8 @@
     "merchelloDiscounts": "折扣與促銷",
     "merchelloCustomers": "客戶與隱私權",
     "merchelloReports": "報表與數據分析",
-    "merchelloSettings": "設定與服務提供者"
+    "merchelloSettings": "設定與服務提供者",
+    "merchelloReviews": "評論"
   },
   "merchelloPermissions": {
     "catalogReadLabel": "檢視目錄",

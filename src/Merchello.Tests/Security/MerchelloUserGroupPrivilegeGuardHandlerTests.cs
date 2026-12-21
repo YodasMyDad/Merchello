@@ -320,4 +320,54 @@ public class MerchelloUserGroupPrivilegeGuardHandlerTests
 
         notification.Cancel.ShouldBeFalse();
     }
+
+    [Fact]
+    public async Task HandleAsync_WhenUnauthenticatedHttpRequestRunsInsideTrustedStartupScope_AllowsAndRestoresFailClosedAfterDispose()
+    {
+        var saving = CreateSavingGroup(Guid.NewGuid(), hasIdentity: true, MerchelloPermissions.All);
+
+        var security = new Mock<IBackOfficeSecurity>();
+        security.SetupGet(s => s.CurrentUser).Returns((IUser?)null);
+        var accessor = new Mock<IBackOfficeSecurityAccessor>();
+        accessor.SetupGet(a => a.BackOfficeSecurity).Returns(security.Object);
+
+        var httpContext = new DefaultHttpContext();
+        httpContext.Request.Method = "POST";
+        httpContext.Request.Path = "/umbraco/management/api/v1/install/setup";
+        var httpContextAccessor = new Mock<IHttpContextAccessor>();
+        httpContextAccessor.SetupGet(a => a.HttpContext).Returns(httpContext);
+
+        var monitor = new Mock<IOptionsMonitor<MerchelloAuthorizationOptions>>();
+        monitor.SetupGet(m => m.CurrentValue).Returns(new MerchelloAuthorizationOptions());
+        var evaluator = new MerchelloPermissionEvaluator(monitor.Object);
+
+        var handler = new MerchelloUserGroupPrivilegeGuardHandler(
+            accessor.Object,
+            evaluator,
+            Mock.Of<IUserGroupService>(),
+            Mock.Of<ILogger<MerchelloUserGroupPrivilegeGuardHandler>>(),
+            httpContextAccessor.Object,
+            Mock.Of<IAuthorizationHelper>());
+
+        // Inside nested trusted startup scopes (e.g., interactive Umbraco installer in-process restart),
+        // EnsureAdminSectionAccessHandler / EnsureMerchelloPermissionsHandler must be allowed to seed Administrators.
+        using (MerchelloUserGroupPrivilegeGuardHandler.BeginTrustedStartupScope())
+        {
+            using (MerchelloUserGroupPrivilegeGuardHandler.BeginTrustedStartupScope())
+            {
+                var nestedNotification = new UserGroupSavingNotification(saving, new EventMessages());
+                await handler.HandleAsync(nestedNotification, CancellationToken.None);
+                nestedNotification.Cancel.ShouldBeFalse();
+            }
+
+            var outerNotification = new UserGroupSavingNotification(saving, new EventMessages());
+            await handler.HandleAsync(outerNotification, CancellationToken.None);
+            outerNotification.Cancel.ShouldBeFalse();
+        }
+
+        // Immediately after the trusted scope exits, unauthenticated HTTP saves touching Merchello permissions fail closed.
+        var outsideNotification = new UserGroupSavingNotification(saving, new EventMessages());
+        await handler.HandleAsync(outsideNotification, CancellationToken.None);
+        outsideNotification.Cancel.ShouldBeTrue();
+    }
 }

@@ -24,6 +24,7 @@ dotnet add package Umbraco.AI --version 17.*
 dotnet add package Umbraco.Community.Merchello.AI --version 2.*
 dotnet add package Umbraco.Automate --version 17.*
 dotnet add package Umbraco.Community.Merchello.Automate --version 2.*
+dotnet add package Umbraco.Community.Merchello.Search --version 2.*
 dotnet add package Umbraco.Community.Merchello.uSync --version 2.*
 dotnet add package Umbraco.Community.Merchello.Deploy --version 2.*
 dotnet add package Umbraco.Community.Merchello.Testing --version 2.*

@@ -63,7 +63,8 @@
     "merchelloDiscounts": "Kortingen & Merchandising",
     "merchelloCustomers": "Klanten & Privacy",
     "merchelloReports": "Rapporten & Analyses",
-    "merchelloSettings": "Instellingen & Providers"
+    "merchelloSettings": "Instellingen & Providers",
+    "merchelloReviews": "Beoordelingen"
   },
   "merchelloPermissions": {
     "catalogReadLabel": "Catalogus bekijken",

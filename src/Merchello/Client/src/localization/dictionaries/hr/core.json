@@ -63,7 +63,8 @@
     "merchelloDiscounts": "Popusti i promocije",
     "merchelloCustomers": "Kupci i privatnost",
     "merchelloReports": "Izvješća i analitika",
-    "merchelloSettings": "Postavke i pružatelji usluga"
+    "merchelloSettings": "Postavke i pružatelji usluga",
+    "merchelloReviews": "Recenzije"
   },
   "merchelloPermissions": {
     "catalogReadLabel": "Pregled kataloga",

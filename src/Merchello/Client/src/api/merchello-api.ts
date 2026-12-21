@@ -205,10 +205,20 @@ async function extractApiErrorMessage(response: Response): Promise<string> {
       }
     }
   } catch {
-    // Plain text response body
+    // Plain text or HTML response body (never surface raw HTML pages, stack traces, or request headers in UI toasts)
   }
 
-  return rawText;
+  if (
+    rawText.startsWith('<') ||
+    rawText.includes('\nHEADERS\n') ||
+    rawText.includes('\r\nHEADERS\r\n') ||
+    rawText.includes('=======') ||
+    /\r?\n\s+at\s+\S/.test(rawText)
+  ) {
+    return fallback;
+  }
+
+  return rawText.length > 300 ? `${rawText.slice(0, 297)}...` : rawText;
 }
 
 function extractFilenameFromContentDisposition(

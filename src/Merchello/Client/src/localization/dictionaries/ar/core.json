@@ -63,7 +63,8 @@
     "merchelloDiscounts": "الخصومات والتسويق التجاري",
     "merchelloCustomers": "العملاء والخصوصية",
     "merchelloReports": "التقارير والتحليلات",
-    "merchelloSettings": "الإعدادات والمزودون"
+    "merchelloSettings": "الإعدادات والمزودون",
+    "merchelloReviews": "المراجعات"
   },
   "merchelloPermissions": {
     "catalogReadLabel": "عرض الكتالوج",

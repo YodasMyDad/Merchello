@@ -63,7 +63,8 @@
     "merchelloDiscounts": "İndirimler ve Satış Teşviki",
     "merchelloCustomers": "Müşteriler ve Gizlilik",
     "merchelloReports": "Raporlar ve Analitik",
-    "merchelloSettings": "Ayarlar ve Sağlayıcılar"
+    "merchelloSettings": "Ayarlar ve Sağlayıcılar",
+    "merchelloReviews": "Yorumlar"
   },
   "merchelloPermissions": {
     "catalogReadLabel": "Kataloğu Görüntüle",

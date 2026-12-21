@@ -63,7 +63,8 @@
     "merchelloDiscounts": "Descontos e Merchandising",
     "merchelloCustomers": "Clientes e Privacidade",
     "merchelloReports": "Relatórios e Analítica",
-    "merchelloSettings": "Definições e Provedores"
+    "merchelloSettings": "Definições e Provedores",
+    "merchelloReviews": "Avaliações"
   },
   "merchelloPermissions": {
     "catalogReadLabel": "Ver Catálogo",

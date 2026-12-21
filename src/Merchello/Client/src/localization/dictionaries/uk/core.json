@@ -63,7 +63,8 @@
     "merchelloDiscounts": "Знижки та мерчандайзинг",
     "merchelloCustomers": "Клієнти та приватність",
     "merchelloReports": "Звіти та аналітика",
-    "merchelloSettings": "Налаштування та провайдери"
+    "merchelloSettings": "Налаштування та провайдери",
+    "merchelloReviews": "Відгуки"
   },
   "merchelloPermissions": {
     "catalogReadLabel": "Перегляд каталогу",

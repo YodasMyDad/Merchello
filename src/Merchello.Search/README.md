@@ -13,7 +13,7 @@ Native [Umbraco Search (`Umbraco.Cms.Search.Core`)](https://github.com/umbraco/U
   - **Multi-language variations:** Indexes every `ProductRootTranslation` as a culture-scoped Umbraco Search variation without duplicate hit/facet inflation so localized queries match translated titles and descriptions.
   - **Merchandising sorts & facets:** Automatically registers `FieldOptions` for all facetable/sortable/range fields supporting `relevance`, `price-asc`, `price-desc`, `name-asc`, `name-desc`, `bestselling`, `newest`, `oldest`, `featured`, and `rating` sorts plus Product Type, Collection, and Filter facets.
   - **Incremental updates:** Wired directly into Merchello's `SearchIndexNotificationHandler` (product, inventory, collection, review status/approval/deletion, and completed/cancelled order updates).
-- **Umbraco `Settings > Search` Dashboard Integration:** Automatically configures the backing Examine index (when `Umbraco.Cms.Search.Provider.Examine` is installed) and registers the `Merchello_Products` index with `MerchelloProductContentChangeStrategy` so merchants can inspect document count/health and trigger one-click rebuilds from Umbraco's Search dashboard or Merchello's `Store Settings > Search Providers` tab.
+- **Umbraco `Settings > Search` Dashboard Integration:** Automatically configures the backing Examine index (when `Umbraco.Cms.Search.Provider.Examine` is installed) and registers the `Merchello_Products` index with `MerchelloProductContentChangeStrategy` so merchants can inspect document count/health and trigger one-click rebuilds from Umbraco's Search dashboard or Merchello's **Providers > Search** tab.
 
 ## Version Compatibility
 
@@ -45,7 +45,7 @@ builder.CreateUmbracoBuilder()
     .Build();
 ```
 
-`MerchelloSearchComposer` auto-registers `UmbracoSearchProvider`, its `FieldOptions`, the `Merchello_Products` index, and the backing Examine index (when Examine is installed). Activate **Umbraco Search** under **Merchello > Store Settings > Search Providers** and click **Rebuild Index** (or rebuild `Merchello_Products` from **Settings > Search**).
+`MerchelloSearchComposer` auto-registers `UmbracoSearchProvider`, its `FieldOptions`, the `Merchello_Products` index, and the backing Examine index (when Examine is installed). Activate **Umbraco Search** under **Merchello > Providers > Search** and click **Rebuild Index** (or rebuild `Merchello_Products` from **Settings > Search**).
 
 To customize the index alias or disable auto-registration:
 

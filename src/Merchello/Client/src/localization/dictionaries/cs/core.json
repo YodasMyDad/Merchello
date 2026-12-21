@@ -63,7 +63,8 @@
     "merchelloDiscounts": "Slevy a merchandising",
     "merchelloCustomers": "Zákazníci a soukromí",
     "merchelloReports": "Přehledy a analytika",
-    "merchelloSettings": "Nastavení a poskytovatelé"
+    "merchelloSettings": "Nastavení a poskytovatelé",
+    "merchelloReviews": "Recenze"
   },
   "merchelloPermissions": {
     "catalogReadLabel": "Zobrazit katalog",

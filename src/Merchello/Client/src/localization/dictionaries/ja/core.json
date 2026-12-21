@@ -63,7 +63,8 @@
     "merchelloDiscounts": "割引＆マーチャンダイジング",
     "merchelloCustomers": "顧客＆プライバシー",
     "merchelloReports": "レポート＆分析",
-    "merchelloSettings": "設定＆プロバイダー"
+    "merchelloSettings": "設定＆プロバイダー",
+    "merchelloReviews": "レビュー"
   },
   "merchelloPermissions": {
     "catalogReadLabel": "カタログを表示",

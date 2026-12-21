@@ -1,5 +1,6 @@
 using Merchello.Core.AddressLookup.Dtos;
 using Merchello.Core.Checkout.Dtos;
+using Merchello.Core.Checkout.Models;
 using Merchello.Core.Payments.Dtos;
 
 namespace Merchello.Services;
@@ -9,6 +10,12 @@ namespace Merchello.Services;
 /// </summary>
 public class GetCheckoutStateParameters
 {
+    /// <summary>
+    /// Optional already-calculated basket from page initialization (preserves transient in-memory fields
+    /// such as <see cref="Basket.EffectiveShippingTaxRate"/> and avoids a duplicate database read on SSR).
+    /// </summary>
+    public Basket? PrecomputedBasket { get; set; }
+
     /// <summary>
     /// Optional shipping country code override for non-mutating shipping group preview.
     /// </summary>

@@ -63,7 +63,8 @@
     "merchelloDiscounts": "Giảm giá & Tiếp thị sản phẩm",
     "merchelloCustomers": "Khách hàng & Quyền riêng tư",
     "merchelloReports": "Báo cáo & Phân tích",
-    "merchelloSettings": "Cài đặt & Nhà cung cấp dịch vụ"
+    "merchelloSettings": "Cài đặt & Nhà cung cấp dịch vụ",
+    "merchelloReviews": "Đánh giá"
   },
   "merchelloPermissions": {
     "catalogReadLabel": "Xem danh mục",

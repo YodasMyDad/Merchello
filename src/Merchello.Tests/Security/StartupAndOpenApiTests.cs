@@ -19,8 +19,10 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.OpenApi;
 using Moq;
 using Shouldly;
+using Swashbuckle.AspNetCore.SwaggerGen;
 using Umbraco.AI.Core.EntityAdapter;
 using Umbraco.Cms.Core;
 using Umbraco.Cms.Core.Cache;
@@ -289,6 +291,47 @@ public class StartupAndOpenApiTests
         await handler.HandleAsync(new UmbracoApplicationStartedNotification(false), CancellationToken.None);
         providerManager.Verify(x => x.EnsureBuiltInProvidersAsync(It.IsAny<CancellationToken>()), Times.Once);
         startupState.IsStepCompleted(EnsureBuiltInPaymentProvidersHandler.StepName).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void MerchelloOperationSecurityFilter_WhenOperationAlreadyDeclares401And403_DoesNotThrowAndPreservesResponses()
+    {
+        IOperationFilter filter = new MerchelloOperationSecurityFilter();
+        var apiDescription = CreateApiDescription(
+            typeof(FulfilmentProvidersApiController),
+            nameof(FulfilmentProvidersApiController.SimulateWebhook),
+            httpMethod: "POST",
+            relativePath: "umbraco/api/v1/fulfilment-providers/{id}/test/simulate-webhook");
+        apiDescription.GroupName = Core.Constants.ApiName;
+
+        var methodInfo = ((ControllerActionDescriptor)apiDescription.ActionDescriptor).MethodInfo;
+        var context = new OperationFilterContext(
+            apiDescription,
+            Mock.Of<ISchemaGenerator>(),
+            new SchemaRepository(),
+            new OpenApiDocument(),
+            methodInfo);
+
+        var custom401 = new OpenApiResponse { Description = "Custom 401" };
+        var custom403 = new OpenApiResponse { Description = "Custom 403" };
+        var operation = new OpenApiOperation
+        {
+            Responses = new OpenApiResponses
+            {
+                ["200"] = new OpenApiResponse { Description = "OK" },
+                ["401"] = custom401,
+                ["403"] = custom403
+            }
+        };
+
+        Should.NotThrow(() => filter.Apply(operation, context));
+
+        operation.Responses.ShouldContainKey("401");
+        operation.Responses["401"].ShouldBeSameAs(custom401);
+        operation.Responses.ShouldContainKey("403");
+        operation.Responses["403"].ShouldBeSameAs(custom403);
+        operation.Security.ShouldNotBeNull();
+        operation.Security.ShouldNotBeEmpty();
     }
 
     private static ServiceCollection AddMerchelloToNewServiceCollection()
