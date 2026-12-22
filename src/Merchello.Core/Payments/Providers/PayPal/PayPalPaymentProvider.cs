@@ -79,11 +79,6 @@ public class PayPalPaymentProvider(
     /// </summary>
     private const string PayPalPaymentAdapterUrl = "/App_Plugins/Merchello/js/checkout/adapters/paypal-unified-adapter.js";
 
-    /// <summary>
-    /// SVG icon for Pay Later (clock with currency symbol).
-    /// </summary>
-    private const string PayLaterIconSvg = """<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="10" fill="#FFD140"/><path d="M12 6v6l4 2" stroke="#003087" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.5 16.5l2.5 2.5" stroke="#003087" stroke-width="2" stroke-linecap="round"/></svg>""";
-
     /// <inheritdoc />
     public override PaymentProviderMetadata Metadata => new()
     {
@@ -184,7 +179,7 @@ public class PayPalPaymentProvider(
             Alias = "paylater",
             DisplayName = "Pay Later",
             Icon = "icon-paypal",
-            IconHtml = PayLaterIconSvg,
+            IconHtml = ProviderBrandLogoCatalog.PayPal,
             Description = "Buy now and pay over time with PayPal Pay Later.",
             IntegrationType = PaymentIntegrationType.Widget,
             IsExpressCheckout = false,

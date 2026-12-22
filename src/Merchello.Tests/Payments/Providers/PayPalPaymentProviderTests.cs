@@ -6,6 +6,7 @@ using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.PayPal;
+using Merchello.Core.Shared.Providers;
 using Merchello.Core.Subscriptions.Providers.Models;
 using Microsoft.Extensions.Logging;
 using Moq;
@@ -56,6 +57,20 @@ public class PayPalPaymentProviderTests
         }
 
         return provider;
+    }
+
+    [Fact]
+    public void GetAvailablePaymentMethods_UsesPayPalBrandLogoForPayPalAndPayLater()
+    {
+        var factoryMock = new Mock<IHttpClientFactory>();
+        var loggerMock = new Mock<ILogger<PayPalPaymentProvider>>();
+        var provider = new PayPalPaymentProvider(factoryMock.Object, currencyService: null, logger: loggerMock.Object);
+
+        provider.Metadata.IconHtml.ShouldBe(ProviderBrandLogoCatalog.PayPal);
+
+        var methods = provider.GetAvailablePaymentMethods();
+        methods.Single(m => m.Alias == "paypal").IconHtml.ShouldBe(ProviderBrandLogoCatalog.PayPal);
+        methods.Single(m => m.Alias == "paylater").IconHtml.ShouldBe(ProviderBrandLogoCatalog.PayPal);
     }
 
     [Fact]
