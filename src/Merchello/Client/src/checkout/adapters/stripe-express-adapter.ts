@@ -73,17 +73,37 @@ function buildPaymentMethodsConfig(methods: ExpressCheckoutMethodDto[]): Record<
   return pmConfig;
 }
 
+const MULTI_WAREHOUSE_RATE_ID = "multi-warehouse-combined";
+
 function mapQuoteShippingRates(
   options: ExpressQuoteShippingOptionDto[],
   currencyCode: string,
   decimalPlaces: number,
+  combinedShippingAmount?: number,
 ): Record<string, unknown>[] {
-  return options.map((opt) => ({
-    id: opt.selectionKey,
-    displayName: opt.name,
-    amount: toStripeMinorUnits(opt.amount, currencyCode, decimalPlaces),
-    deliveryEstimate: opt.description || undefined,
-  }));
+  const uniqueGroups = new Set(options.map((o) => o.groupId).filter(Boolean));
+  if (uniqueGroups.size > 1) {
+    const amount =
+      typeof combinedShippingAmount === "number" && Number.isFinite(combinedShippingAmount)
+        ? combinedShippingAmount
+        : options.filter((o) => o.isSelected).reduce((sum, o) => sum + o.amount, 0);
+    return [
+      {
+        id: MULTI_WAREHOUSE_RATE_ID,
+        displayName: "Standard Shipping",
+        amount: toStripeMinorUnits(amount, currencyCode, decimalPlaces),
+      },
+    ];
+  }
+
+  return [...options]
+    .sort((a, b) => Number(Boolean(b.isSelected)) - Number(Boolean(a.isSelected)))
+    .map((opt) => ({
+      id: opt.selectionKey,
+      displayName: opt.name,
+      amount: toStripeMinorUnits(opt.amount, currencyCode, decimalPlaces),
+      deliveryEstimate: opt.description || undefined,
+    }));
 }
 
 function notifyWalletPaymentFailed(
@@ -229,15 +249,13 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
         return;
       }
       const globalStyle = window.MerchelloExpressConfig || { buttonHeight: 44, borderRadius: 6 };
-      const buttonHeight = sdkConfig.buttonHeight || globalStyle.buttonHeight || 44;
+      const buttonHeight = globalStyle.buttonHeight || sdkConfig.buttonHeight || 44;
       const configuredLayout = normalizeExpressCheckoutLayout(config.layout ?? globalStyle.layout);
       const hasOtherProviders = hasOtherExpressProviders(config.methods ?? [], "stripe");
       const maxColumns = resolveStripeExpressMaxColumns(configuredLayout, hasOtherProviders);
-      const expectedRows = Math.max(1, Math.ceil(Math.max(1, enabledCount) / Math.max(1, maxColumns)));
-
       const elementContainer = document.createElement("div");
       elementContainer.id = "stripe-express-element";
-      container.style.minHeight = `${expectedRows * (buttonHeight + 8)}px`;
+      container.style.minHeight = `${buttonHeight}px`;
       container.appendChild(elementContainer);
 
       const element = elementsInstance.create("expressCheckout", {
@@ -289,6 +307,11 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
         const available = event.availablePaymentMethods as Record<string, boolean> | undefined;
         const hasAvailable = Boolean(available && Object.values(available).some(Boolean));
         container.style.display = hasAvailable ? "" : "none";
+      });
+
+      element.on("loaderror", () => {
+        container.style.minHeight = "";
+        container.style.display = "none";
       });
 
       element.on("click", (event) => {
@@ -357,6 +380,7 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
           quote.shippingOptions,
           latestQuotedCurrency,
           quote.decimalPlaces,
+          quote.shipping,
         );
         latestShippingRates = shippingRates;
         resolve?.({
@@ -368,6 +392,7 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
         const resolve = event.resolve as ((details?: Record<string, unknown>) => void) | undefined;
         const reject = event.reject as (() => void) | undefined;
         const rate = (event.shippingRate ?? {}) as { id?: string };
+        const requestedKey = rate.id && rate.id !== MULTI_WAREHOUSE_RATE_ID ? rate.id : null;
 
         const quote = await requestExpressQuote(
           {
@@ -375,7 +400,7 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
             regionCode: lastShippingAddress?.state ?? null,
             postalCode: lastShippingAddress?.postal_code ?? null,
             townCity: lastShippingAddress?.city ?? null,
-            selectedSelectionKey: rate.id ?? null,
+            selectedSelectionKey: requestedKey,
             providerAlias: "stripe",
           },
           checkout,
@@ -386,7 +411,7 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
           return;
         }
 
-        latestSelectedShippingKey = quote.selectedSelectionKey ?? rate.id;
+        latestSelectedShippingKey = quote.selectedSelectionKey ?? requestedKey ?? undefined;
         latestQuotedTotal = quote.total;
         latestQuotedCurrency = (quote.currencyCode || effectiveCurrency).toUpperCase();
         updateElementsFromQuote(quote.total, latestQuotedCurrency, quote.decimalPlaces);
@@ -550,6 +575,12 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
       });
 
       element.on("cancel", () => {
+        latestSelectedShippingKey = undefined;
+        latestShippingRates = [];
+        lastShippingAddress = null;
+        latestQuotedTotal = typeof config.amount === "number" && Number.isFinite(config.amount) ? config.amount : 0;
+        latestQuotedCurrency = effectiveCurrency;
+        updateElementsFromQuote(latestQuotedTotal, latestQuotedCurrency, decimals);
         if (checkout) checkout.isProcessing = false;
       });
 

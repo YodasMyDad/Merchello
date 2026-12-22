@@ -985,15 +985,8 @@ public class PaymentProviderManager(
         if (expressMethods.Count == 0)
             return [];
 
-        // Single-provider express checkout: only the provider with the lowest sort order
-        // that has express methods handles all express checkout buttons.
-        var winningAlias = await GetWinningExpressProviderAliasAsync(expressMethods, cancellationToken);
-        if (winningAlias == null)
-            return [];
-
-        return expressMethods
-            .Where(m => string.Equals(m.ProviderAlias, winningAlias, StringComparison.OrdinalIgnoreCase))
-            .ToList();
+        var enabledProviders = await GetEnabledProvidersAsync(cancellationToken);
+        return DeduplicateExpressMethodsByMethodType(expressMethods, enabledProviders);
     }
 
     /// <inheritdoc />
@@ -1088,37 +1081,21 @@ public class PaymentProviderManager(
         List<CheckoutMethodPreviewDto> redirectMethods = [];
         List<CheckoutMethodPreviewDto> hiddenMethods = [];
 
-        // Single-provider express checkout: determine the winning express provider
-        // (lowest provider sort order with at least one express method)
-        string? winningExpressProviderAlias = null;
-        string? winningExpressProviderDisplayName = null;
-        foreach (var provider in enabledProviders)
-        {
-            var hasExpress = sortedMethods.Any(m =>
-            {
-                if (!string.Equals(m.ProviderAlias, provider.Metadata.Alias, StringComparison.OrdinalIgnoreCase))
-                    return false;
-                var mDef = provider.Provider.GetAvailablePaymentMethods()
-                    .FirstOrDefault(md => string.Equals(md.Alias, m.MethodAlias, StringComparison.OrdinalIgnoreCase));
-                return mDef?.IsExpressCheckout ?? false;
-            });
-
-            if (hasExpress)
-            {
-                winningExpressProviderAlias = provider.Metadata.Alias;
-                winningExpressProviderDisplayName = provider.DisplayName;
-                break;
-            }
-        }
+        var providerOrder = BuildProviderOrderMap(enabledProviders);
+        var expressWinners = new Dictionary<string, CheckoutMethodPreviewDto>(StringComparer.OrdinalIgnoreCase);
 
         // Track winners per MethodType for standard methods only
         // Redirect methods are NOT deduplicated - they go in their own "Or pay with" section
-        var standardWinners = new Dictionary<string, CheckoutMethodPreviewDto>();
+        var standardWinners = new Dictionary<string, CheckoutMethodPreviewDto>(StringComparer.OrdinalIgnoreCase);
 
-        // First pass: categorize methods
+        // Pass 1: categorize express methods in provider sort order -> method sort order -> display name
+        // and deduplicate by MethodType so complementary providers (e.g. Stripe Apple/Google Pay/Link + PayPal)
+        // can coexist without duplicate wallet buttons.
+        List<CheckoutMethodPreviewDto> expressCandidates = [];
+        List<CheckoutMethodPreviewDto> nonExpressMethods = [];
+
         foreach (var method in sortedMethods)
         {
-            // Get the provider's available methods to check if this is express checkout
             var provider = enabledProviders.FirstOrDefault(p =>
                 string.Equals(p.Metadata.Alias, method.ProviderAlias, StringComparison.OrdinalIgnoreCase));
             var methodDef = provider?.Provider.GetAvailablePaymentMethods()
@@ -1127,49 +1104,63 @@ public class PaymentProviderManager(
             var isExpress = methodDef?.IsExpressCheckout ?? false;
             var isRedirect = methodDef?.IntegrationType == PaymentIntegrationType.Redirect;
 
-            // Redirect methods go to their own section and are NOT deduplicated
-            // They appear in the "Or pay with" section, similar to express checkout
-            if (isRedirect && !isExpress)
-            {
-                redirectMethods.Add(method);
-                continue;
-            }
-
             if (isExpress)
             {
-                // Single-provider express: only winning provider's express methods are active
-                if (string.Equals(method.ProviderAlias, winningExpressProviderAlias, StringComparison.OrdinalIgnoreCase))
-                {
-                    expressMethods.Add(method);
-                }
-                else
-                {
-                    method.IsActive = false;
-                    method.OutrankedBy = winningExpressProviderDisplayName;
-                    hiddenMethods.Add(method);
-                }
+                expressCandidates.Add(method);
             }
-            else if (string.IsNullOrEmpty(method.MethodType))
+            else if (isRedirect)
+            {
+                // Redirect methods go to their own section and are NOT deduplicated
+                redirectMethods.Add(method);
+            }
+            else
+            {
+                nonExpressMethods.Add(method);
+            }
+        }
+
+        foreach (var method in expressCandidates
+                     .OrderBy(m => providerOrder.TryGetValue(m.ProviderAlias, out var rank) ? rank : int.MaxValue)
+                     .ThenBy(m => m.SortOrder)
+                     .ThenBy(m => m.DisplayName))
+        {
+            if (string.IsNullOrEmpty(method.MethodType))
+            {
+                expressMethods.Add(method);
+            }
+            else if (!expressWinners.TryGetValue(method.MethodType, out var winner))
+            {
+                expressWinners[method.MethodType] = method;
+                expressMethods.Add(method);
+            }
+            else
+            {
+                method.IsActive = false;
+                method.OutrankedBy = winner.ProviderDisplayName;
+                hiddenMethods.Add(method);
+            }
+        }
+
+        // Pass 2: deduplicate standard (non-express, non-redirect) methods by MethodType
+        foreach (var method in nonExpressMethods)
+        {
+            if (string.IsNullOrEmpty(method.MethodType))
             {
                 // Standard methods without a MethodType are not deduplicated
                 standardMethods.Add(method);
             }
+            else if (!standardWinners.TryGetValue(method.MethodType, out var winner))
+            {
+                // First one wins (lowest sort order)
+                standardWinners[method.MethodType] = method;
+                standardMethods.Add(method);
+            }
             else
             {
-                if (!standardWinners.ContainsKey(method.MethodType))
-                {
-                    // First one wins (lowest sort order)
-                    standardWinners[method.MethodType] = method;
-                    standardMethods.Add(method);
-                }
-                else
-                {
-                    // This one is outranked
-                    var winner = standardWinners[method.MethodType];
-                    method.IsActive = false;
-                    method.OutrankedBy = winner.ProviderDisplayName;
-                    hiddenMethods.Add(method);
-                }
+                // This one is outranked
+                method.IsActive = false;
+                method.OutrankedBy = winner.ProviderDisplayName;
+                hiddenMethods.Add(method);
             }
         }
 
@@ -1237,32 +1228,61 @@ public class PaymentProviderManager(
     }
 
     /// <summary>
-    /// Determines which provider should handle all express checkout.
-    /// Returns the alias of the enabled provider with the lowest sort order
-    /// that has at least one express checkout method.
+    /// Deduplicates express checkout methods by <see cref="PaymentMethodDto.MethodType"/> across enabled providers.
+    /// Candidates are evaluated in provider sort order, then method sort order, then display name so complementary
+    /// providers (e.g. Stripe Apple Pay/Google Pay/Link + PayPal) appear side-by-side while duplicate wallet types
+    /// (e.g. two Apple Pay buttons) are suppressed in favor of the higher-priority provider.
     /// </summary>
-    private async Task<string?> GetWinningExpressProviderAliasAsync(
+    private List<PaymentMethodDto> DeduplicateExpressMethodsByMethodType(
         List<PaymentMethodDto> expressMethods,
-        CancellationToken cancellationToken)
+        IReadOnlyCollection<RegisteredPaymentProvider> enabledProviders)
     {
-        var enabledProviders = await GetEnabledProvidersAsync(cancellationToken);
-        var expressProviderAliases = new HashSet<string>(
-            expressMethods.Select(m => m.ProviderAlias),
-            StringComparer.OrdinalIgnoreCase);
+        var providerOrder = BuildProviderOrderMap(enabledProviders);
+        List<PaymentMethodDto> result = [];
+        var seenMethodTypes = new Dictionary<string, PaymentMethodDto>(StringComparer.OrdinalIgnoreCase);
 
-        // enabledProviders is already sorted by SortOrder then DisplayName
-        var winner = enabledProviders.FirstOrDefault(p =>
-            expressProviderAliases.Contains(p.Metadata.Alias));
-
-        if (winner != null)
+        foreach (var method in expressMethods
+                     .OrderBy(m => providerOrder.TryGetValue(m.ProviderAlias, out var rank) ? rank : int.MaxValue)
+                     .ThenBy(m => m.SortOrder)
+                     .ThenBy(m => m.DisplayName))
         {
-            logger.LogDebug(
-                "Express checkout: provider '{Provider}' (sort order {SortOrder}) selected as sole express provider",
-                winner.Metadata.Alias,
-                winner.SortOrder);
+            if (string.IsNullOrEmpty(method.MethodType))
+            {
+                result.Add(method);
+                continue;
+            }
+
+            if (!seenMethodTypes.TryGetValue(method.MethodType, out var existingMethod))
+            {
+                seenMethodTypes[method.MethodType] = method;
+                result.Add(method);
+            }
+            else
+            {
+                logger.LogDebug(
+                    "Express payment method '{MethodAlias}' from provider '{ProviderAlias}' hidden - " +
+                    "same type ({MethodType}) already provided by '{ExistingProviderAlias}' with higher priority",
+                    method.MethodAlias,
+                    method.ProviderAlias,
+                    method.MethodType,
+                    existingMethod.ProviderAlias);
+            }
         }
 
-        return winner?.Metadata.Alias;
+        return result;
+    }
+
+    private static Dictionary<string, int> BuildProviderOrderMap(
+        IReadOnlyCollection<RegisteredPaymentProvider> enabledProviders)
+    {
+        var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var index = 0;
+        foreach (var provider in enabledProviders)
+        {
+            map.TryAdd(provider.Metadata.Alias, index++);
+        }
+
+        return map;
     }
 
     /// <inheritdoc />

@@ -246,6 +246,7 @@ public class StripePaymentProvider(
             Description = "Fast, secure checkout with your Amazon account.",
             IntegrationType = PaymentIntegrationType.Widget,
             IsExpressCheckout = true,
+            ShowInCheckoutByDefault = false,
             DefaultSortOrder = 3,
             MethodType = PaymentMethodTypes.AmazonPay
         },
@@ -258,6 +259,7 @@ public class StripePaymentProvider(
             Description = "Pay securely with your PayPal account.",
             IntegrationType = PaymentIntegrationType.Widget,
             IsExpressCheckout = true,
+            ShowInCheckoutByDefault = false,
             DefaultSortOrder = 4,
             MethodType = PaymentMethodTypes.PayPal
         },
@@ -270,6 +272,7 @@ public class StripePaymentProvider(
             Description = "Buy now, pay later with Klarna.",
             IntegrationType = PaymentIntegrationType.Widget,
             IsExpressCheckout = true,
+            ShowInCheckoutByDefault = false,
             DefaultSortOrder = 5,
             MethodType = PaymentMethodTypes.BuyNowPayLater
         }
@@ -1164,8 +1167,8 @@ public class StripePaymentProvider(
                 ["currency"] = currency.ToLowerInvariant(),
                 // Wallet type to show (or empty to show all available)
                 ["walletType"] = walletType ?? string.Empty,
-                // Appearance customization
-                ["buttonHeight"] = 48,
+                // Appearance customization (matches checkout MerchelloExpressConfig.buttonHeight = 44 so Stripe + PayPal align cleanly)
+                ["buttonHeight"] = 44,
                 ["buttonTheme"] = normalizedAlias == "applepay" ? "black" : "default"
             },
             IsAvailable = isInlineExpressSupported,

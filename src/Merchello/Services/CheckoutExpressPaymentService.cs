@@ -346,6 +346,14 @@ public class CheckoutExpressPaymentService(
                     : null;
 
                 if (selectedOption == null &&
+                    existingSession.SelectedShippingOptions.TryGetValue(group.GroupId, out var sessionKey) &&
+                    !Core.Shipping.Extensions.SelectionKeyExtensions.TryParseLocalPickup(sessionKey, out _))
+                {
+                    selectedOption = group.AvailableShippingOptions.FirstOrDefault(o =>
+                        string.Equals(o.SelectionKey, sessionKey, StringComparison.OrdinalIgnoreCase));
+                }
+
+                if (selectedOption == null &&
                     autoSelected.TryGetValue(group.GroupId, out var autoKey))
                 {
                     selectedOption = group.AvailableShippingOptions.FirstOrDefault(o =>
@@ -366,7 +374,13 @@ public class CheckoutExpressPaymentService(
                     taxableShippingStore += optionCostStore;
                 }
 
-                foreach (var option in group.AvailableShippingOptions)
+                // Emit the selected option first so wallet sheets that default to index 0 (Stripe Express, Apple Pay)
+                // always display the exact rate reflected in quote.Shipping and quote.Total.
+                var orderedOptions = group.AvailableShippingOptions
+                    .OrderByDescending(o => string.Equals(o.SelectionKey, selectedOption.SelectionKey, StringComparison.OrdinalIgnoreCase))
+                    .ThenBy(o => o.Cost);
+
+                foreach (var option in orderedOptions)
                 {
                     var presentmentCost = ConvertToPresentment(Math.Max(0m, option.Cost));
                     quoteOptions.Add(new ExpressQuoteShippingOptionDto
