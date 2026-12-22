@@ -2163,6 +2163,127 @@ public class CheckoutExpressSecurityAndParityTests : IClassFixture<ServiceTestFi
         totalRefunded.ShouldBe(50m);
     }
 
+    [Fact]
+    public async Task QuoteExpressCheckoutAsync_MultiOptionShipping_OrdersSelectedFirst_HonorsPreselectedSession_AndSwitchesCleanly()
+    {
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var taxGroup = dataBuilder.CreateTaxGroup("Zero Tax", 0m);
+        var warehouse = dataBuilder.CreateWarehouse("Main WH", "US");
+        dataBuilder.AddServiceRegion(warehouse, "US");
+        dataBuilder.AddServiceRegion(warehouse, "GB");
+
+        // Deliberately register the more expensive Express option FIRST so ordering bug would surface
+        var expressOpt = dataBuilder.CreateShippingOption("Express Shipping", warehouse, fixedCost: 12.99m);
+        var standardOpt = dataBuilder.CreateShippingOption("Standard Shipping", warehouse, fixedCost: 4.99m);
+
+        var productRoot = dataBuilder.CreateProductRoot("Test Belt", taxGroup);
+        var product = dataBuilder.CreateProduct("Test Belt", productRoot, price: 30.00m);
+        product.Sku = "SKU-EXP-SHIP-1";
+        dataBuilder.AddWarehouseToProductRoot(productRoot, warehouse);
+        dataBuilder.CreateProductWarehouse(product, warehouse, stock: 20);
+
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var basket = _checkoutService.CreateBasket("USD");
+        var lineItem = _checkoutService.CreateLineItem(product, 1);
+        await _checkoutService.AddToBasketAsync(basket, lineItem, "US");
+
+        _fixture.DbContext.Baskets.Add(basket);
+        await _fixture.DbContext.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+        await _checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket });
+        _fixture.MockHttpContext.HttpContext!.Items["merchello:Basket"] = basket;
+
+        var storefrontContextMock = new Mock<IStorefrontContextService>();
+        storefrontContextMock
+            .Setup(x => x.GetCurrencyContextAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StorefrontCurrencyContext("USD", "$", 2, 1m, "USD"));
+
+        var expressService = CreateExpressService(
+            storefrontContext: storefrontContextMock.Object,
+            storeCurrencyCode: "USD");
+
+        var expressKey = $"so:{expressOpt.Id}";
+        var standardKey = $"so:{standardOpt.Id}";
+
+        // 1. Zero data entered on checkout page: auto-selects cheapest (Standard $4.99) AND puts it FIRST (index 0)
+        var zeroDataResult = await expressService.QuoteExpressCheckoutAsync(new ExpressQuoteRequestDto
+        {
+            CountryCode = "US",
+            RegionCode = "NY",
+            PostalCode = "10001",
+            TownCity = "New York",
+            ProviderAlias = "stripe"
+        });
+        var zeroDataDto = zeroDataResult.Payload.ShouldBeOfType<ExpressQuoteResponseDto>();
+        zeroDataDto.Success.ShouldBeTrue();
+        zeroDataDto.IsShippable.ShouldBeTrue();
+        zeroDataDto.Shipping.ShouldBe(4.99m);
+        zeroDataDto.Total.ShouldBe(34.99m);
+        zeroDataDto.SelectedSelectionKey.ShouldBe(standardKey);
+        zeroDataDto.ShippingOptions.Count.ShouldBe(2);
+        zeroDataDto.ShippingOptions[0].SelectionKey.ShouldBe(standardKey);
+        zeroDataDto.ShippingOptions[0].IsSelected.ShouldBeTrue();
+        zeroDataDto.ShippingOptions[1].SelectionKey.ShouldBe(expressKey);
+        zeroDataDto.ShippingOptions[1].IsSelected.ShouldBeFalse();
+
+        // 2. Shopper switches shipping inside wallet to Express ($12.99): Express moves to index 0 with recalculated total
+        var switchedResult = await expressService.QuoteExpressCheckoutAsync(new ExpressQuoteRequestDto
+        {
+            CountryCode = "US",
+            RegionCode = "NY",
+            PostalCode = "10001",
+            TownCity = "New York",
+            SelectedSelectionKey = expressKey,
+            ProviderAlias = "paypal"
+        });
+        var switchedDto = switchedResult.Payload.ShouldBeOfType<ExpressQuoteResponseDto>();
+        switchedDto.Success.ShouldBeTrue();
+        switchedDto.Shipping.ShouldBe(12.99m);
+        switchedDto.Total.ShouldBe(42.99m);
+        switchedDto.SelectedSelectionKey.ShouldBe(expressKey);
+        switchedDto.ShippingOptions[0].SelectionKey.ShouldBe(expressKey);
+        switchedDto.ShippingOptions[0].IsSelected.ShouldBeTrue();
+
+        // 3. Shopper ALREADY selected Express ($12.99) on checkout page before clicking Express wallet:
+        // wallet opens with no explicit SelectedSelectionKey -> honors pre-selected Express option!
+        var groupId = zeroDataDto.ShippingOptions[0].GroupId;
+        await _checkoutSessionService.SaveShippingSelectionsAsync(new SaveSessionShippingSelectionsParameters
+        {
+            BasketId = basket.Id,
+            Selections = new Dictionary<Guid, string> { [groupId] = expressKey }
+        });
+
+        var preselectedResult = await expressService.QuoteExpressCheckoutAsync(new ExpressQuoteRequestDto
+        {
+            CountryCode = "US",
+            RegionCode = "NY",
+            PostalCode = "10001",
+            TownCity = "New York",
+            ProviderAlias = "stripe"
+        });
+        var preselectedDto = preselectedResult.Payload.ShouldBeOfType<ExpressQuoteResponseDto>();
+        preselectedDto.Success.ShouldBeTrue();
+        preselectedDto.Shipping.ShouldBe(12.99m);
+        preselectedDto.Total.ShouldBe(42.99m);
+        preselectedDto.SelectedSelectionKey.ShouldBe(expressKey);
+        preselectedDto.ShippingOptions[0].SelectionKey.ShouldBe(expressKey);
+        preselectedDto.ShippingOptions[0].IsSelected.ShouldBeTrue();
+
+        // 4. Unshippable destination (AQ) fails cleanly without mutating session
+        var unshippableResult = await expressService.QuoteExpressCheckoutAsync(new ExpressQuoteRequestDto
+        {
+            CountryCode = "AQ",
+            TownCity = "McMurdo",
+            ProviderAlias = "paypal"
+        });
+        var unshippableDto = unshippableResult.Payload.ShouldBeOfType<ExpressQuoteResponseDto>();
+        unshippableDto.Success.ShouldBeFalse();
+        unshippableDto.IsShippable.ShouldBeFalse();
+        unshippableDto.ErrorCode.ShouldBe("INVALID_SHIPPING_ADDRESS");
+    }
+
     private static ExpressCheckoutAddressDto MapToExpressAddress(Merchello.Core.Locality.Models.Address address) => new()
     {
         AddressOne = address.AddressOne,

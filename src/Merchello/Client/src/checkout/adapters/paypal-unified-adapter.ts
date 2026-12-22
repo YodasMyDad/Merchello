@@ -398,13 +398,17 @@ async function renderStandardButton(
       ? window.paypal.FUNDING?.PAYLATER
       : window.paypal.FUNDING?.PAYPAL;
 
+    const buttonStyle: Record<string, unknown> = {
+      layout: config.buttonLayout || "vertical",
+      color: isPayLater ? "blue" : config.buttonColor || "gold",
+      shape: config.buttonShape || "rect",
+    };
+    if (!isPayLater) {
+      buttonStyle.label = config.buttonLabel || "paypal";
+    }
+
     const buttonsConfig: Record<string, unknown> = {
-      style: {
-        layout: config.buttonLayout || "vertical",
-        color: isPayLater ? "blue" : config.buttonColor || "gold",
-        shape: config.buttonShape || "rect",
-        label: isPayLater ? "paylater" : config.buttonLabel || "paypal",
-      },
+      style: buttonStyle,
       createOrder: () => createStandardOrder(session),
       onApprove: (data: { orderID?: string }) => handleStandardApproval(data, session),
       onCancel: () => undefined,
@@ -469,18 +473,25 @@ async function renderExpressButton(
       city?: string;
     } | null = null;
 
+    const buttonStyle: Record<string, unknown> = {
+      layout: "horizontal",
+      color: isPayLater ? "blue" : "gold",
+      shape: "rect",
+      height: expressStyle.buttonHeight,
+    };
+    if (!isPayLater) {
+      buttonStyle.label = "paypal";
+    }
+
     const buttonConfig: Record<string, unknown> = {
-      style: {
-        layout: "horizontal",
-        color: isPayLater ? "blue" : "gold",
-        shape: "rect",
-        label: isPayLater ? "paylater" : "paypal",
-        height: expressStyle.buttonHeight,
-      },
+      style: buttonStyle,
       createOrder: async () => {
         if (checkout?.isProcessing) {
           throw new Error("Another payment is already in progress.");
         }
+        activeOrderId = undefined;
+        selectedShippingKey = undefined;
+        lastShippingAddress = null;
         const orderId = await createExpressOrder(method, config);
         activeOrderId = orderId;
         return orderId;
@@ -488,19 +499,21 @@ async function renderExpressButton(
       onShippingAddressChange: async (
         data: {
           orderID?: string;
+          orderId?: string;
           shippingAddress?: { countryCode?: string; state?: string; postalCode?: string; city?: string };
           selectedShippingOption?: { id?: string };
+          errors?: { ADDRESS_ERROR?: string; COUNTRY_ERROR?: string; METHOD_UNAVAILABLE?: string };
         },
-        actions: { reject(): Promise<void> },
+        actions: { reject(error?: string): Promise<void> },
       ) => {
         const addr = data.shippingAddress;
         if (!addr?.countryCode) {
           return;
         }
         lastShippingAddress = addr;
-        const orderId = data.orderID || activeOrderId;
+        const orderId = data.orderID || data.orderId || activeOrderId;
         if (!orderId) {
-          await actions.reject();
+          await (data.errors?.ADDRESS_ERROR ? actions.reject(data.errors.ADDRESS_ERROR) : actions.reject());
           return;
         }
         const patched = await patchPayPalExpressOrder({
@@ -512,22 +525,27 @@ async function renderExpressButton(
           selectedSelectionKey: data.selectedShippingOption?.id ?? selectedShippingKey ?? null,
         });
         if (!patched.success || !patched.isShippable) {
-          await actions.reject();
+          await (data.errors?.ADDRESS_ERROR ? actions.reject(data.errors.ADDRESS_ERROR) : actions.reject());
           return;
         }
-        selectedShippingKey = patched.selectedSelectionKey ?? selectedShippingKey;
+        selectedShippingKey = patched.selectedSelectionKey ?? undefined;
       },
       onShippingOptionsChange: async (
-        data: { orderID?: string; selectedShippingOption?: { id?: string } },
-        actions: { reject(): Promise<void> },
+        data: {
+          orderID?: string;
+          orderId?: string;
+          selectedShippingOption?: { id?: string };
+          errors?: { METHOD_UNAVAILABLE?: string };
+        },
+        actions: { reject(error?: string): Promise<void> },
       ) => {
         if (!data.selectedShippingOption?.id) {
           return;
         }
         selectedShippingKey = data.selectedShippingOption.id;
-        const orderId = data.orderID || activeOrderId;
+        const orderId = data.orderID || data.orderId || activeOrderId;
         if (!orderId) {
-          await actions.reject();
+          await (data.errors?.METHOD_UNAVAILABLE ? actions.reject(data.errors.METHOD_UNAVAILABLE) : actions.reject());
           return;
         }
         const patched = await patchPayPalExpressOrder({
@@ -539,10 +557,10 @@ async function renderExpressButton(
           selectedSelectionKey: selectedShippingKey,
         });
         if (!patched.success || !patched.isShippable) {
-          await actions.reject();
+          await (data.errors?.METHOD_UNAVAILABLE ? actions.reject(data.errors.METHOD_UNAVAILABLE) : actions.reject());
           return;
         }
-        selectedShippingKey = patched.selectedSelectionKey ?? selectedShippingKey;
+        selectedShippingKey = patched.selectedSelectionKey ?? undefined;
       },
       onApprove: async (
         data: { orderID?: string; payerID?: string; facilitatorAccessToken?: string },
@@ -585,6 +603,9 @@ async function renderExpressButton(
         }
       },
       onCancel: () => {
+        activeOrderId = undefined;
+        selectedShippingKey = undefined;
+        lastShippingAddress = null;
         if (checkout) checkout.isProcessing = false;
       },
       onError: () => {

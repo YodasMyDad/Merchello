@@ -4707,9 +4707,9 @@ export class CheckoutEngine extends EventTarget {
     });
 
     const resolvedCountry = (
+      this._state.shippingAddress.countryCode ||
       express.countryCode ||
       express.country ||
-      this._state.shippingAddress.countryCode ||
       this._defaultCountry
     ).toUpperCase();
 

@@ -516,7 +516,7 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
 
     return html`
       <section class="mb-7 ${showSection ? "" : "hidden"}" aria-labelledby="checkout-express-heading">
-        <h2 id="checkout-express-heading" class="mb-3 text-center text-sm font-medium text-gray-600">
+        <h2 id="checkout-express-heading" class="sr-only">
           ${this.engine.t("checkout.expressCheckout", "Express checkout")}
         </h2>
 

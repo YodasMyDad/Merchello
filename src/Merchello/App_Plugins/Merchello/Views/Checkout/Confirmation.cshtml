@@ -330,16 +330,16 @@ else
                 <div class="divide-y divide-gray-200">
                     <!-- Contact & Payment -->
                     <div class="p-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div>
+                        <div class="min-w-0">
                             <h4 class="text-sm font-medium text-gray-500 mb-1">@T("checkout.contactInformation", "Contact information")</h4>
-                            <p class="text-sm text-gray-900">@confirmation.CustomerEmail</p>
+                            <p class="text-sm text-gray-900 break-words">@confirmation.CustomerEmail</p>
                         </div>
 
                         @if (!string.IsNullOrEmpty(confirmation.PaymentMethod))
                         {
-                            <div>
+                            <div class="min-w-0">
                                 <h4 class="text-sm font-medium text-gray-500 mb-1">@T("checkout.paymentMethod", "Payment method")</h4>
-                                <p class="text-sm text-gray-900">@confirmation.PaymentMethod</p>
+                                <p class="text-sm text-gray-900 break-words">@confirmation.PaymentMethod</p>
                             </div>
                         }
                     </div>

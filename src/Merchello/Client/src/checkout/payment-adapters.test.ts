@@ -1227,4 +1227,303 @@ describe("Payment & Express Adapters", () => {
     expect(window.MerchelloExpressAdapters?.["stripe:paypal"]).toBeUndefined();
     expect(window.MerchelloExpressAdapters?.["stripe:klarna"]).toBeUndefined();
   });
+
+  it("PayPal adapter omits style.label for Pay Later in both standard and express flows while keeping label for PayPal", async () => {
+    const capturedConfigs: Record<string, unknown>[] = [];
+    vi.stubGlobal("paypal", {
+      FUNDING: { PAYPAL: "paypal", PAYLATER: "paylater" },
+      Buttons: vi.fn((cfg: Record<string, unknown>) => {
+        capturedConfigs.push(cfg);
+        return {
+          isEligible: () => true,
+          render: vi.fn().mockResolvedValue(undefined),
+          close: vi.fn().mockResolvedValue(undefined),
+        };
+      }),
+    });
+
+    // 1. Standard Pay Later button omits style.label
+    const standardPayLaterContainer = document.createElement("div");
+    document.body.appendChild(standardPayLaterContainer);
+    await paypalUnifiedAdapter.render(standardPayLaterContainer, {
+      success: true,
+      providerAlias: "paypal",
+      methodAlias: "paylater",
+      integrationType: IntegrationType.Widget,
+      sessionId: "ORD-STD-PL",
+      sdkConfiguration: { orderId: "ORD-STD-PL" },
+    });
+    const standardPayLaterStyle = (capturedConfigs[0]?.style ?? {}) as Record<string, unknown>;
+    expect(capturedConfigs[0]?.fundingSource).toBe("paylater");
+    expect(standardPayLaterStyle.color).toBe("blue");
+    expect("label" in standardPayLaterStyle).toBe(false);
+
+    // 2. Standard PayPal button keeps style.label = "paypal"
+    const standardPayPalContainer = document.createElement("div");
+    document.body.appendChild(standardPayPalContainer);
+    await paypalUnifiedAdapter.render(standardPayPalContainer, {
+      success: true,
+      providerAlias: "paypal",
+      methodAlias: "paypal",
+      integrationType: IntegrationType.Widget,
+      sessionId: "ORD-STD-PP",
+      sdkConfiguration: { orderId: "ORD-STD-PP" },
+    });
+    const standardPayPalStyle = (capturedConfigs[1]?.style ?? {}) as Record<string, unknown>;
+    expect(capturedConfigs[1]?.fundingSource).toBe("paypal");
+    expect(standardPayPalStyle.label).toBe("paypal");
+
+    // 3. Express Pay Later button omits style.label and Express PayPal button keeps style.label = "paypal"
+    const host: ExpressHostApi = {
+      isProcessing: false,
+      error: null,
+      config: null,
+      quoteExpressCheckout: vi.fn(),
+      processExpressCheckout: vi.fn().mockResolvedValue({ success: true }),
+    };
+    const payLaterMethod: ExpressCheckoutMethodDto = {
+      providerAlias: "paypal",
+      methodAlias: "paylater",
+      displayName: "Pay Later",
+      methodType: "bnpl",
+    };
+    const paypalMethod: ExpressCheckoutMethodDto = {
+      providerAlias: "paypal",
+      methodAlias: "paypal",
+      displayName: "PayPal",
+      methodType: "paypal",
+    };
+    const expressConfig: ExpressCheckoutConfigDto = {
+      methods: [payLaterMethod, paypalMethod],
+      amount: 50,
+      subTotal: 45,
+      shipping: 5,
+      tax: 0,
+      currency: "GBP",
+      countryCode: "GB",
+      decimalPlaces: 2,
+    };
+
+    const expressPayLaterContainer = document.createElement("div");
+    document.body.appendChild(expressPayLaterContainer);
+    await paypalUnifiedAdapter.render(expressPayLaterContainer, expressConfig, {
+      isExpress: true,
+      method: payLaterMethod,
+      checkout: host,
+    });
+    const expressPayLaterStyle = (capturedConfigs[2]?.style ?? {}) as Record<string, unknown>;
+    expect(capturedConfigs[2]?.fundingSource).toBe("paylater");
+    expect("label" in expressPayLaterStyle).toBe(false);
+
+    const expressPayPalContainer = document.createElement("div");
+    document.body.appendChild(expressPayPalContainer);
+    await paypalUnifiedAdapter.render(expressPayPalContainer, expressConfig, {
+      isExpress: true,
+      method: paypalMethod,
+      checkout: host,
+    });
+    const expressPayPalStyle = (capturedConfigs[3]?.style ?? {}) as Record<string, unknown>;
+    expect(capturedConfigs[3]?.fundingSource).toBe("paypal");
+    expect(expressPayPalStyle.label).toBe("paypal");
+
+    // 4. Express shipping callbacks support lowercase orderId and pass PayPal native rejection error codes
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        success: false,
+        isShippable: false,
+        errorCode: "INVALID_SHIPPING_ADDRESS",
+        errorMessage: "Cannot ship here",
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const rejectAddr = vi.fn().mockResolvedValue(undefined);
+    const onShippingAddressChange = capturedConfigs[3]?.onShippingAddressChange as (
+      data: Record<string, unknown>,
+      actions: { reject(err?: string): Promise<void> },
+    ) => Promise<void>;
+    await onShippingAddressChange(
+      {
+        orderId: "PP-LOWERCASE-ORDER",
+        shippingAddress: { countryCode: "AQ", city: "McMurdo" },
+        errors: { ADDRESS_ERROR: "ADDRESS_ERROR_TOKEN" },
+      },
+      { reject: rejectAddr },
+    );
+    expect(rejectAddr).toHaveBeenCalledWith("ADDRESS_ERROR_TOKEN");
+    const sentPatchBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body ?? "{}")) as Record<string, unknown>;
+    expect(sentPatchBody.orderId).toBe("PP-LOWERCASE-ORDER");
+
+    const rejectOpt = vi.fn().mockResolvedValue(undefined);
+    const onShippingOptionsChange = capturedConfigs[3]?.onShippingOptionsChange as (
+      data: Record<string, unknown>,
+      actions: { reject(err?: string): Promise<void> },
+    ) => Promise<void>;
+    await onShippingOptionsChange(
+      {
+        orderId: "PP-LOWERCASE-ORDER",
+        selectedShippingOption: { id: "so:unavailable" },
+        errors: { METHOD_UNAVAILABLE: "METHOD_UNAVAILABLE_TOKEN" },
+      },
+      { reject: rejectOpt },
+    );
+    expect(rejectOpt).toHaveBeenCalledWith("METHOD_UNAVAILABLE_TOKEN");
+
+    await paypalUnifiedAdapter.teardown?.();
+    await paypalUnifiedAdapter.teardownAll?.();
+  });
+
+  it("Stripe Express sorts selected shipping rate first, handles multi-warehouse quotes, aligns buttonHeight to 44, and resets cleanly on cancel", async () => {
+    const handlers: Record<string, (evt: Record<string, unknown>) => Promise<void> | void> = {};
+    const updateMock = vi.fn();
+    let capturedCreateOptions: Record<string, unknown> = {};
+
+    vi.stubGlobal(
+      "Stripe",
+      vi.fn(() => ({
+        elements: vi.fn(() => ({
+          update: updateMock,
+          submit: vi.fn().mockResolvedValue({}),
+          create: vi.fn((_type: string, opts: Record<string, unknown>) => {
+            capturedCreateOptions = opts;
+            return {
+              on: (name: string, fn: (evt: Record<string, unknown>) => void) => {
+                handlers[name] = fn;
+              },
+              mount: vi.fn(),
+              update: vi.fn(),
+              destroy: vi.fn(),
+            };
+          }),
+        })),
+        confirmPayment: vi.fn(),
+      })),
+    );
+
+    const quoteMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        success: true,
+        isShippable: true,
+        currencyCode: "USD",
+        decimalPlaces: 2,
+        subTotal: 20,
+        discount: 0,
+        tax: 2,
+        shipping: 4.99,
+        total: 26.99,
+        totalMinorUnits: 2699,
+        selectedSelectionKey: "so:std",
+        selectedShippingOptions: { g1: "so:std" },
+        shippingOptions: [
+          {
+            groupId: "g1",
+            groupName: "US",
+            selectionKey: "so:exp",
+            name: "Express Shipping",
+            description: "Next Day",
+            amount: 12.99,
+            amountMinorUnits: 1299,
+            formattedAmount: "$12.99",
+            isSelected: false,
+          },
+          {
+            groupId: "g1",
+            groupName: "US",
+            selectionKey: "so:std",
+            name: "Standard Shipping",
+            description: "3-5 days",
+            amount: 4.99,
+            amountMinorUnits: 499,
+            formattedAmount: "$4.99",
+            isSelected: true,
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        isShippable: true,
+        currencyCode: "USD",
+        decimalPlaces: 2,
+        subTotal: 20,
+        discount: 0,
+        tax: 2,
+        shipping: 15,
+        total: 37,
+        totalMinorUnits: 3700,
+        selectedSelectionKey: null,
+        selectedShippingOptions: { g1: "so:w1", g2: "so:w2" },
+        shippingOptions: [
+          { groupId: "g1", groupName: "WH1", selectionKey: "so:w1", name: "WH1 Std", amount: 7, amountMinorUnits: 700, formattedAmount: "$7.00", isSelected: true },
+          { groupId: "g2", groupName: "WH2", selectionKey: "so:w2", name: "WH2 Std", amount: 8, amountMinorUnits: 800, formattedAmount: "$8.00", isSelected: true },
+        ],
+      });
+
+    const host: ExpressHostApi = {
+      isProcessing: false,
+      error: null,
+      config: null,
+      quoteExpressCheckout: quoteMock,
+      processExpressCheckout: vi.fn(),
+    };
+
+    window.MerchelloExpressConfig = { buttonHeight: 44, borderRadius: 8, layout: "Auto" };
+    const method: ExpressCheckoutMethodDto = {
+      providerAlias: "stripe",
+      methodAlias: "link",
+      displayName: "Link",
+      methodType: "link",
+      sdkConfig: { publishableKey: "pk_test_123", buttonHeight: 48 },
+    };
+    const config: ExpressCheckoutConfigDto = {
+      methods: [method],
+      amount: 22,
+      subTotal: 20,
+      shipping: 0,
+      tax: 2,
+      currency: "USD",
+      countryCode: "US",
+      decimalPlaces: 2,
+    };
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    await stripeExpressAdapter.render(container, method, config, host);
+
+    // Global express buttonHeight (44) wins over legacy sdkConfig 48 so Stripe + PayPal align identically
+    expect(capturedCreateOptions.buttonHeight).toBe(44);
+
+    // 1. Single-warehouse shippingaddresschange places the selected option FIRST for Stripe's index-0 default
+    const resolveAddr1 = vi.fn();
+    await handlers["shippingaddresschange"]?.({
+      address: { country: "US", state: "NY", postal_code: "10001", city: "New York" },
+      resolve: resolveAddr1,
+      reject: vi.fn(),
+    });
+    const rates1 = (resolveAddr1.mock.calls[0]?.[0] as { shippingRates?: Array<{ id: string; amount: number }> })?.shippingRates;
+    expect(rates1?.map((r) => r.id)).toEqual(["so:std", "so:exp"]);
+    expect(rates1?.[0]?.amount).toBe(499);
+
+    // 2. Multi-warehouse quote collapses to a single combined shipping rate
+    const resolveAddr2 = vi.fn();
+    await handlers["shippingaddresschange"]?.({
+      address: { country: "US", state: "CA", postal_code: "90001", city: "LA" },
+      resolve: resolveAddr2,
+      reject: vi.fn(),
+    });
+    const rates2 = (resolveAddr2.mock.calls[0]?.[0] as { shippingRates?: Array<{ id: string; amount: number }> })?.shippingRates;
+    expect(rates2).toHaveLength(1);
+    expect(rates2?.[0]?.id).toBe("multi-warehouse-combined");
+    expect(rates2?.[0]?.amount).toBe(1500);
+
+    // 3. Cancel resets Elements amount back to original basket config amount (2200) and clears processing
+    updateMock.mockClear();
+    host.isProcessing = true;
+    handlers["cancel"]?.({});
+    expect(host.isProcessing).toBe(false);
+    expect(updateMock).toHaveBeenCalledWith({ amount: 2200 });
+
+    await stripeExpressAdapter.teardownAll?.();
+  });
 });
