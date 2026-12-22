@@ -1134,4 +1134,139 @@ describe("Light-DOM Lit Checkout Components", () => {
       }),
     ).toBe(1);
   });
+
+  it("hides the Express checkout heading visually with sr-only while keeping section aria-labelledby valid", async () => {
+    window.MerchelloExpressAdapters = {
+      "paypal:paypal": {
+        render: (wrapper: HTMLElement) => {
+          const btn = document.createElement("button");
+          btn.textContent = "PayPal";
+          wrapper.appendChild(btn);
+        },
+      },
+    };
+    const payload = makePayload({
+      expressConfig: {
+        currency: "GBP",
+        amount: 40,
+        subTotal: 35,
+        shipping: 5,
+        tax: 0,
+        decimalPlaces: 2,
+        countryCode: "GB",
+        layout: "Auto",
+        methods: [
+          {
+            providerAlias: "paypal",
+            methodAlias: "paypal",
+            displayName: "PayPal",
+            methodType: "paypal",
+            sdkConfig: {},
+          },
+        ],
+      },
+    });
+    payload.orderTerms = { showCheckbox: false, checkboxText: "", checkboxRequired: false };
+
+    const engine = new CheckoutEngine(payload, new CheckoutApiClient(), new PaymentHost());
+    const el = document.createElement("merchello-express-checkout") as MerchelloExpressCheckoutElement;
+    el.engine = engine;
+    document.body.appendChild(el);
+
+    await vi.waitFor(() => {
+      expect(el.querySelector("#express-buttons-container")?.getAttribute("data-visible-count")).toBe("1");
+    });
+    await el.updateComplete;
+
+    const section = el.querySelector<HTMLElement>("section");
+    const heading = el.querySelector<HTMLElement>("#checkout-express-heading");
+    expect(section?.getAttribute("aria-labelledby")).toBe("checkout-express-heading");
+    expect(heading).not.toBeNull();
+    expect(heading?.classList.contains("sr-only")).toBe(true);
+    engine.dispose();
+  });
+
+  it("hides Stripe Express wrapper on loaderror so PayPal collapses cleanly to full width", async () => {
+    const stripeHandlers: Record<string, (evt: Record<string, unknown>) => void> = {};
+    vi.stubGlobal(
+      "Stripe",
+      vi.fn(() => ({
+        elements: vi.fn(() => ({
+          create: vi.fn(() => ({
+            on: (name: string, fn: (evt: Record<string, unknown>) => void) => {
+              stripeHandlers[name] = fn;
+            },
+            mount: vi.fn(),
+            update: vi.fn(),
+            destroy: vi.fn(),
+          })),
+        })),
+      })),
+    );
+
+    window.MerchelloExpressAdapters = {
+      stripe: stripeExpressAdapter,
+      "stripe:applepay": stripeExpressAdapter,
+      "paypal:paypal": {
+        render: (wrapper: HTMLElement) => {
+          const btn = document.createElement("button");
+          btn.textContent = "PayPal";
+          wrapper.appendChild(btn);
+        },
+      },
+    };
+
+    const payload = makePayload({
+      expressConfig: {
+        currency: "GBP",
+        amount: 40,
+        subTotal: 35,
+        shipping: 5,
+        tax: 0,
+        decimalPlaces: 2,
+        countryCode: "GB",
+        layout: "Auto",
+        methods: [
+          {
+            providerAlias: "stripe",
+            methodAlias: "applepay",
+            displayName: "Apple Pay",
+            methodType: "apple-pay",
+            sdkConfig: { publishableKey: "pk_test_loaderror" },
+          },
+          {
+            providerAlias: "paypal",
+            methodAlias: "paypal",
+            displayName: "PayPal",
+            methodType: "paypal",
+            sdkConfig: {},
+          },
+        ],
+      },
+    });
+    payload.orderTerms = { showCheckbox: false, checkboxText: "", checkboxRequired: false };
+
+    const engine = new CheckoutEngine(payload, new CheckoutApiClient(), new PaymentHost());
+    const el = document.createElement("merchello-express-checkout") as MerchelloExpressCheckoutElement;
+    el.engine = engine;
+    document.body.appendChild(el);
+
+    await vi.waitFor(() => {
+      expect(el.querySelector("#express-buttons-container")?.getAttribute("data-visible-count")).toBe("2");
+    });
+
+    const container = el.querySelector<HTMLElement>("#express-buttons-container")!;
+    expect(container.classList.contains("sm:grid-cols-2")).toBe(true);
+
+    stripeHandlers["loaderror"]?.({ error: { message: "Invalid key" } });
+    await vi.waitFor(() => {
+      expect(container.dataset.visibleCount).toBe("1");
+    });
+    await el.updateComplete;
+
+    expect(container.classList.contains("sm:grid-cols-2")).toBe(false);
+    expect(el.querySelector<HTMLElement>("#express-stripe-applepay-container")?.style.display).toBe("none");
+    await stripeExpressAdapter.teardownAll?.();
+    engine.dispose();
+  });
 });

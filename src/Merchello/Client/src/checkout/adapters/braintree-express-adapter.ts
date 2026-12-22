@@ -129,12 +129,14 @@ function mapApplePayShippingMethods(
   options: ExpressQuoteShippingOptionDto[],
   decimals: number,
 ): Record<string, unknown>[] {
-  return options.map((opt) => ({
-    label: opt.name,
-    detail: opt.description || "",
-    amount: formatFixedSdkAmount(opt.amount, decimals),
-    identifier: opt.selectionKey,
-  }));
+  return [...options]
+    .sort((a, b) => Number(Boolean(b.isSelected)) - Number(Boolean(a.isSelected)))
+    .map((opt) => ({
+      label: opt.name,
+      detail: opt.description || "",
+      amount: formatFixedSdkAmount(opt.amount, decimals),
+      identifier: opt.selectionKey,
+    }));
 }
 
 function extractPayPalCustomerData(payload: { details?: Record<string, unknown> }): ExpressCustomerData {

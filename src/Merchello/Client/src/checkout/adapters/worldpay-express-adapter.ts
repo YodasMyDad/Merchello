@@ -238,9 +238,12 @@ async function renderApplePay(
       }
 
       selectedShippingKey = quote.selectedSelectionKey ?? undefined;
+      const orderedApplePayOptions = [...quote.shippingOptions].sort(
+        (a, b) => Number(Boolean(b.isSelected)) - Number(Boolean(a.isSelected)),
+      );
       session.completeShippingContactSelection({
         status: ApplePayCtor.STATUS_SUCCESS,
-        newShippingMethods: quote.shippingOptions.map((o) => ({
+        newShippingMethods: orderedApplePayOptions.map((o) => ({
           label: o.name,
           detail: o.description || "",
           amount: formatFixedSdkAmount(o.amount, quote.decimalPlaces),
