@@ -1,3 +1,4 @@
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
@@ -34,7 +35,9 @@ public class PaymentDisputeOrderHoldHandler(
 
             foreach (var order in invoice.Orders)
             {
-                if (order.Status is not (OrderStatus.Pending or OrderStatus.AwaitingStock or OrderStatus.ReadyToFulfill or OrderStatus.Processing))
+                // A hold that would end by itself becomes a lasting one.
+                if (order.Status is not (OrderStatus.Pending or OrderStatus.AwaitingStock or OrderStatus.ReadyToFulfill or OrderStatus.Processing) &&
+                    !order.IsOnTemporaryHold())
                 {
                     continue;
                 }

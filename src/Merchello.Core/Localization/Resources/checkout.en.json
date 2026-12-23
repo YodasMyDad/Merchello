@@ -1083,6 +1083,7 @@
   "checkout.postPurchaseCharging": "Charging...",
   "checkout.postPurchaseAddedRedirect": "Added ({0}). Taking you to your order confirmation...",
   "checkout.postPurchaseRequestFailed": "Request failed.",
+  "checkout.postPurchasePaymentProcessing": "The payment for your extra item is still being processed. We will add the item to your order once it goes through. Please do not pay again.",
   "cart.decreaseQuantityFor": "Decrease quantity for {0}",
   "cart.increaseQuantityFor": "Increase quantity for {0}",
   "reviews.photoLightboxAria": "Customer review photo viewer",

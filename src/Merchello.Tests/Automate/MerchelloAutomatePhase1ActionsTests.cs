@@ -6,6 +6,7 @@ using Merchello.Automate.Actions.Inventory;
 using Merchello.Automate.Actions.Orders;
 using Merchello.Automate.Configuration;
 using Merchello.Automate.Security;
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
@@ -215,6 +216,45 @@ public class MerchelloAutomatePhase1ActionsTests
         invoiceService.Verify(
             s => s.UpdateOrderStatusAsync(It.IsAny<UpdateOrderStatusParameters>(), It.IsAny<CancellationToken>()),
             Times.Never);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UpdateOrderStatusAction_OnHoldDuringATemporaryHold_PlacesTheHold(bool heldByPostPurchaseWindow)
+    {
+        var order = new Order { Id = Guid.NewGuid(), Status = OrderStatus.OnHold, Invoice = new Invoice() };
+        if (heldByPostPurchaseWindow)
+        {
+            order.Invoice.ExtendedData["PostPurchaseOriginalOrderStatus"] = $"{{\"{order.Id}\":20}}";
+        }
+        else
+        {
+            order.SetProtectedExtendedData(new Dictionary<string, string> { ["HoldPlacedBy"] = "FulfilmentProvider" });
+        }
+
+        var invoiceService = new Mock<IInvoiceService>();
+        invoiceService.Setup(s => s.GetOrderWithDetailsAsync(order.Id, It.IsAny<CancellationToken>())).ReturnsAsync(order);
+        invoiceService.Setup(s => s.UpdateOrderStatusAsync(It.IsAny<UpdateOrderStatusParameters>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CrudResult<bool> { ResultObject = true });
+
+        var result = await ActionTestHarness.For<UpdateOrderStatusAction>()
+            .WithService(invoiceService.Object)
+            .WithSettings(new UpdateOrderStatusActionSettings
+            {
+                OrderId = order.Id.ToString(),
+                NewStatus = nameof(OrderStatus.OnHold),
+                Reason = "Fraud check"
+            })
+            .ExecuteAsync();
+
+        result.Status.ShouldBe(ActionResultStatus.Success);
+        result.OutputData.ShouldBeOfType<UpdateOrderStatusActionOutput>().Changed.ShouldBeTrue();
+        invoiceService.Verify(
+            s => s.UpdateOrderStatusAsync(
+                It.Is<UpdateOrderStatusParameters>(p => p.OrderId == order.Id && p.NewStatus == OrderStatus.OnHold && p.Reason == "Fraud check"),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
     }
 
     [Fact]

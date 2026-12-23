@@ -1083,6 +1083,7 @@
   "checkout.postPurchaseCharging": "Naplata u toku...",
   "checkout.postPurchaseAddedRedirect": "Dodano ({0}). Preusmjeravanje na potvrdu narudžbe...",
   "checkout.postPurchaseRequestFailed": "Zahtjev nije uspio.",
+  "checkout.postPurchasePaymentProcessing": "Plaćanje za vaš dodatni artikal se još obrađuje. Dodat ćemo artikal u vašu narudžbu kada plaćanje bude završeno. Molimo vas da ne plaćate ponovo.",
   "cart.decreaseQuantityFor": "Smanji količinu za {0}",
   "cart.increaseQuantityFor": "Povećaj količinu za {0}",
   "reviews.photoLightboxAria": "Preglednik fotografija recenzija kupaca",

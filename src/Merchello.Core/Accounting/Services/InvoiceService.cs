@@ -3285,13 +3285,23 @@ public class InvoiceService(
             using (var readScope = efCoreScopeProvider.CreateScope())
             {
                 precheckOrder = await readScope.ExecuteWithContextAsync(async db =>
-                    await db.Orders
+                {
+                    var order = await db.Orders
                         .AsNoTracking()
-                        .Include(o => o.Invoice)
                         .Include(o => o.LineItems)
                         .Include(o => o.Shipments)
                         .AsSplitQuery()
-                        .FirstOrDefaultAsync(o => o.Id == parameters.OrderId, cancellationToken));
+                        .FirstOrDefaultAsync(o => o.Id == parameters.OrderId, cancellationToken);
+                    if (order != null)
+                    {
+                        // Read separately: joined to the order it can deadlock with an invoice edit on SQL Server.
+                        order.Invoice = await db.Invoices
+                            .AsNoTracking()
+                            .FirstOrDefaultAsync(i => i.Id == order.InvoiceId, cancellationToken);
+                    }
+
+                    return order;
+                });
                 readScope.Complete();
             }
 
@@ -3349,6 +3359,8 @@ public class InvoiceService(
             {
                 saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
+                    await OrderRowLock.AcquireAsync(db, parameters.OrderId, cancellationToken);
+
                     var order = await db.Orders
                         .Include(o => o.Invoice)
                         .Include(o => o.LineItems)
@@ -3389,6 +3401,17 @@ public class InvoiceService(
 
                     var oldStatus = order.Status;
 
+                    if (oldStatus == OrderStatus.OnHold &&
+                        !await OrderHoldState.CanReleaseAsync(db, order, parameters.RequestedBy, cancellationToken))
+                    {
+                        result.Messages.Add(new ResultMessage
+                        {
+                            Message = "The order is on hold for another reason",
+                            ResultMessageType = ResultMessageType.Warning
+                        });
+                        return false;
+                    }
+
                     if (parameters.NewStatus == OrderStatus.Cancelled && oldStatus != OrderStatus.Cancelled)
                     {
                         var nowUtc = DateTime.UtcNow;
@@ -3420,7 +3443,7 @@ public class InvoiceService(
 
                     await statusHandler.OnStatusChangingAsync(order, oldStatus, parameters.NewStatus, cancellationToken);
 
-                    order.Status = parameters.NewStatus;
+                    OrderHoldState.SetStatus(order, parameters.NewStatus, parameters.RequestedBy);
                     if (!string.IsNullOrWhiteSpace(parameters.Reason) && parameters.NewStatus == OrderStatus.Cancelled)
                     {
                         order.CancellationReason = parameters.Reason;
@@ -3525,13 +3548,23 @@ public class InvoiceService(
             using (var readScope = efCoreScopeProvider.CreateScope())
             {
                 precheckOrder = await readScope.ExecuteWithContextAsync(async db =>
-                    await db.Orders
+                {
+                    var order = await db.Orders
                         .AsNoTracking()
-                        .Include(o => o.Invoice)
                         .Include(o => o.LineItems)
                         .Include(o => o.Shipments)
                         .AsSplitQuery()
-                        .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken));
+                        .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken);
+                    if (order != null)
+                    {
+                        // Read separately: joined to the order it can deadlock with an invoice edit on SQL Server.
+                        order.Invoice = await db.Invoices
+                            .AsNoTracking()
+                            .FirstOrDefaultAsync(i => i.Id == order.InvoiceId, cancellationToken);
+                    }
+
+                    return order;
+                });
                 readScope.Complete();
             }
 
@@ -3596,6 +3629,8 @@ public class InvoiceService(
             {
                 saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
+                    await OrderRowLock.AcquireAsync(db, orderId, cancellationToken);
+
                     var order = await db.Orders
                         .Include(o => o.Invoice)
                         .Include(o => o.LineItems)
@@ -3681,7 +3716,7 @@ public class InvoiceService(
 
                     // Update order status to cancelled
                     await statusHandler.OnStatusChangingAsync(order, oldStatus, OrderStatus.Cancelled, cancellationToken);
-                    order.Status = OrderStatus.Cancelled;
+                    OrderHoldState.SetStatus(order, OrderStatus.Cancelled);
                     order.CancellationReason = reason;
                     order.DateUpdated = nowUtc;
                     await statusHandler.OnStatusChangedAsync(order, oldStatus, OrderStatus.Cancelled, cancellationToken);
@@ -3899,6 +3934,8 @@ public class InvoiceService(
             {
                 saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
+                    await OrderRowLock.AcquireInvoiceAsync(db, parameters.InvoiceId, cancellationToken);
+
                     var invoice = await db.Invoices
                         .ApplyStoreScope(storeContext, i => i.StoreId)
                         .Include(i => i.Orders!)
@@ -3989,7 +4026,7 @@ public class InvoiceService(
                         await CancelPreparingShipmentsAndCollectReversalsAsync(db, order, pendingStockReversals, cancellationToken);
 
                         await statusHandler.OnStatusChangingAsync(order, oldStatus, OrderStatus.Cancelled, cancellationToken);
-                        order.Status = OrderStatus.Cancelled;
+                        OrderHoldState.SetStatus(order, OrderStatus.Cancelled);
                         order.CancellationReason = orderCancelReason;
                         order.DateUpdated = nowUtc;
                         await statusHandler.OnStatusChangedAsync(order, oldStatus, OrderStatus.Cancelled, cancellationToken);

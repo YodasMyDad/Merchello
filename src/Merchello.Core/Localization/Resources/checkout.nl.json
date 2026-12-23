@@ -1083,6 +1083,7 @@
   "checkout.postPurchaseCharging": "Betaling verwerken...",
   "checkout.postPurchaseAddedRedirect": "Toegevoegd ({0}). We brengen je naar je orderbevestiging...",
   "checkout.postPurchaseRequestFailed": "Verzoek mislukt.",
+  "checkout.postPurchasePaymentProcessing": "De betaling voor je extra artikel wordt nog verwerkt. We voegen het artikel toe aan je bestelling zodra de betaling is voltooid. Betaal niet opnieuw.",
   "cart.decreaseQuantityFor": "Aantal verminderen voor {0}",
   "cart.increaseQuantityFor": "Aantal verhogen voor {0}",
   "reviews.photoLightboxAria": "Fotoweergave van klantbeoordelingen",

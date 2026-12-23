@@ -4,6 +4,7 @@ using Merchello.Core;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Handlers.Interfaces;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Fulfilment.Models;
@@ -181,6 +182,8 @@ public class FulfilmentService(
             var claimStaleCutoff = claimTimestamp - StaleSubmissionLease;
             await claimScope.ExecuteWriteWithContextAsync(async db =>
             {
+                await OrderRowLock.AcquireAsync(db, orderId, cancellationToken);
+
                 var claimedRows = await db.Orders
                     .Where(o => o.Id == orderId
                         && o.FulfillmentType != ShipmentType.LocalPickup
@@ -283,6 +286,7 @@ public class FulfilmentService(
         Order? persistedOrder = null;
         Exception? persistException = null;
         var cancelledInFlight = false;
+        OrderStatus statusBeforeOutcome = default;
         for (var attempt = 1; attempt <= MaxOutcomePersistAttempts; attempt++)
         {
             try
@@ -291,6 +295,8 @@ public class FulfilmentService(
                 {
                     persistedOrder = await persistScope.ExecuteWriteWithContextAsync(async db =>
                     {
+                        await OrderRowLock.AcquireAsync(db, orderId, CancellationToken.None);
+
                         var trackedOrder = await db.Orders
                             .Include(o => o.Invoice)
                             .FirstOrDefaultAsync(o => o.Id == orderId, CancellationToken.None);
@@ -303,6 +309,13 @@ public class FulfilmentService(
                                           trackedOrder.Invoice?.IsCancelled == true ||
                                           trackedOrder.Invoice?.IsDeleted == true;
                         cancelledInFlight = isCancelled;
+                        statusBeforeOutcome = trackedOrder.Status;
+
+                        // A hold placed while the submission was running stays, unless the window placed it.
+                        var canFail = !isCancelled &&
+                            (trackedOrder.Status != OrderStatus.OnHold ||
+                             await OrderHoldState.CanReleaseAsync(
+                                 db, trackedOrder, OrderHoldOwner.FulfilmentProvider, CancellationToken.None));
 
                         if (providerException != null)
                         {
@@ -310,9 +323,9 @@ public class FulfilmentService(
                             trackedOrder.FulfilmentRetryCount++;
                             trackedOrder.DateUpdated = DateTime.UtcNow;
 
-                            if (!isCancelled && trackedOrder.FulfilmentRetryCount >= _settings.MaxRetryAttempts)
+                            if (canFail && trackedOrder.FulfilmentRetryCount >= _settings.MaxRetryAttempts)
                             {
-                                trackedOrder.Status = OrderStatus.FulfilmentFailed;
+                                OrderHoldState.SetStatus(trackedOrder, OrderStatus.FulfilmentFailed);
                             }
                         }
                         else if (providerResult!.Success)
@@ -345,9 +358,9 @@ public class FulfilmentService(
                             var isRetryableError = IsRetryableFulfilmentError(providerResult.ErrorCode);
                             if (!isRetryableError)
                             {
-                                if (!isCancelled)
+                                if (canFail)
                                 {
-                                    trackedOrder.Status = OrderStatus.FulfilmentFailed;
+                                    OrderHoldState.SetStatus(trackedOrder, OrderStatus.FulfilmentFailed);
                                 }
                                 // Prevent retry job from re-processing non-retryable failures.
                                 trackedOrder.FulfilmentRetryCount = Math.Max(trackedOrder.FulfilmentRetryCount, _settings.MaxRetryAttempts);
@@ -359,9 +372,9 @@ public class FulfilmentService(
                             }
                             else if (trackedOrder.FulfilmentRetryCount >= _settings.MaxRetryAttempts)
                             {
-                                if (!isCancelled)
+                                if (canFail)
                                 {
-                                    trackedOrder.Status = OrderStatus.FulfilmentFailed;
+                                    OrderHoldState.SetStatus(trackedOrder, OrderStatus.FulfilmentFailed);
                                 }
                                 logger.LogError("Order {OrderId} fulfilment failed after {RetryCount} attempts. Error: {Error}",
                                     orderId, trackedOrder.FulfilmentRetryCount, providerResult.ErrorMessage);
@@ -424,6 +437,8 @@ public class FulfilmentService(
             result.AddErrorMessage($"Order {orderId} not found after submission.");
             return result;
         }
+
+        await PublishHoldEndedAsync(persistedOrder, statusBeforeOutcome);
 
         if (providerException != null)
         {
@@ -672,6 +687,7 @@ public class FulfilmentService(
         OrderStatus oldStatus = default;
         OrderStatus effectiveTargetStatus = update.MappedStatus;
         var transitionRejected = false;
+        var holdKept = false;
         List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> pendingStockReleases = [];
         List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> pendingAllocationReversals = [];
         List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> pendingStatusAllocations = [];
@@ -680,6 +696,9 @@ public class FulfilmentService(
         {
             order = await scope.ExecuteWriteWithContextAsync(async db =>
             {
+                // A hold placed at the same moment must be seen here or written afterwards, never overwritten.
+                await OrderRowLock.AcquireAsync(db, orderId, cancellationToken);
+
                 var tracked = await db.Orders
                     .ApplyStoreScope(storeContext, o => o.StoreId)
                     .Include(o => o.Invoice)
@@ -706,6 +725,27 @@ public class FulfilmentService(
                     effectiveTargetStatus = OrderStatus.PartiallyShipped;
                 }
 
+                // Everything the provider reports is still recorded below, but a hold that belongs to staff stays.
+                // A cancellation goes through: it stops the order rather than letting it continue.
+                var reportedStatus = effectiveTargetStatus;
+                holdKept = oldStatus == OrderStatus.OnHold &&
+                    reportedStatus is not (OrderStatus.OnHold or OrderStatus.Cancelled) &&
+                    !await OrderHoldState.CanReleaseAsync(
+                        db, tracked, OrderHoldOwner.FulfilmentProvider, cancellationToken);
+                if (holdKept)
+                {
+                    effectiveTargetStatus = OrderStatus.OnHold;
+                }
+
+                // A hold the provider reports is its own, unless staff already hold the order.
+                var holdOwner = oldStatus == OrderStatus.OnHold && effectiveTargetStatus == OrderStatus.OnHold
+                    ? await OrderHoldState.GetOwnerAsync(db, tracked, cancellationToken)
+                    : OrderHoldOwner.FulfilmentProvider;
+                if (reportedStatus == OrderStatus.OnHold && holdOwner == OrderHoldOwner.PostPurchase)
+                {
+                    holdOwner = OrderHoldOwner.FulfilmentProvider;
+                }
+
                 if (oldStatus != effectiveTargetStatus && statusHandler != null)
                 {
                     var canTransition = await statusHandler.CanTransitionAsync(tracked, effectiveTargetStatus, cancellationToken);
@@ -718,7 +758,7 @@ public class FulfilmentService(
                     await statusHandler.OnStatusChangingAsync(tracked, oldStatus, effectiveTargetStatus, cancellationToken);
                 }
 
-                tracked.Status = effectiveTargetStatus;
+                OrderHoldState.SetStatus(tracked, effectiveTargetStatus, holdOwner);
                 tracked.DateUpdated = DateTime.UtcNow;
 
                 // Store provider status in extended data for reference
@@ -731,7 +771,7 @@ public class FulfilmentService(
                 }
 
                 // Update date fields and collect inventory adjustments based on status
-                switch (effectiveTargetStatus)
+                switch (reportedStatus)
                 {
                     case OrderStatus.Processing:
                         tracked.ProcessingStartedDate ??= DateTime.UtcNow;
@@ -750,7 +790,15 @@ public class FulfilmentService(
                         }
                         break;
                     case OrderStatus.Completed:
-                        tracked.CompletedDate = DateTime.UtcNow;
+                        if (holdKept)
+                        {
+                            tracked.ShippedDate ??= DateTime.UtcNow;
+                        }
+                        else
+                        {
+                            tracked.CompletedDate = DateTime.UtcNow;
+                        }
+
                         if (oldStatus is not (OrderStatus.Shipped or OrderStatus.Completed))
                         {
                             await CollectUnshippedStockReleasesInternalAsync(db, tracked, pendingStatusAllocations, cancellationToken);
@@ -910,7 +958,7 @@ public class FulfilmentService(
                         failedStatusAllocations.Add((productId, quantity, lineItemId));
                         logger.LogWarning(
                             "Failed to allocate remaining stock for status-only {Status} fulfilment order {OrderId} line item {LineItemId}: {Error}",
-                            effectiveTargetStatus,
+                            update.MappedStatus,
                             order.Id,
                             lineItemId,
                             allocResult.Messages.FirstOrDefault()?.Message);
@@ -922,7 +970,7 @@ public class FulfilmentService(
                     logger.LogError(
                         ex,
                         "Error allocating remaining stock for status-only {Status} fulfilment order {OrderId} line item {LineItemId}",
-                        effectiveTargetStatus,
+                        update.MappedStatus,
                         order.Id,
                         lineItemId);
                 }
@@ -960,8 +1008,20 @@ public class FulfilmentService(
             }
         }
 
-        logger.LogInformation("Order {OrderId} status updated from {OldStatus} to {NewStatus} via provider update",
-            order.Id, oldStatus, effectiveTargetStatus);
+        if (holdKept)
+        {
+            logger.LogWarning(
+                "Order {OrderId} stays on hold. The fulfilment provider reported {ReportedStatus} (provider status '{ProviderStatus}').",
+                order.Id,
+                update.MappedStatus,
+                update.ProviderStatus);
+            result.AddWarningMessage($"Order {order.Id} stays on hold; the provider status was recorded.");
+        }
+        else
+        {
+            logger.LogInformation("Order {OrderId} status updated from {OldStatus} to {NewStatus} via provider update",
+                order.Id, oldStatus, effectiveTargetStatus);
+        }
 
         result.ResultObject = order;
         return result;
@@ -997,6 +1057,7 @@ public class FulfilmentService(
         List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> allocations = [];
         var isNewShipment = false;
         ShipmentStatus? previousShipmentStatus = null;
+        OrderStatus previousOrderStatus = default;
 
         var sanitizedTrackingUrl = SanitizeTrackingUrl(update.TrackingUrl);
         if (!string.IsNullOrWhiteSpace(update.TrackingUrl) && sanitizedTrackingUrl == null)
@@ -1026,6 +1087,8 @@ public class FulfilmentService(
                 {
                     (order, shipment) = await scope.ExecuteWriteWithContextAsync(async db =>
                     {
+                        await OrderRowLock.AcquireAsync(db, orderId, cancellationToken);
+
                         // Find the order within active store scope
                         var foundOrder = await db.Orders
                             .ApplyStoreScope(storeContext, o => o.StoreId)
@@ -1043,6 +1106,7 @@ public class FulfilmentService(
                         }
 
                         var readOrderStatus = foundOrder.Status;
+                        previousOrderStatus = readOrderStatus;
 
                         // Check if shipment already exists (prefer indexed ProviderShipmentId column, with ExtendedData fallback for legacy rows)
                         var existingShipment = !string.IsNullOrWhiteSpace(normalizedProviderShipmentId)
@@ -1450,6 +1514,8 @@ public class FulfilmentService(
                 await MarkUnallocatedLineItemsOnShipmentAsync(shipment.Id, failedAllocationLineIds, CancellationToken.None);
             }
         }
+
+        await PublishHoldEndedAsync(order, previousOrderStatus);
 
         if (notificationPublisher != null)
         {
@@ -2491,6 +2557,24 @@ public class FulfilmentService(
         }
     }
 
+    /// <summary>
+    /// Announces that a submission outcome or a shipment ended the order's hold: what waited for the hold, such as
+    /// download links, depends on it. Call after the change is committed.
+    /// </summary>
+    private async Task PublishHoldEndedAsync(Order order, OrderStatus previousStatus)
+    {
+        if (notificationPublisher == null ||
+            previousStatus != OrderStatus.OnHold ||
+            order.Status == OrderStatus.OnHold)
+        {
+            return;
+        }
+
+        await notificationPublisher.PublishAsync(
+            new OrderStatusChangedNotification(order, previousStatus, order.Status),
+            CancellationToken.None);
+    }
+
     private async Task UpdateOrderShipmentStatusInternalAsync(
         MerchelloDbContext db,
         Order order,
@@ -2531,14 +2615,27 @@ public class FulfilmentService(
 
         var oldStatus = order.Status;
 
+        // The shipment is recorded, but a hold that belongs to staff stays.
+        if (oldStatus == OrderStatus.OnHold &&
+            !await OrderHoldState.CanReleaseAsync(db, order, OrderHoldOwner.FulfilmentProvider, cancellationToken))
+        {
+            if (totalShipped >= totalOrdered && order.ShippedDate == null)
+            {
+                order.ShippedDate = DateTime.UtcNow;
+                await db.SaveChangesAsync(cancellationToken);
+            }
+
+            return;
+        }
+
         if (totalShipped >= totalOrdered)
         {
-            order.Status = OrderStatus.Shipped;
+            OrderHoldState.SetStatus(order, OrderStatus.Shipped);
             order.ShippedDate ??= DateTime.UtcNow;
         }
         else if (totalShipped > 0)
         {
-            order.Status = OrderStatus.PartiallyShipped;
+            OrderHoldState.SetStatus(order, OrderStatus.PartiallyShipped);
         }
 
         if (oldStatus != order.Status)

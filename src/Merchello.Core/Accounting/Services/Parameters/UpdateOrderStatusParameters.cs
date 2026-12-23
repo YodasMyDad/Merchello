@@ -27,4 +27,10 @@ public class UpdateOrderStatusParameters
     /// current status no longer matches (e.g., concurrent cancellation or promotion).
     /// </summary>
     public OrderStatus? ExpectedCurrentStatus { get; set; }
+
+    /// <summary>
+    /// Who is asking. It becomes the owner of a hold placed here, and anyone but staff may only end a hold they own.
+    /// Everything outside the post-purchase window counts as staff.
+    /// </summary>
+    internal OrderHoldOwner RequestedBy { get; init; } = OrderHoldOwner.Staff;
 }

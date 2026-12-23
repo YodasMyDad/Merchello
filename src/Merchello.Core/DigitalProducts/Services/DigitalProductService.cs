@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
@@ -47,6 +48,9 @@ public class DigitalProductService(
     IMerchelloMultiStoreService? multiStoreService = null,
     IPaymentService? paymentService = null) : IDigitalProductService
 {
+    private const string OrderUnderReviewMessage =
+        "This order is being reviewed. Your download will be available when the review is finished.";
+
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
 
@@ -113,14 +117,17 @@ public class DigitalProductService(
 
         // Load existing links so we can diff per-(LineItemId, MediaId) and create links for any newly
         // added digital items (e.g., post-purchase upsells or invoice edits) without duplicating existing links.
+        // Orders under review get theirs when the hold ends.
         List<DownloadLink> existingLinks;
+        HashSet<Guid> ordersUnderReview;
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
-            existingLinks = await readScope.ExecuteWithContextAsync(async db =>
-                await db.DownloadLinks
+            (existingLinks, ordersUnderReview) = await readScope.ExecuteWithContextAsync(async db =>
+                (await db.DownloadLinks
                     .AsNoTracking()
                     .Where(l => l.InvoiceId == parameters.InvoiceId)
-                    .ToListAsync(ct));
+                    .ToListAsync(ct),
+                 await GetOrdersUnderReviewAsync(db, parameters.InvoiceId, ct)));
             readScope.Complete();
         }
 
@@ -132,6 +139,7 @@ public class DigitalProductService(
             parameters.InvoiceId,
             parameters.ExpiryDaysOverride,
             existingKeys,
+            ordersUnderReview,
             ct);
 
         if (!buildResult.Success || buildResult.ResultObject == null)
@@ -242,14 +250,15 @@ public class DigitalProductService(
         DownloadLink? link;
         Invoice? owningInvoice = null;
         var isRevokedBySubscription = false;
+        var isUnderReview = false;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            (link, owningInvoice, isRevokedBySubscription) = await scope.ExecuteWithContextAsync(async db =>
+            (link, owningInvoice, isRevokedBySubscription, isUnderReview) = await scope.ExecuteWithContextAsync(async db =>
             {
                 var foundLink = await db.DownloadLinks.AsNoTracking().FirstOrDefaultAsync(l => l.Id == linkId, ct);
                 if (foundLink == null)
                 {
-                    return ((DownloadLink?)null, (Invoice?)null, false);
+                    return ((DownloadLink?)null, (Invoice?)null, false, false);
                 }
 
                 var inv = await db.Invoices
@@ -262,7 +271,11 @@ public class DigitalProductService(
                     [(foundLink.Id, foundLink.InvoiceId, foundLink.LineItemId)],
                     ct);
 
-                return (foundLink, inv, revokedSubIds.Contains(foundLink.Id));
+                return (
+                    foundLink,
+                    inv,
+                    revokedSubIds.Contains(foundLink.Id),
+                    await IsUnderReviewAsync(db, foundLink.InvoiceId, foundLink.LineItemId, ct));
             });
             scope.Complete();
         }
@@ -345,6 +358,17 @@ public class DigitalProductService(
             }
         }
 
+        // Before the expiry and limit checks: the shopper should hear about the review, not that the link is used up.
+        if (isUnderReview)
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                ResultMessageType = ResultMessageType.Error,
+                Message = OrderUnderReviewMessage
+            });
+            return result;
+        }
+
         // Check if expired
         if (link.ExpiresUtc.HasValue && link.ExpiresUtc < DateTime.UtcNow)
         {
@@ -417,6 +441,11 @@ public class DigitalProductService(
                 if (revokedSubIds.Contains(linkMeta.Id))
                 {
                     return "Download access has been revoked because the associated subscription is no longer active";
+                }
+
+                if (await IsUnderReviewAsync(db, linkMeta.InvoiceId, linkMeta.LineItemId, ct))
+                {
+                    return OrderUnderReviewMessage;
                 }
 
                 var rowsAffected = await db.DownloadLinks
@@ -552,6 +581,7 @@ public class DigitalProductService(
             parameters.InvoiceId,
             parameters.NewExpiryDays,
             existingKeys: null,
+            ordersToSkip: [],
             ct);
 
         if (!buildResult.Success || buildResult.ResultObject == null)
@@ -561,6 +591,11 @@ public class DigitalProductService(
         }
 
         var newLinks = buildResult.ResultObject;
+
+        // Files on an order under review that never had a link get one when the hold ends, together with the delivery
+        // email. A link created here would stop that email.
+        var notDeliveredYet = await GetUndeliveredLinesUnderReviewAsync(parameters.InvoiceId, ct);
+        var waitingCount = newLinks.RemoveAll(l => notDeliveredYet.Contains(l.LineItemId));
 
         // Atomically invalidate old links and persist fresh links in a single transaction
         var invalidatedCount = 0;
@@ -602,6 +637,11 @@ public class DigitalProductService(
             ResultMessageType = ResultMessageType.Success,
             Message = $"Regenerated {newLinks.Count} download link(s)"
         });
+        if (waitingCount > 0)
+        {
+            result.AddWarningMessage(
+                $"{waitingCount} file(s) are on an order that is on hold. Their links are created and emailed when the hold ends.");
+        }
 
         return result;
     }
@@ -610,6 +650,7 @@ public class DigitalProductService(
         Guid invoiceId,
         int? expiryDaysOverride,
         HashSet<(Guid LineItemId, string MediaId)>? existingKeys,
+        HashSet<Guid> ordersToSkip,
         CancellationToken ct)
     {
         var result = new CrudResult<List<DownloadLink>>();
@@ -645,7 +686,10 @@ public class DigitalProductService(
             return result;
         }
 
-        var lineItems = (invoice.Orders?.SelectMany(o => o.LineItems ?? []) ?? []).ToList();
+        var lineItems = (invoice.Orders ?? [])
+            .Where(o => !ordersToSkip.Contains(o.Id))
+            .SelectMany(o => o.LineItems ?? [])
+            .ToList();
         var productIds = lineItems
             .Where(li => li.ProductId.HasValue)
             .Select(li => li.ProductId!.Value)
@@ -812,6 +856,73 @@ public class DigitalProductService(
 
         await PopulateDownloadUrlsAsync(links, ct);
         return links;
+    }
+
+    /// <summary>
+    /// Held orders whose files may not be downloaded. The post-purchase window alone does not block a paid download.
+    /// </summary>
+    private static async Task<HashSet<Guid>> GetOrdersUnderReviewAsync(
+        MerchelloDbContext db,
+        Guid invoiceId,
+        CancellationToken ct)
+    {
+        var heldOrders = await db.Orders
+            .AsNoTracking()
+            .Include(o => o.Invoice)
+            .Where(o => o.InvoiceId == invoiceId && o.Status == OrderStatus.OnHold)
+            .ToListAsync(ct);
+
+        HashSet<Guid> underReview = [];
+        foreach (var order in heldOrders)
+        {
+            if (!await OrderHoldState.CanReleaseAsync(db, order, OrderHoldOwner.PostPurchase, ct))
+            {
+                underReview.Add(order.Id);
+            }
+        }
+
+        return underReview;
+    }
+
+    private async Task<HashSet<Guid>> GetUndeliveredLinesUnderReviewAsync(Guid invoiceId, CancellationToken ct)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var lineIds = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var underReview = await GetOrdersUnderReviewAsync(db, invoiceId, ct);
+            if (underReview.Count == 0)
+            {
+                return [];
+            }
+
+            return await db.LineItems
+                .Where(li => li.OrderId != null && underReview.Contains(li.OrderId.Value) &&
+                             !db.DownloadLinks.Any(l => l.LineItemId == li.Id))
+                .Select(li => li.Id)
+                .ToListAsync(ct);
+        });
+        scope.Complete();
+        return [.. lineIds];
+    }
+
+    private static async Task<bool> IsUnderReviewAsync(
+        MerchelloDbContext db,
+        Guid invoiceId,
+        Guid lineItemId,
+        CancellationToken ct)
+    {
+        var underReview = await GetOrdersUnderReviewAsync(db, invoiceId, ct);
+        if (underReview.Count == 0)
+        {
+            return false;
+        }
+
+        // A link whose line is gone cannot be tied to one order, so any order under review blocks it.
+        var orderId = await db.LineItems
+            .Where(li => li.Id == lineItemId)
+            .Select(li => li.OrderId)
+            .FirstOrDefaultAsync(ct);
+        return orderId is not { } id || underReview.Contains(id);
     }
 
     private static async Task<HashSet<Guid>> GetRevokedSubscriptionDownloadLinkIdsAsync(

@@ -7,6 +7,7 @@ using Merchello.Core.DigitalProducts.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Services.Parameters;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
@@ -21,8 +22,8 @@ using Umbraco.Cms.Core.Events;
 namespace Merchello.Core.DigitalProducts.Handlers;
 
 /// <summary>
-/// Handles payment notifications for digital products.
-/// Creates download links and auto-completes digital-only orders.
+/// Creates download links and auto-completes digital-only orders once the invoice is paid. An order on hold is left
+/// alone and handled when its hold ends.
 /// Runs after payment is recorded but before external sync handlers.
 /// </summary>
 [NotificationHandlerPriority(1500)]
@@ -36,7 +37,8 @@ public class DigitalProductPaymentHandler(
     IStoreContext? storeContext = null,
     IMerchelloMultiStoreService? multiStoreService = null)
     : INotificationAsyncHandler<PaymentCreatedNotification>,
-      INotificationAsyncHandler<PaymentCapturedNotification>
+      INotificationAsyncHandler<PaymentCapturedNotification>,
+      INotificationAsyncHandler<OrderStatusChangedNotification>
 {
     public Task HandleAsync(PaymentCreatedNotification notification, CancellationToken ct)
         => HandlePaymentSettledAsync(notification.Payment, ct);
@@ -44,19 +46,31 @@ public class DigitalProductPaymentHandler(
     public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken ct)
         => HandlePaymentSettledAsync(notification.Payment, ct);
 
+    public Task HandleAsync(OrderStatusChangedNotification notification, CancellationToken ct)
+        => HandleHoldEndedAsync(notification, ct);
+
     private async Task HandlePaymentSettledAsync(Payment payment, CancellationToken ct)
     {
         // Only process successful payment transactions (ignore failed payments and refunds)
-        if (!payment.PaymentSuccess || payment.PaymentType != PaymentType.Payment)
+        if (payment.PaymentSuccess && payment.PaymentType == PaymentType.Payment)
         {
-            return;
+            await HandlePaidInvoiceAsync(payment.InvoiceId, payment.Invoice?.StoreId, ct);
         }
+    }
 
+    private async Task HandleHoldEndedAsync(OrderStatusChangedNotification notification, CancellationToken ct)
+    {
+        if (notification.OldStatus == OrderStatus.OnHold &&
+            notification.NewStatus is not (OrderStatus.OnHold or OrderStatus.Cancelled))
+        {
+            await HandlePaidInvoiceAsync(notification.Order.InvoiceId, notification.Order.StoreId, ct);
+        }
+    }
+
+    private async Task HandlePaidInvoiceAsync(Guid invoiceId, Guid? invoiceStoreId, CancellationToken ct)
+    {
         try
         {
-            var invoiceId = payment.InvoiceId;
-
-            var invoiceStoreId = payment.Invoice?.StoreId;
             if (!invoiceStoreId.HasValue && invoiceId != Guid.Empty)
             {
                 var preloadedInvoice = await invoiceService.GetInvoiceAsync(invoiceId, ct);
@@ -129,10 +143,10 @@ public class DigitalProductPaymentHandler(
         }
         catch (Exception ex)
         {
-            // Don't let digital product handling break the payment flow
+            // Don't let digital product handling break the payment or the release of a hold
             logger.LogError(ex,
-                "Error handling digital products for payment {PaymentId}",
-                payment.Id);
+                "Error handling digital products for invoice {InvoiceId}",
+                invoiceId);
         }
     }
 
@@ -142,7 +156,7 @@ public class DigitalProductPaymentHandler(
     private async Task AutoCompleteOrdersAsync(Invoice invoice, CancellationToken ct)
     {
         var orders = invoice.Orders?
-            .Where(o => o.Status != OrderStatus.Completed && o.Status != OrderStatus.Cancelled)
+            .Where(o => o.Status is not (OrderStatus.Completed or OrderStatus.Cancelled or OrderStatus.OnHold))
             .ToList() ?? [];
 
         var completedCount = 0;
@@ -152,10 +166,11 @@ public class DigitalProductPaymentHandler(
             {
                 OrderId = order.Id,
                 NewStatus = OrderStatus.Completed,
+                ExpectedCurrentStatus = order.Status,
                 Reason = "Digital-only order auto-completed upon payment"
             }, ct);
 
-            if (updateResult.Success)
+            if (updateResult.Success && updateResult.ResultObject)
             {
                 completedCount++;
             }

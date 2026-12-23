@@ -442,6 +442,7 @@ public class ServiceTestFixture : IDisposable
         RegisterNotificationHandler<AutoAddUpsellHandler>(services);
         RegisterNotificationHandler<AutoAddRemovalTracker>(services);
         RegisterNotificationHandler<PaymentPostPurchaseHandler>(services);
+        RegisterNotificationHandler<PostPurchaseChargeFailedHandler>(services);
         RegisterNotificationHandler<GiftCardPurchaseFulfilmentHandler>(services);
         RegisterNotificationHandler<BackorderPromotionHandler>(services);
         RegisterNotificationHandler<SmartCollectionSyncNotificationHandler>(services);
@@ -985,6 +986,8 @@ public class ServiceTestFixture : IDisposable
 
         foreach (var handlerInterface in handlerInterfaces)
         {
+            // A handler that only runs in tests would hide that real sites never run it.
+            StartupNotificationRegistrations.EnsureRegistered(typeof(THandler), handlerInterface.GetGenericArguments()[0]);
             services.AddScoped(handlerInterface, sp => sp.GetRequiredService<THandler>());
         }
     }

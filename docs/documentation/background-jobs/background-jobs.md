@@ -43,7 +43,7 @@ Merchello registers **29 hosted `BackgroundService` workers** in [`MerchelloBuil
 | `AuditTrailCleanupJob` | Fixed `24h` (`2m` delay) | `Merchello:AuditTrail` | Batch-purges `AuditTrailEntry` rows older than `RetentionDays` (`2555` default; `<= 0` disables cleanup) |
 | `ExchangeRateRefreshJob` | `RefreshIntervalMinutes` (`60m`) | `Merchello:ExchangeRates` | Refreshes currency rates from active provider; publishes refresh/failure notifications |
 | `DiscountStatusJob` | Fixed `1m` | *(none)* | Transitions discounts `Scheduled → Active → Expired` |
-| `UpsellStatusJob` | Fixed `1m` status / `1h` cleanup | `Merchello:Upsells` | Transitions upsell rules `Scheduled → Active → Expired`, releases expired post-purchase `OnHold` orders, purges old `UpsellEvent` rows |
+| `UpsellStatusJob` | Fixed `1m` status / `1h` cleanup | `Merchello:Upsells` | Transitions upsell rules `Scheduled → Active → Expired`, releases orders held by an expired post-purchase window (other holds stay), purges old `UpsellEvent` rows |
 | `EmailAttachmentCleanupJob` | Fixed `6h` | `Merchello:Email` | Deletes orphaned email attachment temp folders past `AttachmentRetentionHours` (`72h`) |
 | `UcpSigningKeyRotationJob` | Fixed `24h` check (`2m` delay) | `Merchello:Protocols:Ucp` | Rotates UCP ES256 signing keys per policy and prunes expired `ProtocolIdempotencyRecord` and `ProtocolSession` rows |
 | `PresenceCleanupHostedService` | Fixed `30s` (`45s` max age) | *(none)* | Sweeps stale in-memory SignalR backoffice editing-presence records and broadcasts updates |

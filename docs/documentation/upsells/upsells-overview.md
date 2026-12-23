@@ -88,7 +88,7 @@ const basketRes = await MerchelloApi.upsells.getSuggestions("Basket", { countryC
 
 Requirements: `Merchello:Upsells:EnablePostPurchase = true` (default), an **authenticated customer** (guests excluded), a payment provider with `SupportsVaultedPayments = true` and `IsVaultingEnabled = true` plus a saved payment method for that customer, active rules targeting `UpsellDisplayLocation.Confirmation` (`16`) with `CheckoutUpsellMode.PostPurchase`, and a valid `Constants.Cookies.ConfirmationToken` (`Merchello.ConfirmationToken`) cookie matching `invoiceId`.
 
-When eligible, `PaymentPostPurchaseHandler` places the invoice's orders `OnHold` for `PostPurchaseFulfillmentHoldMinutes` (default `5` min). Payment completion DTOs (`ProcessPaymentResultDto`, `PaymentReturnResultDto`, `ExpressCheckoutResponseDto`, `CaptureWidgetOrderResultDto`) expose `hasPostPurchaseOffers` for headless routing; non-post-purchase `Confirmation` upsells return in `OrderConfirmationDto.confirmationUpsells` via `GET /api/merchello/checkout/confirmation/{invoiceId}`.
+When eligible, `PaymentPostPurchaseHandler` places the invoice's orders `OnHold` for `PostPurchaseFulfillmentHoldMinutes` (default `5` min). Ending the window only releases orders the window put on hold. An order that staff, a payment dispute, or a 3PL also put on hold stays `OnHold` until staff release it. Payment completion DTOs (`ProcessPaymentResultDto`, `PaymentReturnResultDto`, `ExpressCheckoutResponseDto`, `CaptureWidgetOrderResultDto`) expose `hasPostPurchaseOffers` for headless routing; non-post-purchase `Confirmation` upsells return in `OrderConfirmationDto.confirmationUpsells` via `GET /api/merchello/checkout/confirmation/{invoiceId}`.
 
 Routed under `/api/merchello/checkout/post-purchase` ([`PostPurchaseUpsellController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/PostPurchaseUpsellController.cs)). All `POST` mutation routes (`/preview`, `/add`, `/skip`) enforce **`StorefrontCsrfValidator`** (same-origin / configured CORS validation), and every endpoint enforces dual **per-IP** (`post-purchase-ip:{action}:{ip}`) and **per-IP+invoice** (`post-purchase:{action}:{ip}:{invoiceId}`) 1-minute rate limits (`429 Too Many Requests`):
 
@@ -96,8 +96,19 @@ Routed under `/api/merchello/checkout/post-purchase` ([`PostPurchaseUpsellContro
 | --- | --- | --- | --- |
 | `GET` | `/api/merchello/checkout/post-purchase/{invoiceId}` | **60 / 30** | Available suggestions, saved method summary, remaining window seconds |
 | `POST` | `/api/merchello/checkout/post-purchase/{invoiceId}/preview` | **60 / 20** | Preview delta price, tax, and shipping (`{ productId, quantity, addons }`); enforces `StorefrontCsrfValidator` |
-| `POST` | `/api/merchello/checkout/post-purchase/{invoiceId}/add` | **30 / 10** | `{ productId, quantity, upsellRuleId, savedPaymentMethodId, idempotencyKey, addons }`. Enforces `StorefrontCsrfValidator`, `Merchello.ConfirmationToken`, and authenticated invoice owner. Charges vaulted method, records `Payment`, edits invoice (`IInvoiceEditService`), releases hold, logs `Conversion` (critical log + hold release if post-capture edit fails). |
-| `POST` | `/api/merchello/checkout/post-purchase/{invoiceId}/skip` | **30 / 10** | Releases fulfilment hold and clears post-purchase window metadata (window expiry also releases hold); enforces `StorefrontCsrfValidator` |
+| `POST` | `/api/merchello/checkout/post-purchase/{invoiceId}/add` | **30 / 10** | `{ productId, quantity, upsellRuleId, savedPaymentMethodId, idempotencyKey, addons }`. Enforces `StorefrontCsrfValidator`, `Merchello.ConfirmationToken`, and authenticated invoice owner. Charges vaulted method, records `Payment`, edits invoice (`IInvoiceEditService`), releases hold, logs `Conversion`. If the edit fails after the charge, the order stays `OnHold` for staff review. Returns `409` while the payment is [still processing](#payments-that-are-still-processing). |
+| `POST` | `/api/merchello/checkout/post-purchase/{invoiceId}/skip` | **30 / 10** | Releases the post-purchase hold and clears post-purchase window metadata (window expiry also releases hold). Returns `400` while a payment is still processing; enforces `StorefrontCsrfValidator` |
+
+### Payments that are still processing
+
+Some charges are not final straight away: the gateway accepts the payment but settles it later, or never answers. `/add` then returns `409 Conflict` with `success: false`, `isPending: true`, and an `errorMessage` to show the shopper. The built-in page shows a "Payment Processing" message, removes the offers, and emits `checkout:post_purchase_pending`. This is not a decline. Don't offer the item again or retry; calling `/add` again returns the same `409` and never charges twice.
+
+The order stays `OnHold` with a staff note until the gateway reports the outcome:
+
+- **Payment settles:** the item is added and the order is released. If the item no longer costs exactly what was paid, the order total was changed in the meantime, or the order can't be edited any more, the order stays as it is and a staff note asks you to check it, then add the item or refund the payment.
+- **Payment fails:** the order is released without the item.
+- **A failure is reported that may be about another payment:** nothing changes, because clearing the wrong payment could charge the shopper twice. A staff note asks you to check the payment in the gateway. If it failed, use **Release hold** on the order.
+- **No outcome arrives:** check the payment in the gateway, then use **Release hold** on the order. If the payment settles later, the item is still added when the order allows it, or a staff note asks you to check the order. If you sell the item by hand instead, by adding it to the order and taking a new payment, that payment is not mistaken for the first one.
 
 ## Analytics Event Tracking
 

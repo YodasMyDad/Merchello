@@ -1083,6 +1083,7 @@
   "checkout.postPurchaseCharging": "Đang thanh toán...",
   "checkout.postPurchaseAddedRedirect": "Đã thêm ({0}). Đang chuyển đến xác nhận đơn hàng của bạn...",
   "checkout.postPurchaseRequestFailed": "Yêu cầu thất bại.",
+  "checkout.postPurchasePaymentProcessing": "Khoản thanh toán cho sản phẩm bổ sung của bạn vẫn đang được xử lý. Chúng tôi sẽ thêm sản phẩm vào đơn hàng khi thanh toán hoàn tất. Vui lòng không thanh toán lại.",
   "cart.decreaseQuantityFor": "Giảm số lượng cho {0}",
   "cart.increaseQuantityFor": "Tăng số lượng cho {0}",
   "reviews.photoLightboxAria": "Trình xem ảnh đánh giá của khách hàng",

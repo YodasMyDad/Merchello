@@ -1083,6 +1083,7 @@
   "checkout.postPurchaseCharging": "Tahsil ediliyor...",
   "checkout.postPurchaseAddedRedirect": "Eklendi ({0}). Sipariş onayınıza yönlendiriliyorsunuz...",
   "checkout.postPurchaseRequestFailed": "İstek başarısız oldu.",
+  "checkout.postPurchasePaymentProcessing": "Ek ürününüzün ödemesi hâlâ işleniyor. Ödeme tamamlandığında ürünü siparişinize ekleyeceğiz. Lütfen tekrar ödeme yapmayın.",
   "cart.decreaseQuantityFor": "{0} için adedi azalt",
   "cart.increaseQuantityFor": "{0} için adedi artır",
   "reviews.photoLightboxAria": "Müşteri yorumu fotoğraf görüntüleyici",

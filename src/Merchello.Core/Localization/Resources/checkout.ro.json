@@ -1083,6 +1083,7 @@
   "checkout.postPurchaseCharging": "Se procesează plata...",
   "checkout.postPurchaseAddedRedirect": "Adăugat ({0}). Te redirecționăm către confirmarea comenzii...",
   "checkout.postPurchaseRequestFailed": "Solicitarea a eșuat.",
+  "checkout.postPurchasePaymentProcessing": "Plata pentru articolul suplimentar este încă în curs de procesare. Vom adăuga articolul la comanda dvs. după finalizarea plății. Vă rugăm să nu plătiți din nou.",
   "cart.decreaseQuantityFor": "Scade cantitatea pentru {0}",
   "cart.increaseQuantityFor": "Crește cantitatea pentru {0}",
   "reviews.photoLightboxAria": "Vizualizator fotografii din recenziile clienților",

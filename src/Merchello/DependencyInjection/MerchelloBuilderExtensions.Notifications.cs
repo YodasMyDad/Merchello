@@ -288,6 +288,7 @@ internal static partial class MerchelloBuilderExtensions
         // =====================================================
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, Core.DigitalProducts.Handlers.DigitalProductPaymentHandler>();
         builder.AddNotificationAsyncHandler<PaymentCapturedNotification, Core.DigitalProducts.Handlers.DigitalProductPaymentHandler>();
+        builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, Core.DigitalProducts.Handlers.DigitalProductPaymentHandler>();
 
         // =====================================================
         // Fulfilment Handlers
@@ -415,6 +416,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<PaymentCapturedNotification, UpsellEmailEnrichmentHandler>();
         builder.AddNotificationAsyncHandler<OrderCreatedNotification, UpsellConversionHandler>();
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, PaymentPostPurchaseHandler>();
+        builder.AddNotificationAsyncHandler<PaymentFailedNotification, PostPurchaseChargeFailedHandler>();
         builder.AddNotificationAsyncHandler<BasketItemAddedNotification, AutoAddUpsellHandler>();
         builder.AddNotificationAsyncHandler<BasketItemQuantityChangedNotification, AutoAddUpsellHandler>();
         builder.AddNotificationAsyncHandler<BasketItemRemovedNotification, AutoAddUpsellHandler>();

@@ -1083,6 +1083,7 @@
   "checkout.postPurchaseCharging": "決済処理中...",
   "checkout.postPurchaseAddedRedirect": "追加しました（{0}）。ご注文確認ページへ移動しています...",
   "checkout.postPurchaseRequestFailed": "リクエストに失敗しました。",
+  "checkout.postPurchasePaymentProcessing": "追加商品のお支払いは現在処理中です。お支払いが完了次第、商品をご注文に追加します。再度お支払いいただく必要はありません。",
   "cart.decreaseQuantityFor": "{0} の数量を減らす",
   "cart.increaseQuantityFor": "{0} の数量を増やす",
   "reviews.photoLightboxAria": "カスタマーレビュー写真ビューアー",

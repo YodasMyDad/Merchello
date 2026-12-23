@@ -1083,6 +1083,7 @@
   "checkout.postPurchaseCharging": "Probíhá platba...",
   "checkout.postPurchaseAddedRedirect": "Přidáno ({0}). Přesměrováváme vás na potvrzení objednávky...",
   "checkout.postPurchaseRequestFailed": "Požadavek se nezdařil.",
+  "checkout.postPurchasePaymentProcessing": "Platba za položku navíc se stále zpracovává. Jakmile bude dokončena, přidáme položku do vaší objednávky. Neplaťte prosím znovu.",
   "cart.decreaseQuantityFor": "Snížit množství pro {0}",
   "cart.increaseQuantityFor": "Zvýšit množství pro {0}",
   "reviews.photoLightboxAria": "Prohlížeč fotografií ze zákaznických recenzí",

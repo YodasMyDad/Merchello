@@ -1083,6 +1083,7 @@
   "checkout.postPurchaseCharging": "Belaster...",
   "checkout.postPurchaseAddedRedirect": "Lagt til ({0}). Tar deg videre til ordrebekreftelsen...",
   "checkout.postPurchaseRequestFailed": "Forespørselen mislyktes.",
+  "checkout.postPurchasePaymentProcessing": "Betalingen for den ekstra varen din behandles fortsatt. Vi legger varen til i bestillingen når betalingen er gjennomført. Ikke betal på nytt.",
   "cart.decreaseQuantityFor": "Reduser antall for {0}",
   "cart.increaseQuantityFor": "Øk antall for {0}",
   "reviews.photoLightboxAria": "Bildeviser for kundeanmeldelser",

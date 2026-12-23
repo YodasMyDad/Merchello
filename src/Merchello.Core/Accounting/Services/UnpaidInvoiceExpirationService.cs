@@ -278,7 +278,7 @@ public class UnpaidInvoiceExpirationService(
 
                             var oldStatus = order.Status;
                             await statusHandler.OnStatusChangingAsync(order, oldStatus, OrderStatus.Cancelled, cancellationToken);
-                            order.Status = OrderStatus.Cancelled;
+                            OrderHoldState.SetStatus(order, OrderStatus.Cancelled);
                             order.CancellationReason = ExpirationReason;
                             order.DateUpdated = now;
                             await statusHandler.OnStatusChangedAsync(order, oldStatus, OrderStatus.Cancelled, cancellationToken);

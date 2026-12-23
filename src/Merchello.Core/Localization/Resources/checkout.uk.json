@@ -1083,6 +1083,7 @@
   "checkout.postPurchaseCharging": "Виконується списання...",
   "checkout.postPurchaseAddedRedirect": "Додано ({0}). Перехід до підтвердження замовлення...",
   "checkout.postPurchaseRequestFailed": "Помилка запиту.",
+  "checkout.postPurchasePaymentProcessing": "Оплата додаткового товару ще обробляється. Ми додамо товар до вашого замовлення, щойно платіж буде завершено. Будь ласка, не сплачуйте повторно.",
   "cart.decreaseQuantityFor": "Зменшити кількість для {0}",
   "cart.increaseQuantityFor": "Збільшити кількість для {0}",
   "reviews.photoLightboxAria": "Переглядач фото з відгуків покупців",

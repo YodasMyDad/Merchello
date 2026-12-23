@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Customers.Factories;
 using Merchello.Core.Customers.Models;
@@ -1240,7 +1241,7 @@ public class OrderDataSyncProcessor(
             {
                 if (order.Status != OrderStatus.Cancelled)
                 {
-                    order.Status = OrderStatus.Cancelled;
+                    OrderHoldState.SetStatus(order, OrderStatus.Cancelled);
                     order.CustomOrderStatusId = null;
                     order.CustomOrderStatus = null;
                     order.CancelledDate ??= cancelDate;
@@ -1263,7 +1264,7 @@ public class OrderDataSyncProcessor(
                 _ => paidAtUtc ?? DateTime.UtcNow
             };
 
-            primaryOrder.Status = targetStatus;
+            OrderHoldState.SetStatus(primaryOrder, targetStatus);
             primaryOrder.CustomOrderStatusId = null;
             primaryOrder.CustomOrderStatus = null;
             primaryOrder.DateUpdated = transitionDate;

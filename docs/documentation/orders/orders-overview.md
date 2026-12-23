@@ -75,7 +75,7 @@ Each `Order` stores `Id`, `InvoiceId`, `StoreId`, `WarehouseId`, `FulfillmentTyp
 | `Shipped` | 50 | All items shipped |
 | `Completed` | 60 | Delivered to customer |
 | `Cancelled` | 70 | Cancelled |
-| `OnHold` | 80 | Paused (payment issue, fraud/manual review) |
+| `OnHold` | 80 | Paused (payment issue, fraud/manual review, or a short post-purchase offer window). Shipment changes, 3PL updates, and payments never end a hold you placed; use **Release hold** on the order |
 | `FulfilmentFailed` | 90 | 3PL submission failed after max retries |
 
 Statuses transition automatically from shipment activity ([Shipments](../shipping/shipments.md)) or via `IInvoiceService.UpdateOrderStatusAsync()`. Custom sub-statuses layer alongside `OrderStatus` ([Custom Statuses & Documents](custom-statuses-and-documents.md)).

@@ -1083,6 +1083,7 @@
   "checkout.postPurchaseCharging": "正在扣款...",
   "checkout.postPurchaseAddedRedirect": "已添加（{0}）。正在前往您的订单确认页...",
   "checkout.postPurchaseRequestFailed": "请求失败。",
+  "checkout.postPurchasePaymentProcessing": "您加购商品的付款仍在处理中。付款完成后，我们会将该商品添加到您的订单。请勿重复付款。",
   "cart.decreaseQuantityFor": "减少 {0} 的数量",
   "cart.increaseQuantityFor": "增加 {0} 的数量",
   "reviews.photoLightboxAria": "顾客评价照片查看器",

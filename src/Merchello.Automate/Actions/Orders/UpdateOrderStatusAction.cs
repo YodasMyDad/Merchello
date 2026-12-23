@@ -2,6 +2,7 @@ using Merchello.Automate.Actions.Base;
 using Merchello.Automate.Bridge;
 using Merchello.Automate.Configuration;
 using Merchello.Automate.Security;
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
@@ -51,7 +52,9 @@ public sealed class UpdateOrderStatusAction(
             }
 
             var previousStatus = existing.Status;
-            if (previousStatus == targetStatus)
+            // Setting OnHold on a hold that would end by itself is a real change: it makes the hold last.
+            var makesHoldLast = targetStatus == OrderStatus.OnHold && existing.IsOnTemporaryHold();
+            if (previousStatus == targetStatus && !makesHoldLast)
             {
                 context.LogInfo($"Order {orderId} is already in status '{targetStatus}'; skipped update.");
                 return Success(new UpdateOrderStatusActionOutput
@@ -80,7 +83,9 @@ public sealed class UpdateOrderStatusAction(
                 return FailFromCrudResult(context, result, $"Failed to update status for order {orderId}.");
             }
 
-            context.LogInfo($"Updated order {orderId} status from '{previousStatus}' to '{targetStatus}'.");
+            context.LogInfo(makesHoldLast
+                ? $"Order {orderId} was on a temporary hold and now stays on hold until it is released."
+                : $"Updated order {orderId} status from '{previousStatus}' to '{targetStatus}'.");
             return Success(new UpdateOrderStatusActionOutput
             {
                 OrderId = orderId,

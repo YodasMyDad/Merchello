@@ -9,6 +9,7 @@ using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Dtos;
 using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Checkout.Factories;
@@ -26,8 +27,10 @@ using Merchello.Core.Fulfilment.Services.Parameters;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Payments;
 using Merchello.Core.Payments.Dtos;
+using Merchello.Core.Payments.Helpers;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Shared;
@@ -90,14 +93,15 @@ public class PostPurchaseUpsellService(
 {
     private readonly MerchelloSettings _storeSettings = merchelloSettings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
-    private const string PostPurchaseEligibleKey = "PostPurchaseEligible";
+    private const string PostPurchaseEligibleKey = PostPurchaseInvoiceState.EligibleKey;
     private const string PostPurchaseWindowStartKey = "PostPurchaseWindowStartUtc";
     private const string PostPurchaseWindowEndsKey = "PostPurchaseWindowEndsUtc";
     private const string PostPurchaseProviderAliasKey = "PostPurchaseProviderAlias";
     private const string PostPurchaseSavedMethodIdKey = "PostPurchaseSavedMethodId";
-    private const string PostPurchaseOriginalOrderStatusKey = "PostPurchaseOriginalOrderStatus";
     private const string PostPurchaseNeedsReviewKey = "PostPurchaseNeedsReview";
     private const string PostPurchasePendingVaultProviderKey = "PostPurchasePendingVaultProvider";
+    private const string PendingChargeMessage =
+        "The payment for your extra item is still being processed. We will add the item to your order once it goes through. Please do not pay again.";
 
     private static readonly Regex HtmlTagRegex = new("<[^>]+>", RegexOptions.Compiled);
 
@@ -146,6 +150,16 @@ public class PostPurchaseUpsellService(
         // Guest checkout — no saved methods possible
         if (invoice.CustomerId == Guid.Empty)
             return OperationResult<bool>.Fail("Post-purchase upsells require an authenticated customer.");
+
+        // This payment may be the one a pending post-purchase charge was waiting for. Never open another window over it.
+        if (PostPurchaseInvoiceState.ReadPendingCharge(invoice.ExtendedData) != null)
+        {
+            await TrySettlePendingChargeAsync(invoice);
+            return OperationResult<bool>.Ok(false);
+        }
+
+        if (IsFlaggedForManualReview(invoice))
+            return OperationResult<bool>.Ok(false);
 
         // Ensure invoice can actually be edited later (rejects mixed completed/shipped + pending orders, active shipments, missing FX rate)
         var (canEdit, _) = CanEditInvoiceForPostPurchase(invoice);
@@ -232,12 +246,6 @@ public class PostPurchaseUpsellService(
             return OperationResult<bool>.Ok(true);
         }
 
-        if (TryGetPostPurchaseWindowEnd(invoice, out var expiredWindowEnd) &&
-            expiredWindowEnd <= DateTime.UtcNow)
-        {
-            await ClearPostPurchaseMetadataAsync(invoice.Id, ct);
-        }
-
         // Check for active PostPurchase upsell rules with at least one eligible product (confirmation location)
         var context = await BuildUpsellContextAsync(invoice, UpsellDisplayLocation.Confirmation, ct);
         if (context == null)
@@ -254,50 +262,9 @@ public class PostPurchaseUpsellService(
         if (postPurchaseSuggestions.Count == 0)
             return OperationResult<bool>.Ok(false);
 
-        // Capture original statuses BEFORE placing orders OnHold
-        var originalStatuses = holdableOrders
-            .Where(o => o.Status != OrderStatus.OnHold)
-            .ToDictionary(o => o.Id, o => o.Status);
-
-        // Set all holdable orders to OnHold and verify status transitions succeed before enabling post-purchase
-        var heldOrderIds = new List<Guid>();
-        foreach (var order in holdableOrders)
-        {
-            if (order.Status == OrderStatus.OnHold)
-                continue;
-
-            var statusResult = await invoiceService.UpdateOrderStatusAsync(new UpdateOrderStatusParameters
-            {
-                OrderId = order.Id,
-                NewStatus = OrderStatus.OnHold,
-                Reason = "Post-purchase upsell window active",
-            }, ct);
-
-            if (!statusResult.Success)
-            {
-                // Roll back any orders we already placed OnHold in this call
-                foreach (var heldOrderId in heldOrderIds)
-                {
-                    if (originalStatuses.TryGetValue(heldOrderId, out var prevStatus))
-                    {
-                        await invoiceService.UpdateOrderStatusAsync(new UpdateOrderStatusParameters
-                        {
-                            OrderId = heldOrderId,
-                            NewStatus = prevStatus,
-                            Reason = "Post-purchase hold initialization rolled back",
-                        }, ct);
-                    }
-                }
-
-                var errorMessage = statusResult.Messages.FirstOrDefault()?.Message
-                    ?? "Unable to place order on hold for post-purchase upsells.";
-                return OperationResult<bool>.Fail(errorMessage);
-            }
-
-            heldOrderIds.Add(order.Id);
-        }
-
-        // Persist window state on invoice ExtendedData
+        // Record which orders this window is about to hold BEFORE holding them. Only recorded orders are ever released,
+        // and if the process stops part-way the background job can still find and release them.
+        var ordersToHold = holdableOrders.Where(o => o.Status != OrderStatus.OnHold).ToList();
         var now = DateTime.UtcNow;
         var windowEnd = now.AddMinutes(settings.PostPurchaseFulfillmentHoldMinutes);
 
@@ -312,11 +279,48 @@ public class PostPurchaseUpsellService(
                 data[PostPurchaseSavedMethodIdKey] = savedMethod.Id.ToString();
                 data.Remove(PostPurchasePendingVaultProviderKey);
             }
-            if (!data.ContainsKey(PostPurchaseOriginalOrderStatusKey) && originalStatuses.Count > 0)
+            else
             {
-                data[PostPurchaseOriginalOrderStatusKey] = JsonSerializer.Serialize(originalStatuses);
+                // Left over from an earlier window that ended before this payment.
+                data.Remove(PostPurchaseEligibleKey);
+                data.Remove(PostPurchaseSavedMethodIdKey);
             }
+
+            var heldOrders = PostPurchaseInvoiceState.ReadHeldOrders(data);
+            foreach (var order in ordersToHold)
+            {
+                heldOrders[order.Id] = order.Status;
+            }
+
+            PostPurchaseInvoiceState.WriteHeldOrders(data, heldOrders);
         }, ct);
+
+        foreach (var order in ordersToHold)
+        {
+            var statusResult = await invoiceService.UpdateOrderStatusAsync(new UpdateOrderStatusParameters
+            {
+                OrderId = order.Id,
+                NewStatus = OrderStatus.OnHold,
+                ExpectedCurrentStatus = order.Status,
+                Reason = "Post-purchase upsell window active",
+                RequestedBy = OrderHoldOwner.PostPurchase,
+            }, ct);
+
+            if (statusResult.Success && statusResult.ResultObject)
+                continue;
+
+            // Roll back any orders already placed OnHold. If that fails too, the job releases them when the window ends.
+            var currentInvoice = await invoiceService.GetInvoiceAsync(parameters.InvoiceId, ct) ?? invoice;
+            var rollback = await ReleaseHoldAsync(currentInvoice, ct, "Post-purchase hold initialization rolled back");
+            if (rollback.Completed)
+            {
+                await ClearPostPurchaseMetadataAsync(parameters.InvoiceId, ct);
+            }
+
+            return OperationResult<bool>.Fail(
+                statusResult.Messages.FirstOrDefault()?.Message
+                ?? "Unable to place order on hold for post-purchase upsells.");
+        }
 
         return OperationResult<bool>.Ok(savedMethod != null);
     }
@@ -328,8 +332,6 @@ public class PostPurchaseUpsellService(
     {
         if (!upsellSettings.Value.EnablePostPurchase || string.IsNullOrWhiteSpace(providerAlias))
             return;
-
-        using var invoiceLock = await AcquireInvoiceLockAsync(invoiceId, ct);
 
         await UpdateInvoiceExtendedDataAsync(invoiceId, data =>
         {
@@ -353,8 +355,8 @@ public class PostPurchaseUpsellService(
 
         if (releaseProvisionalHold && hasPendingMarker && !isEligible && !IsFlaggedForManualReview(invoice))
         {
-            var released = await ReleaseHoldAsync(invoice, CancellationToken.None);
-            if (released)
+            var release = await ReleaseHoldAsync(invoice, CancellationToken.None);
+            if (release.Completed)
             {
                 await ClearPostPurchaseMetadataAsync(invoiceId, CancellationToken.None);
                 return;
@@ -414,16 +416,7 @@ public class PostPurchaseUpsellService(
 
         if (windowExpired)
         {
-            using var invoiceLock = await AcquireInvoiceLockAsync(invoice.Id, ct);
-            var latestInvoice = await invoiceService.GetInvoiceAsync(invoice.Id, ct) ?? invoice;
-            if (!IsFlaggedForManualReview(latestInvoice))
-            {
-                var released = await ReleaseHoldAsync(latestInvoice, ct);
-                if (released)
-                {
-                    await ClearPostPurchaseMetadataAsync(latestInvoice.Id, ct);
-                }
-            }
+            await ReleaseHoldIfEligibleUnderLockAsync(invoice.Id, ct);
 
             return new PostPurchaseUpsellsDto
             {
@@ -630,10 +623,13 @@ public class PostPurchaseUpsellService(
     {
         using var invoiceLock = await AcquireInvoiceLockAsync(parameters.InvoiceId, ct);
 
+        var invoice = await invoiceService.GetInvoiceAsync(parameters.InvoiceId, ct);
+        if (invoice != null && PostPurchaseInvoiceState.ReadPendingCharge(invoice.ExtendedData) is { } earlierCharge)
+            return PendingChargeResult(earlierCharge.TransactionId);
+
         if (!await IsPostPurchaseWindowValidAsync(parameters.InvoiceId, ct))
             return OperationResult<PostPurchaseResultDto>.Fail("Post-purchase window has expired.");
 
-        var invoice = await invoiceService.GetInvoiceAsync(parameters.InvoiceId, ct);
         if (invoice == null)
             return OperationResult<PostPurchaseResultDto>.Fail("Invoice not found.");
 
@@ -727,6 +723,7 @@ public class PostPurchaseUpsellService(
         var idempotencyKey = $"pp:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawIdempotencyInput))).ToLowerInvariant()[..48]}";
 
         // Charge saved payment method
+        var chargeStartedUtc = DateTime.UtcNow;
         var chargeResult = await savedPaymentMethodService.ChargeAsync(new ChargeSavedMethodParameters
         {
             InvoiceId = parameters.InvoiceId,
@@ -736,6 +733,39 @@ public class PostPurchaseUpsellService(
             IdempotencyKey = idempotencyKey,
             AllowAlreadyPaidInvoice = true
         }, ct);
+
+        // Accepted but not settled, or no clear answer: the money may still be taken, so this is not a failure.
+        if (chargeResult.ResultObject is { Success: true, Status: PaymentResultStatus.Pending }
+            or { Success: false, IsTransientFailure: true })
+        {
+            // A repeat of a charge that already completed is replayed without its status.
+            var normalizedKey = PaymentIdempotencyKeyHelper.Normalize(idempotencyKey);
+            if (invoice.Payments?.Any(p => p.PaymentSuccess && p.IdempotencyKey == normalizedKey) == true)
+            {
+                return OperationResult<PostPurchaseResultDto>.Fail(
+                    "This item has already been paid for. Please contact support if it is missing from your order.");
+            }
+
+            var pendingTransactionId = string.IsNullOrWhiteSpace(chargeResult.ResultObject.TransactionId)
+                ? null
+                : chargeResult.ResultObject.TransactionId.Trim();
+            var isPending = await SavePendingChargeAsync(invoice, new PostPurchasePendingCharge
+            {
+                ProviderAlias = savedMethod.ProviderAlias,
+                TransactionId = pendingTransactionId,
+                Amount = chargeAmount,
+                StartedUtc = chargeStartedUtc,
+                InvoiceTotal = invoice.Total,
+                UpsellRuleId = parameters.UpsellRuleId,
+                ProductId = parameters.ProductId,
+                Quantity = parameters.Quantity,
+                Addons = parameters.Addons?.ToList() ?? []
+            });
+
+            return isPending
+                ? PendingChargeResult(pendingTransactionId)
+                : OperationResult<PostPurchaseResultDto>.Fail("Payment failed.");
+        }
 
         if (!chargeResult.Success || chargeResult.ResultObject == null)
         {
@@ -751,7 +781,7 @@ public class PostPurchaseUpsellService(
             paymentResult.Status is not (PaymentResultStatus.Completed or PaymentResultStatus.Authorized))
         {
             var statusError = paymentResult.ErrorMessage ??
-                (paymentResult.Status == PaymentResultStatus.Pending
+                (paymentResult.Status == PaymentResultStatus.RequiresAction
                     ? "Payment requires additional verification and could not be completed automatically."
                     : "Payment could not be completed.");
             return OperationResult<PostPurchaseResultDto>.Fail(statusError);
@@ -893,47 +923,275 @@ public class PostPurchaseUpsellService(
             FormattedAmountCharged = currencyService.FormatAmount(recordedChargeAmount, invoice.CurrencyCode),
         };
 
-        // Reload fresh invoice after edit so new cross-warehouse orders and digital items are handled accurately
-        var updatedInvoice = await invoiceService.GetInvoiceAsync(parameters.InvoiceId, postChargeCt) ?? invoice;
+        await CompleteAddedItemAsync(
+            invoice,
+            preEditOrderIds,
+            parameters.UpsellRuleId,
+            parameters.ProductId,
+            subTotalDelta - discountDelta > 0m ? subTotalDelta - discountDelta : recordedChargeAmount);
 
-        await HandlePostEditDigitalAndNewOrdersAsync(updatedInvoice, preEditOrderIds, postChargeCt);
+        return OperationResult<PostPurchaseResultDto>.Ok(response);
+    }
+
+    /// <summary>
+    /// Finishes an item that is paid for and already on the invoice: digital links, new orders, hold release, analytics.
+    /// </summary>
+    private async Task CompleteAddedItemAsync(
+        Invoice invoice,
+        HashSet<Guid> preEditOrderIds,
+        Guid upsellRuleId,
+        Guid productId,
+        decimal analyticsPresentmentAmount)
+    {
+        // The customer has paid: never let a disconnect stop this half-way.
+        var ct = CancellationToken.None;
+
+        // Reload fresh invoice after edit so new cross-warehouse orders and digital items are handled accurately
+        var updatedInvoice = await invoiceService.GetInvoiceAsync(invoice.Id, ct) ?? invoice;
+
+        await HandlePostEditDigitalAndNewOrdersAsync(updatedInvoice, preEditOrderIds, ct);
 
         // Reload once more before releasing holds if new orders were processed
-        var releaseInvoice = await invoiceService.GetInvoiceAsync(parameters.InvoiceId, postChargeCt) ?? updatedInvoice;
-        var allReleased = await ReleaseHoldAsync(releaseInvoice, postChargeCt);
-        if (allReleased)
+        var releaseInvoice = await invoiceService.GetInvoiceAsync(invoice.Id, ct) ?? updatedInvoice;
+        var release = await ReleaseHoldAsync(releaseInvoice, ct);
+        if (release.Completed)
         {
-            await ClearPostPurchaseMetadataAsync(releaseInvoice.Id, postChargeCt);
+            await ClearPostPurchaseMetadataAsync(releaseInvoice.Id, ct);
         }
 
         // Record conversion analytics (net product revenue in store currency; never fail the already-captured purchase)
         try
         {
-            var effectiveSettings = await GetEffectiveStoreSettingsAsync(postChargeCt);
-            var netProductPresentment = Math.Max(0m, subTotalDelta - discountDelta);
-            var analyticsPresentmentAmount = netProductPresentment > 0m ? netProductPresentment : recordedChargeAmount;
+            var effectiveSettings = await GetEffectiveStoreSettingsAsync(ct);
 
             await analyticsService.RecordConversionAsync(new RecordUpsellConversionParameters
             {
-                UpsellRuleId = parameters.UpsellRuleId,
-                ProductId = parameters.ProductId,
+                UpsellRuleId = upsellRuleId,
+                ProductId = productId,
                 CustomerId = invoice.CustomerId,
-                InvoiceId = parameters.InvoiceId,
+                InvoiceId = invoice.Id,
                 Amount = ConvertPresentmentToStoreCurrency(invoice, analyticsPresentmentAmount, effectiveSettings.StoreCurrencyCode),
                 DisplayLocation = UpsellDisplayLocation.Confirmation,
-            }, postChargeCt);
+            }, ct);
         }
         catch (Exception ex)
         {
             logger.LogError(
                 ex,
                 "Failed to record post-purchase conversion analytics for invoice {InvoiceId}, rule {UpsellRuleId}.",
-                parameters.InvoiceId,
-                parameters.UpsellRuleId);
+                invoice.Id,
+                upsellRuleId);
+        }
+    }
+
+    // Success stays false because the item is not on the order yet, so existing clients never report it as added.
+    private static OperationResult<PostPurchaseResultDto> PendingChargeResult(string? transactionId) =>
+        OperationResult<PostPurchaseResultDto>.Ok(new PostPurchaseResultDto
+        {
+            Success = false,
+            IsPending = true,
+            ErrorMessage = PendingChargeMessage,
+            PaymentTransactionId = transactionId,
+        });
+
+    /// <summary>
+    /// Saves a charge that has not settled. Returns false when the gateway has already reported that it failed.
+    /// </summary>
+    private async Task<bool> SavePendingChargeAsync(Invoice invoice, PostPurchasePendingCharge charge)
+    {
+        var payment = $"{currencyService.FormatAmount(charge.Amount, invoice.CurrencyCode)} via {charge.ProviderAlias} " +
+                      $"({charge.TransactionId ?? "no transaction ID"})";
+        var hasFailed = false;
+        var hasUnclearFailure = false;
+        try
+        {
+            await UpdateInvoiceExtendedDataAsync(
+                invoice.Id,
+                data =>
+                {
+                    hasFailed = PostPurchaseInvoiceState.HasEarlyFailure(data, charge);
+                    if (hasFailed)
+                    {
+                        data.Remove(PostPurchaseInvoiceState.EarlyFailuresKey);
+                        return;
+                    }
+
+                    hasUnclearFailure = PostPurchaseInvoiceState.HasUnclearEarlyFailure(data, charge);
+                    PostPurchaseInvoiceState.WritePendingCharge(data, charge);
+                    data.Remove(PostPurchaseEligibleKey);
+                    data.Remove(PostPurchasePendingVaultProviderKey);
+                },
+                CancellationToken.None,
+                () => hasFailed
+                    ? $"A post-purchase payment of {payment} failed. The extra item was not added."
+                    : $"A post-purchase payment of {payment} has not been confirmed yet. The order stays on hold. The extra item is " +
+                      "added when the payment settles. If the payment never arrives, use Release hold on the order." +
+                      (hasUnclearFailure
+                          ? $" {charge.ProviderAlias} also reported a failed payment that may be this one or an earlier attempt: check it with the payment provider."
+                          : string.Empty));
+        }
+        catch (Exception ex)
+        {
+            // Without the record a retry could charge again, so close the window.
+            logger.LogCritical(
+                ex,
+                "Failed to save the pending post-purchase charge on invoice {InvoiceId}. Amount={Amount}, TransactionId={TransactionId}. Manual review required.",
+                invoice.Id,
+                charge.Amount,
+                charge.TransactionId);
+            await TryFlagForManualReviewAsync(invoice.Id, CancellationToken.None);
         }
 
-        return OperationResult<PostPurchaseResultDto>.Ok(response);
+        return !hasFailed;
     }
+
+    /// <summary>
+    /// Adds the item of a pending charge once its payment is on the invoice, then releases the order. If the item can
+    /// no longer be added for exactly the amount paid, or the order was changed meanwhile, staff get a note and a held
+    /// order stays on hold. Call under the invoice lock.
+    /// </summary>
+    private async Task TrySettlePendingChargeAsync(Invoice invoice)
+    {
+        var charge = PostPurchaseInvoiceState.ReadPendingCharge(invoice.ExtendedData);
+        if (charge == null || invoice.Payments?.FirstOrDefault(p => IsPaymentForCharge(p, charge)) is not { } payment)
+            return;
+
+        // The payment has been taken: never let a disconnect stop this half-way.
+        var ct = CancellationToken.None;
+
+        // Staff may have added the item by hand, so a changed order is never edited here.
+        var isOrderChanged = charge.IsOrderChanged || invoice.Total != charge.InvoiceTotal;
+        if (isOrderChanged && charge.TransactionId == null && IsPaymentForOrderChange(invoice, charge))
+        {
+            // Keep waiting for the charge, from here on: if it does settle, the shopper has paid twice.
+            await UpdateInvoiceExtendedDataAsync(invoice.Id, data => PostPurchaseInvoiceState.WritePendingCharge(data, charge with
+            {
+                StartedUtc = invoice.Payments.Max(p => p.DateCreated),
+                InvoiceTotal = invoice.Total,
+                IsOrderChanged = true
+            }), ct);
+            return;
+        }
+
+        // Claim the charge before editing. If the process stops part-way the order is left for review, not edited twice.
+        await UpdateInvoiceExtendedDataAsync(invoice.Id, data =>
+        {
+            data.Remove(PostPurchaseInvoiceState.PendingChargeKey);
+            data[PostPurchaseNeedsReviewKey] = true;
+        }, ct);
+
+        var preEditOrderIds = (invoice.Orders ?? []).Select(o => o.Id).ToHashSet();
+        string? problem;
+        var analyticsAmount = payment.Amount;
+        try
+        {
+            (problem, analyticsAmount) = isOrderChanged
+                ? ("The order was changed after the charge, so the item may already be on it.", payment.Amount)
+                : await AddPaidItemAsync(invoice, charge, payment.Amount, ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to add the post-purchase item to invoice {InvoiceId} after its payment settled.", invoice.Id);
+            problem = "The order could not be updated.";
+        }
+
+        if (problem != null)
+        {
+            logger.LogCritical(
+                "Post-purchase payment settled but the item was not added. InvoiceId={InvoiceId}, Amount={Amount}, TransactionId={TransactionId}, Reason={Reason}. Manual review required.",
+                invoice.Id,
+                payment.Amount,
+                payment.TransactionId,
+                problem);
+            await UpdateInvoiceExtendedDataAsync(
+                invoice.Id,
+                _ => { },
+                ct,
+                () => $"A post-purchase payment of {currencyService.FormatAmount(payment.Amount, invoice.CurrencyCode)} settled, but the extra item could not be added: {problem} " +
+                (isOrderChanged
+                    ? "Add the item if it is missing, or refund the payment if the order is overpaid."
+                    : "Add the item or refund the payment."));
+            return;
+        }
+
+        await UpdateInvoiceExtendedDataAsync(invoice.Id, data => data.Remove(PostPurchaseNeedsReviewKey), ct);
+        await CompleteAddedItemAsync(invoice, preEditOrderIds, charge.UpsellRuleId, charge.ProductId, analyticsAmount);
+    }
+
+    private async Task<(string? Problem, decimal AnalyticsAmount)> AddPaidItemAsync(
+        Invoice invoice,
+        PostPurchasePendingCharge charge,
+        decimal paidAmount,
+        CancellationToken ct)
+    {
+        var (canEdit, cannotEditReason) = CanEditInvoiceForPostPurchase(invoice);
+        if (!canEdit)
+            return (cannotEditReason ?? "This order can no longer be modified.", paidAmount);
+
+        if (invoice.Orders?.Any(o => !string.IsNullOrWhiteSpace(o.FulfilmentProviderReference)) == true)
+            return ("The order has already been sent to the fulfilment provider.", paidAmount);
+
+        var (editRequest, _, unavailableReason) = await BuildEditRequestAsync(
+            invoice,
+            charge.ProductId,
+            charge.Quantity,
+            charge.Addons,
+            ct);
+        if (editRequest == null)
+            return (unavailableReason ?? "Product is unavailable.", paidAmount);
+
+        var preview = await invoiceEditService.PreviewInvoiceEditAsync(invoice.Id, editRequest, ct);
+        if (preview == null)
+            return ("Unable to preview order changes.", paidAmount);
+
+        if (GetBlockingPreviewWarning(preview) is { } blockingWarning)
+            return (blockingWarning, paidAmount);
+
+        // The price may have changed since the charge. Never leave the order overpaid or underpaid.
+        var itemTotal = currencyService.Round(preview.Total - invoice.Total, invoice.CurrencyCode);
+        if (itemTotal != paidAmount)
+        {
+            return ($"It now costs {currencyService.FormatAmount(itemTotal, invoice.CurrencyCode)}.", paidAmount);
+        }
+
+        var editResult = await invoiceEditService.EditInvoiceAsync(new EditInvoiceParameters
+        {
+            InvoiceId = invoice.Id,
+            Request = editRequest,
+            AuthorId = invoice.CustomerId,
+            AuthorName = "PostPurchase",
+        }, ct);
+        if (!editResult.Success)
+            return (editResult.ErrorMessage ?? "The order could not be updated.", paidAmount);
+
+        var netProduct = currencyService.Round(
+            preview.SubTotal - invoice.SubTotal - Math.Max(0m, preview.DiscountTotal - Math.Max(0m, invoice.Discount)),
+            invoice.CurrencyCode);
+        return (null, netProduct > 0m ? netProduct : paidAmount);
+    }
+
+    private static bool IsPaymentForCharge(Payment payment, PostPurchasePendingCharge charge)
+    {
+        if (!payment.PaymentSuccess ||
+            payment.PaymentType != PaymentType.Payment ||
+            !string.Equals(payment.PaymentProviderAlias, charge.ProviderAlias, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        // The gateway never answered, so only its later report of the same amount can identify the payment.
+        return charge.TransactionId == null
+            ? payment.Amount == charge.Amount && payment.DateCreated > charge.StartedUtc
+            : string.Equals(payment.TransactionId, charge.TransactionId, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Whether the payments since the charge are exactly what the order grew by, so they paid for that change.
+    /// </summary>
+    private static bool IsPaymentForOrderChange(Invoice invoice, PostPurchasePendingCharge charge) =>
+        invoice.Total - charge.InvoiceTotal == (invoice.Payments ?? [])
+            .Where(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment && p.DateCreated > charge.StartedUtc)
+            .Sum(p => p.Amount);
 
     public async Task<OperationResult<bool>> SkipUpsellsAsync(
         Guid invoiceId,
@@ -948,8 +1206,11 @@ public class PostPurchaseUpsellService(
         if (IsFlaggedForManualReview(invoice))
             return OperationResult<bool>.Fail("This order is flagged for manual review and cannot be released automatically.");
 
-        var released = await ReleaseHoldAsync(invoice, ct);
-        if (!released)
+        if (PostPurchaseInvoiceState.ReadPendingCharge(invoice.ExtendedData) != null)
+            return OperationResult<bool>.Fail(PendingChargeMessage);
+
+        var release = await ReleaseHoldAsync(invoice, ct);
+        if (!release.Completed)
             return OperationResult<bool>.Fail("Unable to release fulfillment hold for one or more orders.");
 
         await ClearPostPurchaseMetadataAsync(invoiceId, ct);
@@ -1010,6 +1271,13 @@ public class PostPurchaseUpsellService(
             if (!HasPostPurchaseWindowMetadata(candidate))
                 continue;
 
+            // A pending charge does not wait for the window: its payment may already be here.
+            if (PostPurchaseInvoiceState.ReadPendingCharge(candidate.ExtendedData) != null)
+            {
+                expiredInvoiceIds.Add(candidate.Id);
+                continue;
+            }
+
             if (!TryGetPostPurchaseWindowEnd(candidate, out var endsAt) || endsAt <= now)
             {
                 expiredInvoiceIds.Add(candidate.Id);
@@ -1030,21 +1298,22 @@ public class PostPurchaseUpsellService(
             if (IsFlaggedForManualReview(invoice) || !HasPostPurchaseWindowMetadata(invoice))
                 continue;
 
+            if (PostPurchaseInvoiceState.ReadPendingCharge(invoice.ExtendedData) != null)
+            {
+                await TrySettlePendingChargeAsync(invoice);
+                continue;
+            }
+
             if (TryGetPostPurchaseWindowEnd(invoice, out var endsAt) && endsAt > DateTime.UtcNow)
                 continue;
 
-            var hasOnHoldOrders = invoice.Orders?.Any(o => o.Status == OrderStatus.OnHold) == true;
-            var released = true;
-            if (hasOnHoldOrders)
+            var release = await ReleaseHoldAsync(invoice, ct);
+            if (release.ReleasedAny)
             {
-                released = await ReleaseHoldAsync(invoice, ct);
-                if (released)
-                {
-                    releasedCount++;
-                }
+                releasedCount++;
             }
 
-            if (released)
+            if (release.Completed)
             {
                 await ClearPostPurchaseMetadataAsync(invoice.Id, ct);
             }
@@ -1057,52 +1326,84 @@ public class PostPurchaseUpsellService(
     // Helpers
     // =====================================================
 
-    private async Task<bool> ReleaseHoldAsync(Invoice invoice, CancellationToken ct)
+    /// <summary>
+    /// Returns the orders this window put on hold to the status they had before. Orders held for any other reason are
+    /// left alone, and so is everything while money may have been taken for an item that is not on the order.
+    /// Completed means the window has nothing left to release, so its metadata can go.
+    /// </summary>
+    private async Task<(bool Completed, bool ReleasedAny)> ReleaseHoldAsync(
+        Invoice invoice,
+        CancellationToken ct,
+        string reason = "Post-purchase window ended")
     {
-        if (invoice.Orders == null)
-            return true;
-
-        var originalStatuses = GetOriginalOrderStatuses(invoice.ExtendedData);
-        var allSucceeded = true;
-
-        foreach (var order in invoice.Orders.Where(o => o.Status == OrderStatus.OnHold))
+        if (IsFlaggedForManualReview(invoice) ||
+            PostPurchaseInvoiceState.ReadPendingCharge(invoice.ExtendedData) != null)
         {
-            var newStatus = originalStatuses.TryGetValue(order.Id, out var status)
-                ? status
-                : OrderStatus.ReadyToFulfill;
+            return (false, false);
+        }
+
+        var completed = true;
+        var releasedAny = false;
+
+        foreach (var (orderId, originalStatus) in PostPurchaseInvoiceState.ReadHeldOrders(invoice.ExtendedData))
+        {
+            if (!await CanReleaseOrderAsync(orderId, ct))
+                continue;
 
             var statusResult = await invoiceService.UpdateOrderStatusAsync(new UpdateOrderStatusParameters
             {
-                OrderId = order.Id,
-                NewStatus = newStatus,
-                Reason = "Post-purchase window ended",
+                OrderId = orderId,
+                NewStatus = originalStatus,
+                ExpectedCurrentStatus = OrderStatus.OnHold,
+                Reason = reason,
+                RequestedBy = OrderHoldOwner.PostPurchase,
             }, ct);
 
-            if (!statusResult.Success)
+            if (statusResult.Success && statusResult.ResultObject)
             {
-                allSucceeded = false;
-                logger.LogWarning(
-                    "Failed to release post-purchase hold for order {OrderId} (invoice {InvoiceId}): {Error}",
-                    order.Id,
-                    invoice.Id,
-                    statusResult.Messages.FirstOrDefault()?.Message ?? "Unknown error");
+                releasedAny = true;
+                continue;
             }
+
+            // Someone else took over the order while it was being released: it is no longer ours to release.
+            if (!await CanReleaseOrderAsync(orderId, ct))
+                continue;
+
+            completed = false;
+            logger.LogWarning(
+                "Failed to release post-purchase hold for order {OrderId} (invoice {InvoiceId}): {Error}",
+                orderId,
+                invoice.Id,
+                statusResult.Messages.FirstOrDefault()?.Message ?? "Unknown error");
         }
 
-        return allSucceeded;
+        return (completed, releasedAny);
+    }
+
+    private async Task<bool> CanReleaseOrderAsync(Guid orderId, CancellationToken ct)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var canRelease = await scope.ExecuteWithContextAsync(async db =>
+            await db.Orders
+                .AsNoTracking()
+                .Include(o => o.Invoice)
+                .FirstOrDefaultAsync(o => o.Id == orderId, ct) is { } order &&
+            await OrderHoldState.CanReleaseAsync(db, order, OrderHoldOwner.PostPurchase, ct));
+        scope.Complete();
+        return canRelease;
     }
 
     private async Task ReleaseHoldIfEligibleUnderLockAsync(Guid invoiceId, CancellationToken ct)
     {
         using var invoiceLock = await AcquireInvoiceLockAsync(invoiceId, ct);
         var latestInvoice = await invoiceService.GetInvoiceAsync(invoiceId, ct);
-        if (latestInvoice == null || IsFlaggedForManualReview(latestInvoice))
+        if (latestInvoice == null)
         {
             return;
         }
 
-        var released = await ReleaseHoldAsync(latestInvoice, ct);
-        if (released)
+        var release = await ReleaseHoldAsync(latestInvoice, ct);
+        if (release.Completed)
         {
             await ClearPostPurchaseMetadataAsync(latestInvoice.Id, ct);
         }
@@ -1467,20 +1768,38 @@ public class PostPurchaseUpsellService(
     private async Task UpdateInvoiceExtendedDataAsync(
         Guid invoiceId,
         Action<Dictionary<string, object>> mutate,
-        CancellationToken ct)
+        CancellationToken ct,
+        Func<string>? staffNote = null)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWriteWithContextAsync(async db =>
+        // Invoice edits and status changes rewrite the invoice under this lock, so take it to avoid lost updates.
+        await InvoicePaymentLocks.ExecuteLockedAsync(invoiceId, async () =>
         {
-            var invoice = await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoiceId, ct);
-            if (invoice == null)
-                return false;
+            using var scope = efCoreScopeProvider.CreateScope();
+            await scope.ExecuteWriteWithContextAsync(async db =>
+            {
+                await OrderRowLock.AcquireInvoiceAsync(db, invoiceId, ct);
 
-            mutate(invoice.ExtendedData);
-            await db.SaveChangesAsync(ct);
-            return true;
-        });
-        scope.Complete();
+                var invoice = await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoiceId, ct);
+                if (invoice == null)
+                    return false;
+
+                mutate(invoice.ExtendedData);
+                if (staffNote != null)
+                {
+                    invoice.Notes.Add(new InvoiceNote
+                    {
+                        DateCreated = DateTime.UtcNow,
+                        Author = "System",
+                        VisibleToCustomer = false,
+                        Description = staffNote()
+                    });
+                }
+
+                await db.SaveChangesAsync(ct);
+                return true;
+            });
+            scope.Complete();
+        }, ct);
     }
 
     private async Task<UpsellContext?> BuildUpsellContextAsync(
@@ -2124,6 +2443,7 @@ public class PostPurchaseUpsellService(
 
     private static bool HasPostPurchaseWindowMetadata(Invoice invoice) =>
         invoice.ExtendedData.ContainsKey(PostPurchaseWindowEndsKey) ||
+        PostPurchaseInvoiceState.ReadHeldOrders(invoice.ExtendedData).Count > 0 ||
         (invoice.ExtendedData.TryGetValue(PostPurchaseEligibleKey, out var eligible) &&
          eligible != null &&
          Convert.ToBoolean(eligible.UnwrapJsonElement(), CultureInfo.InvariantCulture));
@@ -2181,33 +2501,10 @@ public class PostPurchaseUpsellService(
             data.Remove(PostPurchaseWindowEndsKey);
             data.Remove(PostPurchaseProviderAliasKey);
             data.Remove(PostPurchaseSavedMethodIdKey);
-            data.Remove(PostPurchaseOriginalOrderStatusKey);
+            data.Remove(PostPurchaseInvoiceState.HeldOrdersKey);
+            data.Remove(PostPurchaseInvoiceState.EarlyFailuresKey);
             data.Remove(PostPurchasePendingVaultProviderKey);
         }, ct);
-    }
-
-    private static Dictionary<Guid, OrderStatus> GetOriginalOrderStatuses(Dictionary<string, object> extendedData)
-    {
-        if (!extendedData.TryGetValue(PostPurchaseOriginalOrderStatusKey, out var value) || value == null)
-        {
-            return new Dictionary<Guid, OrderStatus>();
-        }
-
-        var json = value.UnwrapJsonElement()?.ToString();
-
-        if (string.IsNullOrWhiteSpace(json))
-        {
-            return new Dictionary<Guid, OrderStatus>();
-        }
-
-        try
-        {
-            return JsonSerializer.Deserialize<Dictionary<Guid, OrderStatus>>(json) ?? new Dictionary<Guid, OrderStatus>();
-        }
-        catch
-        {
-            return new Dictionary<Guid, OrderStatus>();
-        }
     }
 
     private async Task<MerchelloSettings> GetEffectiveStoreSettingsAsync(CancellationToken ct) =>

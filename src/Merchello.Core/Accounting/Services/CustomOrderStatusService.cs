@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Handlers.Interfaces;
 using Merchello.Core.Accounting.Models;
@@ -261,6 +262,7 @@ public partial class CustomOrderStatusService(
                     .AsNoTracking()
                     .ApplyStoreScope(storeContext, o => o.StoreId)
                     .Include(o => o.CustomOrderStatus)
+                    .Include(o => o.Invoice)
                     .FirstOrDefaultAsync(o => o.Id == parameters.OrderId, ct);
                 if (order == null)
                 {
@@ -316,9 +318,12 @@ public partial class CustomOrderStatusService(
 
         // Phase 2b (no DB scope): if syncing the mapped core OrderStatus, enforce IOrderStatusHandler transitions
         // and delegate lifecycle mutations (timestamps, stock release, invoice auto-cancellation) to IInvoiceService.
-        var wantsCoreStatusSync = parameters.SyncMappedOrderStatus &&
-                                  targetStatus != null &&
-                                  orderSnapshot.Status != targetStatus.MappedOrderStatus;
+        // A status that means "on hold" also turns a hold that would end by itself into a lasting one.
+        var makesHoldLast = targetStatus?.MappedOrderStatus == OrderStatus.OnHold && orderSnapshot.IsOnTemporaryHold();
+        var wantsCoreStatusSync = makesHoldLast ||
+                                  (parameters.SyncMappedOrderStatus &&
+                                   targetStatus != null &&
+                                   orderSnapshot.Status != targetStatus.MappedOrderStatus);
         var coreStatusHandledByInvoiceService = false;
 
         if (wantsCoreStatusSync)
@@ -413,7 +418,7 @@ public partial class CustomOrderStatusService(
                         await orderStatusHandler.OnStatusChangingAsync(order, oldCoreStatus, targetStatus.MappedOrderStatus, ct);
                     }
 
-                    order.Status = targetStatus.MappedOrderStatus;
+                    OrderHoldState.SetStatus(order, targetStatus.MappedOrderStatus);
                     if (orderStatusHandler != null)
                     {
                         await orderStatusHandler.OnStatusChangedAsync(order, oldCoreStatus, targetStatus.MappedOrderStatus, ct);

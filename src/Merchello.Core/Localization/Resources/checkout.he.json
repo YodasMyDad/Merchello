@@ -1083,6 +1083,7 @@
   "checkout.postPurchaseCharging": "מחייב...",
   "checkout.postPurchaseAddedRedirect": "נוסף ({0}). מעביר אותך לאישור ההזמנה...",
   "checkout.postPurchaseRequestFailed": "הבקשה נכשלה.",
+  "checkout.postPurchasePaymentProcessing": "התשלום עבור הפריט הנוסף עדיין בעיבוד. נוסיף את הפריט להזמנה לאחר השלמת התשלום. נא לא לשלם שוב.",
   "cart.decreaseQuantityFor": "הפחת כמות עבור {0}",
   "cart.increaseQuantityFor": "הגדל כמות עבור {0}",
   "reviews.photoLightboxAria": "מציג תמונות מביקורות לקוחות",

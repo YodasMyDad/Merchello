@@ -79,6 +79,7 @@
     let isSkipping = false;
     let isAdding = false;
     let pendingExpiredRedirect = false;
+    let isPaymentPending = false;
     const trackedImpressions = new Set();
 
     skipButton.addEventListener('click', () => skipAndRedirect('skip'));
@@ -705,7 +706,7 @@
         variantSelect,
         breakdownEl
     ) {
-        if (isAdding || isSkipping || button.dataset.added === 'true') {
+        if (isAdding || isSkipping || isPaymentPending || button.dataset.added === 'true') {
             return;
         }
 
@@ -791,6 +792,18 @@
                     upsellRuleId,
                     savedPaymentMethodId: savedMethod.id
                 });
+
+            // Not added yet, but not a failure either: the shopper must not pay for it again.
+            if (addResult.data?.isPending === true) {
+                showPaymentPending();
+                emitEvent('checkout:post_purchase_pending', {
+                    invoice_id: invoiceId,
+                    upsell_rule_id: upsellRuleId,
+                    product_id: productId,
+                    transaction_id: addResult.data.paymentTransactionId
+                });
+                return;
+            }
 
             if (!addResult.ok || !addResult.data) {
                 const message = addResult.error || t('checkout.paymentFailedMessage', 'Payment failed.');
@@ -882,6 +895,12 @@
 
     async function skipAndRedirect(reason) {
         if (isSkipping) return;
+        if (isPaymentPending) {
+            // The server keeps the order on hold until the payment settles, so there is nothing to skip.
+            skipButton.disabled = true;
+            redirectToConfirmation();
+            return;
+        }
         if (isAdding) {
             pendingExpiredRedirect = true;
             return;
@@ -913,8 +932,30 @@
         }
     }
 
+    function showPaymentPending() {
+        isPaymentPending = true;
+        pendingExpiredRedirect = false;
+        if (timerId) {
+            clearInterval(timerId);
+            timerId = null;
+        }
+        deadlineMs = 0;
+        if (timerEl) timerEl.textContent = '';
+        if (cardEl) cardEl.textContent = savedMethod?.displayLabel || '';
+
+        const panel = showMessageOnly(
+            t('checkout.paymentProcessing', 'Payment Processing'),
+            t(
+                'checkout.postPurchasePaymentProcessing',
+                'The payment for your extra item is still being processed. We will add the item to your order once it goes through. Please do not pay again.'));
+
+        // The button the shopper pressed is gone, so move focus to the message that replaced it.
+        panel.setAttribute('role', 'status');
+        panel.tabIndex = -1;
+        panel.focus();
+    }
+
     function showMessageOnly(title, message) {
-        if (!contentEl) return;
         contentEl.replaceChildren();
 
         const wrapper = document.createElement('div');
@@ -931,6 +972,7 @@
         wrapper.appendChild(heading);
         wrapper.appendChild(body);
         contentEl.appendChild(wrapper);
+        return wrapper;
     }
 
     function setStatus(el, message, type, elementStyle) {

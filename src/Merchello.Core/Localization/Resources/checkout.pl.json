@@ -1083,6 +1083,7 @@
   "checkout.postPurchaseCharging": "Przetwarzanie płatności...",
   "checkout.postPurchaseAddedRedirect": "Dodano ({0}). Przekierowywanie do potwierdzenia zamówienia...",
   "checkout.postPurchaseRequestFailed": "Żądanie nie powiodło się.",
+  "checkout.postPurchasePaymentProcessing": "Płatność za dodatkowy produkt jest nadal przetwarzana. Dodamy produkt do zamówienia, gdy płatność zostanie zrealizowana. Prosimy nie płacić ponownie.",
   "cart.decreaseQuantityFor": "Zmniejsz ilość dla {0}",
   "cart.increaseQuantityFor": "Zwiększ ilość dla {0}",
   "reviews.photoLightboxAria": "Przeglądarka zdjęć z opinii klientów",

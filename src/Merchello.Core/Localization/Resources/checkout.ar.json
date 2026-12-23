@@ -1083,6 +1083,7 @@
   "checkout.postPurchaseCharging": "جارٍ تنفيذ الدفع...",
   "checkout.postPurchaseAddedRedirect": "تمت الإضافة ({0}). جارٍ نقلك إلى تأكيد طلبك...",
   "checkout.postPurchaseRequestFailed": "فشل الطلب.",
+  "checkout.postPurchasePaymentProcessing": "لا تزال عملية دفع قيمة المنتج الإضافي قيد المعالجة. سنضيف المنتج إلى طلبك بمجرد اكتمال الدفع. يُرجى عدم الدفع مرة أخرى.",
   "cart.decreaseQuantityFor": "إنقاص كمية {0}",
   "cart.increaseQuantityFor": "زيادة كمية {0}",
   "reviews.photoLightboxAria": "عارض صور مراجعات العملاء",

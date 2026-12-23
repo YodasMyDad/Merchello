@@ -123,7 +123,12 @@ public class PostPurchaseUpsellController(
                 Addons = request.Addons,
             }, ct);
 
-        return result.Success ? Ok(result.Data) : BadRequest(result.ErrorMessage);
+        if (!result.Success)
+            return BadRequest(result.ErrorMessage);
+
+        // Payment still being processed: not added yet, but not a failure either. 409 rather than a 2xx,
+        // because storefronts report any 2xx from this endpoint as "added".
+        return result.Data?.Success == true ? Ok(result.Data) : Conflict(result.Data);
     }
 
     /// <summary>

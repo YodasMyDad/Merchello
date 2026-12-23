@@ -1083,6 +1083,7 @@
   "checkout.postPurchaseCharging": "Paiement en cours...",
   "checkout.postPurchaseAddedRedirect": "Ajouté ({0}). Redirection vers votre confirmation de commande...",
   "checkout.postPurchaseRequestFailed": "La requête a échoué.",
+  "checkout.postPurchasePaymentProcessing": "Le paiement de votre article supplémentaire est toujours en cours de traitement. Nous ajouterons l'article à votre commande dès que le paiement sera confirmé. Veuillez ne pas payer à nouveau.",
   "cart.decreaseQuantityFor": "Diminuer la quantité pour {0}",
   "cart.increaseQuantityFor": "Augmenter la quantité pour {0}",
   "reviews.photoLightboxAria": "Visionneuse de photos d'avis clients",

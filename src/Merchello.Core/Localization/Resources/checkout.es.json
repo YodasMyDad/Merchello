@@ -1083,6 +1083,7 @@
   "checkout.postPurchaseCharging": "Cobrando...",
   "checkout.postPurchaseAddedRedirect": "Añadido ({0}). Llevándote a la confirmación de tu pedido...",
   "checkout.postPurchaseRequestFailed": "Error en la solicitud.",
+  "checkout.postPurchasePaymentProcessing": "El pago de su artículo adicional aún se está procesando. Añadiremos el artículo a su pedido cuando se complete. No vuelva a pagar.",
   "cart.decreaseQuantityFor": "Disminuir cantidad de {0}",
   "cart.increaseQuantityFor": "Aumentar cantidad de {0}",
   "reviews.photoLightboxAria": "Visor de fotos de reseñas de clientes",

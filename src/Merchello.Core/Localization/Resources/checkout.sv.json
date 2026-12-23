@@ -1083,6 +1083,7 @@
   "checkout.postPurchaseCharging": "Debiterar...",
   "checkout.postPurchaseAddedRedirect": "Tillagd ({0}). Tar dig till din orderbekräftelse...",
   "checkout.postPurchaseRequestFailed": "Begäran misslyckades.",
+  "checkout.postPurchasePaymentProcessing": "Betalningen för din extra vara behandlas fortfarande. Vi lägger till varan i din beställning när betalningen har gått igenom. Betala inte igen.",
   "cart.decreaseQuantityFor": "Minska antal för {0}",
   "cart.increaseQuantityFor": "Öka antal för {0}",
   "reviews.photoLightboxAria": "Bildvisare för kundrecensioner",

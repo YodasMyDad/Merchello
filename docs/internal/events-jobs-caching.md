@@ -20,7 +20,7 @@ All notifications carry `State` (`Dictionary<string, object>`) for passing data 
 | 100–500 | *(custom validation)* | Reserved for blocking/validation handlers |
 | 1000 | *(default / startup)* | Business logic + startup/security/cache (`UmbracoApplicationStartingNotification` primary + `UmbracoApplicationStartedNotification` retry-only: `EnsureAdminSectionAccessHandler`, `EnsureMerchelloPermissionsHandler`, `RunMerchMigration`, `EnsureBuiltInPaymentProvidersHandler`, `EnsureDefaultReturnReasonsHandler`, `EnsureProductVendorAndTagsBackfillHandler`, `EnsureProductCollectionSlugBackfillHandler`, `InitializeMerchelloDataTypesHandler`, `LogStoreConfigurationDiagnosticsHandler`; `UmbracoApplicationStoppingNotification`: `ResetMerchelloStartupStateHandler`; `MerchelloUserGroupPrivilegeGuardHandler`, `MerchelloProviderCacheInvalidationHandler`) |
 | 1500 | `BackorderPromotionHandler` | `StockAdjustedNotification`, `StockReleasedNotification` (strict FIFO promotion of `OrderStatus.AwaitingStock` orders to `ReadyToFulfill` via `IBackorderPromotionService`; catches/logs, never rethrows) |
-| 1500 | `DigitalProductPaymentHandler` | `PaymentCreatedNotification`, `PaymentCapturedNotification` (download links, auto-completes digital-only orders) |
+| 1500 | `DigitalProductPaymentHandler` | `PaymentCreatedNotification`, `PaymentCapturedNotification`, `OrderStatusChangedNotification` (download links, auto-completes digital-only orders; skips `OnHold` orders and handles them when the hold ends) |
 | 1500 | `AbandonedCheckoutConversionHandler` | `PaymentCreatedNotification`, `PaymentCapturedNotification`, `InvoiceSavedNotification` (deletes never-abandoned `Active` rows; converts abandoned checkout & expires siblings) |
 | 1500 | `DraftOrderCheckoutCompletionHandler` | `PaymentCreatedNotification`, `PaymentCapturedNotification`, `InvoiceSavedNotification` (completes `DraftOrder` & revokes payment link token) |
 | 1550 | `GiftCardPurchaseFulfilmentHandler` | `PaymentCreatedNotification`, `PaymentCapturedNotification` (activates/issues purchased `LineItemType.GiftCard` cards) |
@@ -28,7 +28,8 @@ All notifications carry `State` (`Dictionary<string, object>`) for passing data 
 | 1600 | `PaymentDisputeOrderHoldHandler` | `PaymentDisputeOpenedNotification` (places unshipped orders `Pending`/`ReadyToFulfill`/`Processing` into `OnHold`) |
 | 1600 | `SmartCollectionSyncNotificationHandler` | `ProductCreatedNotification`, `ProductSavedNotification`, `StockAdjustedNotification`, `StockReservedNotification`, `StockAllocatedNotification`, `StockReleasedNotification` (incrementally refreshes automated Smart Collection memberships & ancestor `ExplodeComponents` bundles before Search `2150` / Webhooks `2200`; catches/logs, never rethrows) |
 | 1650 | `ProductUrlHistoryNotificationHandler` | `ProductCreatedNotification`, `ProductSavedNotification`, `ProductDeletedNotification` (records immutable `Pending` `ProductUrlHistory` rows when `RootUrl`, localized translation slug, or variant `Url` changes — never auto-creates 301 redirects; skips during `ISeedDataInstallationState.IsInstalling`; invalidates `CacheTags.Sitemap` & `CacheTags.Redirects`; catches/logs, never rethrows) |
-| 1700 | `PaymentPostPurchaseHandler` | `PaymentCreatedNotification` (initializes post-purchase upsell hold window before fulfilment; ignores `"Post-purchase upsell"`) |
+| 1650 | `PostPurchaseChargeFailedHandler` | `PaymentFailedNotification` (removes the pending post-purchase charge with the same transaction ID so `UpsellStatusJob` can release the order; any other failure from that provider only adds a staff note; catches/logs, never rethrows) |
+| 1700 | `PaymentPostPurchaseHandler` | `PaymentCreatedNotification` (initializes post-purchase upsell hold window before fulfilment, or adds the item of a pending post-purchase charge that has now settled; ignores `"Post-purchase upsell"`) |
 | 1800 | `FulfilmentOrderSubmissionHandler` | `PaymentCreatedNotification`, `PaymentCapturedNotification` (submits to 3PL / Supplier Direct per trigger policy) |
 | 1800 | `FulfilmentHoldReleaseHandler` | `OrderStatusChangedNotification` (submits paid orders on `OnHold → ReadyToFulfill` and `AwaitingStock → ReadyToFulfill`) |
 | 1800 | `FulfilmentCancellationHandler` | `OrderStatusChangedNotification` (best-effort 3PL cancel) |
@@ -86,7 +87,7 @@ All DB workers follow [ef-core-and-migrations.md](ef-core-and-migrations.md) (`H
 | --- | --- | --- |
 | `ExchangeRateRefreshJob` | `ExchangeRates` | Refreshes exchange rates; publishes refreshed/failed notifications |
 | `DiscountStatusJob` | `Discounts` | Transitions `Scheduled → Active → Expired` discounts |
-| `UpsellStatusJob` | `Upsells` | Transitions upsell rules, releases expired post-purchase `OnHold` orders, prunes old `UpsellEvent`s |
+| `UpsellStatusJob` | `Upsells` | Transitions upsell rules, releases orders held by an expired post-purchase window (never other holds), adds settled pending post-purchase items, prunes old `UpsellEvent`s |
 | `OutboundDeliveryJob` | `Webhooks` | Retries webhook & email queues (isolated); purges expired logs hourly |
 | `UcpSigningKeyRotationJob` | `Protocols` | Rotates UCP ES256 keys and prunes expired protocol sessions/idempotency records |
 | `InvoiceReminderJob` | `Accounting` | Sends due-soon (`InvoiceReminder`) and overdue (`InvoiceOverdue`) notifications |
