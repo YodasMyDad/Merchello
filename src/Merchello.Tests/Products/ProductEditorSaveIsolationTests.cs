@@ -3,8 +3,9 @@ using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using Merchello.Controllers;
-using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Product;
@@ -18,7 +19,6 @@ using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Warehouses.Models;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Parameters;
-using Merchello.Testing.Host;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.SqlClient;
@@ -806,10 +806,7 @@ public class ProductEditorSaveIsolationTests : IClassFixture<ServiceTestFixture>
     {
         var (variant, _, express) = await SeedShippingOptionsAsync();
         var commands = new ProductCommandRecorder();
-        await using var probe = _fixture.CreateDbContext();
-        var connectionString = probe.Database.GetConnectionString();
-        var service = CreateProductService(TestEfCoreScopeProviderProxy.Create(() => new MerchelloDbContext(
-            new DbContextOptionsBuilder<MerchelloDbContext>().UseSqlite(connectionString).AddInterceptors(commands).Options)));
+        var service = CreateProductService(_fixture.CreateScopeProvider(commands));
 
         foreach (var save in new Func<Task<CrudResult<bool>>>[]
         {
@@ -823,7 +820,7 @@ public class ProductEditorSaveIsolationTests : IClassFixture<ServiceTestFixture>
         {
             commands.Texts.Clear();
             (await save()).Success.ShouldBeTrue();
-            commands.Texts.First(t => t.Contains("ShippingRestrictionMode")).ShouldStartWith("UPDATE \"merchelloProducts\"");
+            commands.Texts.First(t => t.Contains("ShippingRestrictionMode")).ShouldMatch(ProductCommandRecorder.ProductUpdate);
         }
     }
 
@@ -840,24 +837,26 @@ public class ProductEditorSaveIsolationTests : IClassFixture<ServiceTestFixture>
         }
 
         var commands = new ProductCommandRecorder();
-        await using var probe = _fixture.CreateDbContext();
-        var connectionString = probe.Database.GetConnectionString();
-        MerchelloDbContext Open() => new(
-            new DbContextOptionsBuilder<MerchelloDbContext>().UseSqlite(connectionString).AddInterceptors(commands).Options);
+        var scopeProvider = _fixture.CreateScopeProvider(commands);
 
-        (await CreateProductService(TestEfCoreScopeProviderProxy.Create(Open))
+        (await CreateProductService(scopeProvider)
             .UpdateProductRootExcludedShippingOptionsAsync(variant.ProductRootId, [express])).Success.ShouldBeTrue();
         var locked = commands.UpdatedIds.Take(9).ToList();
 
         commands.UpdatedIds.Clear();
-        await using (var db = Open())
+        using (var scope = scopeProvider.CreateScope())
         {
-            foreach (var product in await db.Products.Where(p => p.ProductRootId == variant.ProductRootId).ToListAsync())
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
-                product.Price += 1;
-            }
+                foreach (var product in await db.Products.Where(p => p.ProductRootId == variant.ProductRootId).ToListAsync())
+                {
+                    product.Price += 1;
+                }
 
-            await db.SaveChangesAsync();
+                await db.SaveChangesAsync();
+                return true;
+            });
+            scope.Complete();
         }
 
         locked.Distinct().Count().ShouldBe(9);
@@ -871,10 +870,7 @@ public class ProductEditorSaveIsolationTests : IClassFixture<ServiceTestFixture>
     {
         var (variant, _, express) = await SeedShippingOptionsAsync();
         var interceptor = new ExclusionDeadlockInterceptor(deadlocks);
-        await using var probe = _fixture.CreateDbContext();
-        var connectionString = probe.Database.GetConnectionString();
-        var service = CreateProductService(TestEfCoreScopeProviderProxy.Create(() => new MerchelloDbContext(
-            new DbContextOptionsBuilder<MerchelloDbContext>().UseSqlite(connectionString).AddInterceptors(interceptor).Options)));
+        var service = CreateProductService(_fixture.CreateScopeProvider(interceptor));
 
         Task<CrudResult<bool>> SaveAsync() => service.UpdateProductRootExcludedShippingOptionsAsync(variant.ProductRootId, [express]);
         if (isSaved)
@@ -885,7 +881,10 @@ public class ProductEditorSaveIsolationTests : IClassFixture<ServiceTestFixture>
         }
         else
         {
-            await Should.ThrowAsync<DbUpdateException>(SaveAsync);
+            // EF Core wraps a deadlock in an InvalidOperationException on SQL Server, to suggest a retry
+            var error = await Should.ThrowAsync<Exception>(SaveAsync);
+            (error is InvalidOperationException ? error.InnerException : error).ShouldBeOfType<DbUpdateException>()
+                .InnerException.ShouldBeOfType<SqlException>().Number.ShouldBe(1205);
         }
 
         interceptor.Attempts.ShouldBe(isSaved ? 2 : 5);
@@ -988,9 +987,15 @@ public class ProductEditorSaveIsolationTests : IClassFixture<ServiceTestFixture>
         return (variant, letterbox.Id, express.Id);
     }
 
-    /// <summary>Records the commands that touch the products table.</summary>
+    private static string WithDoubleQuotes(DbCommand command) => command.CommandText.Replace('[', '"').Replace(']', '"');
+
+    /// <summary>Records the commands that touch the products table, with the identifiers in double quotes on both databases.</summary>
     private sealed class ProductCommandRecorder : DbCommandInterceptor
     {
+        // SQL Server writes ExecuteUpdate as UPDATE "m" SET ... FROM "merchelloProducts" AS "m"
+        public const string ProductUpdate =
+            """^(SET NOCOUNT ON;\s+)?UPDATE ("merchelloProducts"|(?<alias>"\w+")\s+SET [^;]+\sFROM "merchelloProducts" AS \k<alias>)""";
+
         public List<string> Texts { get; } = [];
 
         public List<Guid> UpdatedIds { get; } = [];
@@ -1011,8 +1016,9 @@ public class ProductEditorSaveIsolationTests : IClassFixture<ServiceTestFixture>
 
         private void Record(DbCommand command)
         {
-            if (command.CommandText.Contains("\"merchelloProducts\"")) Texts.Add(command.CommandText);
-            if (command.CommandText.StartsWith("UPDATE \"merchelloProducts\""))
+            var text = WithDoubleQuotes(command);
+            if (text.Contains("\"merchelloProducts\"")) Texts.Add(text);
+            if (Regex.IsMatch(text, ProductUpdate))
             {
                 UpdatedIds.AddRange(command.Parameters.Cast<DbParameter>()
                     .Where(p => Guid.TryParse(p.Value?.ToString(), out _))
@@ -1044,7 +1050,7 @@ public class ProductEditorSaveIsolationTests : IClassFixture<ServiceTestFixture>
 
         private void FailWhenDue(DbCommand command)
         {
-            if (!command.CommandText.Contains("INSERT INTO \"merchelloProductExcludedShippingOptions\"")) return;
+            if (!WithDoubleQuotes(command).Contains("INSERT INTO \"merchelloProductExcludedShippingOptions\"")) return;
             if (++Attempts <= deadlocks) throw CreateDeadlockException();
         }
 

@@ -76,7 +76,7 @@ public class TestDatabaseCleanUpTests
 
     [SqlServerFact]
     [Trait("Category", SqlServerTestCollection.Category)]
-    public void Next_start_drops_drops_the_database_of_a_killed_run_and_keeps_the_ones_in_use()
+    public void Next_start_drops_the_database_of_a_killed_run_and_keeps_the_ones_in_use()
     {
         var inUse = new SqlConnectionStringBuilder(SqlServerTestServer.CreateDatabase());
         var abandoned = TestDatabaseName.Create(processId: 999_999_999, ThisProcess.StartTime);
