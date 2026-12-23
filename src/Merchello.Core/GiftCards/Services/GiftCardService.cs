@@ -667,7 +667,9 @@ public class GiftCardService(
         var wasIdempotentReplay = false;
         using (await AcquireCardLockAsync(cardSnapshot.Id, cancellationToken))
         {
-            if (!TryVerifyPinWithThrottle(cardSnapshot, parameters.Pin, out var pinError))
+            var pinError = string.Empty;
+            if (!parameters.IsPinPreVerified &&
+                !TryVerifyPinWithThrottle(cardSnapshot, parameters.Pin, out pinError))
             {
                 return GiftCardRedemptionResult.Failed(pinError);
             }

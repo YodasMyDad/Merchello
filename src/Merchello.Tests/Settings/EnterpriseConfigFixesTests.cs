@@ -384,6 +384,26 @@ public class EnterpriseConfigFixesTests
             "mollie",
             isTestMode: false,
             """{"apiKey":"live_abc123"}""").ShouldBeNull();
+
+        PaymentProviderManager.ValidateTestModeKeyConsistency(
+            Constants.PaymentProviders.Aliases.TrueLayer,
+            isTestMode: true,
+            """{"clientId":"live-store-1234"}""").ShouldNotBeNull();
+
+        PaymentProviderManager.ValidateTestModeKeyConsistency(
+            Constants.PaymentProviders.Aliases.TrueLayer,
+            isTestMode: false,
+            """{"clientId":"sandbox-store-1234"}""").ShouldNotBeNull();
+
+        PaymentProviderManager.ValidateTestModeKeyConsistency(
+            Constants.PaymentProviders.Aliases.TrueLayer,
+            isTestMode: true,
+            """{"clientId":"sandbox-store-1234"}""").ShouldBeNull();
+
+        PaymentProviderManager.ValidateTestModeKeyConsistency(
+            Constants.PaymentProviders.Aliases.TrueLayer,
+            isTestMode: false,
+            """{"clientId":"live-store-1234"}""").ShouldBeNull();
     }
 
     [Fact]

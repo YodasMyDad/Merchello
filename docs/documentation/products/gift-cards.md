@@ -94,7 +94,7 @@ await giftCardService.RefundToGiftCardAsync(new RefundToGiftCardParameters
 | **Backoffice (`/umbraco/api/v1/gift-cards`)** | `GET ""`, `GET /{id}`, `GET /by-code/{code}`, `POST ""`, `POST /bulk`, `POST /{id}/activate`, `POST /{id}/suspend`, `POST /{id}/cancel`, `POST /{id}/reload`, `POST /{id}/adjust`, `GET /{id}/transactions` |
 
 !!! tip "Split-Tender Safety & Abandoned Redirect Reversal"
-    If a primary payment method is declined after a gift card was redeemed for split-tender checkout, Merchello voids the captured gift card payment and immediately credits the balance back. If a shopper abandons a hosted redirect or 3DS challenge after applying a gift card, `UnpaidInvoiceExpirationJob` automatically refunds the gift card balance and releases reserved inventory once the invoice expires.
+    If a primary payment method is declined after a gift card was redeemed for split-tender checkout, Merchello voids the captured gift card payment and immediately credits the balance back. If the gateway's answer never arrives, the gift card stays redeemed until the payment is settled either way (see [Unconfirmed payments](../payments/payment-system-overview.md#unconfirmed-payments)). If a shopper abandons a hosted redirect or 3DS challenge after applying a gift card, `UnpaidInvoiceExpirationJob` automatically refunds the gift card balance and releases reserved inventory once the invoice expires.
 
 ### AI & Automation Integration
 

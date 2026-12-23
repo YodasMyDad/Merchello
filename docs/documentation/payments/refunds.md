@@ -1,5 +1,5 @@
 ---
-description: Issue full or partial gateway refunds, record manual refunds in the backoffice or API, enforce RBAC refund caps, and check capabilities across all 17 payment providers.
+description: Issue full or partial gateway refunds, record manual refunds in the backoffice or API, enforce RBAC refund caps, and check capabilities across all 18 payment providers.
 ---
 
 # Refunds
@@ -18,7 +18,7 @@ description: Issue full or partial gateway refunds, record manual refunds in the
 
 **Backoffice flow:** Open **Merchello → Sales → Orders → [Order]**, click **Refund** on a payment, select **Provider** or **Manual Refund**, enter a full or partial amount/percentage (previewed via `PreviewRefundAsync`), supply the required **Reason**, and confirm.
 
-## Provider Refund Support (All 17 Providers)
+## Provider Refund Support (All 18 Providers)
 
 Disabled providers can still refund existing payments (`requireEnabled: false`).
 
@@ -26,10 +26,25 @@ Disabled providers can still refund existing payments (`requireEnabled: false`).
 |----------|----------------|-------------------|
 | **Stripe**, **PayPal**, **Braintree**, **WorldPay**, **Amazon Pay**, **Mollie**, **Quickpay**, **Revolut** | Yes / Yes | Native gateway Refund APIs |
 | **Buckaroo**, **Nets Easy (Nexi)**, **Opayo (Elavon)**, **Kustom**, **Klarna (Direct)** | Yes / Yes | Native gateway Refund APIs |
+| **TrueLayer** | Yes / Yes | Closed-loop refund to the paying bank account, funded from your TrueLayer Merchant Account balance |
 | **Shop Pay** | Yes / Yes | Shopify Admin GraphQL `refundCreate`; requires `adminAccessToken` (`read_orders`, `write_orders`) |
 | **Gift Card** | Yes / Yes | Credits back via `IGiftCardService.RefundToGiftCardAsync` (reactivates unexpired `Depleted` cards) |
 | **Manual / Purchase Order** | Yes / Yes | Accounting record only (no gateway call) |
 | **Zero-Value (`zero`)** | **No / No** | `$0` order—nothing to refund |
+
+!!! note "Refunds can fail after they are accepted"
+    A gateway can accept a refund and report later that it failed. The webhook then marks the refund as failed, adds an internal invoice note with the reason, and makes the amount refundable again so you can reissue it. When Nets Easy splits one refund across several charges and only part of it fails, Merchello adds a note and leaves the amounts for you to check. It does the same when the failed refund cannot be matched to one on the order, which can happen with full WorldPay refunds.
+
+    Most gateways send this without extra setup. Subscribe your webhook to these events where you choose them yourself:
+
+    | Gateway | Event |
+    |---------|-------|
+    | Stripe | `refund.failed` |
+    | PayPal | `PAYMENT.REFUND.FAILED` |
+    | Braintree | **Refund: Failed** |
+    | WorldPay | `refundFailed` |
+    | Revolut | `ORDER_FAILED` |
+    | TrueLayer | `refund_failed` |
 
 ## Processing, Previewing & Recording Refunds in C#
 

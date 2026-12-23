@@ -439,6 +439,7 @@ const opayoPaymentAdapter: IMerchelloPaymentAdapter = {
         if (postalCode) formData.billingPostalCode = postalCode;
         if (billing.countryCode) formData.billingCountryCode = billing.countryCode;
         if (billing.region) formData.billingState = billing.region;
+        if (billing.phone) formData.customerPhone = billing.phone;
       }
 
       const response = await fetchWithTimeout("/api/merchello/checkout/process-payment", {

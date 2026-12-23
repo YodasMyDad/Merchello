@@ -8,7 +8,7 @@ Merchello vaults cards and wallets directly at the payment provider, storing onl
 
 Service interface: [`ISavedPaymentMethodService.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/Interfaces/ISavedPaymentMethodService.cs).
 
-## Supported Providers (All 17 Providers)
+## Supported Providers (All 18 Providers)
 
 Vaulting is opt-in per provider (**Merchello → Configuration → Providers → Payments → Configure → Enable Card Vaulting / `IsVaultingEnabled = true`**; test via the **Vault** tab). These same three providers also implement `ISubscriptionPaymentProvider`:
 
@@ -17,7 +17,7 @@ Vaulting is opt-in per provider (**Merchello → Configuration → Providers →
 | **Stripe** | Yes | Yes (creates Stripe Customer) |
 | **PayPal** | Yes | No (standalone vault tokens) |
 | **Braintree** | Yes | Yes (creates Braintree Customer) |
-| **All other 14 providers** *(WorldPay, Amazon Pay, Mollie, Quickpay, Revolut, Shop Pay, Buckaroo, Nets Easy, Opayo, Kustom, Klarna, Gift Card, Zero-Value, Manual)* | **No** | N/A |
+| **All other 15 providers** *(WorldPay, Amazon Pay, Mollie, Quickpay, Revolut, Shop Pay, Buckaroo, Nets Easy, Opayo, Kustom, Klarna, TrueLayer, Gift Card, Zero-Value, Manual)* | **No** | N/A |
 
 !!! note "Member authentication & CSRF protection required"
     Only signed-in Umbraco members can save or reuse methods. Guest checkouts ignore `savePaymentMethod: true` and receive `401` from `/api/merchello/storefront/payment-methods/*`. Every mutating request (`POST /setup`, `POST /confirm`, `POST /{id}/set-default`, `DELETE /{id}`) also requires `X-Requested-With: fetch` (or `XMLHttpRequest`) or `X-Merchello-Csrf: 1` from a trusted same-origin, Store Website URL, or credentialed CORS origin (`403` otherwise); `<merchello-account-portal>` sends this header automatically.

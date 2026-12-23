@@ -181,6 +181,12 @@ internal static partial class MerchelloBuilderExtensions
             client.Timeout = TimeSpan.FromSeconds(30);
         }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
 
+        builder.Services.AddHttpClient("TrueLayer", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(30);
+        }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateSafeSocketsHttpHandler(
+            DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli));
+
         builder.Services.AddHttpClient("AddressLookup", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(15);

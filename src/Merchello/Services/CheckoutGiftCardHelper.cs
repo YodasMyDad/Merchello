@@ -1,5 +1,7 @@
+using System.Globalization;
 using Merchello.Core;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.GiftCards.Dtos;
@@ -11,6 +13,7 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Models;
@@ -32,6 +35,8 @@ internal static class CheckoutGiftCardHelper
         decimal Amount,
         Guid? PaymentId,
         string TransactionReference);
+
+    internal sealed record GiftCardCoverage(Guid GiftCardId, decimal Amount);
 
     internal static bool InvoiceContainsGiftCardPurchase(Invoice invoice) =>
         invoice.Orders?.Any(o => o.LineItems?.Any(li => li.LineItemType == LineItemType.GiftCard) == true) == true;
@@ -248,7 +253,11 @@ internal static class CheckoutGiftCardHelper
         return customer?.Id;
     }
 
-    internal static async Task<decimal> EstimateVerifiedCoverageAsync(
+    /// <summary>
+    /// Works out how much each applied gift card will contribute to a charge that is created before the cards are
+    /// redeemed (hosted fields and widgets).
+    /// </summary>
+    internal static async Task<IReadOnlyList<GiftCardCoverage>> EstimateVerifiedCoverageAsync(
         IGiftCardService giftCardService,
         Invoice invoice,
         CheckoutSession session,
@@ -257,10 +266,11 @@ internal static class CheckoutGiftCardHelper
     {
         if (session.AppliedGiftCards.Count == 0 || InvoiceContainsGiftCardPurchase(invoice))
         {
-            return 0m;
+            return [];
         }
 
-        decimal verified = 0m;
+        var coverage = new List<GiftCardCoverage>();
+        var uncovered = invoice.Total;
         foreach (var gc in session.AppliedGiftCards)
         {
             // Never estimate or apply 1-click account store credit unless the active authenticated member owns it
@@ -280,10 +290,132 @@ internal static class CheckoutGiftCardHelper
             var applyCap = gc.MaxApplyAmount is > 0m
                 ? Math.Min(gc.MaxApplyAmount.Value, check.CurrentBalance)
                 : check.CurrentBalance;
-            verified += Math.Max(0m, applyCap);
+            var amount = Math.Min(Math.Max(0m, applyCap), uncovered);
+            if (amount > 0m)
+            {
+                coverage.Add(new GiftCardCoverage(gc.GiftCardId, amount));
+                uncovered -= amount;
+            }
         }
 
-        return Math.Min(verified, invoice.Total);
+        return coverage;
+    }
+
+    /// <summary>
+    /// Remembers on the invoice which gift cards the gateway charge was reduced by. The checkout session holding them
+    /// is only readable from the shopper's browser, so without this a webhook could not settle the gift card share of
+    /// an order whose shopper paid and never came back.
+    /// </summary>
+    internal static async Task SaveCoverageAsync(
+        IInvoiceService invoiceService,
+        Invoice invoice,
+        IReadOnlyList<GiftCardCoverage> coverage,
+        CancellationToken ct)
+    {
+        var value = coverage.Count == 0
+            ? null
+            : string.Join('|', coverage.Select(c => $"{c.GiftCardId:N}:{c.Amount.ToString(CultureInfo.InvariantCulture)}"));
+        var current = invoice.ExtendedData.GetValueOrDefault(Constants.ExtendedDataKeys.PendingGiftCardCoverage)
+            .UnwrapJsonElement()?.ToString();
+        if (string.Equals(current ?? string.Empty, value ?? string.Empty, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        await invoiceService.UpdateExtendedDataPropertyAsync(
+            invoice.Id,
+            Constants.ExtendedDataKeys.PendingGiftCardCoverage,
+            value,
+            ct);
+    }
+
+    /// <summary>
+    /// Redeems the coverage saved by <see cref="SaveCoverageAsync"/> once a webhook has recorded the gateway share.
+    /// </summary>
+    internal static async Task SettleSavedCoverageAsync(
+        IGiftCardService giftCardService,
+        IPaymentService paymentService,
+        ILogger logger,
+        Invoice invoice,
+        CancellationToken ct)
+    {
+        var saved = invoice.ExtendedData.GetValueOrDefault(Constants.ExtendedDataKeys.PendingGiftCardCoverage)
+            .UnwrapJsonElement()?.ToString();
+        if (string.IsNullOrWhiteSpace(saved) || invoice.IsCancelled || invoice.IsDeleted)
+        {
+            return;
+        }
+
+        var coverage = new List<GiftCardCoverage>();
+        foreach (var entry in saved.Split('|'))
+        {
+            if (entry.Split(':') is [var id, var value] &&
+                Guid.TryParse(id, out var giftCardId) &&
+                decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var amount))
+            {
+                coverage.Add(new GiftCardCoverage(giftCardId, amount));
+            }
+        }
+
+        await InvoicePaymentLocks.ExecuteLockedAsync(invoice.Id, async () =>
+        {
+            var payments = (await paymentService.GetPaymentsForInvoiceAsync(invoice.Id, ct)).ToList();
+            var hasGiftCardShareOrRefund = payments.Any(p =>
+                p.PaymentSuccess &&
+                (p.PaymentType != PaymentType.Payment ||
+                 string.Equals(p.PaymentProviderAlias, Constants.PaymentProviders.Aliases.GiftCard, StringComparison.OrdinalIgnoreCase)));
+            var balanceDue = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+            {
+                Payments = payments,
+                InvoiceTotal = invoice.Total,
+                CurrencyCode = invoice.CurrencyCode,
+                StoreCurrencyCode = invoice.StoreCurrencyCode
+            }).BalanceDue;
+
+            // A larger balance means this wasn't the charge the coverage was reserved for (a deposit, say)
+            if (hasGiftCardShareOrRefund || balanceDue <= 0m || balanceDue > coverage.Sum(c => c.Amount))
+            {
+                return;
+            }
+
+            var session = new CheckoutSession { BasketId = invoice.BasketId ?? Guid.Empty };
+            foreach (var (giftCardId, amount) in coverage)
+            {
+                if (await giftCardService.GetGiftCardAsync(giftCardId, ct) is not { } card)
+                {
+                    continue;
+                }
+
+                session.AppliedGiftCards.Add(new AppliedGiftCardSessionItem
+                {
+                    GiftCardId = card.Id,
+                    Code = card.Code,
+                    IsPinPreVerified = true,
+                    MaskedCode = giftCardService.MaskCode(card.Code),
+                    CurrencyCode = card.CurrencyCode,
+                    CardType = card.CardType,
+                    MaxApplyAmount = amount
+                });
+            }
+
+            var redeemed = new List<RedeemedGiftCardEntry>();
+            var outcome = await RedeemSessionGiftCardsForInvoiceAsync(
+                giftCardService,
+                paymentService,
+                invoice,
+                session,
+                redeemed,
+                authenticatedCustomerId: null,
+                ct);
+            if (!outcome.Success)
+            {
+                logger.LogError(
+                    "Gift card share of invoice {InvoiceId} could not be redeemed after its gateway payment settled: {Error}. The invoice is only part paid.",
+                    invoice.Id,
+                    outcome.ErrorMessage);
+                await CompensateRedeemedGiftCardsAsync(giftCardService, paymentService, logger, invoice.Id, redeemed, ct);
+            }
+        }, ct);
     }
 
     internal static async Task<(bool Success, decimal RemainingBalanceDue, string? ErrorMessage)> RedeemSessionGiftCardsForInvoiceAsync(
@@ -429,6 +561,7 @@ internal static class CheckoutGiftCardHelper
                 {
                     Code = gc.Code,
                     Pin = gc.Pin,
+                    IsPinPreVerified = gc.IsPinPreVerified,
                     Amount = requested,
                     CurrencyCode = invoice.CurrencyCode,
                     InvoiceId = invoice.Id,

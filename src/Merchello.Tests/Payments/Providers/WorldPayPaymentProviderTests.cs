@@ -97,247 +97,361 @@ public class WorldPayPaymentProviderTests
     }
 
     [Fact]
-    public async Task ProcessPaymentAsync_SendsSessionHrefSettlementAutoAndAcceptsSentForSettlement()
+    public async Task ProcessPaymentAsync_SendsDocumentedPaymentsApiRequest()
     {
-        List<string> paths = [];
-        List<string> bodies = [];
-        List<HttpRequestMessage> requests = [];
-
-        var handler = new StubHttpMessageHandler(async (req, _) =>
+        HttpRequestMessage? sent = null;
+        string? body = null;
+        var provider = CreateProvider(new StubHttpMessageHandler(async (req, _) =>
         {
-            paths.Add(req.RequestUri!.AbsolutePath);
-            requests.Add(req);
-            bodies.Add(req.Content is not null ? await req.Content.ReadAsStringAsync() : string.Empty);
+            sent = req;
+            body = await req.Content!.ReadAsStringAsync();
+            return StubHttpMessageHandler.JsonResponse(HttpStatusCode.Created, DeviceDataRequiredResponse);
+        }));
+        await provider.ConfigureAsync(CreateConfig(narrativeLine1: "Café & Co's Très Long Store Name, London"));
 
-            if (req.RequestUri.AbsolutePath.Contains("3ds/authentication", StringComparison.Ordinal))
+        var request = CreateCardRequest(
+            new Dictionary<string, string>
             {
-                return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """
-                    {
-                      "outcome": "authenticated",
-                      "authentication": {
-                        "version": "2.2.0",
-                        "eci": "05",
-                        "value": "cavv_123",
-                        "transactionId": "3ds_tx_1"
-                      }
-                    }
-                    """);
-            }
+                ["userAgent"] = "Mozilla/5.0 Test",
+                ["acceptHeader"] = "text/html",
+                ["ipAddress"] = "::ffff:203.0.113.7",
+                ["screenHeight"] = "1080",
+                ["screenWidth"] = "1920",
+                ["colorDepth"] = "30",
+                ["timeZone"] = "-60",
+                ["challengeWindowSize"] = "9x9"
+            },
+            idempotencyKey: "key-1");
+        await provider.ProcessPaymentAsync(request);
 
-            return StubHttpMessageHandler.JsonResponse(HttpStatusCode.Created, """
-                {
-                  "outcome": "sentForSettlement",
-                  "_links": {
-                    "payments:refund": { "href": "https://try.access.worldpay.com/payments/settlements/refunds/full/linkDataToken123" }
-                  }
-                }
-                """);
-        });
+        sent!.Method.ShouldBe(HttpMethod.Post);
+        sent.RequestUri!.ToString().ShouldBe("https://try.access.worldpay.com/api/payments");
+        sent.Headers.GetValues("WP-Api-Version").Single().ShouldBe("2024-06-01");
+        sent.Headers.Accept.Single().MediaType.ShouldBe("application/json");
+        sent.Content!.Headers.ContentType!.MediaType.ShouldBe("application/json");
 
-        var provider = CreateProvider(handler);
-        await provider.ConfigureAsync(CreateConfig(
-            captureMode: "automatic",
-            narrativeLine1: "Very Long Store Narrative Descriptor Exceeding 25 Chars"));
+        using var doc = JsonDocument.Parse(body!);
+        var root = doc.RootElement;
+        root.GetProperty("transactionReference").GetString().ShouldStartWith($"{request.InvoiceId}-");
+        root.GetProperty("transactionReference").GetString()!.Length.ShouldBeLessThanOrEqualTo(64);
+        root.GetProperty("orderReference").GetString().ShouldBe(request.InvoiceId.ToString());
+        root.GetProperty("merchant").GetProperty("entity").GetString().ShouldBe("default-entity");
+        root.GetProperty("channel").GetString().ShouldBe("ecom");
+
+        var instruction = root.GetProperty("instruction");
+        instruction.GetProperty("method").GetString().ShouldBe("card");
+        instruction.GetProperty("narrative").GetProperty("line1").GetString().ShouldBe("Cafe  Cos Tres Long Stor");
+        instruction.GetProperty("value").GetProperty("amount").GetInt64().ShouldBe(2000);
+        instruction.GetProperty("value").GetProperty("currency").GetString().ShouldBe("GBP");
+        instruction.GetProperty("paymentInstrument").GetProperty("type").GetString().ShouldBe("checkout");
+        instruction.GetProperty("paymentInstrument").GetProperty("sessionHref").GetString().ShouldBe(request.PaymentMethodToken);
+        instruction.GetProperty("paymentInstrument").GetProperty("cardHolderName").GetString().ShouldBe("Test Shopper");
+        instruction.GetProperty("customer").GetProperty("email").GetString().ShouldBe("shopper@example.com");
+        instruction.GetProperty("customer").GetProperty("ipAddress").GetString().ShouldBe("203.0.113.7");
+        instruction.GetProperty("settlement").GetProperty("auto").GetBoolean().ShouldBeTrue();
+        instruction.GetProperty("settlement").GetProperty("cancelOn").GetProperty("cvcNotMatched").GetString().ShouldBe("disabled");
+        instruction.GetProperty("settlement").GetProperty("cancelOn").GetProperty("avsNotMatched").GetString().ShouldBe("disabled");
+
+        var threeDs = instruction.GetProperty("threeDS");
+        threeDs.GetProperty("type").GetString().ShouldBe("integrated");
+        threeDs.GetProperty("mode").GetString().ShouldBe("always");
+        threeDs.GetProperty("challenge").GetProperty("returnUrl").GetString().ShouldBe(ThreeDsReturnUrl);
+        threeDs.GetProperty("challenge").GetProperty("windowSize").GetString().ShouldBe("390x400");
+        threeDs.GetProperty("deviceData").GetProperty("userAgentHeader").GetString().ShouldBe("Mozilla/5.0 Test");
+        threeDs.GetProperty("deviceData").GetProperty("browserColorDepth").GetString().ShouldBe("24");
+        threeDs.GetProperty("deviceData").GetProperty("timeZone").GetString().ShouldBe("-60");
+        threeDs.GetProperty("deviceData").GetProperty("channel").GetString().ShouldBe("browser");
+    }
+
+    [Fact]
+    public async Task ProcessPaymentAsync_TransactionReference_IsUniquePerAttemptAndStablePerIdempotencyKey()
+    {
+        List<string> references = [];
+        var provider = CreateProvider(new StubHttpMessageHandler(async (req, _) =>
+        {
+            using var doc = JsonDocument.Parse(await req.Content!.ReadAsStringAsync());
+            references.Add(doc.RootElement.GetProperty("transactionReference").GetString()!);
+            return StubHttpMessageHandler.JsonResponse(HttpStatusCode.Created, """{"outcome":"refused"}""");
+        }));
+        await provider.ConfigureAsync(CreateConfig());
 
         var invoiceId = Guid.NewGuid();
-        var result = await provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        foreach (var key in new[] { "attempt-1", "attempt-1", "attempt-2", null, null })
         {
-            InvoiceId = invoiceId,
-            ProviderAlias = "worldpay",
-            PaymentMethodToken = "https://try.access.worldpay.com/sessions/abc123",
-            Amount = 49.99m,
-            CurrencyCode = "GBP",
-            IdempotencyKey = "idem-wp-1"
-        });
+            await provider.ProcessPaymentAsync(CreateCardRequest(invoiceId: invoiceId, idempotencyKey: key));
+        }
 
-        result.Success.ShouldBeTrue();
-        result.Status.ShouldBe(PaymentResultStatus.Completed);
-        result.TransactionId.ShouldBe("linkDataToken123");
-        result.Amount.ShouldBe(49.99m);
-
-        paths.Count.ShouldBe(2);
-        paths[0].ShouldBe("/verifications/customers/3ds/authentication");
-        paths[1].ShouldBe("/payments/authorizations");
-
-        // Verify WP-Api-Version is NOT 2025-01-01 (Account Payouts)
-        requests[1].Headers.GetValues("WP-Api-Version").Single().ShouldBe("2024-06-01");
-        requests[1].Headers.GetValues("Idempotency-Key").Single().ShouldBe("idem-wp-1");
-        requests[1].Headers.GetValues("WP-CorrelationId").Single().ShouldBe(invoiceId.ToString());
-
-        // Verify sessionHref (NOT sessionState) in BOTH 3DS and Authorization requests
-        using var threeDsDoc = JsonDocument.Parse(bodies[0]);
-        var threeDsInstrument = threeDsDoc.RootElement.GetProperty("instruction").GetProperty("paymentInstrument");
-        threeDsInstrument.GetProperty("sessionHref").GetString().ShouldBe("https://try.access.worldpay.com/sessions/abc123");
-        threeDsInstrument.TryGetProperty("sessionState", out _).ShouldBeFalse();
-
-        using var authDoc = JsonDocument.Parse(bodies[1]);
-        var instruction = authDoc.RootElement.GetProperty("instruction");
-        var authInstrument = instruction.GetProperty("paymentInstrument");
-        authInstrument.GetProperty("sessionHref").GetString().ShouldBe("https://try.access.worldpay.com/sessions/abc123");
-        authInstrument.TryGetProperty("sessionState", out _).ShouldBeFalse();
-        instruction.GetProperty("settlement").GetProperty("auto").GetBoolean().ShouldBeTrue();
-        instruction.GetProperty("narrative").GetProperty("line1").GetString()!.Length.ShouldBeLessThanOrEqualTo(25);
+        references[1].ShouldBe(references[0]);
+        references.Distinct().Count().ShouldBe(4);
     }
 
     [Fact]
-    public async Task ProcessPaymentAsync_ManualCaptureMode_SendsSettlementAutoFalseAndReturnsAuthorized()
+    public async Task ProcessPaymentAsync_RunsDeviceDataThenChallengeThenCompletes()
     {
-        string? authBody = null;
-        var handler = new StubHttpMessageHandler(async (req, _) =>
-        {
-            if (req.RequestUri!.AbsolutePath.Contains("3ds/authentication", StringComparison.Ordinal))
+        List<(string Path, string? Body)> calls = [];
+        var provider = CreateProvider(CreateThreeDsHandler(calls));
+        await provider.ConfigureAsync(CreateConfig());
+        var invoiceId = Guid.NewGuid();
+
+        var first = await provider.ProcessPaymentAsync(CreateCardRequest(invoiceId: invoiceId));
+        first.Success.ShouldBeFalse();
+        first.Status.ShouldBe(PaymentResultStatus.RequiresAction);
+        first.ActionRequired!.Type.ShouldBe("3ds_device_data");
+        first.ActionRequired.ChallengeUrl.ShouldBe("https://ddc.test/collect");
+        first.ActionRequired.ChallengeData!["jwt"].ShouldBe("ddc-jwt");
+        first.ActionRequired.ChallengeData["bin"].ShouldBe("400000");
+
+        var second = await provider.ProcessPaymentAsync(CreateCardRequest(
+            new Dictionary<string, string>
             {
-                return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """{"outcome":"authenticationUnavailable"}""");
-            }
+                ["threeDSContinuation"] = first.ActionRequired.ChallengeData["continuation"]!,
+                ["ddcCollectionReference"] = "0_session"
+            },
+            invoiceId));
+        second.Status.ShouldBe(PaymentResultStatus.RequiresAction);
+        second.ActionRequired!.Type.ShouldBe("3ds_challenge");
+        second.ActionRequired.ChallengeUrl.ShouldBe("https://challenge.test/step-up");
+        second.ActionRequired.ChallengeData!["jwt"].ShouldBe("challenge-jwt");
+        second.ActionRequired.ChallengeData["reference"].ShouldBe("challenge-ref");
 
-            authBody = await req.Content!.ReadAsStringAsync();
-            return StubHttpMessageHandler.JsonResponse(HttpStatusCode.Created, """
-                {
-                  "outcome": "authorized",
-                  "_links": {
-                    "payments:settle": { "href": "https://try.access.worldpay.com/payments/settlements/full/authLink456" }
-                  }
-                }
-                """);
-        });
+        var third = await provider.ProcessPaymentAsync(CreateCardRequest(
+            new Dictionary<string, string> { ["threeDSContinuation"] = second.ActionRequired.ChallengeData["continuation"]! },
+            invoiceId));
+        third.Success.ShouldBeTrue();
+        third.Status.ShouldBe(PaymentResultStatus.Completed);
+        third.TransactionId.ShouldBe("settledLink==");
+        third.Amount.ShouldBe(20m);
 
-        var provider = CreateProvider(handler);
-        await provider.ConfigureAsync(CreateConfig(captureMode: "manual"));
-
-        var result = await provider.ProcessPaymentAsync(new ProcessPaymentRequest
-        {
-            InvoiceId = Guid.NewGuid(),
-            ProviderAlias = "worldpay",
-            PaymentMethodToken = "https://try.access.worldpay.com/sessions/manual1",
-            Amount = 100.00m,
-            CurrencyCode = "GBP"
-        });
-
-        result.Success.ShouldBeTrue();
-        result.Status.ShouldBe(PaymentResultStatus.Authorized);
-        result.TransactionId.ShouldBe("authLink456");
-
-        authBody.ShouldNotBeNull();
-        using var doc = JsonDocument.Parse(authBody);
-        doc.RootElement.GetProperty("instruction").GetProperty("settlement").GetProperty("auto").GetBoolean().ShouldBeFalse();
+        calls.Select(c => c.Path).ShouldBe(
+        [
+            "/api/payments",
+            "/api/payments/ddc%2FLink%3D%3D/3dsDeviceData",
+            "/api/payments/challengeLink/3dsChallenges"
+        ]);
+        calls[1].Body.ShouldBe("""{"collectionReference":"0_session"}""");
+        calls[2].Body.ShouldBeNull();
     }
 
     [Fact]
-    public async Task ProcessPaymentAsync_IgnoresUntrustedClientThreeDsMetadataAndAlwaysCallsServer3ds()
+    public async Task ProcessPaymentAsync_DeviceDataWithoutCollectionReference_StillContinues()
     {
-        var called3dsAuth = false;
-        var handler = new StubHttpMessageHandler((req, _) =>
+        List<(string Path, string? Body)> calls = [];
+        var provider = CreateProvider(CreateThreeDsHandler(calls));
+        await provider.ConfigureAsync(CreateConfig());
+        var invoiceId = Guid.NewGuid();
+        var continuation = await StartThreeDsAsync(provider, invoiceId);
+
+        await provider.ProcessPaymentAsync(CreateCardRequest(
+            new Dictionary<string, string> { ["threeDSContinuation"] = continuation, ["ddcCollectionReference"] = "" },
+            invoiceId));
+
+        calls[1].Body.ShouldBe("{}");
+    }
+
+    [Theory]
+    [InlineData("invoice")]
+    [InlineData("amount")]
+    [InlineData("currency")]
+    [InlineData("credentials")]
+    [InlineData("link")]
+    [InlineData("step")]
+    [InlineData("signature")]
+    [InlineData("unsigned")]
+    public async Task ProcessPaymentAsync_RejectsContinuationThatDoesNotMatchThePayment(string tampered)
+    {
+        List<(string Path, string? Body)> calls = [];
+        var provider = CreateProvider(CreateThreeDsHandler(calls));
+        await provider.ConfigureAsync(CreateConfig());
+        var invoiceId = Guid.NewGuid();
+        var continuation = await StartThreeDsAsync(provider, invoiceId);
+
+        if (tampered == "credentials")
         {
-            if (req.RequestUri!.AbsolutePath.Contains("3ds/authentication", StringComparison.Ordinal))
-            {
-                called3dsAuth = true;
-                return Task.FromResult(StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """
-                    { "outcome": "authenticationFailed" }
-                    """));
-            }
+            await provider.ConfigureAsync(CreateConfig(clientKey: "another_key"));
+        }
 
-            throw new InvalidOperationException("Authorization should not be called after failed 3DS.");
-        });
+        continuation = tampered switch
+        {
+            "link" => continuation.Replace("ddc/Link==", "otherLink", StringComparison.Ordinal),
+            "step" => continuation.Replace("3dsDeviceData", "3dsChallenges", StringComparison.Ordinal),
+            "signature" => continuation[..^1] + (continuation[^1] == '0' ? '1' : '0'),
+            "unsigned" => "3dsDeviceData.ddc/Link==",
+            _ => continuation
+        };
 
-        var provider = CreateProvider(handler);
+        var result = await provider.ProcessPaymentAsync(CreateCardRequest(
+            new Dictionary<string, string> { ["threeDSContinuation"] = continuation },
+            tampered == "invoice" ? Guid.NewGuid() : invoiceId,
+            amount: tampered == "amount" ? 19.99m : 20m,
+            currency: tampered == "currency" ? "EUR" : "GBP"));
+
+        result.Success.ShouldBeFalse();
+        result.IsTransientFailure.ShouldBeFalse();
+        result.ErrorCode.ShouldBe("3ds_continuation_invalid");
+        calls.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task ProcessPaymentAsync_IgnoresClientSupplied3dsResults()
+    {
+        string? body = null;
+        var provider = CreateProvider(new StubHttpMessageHandler(async (req, _) =>
+        {
+            body = await req.Content!.ReadAsStringAsync();
+            return StubHttpMessageHandler.JsonResponse(HttpStatusCode.Created, DeviceDataRequiredResponse);
+        }));
         await provider.ConfigureAsync(CreateConfig());
 
-        // Malicious client injects forged threeDSAuthentication JSON trying to bypass 3DS
-        var result = await provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        var result = await provider.ProcessPaymentAsync(CreateCardRequest(new Dictionary<string, string>
         {
-            InvoiceId = Guid.NewGuid(),
-            ProviderAlias = "worldpay",
-            PaymentMethodToken = "https://try.access.worldpay.com/sessions/forged",
-            Amount = 50m,
-            CurrencyCode = "GBP",
-            Metadata = new Dictionary<string, string>
-            {
-                ["threeDSAuthentication"] = """{"version":"2.2.0","eci":"05","value":"FORGED_CAVV","transactionId":"forged"}"""
-            }
-        });
+            ["threeDSAuthentication"] = """{"version":"2.2.0","eci":"05","value":"FORGED_CAVV"}""",
+            ["challengeReference"] = "FORGED_REFERENCE"
+        }));
 
-        called3dsAuth.ShouldBeTrue();
-        result.Success.ShouldBeFalse();
-        result.ErrorCode.ShouldBe("3ds_authentication_failed");
+        result.Status.ShouldBe(PaymentResultStatus.RequiresAction);
+        body.ShouldNotBeNull();
+        body.ShouldNotContain("FORGED");
+        body.ShouldContain("\"type\":\"integrated\"");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("http://shop.example.com/3ds-return")]
+    public async Task ProcessPaymentAsync_WithoutSecure3dsReturnUrl_FailsBeforeCallingWorldPay(string? returnUrl)
+    {
+        var provider = CreateProvider(new StubHttpMessageHandler((_, _) => throw new InvalidOperationException("No call expected.")));
+        await provider.ConfigureAsync(CreateConfig());
+
+        var result = await provider.ProcessPaymentAsync(CreateCardRequest(returnUrl: returnUrl));
+
+        result.IsTransientFailure.ShouldBeFalse();
+        result.ErrorCode.ShouldBe("3ds_return_url_missing");
+    }
+
+    [Theory]
+    [InlineData("automatic", "sentForSettlement", PaymentResultStatus.Completed)]
+    [InlineData("automatic", "authorized", PaymentResultStatus.Authorized)]
+    [InlineData("manual", "authorized", PaymentResultStatus.Authorized)]
+    public async Task Payment_Success_RecordsWhatWorldPayReported(string captureMode, string outcome, PaymentResultStatus expected)
+    {
+        List<string> bodies = [];
+        var provider = CreateProvider(new StubHttpMessageHandler(async (req, _) =>
+        {
+            bodies.Add(await req.Content!.ReadAsStringAsync());
+            return StubHttpMessageHandler.JsonResponse(HttpStatusCode.Created, $$"""
+                {
+                  "outcome": "{{outcome}}",
+                  "paymentId": "payI-1",
+                  "_links": { "self": { "href": "https://try.access.worldpay.com/api/payments/link123" } }
+                }
+                """);
+        }));
+        await provider.ConfigureAsync(CreateConfig(captureMode: captureMode));
+
+        var card = await provider.ProcessPaymentAsync(CreateCardRequest());
+        card.Success.ShouldBeTrue();
+        card.Status.ShouldBe(expected);
+        card.TransactionId.ShouldBe("link123");
+
+        var express = await provider.ProcessExpressCheckoutAsync(CreateGooglePayRequest());
+        express.Success.ShouldBeTrue();
+        express.Status.ShouldBe(expected);
+        express.TransactionId.ShouldBe("link123");
+        express.Amount.ShouldBe(20m);
+
+        foreach (var body in bodies)
+        {
+            using var doc = JsonDocument.Parse(body);
+            var settlement = doc.RootElement.GetProperty("instruction").GetProperty("settlement");
+            settlement.GetProperty("auto").GetBoolean().ShouldBe(captureMode == "automatic");
+            settlement.TryGetProperty("cancelOn", out _).ShouldBe(captureMode == "automatic");
+        }
     }
 
     [Fact]
-    public async Task ProcessPaymentAsync_3dsChallengeVerification_IncludesMerchantEntity()
+    public async Task Payment_ResponseForAnotherTransaction_IsNeverReportedAsPaid()
     {
-        string? verifyBody = null;
-        var handler = new StubHttpMessageHandler(async (req, _) =>
-        {
-            if (req.RequestUri!.AbsolutePath.Contains("3ds/verification", StringComparison.Ordinal))
-            {
-                verifyBody = await req.Content!.ReadAsStringAsync();
-                return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """
-                    {
-                      "outcome": "authenticated",
-                      "authentication": { "version": "2.2.0", "eci": "05", "value": "real_cavv", "transactionId": "tx_9" }
-                    }
-                    """);
-            }
+        var provider = CreateProvider(new StubHttpMessageHandler((_, _) => Task.FromResult(
+            StubHttpMessageHandler.JsonResponse(HttpStatusCode.Accepted, $$"""
+                { "outcome": "sentForSettlement", "transactionReference": "{{Guid.NewGuid()}}-0123456789abcdef" }
+                """))));
+        await provider.ConfigureAsync(CreateConfig());
 
-            return StubHttpMessageHandler.JsonResponse(HttpStatusCode.Created, """
+        var result = await provider.ProcessPaymentAsync(CreateCardRequest());
+
+        result.Success.ShouldBeFalse();
+        result.IsTransientFailure.ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData("applepay")]
+    [InlineData("googlepay")]
+    public async Task ProcessExpressCheckoutAsync_SendsEncryptedWalletToken(string methodAlias)
+    {
+        string? path = null;
+        string? body = null;
+        var provider = CreateProvider(new StubHttpMessageHandler(async (req, _) =>
+        {
+            path = req.RequestUri!.AbsolutePath;
+            body = await req.Content!.ReadAsStringAsync();
+            return StubHttpMessageHandler.JsonResponse(HttpStatusCode.Accepted, """{"outcome":"sentForSettlement"}""");
+        }));
+        await provider.ConfigureAsync(CreateConfig());
+        var invoiceId = Guid.NewGuid();
+
+        await provider.ProcessExpressCheckoutAsync(CreateGooglePayRequest(methodAlias, invoiceId));
+
+        path.ShouldBe("/api/payments");
+        using var doc = JsonDocument.Parse(body!);
+        doc.RootElement.GetProperty("transactionReference").GetString().ShouldStartWith(invoiceId.ToString());
+        var instruction = doc.RootElement.GetProperty("instruction");
+        instruction.GetProperty("method").GetString().ShouldBe(methodAlias);
+        instruction.GetProperty("paymentInstrument").GetProperty("type").GetString().ShouldBe("encrypted");
+        instruction.GetProperty("paymentInstrument").GetProperty("walletToken").GetString().ShouldBe("wallet-token");
+        instruction.TryGetProperty("threeDS", out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ProcessExpressCheckoutAsync_3dsRequired_IsADefiniteFailure()
+    {
+        var provider = CreateProvider(new StubHttpMessageHandler((_, _) => Task.FromResult(
+            StubHttpMessageHandler.JsonResponse(HttpStatusCode.Created, DeviceDataRequiredResponse))));
+        await provider.ConfigureAsync(CreateConfig());
+
+        var result = await provider.ProcessExpressCheckoutAsync(CreateGooglePayRequest());
+
+        result.Success.ShouldBeFalse();
+        result.IsTransientFailure.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task CapturePaymentAsync_UsesSettlementActionsAndKeepsTheSettledLinkForRefunds()
+    {
+        List<(string Path, string? Body)> calls = [];
+        var provider = CreateProvider(new StubHttpMessageHandler(async (req, _) =>
+        {
+            calls.Add((req.RequestUri!.AbsolutePath, req.Content is null ? null : await req.Content.ReadAsStringAsync()));
+            return StubHttpMessageHandler.JsonResponse(HttpStatusCode.Accepted, """
                 {
                   "outcome": "sentForSettlement",
-                  "_links": { "payments:events": { "href": "/payments/events/tx_after_3ds" } }
+                  "paymentId": "payI-1",
+                  "_actions": { "refundPayment": { "href": "https://try.access.worldpay.com/api/payments/settledLink/refunds", "method": "POST" } }
                 }
                 """);
-        });
-
-        var provider = CreateProvider(handler);
-        await provider.ConfigureAsync(CreateConfig(merchantEntity: "my-merchant-entity"));
-
-        var result = await provider.ProcessPaymentAsync(new ProcessPaymentRequest
-        {
-            InvoiceId = Guid.NewGuid(),
-            ProviderAlias = "worldpay",
-            PaymentMethodToken = "https://try.access.worldpay.com/sessions/chal1",
-            Amount = 25m,
-            CurrencyCode = "GBP",
-            Metadata = new Dictionary<string, string>
-            {
-                ["threeDSChallengeReference"] = "chal-ref-789"
-            }
-        });
-
-        result.Success.ShouldBeTrue();
-        verifyBody.ShouldNotBeNull();
-        using var verifyDoc = JsonDocument.Parse(verifyBody);
-        verifyDoc.RootElement.GetProperty("merchant").GetProperty("entity").GetString().ShouldBe("my-merchant-entity");
-        verifyDoc.RootElement.GetProperty("challenge").GetProperty("reference").GetString().ShouldBe("chal-ref-789");
-    }
-
-    [Fact]
-    public async Task CapturePaymentAsync_UsesFullAndPartialSettlementEndpointsCorrectly()
-    {
-        List<string> paths = [];
-        List<string?> bodies = [];
-
-        var handler = new StubHttpMessageHandler(async (req, _) =>
-        {
-            paths.Add(req.RequestUri!.AbsolutePath);
-            bodies.Add(req.Content is not null ? await req.Content.ReadAsStringAsync() : null);
-            return StubHttpMessageHandler.JsonResponse(HttpStatusCode.Accepted, """{"commandId":"cmd_settle_1"}""");
-        });
-
-        var provider = CreateProvider(handler);
+        }));
         await provider.ConfigureAsync(CreateConfig());
 
-        // 1. Full capture: POST payments/settlements/full/{linkData} with NO body
-        var fullResult = await provider.CapturePaymentAsync("linkDataFull", amount: null);
-        fullResult.Success.ShouldBeTrue();
-        paths[0].ShouldBe("/payments/settlements/full/linkDataFull");
-        bodies[0].ShouldBeNull();
+        var full = await provider.CapturePaymentAsync("authorizedLink");
+        full.Success.ShouldBeTrue();
+        full.TransactionId.ShouldBe("settledLink");
+        full.ReplacePaymentTransactionId.ShouldBeTrue();
+        calls[0].ShouldBe(("/api/payments/authorizedLink/settlements", null));
 
-        // 2. Partial capture: POST payments/settlements/partials/{linkData} with { value, reference, sequence }
-        var partialResult = await provider.CapturePaymentAsync("linkDataPartial", 35.50m, "GBP");
-        partialResult.Success.ShouldBeTrue();
-        partialResult.AmountCaptured.ShouldBe(35.50m);
-        paths[1].ShouldBe("/payments/settlements/partials/linkDataPartial");
-        bodies[1].ShouldNotBeNull();
-        using var doc = JsonDocument.Parse(bodies[1]!);
+        var partial = await provider.CapturePaymentAsync("authorizedLink", 35.50m, "GBP");
+        partial.Success.ShouldBeTrue();
+        partial.AmountCaptured.ShouldBe(35.50m);
+        calls[1].Path.ShouldBe("/api/payments/authorizedLink/partialSettlements");
+        using var doc = JsonDocument.Parse(calls[1].Body!);
         doc.RootElement.GetProperty("value").GetProperty("currency").GetString().ShouldBe("GBP");
         doc.RootElement.GetProperty("value").GetProperty("amount").GetInt64().ShouldBe(3550);
         doc.RootElement.GetProperty("reference").GetString().ShouldNotBeNullOrWhiteSpace();
@@ -346,135 +460,110 @@ public class WorldPayPaymentProviderTests
     }
 
     [Fact]
-    public async Task VoidPaymentAsync_CallsAuthorizationsCancellationsEndpoint()
+    public async Task CapturePaymentAsync_ResponseWithoutLink_KeepsTheOriginalTransactionId()
     {
-        string? capturedPath = null;
-        string? capturedBody = null;
-
-        var handler = new StubHttpMessageHandler(async (req, _) =>
-        {
-            capturedPath = req.RequestUri!.AbsolutePath;
-            capturedBody = req.Content is not null ? await req.Content.ReadAsStringAsync() : null;
-            return StubHttpMessageHandler.JsonResponse(HttpStatusCode.Accepted, """{"commandId":"cmd_void_99"}""");
-        });
-
-        var provider = CreateProvider(handler);
+        var provider = CreateProvider(new StubHttpMessageHandler((_, _) => Task.FromResult(
+            StubHttpMessageHandler.JsonResponse(HttpStatusCode.Accepted, """{"outcome":"sentForSettlement"}"""))));
         await provider.ConfigureAsync(CreateConfig());
 
-        var result = await provider.VoidPaymentAsync("authLinkToVoid");
+        var result = await provider.CapturePaymentAsync("authorizedLink");
 
         result.Success.ShouldBeTrue();
-        result.TransactionId.ShouldBe("cmd_void_99");
-        capturedPath.ShouldBe("/payments/authorizations/cancellations/authLinkToVoid");
-        capturedBody.ShouldBeNull();
+        result.TransactionId.ShouldBe("authorizedLink");
+        result.ReplacePaymentTransactionId.ShouldBeFalse();
     }
 
     [Fact]
-    public async Task RefundPaymentAsync_CallsFullAndPartialSettlementRefundEndpointsAndExtractsCommandId()
+    public async Task VoidPaymentAsync_CallsCancellationsAction()
     {
-        List<string> paths = [];
-        List<string?> bodies = [];
-
-        var handler = new StubHttpMessageHandler(async (req, _) =>
+        string? path = null;
+        string? body = null;
+        var provider = CreateProvider(new StubHttpMessageHandler(async (req, _) =>
         {
-            paths.Add(req.RequestUri!.AbsolutePath);
-            bodies.Add(req.Content is not null ? await req.Content.ReadAsStringAsync() : null);
-
-            if (req.RequestUri.AbsolutePath.Contains("unsettledLink", StringComparison.Ordinal) &&
-                req.RequestUri.AbsolutePath.Contains("refunds/full", StringComparison.Ordinal))
-            {
-                return StubHttpMessageHandler.JsonResponse(HttpStatusCode.Conflict, """{"errorName":"actionNotAvailable","message":"Payment not yet settled"}""");
-            }
-
-            if (req.RequestUri.AbsolutePath.Contains("cancellations/unsettledLink", StringComparison.Ordinal))
-            {
-                return StubHttpMessageHandler.JsonResponse(HttpStatusCode.Accepted, """{"commandId":"cmd_cancel_fallback_1"}""");
-            }
-
-            return StubHttpMessageHandler.JsonResponse(HttpStatusCode.Accepted, """{"commandId":"cmd_refund_real_42"}""");
-        });
-
-        var provider = CreateProvider(handler);
+            path = req.RequestUri!.AbsolutePath;
+            body = await req.Content!.ReadAsStringAsync();
+            return StubHttpMessageHandler.JsonResponse(HttpStatusCode.Accepted, """{"outcome":"sentForCancellation"}""");
+        }));
         await provider.ConfigureAsync(CreateConfig());
 
-        // 1. Full settled refund -> payments/settlements/refunds/full/{linkData}
-        var fullRefund = await provider.RefundPaymentAsync(new RefundRequest
+        var result = await provider.VoidPaymentAsync("authorizedLink");
+
+        result.Success.ShouldBeTrue();
+        path.ShouldBe("/api/payments/authorizedLink/cancellations");
+        body.ShouldBe("{}");
+    }
+
+    [Fact]
+    public async Task RefundPaymentAsync_UsesRefundActionsAndCancelsUnsettledPayments()
+    {
+        List<(string Path, string? Body)> calls = [];
+        var provider = CreateProvider(new StubHttpMessageHandler(async (req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            calls.Add((path, req.Content is null ? null : await req.Content.ReadAsStringAsync()));
+            return path == "/api/payments/unsettledLink/refunds"
+                ? StubHttpMessageHandler.JsonResponse(HttpStatusCode.Conflict, """{"errorName":"actionNotAvailable","message":"Payment not yet settled"}""")
+                : StubHttpMessageHandler.JsonResponse(HttpStatusCode.Accepted, """{"outcome":"sentForRefund","paymentId":"payI-1"}""");
+        }));
+        await provider.ConfigureAsync(CreateConfig());
+
+        var full = await provider.RefundPaymentAsync(new RefundRequest
         {
             PaymentId = Guid.NewGuid(),
-            TransactionId = "settledLink1",
-            Amount = null,
+            TransactionId = "settledLink",
             OriginalAmount = 80m,
             CurrencyCode = "GBP"
         });
-        fullRefund.Success.ShouldBeTrue();
-        fullRefund.RefundTransactionId.ShouldBe("cmd_refund_real_42");
-        paths[0].ShouldBe("/payments/settlements/refunds/full/settledLink1");
-        bodies[0].ShouldBeNull();
+        full.Success.ShouldBeTrue();
+        full.AmountRefunded.ShouldBe(80m);
+        full.RefundTransactionId.ShouldNotBeNullOrWhiteSpace();
+        full.RefundTransactionId.ShouldNotBe("payI-1");
+        calls[0].ShouldBe(("/api/payments/settledLink/refunds", null));
 
-        // 2. Partial refund -> payments/settlements/refunds/partials/{linkData}
-        var partialRefund = await provider.RefundPaymentAsync(new RefundRequest
+        var partial = await provider.RefundPaymentAsync(new RefundRequest
         {
             PaymentId = Guid.NewGuid(),
-            TransactionId = "settledLink2",
+            TransactionId = "settledLink",
             Amount = 15.25m,
             OriginalAmount = 80m,
             IsPartialRefund = true,
             CurrencyCode = "GBP"
         });
-        partialRefund.Success.ShouldBeTrue();
-        partialRefund.RefundTransactionId.ShouldBe("cmd_refund_real_42");
-        partialRefund.AmountRefunded.ShouldBe(15.25m);
-        paths[1].ShouldBe("/payments/settlements/refunds/partials/settledLink2");
-        using (var doc = JsonDocument.Parse(bodies[1]!))
+        partial.Success.ShouldBeTrue();
+        partial.AmountRefunded.ShouldBe(15.25m);
+        calls[1].Path.ShouldBe("/api/payments/settledLink/partialRefunds");
+        using (var doc = JsonDocument.Parse(calls[1].Body!))
         {
             doc.RootElement.GetProperty("value").GetProperty("amount").GetInt64().ShouldBe(1525);
             doc.RootElement.GetProperty("value").GetProperty("currency").GetString().ShouldBe("GBP");
-            doc.RootElement.GetProperty("reference").GetString().ShouldNotBeNullOrWhiteSpace();
+            doc.RootElement.GetProperty("reference").GetString().ShouldBe(partial.RefundTransactionId);
         }
 
-        // 3. Full refund on unsettled payment falls back to authorizations/cancellations/{linkData}
-        var unsettledRefund = await provider.RefundPaymentAsync(new RefundRequest
+        var unsettled = await provider.RefundPaymentAsync(new RefundRequest
         {
             PaymentId = Guid.NewGuid(),
             TransactionId = "unsettledLink",
             Amount = 50m,
             OriginalAmount = 50m,
-            IsPartialRefund = false,
             CurrencyCode = "GBP"
         });
-        unsettledRefund.Success.ShouldBeTrue();
-        unsettledRefund.RefundTransactionId.ShouldBe("cmd_cancel_fallback_1");
-        paths[2].ShouldBe("/payments/settlements/refunds/full/unsettledLink");
-        paths[3].ShouldBe("/payments/authorizations/cancellations/unsettledLink");
+        unsettled.Success.ShouldBeTrue();
+        calls[2].Path.ShouldBe("/api/payments/unsettledLink/refunds");
+        calls[3].ShouldBe(("/api/payments/unsettledLink/cancellations", "{}"));
     }
 
     [Fact]
     public async Task ProcessPaymentAsync_NonJsonHtmlErrorResponse_ReturnsCleanFailureWithoutThrowing()
     {
-        var handler = new StubHttpMessageHandler((req, _) =>
+        var handler = new StubHttpMessageHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadGateway)
         {
-            if (req.RequestUri!.AbsolutePath.Contains("3ds/authentication", StringComparison.Ordinal))
-            {
-                return Task.FromResult(StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """{"outcome":"authenticationUnavailable"}"""));
-            }
-
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadGateway)
-            {
-                Content = new StringContent("<html><body>502 Bad Gateway</body></html>", Encoding.UTF8, "text/html")
-            });
-        });
+            Content = new StringContent("<html><body>502 Bad Gateway</body></html>", Encoding.UTF8, "text/html")
+        }));
 
         var provider = CreateProvider(handler);
         await provider.ConfigureAsync(CreateConfig());
 
-        var result = await provider.ProcessPaymentAsync(new ProcessPaymentRequest
-        {
-            InvoiceId = Guid.NewGuid(),
-            ProviderAlias = "worldpay",
-            PaymentMethodToken = "https://try.access.worldpay.com/sessions/html502",
-            Amount = 20m,
-            CurrencyCode = "GBP"
-        });
+        var result = await provider.ProcessPaymentAsync(CreateCardRequest());
 
         result.Success.ShouldBeFalse();
         result.ErrorMessage.ShouldNotBeNullOrWhiteSpace();
@@ -533,7 +622,7 @@ public class WorldPayPaymentProviderTests
     [InlineData("sentForCancellation", WebhookEventType.PaymentCancelled, false)]
     [InlineData("refused", WebhookEventType.PaymentFailed, false)]
     [InlineData("chargedBack", WebhookEventType.DisputeOpened, false)]
-    [InlineData("refundFailed", WebhookEventType.Unknown, false)]
+    [InlineData("refundFailed", WebhookEventType.RefundFailed, false)]
     public async Task ProcessWebhookAsync_MapsOfficialEventDetailsTypeAccurately(
         string worldPayEventType,
         WebhookEventType expectedEventType,
@@ -571,7 +660,7 @@ public class WorldPayPaymentProviderTests
         result.Amount.ShouldBe(49.99m);
         result.CurrencyCode.ShouldBe("GBP");
 
-        if (expectedEventType is WebhookEventType.RefundCompleted or WebhookEventType.DisputeOpened)
+        if (expectedEventType is WebhookEventType.RefundCompleted or WebhookEventType.RefundFailed or WebhookEventType.DisputeOpened)
         {
             result.OriginalTransactionId.ShouldBe("pay_orig_123");
             result.TransactionId.ShouldBe("cmd_act_456");
@@ -588,7 +677,7 @@ public class WorldPayPaymentProviderTests
         templates.ShouldContain(t => t.EventType == "sentForRefund" && t.MerchelloEventType == WebhookEventType.RefundCompleted);
         templates.ShouldContain(t => t.EventType == "cancelled" && t.MerchelloEventType == WebhookEventType.PaymentCancelled);
         templates.ShouldContain(t => t.EventType == "chargedBack" && t.MerchelloEventType == WebhookEventType.DisputeOpened);
-        templates.ShouldContain(t => t.EventType == "refundFailed" && t.MerchelloEventType == WebhookEventType.Unknown);
+        templates.ShouldContain(t => t.EventType == "refundFailed" && t.MerchelloEventType == WebhookEventType.RefundFailed);
 
         var invoiceId = Guid.NewGuid();
         var (payload, headers) = await provider.GenerateTestWebhookPayloadAsync(new TestWebhookParameters
@@ -745,56 +834,290 @@ public class WorldPayPaymentProviderTests
     }
 
     [Fact]
-    public async Task RefundPaymentAsync_MultiplePartialRefunds_ExtractCommandIdAndNeverCollideOnSharedPaymentId()
+    public async Task RefundPaymentAsync_PartialRefundReference_IsUniqueAndMatchesTheWebhook()
     {
-        var callCount = 0;
-        var handler = new StubHttpMessageHandler((req, _) =>
-        {
-            callCount++;
-            if (callCount == 1)
-            {
-                // Response returns shared paymentId plus a unique commandId
-                return Task.FromResult(StubHttpMessageHandler.JsonResponse(HttpStatusCode.Accepted, """
-                    {
-                      "paymentId": "pay_shared_123",
-                      "commandId": "cmd_ref_001"
-                    }
-                    """));
-            }
-
-            // Response omits commandId and only echoes shared paymentId -> must generate unique ID, never reuse paymentId
-            return Task.FromResult(StubHttpMessageHandler.JsonResponse(HttpStatusCode.Accepted, """
-                {
-                  "paymentId": "pay_shared_123"
-                }
-                """));
-        });
-
-        var provider = CreateProvider(handler);
+        var provider = CreateProvider(new StubHttpMessageHandler((_, _) => Task.FromResult(
+            StubHttpMessageHandler.JsonResponse(HttpStatusCode.Accepted, """{"outcome":"sentForPartialRefund","paymentId":"payI-1"}"""))));
         await provider.ConfigureAsync(CreateConfig());
 
-        var ref1 = await provider.RefundPaymentAsync(new RefundRequest
+        async Task<string> RefundAsync() => (await provider.RefundPaymentAsync(new RefundRequest
         {
             PaymentId = Guid.NewGuid(),
-            TransactionId = "link_data_token_1",
-            Amount = 10.00m,
+            TransactionId = "settledLink",
+            Amount = 10m,
             CurrencyCode = "GBP"
-        });
-        var ref2 = await provider.RefundPaymentAsync(new RefundRequest
+        })).RefundTransactionId!;
+        var firstRefundId = await RefundAsync();
+        (await RefundAsync()).ShouldNotBe(firstRefundId);
+
+        foreach (var type in new[] { "sentForRefund", "refundFailed" })
         {
-            PaymentId = Guid.NewGuid(),
-            TransactionId = "link_data_token_1",
-            Amount = 10.00m,
-            CurrencyCode = "GBP"
+            var webhook = await provider.ProcessWebhookAsync($$"""
+                {
+                  "eventId": "evt-{{type}}",
+                  "eventDetails": { "type": "{{type}}", "paymentId": "payI-1", "commandId": "cmd-1", "reference": "{{firstRefundId}}" }
+                }
+                """, new Dictionary<string, string>());
+            webhook.TransactionId.ShouldBe(firstRefundId);
+            webhook.OriginalTransactionId.ShouldBe("payI-1");
+        }
+    }
+
+    [Fact]
+    public async Task ProcessWebhookAsync_ReadsTheInvoiceFromAPerAttemptReference()
+    {
+        var provider = CreateProvider();
+        await provider.ConfigureAsync(CreateConfig());
+        var invoiceId = Guid.NewGuid();
+
+        async Task<Guid?> ReadInvoiceAsync(string reference) => (await provider.ProcessWebhookAsync(
+            $$$"""{"eventId":"evt-1","eventDetails":{"type":"sentForSettlement","transactionReference":"{{{reference}}}"}}""",
+            new Dictionary<string, string>())).InvoiceId;
+
+        (await ReadInvoiceAsync($"{invoiceId}-0123456789abcdef")).ShouldBe(invoiceId);
+        (await ReadInvoiceAsync(invoiceId.ToString())).ShouldBe(invoiceId);
+        (await ReadInvoiceAsync($"{invoiceId}0123")).ShouldBeNull();
+        (await ReadInvoiceAsync("dashboard-order-1")).ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData(400, """{"errorName":"bodyDoesNotMatchSchema","message":"Invalid"}""", false)]
+    [InlineData(401, """{"errorName":"accessDenied","message":"Denied"}""", false)]
+    [InlineData(429, "", false)]
+    [InlineData(408, "", true)]
+    [InlineData(500, """{"errorName":"internalErrorOccurred","message":"Error"}""", true)]
+    [InlineData(503, "<html></html>", true)]
+    [InlineData(201, """{"outcome":"refused"}""", false)]
+    [InlineData(201, """{"outcome":"fraudHighRisk"}""", false)]
+    [InlineData(201, """{"outcome":"3dsAuthenticationFailed"}""", false)]
+    [InlineData(201, """{"outcome":"3dsUnavailable"}""", false)]
+    [InlineData(202, """{"outcome":"sentForCancellation","paymentId":"payI-1"}""", false)]
+    [InlineData(400, """{"errorName":"transactionReferenceIsADuplicate","message":"The transaction reference is a duplicate"}""", true)]
+    [InlineData(201, """{"outcome":"somethingNew"}""", true)]
+    [InlineData(201, "<html></html>", true)]
+    public async Task Authorization_Responses_AreTransientOnlyWhenTheShopperMayHaveBeenCharged(
+        int statusCode,
+        string body,
+        bool expectedTransient)
+    {
+        var provider = CreateProvider(CreatePaymentCallHandler(() =>
+            StubHttpMessageHandler.JsonResponse((HttpStatusCode)statusCode, body)));
+        await provider.ConfigureAsync(CreateConfig());
+
+        foreach (var payment in await RunCardPaymentCallsAsync(provider))
+        {
+            payment.Success.ShouldBeFalse();
+            payment.Status.ShouldBe(PaymentResultStatus.Failed);
+            payment.IsTransientFailure.ShouldBe(expectedTransient);
+        }
+
+        var express = await provider.ProcessExpressCheckoutAsync(CreateGooglePayRequest());
+        express.Success.ShouldBeFalse();
+        express.IsTransientFailure.ShouldBe(expectedTransient);
+    }
+
+    [Theory]
+    [InlineData("timeout", true)]
+    [InlineData("connection_lost", true)]
+    [InlineData("connection_refused", false)]
+    public async Task Authorization_TransportFailures_AreTransientOnlyWhenTheRequestMayHaveArrived(
+        string failure,
+        bool expectedTransient)
+    {
+        var provider = CreateProvider(CreatePaymentCallHandler(() => throw CreateTransportException(failure)));
+        await provider.ConfigureAsync(CreateConfig());
+
+        (await RunCardPaymentCallsAsync(provider)).ShouldAllBe(payment => payment.IsTransientFailure == expectedTransient);
+        (await provider.ProcessExpressCheckoutAsync(CreateGooglePayRequest())).IsTransientFailure.ShouldBe(expectedTransient);
+    }
+
+    [Fact]
+    public async Task ProcessPaymentAsync_KeepsRequestFieldsWithinWorldPayLimits()
+    {
+        var instruction = await CaptureCardInstructionAsync(new Dictionary<string, string>
+        {
+            ["billingAddress1"] = new string('a', 90),
+            ["billingCity"] = new string('c', 60),
+            ["billingPostalCode"] = "NE1 1AA",
+            ["billingCountryCode"] = "gb",
+            ["browserLanguage"] = "zh-Hans-CN",
+            ["timeZone"] = "not-a-number"
         });
 
-        ref1.Success.ShouldBeTrue();
-        ref2.Success.ShouldBeTrue();
-        ref1.RefundTransactionId.ShouldBe("cmd_ref_001");
-        ref2.RefundTransactionId.ShouldNotBeNullOrWhiteSpace();
-        ref2.RefundTransactionId.ShouldNotBe("pay_shared_123");
-        ref2.RefundTransactionId.ShouldNotBe(ref1.RefundTransactionId);
+        var billing = instruction.GetProperty("paymentInstrument").GetProperty("billingAddress");
+        billing.GetProperty("address1").GetString()!.Length.ShouldBe(80);
+        billing.GetProperty("city").GetString()!.Length.ShouldBe(50);
+        billing.GetProperty("countryCode").GetString().ShouldBe("GB");
+        var deviceData = instruction.GetProperty("threeDS").GetProperty("deviceData");
+        deviceData.GetProperty("browserLanguage").GetString().ShouldBe("zh");
+        deviceData.TryGetProperty("timeZone", out _).ShouldBeFalse();
     }
+
+    [Theory]
+    [InlineData("billingAddress1", false)]
+    [InlineData("billingCity", false)]
+    [InlineData("billingCountryCode", false)]
+    [InlineData("billingPostalCode", false)]
+    [InlineData("billingPostalCode", true, "IE")]
+    public async Task ProcessPaymentAsync_OmitsIncompleteBillingAddress(string missingField, bool isSent, string country = "GB")
+    {
+        var metadata = new Dictionary<string, string>
+        {
+            ["billingAddress1"] = "1 Main Street",
+            ["billingCity"] = "Dublin",
+            ["billingPostalCode"] = "D01",
+            ["billingCountryCode"] = country
+        };
+        metadata.Remove(missingField);
+
+        var instruction = await CaptureCardInstructionAsync(metadata);
+
+        instruction.GetProperty("paymentInstrument").TryGetProperty("billingAddress", out _).ShouldBe(isSent);
+    }
+
+    private const string ThreeDsReturnUrl = "https://shop.example.com/api/merchello/checkout/worldpay/3ds-return";
+
+    private const string DeviceDataRequiredResponse = """
+        {
+          "outcome": "3dsDeviceDataRequired",
+          "deviceDataCollection": { "jwt": "ddc-jwt", "url": "https://ddc.test/collect", "bin": "400000" },
+          "_actions": {
+            "supply3dsDeviceData": { "href": "https://try.access.worldpay.com/api/payments/ddc%2FLink==/3dsDeviceData", "method": "POST" }
+          }
+        }
+        """;
+
+    private const string ChallengedResponse = """
+        {
+          "outcome": "3dsChallenged",
+          "authentication": { "version": "2.1.0" },
+          "challenge": { "reference": "challenge-ref", "url": "https://challenge.test/step-up", "jwt": "challenge-jwt", "payload": "p" },
+          "_actions": {
+            "complete3dsChallenge": { "href": "https://try.access.worldpay.com/api/payments/challengeLink/3dsChallenges", "method": "POST" }
+          }
+        }
+        """;
+
+    private static StubHttpMessageHandler CreateThreeDsHandler(List<(string Path, string? Body)> calls) => new(async (req, _) =>
+    {
+        var path = req.RequestUri!.AbsolutePath;
+        calls.Add((path, req.Content is null ? null : await req.Content.ReadAsStringAsync()));
+        return StubHttpMessageHandler.JsonResponse(HttpStatusCode.Created, path switch
+        {
+            "/api/payments" => DeviceDataRequiredResponse,
+            _ when path.EndsWith("/3dsDeviceData", StringComparison.Ordinal) => ChallengedResponse,
+            _ => """
+                {
+                  "outcome": "sentForSettlement",
+                  "paymentId": "payI-1",
+                  "_links": { "self": { "href": "https://try.access.worldpay.com/api/payments/settledLink==" } }
+                }
+                """
+        });
+    });
+
+    private static async Task<string> StartThreeDsAsync(WorldPayPaymentProvider provider, Guid invoiceId) =>
+        (await provider.ProcessPaymentAsync(CreateCardRequest(invoiceId: invoiceId))).ActionRequired!.ChallengeData!["continuation"]!;
+
+    private async Task<JsonElement> CaptureCardInstructionAsync(Dictionary<string, string> metadata)
+    {
+        string? body = null;
+        var provider = CreateProvider(new StubHttpMessageHandler(async (req, _) =>
+        {
+            body = await req.Content!.ReadAsStringAsync();
+            return StubHttpMessageHandler.JsonResponse(HttpStatusCode.Created, DeviceDataRequiredResponse);
+        }));
+        await provider.ConfigureAsync(CreateConfig());
+
+        await provider.ProcessPaymentAsync(CreateCardRequest(metadata));
+
+        using var doc = JsonDocument.Parse(body!);
+        return doc.RootElement.GetProperty("instruction").Clone();
+    }
+
+    // Answers each card payment call in turn with the given response, after the steps that lead up to it
+    private static StubHttpMessageHandler CreatePaymentCallHandler(Func<HttpResponseMessage> respond)
+    {
+        var paymentCalls = 0;
+        return new StubHttpMessageHandler(async (req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            var isCard = req.Content is null || !(await req.Content.ReadAsStringAsync()).Contains("googlepay", StringComparison.Ordinal);
+            if (isCard && path == "/api/payments" && paymentCalls++ > 0)
+            {
+                return StubHttpMessageHandler.JsonResponse(HttpStatusCode.Created, DeviceDataRequiredResponse);
+            }
+
+            return isCard && path.EndsWith("/3dsDeviceData", StringComparison.Ordinal) && paymentCalls == 3
+                ? StubHttpMessageHandler.JsonResponse(HttpStatusCode.Created, ChallengedResponse)
+                : respond();
+        });
+    }
+
+    private static async Task<List<PaymentResult>> RunCardPaymentCallsAsync(WorldPayPaymentProvider provider)
+    {
+        var initial = await provider.ProcessPaymentAsync(CreateCardRequest());
+
+        var deviceDataInvoiceId = Guid.NewGuid();
+        var deviceData = await ContinueAsync(deviceDataInvoiceId, await StartThreeDsAsync(provider, deviceDataInvoiceId));
+
+        var challengeInvoiceId = Guid.NewGuid();
+        var challenged = await ContinueAsync(challengeInvoiceId, await StartThreeDsAsync(provider, challengeInvoiceId));
+        var challenge = await ContinueAsync(challengeInvoiceId, challenged.ActionRequired!.ChallengeData!["continuation"]!);
+
+        return [initial, deviceData, challenge];
+
+        Task<PaymentResult> ContinueAsync(Guid invoiceId, string continuation) => provider.ProcessPaymentAsync(CreateCardRequest(
+            new Dictionary<string, string> { ["threeDSContinuation"] = continuation },
+            invoiceId));
+    }
+
+    private static Exception CreateTransportException(string failure) => failure switch
+    {
+        "timeout" => new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout"),
+        "connection_lost" => new HttpRequestException(HttpRequestError.ResponseEnded),
+        "connection_refused" => new HttpRequestException(HttpRequestError.ConnectionError),
+        _ => throw new ArgumentOutOfRangeException(nameof(failure))
+    };
+
+    private static ProcessPaymentRequest CreateCardRequest(
+        Dictionary<string, string>? metadata = null,
+        Guid? invoiceId = null,
+        string? idempotencyKey = null,
+        decimal amount = 20m,
+        string currency = "GBP",
+        string? returnUrl = ThreeDsReturnUrl)
+    {
+        metadata ??= [];
+        if (returnUrl is not null)
+        {
+            metadata["returnUrl"] = returnUrl;
+        }
+
+        return new ProcessPaymentRequest
+        {
+            InvoiceId = invoiceId ?? Guid.NewGuid(),
+            ProviderAlias = "worldpay",
+            PaymentMethodToken = "https://try.access.worldpay.com/sessions/outcome",
+            Amount = amount,
+            CurrencyCode = currency,
+            CustomerEmail = "shopper@example.com",
+            CustomerName = "Test Shopper",
+            IdempotencyKey = idempotencyKey,
+            Metadata = metadata
+        };
+    }
+
+    private static ExpressCheckoutRequest CreateGooglePayRequest(string methodAlias = "googlepay", Guid? invoiceId = null) => new()
+    {
+        BasketId = Guid.NewGuid(),
+        MethodAlias = methodAlias,
+        PaymentToken = "wallet-token",
+        Amount = 20m,
+        Currency = "GBP",
+        CustomerData = new ExpressCheckoutCustomerData { Email = "shopper@example.com", FullName = "Test Shopper" },
+        ProviderData = invoiceId is { } id ? new Dictionary<string, string> { ["invoiceId"] = id.ToString() } : null
+    };
 
     private sealed class StubHttpMessageHandler(
         Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler) : HttpMessageHandler

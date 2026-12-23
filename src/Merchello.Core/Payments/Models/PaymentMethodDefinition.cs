@@ -79,6 +79,17 @@ public class PaymentMethodDefinition
     public bool ShowInCheckoutByDefault { get; init; } = true;
 
     /// <summary>
+    /// Whether this is a gateway method that stays out of checkout until the merchant switches it on
+    /// (e.g., Stripe Pay by Bank, Mollie iDEAL). Switching on other hidden methods must never expose them to
+    /// shoppers: direct-form ones such as Manual Payment are internal, and express ones such as Stripe's PayPal
+    /// have no checkout button but would still displace another provider's when deduplicated by method type.
+    /// </summary>
+    public bool IsCheckoutOptIn =>
+        !ShowInCheckoutByDefault &&
+        !IsExpressCheckout &&
+        IntegrationType != PaymentIntegrationType.DirectForm;
+
+    /// <summary>
     /// The type/category of this payment method for deduplication.
     /// Use constants from <see cref="PaymentMethodTypes"/> (e.g., "cards", "apple-pay", "google-pay").
     /// Methods with the same MethodType are deduplicated at checkout - only the one
@@ -91,6 +102,13 @@ public class PaymentMethodDefinition
     /// </code>
     /// </example>
     public string? MethodType { get; init; }
+
+    /// <summary>
+    /// Whether this method supports recurring subscriptions when its provider implements
+    /// <see cref="Merchello.Core.Subscriptions.Providers.Interfaces.ISubscriptionPaymentProvider"/>.
+    /// Defaults to <c>true</c>. Single-use methods such as Open Banking Pay by Bank set this to <c>false</c>.
+    /// </summary>
+    public bool SupportsSubscriptions { get; init; } = true;
 
     /// <summary>
     /// Regions/countries where this payment method is available.

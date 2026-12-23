@@ -851,6 +851,23 @@ public class PaymentProviderManager(
                 return "Amazon Pay is set to Live Mode, but a sandbox Public Key ID (SANDBOX-*) was provided. Enable Test Mode or use a live key (LIVE-*).";
             }
         }
+        else if (string.Equals(providerAlias, Constants.PaymentProviders.Aliases.TrueLayer, StringComparison.OrdinalIgnoreCase))
+        {
+            var clientId = config.GetValue(Constants.PaymentProviders.ConfigKeys.ClientId)?.Trim();
+            if (!string.IsNullOrWhiteSpace(clientId))
+            {
+                var isSandboxClientId = clientId.StartsWith("sandbox-", StringComparison.OrdinalIgnoreCase);
+                if (isTestMode && !isSandboxClientId)
+                {
+                    return "TrueLayer is set to Test Mode, but a live Client ID was provided. Disable Test Mode or use a sandbox Client ID (sandbox-*).";
+                }
+
+                if (!isTestMode && isSandboxClientId)
+                {
+                    return "TrueLayer is set to Live Mode, but a sandbox Client ID (sandbox-*) was provided. Enable Test Mode or use a live Client ID.";
+                }
+            }
+        }
 
         return null;
     }
@@ -957,6 +974,7 @@ public class PaymentProviderManager(
                         && registered.Setting?.IsVaultingEnabled == true
                         && (methodDef.IntegrationType == PaymentIntegrationType.HostedFields
                             || methodDef.IntegrationType == PaymentIntegrationType.Widget),
+                    SupportsSubscriptions = methodDef.SupportsSubscriptions,
                     IsExpressCheckout = methodDef.IsExpressCheckout,
                     SortOrder = methodSetting?.SortOrder ?? methodDef.DefaultSortOrder,
                     ShowInCheckout = methodSetting?.ShowInCheckout ?? methodDef.ShowInCheckoutByDefault,
@@ -1482,6 +1500,10 @@ public class PaymentProviderManager(
                     if (request.IsEnabled.HasValue)
                     {
                         existing.IsEnabled = request.IsEnabled.Value;
+                        if (methodDef.IsCheckoutOptIn)
+                        {
+                            existing.ShowInCheckout = request.IsEnabled.Value;
+                        }
                     }
 
                     if (request.DisplayNameOverride != null)
@@ -1551,6 +1573,7 @@ public class PaymentProviderManager(
                         PaymentProviderSettingId = setting.Id,
                         MethodAlias = methodAlias,
                         IsEnabled = request.IsEnabled ?? true,
+                        ShowInCheckout = methodDef.IsCheckoutOptIn ? request.IsEnabled : null,
                         SortOrder = methodDef.DefaultSortOrder,
                         DisplayNameOverride = string.IsNullOrWhiteSpace(request.DisplayNameOverride)
                             ? null

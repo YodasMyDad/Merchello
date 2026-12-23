@@ -1070,8 +1070,8 @@ public class MolliePaymentProviderTests : IDisposable
     [InlineData("pending", WebhookEventType.RefundCompleted)]
     [InlineData("processing", WebhookEventType.RefundCompleted)]
     [InlineData("refunded", WebhookEventType.RefundCompleted)]
-    [InlineData("failed", WebhookEventType.Unknown)]
-    [InlineData("canceled", WebhookEventType.Unknown)]
+    [InlineData("failed", WebhookEventType.RefundFailed)]
+    [InlineData("canceled", WebhookEventType.RefundFailed)]
     public async Task ProcessWebhookAsync_NextGenRefundEntity_PreservesRefundIdAndFiltersStatuses(
         string refundStatus,
         WebhookEventType expectedEventType)
@@ -1514,6 +1514,285 @@ public class MolliePaymentProviderTests : IDisposable
         result.Reason.ShouldNotBeNull();
         result.Reason!.ShouldContain("Insufficient funds");
         handler.Requests.ShouldContain(r => r.Method == HttpMethod.Get && r.RequestUri!.AbsolutePath == "/v2/chargebacks");
+    }
+
+    // =====================================================
+    // Unconfirmed lookups
+    // =====================================================
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, true)]
+    [InlineData(HttpStatusCode.Forbidden, true)]
+    [InlineData(HttpStatusCode.RequestTimeout, true)]
+    [InlineData(HttpStatusCode.TooManyRequests, true)]
+    [InlineData(HttpStatusCode.InternalServerError, true)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, true)]
+    [InlineData(HttpStatusCode.BadRequest, false)]
+    [InlineData(HttpStatusCode.NotFound, false)]
+    public async Task ProcessPaymentAsync_LookupHttpError_OnlyReportsDeclineWhenGatewayAnswered(
+        HttpStatusCode statusCode,
+        bool expectedTransient)
+    {
+        var handler = new StubHttpMessageHandler((_, _) => JsonResponse(statusCode, "{}"));
+        var provider = await CreateConfiguredProviderAsync(handler);
+
+        var result = await provider.ProcessPaymentAsync(CreateLookupRequest());
+
+        result.Success.ShouldBeFalse();
+        result.IsTransientFailure.ShouldBe(expectedTransient);
+    }
+
+    [Fact]
+    public async Task ProcessPaymentAsync_NetworkErrorTimeoutUnreadableBodyOrUnknownStatus_IsTransient()
+    {
+        Func<HttpResponseMessage>[] responders =
+        [
+            () => throw new HttpRequestException("connection reset"),
+            () => throw new TaskCanceledException("timed out"),
+            () => JsonResponse(HttpStatusCode.OK, "<html>gateway</html>"),
+            () => JsonResponse(HttpStatusCode.OK, """{ "id": "tr_lookup_1", "status": "something_new" }""")
+        ];
+
+        foreach (var responder in responders)
+        {
+            var provider = await CreateConfiguredProviderAsync(new StubHttpMessageHandler((_, _) => responder()));
+
+            var result = await provider.ProcessPaymentAsync(CreateLookupRequest());
+
+            result.Success.ShouldBeFalse();
+            result.IsTransientFailure.ShouldBeTrue();
+        }
+    }
+
+    [Fact]
+    public async Task ProcessPaymentAsync_WhenCallerCancels_Throws()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var provider = await CreateConfiguredProviderAsync(
+            new StubHttpMessageHandler((_, _) => throw new TaskCanceledException()));
+
+        await Should.ThrowAsync<OperationCanceledException>(
+            () => provider.ProcessPaymentAsync(CreateLookupRequest(), cts.Token));
+    }
+
+    private static ProcessPaymentRequest CreateLookupRequest() => new()
+    {
+        InvoiceId = Guid.Empty,
+        ProviderAlias = "mollie",
+        SessionId = "tr_lookup_1"
+    };
+
+    // =====================================================
+    // Refunds that fail
+    // =====================================================
+
+    [Theory]
+    [InlineData("failed")]
+    [InlineData("canceled")]
+    public async Task RefundPaymentAsync_WhenRefundIsReturnedAsFailed_ReturnsFailure(string status)
+    {
+        var handler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.Created, $$"""
+            { "id": "re_1", "status": "{{status}}", "amount": { "currency": "EUR", "value": "10.00" } }
+            """));
+        var provider = await CreateConfiguredProviderAsync(handler);
+
+        var result = await provider.RefundPaymentAsync(new RefundRequest
+        {
+            PaymentId = Guid.NewGuid(),
+            TransactionId = "tr_1",
+            Amount = 10m,
+            CurrencyCode = "EUR"
+        });
+
+        result.Success.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task RefundPaymentAsync_FullRefund_NeverExceedsWhatTheCustomerPaid()
+    {
+        // Figures from Mollie's own sample: amountRemaining includes an extra 25.00 of goodwill allowance.
+        string? refundBody = null;
+        var handler = new StubHttpMessageHandler((req, body) =>
+        {
+            if (req.Method == HttpMethod.Get)
+            {
+                return JsonResponse(HttpStatusCode.OK, """
+                    {
+                        "id": "tr_1",
+                        "status": "paid",
+                        "amount": { "currency": "EUR", "value": "35.07" },
+                        "amountRefunded": { "currency": "EUR", "value": "5.95" },
+                        "amountRemaining": { "currency": "EUR", "value": "54.12" }
+                    }
+                    """);
+            }
+
+            refundBody = body;
+            return JsonResponse(HttpStatusCode.Created, """
+                { "id": "re_1", "status": "pending", "amount": { "currency": "EUR", "value": "29.12" } }
+                """);
+        });
+        var provider = await CreateConfiguredProviderAsync(handler);
+
+        var result = await provider.RefundPaymentAsync(new RefundRequest
+        {
+            PaymentId = Guid.NewGuid(),
+            TransactionId = "tr_1"
+        });
+
+        result.AmountRefunded.ShouldBe(29.12m);
+        using var doc = JsonDocument.Parse(refundBody!);
+        doc.RootElement.GetProperty("amount").GetProperty("value").GetString().ShouldBe("29.12");
+        doc.RootElement.GetProperty("metadata").GetProperty("source").GetString().ShouldBe("merchello");
+    }
+
+    [Theory]
+    // The only refund failed.
+    [InlineData("""{ "id": "re_1", "status": "failed", "createdAt": "2026-01-01T10:00:00+00:00" }""", "0.00", "re_1")]
+    // An older refund failed after a newer one, made and recorded by Merchello, went through.
+    [InlineData("""{ "id": "re_2", "status": "refunded", "createdAt": "2026-01-02T10:00:00+00:00", "metadata": { "source": "merchello" } }, { "id": "re_1", "status": "failed", "createdAt": "2026-01-01T10:00:00+00:00" }""", "5.00", "re_1")]
+    // A newer refund made in the Mollie dashboard still has to be recorded.
+    [InlineData("""{ "id": "re_2", "status": "refunded", "createdAt": "2026-01-02T10:00:00+00:00" }, { "id": "re_1", "status": "failed", "createdAt": "2026-01-01T10:00:00+00:00" }""", "5.00", null)]
+    [InlineData("""{ "id": "re_1", "status": "processing", "createdAt": "2026-01-01T10:00:00+00:00", "metadata": { "source": "merchello" } }""", "5.00", null)]
+    public async Task ProcessWebhookAsync_ClassicWebhook_ReportsFailedRefund(
+        string refundsJson,
+        string amountRefunded,
+        string? expectedFailedRefundId)
+    {
+        var invoiceId = Guid.NewGuid();
+        var handler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.OK, $$"""
+            {
+                "resource": "payment",
+                "id": "tr_refund_1",
+                "status": "paid",
+                "amount": { "currency": "EUR", "value": "50.00" },
+                "amountRefunded": { "currency": "EUR", "value": "{{amountRefunded}}" },
+                "metadata": { "invoiceId": "{{invoiceId}}" },
+                "_embedded": { "refunds": [ {{refundsJson}} ] }
+            }
+            """));
+        var provider = await CreateConfiguredProviderAsync(handler);
+
+        var result = await provider.ProcessWebhookAsync("id=tr_refund_1", new Dictionary<string, string>());
+
+        handler.Requests.Single().RequestUri!.Query.ShouldBe("?embed=refunds");
+        result.Success.ShouldBeTrue();
+        result.InvoiceId.ShouldBe(invoiceId);
+        if (expectedFailedRefundId is null)
+        {
+            result.EventType.ShouldBe(WebhookEventType.RefundCompleted);
+            return;
+        }
+
+        result.EventType.ShouldBe(WebhookEventType.RefundFailed);
+        result.TransactionId.ShouldBe(expectedFailedRefundId);
+        result.OriginalTransactionId.ShouldBe("tr_refund_1");
+        result.EventId.ShouldBe($"{expectedFailedRefundId}:failed");
+    }
+
+    [Fact]
+    public async Task ProcessWebhookAsync_ThinNextGenRefundFailed_ReportsFailedRefund()
+    {
+        var handler = new StubHttpMessageHandler((_, _) => throw new InvalidOperationException("No HTTP call expected."));
+        var provider = await CreateConfiguredProviderAsync(handler);
+
+        var result = await provider.ProcessWebhookAsync(
+            """{ "resource": "event", "id": "event_1", "type": "refund.failed", "entityId": "re_1" }""",
+            new Dictionary<string, string>());
+
+        result.Success.ShouldBeTrue();
+        result.EventType.ShouldBe(WebhookEventType.RefundFailed);
+        result.TransactionId.ShouldBe("re_1");
+    }
+
+    // =====================================================
+    // Klarna payload rules
+    // =====================================================
+
+    [Fact]
+    public async Task CreatePaymentSessionAsync_KlarnaPartPayment_SendsOneLineForTheFullAmount()
+    {
+        var root = await CaptureKlarnaRequestAsync(amount: 80m, taxAmount: null, orderLines: null);
+
+        var lines = root.GetProperty("lines");
+        lines.GetArrayLength().ShouldBe(1);
+        lines[0].GetProperty("totalAmount").GetProperty("value").GetString().ShouldBe("80.00");
+        lines[0].GetProperty("unitPrice").GetProperty("value").GetString().ShouldBe("80.00");
+        lines[0].TryGetProperty("vatRate", out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task CreatePaymentSessionAsync_KlarnaLinesNotAddingUp_FallsBackToOneLineWithVat()
+    {
+        var root = await CaptureKlarnaRequestAsync(
+            amount: 121m,
+            taxAmount: 21m,
+            orderLines: [new PaymentRequestLineItem { Name = "Lamp", UnitPrice = 100m, TotalAmount = 100m }]);
+
+        var lines = root.GetProperty("lines");
+        lines.GetArrayLength().ShouldBe(1);
+        lines[0].GetProperty("totalAmount").GetProperty("value").GetString().ShouldBe("121.00");
+        lines[0].GetProperty("vatRate").GetString().ShouldBe("21.00");
+        lines[0].GetProperty("vatAmount").GetProperty("value").GetString().ShouldBe("21.00");
+    }
+
+    [Theory]
+    [InlineData("+31 6 1234-5678", "+31612345678")]
+    [InlineData("0612345678", null)]
+    [InlineData(null, null)]
+    public async Task CreatePaymentSessionAsync_Klarna_OnlySendsValidPhoneAndAlwaysBothNames(string? phone, string? expectedPhone)
+    {
+        var root = await CaptureKlarnaRequestAsync(
+            amount: 100m,
+            taxAmount: null,
+            orderLines: [new PaymentRequestLineItem { Name = "Lamp", Sku = new string('S', 80), UnitPrice = 100m, TotalAmount = 100m }],
+            phone: phone);
+
+        var billing = root.GetProperty("billingAddress");
+        billing.GetProperty("givenName").GetString().ShouldBe("Madonna");
+        billing.GetProperty("familyName").GetString().ShouldBe("Madonna");
+        (billing.TryGetProperty("phone", out var sentPhone) ? sentPhone.GetString() : null).ShouldBe(expectedPhone);
+        root.GetProperty("lines")[0].GetProperty("sku").GetString()!.Length.ShouldBe(64);
+    }
+
+    private async Task<JsonElement> CaptureKlarnaRequestAsync(
+        decimal amount,
+        decimal? taxAmount,
+        IReadOnlyList<PaymentRequestLineItem>? orderLines,
+        string? phone = null)
+    {
+        var handler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.Created, """
+            {
+                "id": "tr_klarna_1",
+                "status": "open",
+                "_links": { "checkout": { "href": "https://www.mollie.com/checkout/klarna/tr_klarna_1" } }
+            }
+            """));
+        var provider = await CreateConfiguredProviderAsync(handler);
+
+        var result = await provider.CreatePaymentSessionAsync(new PaymentRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            MethodAlias = "klarna",
+            Amount = amount,
+            TaxAmount = taxAmount,
+            Currency = "EUR",
+            CustomerName = "Madonna",
+            CustomerEmail = "buyer@example.com",
+            BillingPhone = phone,
+            BillingAddressOne = "Keizersgracht 126",
+            BillingTownCity = "Amsterdam",
+            BillingPostalCode = "1015 CW",
+            BillingCountryCode = "NL",
+            ReturnUrl = "https://shop.example.com/checkout/return",
+            CancelUrl = "https://shop.example.com/checkout/cancel",
+            OrderLines = orderLines
+        });
+
+        result.Success.ShouldBeTrue();
+        using var doc = JsonDocument.Parse(handler.Requests.Single().Body!);
+        return doc.RootElement.Clone();
     }
 
     // =====================================================

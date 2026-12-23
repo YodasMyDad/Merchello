@@ -354,11 +354,11 @@ public class EuropeanPaymentProvidersTests
             ["autoCharge"] = "false"
         }));
 
-        // 1. Session sends myReference, itemized order.items, paymentMethodsConfiguration for Vipps, and all 5 webhooks
+        // 1. Session sends myReference, itemized order.items, paymentMethodsConfiguration for MobilePay, and all webhooks
         var session = await provider.CreatePaymentSessionAsync(new PaymentRequest
         {
             InvoiceId = invoiceId,
-            MethodAlias = "vipps",
+            MethodAlias = "mobilepay",
             Amount = 199.00m,
             Currency = "DKK",
             ReturnUrl = "https://shop.dk/return",
@@ -383,7 +383,7 @@ public class EuropeanPaymentProvidersTests
 
         var createBody = seenRequests.Last().Body!;
         createBody.ShouldContain($"\"myReference\":\"{invoiceId:N}\"");
-        createBody.ShouldContain("\"name\":\"Vipps\"");
+        createBody.ShouldContain("\"name\":\"MobilePay\"");
         createBody.ShouldContain("\"reference\":\"SWEAT-01\"");
         createBody.ShouldContain("payment.reservation.created.v2");
         createBody.ShouldContain("payment.charge.created.v2");
@@ -945,7 +945,12 @@ public class EuropeanPaymentProvidersTests
 
             if (path.Contains("payments/v1/sessions", StringComparison.OrdinalIgnoreCase))
             {
-                return JsonResponse(new { session_id = "klarna_sess_1", client_token = "eyJ_klarna_token" });
+                return JsonResponse(new
+                {
+                    session_id = "klarna_sess_1",
+                    client_token = "eyJ_klarna_token",
+                    payment_method_categories = new[] { new { identifier = "pay_over_time" } }
+                });
             }
 
             if (path.Contains("hpp/v1/sessions", StringComparison.OrdinalIgnoreCase))
@@ -1039,9 +1044,9 @@ public class EuropeanPaymentProvidersTests
 
         var hppReq = seenRequests.First(r => r.Path.Contains("hpp/v1/sessions"));
         hppReq.Body!.ShouldContain("\"place_order_mode\":\"PLACE_ORDER\"");
-        hppReq.Body!.ShouldContain("\"payment_method_category\":\"pay_over_time\"");
+        hppReq.Body!.ShouldContain("\"payment_method_category\":\"PAY_OVER_TIME\"");
         hppReq.Body!.ShouldContain("order_id={{order_id}}");
-        hppReq.Body!.ShouldContain("\"status_update\":\"https://shop.de/umbraco/merchello/webhooks/payments/klarna\"");
+        hppReq.Body!.ShouldContain("\"status_update\":\"https://shop.de/umbraco/merchello/webhooks/payments/klarna?invoice=");
 
         // 2. Authorization token order placement includes merchant_urls, order_tax_amount, and order_lines
         var klProcess = await klarna.ProcessPaymentAsync(new ProcessPaymentRequest

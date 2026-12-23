@@ -1286,20 +1286,48 @@ public class CheckoutExpressPaymentService(
             {
                 result = await provider.Provider.ProcessExpressCheckoutAsync(expressRequest, cancellationToken);
             }
-            catch
+            catch (Exception ex)
             {
-                if (giftCardService != null && expressRedeemedGiftCards.Count > 0)
+                logger.LogError(ex, "Express checkout payment for invoice {InvoiceId} ended without an outcome.", invoice.Id);
+                result = ExpressCheckoutResult.TransientFailure(ex.Message);
+            }
+
+            if (result is { Success: false, IsTransientFailure: true })
+            {
+                await paymentService.MarkInvoicePaymentUnconfirmedAsync(invoice.Id, request.ProviderAlias, CancellationToken.None);
+
+                // Wallet payments confirmed in the browser aren't linked to the invoice yet, so no webhook could settle
+                // them later: cancel those and release the gift cards. Anything else may still settle, so keep the holds.
+                if (isSessionBoundPreConfirmedToken)
                 {
-                    await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
-                        giftCardService,
-                        paymentService,
-                        logger,
-                        invoice.Id,
-                        expressRedeemedGiftCards,
-                        CancellationToken.None);
+                    await TryCompensateSessionBoundPreConfirmedAsync(
+                        provider,
+                        basket,
+                        preCheckSession,
+                        request.ProviderAlias,
+                        request.PaymentToken,
+                        "Express checkout payment could not be confirmed",
+                        invoiceId: invoice.Id);
+
+                    if (giftCardService != null && expressRedeemedGiftCards.Count > 0)
+                    {
+                        await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                            giftCardService,
+                            paymentService,
+                            logger,
+                            invoice.Id,
+                            expressRedeemedGiftCards,
+                            CancellationToken.None);
+                    }
                 }
 
-                throw;
+                return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
+                {
+                    Success = false,
+                    InvoiceId = invoice.Id,
+                    ErrorMessage = UnconfirmedPaymentResults.Message,
+                    ErrorCode = "PAYMENT_UNCONFIRMED"
+                });
             }
 
             if (!result.Success)
@@ -2299,7 +2327,7 @@ public class CheckoutExpressPaymentService(
             var isWidgetSubscription = guardService.BasketHasSubscriptionProducts(basket);
             if (isWidgetSubscription)
             {
-                if (!guardService.ProviderSupportsSubscriptions(provider))
+                if (!guardService.ProviderSupportsSubscriptions(provider) || !authorizedWidgetMethod.SupportsSubscriptions)
                 {
                     return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
                     {
@@ -2502,15 +2530,17 @@ public class CheckoutExpressPaymentService(
             await checkoutSessionService.SetInvoiceIdAsync(basket.Id, invoice.Id, cancellationToken);
 
             decimal? widgetAmountOverride = null;
+            IReadOnlyList<CheckoutGiftCardHelper.GiftCardCoverage> giftCardCoverage = [];
             if (giftCardService != null && session.AppliedGiftCards.Count > 0)
             {
                 var authCustomerId = await CheckoutGiftCardHelper.ResolveAuthenticatedCustomerIdAsync(memberManager, customerService, cancellationToken);
-                var verifiedCoverage = await CheckoutGiftCardHelper.EstimateVerifiedCoverageAsync(
+                giftCardCoverage = await CheckoutGiftCardHelper.EstimateVerifiedCoverageAsync(
                     giftCardService,
                     invoice,
                     session,
                     authCustomerId,
                     cancellationToken);
+                var verifiedCoverage = giftCardCoverage.Sum(c => c.Amount);
                 if (verifiedCoverage > 0m)
                 {
                     var remainingAfterGc = Math.Max(0m, invoice.Total - verifiedCoverage);
@@ -2535,6 +2565,8 @@ public class CheckoutExpressPaymentService(
                     }
                 }
             }
+
+            await CheckoutGiftCardHelper.SaveCoverageAsync(invoiceService, invoice, giftCardCoverage, cancellationToken);
 
             var effectiveWidgetAmount = widgetAmountOverride ?? invoice.Total;
             if (effectiveWidgetAmount <= 0m && isWidgetSubscription && shouldSavePaymentMethod)
@@ -2831,7 +2863,7 @@ public class CheckoutExpressPaymentService(
                                         guardService.InvoiceHasSubscriptionProducts(invoice);
             if (isCaptureSubscription)
             {
-                if (!guardService.ProviderSupportsSubscriptions(provider))
+                if (!guardService.ProviderSupportsSubscriptions(provider) || !authorizedCaptureMethod.SupportsSubscriptions)
                 {
                     return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
                     {
@@ -2998,6 +3030,17 @@ public class CheckoutExpressPaymentService(
                         ActionUrl = actionUrl,
                         Status = "requires_action",
                         ErrorMessage = result.ResultObject.PaymentResult.ErrorMessage ?? "Additional authentication is required."
+                    });
+                }
+
+                if (UnconfirmedPaymentResults.IsUnconfirmed(result.ResultObject))
+                {
+                    return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
+                    {
+                        Success = false,
+                        InvoiceId = invoice.Id,
+                        Status = UnconfirmedPaymentResults.Status,
+                        ErrorMessage = UnconfirmedPaymentResults.Message
                     });
                 }
 

@@ -40,6 +40,13 @@ let checkoutInstance: WorldpayCheckoutInstance | null = null;
 let currentSession: PaymentSessionResultDto | null = null;
 let currentContainer: HTMLElement | null = null;
 let challengeCleanup: (() => void) | null = null;
+let deviceDataCleanup: (() => void) | null = null;
+
+// The 3DS specification gives device data collection at most 10 seconds
+const DEVICE_DATA_TIMEOUT_MS = 10_000;
+
+// Device data collection, then at most one challenge
+const MAX_3DS_STEPS = 2;
 
 function setError(message: string): void {
   const el = currentContainer?.querySelector<HTMLElement>("#worldpay-errors");
@@ -79,26 +86,97 @@ function collectDeviceData(): Record<string, string> {
   };
 }
 
-function showChallengeIframe(challengeData: Record<string, unknown>): Promise<string> {
-  return new Promise<string>((resolve, reject) => {
+function resolveSafeOrigin(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl, window.location.origin);
+    const isSafe =
+      parsed.protocol === "https:" || (parsed.protocol === "http:" && parsed.origin === window.location.origin);
+    return rawUrl && isSafe ? parsed.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+function createPostForm(id: string, target: string, action: string, fields: Record<string, string>): HTMLFormElement {
+  const form = document.createElement("form");
+  form.id = id;
+  form.target = target;
+  form.method = "POST";
+  form.action = action;
+  form.style.display = "none";
+  for (const [name, value] of Object.entries(fields)) {
+    const input = document.createElement("input");
+    input.type = "hidden";
+    input.name = name;
+    input.value = value;
+    form.appendChild(input);
+  }
+  return form;
+}
+
+/**
+ * Lets the card issuer profile the browser in a hidden iframe. Resolves with the collection reference, or an empty
+ * string when none arrives: the payment can continue without it, but is more likely to be challenged.
+ */
+function collectIssuerDeviceData(data: Record<string, unknown>): Promise<string> {
+  return new Promise<string>((resolve) => {
+    deviceDataCleanup?.();
+
+    const url = String(data.url || data.challengeUrl || "");
+    const jwt = String(data.jwt || "");
+    const expectedOrigin = resolveSafeOrigin(url);
+    if (!expectedOrigin || !jwt) {
+      resolve("");
+      return;
+    }
+
+    const iframe = document.createElement("iframe");
+    iframe.id = "worldpay-3ds-ddc-iframe";
+    iframe.name = "worldpay-3ds-ddc-iframe";
+    iframe.style.display = "none";
+    iframe.title = "Card verification";
+    iframe.setAttribute("aria-hidden", "true");
+    const form = createPostForm("worldpay-3ds-ddc-form", iframe.name, url, { Bin: String(data.bin || ""), JWT: jwt });
+
+    const finish = (collectionReference: string): void => {
+      window.removeEventListener("message", onMessage);
+      window.clearTimeout(timeoutId);
+      iframe.remove();
+      form.remove();
+      deviceDataCleanup = null;
+      resolve(collectionReference);
+    };
+
+    const onMessage = (event: MessageEvent): void => {
+      if (event.origin !== expectedOrigin) return;
+      let message: unknown = event.data;
+      if (typeof message === "string") {
+        try {
+          message = JSON.parse(message);
+        } catch {
+          return;
+        }
+      }
+      const result = message as { MessageType?: string; SessionId?: string; Status?: boolean } | null;
+      if (result?.MessageType !== "profile.completed") return;
+      finish(result.Status === true && typeof result.SessionId === "string" ? result.SessionId : "");
+    };
+
+    const timeoutId = window.setTimeout(() => finish(""), DEVICE_DATA_TIMEOUT_MS);
+    deviceDataCleanup = () => finish("");
+    window.addEventListener("message", onMessage);
+    document.body.append(iframe, form);
+    form.submit();
+  });
+}
+
+function showChallengeIframe(challengeData: Record<string, unknown>): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
     challengeCleanup?.();
 
-    // Normalize casing from backend/Worldpay responses (url, challengeUrl, ChallengeUrl)
-    const rawUrl = String(challengeData.url || challengeData.challengeUrl || challengeData.ChallengeUrl || "");
-    const jwt = String(challengeData.jwt || challengeData.challengeJwt || challengeData.ChallengeJwt || "");
-    const reference = String(challengeData.reference || challengeData.challengeReference || challengeData.ChallengeReference || "");
-
-    let expectedOrigin = "";
-    try {
-      const parsed = new URL(rawUrl, window.location.origin);
-      const isSafe =
-        parsed.protocol === "https:" || (parsed.protocol === "http:" && parsed.origin === window.location.origin);
-      if (!rawUrl || !isSafe) {
-        reject(new Error("Invalid 3DS challenge URL."));
-        return;
-      }
-      expectedOrigin = parsed.origin;
-    } catch {
+    const rawUrl = String(challengeData.url || challengeData.challengeUrl || "");
+    const expectedOrigin = resolveSafeOrigin(rawUrl);
+    if (!expectedOrigin) {
       reject(new Error("Invalid 3DS challenge URL."));
       return;
     }
@@ -140,24 +218,10 @@ function showChallengeIframe(challengeData: Record<string, unknown>): Promise<st
     iframe.name = "worldpay-3ds-iframe";
     iframe.className = "w-full h-[440px] border-0";
 
-    const form = document.createElement("form");
-    form.id = "worldpay-3ds-form";
-    form.target = "worldpay-3ds-iframe";
-    form.method = "POST";
-    form.action = rawUrl;
-    form.style.display = "none";
-
-    const jwtInput = document.createElement("input");
-    jwtInput.type = "hidden";
-    jwtInput.name = "JWT";
-    jwtInput.value = jwt;
-
-    const mdInput = document.createElement("input");
-    mdInput.type = "hidden";
-    mdInput.name = "MD";
-    mdInput.value = reference;
-
-    form.append(jwtInput, mdInput);
+    const form = createPostForm("worldpay-3ds-form", iframe.name, rawUrl, {
+      JWT: String(challengeData.jwt || ""),
+      MD: String(challengeData.reference || ""),
+    });
     content.append(iframe, form);
     modal.append(header, content);
     overlay.appendChild(modal);
@@ -173,7 +237,7 @@ function showChallengeIframe(challengeData: Record<string, unknown>): Promise<st
       if (data && data.type === "3ds-challenge-complete") {
         settled = true;
         cleanup();
-        resolve(reference);
+        resolve();
       }
     };
 
@@ -362,59 +426,55 @@ const worldpayPaymentAdapter: IMerchelloPaymentAdapter = {
             if (billing.countryCode) metadata.billingCountryCode = billing.countryCode;
           }
 
-          const response = await fetchWithTimeout("/api/merchello/checkout/process-payment", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              invoiceId: resolvedInvoiceId,
-              providerAlias: "worldpay",
-              methodAlias,
-              paymentMethodToken: sessionState,
-              idempotencyKey: options.idempotencyKey,
-              customerEmail: options.customerEmail || options.email || ctx?.email,
-              customerName: options.customerName || billing?.name,
-              savePaymentMethod: options.savePaymentMethod ?? vault.savePaymentMethod,
-              setAsDefaultMethod: options.setAsDefaultMethod ?? vault.setAsDefaultMethod,
-              acceptedTerms: options.acceptedTerms ?? ctx?.acceptedTerms,
-              acceptedRecurringBilling: options.acceptedRecurringBilling ?? ctx?.acceptedRecurringBilling,
-              metadata,
-            }),
-          });
-
-          let result = (await response.json().catch(() => ({
-            success: false,
-            errorMessage: `Payment failed (${response.status}).`,
-          }))) as ProcessPaymentResultDto;
-
-          if (result.status === "requiresAction" && result.actionRequired?.type === "3ds_challenge") {
-            const challengeData: Record<string, unknown> = {
-              ...(result.actionRequired.challengeData ?? {}),
-              ...(result.actionRequired.challengeUrl ? { challengeUrl: result.actionRequired.challengeUrl } : {}),
-            };
-            const challengeReference = await showChallengeIframe(challengeData);
-            const challengeResponse = await fetchWithTimeout("/api/merchello/checkout/process-payment", {
+          const processPayment = async (
+            stepMetadata: Record<string, string>,
+            idempotencySuffix: string,
+          ): Promise<ProcessPaymentResultDto> => {
+            const response = await fetchWithTimeout("/api/merchello/checkout/process-payment", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
                 invoiceId: resolvedInvoiceId,
                 providerAlias: "worldpay",
                 methodAlias,
-                paymentMethodToken: String(challengeData.sessionState || sessionState),
-                idempotencyKey: options.idempotencyKey ? `${options.idempotencyKey}-3ds` : undefined,
+                paymentMethodToken: sessionState,
+                idempotencyKey: options.idempotencyKey ? `${options.idempotencyKey}${idempotencySuffix}` : undefined,
                 customerEmail: options.customerEmail || options.email || ctx?.email,
                 customerName: options.customerName || billing?.name,
                 savePaymentMethod: options.savePaymentMethod ?? vault.savePaymentMethod,
                 setAsDefaultMethod: options.setAsDefaultMethod ?? vault.setAsDefaultMethod,
                 acceptedTerms: options.acceptedTerms ?? ctx?.acceptedTerms,
                 acceptedRecurringBilling: options.acceptedRecurringBilling ?? ctx?.acceptedRecurringBilling,
-                metadata: { ...metadata, challengeReference },
+                metadata: { ...metadata, ...stepMetadata },
               }),
             });
-
-            result = (await challengeResponse.json().catch(() => ({
+            return (await response.json().catch(() => ({
               success: false,
-              errorMessage: "3D Secure completion failed.",
+              errorMessage: `Payment failed (${response.status}).`,
             }))) as ProcessPaymentResultDto;
+          };
+
+          let result = await processPayment({}, "");
+          for (let step = 0; step < MAX_3DS_STEPS && result.status === "requiresAction"; step++) {
+            const action = result.actionRequired;
+            const data: Record<string, unknown> = {
+              ...(action?.challengeData ?? {}),
+              ...(action?.challengeUrl ? { url: action.challengeUrl } : {}),
+            };
+            const threeDSContinuation = String(data.continuation || "");
+
+            if (action?.type === "3ds_device_data") {
+              const ddcCollectionReference = await collectIssuerDeviceData(data);
+              if (!checkoutInstance) {
+                throw new Error("Payment was cancelled.");
+              }
+              result = await processPayment({ threeDSContinuation, ddcCollectionReference }, "-3ds-device");
+            } else if (action?.type === "3ds_challenge") {
+              await showChallengeIframe(data);
+              result = await processPayment({ threeDSContinuation }, "-3ds");
+            } else {
+              break;
+            }
           }
 
           if (!result.success) {
@@ -436,6 +496,7 @@ const worldpayPaymentAdapter: IMerchelloPaymentAdapter = {
 
   teardown(): void {
     challengeCleanup?.();
+    deviceDataCleanup?.();
     if (checkoutInstance?.clear) {
       try {
         checkoutInstance.clear();

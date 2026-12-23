@@ -168,6 +168,37 @@ public class PaymentFeature5AuditRegressionTests
     }
 
     [Fact]
+    public async Task CreateWidgetOrderAsync_SubscriptionBasket_RejectsAMethodThatCannotRenewEvenIfItsProviderCan()
+    {
+        var basket = CreateSampleBasket(isDigitalOnly: false);
+        var harness = CreateExpressHarness(basket, new CheckoutSession { BasketId = basket.Id });
+        var payLater = new PaymentMethodDefinition
+        {
+            Alias = "paylater",
+            DisplayName = "Pay Later",
+            IntegrationType = PaymentIntegrationType.Widget,
+            SupportsSubscriptions = false
+        };
+        var registered = new RegisteredPaymentProvider(
+            Mock.Of<IPaymentProvider>(),
+            new PaymentProviderSetting { ProviderAlias = "paypal", DisplayName = "PayPal", IsEnabled = true });
+        harness.ProviderManager
+            .Setup(m => m.GetProviderAsync("paypal", true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(registered);
+        harness.GuardService
+            .Setup(g => g.ResolveAuthorizedStorefrontMethod(registered, "paylater", false, false))
+            .Returns((payLater, (string?)null));
+        harness.GuardService.Setup(g => g.BasketHasSubscriptionProducts(It.IsAny<Basket?>())).Returns(true);
+        harness.GuardService.Setup(g => g.ProviderSupportsSubscriptions(registered)).Returns(true);
+
+        var response = await harness.Service.CreateWidgetOrderAsync("paypal", new CreateWidgetOrderDto { MethodAlias = "paylater" });
+
+        var result = response.Payload.ShouldBeOfType<CreateWidgetOrderResultDto>();
+        result.Success.ShouldBeFalse();
+        result.ErrorMessage!.ShouldContain("does not support recurring subscriptions");
+    }
+
+    [Fact]
     public async Task CaptureWidgetOrderAsync_CompensatesGiftCardsOnNonNavigableRequiresAction_AndPreservesOnNavigableAction()
     {
         var basket = CreateSampleBasket(isDigitalOnly: false);

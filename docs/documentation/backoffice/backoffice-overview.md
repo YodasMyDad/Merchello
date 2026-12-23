@@ -53,7 +53,7 @@ The **Merchello** sidebar organizes operations into four RBAC-gated Umbraco menu
 
 All 8 provider families are managed under **Merchello → Configuration → Providers** (Overview Hub + expandable sidebar subtree):
 
-- **Payments (17):** Manual, Stripe, PayPal, Braintree, WorldPay, Amazon Pay, Mollie, Quickpay, Revolut, Shop Pay, Buckaroo, Nets Easy, Opayo, Kustom, Klarna, Gift Card, Zero (with payment links, saved methods, connection tests, and webhook simulation)
+- **Payments (18):** Manual, Stripe, PayPal, Braintree, WorldPay, Amazon Pay, Mollie, Quickpay, Revolut, Shop Pay, Buckaroo, Nets Easy, Opayo, Kustom, Klarna, TrueLayer, Gift Card, Zero (with payment links, saved methods, connection tests, and webhook simulation)
 - **Shipping (6):** Flat Rate, UPS, FedEx, DHL Express, EasyPost, Shipmondo (live carrier rates + warehouse markups/exclusions)
 - **Tax (4):** Manual (tax groups, regional rates, shipping tax overrides), Avalara, Stripe Tax, TaxJar
 - **Fulfilment (2):** ShipBob, Supplier Direct *(Advanced Mode; sync/webhook log monitoring and connection tests)*

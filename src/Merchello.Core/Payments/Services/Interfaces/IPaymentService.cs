@@ -167,6 +167,15 @@ public interface IPaymentService
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Reconcile an inbound webhook reporting that a previously recorded refund failed, so the refund no longer
+    /// counts against the invoice and can be reissued.
+    /// </summary>
+    Task<CrudResult<Payment?>> RecordWebhookRefundFailureAsync(
+        RecordWebhookRefundFailureParameters parameters,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(new CrudResult<Payment?>());
+
+    /// <summary>
     /// Reconcile an inbound dispute/chargeback opened or resolved webhook from a payment provider.
     /// </summary>
     Task<CrudResult<Payment?>> RecordPaymentDisputeAsync(
@@ -189,6 +198,16 @@ public interface IPaymentService
         string providerAlias,
         string? transactionId,
         CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+    /// <summary>
+    /// Records that a payment attempt ended without a verdict from the gateway, so the shopper may have been charged.
+    /// Defers unpaid-invoice expiration like <see cref="MarkInvoicePendingPaymentAsync"/> and leaves a staff note.
+    /// </summary>
+    Task MarkInvoicePaymentUnconfirmedAsync(
+        Guid invoiceId,
+        string providerAlias,
+        CancellationToken cancellationToken = default) =>
+        MarkInvoicePendingPaymentAsync(invoiceId, providerAlias, transactionId: null, cancellationToken);
 
     /// <summary>
     /// Calculates the full <see cref="PaymentStatusDetails"/> (including <c>TotalAuthorized</c>

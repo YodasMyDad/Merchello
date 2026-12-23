@@ -72,6 +72,8 @@ public class BraintreePaymentProvider(
         "ideal", "bancontact", "eps", "p24"
     };
 
+    private const string UnknownOutcomeMessage = "Braintree did not confirm whether the payment went through.";
+
     private static string GetBraintreeJsUrl(string component) =>
         $"https://js.braintreegateway.com/web/{BraintreeWebSdkVersion}/js/{component}.min.js";
 
@@ -124,6 +126,7 @@ public class BraintreePaymentProvider(
                - `Dispute: Opened`
                - `Dispute: Lost`
                - `Dispute: Won`
+               - `Refund: Failed`
                - `Local Payment: Completed` (if using iDEAL, Bancontact, etc.)
                - `Local Payment: Reversed` (if using local payment methods)
                - `Local Payment: Expired` (if using local payment methods)
@@ -219,6 +222,7 @@ public class BraintreePaymentProvider(
             DefaultSortOrder = 10,
             MethodType = PaymentMethodTypes.Cards
         },
+        // Subscriptions bill a vaulted token. Express checkout charges a one-time nonce without vaulting it.
         new PaymentMethodDefinition
         {
             Alias = "paypal",
@@ -229,7 +233,8 @@ public class BraintreePaymentProvider(
             IntegrationType = PaymentIntegrationType.Widget,
             IsExpressCheckout = true,
             DefaultSortOrder = 0,
-            MethodType = PaymentMethodTypes.PayPal
+            MethodType = PaymentMethodTypes.PayPal,
+            SupportsSubscriptions = false
         },
         new PaymentMethodDefinition
         {
@@ -241,7 +246,8 @@ public class BraintreePaymentProvider(
             IntegrationType = PaymentIntegrationType.Widget,
             IsExpressCheckout = true,
             DefaultSortOrder = 1,
-            MethodType = PaymentMethodTypes.ApplePay
+            MethodType = PaymentMethodTypes.ApplePay,
+            SupportsSubscriptions = false
         },
         new PaymentMethodDefinition
         {
@@ -253,7 +259,8 @@ public class BraintreePaymentProvider(
             IntegrationType = PaymentIntegrationType.Widget,
             IsExpressCheckout = true,
             DefaultSortOrder = 2,
-            MethodType = PaymentMethodTypes.GooglePay
+            MethodType = PaymentMethodTypes.GooglePay,
+            SupportsSubscriptions = false
         },
         new PaymentMethodDefinition
         {
@@ -266,6 +273,7 @@ public class BraintreePaymentProvider(
             IsExpressCheckout = true,
             DefaultSortOrder = 3,
             MethodType = PaymentMethodTypes.Venmo,
+            SupportsSubscriptions = false,
             SupportedRegions = [new PaymentMethodRegion { Code = "US", Name = "United States" }]
         },
         // Local Payment Methods (EU) - use Widget type as they require Braintree SDK
@@ -282,6 +290,7 @@ public class BraintreePaymentProvider(
             IsExpressCheckout = false,
             DefaultSortOrder = 20,
             MethodType = null, // Region-specific, no deduplication
+            SupportsSubscriptions = false, // Braintree cannot vault local payment methods
             SupportedRegions = [new PaymentMethodRegion { Code = "NL", Name = "Netherlands" }]
         },
         new PaymentMethodDefinition
@@ -295,6 +304,7 @@ public class BraintreePaymentProvider(
             IsExpressCheckout = false,
             DefaultSortOrder = 21,
             MethodType = null, // Region-specific, no deduplication
+            SupportsSubscriptions = false, // Braintree cannot vault local payment methods
             SupportedRegions = [new PaymentMethodRegion { Code = "BE", Name = "Belgium" }]
         },
         new PaymentMethodDefinition
@@ -308,6 +318,7 @@ public class BraintreePaymentProvider(
             IsExpressCheckout = false,
             DefaultSortOrder = 23,
             MethodType = null, // Region-specific, no deduplication
+            SupportsSubscriptions = false, // Braintree cannot vault local payment methods
             SupportedRegions = [new PaymentMethodRegion { Code = "AT", Name = "Austria" }]
         },
         new PaymentMethodDefinition
@@ -321,6 +332,7 @@ public class BraintreePaymentProvider(
             IsExpressCheckout = false,
             DefaultSortOrder = 24,
             MethodType = null, // Region-specific, no deduplication
+            SupportsSubscriptions = false, // Braintree cannot vault local payment methods
             SupportedRegions = [new PaymentMethodRegion { Code = "PL", Name = "Poland" }]
         }
     ];
@@ -744,6 +756,7 @@ public class BraintreePaymentProvider(
             return PaymentResult.Failed("Amount must be greater than zero.");
         }
 
+        var saleSent = false;
         try
         {
             var resolvedMerchantAccountId = ResolveMerchantAccountId(request.CurrencyCode, out var accountError);
@@ -772,9 +785,12 @@ public class BraintreePaymentProvider(
             var isCardTransaction = string.IsNullOrWhiteSpace(request.MethodAlias) ||
                                     string.Equals(request.MethodAlias, "cards", StringComparison.OrdinalIgnoreCase);
 
+            // Local payments are already paid by the shopper, so Braintree requires immediate settlement
+            var isManualCapture = _isManualCapture && !LocalPaymentAliases.Contains(request.MethodAlias ?? string.Empty);
+
             var transactionOptions = new TransactionOptionsRequest
             {
-                SubmitForSettlement = !_isManualCapture,
+                SubmitForSettlement = !isManualCapture,
                 StoreInVaultOnSuccess = !string.IsNullOrEmpty(vaultCustomerId)
             };
 
@@ -809,7 +825,13 @@ public class BraintreePaymentProvider(
                 transactionRequest.DeviceData = deviceData;
             }
 
+            saleSent = true;
             var result = await _gateway.Transaction.SaleAsync(transactionRequest);
+
+            if (IsSaleOutcomeUnknown(result))
+            {
+                return PaymentResult.TransientFailure(UnknownOutcomeMessage);
+            }
 
             if (result.IsSuccess())
             {
@@ -889,7 +911,7 @@ public class BraintreePaymentProvider(
                     }
                 }
 
-                var isAuthorized = _isManualCapture || transaction.Status == TransactionStatus.AUTHORIZED;
+                var isAuthorized = isManualCapture || transaction.Status == TransactionStatus.AUTHORIZED;
                 var (settlementCurrency, settlementAmount, settlementRate) = ExtractBraintreeSettlement(transaction);
                 var amountCharged = transaction.Amount ?? roundedAmount;
 
@@ -922,6 +944,11 @@ public class BraintreePaymentProvider(
             }
 
             return PaymentResult.Failed(result.Message);
+        }
+        catch (Exception ex) when (saleSent && IsSaleOutcomeUnknown(ex))
+        {
+            logger.LogError(ex, "Braintree did not confirm the sale outcome for invoice {InvoiceId}", request.InvoiceId);
+            return PaymentResult.TransientFailure(UnknownOutcomeMessage);
         }
         catch (AuthenticationException ex)
         {
@@ -1068,6 +1095,7 @@ public class BraintreePaymentProvider(
             return ExpressCheckoutResult.Failed("Payment nonce is required.");
         }
 
+        var saleSent = false;
         try
         {
             var resolvedMerchantAccountId = ResolveMerchantAccountId(request.Currency, out var accountError);
@@ -1117,7 +1145,13 @@ public class BraintreePaymentProvider(
                 transactionRequest.DeviceData = deviceData;
             }
 
+            saleSent = true;
             var result = await _gateway.Transaction.SaleAsync(transactionRequest);
+
+            if (IsSaleOutcomeUnknown(result))
+            {
+                return ExpressCheckoutResult.TransientFailure(UnknownOutcomeMessage);
+            }
 
             if (!result.IsSuccess())
             {
@@ -1148,6 +1182,11 @@ public class BraintreePaymentProvider(
             expressResult.RiskScore = riskScore;
             expressResult.RiskScoreSource = riskScore.HasValue ? "braintree-advanced-fraud" : null;
             return expressResult;
+        }
+        catch (Exception ex) when (saleSent && IsSaleOutcomeUnknown(ex))
+        {
+            logger.LogError(ex, "Braintree did not confirm the express sale outcome for basket {BasketId}", request.BasketId);
+            return ExpressCheckoutResult.TransientFailure(UnknownOutcomeMessage);
         }
         catch (AuthenticationException ex)
         {
@@ -1534,7 +1573,7 @@ public class BraintreePaymentProvider(
                 "subscription_canceled" => WebhookEventType.SubscriptionCancelled,
                 "subscription_expired" => WebhookEventType.SubscriptionEnded,
                 "subscription_trial_ended" => WebhookEventType.SubscriptionTrialEnding,
-                "refund_failed" => WebhookEventType.Unknown,
+                "refund_failed" => WebhookEventType.RefundFailed,
                 _ => WebhookEventType.Unknown
             };
 
@@ -1592,6 +1631,10 @@ public class BraintreePaymentProvider(
                 originalTransactionId = lpEl?.Element("transaction")?.Element("id")?.Value
                     ?? lpEl?.Element("payment-id")?.Value
                     ?? transactionId;
+            }
+            else if (eventType == "refund_failed")
+            {
+                originalTransactionId = doc.Descendants("refunded-transaction-id").FirstOrDefault()?.Value;
             }
 
             string? reason = doc.Descendants("reason").FirstOrDefault()?.Value
@@ -1725,12 +1768,13 @@ public class BraintreePaymentProvider(
             notification.Message);
 
         return WebhookProcessingResult.Successful(
-            WebhookEventType.Unknown,
+            WebhookEventType.RefundFailed,
             transactionId: txId,
             invoiceId: ExtractInvoiceId(notification.Transaction),
             amount: notification.Transaction?.Amount,
             eventId: BuildNotificationEventId(notification, txId),
             currencyCode: notification.Transaction?.CurrencyIsoCode,
+            originalTransactionId: notification.Transaction?.RefundedTransactionId,
             reason: notification.Message ?? "Refund failed");
     }
 
@@ -1792,7 +1836,7 @@ public class BraintreePaymentProvider(
         var (settlementCurrency, settlementAmount, settlementRate) = ExtractBraintreeSettlement(transaction);
 
         return WebhookProcessingResult.Successful(
-            eventType: WebhookEventType.PaymentCompleted,
+            eventType: IsRefund(transaction) ? WebhookEventType.RefundCompleted : WebhookEventType.PaymentCompleted,
             transactionId: transaction.Id,
             invoiceId: invoiceId,
             amount: transaction.Amount,
@@ -1802,8 +1846,13 @@ public class BraintreePaymentProvider(
             riskScore: riskScore,
             riskScoreSource: riskScore.HasValue ? "braintree-advanced-fraud" : null,
             eventId: BuildNotificationEventId(notification, transaction.Id),
-            currencyCode: transaction.CurrencyIsoCode);
+            currencyCode: transaction.CurrencyIsoCode,
+            originalTransactionId: IsRefund(transaction) ? transaction.RefundedTransactionId : null);
     }
+
+    // Transaction webhooks cover refunds as well as sales
+    private static bool IsRefund(Transaction transaction) =>
+        transaction.Type == TransactionType.CREDIT && !string.IsNullOrWhiteSpace(transaction.RefundedTransactionId);
 
     private WebhookProcessingResult HandleTransactionSettlementDeclined(WebhookNotification notification)
     {
@@ -1821,12 +1870,13 @@ public class BraintreePaymentProvider(
                 : transaction.Status.ToString();
 
         return WebhookProcessingResult.Successful(
-            eventType: WebhookEventType.PaymentFailed,
+            eventType: IsRefund(transaction) ? WebhookEventType.RefundFailed : WebhookEventType.PaymentFailed,
             transactionId: transaction.Id,
             invoiceId: invoiceId,
             amount: transaction.Amount,
             eventId: BuildNotificationEventId(notification, transaction.Id),
             currencyCode: transaction.CurrencyIsoCode,
+            originalTransactionId: IsRefund(transaction) ? transaction.RefundedTransactionId : null,
             reason: reason);
     }
 
@@ -2237,7 +2287,7 @@ public class BraintreePaymentProvider(
                 DisplayName = "Refund Failed",
                 Description = "Fired when an asynchronous refund fails to settle.",
                 Category = WebhookEventCategory.Refund,
-                MerchelloEventType = WebhookEventType.Unknown
+                MerchelloEventType = WebhookEventType.RefundFailed
             },
             // Subscription lifecycle webhooks
             new()
@@ -2781,6 +2831,7 @@ public class BraintreePaymentProvider(
             return PaymentResult.Failed("Braintree is not configured.");
         }
 
+        var saleSent = false;
         try
         {
             var resolvedMerchantAccountId = ResolveMerchantAccountId(request.CurrencyCode, out var accountError);
@@ -2812,7 +2863,13 @@ public class BraintreePaymentProvider(
                 transactionRequest.MerchantAccountId = resolvedMerchantAccountId;
             }
 
+            saleSent = true;
             var result = await _gateway.Transaction.SaleAsync(transactionRequest);
+
+            if (IsSaleOutcomeUnknown(result))
+            {
+                return PaymentResult.TransientFailure(UnknownOutcomeMessage);
+            }
 
             if (result.IsSuccess())
             {
@@ -2861,7 +2918,9 @@ public class BraintreePaymentProvider(
         catch (Exception ex)
         {
             logger.LogError(ex, "Failed to charge vaulted Braintree payment method");
-            return PaymentResult.Failed(ex.Message);
+            return saleSent && IsSaleOutcomeUnknown(ex)
+                ? PaymentResult.TransientFailure(UnknownOutcomeMessage)
+                : PaymentResult.Failed(ex.Message);
         }
     }
 
@@ -2971,6 +3030,34 @@ public class BraintreePaymentProvider(
                 $"Failed to create Braintree customer: {FormatBraintreeErrors(result.Errors, result.Message)}");
         }
     }
+
+    /// <summary>
+    /// Whether a sale request that threw may still have charged the shopper.
+    /// </summary>
+    private static bool IsSaleOutcomeUnknown(Exception exception) => exception switch
+    {
+        AuthenticationException or AuthorizationException or NotFoundException or ConfigurationException or
+            UpgradeRequiredException or TooManyRequestsException => false,
+        // The SDK reports every other HTTP status through Source, e.g. "Unexpected HTTP_RESPONSE BadGateway"
+        UnexpectedException => !(Enum.TryParse<System.Net.HttpStatusCode>(exception.Source?.Split(' ')[^1], out var status) &&
+                                 (int)status is >= 400 and < 500),
+        // Never connected, so the request was never sent
+        HttpRequestException
+        {
+            HttpRequestError: HttpRequestError.NameResolutionError or HttpRequestError.ConnectionError or HttpRequestError.SecureConnectionError
+        } => false,
+        _ => true
+    };
+
+    /// <summary>
+    /// Whether a sale response leaves the outcome open: a success without a transaction, or an ApiRequestKey that
+    /// belongs to an earlier attempt which is still in flight (915233) or was sent with another nonce (915232).
+    /// See: https://developer.paypal.com/braintree/graphql/integration_guides/idempotency/
+    /// </summary>
+    private static bool IsSaleOutcomeUnknown(Result<Transaction> result) =>
+        result.IsSuccess()
+            ? string.IsNullOrWhiteSpace(result.Target?.Id)
+            : result.Errors?.DeepAll().Any(e => (int)e.Code is 915232 or 915233) == true;
 
     private static string FormatBraintreeErrors(ValidationErrors? errors, string? fallbackMessage)
     {

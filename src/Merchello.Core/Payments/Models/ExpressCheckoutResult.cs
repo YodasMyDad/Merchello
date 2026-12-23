@@ -21,6 +21,12 @@ public class ExpressCheckoutResult
     public string? ErrorCode { get; set; }
 
     /// <summary>
+    /// Whether the outcome could not be confirmed, so the shopper may still have been charged.
+    /// See <see cref="PaymentResult.IsTransientFailure"/>.
+    /// </summary>
+    public bool IsTransientFailure { get; set; }
+
+    /// <summary>
     /// The payment status after processing.
     /// </summary>
     public PaymentResultStatus Status { get; set; }
@@ -96,5 +102,17 @@ public class ExpressCheckoutResult
         Status = PaymentResultStatus.Failed,
         ErrorMessage = error,
         ErrorCode = errorCode
+    };
+
+    /// <summary>
+    /// Creates a result for an express payment whose outcome could not be confirmed.
+    /// </summary>
+    public static ExpressCheckoutResult TransientFailure(string error, string? errorCode = null) => new()
+    {
+        Success = false,
+        Status = PaymentResultStatus.Failed,
+        ErrorMessage = error,
+        ErrorCode = errorCode,
+        IsTransientFailure = true
     };
 }

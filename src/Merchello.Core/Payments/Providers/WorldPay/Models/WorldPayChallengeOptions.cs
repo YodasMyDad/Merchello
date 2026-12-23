@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace Merchello.Core.Payments.Providers.WorldPay.Models;
 
-internal class WorldPay3DSChallenge
+internal class WorldPayChallengeOptions
 {
     [JsonPropertyName("windowSize")]
     public string? WindowSize { get; set; }

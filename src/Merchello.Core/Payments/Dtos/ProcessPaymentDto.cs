@@ -31,7 +31,7 @@ public class ProcessPaymentDto
     public Dictionary<string, string>? FormData { get; set; }
 
     /// <summary>
-    /// Provider-specific metadata from the client adapter (e.g., WorldPay 3DS device data or challengeReference).
+    /// Provider-specific metadata from the client adapter (e.g., WorldPay 3DS device data or threeDSContinuation).
     /// </summary>
     public Dictionary<string, string>? Metadata { get; set; }
 

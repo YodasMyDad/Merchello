@@ -364,6 +364,7 @@ describe("Shop Pay Payment Adapter", () => {
     harness.dispatch("paymentconfirmationrequested", {
       token: "sp_session_tok_123",
       paymentMethodData: { type: "shop_pay", cardLast4: "4242" },
+      paymentRequest: { paymentMethod: "one-time-token" },
     });
     await flushMicrotasks();
 
@@ -383,11 +384,93 @@ describe("Shop Pay Payment Adapter", () => {
     expect(sentBody.orderId).toBe("sp_session_tok_123");
     expect(sentBody.invoiceId).toBe("11111111-1111-1111-1111-111111111111");
     expect(sentBody.paymentMethodData).toEqual({ type: "shop_pay", cardLast4: "4242" });
+    expect(sentBody.paymentMethodToken).toBe("one-time-token");
     expect(sentBody.formData).toEqual({ locale: expect.any(String) });
 
     expect(harness.completePaymentConfirmationRequestMock).toHaveBeenCalledOnce();
+    expect(harness.completePaymentConfirmationRequestMock).toHaveBeenCalledWith({});
+    expect(onPaymentSuccess).not.toHaveBeenCalled();
+
+    harness.dispatch("paymentcomplete");
     expect(onPaymentSuccess).toHaveBeenCalledWith(captureResponse);
     expect(onPaymentError).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the server can't confirm the payment", { ok: true, status: 200, json: async () => ({ success: false, status: "unconfirmed" }) }],
+    ["the server returns an error page", { ok: false, status: 502, json: async () => Promise.reject(new Error("html")) }],
+  ])("never tells Shop Pay about an error when %s", async (_reason, response) => {
+    const harness = createMockShopPayHarness();
+    vi.stubGlobal("ShopPay", { PaymentRequest: harness.sdk });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+    const onPaymentSuccess = vi.fn();
+    const onPaymentError = vi.fn();
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    await shopPayPaymentAdapter.render(container, createBaseSession(), { onPaymentSuccess, onPaymentError });
+
+    harness.dispatch("paymentconfirmationrequested", { token: "sp_session_tok_123" });
+    await flushMicrotasks();
+
+    expect(harness.completePaymentConfirmationRequestMock).toHaveBeenCalledOnce();
+    expect(harness.completePaymentConfirmationRequestMock).toHaveBeenCalledWith({});
+    expect(onPaymentError).not.toHaveBeenCalled();
+
+    harness.dispatch("windowclosed", { processingStatus: { status: "unknown" } });
+    expect(onPaymentError).toHaveBeenCalledWith(expect.stringContaining("may have been charged"));
+    expect(onPaymentSuccess).not.toHaveBeenCalled();
+  });
+
+  it("continues to the return page when the shopper closes the window after submitting", async () => {
+    const harness = createMockShopPayHarness();
+    vi.stubGlobal("ShopPay", { PaymentRequest: harness.sdk });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ success: true, isPending: true, status: "pending" }),
+    }));
+    const onPaymentSuccess = vi.fn();
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    await shopPayPaymentAdapter.render(container, createBaseSession(), { onPaymentSuccess });
+
+    harness.dispatch("paymentconfirmationrequested", { token: "sp_session_tok_123" });
+    await flushMicrotasks();
+    harness.dispatch("windowclosed");
+
+    expect(onPaymentSuccess).toHaveBeenCalledOnce();
+  });
+
+  it("lets the shopper retry with a new key after Shop Pay reports a failed attempt", async () => {
+    const harness = createMockShopPayHarness();
+    vi.stubGlobal("ShopPay", { PaymentRequest: harness.sdk });
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ success: true, isPending: true, status: "pending" }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const onPaymentSuccess = vi.fn();
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    await shopPayPaymentAdapter.render(container, createBaseSession(), { onPaymentSuccess });
+
+    harness.dispatch("paymentconfirmationrequested", { token: "sp_session_tok_123" });
+    await flushMicrotasks();
+    harness.dispatch("paymentattemptfailed");
+    harness.dispatch("paymentconfirmationrequested", { token: "sp_session_tok_123" });
+    await flushMicrotasks();
+
+    const keys = fetchMock.mock.calls.map(
+      (call) => (JSON.parse(String((call[1] as RequestInit).body)) as { idempotencyKey: string }).idempotencyKey,
+    );
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).not.toBe(keys[1]);
+    expect(onPaymentSuccess).not.toHaveBeenCalled();
+
+    harness.dispatch("windowclosed", { processingStatus: { status: "failed" } });
+    expect(onPaymentSuccess).not.toHaveBeenCalled();
+    expect(container.querySelector("#shoppay-errors")?.textContent).toContain("wasn't completed");
   });
 
   it("displays accessible error and invokes host.onPaymentError when capture-order fails", async () => {
