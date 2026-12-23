@@ -1318,6 +1318,51 @@ public class StripeTaxProviderTests
     }
 
     [Fact]
+    public async Task CalculateOrderTaxAsync_LinesWithAndWithoutTax_SendsTheBehaviorOfEachLineAndAddsUpBothTaxes()
+    {
+        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(
+            HttpStatusCode.OK,
+            """
+            {
+              "id": "taxcalc_mixed",
+              "object": "tax.calculation",
+              "currency": "gbp",
+              "tax_amount_exclusive": 2000,
+              "tax_amount_inclusive": 500,
+              "line_items": {
+                "object": "list",
+                "has_more": false,
+                "data": [
+                  { "id": "li_0", "object": "tax.calculation_line_item", "amount": 10000, "amount_tax": 2000, "quantity": 1, "reference": "0", "tax_behavior": "exclusive", "tax_code": "txcd_99999999" },
+                  { "id": "li_1", "object": "tax.calculation_line_item", "amount": 10500, "amount_tax": 500, "quantity": 1, "reference": "1", "tax_behavior": "inclusive", "tax_code": "txcd_99999999" }
+                ]
+              }
+            }
+            """)));
+        await harness.Provider.ConfigureAsync(CreateValidConfig());
+
+        var result = await harness.Provider.CalculateOrderTaxAsync(new TaxCalculationRequest
+        {
+            ShippingAddress = CreateAddress("GB", null, "SW1A 1AA", "London", "10 Downing St"),
+            CurrencyCode = "GBP",
+            PricesIncludeTax = true,
+            LineItems =
+            [
+                new TaxableLineItem { Sku = "NET", Name = "Net", Amount = 100m, Quantity = 1, PricesIncludeTax = false },
+                new TaxableLineItem { Sku = "GROSS", Name = "Gross", Amount = 105m, Quantity = 1 }
+            ]
+        });
+
+        var form = ParseFormBody(harness.Handler.Requests[0].Body);
+        form["line_items[0][tax_behavior]"].ShouldBe("exclusive");
+        form["line_items[1][tax_behavior]"].ShouldBe("inclusive");
+        result.Success.ShouldBeTrue(result.ErrorMessage);
+        result.TotalTax.ShouldBe(25m);
+        result.LineResults.Select(r => r.TaxAmount).ShouldBe([20m, 5m]);
+        result.LineResults.Select(r => r.TaxRate).ShouldBe([20m, 5m]);
+    }
+
+    [Fact]
     public async Task CalculateOrderTaxAsync_ForwardsShipFromDetailsAndRecognizedEuVatTaxId()
     {
         using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(

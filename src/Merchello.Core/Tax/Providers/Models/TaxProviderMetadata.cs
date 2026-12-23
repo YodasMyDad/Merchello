@@ -11,4 +11,11 @@ public record TaxProviderMetadata(
     bool SupportsRealTimeCalculation,
     bool RequiresApiCredentials,
     string? SetupInstructions = null,
-    string? IconSvg = null);
+    string? IconSvg = null)
+{
+    /// <summary>
+    /// True when one calculation can hold lines priced with tax and lines priced without it, marked by
+    /// <see cref="TaxableLineItem.PricesIncludeTax"/>. When false, such an order is sent with every line priced without tax.
+    /// </summary>
+    public bool SupportsMixedTaxInclusion { get; init; }
+}

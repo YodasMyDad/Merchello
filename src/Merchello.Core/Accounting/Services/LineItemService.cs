@@ -1,6 +1,7 @@
 using System.Globalization;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Factories;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
@@ -51,6 +52,7 @@ public class LineItemService(
                 newLineItem.Amount = sameLineItem.Amount;
                 newLineItem.FrozenUnitPrice = sameLineItem.FrozenUnitPrice;
                 newLineItem.PriceFrozenAtUtc = sameLineItem.PriceFrozenAtUtc;
+                newLineItem.CopyPricesIncludeTaxFrom(sameLineItem);
             }
 
             // Preserve fixed price-list override if the incoming line did not supply a newer override
@@ -157,6 +159,12 @@ public class LineItemService(
             .Where(d => !d.IsShippingDiscount() && !d.IsPaymentFeeDiscount())
             .ToList();
 
+        // Some lines are priced with tax and some without: the order counts as tax inclusive.
+        var mixedLines = productItems.HasMixedTaxBasis(parameters.PricesIncludeTax)
+            ? MixedTaxBasisLines.Create(lineItems, parameters.PricesIncludeTax, currencyService, currencyCode, parameters.RoundingMode)
+            : null;
+        var pricesIncludeTax = parameters.PricesIncludeTax || mixedLines != null;
+
         // Calculate subtotal from sellable items
         var subTotal = productItems.Sum(li =>
             currencyService.Round(li.Amount * li.Quantity, currencyCode));
@@ -180,7 +188,7 @@ public class LineItemService(
             li => Math.Max(0m, currencyService.Round(li.Amount * li.Quantity, currencyCode)));
         decimal totalDiscountAmount = 0;
         decimal beforeTaxDiscountOnly = 0;
-        foreach (var discount in beforeTaxDiscounts)
+        foreach (var discount in mixedLines == null ? beforeTaxDiscounts : [])
         {
             var discountAmount = discount.Amount; // Already negative for fixed amounts
             var (discountType, discountValue) = ExtractDiscountData(discount);
@@ -226,7 +234,7 @@ public class LineItemService(
 
         // Process after-tax discounts - these need reverse calculation
         // After-tax discounts are based on the after-tax total AFTER before-tax discounts are applied
-        foreach (var discount in afterTaxDiscounts)
+        foreach (var discount in mixedLines == null ? afterTaxDiscounts : [])
         {
             // Calculate what the after-tax discount amount should be
             // Pass the current total before-tax discount so after-tax is calculated on the remaining amount
@@ -262,6 +270,17 @@ public class LineItemService(
             totalDiscountAmount -= preTaxDiscount; // Subtract (makes it more negative)
         }
 
+        if (mixedLines != null)
+        {
+            var undiscounted = mixedLines.SumWithTax(mixedLines.GetTotal, parameters.RoundingMode);
+            var discounted = mixedLines.SumWithTax(mixedLines.GetDiscountedTotal, parameters.RoundingMode);
+            totalDiscountAmount = discounted - undiscounted;
+
+            // A provider's own tax on lines priced without it can differ by a rounding: charge what it returned.
+            subTotal = undiscounted - discounted +
+                       mixedLines.SumWithTax(mixedLines.GetDiscountedTotal, parameters.RoundingMode, parameters.ProviderTaxByLineItemId);
+        }
+
         // Apply non-tax-reducing credits (IPriceAdjuster Amount < 0 && !IsTaxable) after taxable discounts
         foreach (var discount in nonTaxReducingDiscounts)
         {
@@ -280,10 +299,12 @@ public class LineItemService(
         var linkedDiscounts = beforeTaxDiscounts
             .Where(d => !string.IsNullOrEmpty(d.DependantLineItemSku) || d.GetParentLineItemId().HasValue)
             .ToList();
-        var unlinkedBeforeTaxDiscountTotal = CalculateUnlinkedDiscountTotal(beforeTaxDiscounts, subTotal, currencyCode);
+        var unlinkedBeforeTaxDiscountTotal = mixedLines != null
+            ? 0m
+            : CalculateUnlinkedDiscountTotal(beforeTaxDiscounts, subTotal, currencyCode);
 
         var afterTaxDiscountContributions = CalculateAfterTaxDiscountContributions(
-            afterTaxDiscounts, productItems, taxableItems, subTotal, beforeTaxDiscountOnly, currencyCode, parameters.PricesIncludeTax);
+            mixedLines == null ? afterTaxDiscounts : [], productItems, taxableItems, subTotal, beforeTaxDiscountOnly, currencyCode, parameters.PricesIncludeTax);
 
         var totalTaxableAmount = taxableItems.Sum(li =>
             currencyService.Round(li.Amount * li.Quantity, currencyCode));
@@ -293,7 +314,9 @@ public class LineItemService(
         var taxableItemsInput = productItems.Select(lineItem =>
         {
             var itemTotal = currencyService.Round(lineItem.Amount * lineItem.Quantity, currencyCode);
-            var lineItemDiscount = CalculateLinkedDiscountForItem(linkedDiscounts, lineItem, currencyCode);
+            var lineItemDiscount = mixedLines != null
+                ? mixedLines.GetDiscountedTotal(lineItem) - mixedLines.GetTotal(lineItem)
+                : CalculateLinkedDiscountForItem(linkedDiscounts, lineItem, currencyCode);
             afterTaxDiscountContributions.TryGetValue(lineItem.Id, out var afterTaxContribution);
             decimal? itemHomeRate = null;
             if (lineItem.TaxGroupId.HasValue &&
@@ -313,7 +336,8 @@ public class LineItemService(
                 LinkedDiscount = lineItemDiscount,
                 AfterTaxDiscountContribution = afterTaxContribution,
                 Quantity = Math.Max(1, lineItem.Quantity),
-                HomeTaxRate = isItemTaxable ? itemHomeRate : null
+                HomeTaxRate = isItemTaxable ? itemHomeRate : null,
+                PricesIncludeTax = lineItem.GetPricesIncludeTax(parameters.PricesIncludeTax)
             };
         }).ToList();
 
@@ -373,7 +397,7 @@ public class LineItemService(
 
         // Use centralized tax calculation service (supports both NET exclusive and Gross tax-inclusive pricing)
         OrderTaxResult? orderTaxResult = null;
-        if (!isTaxExempt || parameters.PricesIncludeTax || parameters.ShippingPricesIncludeTax)
+        if (!isTaxExempt || pricesIncludeTax || parameters.ShippingPricesIncludeTax)
         {
             orderTaxResult = taxCalculationService.CalculateOrderTax(
                 new OrderTaxInput
@@ -388,7 +412,7 @@ public class LineItemService(
                     PaymentFeeAmount = effectivePaymentFee,
                     IsPaymentFeeTaxable = isPaymentFeeTaxable,
                     PaymentFeeTaxRate = paymentFeeTaxRate,
-                    PricesIncludeTax = parameters.PricesIncludeTax,
+                    PricesIncludeTax = pricesIncludeTax,
                     ShippingPricesIncludeTax = parameters.ShippingPricesIncludeTax,
                     EnableCrossBorderDynamicVat = parameters.EnableCrossBorderDynamicVat,
                     HomeTaxRate = parameters.HomeTaxRate,
@@ -401,9 +425,14 @@ public class LineItemService(
         decimal total;
         decimal reconciledTax;
         var effectiveShippingForResult = shippingAmount;
-        if (parameters.PricesIncludeTax || parameters.ShippingPricesIncludeTax)
+        if (pricesIncludeTax || parameters.ShippingPricesIncludeTax)
         {
             var grossDelta = orderTaxResult?.GrossSubtotalAdjustment ?? 0m;
+            if (mixedLines != null && isTaxExempt)
+            {
+                // Lines priced without tax: an exempt buyer does not pay the tax counted in the subtotal.
+                grossDelta += mixedLines.Lines.Sum(mixedLines.GetDiscountedTotal) - mixedLines.SumWithTax(mixedLines.GetDiscountedTotal, parameters.RoundingMode, parameters.ProviderTaxByLineItemId);
+            }
             var grossShippingDelta = orderTaxResult?.GrossShippingAdjustment ?? 0m;
             if (grossDelta != 0m)
             {
@@ -418,7 +447,7 @@ public class LineItemService(
             var exclusiveTaxToAdd = 0m;
             if (!isTaxExempt && orderTaxResult != null)
             {
-                exclusiveTaxToAdd += parameters.PricesIncludeTax
+                exclusiveTaxToAdd += pricesIncludeTax
                     ? orderTaxResult.PaymentFeeTax
                     : orderTaxResult.LineItemTax;
 
@@ -453,7 +482,7 @@ public class LineItemService(
             var totalWeight = taxableItemsInput.Sum(i =>
             {
                 var netDivisorRate = i.IsTaxable ? Math.Max(0m, i.HomeTaxRate ?? i.TaxRate) : 0m;
-                return parameters.PricesIncludeTax && netDivisorRate > 0m
+                return i.PricesIncludeTax == true && netDivisorRate > 0m
                     ? Math.Max(0m, i.ItemTotal) / (1m + (netDivisorRate / 100m))
                     : Math.Max(0m, i.ItemTotal);
             });
@@ -463,7 +492,7 @@ public class LineItemService(
                 {
                     var rate = i.IsTaxable ? Math.Max(0m, i.TaxRate) : 0m;
                     var netDivisorRate = i.IsTaxable ? Math.Max(0m, i.HomeTaxRate ?? i.TaxRate) : 0m;
-                    var weight = parameters.PricesIncludeTax && netDivisorRate > 0m
+                    var weight = i.PricesIncludeTax == true && netDivisorRate > 0m
                         ? Math.Max(0m, i.ItemTotal) / (1m + (netDivisorRate / 100m))
                         : Math.Max(0m, i.ItemTotal);
                     return sum + (weight * rate);

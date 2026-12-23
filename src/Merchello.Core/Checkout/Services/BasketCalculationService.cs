@@ -306,7 +306,8 @@ public class BasketCalculationService(
             taxableShippingCost,
             currencyService,
             currencyCode);
-        var (isTaxExempt, taxExemptionNumber) = await ResolveCustomerTaxExemptionAsync(basket, cancellationToken);
+        var (isTaxExempt, taxExemptionNumber) = await CustomerTaxExemption.ResolveAsync(
+            basket, customerService, storeSettingsService, cancellationToken);
         basket.IsTaxExempt = isTaxExempt;
         var effectiveNetTaxableShipping = isTaxExempt ? 0m : netTaxableShippingForProvider;
         var roundingMode = effectiveSettings.OrderRoundingMode;
@@ -357,14 +358,13 @@ public class BasketCalculationService(
             }
         }
 
-        var parsedPricesIncludeTaxOverride = false;
-        var hasPricesIncludeTaxOverride = protectedData.TryGetValue(Constants.ExtendedDataKeys.PricesIncludeTaxOverride, out var rawPricesIncludeTaxOverride) &&
-            bool.TryParse(rawPricesIncludeTaxOverride, out parsedPricesIncludeTaxOverride);
-        var pricesIncludeTax = hasPricesIncludeTaxOverride
-            ? parsedPricesIncludeTaxOverride
-            : (basket.MarketId.HasValue
-                ? basket.PricesIncludeTax
-                : effectiveSettings.PricesIncludeTax);
+        // Lines without a record of their own, such as add-ons, are priced like the market or store. In a basket saved
+        // before lines had records, they follow what was set for the whole basket.
+        var defaultPricesIncludeTax = basket.LineItems.HasOwnTaxBasis() && (activeMarket != null || !basket.MarketId.HasValue)
+            ? activeMarket?.PricesIncludeTax ?? effectiveSettings.PricesIncludeTax
+            : basket.ReadPricesIncludeTaxOverride() ??
+              (basket.MarketId.HasValue ? basket.PricesIncludeTax : effectiveSettings.PricesIncludeTax);
+        var pricesIncludeTax = basket.LineItems.AlignPricesIncludeTax(defaultPricesIncludeTax);
 
         // Honor active Market.ShippingPricesIncludeTax and snapshot onto basket
         var shippingPricesIncludeTax = effectiveSettings.ShippingPricesIncludeTax;
@@ -395,7 +395,8 @@ public class BasketCalculationService(
             basket.LineItems,
             currencyService,
             currencyCode,
-            pricesIncludeTax);
+            pricesIncludeTax,
+            roundingMode);
 
         Dictionary<Guid, decimal>? homeTaxRatesByGroup = null;
         decimal? homeTaxRate = null;
@@ -502,6 +503,16 @@ public class BasketCalculationService(
                     TaxCalculationSource = taxSource,
                     CurrencyCode = currencyCode,
                     LineItems = providerLineItems,
+                    RebuildLineItems = isTaxExempt || !basket.LineItems.HasMixedTaxBasis(pricesIncludeTax)
+                        ? null
+                        : lineResults =>
+                        {
+                            ApplyProviderLineResultsToLineItems(basket.LineItems, lineResults);
+                            var rebuilt = LineItemTaxCalculationExtensions.BuildDiscountedTaxableLineItems(basket.LineItems, currencyService, currencyCode, pricesIncludeTax, roundingMode);
+                            return stripHomeVatForExternalProvider && pricesIncludeTax
+                                ? StripEmbeddedHomeVatFromTaxableLineItems(rebuilt, homeTaxRatesByGroup, homeTaxRate, currencyCode)
+                                : rebuilt;
+                        },
                     ShippingAmount = providerShippingAmount,
                     CustomerId = basket.CustomerId,
                     CustomerEmail = basket.BillingAddress.Email,
@@ -528,7 +539,11 @@ public class BasketCalculationService(
 
         if (!orchestrationResult.UseCentralizedCalculation && orchestrationResult.ProviderResult != null)
         {
-            ApplyProviderLineResultsToLineItems(basket.LineItems, orchestrationResult.ProviderResult.LineResults);
+            // An exempt buyer's lines keep our own rates: prices with and without tax are compared with them.
+            if (!isTaxExempt || !basket.LineItems.HasMixedTaxBasis(pricesIncludeTax))
+            {
+                ApplyProviderLineResultsToLineItems(basket.LineItems, orchestrationResult.ProviderResult.LineResults);
+            }
 
             // Keep centralized discount/subtotal/gross-VAT-stripping logic, while tax total is provider-authoritative.
             // Pass EnableCrossBorderDynamicVat=false so centralized TaxCalculationService never strips shipping VAT
@@ -536,6 +551,9 @@ public class BasketCalculationService(
             var baseResult = lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
             {
                 LineItems = basket.LineItems,
+                ProviderTaxByLineItemId = isTaxExempt
+                    ? null
+                    : ProviderLineTaxes.ByLineItemId(basket.LineItems, orchestrationResult.ProviderResult.LineResults),
                 ShippingAmount = shippingCost,
                 TaxableShippingAmount = isTaxExempt && !shippingPricesIncludeTax ? 0m : taxableShippingCost,
                 CurrencyCode = currencyCode,
@@ -826,11 +844,11 @@ public class BasketCalculationService(
                         .ToList();
                     var totalProductValue = basket.LineItems
                         .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
-                        .Sum(li => Math.Max(0m, li.Amount * li.Quantity));
+                        .Sum(li => Math.Max(0m, li.ToContainerAmount(li.Amount * li.Quantity, pricesIncludeTax)));
 
                     if (taxableLines.Count > 0 && totalProductValue > 0m)
                     {
-                        var weightedRate = taxableLines.Sum(li => Math.Max(0m, li.Amount * li.Quantity) * li.TaxRate) / totalProductValue;
+                        var weightedRate = taxableLines.Sum(li => Math.Max(0m, li.ToContainerAmount(li.Amount * li.Quantity, pricesIncludeTax)) * li.TaxRate) / totalProductValue;
                         if (weightedRate > 0m)
                         {
                             taxDelta = pricesIncludeTax
@@ -982,71 +1000,6 @@ public class BasketCalculationService(
         return includesTax;
     }
 
-    private async Task<(bool IsTaxExempt, string? TaxExemptionNumber)> ResolveCustomerTaxExemptionAsync(
-        Basket basket,
-        CancellationToken cancellationToken)
-    {
-        var protectedData = basket.GetProtectedExtendedData();
-        if (protectedData.TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var rawExempt) &&
-            bool.TryParse(rawExempt, out var parsedExempt))
-        {
-            return (parsedExempt, null);
-        }
-
-        if (customerService == null || !basket.CustomerId.HasValue || basket.CustomerId.Value == Guid.Empty)
-        {
-            return (false, null);
-        }
-
-        // Enforce GuestCheckoutPolicy.GuestOnly consistently with InvoiceService: physical baskets
-        // under GuestOnly never apply ambient Umbraco member TaxExempt status.
-        if (storeSettingsService != null && !protectedData.ContainsKey(Constants.ExtendedDataKeys.DraftOrderId))
-        {
-            var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
-            if (runtimeSettings.Checkout.GuestCheckoutPolicy == GuestCheckoutPolicy.GuestOnly &&
-                !HasDigitalOrSubscriptionLineItems(basket))
-            {
-                return (false, null);
-            }
-        }
-
-        var customer = await customerService.GetByIdAsync(basket.CustomerId.Value, cancellationToken);
-        if (customer == null || !customer.TaxExempt || !customer.MemberKey.HasValue)
-        {
-            return (false, null);
-        }
-
-        return (true, string.IsNullOrWhiteSpace(customer.TaxExemptionNumber)
-            ? null
-            : customer.TaxExemptionNumber.Trim());
-    }
-
-    private static bool HasDigitalOrSubscriptionLineItems(Basket basket)
-    {
-        foreach (var lineItem in basket.LineItems)
-        {
-            if (IsBooleanExtendedFlag(lineItem, Constants.ExtendedDataKeys.IsSubscription) ||
-                IsBooleanExtendedFlag(lineItem, "IsDigital"))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool IsBooleanExtendedFlag(LineItem lineItem, string key)
-    {
-        if (!lineItem.ExtendedData.TryGetValue(key, out var value))
-        {
-            return false;
-        }
-
-        var unwrapped = value.UnwrapJsonElement();
-        return unwrapped is true ||
-               (unwrapped is string s && bool.TryParse(s, out var parsed) && parsed);
-    }
-
     private List<TaxableLineItem> StripEmbeddedHomeVatFromTaxableLineItems(
         List<TaxableLineItem> items,
         IReadOnlyDictionary<Guid, decimal>? homeTaxRatesByGroup,
@@ -1057,7 +1010,7 @@ public class BasketCalculationService(
         foreach (var item in items)
         {
             var unitAmount = item.Amount;
-            if (item.IsTaxable && unitAmount > 0m)
+            if (item.IsTaxable && item.PricesIncludeTax != false && unitAmount > 0m)
             {
                 decimal? rate = null;
                 if (item.TaxGroupId.HasValue &&
@@ -1086,7 +1039,8 @@ public class BasketCalculationService(
                 Quantity = item.Quantity,
                 TaxGroupId = item.TaxGroupId,
                 TaxCode = item.TaxCode,
-                IsTaxable = item.IsTaxable
+                IsTaxable = item.IsTaxable,
+                PricesIncludeTax = false
             });
         }
 
@@ -1120,7 +1074,7 @@ public class BasketCalculationService(
             var rate = li.IsTaxable && li.TaxGroupId.HasValue && homeTaxRatesByGroup.TryGetValue(li.TaxGroupId.Value, out var groupRate)
                 ? Math.Max(0m, groupRate)
                 : 0m;
-            var weight = pricesIncludeTax && rate > 0m
+            var weight = li.GetPricesIncludeTax(pricesIncludeTax) && rate > 0m
                 ? lineTotal / (1m + (rate / 100m))
                 : lineTotal;
             totalWeight += weight;

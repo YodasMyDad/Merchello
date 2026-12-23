@@ -1,5 +1,7 @@
 using System.Globalization;
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Factories;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
@@ -833,7 +835,9 @@ public class DraftOrderService(
             var storeCurrencyCode = !string.IsNullOrWhiteSpace(draft.StoreCurrencyCode)
                 ? draft.StoreCurrencyCode
                 : runtimeSettings?.Merchello.StoreCurrencyCode ?? settings.Value.StoreCurrencyCode;
-            var pricesIncludeTax = runtimeSettings?.Merchello.PricesIncludeTax ?? false;
+            // The quote keeps the tax basis it was priced in, even when the store setting changed since.
+            var calculationLines = BuildCalculationLines(draft);
+            var pricesIncludeTax = calculationLines.AlignPricesIncludeTax(runtimeSettings?.Merchello.PricesIncludeTax ?? false);
 
             // Lock presentment-to-store FX rate before mutating customer, inventory, or invoice state
             decimal? fxRate = null;
@@ -862,6 +866,14 @@ public class DraftOrderService(
                 !isMultiCurrency
                     ? presentmentAmount
                     : currencyService.Round(presentmentAmount * fxRate!.Value, storeCurrencyCode);
+
+            // The amounts the quote does not store: the subtotal after discount and VAT stripping, and the shipping charged.
+            var quotedTotals = await CalculateTotalsAsync(
+                draft,
+                calculationLines,
+                (await ResolveStoreDefaultsAsync(ct)).DefaultCountry,
+                pricesIncludeTax,
+                ct);
 
             // Resolve store-scoped default warehouse for lines that do not specify one (short read scope)
             var defaultWarehouseId = draft.LineItems.FirstOrDefault(li => li.WarehouseId.HasValue)?.WarehouseId
@@ -1114,7 +1126,12 @@ public class DraftOrderService(
                             invoice.StoreCurrencyCode = storeCurrencyCode;
                             invoice.PricesIncludeTax = pricesIncludeTax;
                             invoice.Discount = trackedDraft.DiscountAmount;
-                            invoice.AdjustedSubTotal = Math.Max(0m, currencyService.Round(trackedDraft.SubTotal - trackedDraft.DiscountAmount, trackedDraft.CurrencyCode));
+                            // Settings or rates may have changed since the quote. The quote always wins, so use the
+                            // recalculated parts only when they add up to it.
+                            var totalsMatchQuote = quotedTotals.Total == trackedDraft.Total && quotedTotals.SubTotal == trackedDraft.SubTotal;
+                            invoice.AdjustedSubTotal = totalsMatchQuote
+                                ? quotedTotals.AdjustedSubTotal
+                                : Math.Max(0m, currencyService.Round(trackedDraft.SubTotal - trackedDraft.DiscountAmount, trackedDraft.CurrencyCode));
                             invoice.PricingExchangeRate = fxRate;
                             invoice.PricingExchangeRateSource = fxSource;
                             invoice.PricingExchangeRateTimestampUtc = fxTimestampUtc;
@@ -1184,6 +1201,9 @@ public class DraftOrderService(
                                     anyBackordered ? OrderStatus.AwaitingStock : OrderStatus.Pending);
                                 order.StoreId = invoice.StoreId;
 
+                                // Under gross pricing an exempt line stays taxable at its home rate, so a later edit
+                                // can still strip the VAT inside its price.
+                                var keepTaxOnLines = !trackedDraft.TaxExempt || pricesIncludeTax;
                                 foreach (var item in group)
                                 {
                                     var li = LineItemFactory.CreateCustomLineItem(
@@ -1193,11 +1213,12 @@ public class DraftOrderService(
                                         item.UnitPrice,
                                         item.Cost,
                                         item.Quantity,
-                                        item.IsTaxable && !trackedDraft.TaxExempt,
-                                        trackedDraft.TaxExempt ? 0m : item.TaxRate);
+                                        item.IsTaxable && keepTaxOnLines,
+                                        keepTaxOnLines ? item.TaxRate : 0m);
                                     li.ProductId = item.ProductId;
                                     li.LineItemType = item.LineItemType;
                                     li.TaxGroupId = item.TaxGroupId;
+                                    li.CopyPricesIncludeTaxFrom(item);
                                     li.AmountInStoreCurrency = ConvertToStoreCurrency(item.UnitPrice);
                                     if (item.TaxGroupId.HasValue)
                                     {
@@ -1226,6 +1247,20 @@ public class DraftOrderService(
                                 }
 
                                 orders.Add(order);
+                            }
+
+                            if (totalsMatchQuote)
+                            {
+                                InvoiceTaxShippingHelper.ReconcileOrderShippingCosts(
+                                    orders,
+                                    orders.Select(o => o.ShippingCost).ToList(),
+                                    quotedTotals.Shipping,
+                                    trackedDraft.CurrencyCode,
+                                    currencyService);
+                                foreach (var order in orders)
+                                {
+                                    order.ShippingCostInStoreCurrency = ConvertToStoreCurrency(order.ShippingCost);
+                                }
                             }
 
                             invoice.Orders = orders;
@@ -1981,23 +2016,12 @@ public class DraftOrderService(
         string defaultCountry,
         CancellationToken ct)
     {
-        var countryCode = !string.IsNullOrWhiteSpace(draft.ShippingAddress.CountryCode)
-            ? draft.ShippingAddress.CountryCode!
-            : !string.IsNullOrWhiteSpace(draft.BillingAddress.CountryCode)
-                ? draft.BillingAddress.CountryCode!
-                : defaultCountry;
-        var regionCode = draft.ShippingAddress.CountyState?.RegionCode ?? draft.BillingAddress.CountyState?.RegionCode;
+        var (countryCode, regionCode) = ResolveTaxDestination(draft, defaultCountry);
 
         var runtime = storeSettingsService != null
             ? await storeSettingsService.GetRuntimeSettingsAsync(ct)
             : null;
         var pricesIncludeTax = runtime?.Merchello.PricesIncludeTax ?? false;
-        var shippingPricesIncludeTax = runtime?.Merchello.ShippingPricesIncludeTax ?? false;
-        var roundingMode = runtime?.Merchello.OrderRoundingMode ?? Core.Settings.Models.OrderRoundingMode.Default;
-        var enableCrossBorderDynamicVat = runtime?.Merchello.EnableCrossBorderDynamicVat ?? false;
-        var homeCountry = !string.IsNullOrWhiteSpace(runtime?.Merchello.HomeTaxCountryCode)
-            ? runtime!.Merchello.HomeTaxCountryCode!
-            : defaultCountry;
 
         // Hydrate product tax groups, costs, SKUs, and fulfilling warehouses in a single read scope for any catalog-backed line items.
         var catalogProductIds = incomingItems
@@ -2162,7 +2186,6 @@ public class DraftOrderService(
                 : null;
         }
 
-        var calcItems = new List<LineItem>();
         for (var i = 0; i < incomingItems.Count; i++)
         {
             var dtoItem = incomingItems[i];
@@ -2216,12 +2239,37 @@ public class DraftOrderService(
                 effectiveSku,
                 dtoItem.LineItemType,
                 i);
+            entity.ExtendedData[Constants.ExtendedDataKeys.LinePricesIncludeTax] = pricesIncludeTax;
             draft.LineItems.Add(entity);
+        }
 
+        var totals = await CalculateTotalsAsync(draft, BuildCalculationLines(draft), defaultCountry, pricesIncludeTax, ct);
+        draft.SubTotal = totals.SubTotal;
+        draft.Tax = draft.TaxExempt ? 0m : totals.Tax;
+        draft.Total = totals.Total;
+
+        return digitalProductIds;
+    }
+
+    private static (string CountryCode, string? RegionCode) ResolveTaxDestination(DraftOrder draft, string defaultCountry)
+    {
+        var countryCode = !string.IsNullOrWhiteSpace(draft.ShippingAddress.CountryCode)
+            ? draft.ShippingAddress.CountryCode!
+            : !string.IsNullOrWhiteSpace(draft.BillingAddress.CountryCode)
+                ? draft.BillingAddress.CountryCode!
+                : defaultCountry;
+        return (countryCode, draft.ShippingAddress.CountyState?.RegionCode ?? draft.BillingAddress.CountyState?.RegionCode);
+    }
+
+    private List<LineItem> BuildCalculationLines(DraftOrder draft)
+    {
+        var calcItems = new List<LineItem>(draft.LineItems.Count + 1);
+        foreach (var entity in draft.LineItems.OrderBy(li => li.SortOrder))
+        {
             var calcItem = LineItemFactory.CreateCustomLineItem(
                 Guid.Empty,
                 entity.Name,
-                entity.Sku ?? $"DRAFT-{i + 1}",
+                entity.Sku ?? $"DRAFT-{entity.SortOrder + 1}",
                 entity.UnitPrice,
                 entity.Cost,
                 entity.Quantity,
@@ -2230,6 +2278,7 @@ public class DraftOrderService(
             calcItem.Id = entity.Id;
             calcItem.LineItemType = entity.LineItemType;
             calcItem.TaxGroupId = entity.TaxGroupId;
+            calcItem.CopyPricesIncludeTaxFrom(entity);
             calcItems.Add(calcItem);
         }
 
@@ -2240,6 +2289,27 @@ public class DraftOrderService(
                 "DRAFT-DISC",
                 -draft.DiscountAmount));
         }
+
+        return calcItems;
+    }
+
+    private async Task<CalculateLineItemsResult> CalculateTotalsAsync(
+        DraftOrder draft,
+        List<LineItem> calcItems,
+        string defaultCountry,
+        bool pricesIncludeTax,
+        CancellationToken ct)
+    {
+        var (countryCode, regionCode) = ResolveTaxDestination(draft, defaultCountry);
+        var runtime = storeSettingsService != null
+            ? await storeSettingsService.GetRuntimeSettingsAsync(ct)
+            : null;
+        var shippingPricesIncludeTax = runtime?.Merchello.ShippingPricesIncludeTax ?? false;
+        var roundingMode = runtime?.Merchello.OrderRoundingMode ?? Core.Settings.Models.OrderRoundingMode.Default;
+        var enableCrossBorderDynamicVat = runtime?.Merchello.EnableCrossBorderDynamicVat ?? false;
+        var homeCountry = !string.IsNullOrWhiteSpace(runtime?.Merchello.HomeTaxCountryCode)
+            ? runtime!.Merchello.HomeTaxCountryCode!
+            : defaultCountry;
 
         Dictionary<Guid, decimal>? homeTaxRatesByGroup = null;
         decimal? homeTaxRate = null;
@@ -2264,7 +2334,7 @@ public class DraftOrderService(
             ? shippingTaxConfig.Rate
             : null;
 
-        var totals = lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
+        return lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
         {
             LineItems = calcItems,
             ShippingAmount = draft.ShippingAmount,
@@ -2279,12 +2349,6 @@ public class DraftOrderService(
             HomeTaxRate = homeTaxRate,
             HomeTaxRatesByGroup = homeTaxRatesByGroup
         });
-
-        draft.SubTotal = totals.SubTotal;
-        draft.Tax = draft.TaxExempt ? 0m : totals.Tax;
-        draft.Total = totals.Total;
-
-        return digitalProductIds;
     }
 
     private async Task<(bool Success, string? FailureReason)> ReserveDraftInventoryAsync(

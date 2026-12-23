@@ -2,6 +2,7 @@ using System.Net;
 using System.Reflection;
 using System.Text;
 using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Email.Helpers;
@@ -354,6 +355,7 @@ public class CustomEmailCopyRenderer(
             .ToList();
 
         var invoiceCulture = LineItemDisplayExtensions.ResolveCultureOrInvariant(invoice.Culture);
+        var prices = ShownLinePrices.For(invoice, currencyService, currencyCode);
 
         if (parentItems.Count > 0)
         {
@@ -370,7 +372,7 @@ public class CustomEmailCopyRenderer(
             foreach (var item in parentItems)
             {
                 var addons = allLineItems.Where(li => li.IsAddonLinkedToParent(item)).ToList();
-                var lineTotal = (item.Amount * item.Quantity) + addons.Sum(a => a.Amount * a.Quantity);
+                var lineTotal = prices.LineTotal(item) + addons.Sum(prices.LineTotal);
                 var displayName = item.GetProductRootName();
                 if (string.IsNullOrWhiteSpace(displayName))
                 {
@@ -394,7 +396,7 @@ public class CustomEmailCopyRenderer(
                 {
                     var addonName = string.IsNullOrWhiteSpace(addon.Name) ? (addon.Sku ?? "Add-on") : addon.Name;
                     var addonAmountPrefix = addon.Amount >= 0 ? "+" : "-";
-                    var addonAmount = Math.Abs(addon.Amount);
+                    var addonAmount = Math.Abs(prices.UnitPrice(addon));
                     sb.AppendLine(
                         $"          <div style=\"font-size: 12px; color: #666; margin-top: 2px;\">{HtmlEncode(addonName)} ({addonAmountPrefix}{HtmlEncode(FormatMoney(addonAmount, currencyCode, symbol))})</div>");
                 }
@@ -413,10 +415,10 @@ public class CustomEmailCopyRenderer(
         sb.AppendLine("<mj-section padding=\"10px 20px\">");
         sb.AppendLine("  <mj-column>");
         sb.AppendLine("    <mj-table>");
-        sb.AppendLine($"      <tr><td style=\"padding: 4px 0;\">Subtotal</td><td style=\"padding: 4px 0; text-align: right;\">{HtmlEncode(FormatMoney(invoice.SubTotal, currencyCode, symbol))}</td></tr>");
-        if (invoice.Discount > 0m)
+        sb.AppendLine($"      <tr><td style=\"padding: 4px 0;\">Subtotal</td><td style=\"padding: 4px 0; text-align: right;\">{HtmlEncode(FormatMoney(prices.SubTotal, currencyCode, symbol))}</td></tr>");
+        if (prices.Discount > 0m)
         {
-            sb.AppendLine($"      <tr><td style=\"padding: 4px 0;\">Discount</td><td style=\"padding: 4px 0; text-align: right;\">-{HtmlEncode(FormatMoney(invoice.Discount, currencyCode, symbol))}</td></tr>");
+            sb.AppendLine($"      <tr><td style=\"padding: 4px 0;\">Discount</td><td style=\"padding: 4px 0; text-align: right;\">-{HtmlEncode(FormatMoney(prices.Discount, currencyCode, symbol))}</td></tr>");
         }
         if (shippingTotal > 0m)
         {

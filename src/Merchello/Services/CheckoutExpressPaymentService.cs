@@ -3754,9 +3754,7 @@ public class CheckoutExpressPaymentService(
             : null;
         var effectiveSettings = runtimeSettings?.Merchello ?? settings.Value;
         var roundingMode = effectiveSettings.OrderRoundingMode;
-        var pricesIncludeTax = basket.MarketId.HasValue
-            ? basket.PricesIncludeTax
-            : (basket.PricesIncludeTax || effectiveSettings.PricesIncludeTax);
+        var pricesIncludeTax = basket.GetPricesIncludeTax(effectiveSettings.PricesIncludeTax);
         var shippingPricesIncludeTax = InvoiceTaxShippingHelper.ResolveBasketShippingPricesIncludeTax(basket, effectiveSettings);
         var enableCrossBorderDynamicVat = effectiveSettings.EnableCrossBorderDynamicVat;
         var (isTaxExempt, taxExemptionNumber) = await ResolveExpressTaxExemptionAsync(basket, cancellationToken);
@@ -3843,7 +3841,7 @@ public class CheckoutExpressPaymentService(
                     var weightedNumerator = 0m;
                     foreach (var item in convertedItems.Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon or LineItemType.GiftCard))
                     {
-                        var lineGross = item.Amount * item.Quantity;
+                        var lineGross = item.ToContainerAmount(item.Amount * item.Quantity, pricesIncludeTax);
                         weightedDenominator += lineGross;
                         if (item.LineItemType != LineItemType.GiftCard &&
                             item.TaxGroupId.HasValue &&
@@ -3879,7 +3877,8 @@ public class CheckoutExpressPaymentService(
                 convertedItems,
                 currencyService,
                 presentmentCurrency,
-                pricesIncludeTax);
+                pricesIncludeTax,
+                roundingMode);
             var netTaxableShippingForProvider = LineItemTaxCalculationExtensions.CalculateNetTaxableShipping(
                 convertedItems,
                 presentmentShipping,
@@ -3928,6 +3927,16 @@ public class CheckoutExpressPaymentService(
                     TaxCalculationSource = effectiveSettings.TaxCalculationSource,
                     CurrencyCode = presentmentCurrency,
                     LineItems = providerLineItems,
+                    RebuildLineItems = isTaxExempt || !convertedItems.HasMixedTaxBasis(pricesIncludeTax)
+                        ? null
+                        : lineResults =>
+                        {
+                            ApplyProviderLineResultsToLineItems(convertedItems, lineResults);
+                            var rebuilt = LineItemTaxCalculationExtensions.BuildDiscountedTaxableLineItems(convertedItems, currencyService, presentmentCurrency, pricesIncludeTax, roundingMode);
+                            return stripHomeVatForExternalProvider && pricesIncludeTax
+                                ? StripEmbeddedHomeVatFromTaxableLineItems(rebuilt, homeTaxRatesByGroup, homeTaxRate, presentmentCurrency)
+                                : rebuilt;
+                        },
                     ShippingAmount = providerShippingAmount,
                     CustomerId = basket.CustomerId,
                     CustomerEmail = basket.BillingAddress?.Email,
@@ -3946,11 +3955,18 @@ public class CheckoutExpressPaymentService(
                 !orchestrationResult.UseCentralizedCalculation &&
                 orchestrationResult.ProviderResult != null)
             {
-                ApplyProviderLineResultsToLineItems(convertedItems, orchestrationResult.ProviderResult.LineResults);
+                // An exempt buyer's lines keep our own rates: prices with and without tax are compared with them.
+                if (!isTaxExempt || !convertedItems.HasMixedTaxBasis(pricesIncludeTax))
+                {
+                    ApplyProviderLineResultsToLineItems(convertedItems, orchestrationResult.ProviderResult.LineResults);
+                }
 
                 var baseResult = lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
                 {
                     LineItems = convertedItems,
+                    ProviderTaxByLineItemId = isTaxExempt
+                        ? null
+                        : ProviderLineTaxes.ByLineItemId(convertedItems, orchestrationResult.ProviderResult.LineResults),
                     ShippingAmount = presentmentShipping,
                     TaxableShippingAmount = isTaxExempt && !shippingPricesIncludeTax ? 0m : presentmentTaxableShipping,
                     CurrencyCode = presentmentCurrency,
@@ -4799,7 +4815,7 @@ public class CheckoutExpressPaymentService(
         foreach (var item in items)
         {
             var unitAmount = item.Amount;
-            if (item.IsTaxable && unitAmount > 0m)
+            if (item.IsTaxable && item.PricesIncludeTax != false && unitAmount > 0m)
             {
                 decimal? rate = null;
                 if (item.TaxGroupId.HasValue &&
@@ -4828,7 +4844,8 @@ public class CheckoutExpressPaymentService(
                 Quantity = item.Quantity,
                 TaxGroupId = item.TaxGroupId,
                 TaxCode = item.TaxCode,
-                IsTaxable = item.IsTaxable
+                IsTaxable = item.IsTaxable,
+                PricesIncludeTax = false
             });
         }
 
@@ -4862,7 +4879,7 @@ public class CheckoutExpressPaymentService(
             var rate = li.IsTaxable && li.TaxGroupId.HasValue && homeTaxRatesByGroup.TryGetValue(li.TaxGroupId.Value, out var groupRate)
                 ? Math.Max(0m, groupRate)
                 : 0m;
-            var weight = pricesIncludeTax && rate > 0m
+            var weight = li.GetPricesIncludeTax(pricesIncludeTax) && rate > 0m
                 ? lineTotal / (1m + (rate / 100m))
                 : lineTotal;
             totalWeight += weight;

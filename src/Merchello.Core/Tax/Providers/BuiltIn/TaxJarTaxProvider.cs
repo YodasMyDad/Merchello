@@ -370,7 +370,7 @@ public class TaxJarTaxProvider(
             }
 
             var unitPrice = item.Amount;
-            if (request.PricesIncludeTax)
+            if (item.PricesIncludeTax ?? request.PricesIncludeTax)
             {
                 decimal? embeddedRate = null;
                 if (item.TaxGroupId.HasValue &&
@@ -988,7 +988,7 @@ public class TaxJarTaxProvider(
                        request.HomeTaxRatesByGroup.TryGetValue(item.TaxGroupId.Value, out var groupRate)
                 ? Math.Max(0m, groupRate)
                 : 0m;
-            var weight = request.PricesIncludeTax && rate > 0m
+            var weight = (item.PricesIncludeTax ?? request.PricesIncludeTax) && rate > 0m
                 ? lineTotal / (1m + (rate / 100m))
                 : lineTotal;
             totalWeight += weight;

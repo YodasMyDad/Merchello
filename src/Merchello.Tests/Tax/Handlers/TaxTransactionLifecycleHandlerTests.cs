@@ -25,6 +25,7 @@ using Merchello.Core.Tax.Providers.Interfaces;
 using Merchello.Core.Tax.Providers.Models;
 using Merchello.Core.Warehouses.Models;
 using Merchello.Core.Warehouses.Services.Interfaces;
+using Merchello.Tests.Checkout;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -1043,6 +1044,53 @@ public class TaxTransactionLifecycleHandlerTests : IClassFixture<ServiceTestFixt
     private sealed class DisposableAction(Action onDispose) : IDisposable
     {
         public void Dispose() => onDispose();
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task PaymentCreated_PricesWithAndWithoutTax_CommitsEveryLineWithoutTax(bool storePricesIncludeTax, bool listPricesIncludeTax)
+    {
+        using var store = await MixedTaxBasisStore.CreateAsync(
+            _fixture,
+            "GBP",
+            storePricesIncludeTax,
+            listPricesIncludeTax,
+            listPrice: listPricesIncludeTax ? 120m : 100m,
+            storePrice: storePricesIncludeTax ? 105m : 100m);
+        var invoice = await store.CheckOutAsync(await store.FillBasketAsync(store.Buyer, 2, 1));
+        await using (var db = _fixture.CreateDbContext())
+        {
+            var stored = await db.Invoices.SingleAsync(i => i.Id == invoice.Id);
+            stored.ExtendedData = new Dictionary<string, object>(stored.ExtendedData)
+            {
+                [Constants.ExtendedDataKeys.TaxProviderAlias] = "stripe-tax",
+                [Constants.ExtendedDataKeys.TaxProviderTransactionId] = "taxcalc_mixed"
+            };
+            await db.SaveChangesAsync();
+        }
+
+        var lifecycleProvider = new StubLifecycleTaxProvider("stripe-tax", recordedTxId: "tax_mixed");
+        var payments = new Mock<IPaymentService>();
+        payments
+            .Setup(x => x.GetInvoicePaymentStatusAsync(invoice.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(InvoicePaymentStatus.Paid);
+        var handler = new TaxTransactionLifecycleHandler(
+            _invoiceService,
+            payments.Object,
+            CreateProviderManagerMock(lifecycleProvider).Object,
+            _scopeProvider,
+            _currencyService,
+            NullLogger<TaxTransactionLifecycleHandler>.Instance);
+
+        await handler.HandleAsync(
+            new PaymentCreatedNotification(new Payment { Id = Guid.NewGuid(), InvoiceId = invoice.Id, Amount = 345m, PaymentSuccess = true, PaymentType = PaymentType.Payment }),
+            CancellationToken.None);
+
+        var lines = lifecycleProvider.CommitRequests.ShouldHaveSingleItem().LineItems;
+        lines.Select(li => (li.Sku, li.Quantity, li.UnitPrice, li.TaxAmount)).ShouldBe(
+            [(store.ListProduct.Sku!, 2, 100m, 40m), (store.StoreProduct.Sku!, 1, 100m, 5m)],
+            ignoreOrder: true);
     }
 
     private sealed class StubLifecycleTaxProvider(

@@ -1,3 +1,7 @@
+using System.Text.Json;
+using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Helpers;
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Notifications;
@@ -1264,7 +1268,39 @@ public class WebhookNotificationHandler(
 
     #region Rich Payload Builders
 
-    private static object BuildOrderPayload(Accounting.Models.Order order) => new
+    /// <summary>
+    /// Adds what a receiver needs when an invoice holds prices with and without tax: whether <c>Amount</c> includes tax,
+    /// and the prices as the invoice's totals show them. Other invoices leave these fields out.
+    /// </summary>
+    private static object AddDisplayPrices(
+        object linePayload,
+        Accounting.Models.LineItem line,
+        Accounting.Models.Invoice? invoice,
+        ShownLinePrices? prices)
+    {
+        if (invoice == null || prices is not { IsMixed: true })
+        {
+            return linePayload;
+        }
+
+        var isDiscount = line.LineItemType == LineItemType.Discount;
+        var payload = JsonSerializer.SerializeToNode(linePayload, JsonSerializerOptions.Web)!.AsObject();
+        if (!isDiscount)
+        {
+            payload["pricesIncludeTax"] = line.GetPricesIncludeTax(invoice.PricesIncludeTax);
+        }
+
+        payload["displayAmount"] = isDiscount ? prices.DiscountAmount(line, line.Amount) : prices.UnitPrice(line);
+        payload["displayLineTotal"] = isDiscount
+            ? prices.DiscountAmount(line, line.Amount * line.Quantity)
+            : prices.LineTotal(line);
+        return payload;
+    }
+
+    private static object BuildOrderPayload(Accounting.Models.Order order) =>
+        BuildOrderPayload(order, order.Invoice == null ? null : ShownLinePrices.For(order.Invoice, null, knownLines: order.LineItems));
+
+    private static object BuildOrderPayload(Accounting.Models.Order order, ShownLinePrices? prices) => new
     {
         order.Id,
         order.InvoiceId,
@@ -1286,7 +1322,7 @@ public class WebhookNotificationHandler(
         order.CancellationReason,
         order.DateCreated,
         order.DateUpdated,
-        LineItems = order.LineItems?.Select(li => new
+        LineItems = order.LineItems?.Select(li => AddDisplayPrices(new
         {
             li.Id,
             li.ProductId,
@@ -1299,7 +1335,7 @@ public class WebhookNotificationHandler(
             li.TaxRate,
             li.IsTaxable,
             LineItemType = li.LineItemType.ToString()
-        }).ToList() ?? [],
+        }, li, order.Invoice, prices)).ToList() ?? [],
         Shipments = order.Shipments?.Select(s => new
         {
             s.Id,
@@ -1332,7 +1368,10 @@ public class WebhookNotificationHandler(
         LineItemCount = order.LineItems?.Sum(li => li.Quantity) ?? 0
     };
 
-    private static object BuildInvoicePayload(Accounting.Models.Invoice invoice) => new
+    private static object BuildInvoicePayload(Accounting.Models.Invoice invoice) =>
+        BuildInvoicePayload(invoice, ShownLinePrices.For(invoice, null));
+
+    private static object BuildInvoicePayload(Accounting.Models.Invoice invoice, ShownLinePrices prices) => new
     {
         invoice.Id,
         invoice.InvoiceNumber,
@@ -1375,7 +1414,7 @@ public class WebhookNotificationHandler(
             StatusName = o.Status.ToString(),
             FulfillmentType = o.FulfillmentType.ToString(),
             o.ShippingCost,
-            LineItems = o.LineItems?.Select(li => new
+            LineItems = o.LineItems?.Select(li => AddDisplayPrices(new
             {
                 li.Id,
                 li.ProductId,
@@ -1385,7 +1424,7 @@ public class WebhookNotificationHandler(
                 li.Amount,
                 li.TaxRate,
                 LineItemType = li.LineItemType.ToString()
-            }).ToList() ?? []
+            }, li, invoice, prices)).ToList() ?? []
         }).ToList() ?? [],
         invoice.DateCreated,
         invoice.DateUpdated

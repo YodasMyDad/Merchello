@@ -64,6 +64,29 @@ public class PaymentSessionCheckTotalsTests(ServiceTestFixture fixture) : IClass
     }
 
     [Fact]
+    public async Task AForeignCurrencyOrder_PassesUntilItReallyChanges()
+    {
+        fixture.SetExchangeRate("USD", "EUR", 0.8612m);
+        fixture.SetExchangeRate("EUR", "USD", 1m / 0.8612m);
+        await _shopper.StartCheckoutAsync("EUR", price: 10.05m);
+        await _shopper.ChangeQuantityAsync(5);
+
+        var session = await _shopper.OpenPaymentFormAsync();
+        session.Success.ShouldBeTrue(session.ErrorMessage);
+        var invoice = await _shopper.LoadAsync(session.InvoiceId!.Value);
+        // Rounding each unit to EUR moves the invoice almost 3 cents away from the basket's 50.25 USD.
+        (invoice.CurrencyCode, invoice.Total, invoice.TotalInStoreCurrency).ShouldBe(("EUR", 43.30m, 50.28m));
+
+        var reopened = await _shopper.OpenPaymentFormAsync();
+        reopened.InvoiceId.ShouldBe(session.InvoiceId);
+        await _shopper.SaveAddressAsync();
+        (await _shopper.CheckAsync(reopened)).IsCurrent.ShouldBeTrue();
+
+        await _shopper.ChangeQuantityAsync(4);
+        (await _shopper.CheckAsync(reopened)).IsCurrent.ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task ADraftOrderPaymentLink_PassesTheCheck_AndIsProtectedWhileItsPaymentIsInFlight()
     {
         var builder = fixture.CreateDataBuilder();

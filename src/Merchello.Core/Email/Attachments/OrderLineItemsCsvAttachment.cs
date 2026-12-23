@@ -1,3 +1,4 @@
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Email.Interfaces;
 using Merchello.Core.Email.Models;
@@ -63,13 +64,15 @@ public class OrderLineItemsCsvAttachment(
 
             // Build rows (excluding discount lines from item rows; summarize order subtotal + shipping accurately)
             var itemLines = order.LineItems.Where(li => li.LineItemType != LineItemType.Discount).ToList();
+            var prices = invoice == null ? null : ShownLinePrices.For(invoice, currencyService, currencyCode, itemLines);
+            decimal LineTotal(LineItem item) => prices?.LineTotal(item) ?? item.Amount * item.Quantity;
             var rows = itemLines.Select(item => new[]
             {
                 item.Sku ?? "",
                 item.Name ?? "Unknown Item",
                 item.Quantity.ToString(),
-                CsvAttachmentHelper.FormatCurrency(item.Amount, currencySymbol, decimalPlaces),
-                CsvAttachmentHelper.FormatCurrency(item.Amount * item.Quantity, currencySymbol, decimalPlaces),
+                CsvAttachmentHelper.FormatCurrency(prices?.UnitPrice(item) ?? item.Amount, currencySymbol, decimalPlaces),
+                CsvAttachmentHelper.FormatCurrency(LineTotal(item), currencySymbol, decimalPlaces),
                 currencyCode,
                 CsvAttachmentHelper.FormatNumber(item.TaxRate, 2),
                 item.IsTaxable ? "Yes" : "No"
@@ -78,8 +81,8 @@ public class OrderLineItemsCsvAttachment(
             // Add summary row reflecting this order's total (for split-warehouse multi-order invoices, use order items + shipping)
             var isMultiOrderInvoice = invoice?.Orders is { Count: > 1 };
             var summaryTotal = isMultiOrderInvoice
-                ? itemLines.Sum(i => i.Amount * i.Quantity) + order.ShippingCost
-                : (invoice?.Total ?? (itemLines.Sum(i => i.Amount * i.Quantity) + order.ShippingCost));
+                ? itemLines.Sum(LineTotal) + order.ShippingCost
+                : (invoice?.Total ?? (itemLines.Sum(LineTotal) + order.ShippingCost));
             var summaryLabel = isMultiOrderInvoice ? "Order Subtotal + Shipping:" : "Order Total:";
 
             rows.Add([]);  // Empty row

@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Locality.Models;
@@ -35,13 +36,7 @@ internal static class CheckoutInvoicePricingParityHelper
             return null;
         }
 
-        var invoiceFeeInStore = invoice.PaymentFeeInStoreCurrency ?? 0m;
-        var basketFeeInStore = pricedBasket.PaymentFee ?? 0m;
-        var invoiceDiscountInStore = invoice.DiscountInStoreCurrency ?? 0m;
-        return Math.Abs(invoiceFeeInStore - basketFeeInStore) > 0.01m ||
-               Math.Abs(invoiceDiscountInStore - pricedBasket.Discount) > 0.02m
-            ? PricingMismatchMessage
-            : null;
+        return BasketInvoiceAmountComparer.FeeAndDiscountMatch(pricedBasket, invoice) ? null : PricingMismatchMessage;
     }
 
     /// <summary>
@@ -102,21 +97,16 @@ internal static class CheckoutInvoicePricingParityHelper
             }
         }
 
-        // If the basket was modified/recalculated after this invoice was created, require store-currency
-        // tax and total parity (allowing small FX rounding tolerance) so stale invoices cannot be charged.
+        // If the basket was modified/recalculated after this invoice was created, require the same amounts
+        // (allowing only currency rounding) so stale invoices cannot be charged.
         var isDraftLocked = currentBasket.GetProtectedExtendedData().ContainsKey(Core.Constants.ExtendedDataKeys.DraftOrderId);
         if (!isDraftLocked &&
             currentBasket.DateUpdated > invoice.DateCreated &&
             currentBasket.LineItems.Count > 0 &&
-            (currentBasket.SubTotal > 0m || currentBasket.Total > 0m))
+            (currentBasket.SubTotal > 0m || currentBasket.Total > 0m) &&
+            !BasketInvoiceAmountComparer.AmountsMatch(currentBasket, invoice))
         {
-            var invoiceTaxInStore = invoice.TaxInStoreCurrency ?? invoice.Tax;
-            var invoiceTotalInStore = invoice.TotalInStoreCurrency ?? invoice.Total;
-            if (Math.Abs(invoiceTaxInStore - currentBasket.Tax) > 0.02m ||
-                Math.Abs(invoiceTotalInStore - currentBasket.Total) > 0.02m)
-            {
-                return AddressOrTotalsChangedMessage;
-            }
+            return AddressOrTotalsChangedMessage;
         }
 
         return null;

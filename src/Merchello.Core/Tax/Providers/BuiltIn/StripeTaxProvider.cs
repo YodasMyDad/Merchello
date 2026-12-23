@@ -121,7 +121,10 @@ public class StripeTaxProvider(
             5. Click **Test Provider** to verify your API key, confirm your Stripe Tax status is `active`, and check active tax registrations.
             """,
         IconSvg: ProviderBrandLogoCatalog.Stripe
-    );
+    )
+    {
+        SupportsMixedTaxInclusion = true
+    };
 
     /// <inheritdoc />
     public override ValueTask<IEnumerable<ProviderConfigurationField>> GetConfigurationFieldsAsync(
@@ -347,7 +350,7 @@ public class StripeTaxProvider(
                 ? ResolveMappedTaxCode(config, item.TaxGroupId) ?? explicitTaxCode ?? config.DefaultTaxCode
                 : NonTaxableTaxCodeValue;
 
-            var lineTaxBehavior = request.PricesIncludeTax ? InclusiveTaxBehaviorValue : ExclusiveTaxBehaviorValue;
+            var lineTaxBehavior = item.PricesIncludeTax ?? request.PricesIncludeTax ? InclusiveTaxBehaviorValue : ExclusiveTaxBehaviorValue;
             stripeLineItems.Add(new CalculationLineItemOptions
             {
                 Amount = lineAmountMinorUnits,
@@ -1082,7 +1085,10 @@ public class StripeTaxProvider(
                 responseCurrency)
             : 0m;
 
-        var totalTaxMinorUnits = (request.PricesIncludeTax || request.ShippingPricesIncludeTax)
+        var hasInclusiveAmounts = request.PricesIncludeTax ||
+                                  request.ShippingPricesIncludeTax ||
+                                  request.LineItems.Any(li => li.PricesIncludeTax == true);
+        var totalTaxMinorUnits = hasInclusiveAmounts
             ? calculation.TaxAmountExclusive + calculation.TaxAmountInclusive
             : calculation.TaxAmountExclusive;
         var totalTax = _currencyService.Round(

@@ -100,8 +100,8 @@
   <mj-column>
     @Html.Mjml().Heading(isLocalPickup ? "Items Ready for Pickup" : "Items in This Shipment", level: 2)
     @(mjml != null
-        ? mjml.LineItemsTable(shipment.LineItems, invoice?.CurrencyCode, invoice?.CurrencySymbol, isGift, invoice?.Culture)
-        : Html.Mjml().LineItemsTable(shipment.LineItems, invoice?.CurrencyCode, invoice?.CurrencySymbol))
+        ? mjml.InvoiceLineItemsTable(shipment.LineItems, invoice, isGift, invoice?.Culture)
+        : Html.Mjml().InvoiceLineItemsTable(shipment.LineItems, invoice))
   </mj-column>
 </mj-section>
 }

@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Text.Json;
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
@@ -464,7 +465,7 @@ public class SubscriptionCheckoutHandler(
             var taxIncludedInRenewalAmount = false;
             if (line.IsTaxable && baseRecurringUnitAmount > 0m)
             {
-                if (invoice.PricesIncludeTax)
+                if (line.GetPricesIncludeTax(invoice.PricesIncludeTax))
                 {
                     var embeddedHomeRate = line.TaxGroupId.HasValue &&
                                            homeTaxRatesByGroup != null &&

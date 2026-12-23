@@ -234,6 +234,7 @@ public class DraftOrderCheckoutController(
             li.ProductId = item.ProductId;
             li.LineItemType = item.LineItemType;
             li.TaxGroupId = item.TaxGroupId;
+            li.CopyPricesIncludeTaxFrom(item);
             if (isMultiCurrency)
             {
                 li.PresentmentUnitPriceOverride = item.UnitPrice;

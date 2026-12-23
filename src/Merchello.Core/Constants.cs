@@ -114,6 +114,11 @@ public static class Constants
         public const string VariantName = "VariantName";
         public const string SelectedOptions = "SelectedOptions";
 
+        /// <summary>
+        /// On a checkout invoice: a hash of the basket it was made from. Lets an unchanged basket be recognised exactly.
+        /// </summary>
+        public const string CheckoutBasketHash = "CheckoutBasketHash";
+
         // Tax
         public const string TaxGroupId = "TaxGroupId";
         public const string TaxGroupName = "TaxGroupName";
@@ -123,6 +128,21 @@ public static class Constants
         public const string EffectiveShippingTaxRate = "EffectiveShippingTaxRate";
         public const string TaxProviderAlias = "TaxProviderAlias";
         public const string PricesIncludeTaxOverride = "PricesIncludeTaxOverride";
+
+        /// <summary>
+        /// On a line item: whether that line's price includes tax. Read it with <c>LineItem.GetPricesIncludeTax</c>.
+        /// </summary>
+        public const string LinePricesIncludeTax = "LinePricesIncludeTax";
+
+        /// <summary>
+        /// On a fixed order discount: the amount that was entered, kept while the invoice counts in other terms.
+        /// </summary>
+        public const string DiscountEnteredAmount = "DiscountEnteredAmount";
+
+        /// <summary>
+        /// On a fixed order discount: whether <see cref="DiscountEnteredAmount"/> comes off the price with tax.
+        /// </summary>
+        public const string DiscountEnteredIncludesTax = "DiscountEnteredIncludesTax";
         public const string ShippingPricesIncludeTaxOverride = "ShippingPricesIncludeTaxOverride";
         public const string TaxProviderTransactionId = "TaxProviderTransactionId";
         public const string TaxProviderRecordedTransactionId = "TaxProviderRecordedTransactionId";

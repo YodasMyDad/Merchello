@@ -1,4 +1,5 @@
 using System.Globalization;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Email.Interfaces;
 using Merchello.Core.Email.Models;
@@ -110,6 +111,7 @@ public class InvoiceSavedPdfAttachment(
                         ? currencyService.GetCurrency(currencyCode).Symbol
                         : store.CurrencySymbol ?? "$");
 
+                var prices = ShownLinePrices.For(invoice, currencyService, currencyCode);
                 if (invoice.Orders != null)
                 {
                     foreach (var order in invoice.Orders)
@@ -123,8 +125,8 @@ public class InvoiceSavedPdfAttachment(
                                 item.Name ?? "Unknown Item",
                                 item.Sku ?? "",
                                 item.Quantity.ToString(CultureInfo.InvariantCulture),
-                                FormatCurrency(item.Amount, currencySymbol, currencyCode),
-                                FormatCurrency(item.Amount * item.Quantity, currencySymbol, currencyCode)
+                                FormatCurrency(prices.UnitPrice(item), currencySymbol, currencyCode),
+                                FormatCurrency(prices.LineTotal(item), currencySymbol, currencyCode)
                             ]);
                         }
                     }
@@ -137,7 +139,7 @@ public class InvoiceSavedPdfAttachment(
                 var totalsX = page.Width.Point - pdfService.Margins.Right - 150;
 
                 pdfService.DrawText(graphics, "Subtotal:", totalsX, yPosition);
-                pdfService.DrawText(graphics, FormatCurrency(invoice.SubTotal, currencySymbol, currencyCode), totalsX + 80, yPosition);
+                pdfService.DrawText(graphics, FormatCurrency(prices.SubTotal, currencySymbol, currencyCode), totalsX + 80, yPosition);
                 yPosition += 18;
 
                 var totalShippingCost = invoice.Orders?.Sum(o => o.ShippingCost) ?? 0m;
@@ -148,10 +150,10 @@ public class InvoiceSavedPdfAttachment(
                     yPosition += 18;
                 }
 
-                if (invoice.Discount > 0)
+                if (prices.Discount > 0)
                 {
                     pdfService.DrawText(graphics, "Discount:", totalsX, yPosition);
-                    pdfService.DrawText(graphics, $"-{FormatCurrency(invoice.Discount, currencySymbol, currencyCode)}", totalsX + 80, yPosition);
+                    pdfService.DrawText(graphics, $"-{FormatCurrency(prices.Discount, currencySymbol, currencyCode)}", totalsX + 80, yPosition);
                     yPosition += 18;
                 }
 

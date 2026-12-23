@@ -46,7 +46,7 @@ On `AddProductToOrderDto`, `SelectionKey` (`"so:{guid}"` or `"dyn:{provider}:{se
 
 1. **Order grouping (`IOrderGroupingStrategyResolver`):** Virtual basket assigns warehouse/shipping groups for added products.
 2. **Shipping (`IShippingService`, `IShippingProviderManager`):** Resolves options and applies `OrderShippingUpdates`.
-3. **Discounts (`IDiscountEngine`, `IDiscountService`):** Evaluates `OrderDiscountCodes` and manual line/order discounts.
+3. **Discounts (`IDiscountEngine`, `IDiscountService`):** Evaluates `OrderDiscountCodes` and manual line/order discounts. When an added or removed product changes whether the invoice counts with tax, a fixed order discount is converted so it is worth the same. The entered amount is kept, so undoing the edit gives the first total again.
 4. **Tax (`ITaxOrchestrationService`, `ITaxService`, `ITaxProviderManager`):** Preserves `ProductRoot.TaxGroupId`, resolves product/shipping tax config, calls external tax providers with `AllowEstimate = false` (fails closed if unavailable).
 5. **Totals (`ILineItemService`, `ICurrencyService`):** Recalculates `SubTotal`, `Discount`, `AdjustedSubTotal`, `Tax`, and `Total`.
 6. **Stock (`IInventoryService`):** Increases/additions verify `GetAvailableStockAsync()` and reserve units; decreases/removals release reserved stock unless `ShouldReturnToStock = false`.

@@ -72,6 +72,8 @@ public class OrderConfirmationService(
         decimal totalShipping = 0;
         var hasDigitalLineItems = false;
 
+        var prices = ShownLinePrices.For(invoice, currencyService, currencyCode);
+
         if (invoice.Orders != null)
         {
             foreach (var order in invoice.Orders)
@@ -94,7 +96,9 @@ public class OrderConfirmationService(
 
                     lineItemProductNames[li.Id] = li.GetProductRootName() ?? li.Name ?? string.Empty;
 
-                    var lineTotal = li.Quantity * li.Amount;
+                    var isDiscount = li.LineItemType == LineItemType.Discount;
+                    var unitPrice = isDiscount ? prices.DiscountAmount(li, li.Amount) : prices.UnitPrice(li);
+                    var lineTotal = isDiscount ? prices.DiscountAmount(li, li.Quantity * li.Amount) : prices.LineTotal(li);
                     var imageUrl = li.ExtendedData?.GetValueOrDefault("ImageUrl").UnwrapJsonElement()?.ToString();
                     var productRootName = li.GetProductRootName();
                     var customProps = li.GetCustomProperties();
@@ -145,17 +149,17 @@ public class OrderConfirmationService(
                         ProductRootName = productRootName,
                         SelectedOptions = selectedOptions,
                         Quantity = li.Quantity,
-                        UnitPrice = li.Amount,
+                        UnitPrice = unitPrice,
                         LineTotal = lineTotal,
-                        FormattedUnitPrice = currencyService.FormatAmount(li.Amount, currencyCode),
+                        FormattedUnitPrice = currencyService.FormatAmount(unitPrice, currencyCode),
                         FormattedLineTotal = currencyService.FormatAmount(lineTotal, currencyCode),
-                        DisplayUnitPrice = li.Amount,
+                        DisplayUnitPrice = unitPrice,
                         DisplayLineTotal = lineTotal,
-                        FormattedDisplayUnitPrice = currencyService.FormatAmount(li.Amount, currencyCode),
+                        FormattedDisplayUnitPrice = currencyService.FormatAmount(unitPrice, currencyCode),
                         FormattedDisplayLineTotal = currencyService.FormatAmount(lineTotal, currencyCode),
-                        DisplayUnitPriceWithAddons = li.Amount,
+                        DisplayUnitPriceWithAddons = unitPrice,
                         DisplayLineTotalWithAddons = lineTotal,
-                        FormattedDisplayUnitPriceWithAddons = currencyService.FormatAmount(li.Amount, currencyCode),
+                        FormattedDisplayUnitPriceWithAddons = currencyService.FormatAmount(unitPrice, currencyCode),
                         FormattedDisplayLineTotalWithAddons = currencyService.FormatAmount(lineTotal, currencyCode),
                         TaxRate = li.TaxRate,
                         IsTaxable = li.IsTaxable,
@@ -330,9 +334,9 @@ public class OrderConfirmationService(
 
         var isTaxExempt = InvoiceTaxShippingHelper.IsInvoiceTaxExempt(invoice);
         var paymentFee = invoice.PaymentFee ?? 0m;
-        var effectiveSubTotal = invoice.SubTotal;
-        var effectiveDiscount = invoice.Discount;
-        if (isTaxExempt && invoice.PricesIncludeTax && invoice.AdjustedSubTotal < invoice.SubTotal)
+        var effectiveSubTotal = prices.SubTotal;
+        var effectiveDiscount = prices.Discount;
+        if (!prices.IsMixed && isTaxExempt && invoice.PricesIncludeTax && invoice.AdjustedSubTotal < invoice.SubTotal)
         {
             var allInvoiceLines = (invoice.Orders ?? []).SelectMany(o => o.LineItems ?? []).ToList();
             var rawShippingDiscount = allInvoiceLines

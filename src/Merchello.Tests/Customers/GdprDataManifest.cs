@@ -263,11 +263,11 @@ internal static class GdprDataManifest
          "Shopify:ProductCategory Shopify:RequiresShipping Shopify:Tags Shopify:Type Shopify:Vendor " +
          "Merchello:AddonOptionsJson Merchello:OptionTypeMapJson Merchello:RootExtendedDataJson Stripe:PriceId PayPal:PlanId Braintree:PlanId",
             "Product settings. On an invoice, every key that starts with Shopify: is removed."),
-        ("AdjustedOrderShippingCost AppliedPriceAdjustments ApplyAfterTax DiscountCategory DiscountCode DiscountId DiscountName DiscountValue " +
-         "DiscountValueType EffectiveShippingTaxRate IsNonTaxReducingDiscount IsTaxExempt MerchelloAutoAddedByUpsellRule MerchelloUpsellImpressions " +
+        ("AdjustedOrderShippingCost AppliedPriceAdjustments ApplyAfterTax DiscountCategory DiscountCode DiscountEnteredAmount DiscountEnteredIncludesTax DiscountId DiscountName DiscountValue " +
+         "DiscountValueType EffectiveShippingTaxRate IsNonTaxReducingDiscount IsTaxExempt LinePricesIncludeTax MerchelloAutoAddedByUpsellRule MerchelloUpsellImpressions " +
          "PaymentFeeMethodAlias PaymentFeeProviderAlias PostTaxAdjustmentsAmount PresentmentPriceOverrideCurrency PriceAdjusterAlias " +
          "PromotionalDiscountValue PromotionalDiscountValueType RawOrderShippingCost Reason ShippingPricesIncludeTax ShippingPricesIncludeTaxOverride " +
-         "TaxGroupId TaxGroupName VisibleToCustomer TaxableShippingDiscountAmount DiscountRewardType IsGoogleAutoDiscount GoogleAutoDiscountOfferId " +
+         "CheckoutBasketHash TaxGroupId TaxGroupName VisibleToCustomer TaxableShippingDiscountAmount DiscountRewardType IsGoogleAutoDiscount GoogleAutoDiscountOfferId " +
          "GoogleAutoDiscountCode Shopify:LineitemDiscount Shopify:LineitemFulfillmentStatus",
             "How the price was worked out, part of the financial record."),
         ("TaxEstimationReason TaxIsEstimated TaxProviderAlias TaxProviderAmendmentSequence TaxProviderCommittedAtUtc TaxProviderCommittedFingerprint " +
@@ -329,6 +329,7 @@ internal static class GdprDataManifest
     /// </summary>
     public static readonly (string Write, string Reason)[] UnknownKeys =
     [
+        ("Merchello.Core/Accounting/Extensions/LineItemTaxBasisExtensions.cs: key", "Copies the entered discount amount and its tax basis, both listed under how the price was worked out."),
         ("Merchello.Core/Accounting/Services/InvoiceService.cs: key", "Copies the values a payment session brings along."),
         ("Merchello.Core/Accounting/Services/InvoiceService.cs: kv.Key", "Copies from the draft of the same invoice."),
         ("Merchello.Core/Accounting/Services/LineItemService.cs: extendedDataEntry.Key", "Copies from another line of the same basket."),

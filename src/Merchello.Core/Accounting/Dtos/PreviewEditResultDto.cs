@@ -38,6 +38,11 @@ public class PreviewEditResultDto
     public decimal Tax { get; set; }
 
     /// <summary>
+    /// Whether <see cref="SubTotal"/> and <see cref="DiscountTotal"/> include tax. True as soon as one item's price does.
+    /// </summary>
+    public bool PricesIncludeTax { get; set; }
+
+    /// <summary>
     /// Grand total (AdjustedSubTotal + Tax + ShippingTotal)
     /// </summary>
     public decimal Total { get; set; }

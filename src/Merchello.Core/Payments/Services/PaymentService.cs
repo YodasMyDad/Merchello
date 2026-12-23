@@ -4940,7 +4940,7 @@ public class PaymentService(
             decimal netLine;
             decimal lineTax;
             decimal grossLine;
-            if (invoice.PricesIncludeTax)
+            if (li.GetPricesIncludeTax(invoice.PricesIncludeTax))
             {
                 grossLine = rawLine;
                 netLine = rate > 0m
@@ -5049,9 +5049,12 @@ public class PaymentService(
                 discountRate = 0m;
             }
 
+            var discountIncludesTax = li.IsPaymentFeeDiscount()
+                ? invoice.PricesIncludeTax
+                : FindLinkedDiscountTarget(li, productLikeItems)?.GetPricesIncludeTax(invoice.PricesIncludeTax) ?? invoice.PricesIncludeTax;
             decimal discountGross;
             decimal discountTax;
-            if (invoice.PricesIncludeTax || li.NeedsAfterTaxReverseCalculation())
+            if (discountIncludesTax || li.NeedsAfterTaxReverseCalculation())
             {
                 discountGross = -rawDiscountAbs;
                 var discountNet = discountRate > 0m

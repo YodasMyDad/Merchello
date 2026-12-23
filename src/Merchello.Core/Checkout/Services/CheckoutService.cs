@@ -3001,8 +3001,7 @@ public class CheckoutService(
                             if (shippingCountryChanged)
                             {
                                 var effectiveSettings = await GetEffectiveSettingsAsync(cancellationToken);
-                                updatedBasket.MarketId = null;
-                                updatedBasket.PricesIncludeTax = effectiveSettings.PricesIncludeTax;
+                                BasketPricingContextHelper.ClearMarket(updatedBasket, effectiveSettings.PricesIncludeTax);
                             }
 
                             pricesChanged = await RefreshBasketLineItemPricesAsync(
@@ -3337,8 +3336,7 @@ public class CheckoutService(
                     if (shippingCountryChangedFull)
                     {
                         var effectiveSettings = await GetEffectiveSettingsAsync(cancellationToken);
-                        fullUpdatedBasket.MarketId = null;
-                        fullUpdatedBasket.PricesIncludeTax = effectiveSettings.PricesIncludeTax;
+                        BasketPricingContextHelper.ClearMarket(fullUpdatedBasket, effectiveSettings.PricesIncludeTax);
                     }
 
                     await RefreshBasketLineItemPricesAsync(
@@ -4326,8 +4324,7 @@ public class CheckoutService(
                     if (shippingCountryChangedInit)
                     {
                         var effectiveSettingsInit = await GetEffectiveSettingsAsync(cancellationToken);
-                        updatedBasket.MarketId = null;
-                        updatedBasket.PricesIncludeTax = effectiveSettingsInit.PricesIncludeTax;
+                        BasketPricingContextHelper.ClearMarket(updatedBasket, effectiveSettingsInit.PricesIncludeTax);
                     }
 
                     await RefreshBasketLineItemPricesAsync(
@@ -4893,8 +4890,7 @@ public class CheckoutService(
                 if (countryChanged && !isDraftLocked)
                 {
                     var effectiveSettings = await GetEffectiveSettingsAsync(cancellationToken);
-                    updatedBasket.MarketId = null;
-                    updatedBasket.PricesIncludeTax = effectiveSettings.PricesIncludeTax;
+                    BasketPricingContextHelper.ClearMarket(updatedBasket, effectiveSettings.PricesIncludeTax);
                     await RefreshBasketLineItemPricesAsync(
                         updatedBasket,
                         cancellationToken,
@@ -5549,65 +5545,17 @@ public class CheckoutService(
             customProps,
             ct);
 
+        BasketPricingContextHelper.KeepTaxBasisOfPricedLines(basket, effectiveSettings.PricesIncludeTax);
         if (!deferBasketContextUpdate)
         {
-            var otherProductItems = basket.LineItems
-                .Where(li => li.Id != lineItem.Id &&
-                             li.LineItemType == LineItemType.Product &&
-                             li.ProductId.HasValue &&
-                             li.ProductId.Value != Guid.Empty)
-                .ToList();
-
-            var hasMixedContextConflict = otherProductItems.Count > 0 &&
-                (resolved.MarketId.HasValue || resolved.PriceListId.HasValue) &&
-                basket.GetProtectedExtendedData().ContainsKey(Constants.ExtendedDataKeys.PricesIncludeTaxOverride) &&
-                basket.PricesIncludeTax != resolved.PricesIncludeTax;
-
-            if (hasMixedContextConflict)
-            {
-                var allResolved = new List<ResolvedProductPrice> { resolved };
-                var otherIds = otherProductItems.Select(li => li.ProductId!.Value).Distinct().ToList();
-                var otherProducts = (await productService.GetVariantsByIds(otherIds, ct)).ToDictionary(p => p.Id);
-                foreach (var other in otherProductItems)
-                {
-                    otherProducts.TryGetValue(other.ProductId!.Value, out var otherProduct);
-                    var otherSale = otherProduct?.GetEffectiveSalePricing();
-                    var otherProps = CustomAndProtectedPropertiesExtensions.DeserializeStringDictionary(other.CustomPropertiesJson);
-                    var otherResolved = await ResolveUnitPriceCoreAsync(
-                        other.ProductId.Value,
-                        other.Sku ?? otherProduct?.Sku,
-                        otherSale?.EffectivePrice ?? other.Amount,
-                        otherSale?.CompareAtPrice,
-                        storeCurrency,
-                        targetCurrency,
-                        Math.Max(1, other.Quantity),
-                        resolvedCountry,
-                        effectiveMarketId,
-                        segmentIds,
-                        memberGroupKeys,
-                        memberGroupNames,
-                        effectiveSettings.PricesIncludeTax,
-                        otherProps,
-                        ct);
-                    allResolved.Add(otherResolved);
-                }
-
-                BasketPricingContextHelper.ApplyDeterministicBasketContext(
-                    basket,
-                    allResolved,
-                    effectiveSettings.PricesIncludeTax,
-                    allowExplicitCountryReset: !string.IsNullOrWhiteSpace(resolvedCountry) && (forceCountryResolution || isRefresh));
-            }
-            else
-            {
-                BasketPricingContextHelper.ApplyDeterministicBasketContext(
-                    basket,
-                    [resolved],
-                    effectiveSettings.PricesIncludeTax,
-                    allowExplicitCountryReset: !string.IsNullOrWhiteSpace(resolvedCountry) && (forceCountryResolution || isRefresh));
-            }
+            BasketPricingContextHelper.ApplyDeterministicBasketContext(
+                basket,
+                [resolved],
+                effectiveSettings.PricesIncludeTax,
+                allowExplicitCountryReset: !string.IsNullOrWhiteSpace(resolvedCountry) && (forceCountryResolution || isRefresh));
         }
 
+        var pricesIncludeTax = resolved.PricesIncludeTax;
         decimal? resolvedPresentmentToStoreRate = null;
         if (resolved.IsFixedPresentmentOverride &&
             string.Equals(resolved.CurrencyCode, targetCurrency, StringComparison.OrdinalIgnoreCase))
@@ -5637,6 +5585,11 @@ public class CheckoutService(
                     lineItem.PresentmentUnitPriceOverride = null;
                     lineItem.PriceListId = null;
                     lineItem.ExtendedData.Remove(Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency);
+                    if (resolved.PriceListId.HasValue)
+                    {
+                        // The line keeps its catalogue price, not the price list's.
+                        pricesIncludeTax = effectiveSettings.PricesIncludeTax;
+                    }
                 }
             }
         }
@@ -5648,11 +5601,17 @@ public class CheckoutService(
                 lineItem.PriceListId = null;
                 lineItem.ExtendedData.Remove(Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency);
             }
-            else if (!lineItem.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency) &&
-                     !string.IsNullOrWhiteSpace(targetCurrency))
+            else
             {
-                lineItem.ExtendedData[Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency] = targetCurrency;
+                // The line keeps the fixed price it came with.
+                pricesIncludeTax = lineItem.GetPricesIncludeTax(pricesIncludeTax);
+                if (!lineItem.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency) &&
+                    !string.IsNullOrWhiteSpace(targetCurrency))
+                {
+                    lineItem.ExtendedData[Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency] = targetCurrency;
+                }
             }
+
             if (string.Equals(resolved.CurrencyCode, storeCurrency, StringComparison.OrdinalIgnoreCase) &&
                 !string.Equals(resolved.Source, "LiveExchangeRate", StringComparison.OrdinalIgnoreCase))
             {
@@ -5665,13 +5624,23 @@ public class CheckoutService(
             }
         }
 
+        lineItem.SetPricesIncludeTax(pricesIncludeTax);
+        if (isRefresh)
+        {
+            // Add-on prices come from the catalogue, so they follow the market or store again.
+            foreach (var addon in basket.LineItems.Where(li => li.IsAddonLinkedToParent(lineItem)))
+            {
+                addon.ExtendedData.Remove(Constants.ExtendedDataKeys.LinePricesIncludeTax);
+            }
+        }
+
         await ApplySellingPlanPricingToLineItemAsync(
             lineItem,
             storeCurrency,
             targetCurrency,
             resolvedPresentmentToStoreRate,
             storePricesIncludeTax: effectiveSettings.PricesIncludeTax,
-            targetPricesIncludeTax: resolved.PricesIncludeTax,
+            targetPricesIncludeTax: pricesIncludeTax,
             homeTaxCountryCode: homeTaxCountryCode,
             destinationCountryCode: resolvedCountry,
             destinationRegionCode: basket.ShippingAddress?.CountyState?.RegionCode,
@@ -6324,8 +6293,7 @@ public class CheckoutService(
             }
         }
 
-        basket.MarketId = null;
-        basket.PricesIncludeTax = effectiveSettings.PricesIncludeTax;
+        BasketPricingContextHelper.ClearMarket(basket, effectiveSettings.PricesIncludeTax);
         var protectedData = basket.GetProtectedExtendedData();
         var clearedOverride = protectedData.Remove(Constants.ExtendedDataKeys.PricesIncludeTaxOverride);
         clearedOverride |= protectedData.Remove(Constants.ExtendedDataKeys.ShippingPricesIncludeTaxOverride);
@@ -6409,6 +6377,7 @@ public class CheckoutService(
             var prevAmount = li.Amount;
             var prevOverride = li.PresentmentUnitPriceOverride;
             var prevPriceListId = li.PriceListId;
+            var prevLinePricesIncludeTax = li.GetPricesIncludeTax(prevPricesIncludeTax);
             var prevIsSubscription = li.IsSubscriptionLine();
             var prevSellingPlanId = li.GetSellingPlanId();
             var prevSellingPlanDiscount = li.GetSellingPlanDiscount();
@@ -6459,6 +6428,7 @@ public class CheckoutService(
             if (li.Amount != prevAmount ||
                 li.PresentmentUnitPriceOverride != prevOverride ||
                 li.PriceListId != prevPriceListId ||
+                li.GetPricesIncludeTax(prevPricesIncludeTax) != prevLinePricesIncludeTax ||
                 li.IsSubscriptionLine() != prevIsSubscription ||
                 li.GetSellingPlanId() != prevSellingPlanId ||
                 li.GetSellingPlanDiscount() != prevSellingPlanDiscount ||

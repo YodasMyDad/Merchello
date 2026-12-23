@@ -3351,7 +3351,7 @@ public class ReturnService(
                 : currencyService.Round(li.Amount * li.Quantity, invoice.CurrencyCode);
 
             decimal paidLineTotal;
-            if (invoice.PricesIncludeTax)
+            if (li.GetPricesIncludeTax(invoice.PricesIncludeTax))
             {
                 // Under gross pricing + B2B TaxExempt, strip embedded home VAT (net = Round(gross / (1 + rate))).
                 // When line TaxRate was zeroed on tax-exempt lines, resolve per-line home VAT rates via ITaxService
@@ -3534,7 +3534,7 @@ public class ReturnService(
                 QuantityOrdered = li.Quantity,
                 QuantityAlreadyReturned = alreadyReturned,
                 QuantityReturnable = itemEligible ? returnableQty : 0,
-                UnitPrice = li.Amount,
+                UnitPrice = li.ToContainerAmount(li.Amount, invoice.PricesIncludeTax, currencyService, invoice.CurrencyCode),
                 EffectiveRefundableUnitAmount = effectiveUnitRefund,
                 NetLineTotal = netLineTotal,
                 AlreadyReturnedRefundAmount = alreadyReturnedRefund,

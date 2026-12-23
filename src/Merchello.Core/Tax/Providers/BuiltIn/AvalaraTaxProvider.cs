@@ -77,7 +77,10 @@ public class AvalaraTaxProvider(
             5. Click **Test Provider** to verify your credentials and confirm the configured company code is active.
             """,
         IconSvg: ProviderBrandLogoCatalog.Avalara
-    );
+    )
+    {
+        SupportsMixedTaxInclusion = true
+    };
 
     public override ValueTask<IEnumerable<ProviderConfigurationField>> GetConfigurationFieldsAsync(
         CancellationToken cancellationToken = default)
@@ -390,7 +393,7 @@ public class AvalaraTaxProvider(
                     quantity = item.Quantity,
                     amount = item.Amount * item.Quantity,
                     taxCode = taxCode,
-                    taxIncluded = request.PricesIncludeTax
+                    taxIncluded = item.PricesIncludeTax ?? request.PricesIncludeTax
                 });
             }
 

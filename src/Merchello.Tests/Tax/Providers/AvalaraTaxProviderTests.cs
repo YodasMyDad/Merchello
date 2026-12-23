@@ -516,6 +516,48 @@ public class AvalaraTaxProviderTests
     }
 
     [Fact]
+    public async Task CalculateOrderTaxAsync_LinesWithAndWithoutTax_SendsTaxIncludedPerLine()
+    {
+        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(
+            HttpStatusCode.OK,
+            """
+            {
+              "id": 2003,
+              "code": "MIXED",
+              "status": "Temporary",
+              "type": "SalesOrder",
+              "totalTax": 25.00,
+              "lines": [
+                { "lineNumber": "1", "itemCode": "NET", "taxableAmount": 100.00, "tax": 20.00, "details": [ { "country": "GB", "rate": 0.20, "tax": 20.00 } ] },
+                { "lineNumber": "2", "itemCode": "GROSS", "taxableAmount": 100.00, "tax": 5.00, "details": [ { "country": "GB", "rate": 0.05, "tax": 5.00 } ] }
+              ]
+            }
+            """)));
+        await harness.Provider.ConfigureAsync(CreateValidConfig());
+
+        var result = await harness.Provider.CalculateOrderTaxAsync(new TaxCalculationRequest
+        {
+            ShippingAddress = CreateAddress("US", "CA"),
+            CurrencyCode = "GBP",
+            IsEstimate = true,
+            PricesIncludeTax = true,
+            LineItems =
+            [
+                new TaxableLineItem { Sku = "NET", Name = "Net", Amount = 100m, Quantity = 1, PricesIncludeTax = false },
+                new TaxableLineItem { Sku = "GROSS", Name = "Gross", Amount = 105m, Quantity = 1 }
+            ]
+        });
+
+        using var doc = JsonDocument.Parse(harness.Handler.Requests[0].Body!);
+        doc.RootElement.GetProperty("lines").EnumerateArray()
+            .Select(l => (l.GetProperty("amount").GetDecimal(), l.GetProperty("taxIncluded").GetBoolean()))
+            .ShouldBe([(100m, false), (105m, true)]);
+        result.Success.ShouldBeTrue(result.ErrorMessage);
+        result.TotalTax.ShouldBe(25m);
+        result.LineResults.Select(r => r.TaxAmount).ShouldBe([20m, 5m]);
+    }
+
+    [Fact]
     public async Task CalculateOrderTaxAsync_TaxExemptInternationalVatId_SetsBothBusinessIdentificationNoAndExemptionNo()
     {
         using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(

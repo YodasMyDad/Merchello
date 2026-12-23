@@ -1117,7 +1117,7 @@ public class TaxTransactionLifecycleHandler(
                 {
                     // When EffectiveShippingTaxRate is absent under exclusive pricing, infer shipping tax
                     // only from positive residual tax above calculated discounted product line taxes.
-                    var estimatedProductLineTax = EstimateExclusiveProductLineTax(allLineItems, currencyCode);
+                    var estimatedProductLineTax = EstimateProductLineTax(allLineItems, invoice.PricesIncludeTax, currencyCode);
                     shippingTax = estimatedProductLineTax > 0m
                         ? Math.Clamp(
                             currencyService.Round(providerTotalTax - estimatedProductLineTax, currencyCode),
@@ -1190,13 +1190,13 @@ public class TaxTransactionLifecycleHandler(
         return currencyService.Round(paymentFee * (weightedFeeRate / 100m), currencyCode);
     }
 
-    private decimal EstimateExclusiveProductLineTax(List<LineItem> allLineItems, string currencyCode)
+    private decimal EstimateProductLineTax(List<LineItem> allLineItems, bool pricesIncludeTax, string currencyCode)
     {
         var discountedLines = LineItemTaxCalculationExtensions.BuildDiscountedTaxableLineItems(
             allLineItems,
             currencyService,
             currencyCode,
-            pricesIncludeTax: false);
+            pricesIncludeTax);
         if (discountedLines.Count == 0)
         {
             return 0m;
@@ -1221,8 +1221,10 @@ public class TaxTransactionLifecycleHandler(
 
             if (lineRatesById.TryGetValue(item.LineItemId.Value, out var rate) && rate > 0m)
             {
-                var lineNet = currencyService.Round(item.Amount * item.Quantity, currencyCode);
-                sum += currencyService.Round(lineNet * (rate / 100m), currencyCode);
+                var lineTotal = currencyService.Round(item.Amount * item.Quantity, currencyCode);
+                sum += item.PricesIncludeTax == true
+                    ? lineTotal - currencyService.Round(lineTotal / (1m + (rate / 100m)), currencyCode)
+                    : currencyService.Round(lineTotal * (rate / 100m), currencyCode);
             }
         }
 
@@ -1268,7 +1270,7 @@ public class TaxTransactionLifecycleHandler(
                     ? homeRate
                     : (li.TaxRate > 0m ? li.TaxRate : 0m))
                 : 0m;
-            var weight = invoice.PricesIncludeTax && rate > 0m
+            var weight = li.GetPricesIncludeTax(invoice.PricesIncludeTax) && rate > 0m
                 ? lineTotal / (1m + (rate / 100m))
                 : lineTotal;
             totalWeight += weight;
@@ -1324,10 +1326,12 @@ public class TaxTransactionLifecycleHandler(
                 : line.Amount;
             var discountedTotal = currencyService.Round(discountedUnitAmount * line.Quantity, currencyCode);
 
+            var lineIncludesTax = line.GetPricesIncludeTax(invoice.PricesIncludeTax);
+
             // Under PricesIncludeTax with TaxExempt or EnableCrossBorderDynamicVat, catalog line.Amount embeds
             // the store's home VAT rate even when destination line.TaxRate is 0% or a different foreign VAT rate.
             decimal embeddedVatRate = 0m;
-            if (invoice.PricesIncludeTax && line.IsTaxable)
+            if (lineIncludesTax && line.IsTaxable)
             {
                 if ((isTaxExempt || enableCrossBorderDynamicVat) &&
                     line.TaxGroupId.HasValue &&
@@ -1345,7 +1349,7 @@ public class TaxTransactionLifecycleHandler(
 
             decimal netLineTotal;
             decimal lineTax;
-            if (invoice.PricesIncludeTax)
+            if (lineIncludesTax)
             {
                 if (isTaxExempt)
                 {
@@ -1382,7 +1386,7 @@ public class TaxTransactionLifecycleHandler(
                     : 0m;
             }
 
-            var undiscountedNetUnitPrice = invoice.PricesIncludeTax && embeddedVatRate > 0m
+            var undiscountedNetUnitPrice = lineIncludesTax && embeddedVatRate > 0m
                 ? currencyService.Round(line.Amount / (1m + (embeddedVatRate / 100m)), currencyCode)
                 : line.Amount;
 

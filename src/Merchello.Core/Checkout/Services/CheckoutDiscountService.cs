@@ -100,7 +100,7 @@ public class CheckoutDiscountService(
             {
                 var netTargetUnitPrice = targetStorePrice.Value;
                 if (effectiveSettings.DisplayPricesIncTax &&
-                    !basket.PricesIncludeTax &&
+                    !targetLineItem.GetPricesIncludeTax(basket.PricesIncludeTax) &&
                     targetLineItem.IsTaxable &&
                     targetLineItem.TaxRate > 0m)
                 {
@@ -1279,6 +1279,8 @@ public class CheckoutDiscountService(
                 }
             }
 
+            // The engine works in the basket's terms, so a mixed basket is discounted on prices with tax.
+            var unitPrice = lineItem.ToContainerAmount(lineItem.Amount, basket.PricesIncludeTax);
             var ctxLineItem = new DiscountContextLineItem
             {
                 LineItemId = lineItem.Id,
@@ -1291,8 +1293,8 @@ public class CheckoutDiscountService(
                 ProductFilterIds = resolvedFilterIds,
                 Sku = lineItem.Sku ?? string.Empty,
                 Quantity = lineItem.Quantity,
-                UnitPrice = lineItem.Amount,
-                LineTotal = lineItem.Quantity * lineItem.Amount,
+                UnitPrice = unitPrice,
+                LineTotal = lineItem.Quantity * unitPrice,
                 IsTaxable = lineItem.IsTaxable,
                 TaxRate = lineItem.TaxRate,
                 IsAddon = isAddon,
@@ -1370,7 +1372,7 @@ public class CheckoutDiscountService(
                 var amount = GetLineItemAmountForDiscount(
                     lineItemDiscountType,
                     discount,
-                    discountedLineItem.TotalDiscount);
+                    ToLineAmount(basketLineItem, discountedLineItem.TotalDiscount, basket.PricesIncludeTax, storeCurrencyCode));
 
                 var errors = lineItemService.AddDiscountLineItem(new AddDiscountLineItemParameters
                 {
@@ -1426,6 +1428,11 @@ public class CheckoutDiscountService(
             : Math.Round(amount, 2, MidpointRounding.AwayFromZero);
     }
 
+    private decimal ToLineAmount(LineItem lineItem, decimal amount, bool pricesIncludeTax, string currencyCode) =>
+        currencyService != null
+            ? lineItem.FromContainerAmount(amount, pricesIncludeTax, currencyService, currencyCode)
+            : amount;
+
     private void ApplyExistingNonPromotionalDiscounts(
         Basket basket,
         DiscountContext baseContext,
@@ -1480,7 +1487,7 @@ public class CheckoutDiscountService(
                         ? lineTotal
                         : Math.Abs(discountLine.Amount);
 
-                var capped = Math.Min(Math.Max(0m, discountAbs), remaining);
+                var capped = Math.Min(Math.Max(0m, target.ToContainerAmount(discountAbs, basket.PricesIncludeTax)), remaining);
                 remainingLineTotals[target.Id] = Math.Max(0m, remaining - capped);
                 runningSubTotal = Math.Max(0m, runningSubTotal - capped);
             }

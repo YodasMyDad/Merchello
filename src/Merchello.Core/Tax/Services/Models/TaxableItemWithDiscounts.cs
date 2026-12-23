@@ -48,4 +48,9 @@ public class TaxableItemWithDiscounts
     /// Optional home-country embedded tax rate percentage for this item (used under gross pricing when stripping VAT for B2B tax-exempt or cross-border dynamic VAT).
     /// </summary>
     public decimal? HomeTaxRate { get; init; }
+
+    /// <summary>
+    /// Whether this item's amounts include tax. When null, <see cref="OrderTaxInput.PricesIncludeTax"/> applies.
+    /// </summary>
+    public bool? PricesIncludeTax { get; init; }
 }

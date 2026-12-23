@@ -108,10 +108,8 @@ public class CheckoutProtocolStateService(
             : basket.Currency.Trim().ToUpperInvariant();
         var (currencyCode, displayRate) = await ResolveDisplayRateAsync(requestedCurrencyCode, effectiveStoreCurrency, cancellationToken);
 
-        var effectivePricesIncludeTax = basket.MarketId.HasValue
-            ? basket.PricesIncludeTax
-            : (basket.PricesIncludeTax || effectiveSettings.PricesIncludeTax);
-        var lineItems = MapLineItems(basket, currencyCode, effectiveStoreCurrency, displayRate);
+        var effectivePricesIncludeTax = basket.GetPricesIncludeTax(effectiveSettings.PricesIncludeTax);
+        var lineItems = MapLineItems(basket, currencyCode, effectiveStoreCurrency, displayRate, effectivePricesIncludeTax);
         var effectiveShippingPricesIncludeTax = InvoiceTaxShippingHelper.ResolveBasketShippingPricesIncludeTax(
             basket,
             effectiveSettings);
@@ -123,7 +121,7 @@ public class CheckoutProtocolStateService(
             displayRate,
             effectivePricesIncludeTax,
             effectiveShippingPricesIncludeTax);
-        var discounts = MapDiscounts(basket, currencyCode, effectiveStoreCurrency, displayRate);
+        var discounts = MapDiscounts(basket, currencyCode, effectiveStoreCurrency, displayRate, effectivePricesIncludeTax);
 
         var isTerminal = status is ProtocolSessionStatuses.Completed or ProtocolSessionStatuses.Canceled;
         var storePathPrefix = StoreUrlHelper.ExtractPathPrefix(effectiveSettings.Store?.WebsiteUrl);
@@ -245,20 +243,21 @@ public class CheckoutProtocolStateService(
         Basket basket,
         string currencyCode,
         string storeCurrencyCode,
-        decimal displayRate)
+        decimal displayRate,
+        bool pricesIncludeTax)
     {
-        var linkedDiscountsByLineItemId = CalculateLinkedDiscountsByLineItemId(basket);
+        var linkedDiscountsByLineItemId = CalculateLinkedDiscountsByLineItemId(basket, pricesIncludeTax);
 
         return basket.LineItems
             .Where(li => li.LineItemType == LineItemType.Product)
             .Select(li =>
             {
                 var unitDisplayAmount = li.PresentmentUnitPriceOverride.HasValue
-                    ? currencyService.Round(li.PresentmentUnitPriceOverride.Value, currencyCode)
-                    : ConvertAmountForDisplay(li.Amount, currencyCode, storeCurrencyCode, displayRate);
+                    ? currencyService.Round(li.ToContainerAmount(li.PresentmentUnitPriceOverride.Value, pricesIncludeTax), currencyCode)
+                    : ConvertAmountForDisplay(li.ToContainerAmount(li.Amount, pricesIncludeTax), currencyCode, storeCurrencyCode, displayRate);
                 var lineGrossDisplayAmount = li.PresentmentUnitPriceOverride.HasValue
-                    ? currencyService.Round(li.PresentmentUnitPriceOverride.Value * li.Quantity, currencyCode)
-                    : ConvertAmountForDisplay(li.Amount * li.Quantity, currencyCode, storeCurrencyCode, displayRate);
+                    ? currencyService.Round(li.ToContainerAmount(li.PresentmentUnitPriceOverride.Value * li.Quantity, pricesIncludeTax), currencyCode)
+                    : ConvertAmountForDisplay(li.ToContainerAmount(li.Amount * li.Quantity, pricesIncludeTax), currencyCode, storeCurrencyCode, displayRate);
                 var lineDiscount = linkedDiscountsByLineItemId.GetValueOrDefault(li.Id);
 
                 var unitPriceMinor = ToMinorUnits(unitDisplayAmount, currencyCode);
@@ -298,7 +297,7 @@ public class CheckoutProtocolStateService(
             .ToList();
     }
 
-    private static Dictionary<Guid, decimal> CalculateLinkedDiscountsByLineItemId(Basket basket)
+    private static Dictionary<Guid, decimal> CalculateLinkedDiscountsByLineItemId(Basket basket, bool pricesIncludeTax)
     {
         var productItems = basket.LineItems
             .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
@@ -318,13 +317,16 @@ public class CheckoutProtocolStateService(
                 continue;
             }
 
-            var resolved = DisplayCurrencyExtensions.ResolveDiscountAmount(discountItem, linkedItem, basket.SubTotal);
+            var resolved = discountItem.ToContainerDiscountAmount(
+                DisplayCurrencyExtensions.ResolveDiscountAmount(discountItem, linkedItem, basket.SubTotal),
+                linkedItem,
+                pricesIncludeTax);
             if (resolved <= 0m)
             {
                 continue;
             }
 
-            var lineGross = linkedItem.Amount * linkedItem.Quantity;
+            var lineGross = linkedItem.ToContainerAmount(linkedItem.Amount * linkedItem.Quantity, pricesIncludeTax);
             var current = result.GetValueOrDefault(linkedItem.Id);
             result[linkedItem.Id] = Math.Min(lineGross, current + resolved);
         }
@@ -402,7 +404,8 @@ public class CheckoutProtocolStateService(
         Basket basket,
         string currencyCode,
         string storeCurrencyCode,
-        decimal displayRate)
+        decimal displayRate,
+        bool pricesIncludeTax)
     {
         var productItems = basket.LineItems
             .Where(li => li.LineItemType == LineItemType.Product)
@@ -438,7 +441,10 @@ public class CheckoutProtocolStateService(
                 var linkedItem = isShipping
                     ? null
                     : FindLinkedProductLineItem(li, productItems);
-                var resolvedStoreAmount = DisplayCurrencyExtensions.ResolveDiscountAmount(li, linkedItem, basket.SubTotal);
+                var resolvedStoreAmount = li.ToContainerDiscountAmount(
+                    DisplayCurrencyExtensions.ResolveDiscountAmount(li, linkedItem, basket.SubTotal),
+                    linkedItem,
+                    pricesIncludeTax);
                 totalStoreAmount += resolvedStoreAmount;
 
                 var allocMinor = ToMinorUnits(

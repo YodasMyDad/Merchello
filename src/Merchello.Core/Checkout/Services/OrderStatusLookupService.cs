@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Services.Interfaces;
@@ -604,12 +605,14 @@ public class OrderStatusLookupService(
         var (fulfillmentLabel, fulfillmentCss) = ResolveFulfillmentStatus(orders, invoice.IsCancelled);
         var (paymentLabel, paymentCss) = ResolvePaymentStatusBadge(paymentDetails.Status, invoice.IsCancelled);
 
+        var prices = ShownLinePrices.For(invoice, currencyService, currencyCode);
         var lineItems = orders
             .SelectMany(o => o.LineItems ?? [])
             .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon or LineItemType.GiftCard)
             .Select(li =>
             {
-                var lineTotal = li.Amount * li.Quantity;
+                var unitPrice = prices.UnitPrice(li);
+                var lineTotal = prices.LineTotal(li);
                 string? imageUrl = null;
                 if (li.ProductId.HasValue)
                 {
@@ -624,13 +627,13 @@ public class OrderStatusLookupService(
                     Name = li.Name ?? string.Empty,
                     ProductRootName = li.GetProductRootName(),
                     Quantity = li.Quantity,
-                    UnitPrice = li.Amount,
+                    UnitPrice = unitPrice,
                     LineTotal = lineTotal,
-                    FormattedUnitPrice = FormatAmount(li.Amount),
+                    FormattedUnitPrice = FormatAmount(unitPrice),
                     FormattedLineTotal = FormatAmount(lineTotal),
-                    DisplayUnitPrice = li.Amount,
+                    DisplayUnitPrice = unitPrice,
                     DisplayLineTotal = lineTotal,
-                    FormattedDisplayUnitPrice = FormatAmount(li.Amount),
+                    FormattedDisplayUnitPrice = FormatAmount(unitPrice),
                     FormattedDisplayLineTotal = FormatAmount(lineTotal),
                     ImageUrl = imageUrl,
                     LineItemType = li.LineItemType
@@ -739,10 +742,10 @@ public class OrderStatusLookupService(
             LineItems = lineItems,
             DeliveryMethods = deliveryMethods,
             Shipments = shipments,
-            SubTotal = invoice.SubTotal,
-            FormattedSubTotal = FormatAmount(invoice.SubTotal),
-            Discount = invoice.Discount,
-            FormattedDiscount = FormatAmount(invoice.Discount),
+            SubTotal = prices.SubTotal,
+            FormattedSubTotal = FormatAmount(prices.SubTotal),
+            Discount = prices.Discount,
+            FormattedDiscount = FormatAmount(prices.Discount),
             Shipping = shippingTotal,
             FormattedShipping = shippingTotal <= 0m ? "Free" : FormatAmount(shippingTotal),
             Tax = invoice.Tax,

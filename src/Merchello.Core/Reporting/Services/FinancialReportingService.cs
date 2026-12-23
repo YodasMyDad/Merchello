@@ -1,4 +1,5 @@
 using System.Globalization;
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
@@ -1844,31 +1845,28 @@ public class FinancialReportingService(
             if (productLines.Count > 0)
             {
                 // Allocate product discounts to lines (targeted by DependantLineItemSku first, then proportional)
+                var lineTaxBases = productLines
+                    .Select(line => LineTaxBasis.Create(line.ExtendedData, line.LineItemType, line.IsTaxable, line.TaxRate, inv.PricesIncludeTax))
+                    .ToArray();
                 var lineGrossList = new List<(TaxLineItemProjection Line, decimal Gross)>(productLines.Count);
                 foreach (var line in productLines)
                 {
-                    var lineGross = ToReporting(line.AmountInStoreCurrency, line.Amount) * line.Quantity;
+                    var lineGross = ToReporting(line.AmountInStoreCurrency, line.Amount) * line.Quantity * lineTaxBases[lineGrossList.Count].AddedTaxFactor;
                     lineGrossList.Add((line, lineGross));
                 }
 
-                var allocatedDiscounts = AllocateLineDiscounts(lineGrossList, productDiscountLines, productDiscount, inv, invStoreCurrency, fx);
-
-                // If gross pricing & tax-exempt stripped home VAT (or cross-border re-based VAT), scale line gross down to AdjustedSubTotal
-                var vatStripRatio = 1m;
-                if (inv.PricesIncludeTax && inv.AdjustedSubTotal < inv.SubTotal && inv.SubTotal > 0m)
-                {
-                    var rawGrossPostDiscount = lineGrossList.Select((x, idx) => Math.Max(0m, x.Gross - allocatedDiscounts[idx])).Sum();
-                    var adjustedReporting = ToReporting(null, inv.AdjustedSubTotal);
-                    if (rawGrossPostDiscount > 0m && adjustedReporting < rawGrossPostDiscount)
-                    {
-                        vatStripRatio = adjustedReporting / rawGrossPostDiscount;
-                    }
-                }
+                var allocatedDiscounts = AllocateLineDiscounts(lineGrossList, lineTaxBases, productDiscountLines, productDiscount, inv, invStoreCurrency, fx);
+                var vatStripRatios = ResolveVatStripRatios(
+                    inv,
+                    lineTaxBases,
+                    lineGrossList.Select((x, idx) => Math.Max(0m, x.Gross - allocatedDiscounts[idx])).ToList(),
+                    ToReporting(null, inv.AdjustedSubTotal),
+                    isTaxExempt || isReverseCharge);
 
                 for (var idx = 0; idx < lineGrossList.Count; idx++)
                 {
                     var (line, lineGross) = lineGrossList[idx];
-                    var postDiscount = Math.Max(0m, (lineGross - allocatedDiscounts[idx]) * vatStripRatio);
+                    var postDiscount = Math.Max(0m, (lineGross - allocatedDiscounts[idx]) * vatStripRatios[idx]);
 
                     var taxGroupId = line.TaxGroupId is Guid tgId && tgId != Guid.Empty
                         ? tgId
@@ -2366,8 +2364,55 @@ public class FinancialReportingService(
         return (shippingDiscount, paymentFeeDiscount, productDiscounts);
     }
 
+    /// <summary>
+    /// Scales lines down to what was charged when tax was taken out of the prices for a tax-exempt buyer, or worked out
+    /// again for another country. Lines priced without tax are not scaled: an exempt buyer only skips the tax added to them.
+    /// </summary>
+    private static decimal[] ResolveVatStripRatios(
+        TaxInvoiceProjection inv,
+        LineTaxBasis[] lineTaxBases,
+        List<decimal> discountedTotals,
+        decimal adjustedSubTotal,
+        bool isExempt)
+    {
+        var ratios = Enumerable.Repeat(1m, lineTaxBases.Length).ToArray();
+        if (!inv.PricesIncludeTax || inv.AdjustedSubTotal >= inv.SubTotal || inv.SubTotal <= 0m)
+        {
+            return ratios;
+        }
+
+        var taxInclusiveTotal = 0m;
+        var remaining = adjustedSubTotal;
+        for (var i = 0; i < lineTaxBases.Length; i++)
+        {
+            if (lineTaxBases[i].PricesIncludeTax)
+            {
+                taxInclusiveTotal += discountedTotals[i];
+                continue;
+            }
+
+            ratios[i] = isExempt ? 1m / lineTaxBases[i].AddedTaxFactor : 1m;
+            remaining -= discountedTotals[i] * ratios[i];
+        }
+
+        if (taxInclusiveTotal > 0m && remaining < taxInclusiveTotal)
+        {
+            var ratio = Math.Max(0m, remaining) / taxInclusiveTotal;
+            for (var i = 0; i < lineTaxBases.Length; i++)
+            {
+                if (lineTaxBases[i].PricesIncludeTax)
+                {
+                    ratios[i] = ratio;
+                }
+            }
+        }
+
+        return ratios;
+    }
+
     private decimal[] AllocateLineDiscounts<TLine>(
         List<(TLine Line, decimal Gross)> lineGrossList,
+        LineTaxBasis[] lineTaxBases,
         List<TaxLineItemProjection> discountLines,
         decimal invoiceDiscount,
         TaxInvoiceProjection inv,
@@ -2420,6 +2465,8 @@ public class FinancialReportingService(
 
                 if (matchingIndices.Count > 0 && matchingGross > 0m)
                 {
+                    // The discount is in the terms of the line it belongs to.
+                    discAmt *= lineTaxBases[matchingIndices[0]].AddedTaxFactor;
                     var toApply = Math.Min(discAmt, Math.Min(remainingDiscount, matchingGross));
                     foreach (var idx in matchingIndices)
                     {
@@ -2522,9 +2569,12 @@ public class FinancialReportingService(
             }
 
             var lineGrossList = new List<(PerfLineItemProjection Line, decimal Gross, decimal Cost)>(productLines.Count);
+            var lineTaxBases = productLines
+                .Select(line => LineTaxBasis.Create(line.ExtendedData, line.LineItemType, line.IsTaxable, line.TaxRate, inv.PricesIncludeTax))
+                .ToArray();
             foreach (var line in productLines)
             {
-                var gross = ToReporting(line.AmountInStoreCurrency, line.Amount) * line.Quantity;
+                var gross = ToReporting(line.AmountInStoreCurrency, line.Amount) * line.Quantity * lineTaxBases[lineGrossList.Count].AddedTaxFactor;
                 var cost = ToReporting(line.CostInStoreCurrency, line.Cost) * line.Quantity;
                 lineGrossList.Add((line, gross, cost));
             }
@@ -2552,6 +2602,7 @@ public class FinancialReportingService(
 
             var allocatedDiscounts = AllocateLineDiscounts(
                 lineGrossList.Select(x => (x.Line, x.Gross)).ToList(),
+                lineTaxBases,
                 productDiscountLines,
                 productDiscount,
                 taxStyleInv,
@@ -2563,17 +2614,12 @@ public class FinancialReportingService(
             var isReverseCharge = (TryReadExtendedBool(inv.ExtendedData, Constants.ExtendedDataKeys.IsReverseCharge, out var rcFlag) && rcFlag)
                 || (isTaxExempt && !string.IsNullOrWhiteSpace(exemptionNumber));
 
-            // Reconcile VAT-stripped (B2B tax-exempt) or cross-border re-based gross invoices via AdjustedSubTotal
-            var vatStripRatio = 1m;
-            if (inv.PricesIncludeTax && inv.AdjustedSubTotal < inv.SubTotal && inv.SubTotal > 0m)
-            {
-                var rawGrossPostDiscount = lineGrossList.Select((x, idx) => Math.Max(0m, x.Gross - allocatedDiscounts[idx])).Sum();
-                var adjustedReporting = ToReporting(null, inv.AdjustedSubTotal);
-                if (rawGrossPostDiscount > 0m && adjustedReporting < rawGrossPostDiscount)
-                {
-                    vatStripRatio = adjustedReporting / rawGrossPostDiscount;
-                }
-            }
+            var vatStripRatios = ResolveVatStripRatios(
+                taxStyleInv,
+                lineTaxBases,
+                lineGrossList.Select((x, idx) => Math.Max(0m, x.Gross - allocatedDiscounts[idx])).ToList(),
+                ToReporting(null, inv.AdjustedSubTotal),
+                isTaxExempt || isReverseCharge);
 
             allInvoiceIds.Add(inv.Id);
 
@@ -2581,8 +2627,8 @@ public class FinancialReportingService(
             {
                 var (line, rawGross, lineCost) = lineGrossList[idx];
                 var rawDiscount = allocatedDiscounts[idx];
-                var adjustedGross = rawGross * vatStripRatio;
-                var adjustedDiscount = rawDiscount * vatStripRatio;
+                var adjustedGross = rawGross * vatStripRatios[idx];
+                var adjustedDiscount = rawDiscount * vatStripRatios[idx];
 
                 // Under gross pricing, strip embedded VAT only when tax was actually embedded (never double-strip B2B tax-exempt invoices)
                 decimal exVatGross;
@@ -4547,6 +4593,26 @@ public class FinancialReportingService(
         public decimal TaxableSales { get; set; }
         public decimal ExemptSales { get; set; }
         public decimal TaxCollected { get; set; }
+    }
+
+    /// <param name="PricesIncludeTax">Whether the line was priced with tax.</param>
+    /// <param name="AddedTaxFactor">Takes the line's amount to the terms of its invoice. 1 unless they differ.</param>
+    private sealed record LineTaxBasis(bool PricesIncludeTax, decimal AddedTaxFactor)
+    {
+        public static LineTaxBasis Create(
+            Dictionary<string, object>? extendedData,
+            LineItemType lineItemType,
+            bool isTaxable,
+            decimal taxRate,
+            bool invoicePricesIncludeTax)
+        {
+            var pricesIncludeTax = LineItemTaxBasisExtensions.ReadPricesIncludeTax(extendedData) ?? invoicePricesIncludeTax;
+            return new LineTaxBasis(
+                pricesIncludeTax,
+                invoicePricesIncludeTax && !pricesIncludeTax
+                    ? LineItemTaxBasisExtensions.GetTaxFactor(lineItemType, isTaxable, taxRate)
+                    : 1m);
+        }
     }
 
     private sealed record PerfInvoiceProjection(

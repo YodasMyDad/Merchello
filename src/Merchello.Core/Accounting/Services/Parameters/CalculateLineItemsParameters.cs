@@ -91,4 +91,10 @@ public class CalculateLineItemsParameters
     /// Optional per-tax-group home tax rates for accurate multi-rate VAT stripping under gross pricing.
     /// </summary>
     public IReadOnlyDictionary<Guid, decimal>? HomeTaxRatesByGroup { get; init; }
+
+    /// <summary>
+    /// Tax a tax provider returned, by line item ID. Only used for lines priced without tax in an order that also has
+    /// lines priced with tax, so the total holds the provider's tax and not our own estimate.
+    /// </summary>
+    public IReadOnlyDictionary<Guid, decimal>? ProviderTaxByLineItemId { get; init; }
 }

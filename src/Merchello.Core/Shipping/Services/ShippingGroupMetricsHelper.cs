@@ -246,7 +246,7 @@ internal static class ShippingGroupMetricsHelper
 
         var destRate = Math.Max(0m, lineItem.TaxRate);
 
-        if (!pricesIncludeTax)
+        if (!lineItem.GetPricesIncludeTax(pricesIncludeTax))
         {
             var exclusiveTax = !isTaxExemptBasket && destRate > 0m
                 ? RoundCurrency(roundedGross * (destRate / 100m), storeCurrencyCode, currencyService)

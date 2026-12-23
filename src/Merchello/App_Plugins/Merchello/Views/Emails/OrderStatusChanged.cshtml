@@ -68,8 +68,8 @@
 <mj-section padding="0 20px">
   <mj-column>
     @(mjml != null
-        ? mjml.LineItemsTable(order.LineItems, invoice?.CurrencyCode, invoice?.CurrencySymbol, hidePrices, invoice?.Culture)
-        : Html.Mjml().LineItemsTable(order.LineItems, invoice?.CurrencyCode, invoice?.CurrencySymbol))
+        ? mjml.InvoiceLineItemsTable(order.LineItems, invoice, hidePrices, invoice?.Culture)
+        : Html.Mjml().InvoiceLineItemsTable(order.LineItems, invoice))
   </mj-column>
 </mj-section>
 }

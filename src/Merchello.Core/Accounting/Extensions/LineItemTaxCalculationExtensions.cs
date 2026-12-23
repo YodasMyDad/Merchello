@@ -1,6 +1,8 @@
 using System.Globalization;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Discounts.Models;
+using Merchello.Core.Settings.Models;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Tax.Providers.Models;
@@ -294,7 +296,19 @@ public static class LineItemTaxCalculationExtensions
         IEnumerable<LineItem> lineItems,
         ICurrencyService currencyService,
         string currencyCode,
-        bool pricesIncludeTax = false)
+        bool pricesIncludeTax = false) =>
+        BuildDiscountedTaxableLineItems(lineItems, currencyService, currencyCode, pricesIncludeTax, OrderRoundingMode.Default);
+
+    /// <summary>
+    /// The same, for a store that rounds tax as <paramref name="roundingMode"/> says. Pass the mode the totals use, so
+    /// both share discounts out alike when some prices include tax and others do not.
+    /// </summary>
+    public static List<TaxableLineItem> BuildDiscountedTaxableLineItems(
+        IEnumerable<LineItem> lineItems,
+        ICurrencyService currencyService,
+        string currencyCode,
+        bool pricesIncludeTax,
+        OrderRoundingMode roundingMode)
     {
         var allItems = lineItems.ToList();
         var productItems = allItems
@@ -312,7 +326,8 @@ public static class LineItemTaxCalculationExtensions
             currencyService,
             currencyCode,
             pricesIncludeTax,
-            reconcileUnlinkedRemainder: false);
+            reconcileUnlinkedRemainder: false,
+            roundingMode);
 
         var results = new List<TaxableLineItem>(productItems.Count);
         foreach (var li in productItems)
@@ -321,7 +336,7 @@ public static class LineItemTaxCalculationExtensions
             var unitAmount = li.Quantity > 0
                 ? netLineTotal / li.Quantity
                 : li.Amount;
-            results.Add(MapTaxableLineItem(li, unitAmount));
+            results.Add(MapTaxableLineItem(li, unitAmount, li.GetPricesIncludeTax(pricesIncludeTax)));
         }
 
         return results;
@@ -354,7 +369,8 @@ public static class LineItemTaxCalculationExtensions
             currencyService,
             currencyCode,
             pricesIncludeTax,
-            reconcileUnlinkedRemainder: true);
+            reconcileUnlinkedRemainder: true,
+            OrderRoundingMode.Default);
     }
 
     private static Dictionary<Guid, decimal> BuildDiscountedLineTotalsCore(
@@ -363,8 +379,15 @@ public static class LineItemTaxCalculationExtensions
         ICurrencyService currencyService,
         string currencyCode,
         bool pricesIncludeTax,
-        bool reconcileUnlinkedRemainder)
+        bool reconcileUnlinkedRemainder,
+        OrderRoundingMode roundingMode)
     {
+        if (productItems.HasMixedTaxBasis(pricesIncludeTax))
+        {
+            var mixedLines = MixedTaxBasisLines.Create(allItems, pricesIncludeTax, currencyService, currencyCode, roundingMode);
+            return productItems.ToDictionary(li => li.Id, mixedLines.GetDiscountedTotal);
+        }
+
         var discountItems = allItems
             .Where(li => li.LineItemType == LineItemType.Discount &&
                          !li.IsShippingDiscount() &&
@@ -509,7 +532,7 @@ public static class LineItemTaxCalculationExtensions
         return totals;
     }
 
-    private static TaxableLineItem MapTaxableLineItem(LineItem li, decimal unitAmount)
+    private static TaxableLineItem MapTaxableLineItem(LineItem li, decimal unitAmount, bool pricesIncludeTax)
     {
         var taxGroupId = li.TaxGroupId.HasValue && li.TaxGroupId.Value != Guid.Empty
             ? li.TaxGroupId
@@ -523,11 +546,12 @@ public static class LineItemTaxCalculationExtensions
             Amount = unitAmount,
             Quantity = li.Quantity,
             TaxGroupId = taxGroupId,
-            IsTaxable = li.IsTaxable
+            IsTaxable = li.IsTaxable,
+            PricesIncludeTax = pricesIncludeTax
         };
     }
 
-    private static decimal ResolveDiscountAmount(
+    internal static decimal ResolveDiscountAmount(
         LineItem discount,
         decimal baseAmount,
         ICurrencyService currencyService,
@@ -619,7 +643,7 @@ public static class LineItemTaxCalculationExtensions
         return (discountType, discountValue);
     }
 
-    private static LineItem? FindLinkedItem(LineItem discount, List<LineItem> productItems)
+    internal static LineItem? FindLinkedItem(LineItem discount, List<LineItem> productItems)
     {
         var parentLineItemId = discount.GetParentLineItemId();
         if (parentLineItemId.HasValue)

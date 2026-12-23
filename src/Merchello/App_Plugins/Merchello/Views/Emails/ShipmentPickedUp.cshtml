@@ -33,7 +33,7 @@
 <mj-section padding="0 20px">
   <mj-column>
     @Html.Mjml().Heading("Picked Up Items", level: 2)
-    @Html.Mjml().LineItemsTable(shipment.LineItems, invoice?.CurrencyCode, invoice?.CurrencySymbol)
+    @Html.Mjml().InvoiceLineItemsTable(shipment.LineItems, invoice)
   </mj-column>
 </mj-section>
 }

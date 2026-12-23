@@ -174,14 +174,7 @@ public class CheckoutDtoMapper(
                                      basket.LineItems.Any(li =>
                                          li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon &&
                                          li.IsTaxable && li.TaxRate > 0m));
-        var parsedPricesOverride = false;
-        var hasPricesIncludeTaxOverride = protectedData.TryGetValue(Constants.ExtendedDataKeys.PricesIncludeTaxOverride, out var rawPricesOverride) &&
-                                          bool.TryParse(rawPricesOverride, out parsedPricesOverride);
-        var effectiveCatalogPricesIncludeTax = hasPricesIncludeTaxOverride
-            ? parsedPricesOverride
-            : (basket.MarketId.HasValue
-                ? basket.PricesIncludeTax
-                : (basket.PricesIncludeTax || displayContext.CatalogPricesIncludeTax));
+        var effectiveCatalogPricesIncludeTax = basket.GetPricesIncludeTax(displayContext.CatalogPricesIncludeTax);
         var effectiveContext = displayContext with
         {
             CatalogPricesIncludeTax = effectiveCatalogPricesIncludeTax,
@@ -201,17 +194,18 @@ public class CheckoutDtoMapper(
                       || li.LineItemType == LineItemType.GiftCard)
             .Select(li =>
             {
-                var storeUnitPrice = li.Amount;
-                var storeLineTotal = li.Amount * li.Quantity;
-                var displayUnitPrice = li.GetDisplayLineItemUnitPrice(effectiveContext, currencyService);
-                var displayLineTotal = li.GetDisplayLineItemTotal(effectiveContext, currencyService);
+                var lineContext = effectiveContext.ForLine(li, basket, isTaxExemptBasket);
+                var storeUnitPrice = li.ToContainerAmount(li.Amount, lineContext.CatalogPricesIncludeTax, currencyService, effectiveStoreCurrencyCode);
+                var storeLineTotal = li.ToContainerAmount(li.Amount * li.Quantity, lineContext.CatalogPricesIncludeTax, currencyService, effectiveStoreCurrencyCode);
+                var displayUnitPrice = li.GetDisplayLineItemUnitPrice(lineContext, currencyService);
+                var displayLineTotal = li.GetDisplayLineItemTotal(lineContext, currencyService);
                 var displayUnitPriceWithAddons = li.GetDisplayLineItemUnitPriceWithAddons(
                     basket.LineItems,
-                    effectiveContext,
+                    lineContext,
                     currencyService);
                 var displayLineTotalWithAddons = li.GetDisplayLineItemTotalWithAddons(
                     basket.LineItems,
-                    effectiveContext,
+                    lineContext,
                     currencyService);
                 li.ExtendedData.TryGetValue("ImageUrl", out var imageUrlObj);
                 var autoAddRuleId = li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.AutoAddedByUpsellRule, out var autoAddObj) &&
@@ -250,11 +244,12 @@ public class CheckoutDtoMapper(
                     var rawDisplayRecurring = hasPresentmentRecurring
                         ? li.GetSubscriptionRecurringPresentmentUnitAmount()!.Value
                         : recurringStoreUnit * effectiveContext.ExchangeRate;
-                    if (effectiveContext.DisplayPricesIncTax && !effectiveContext.CatalogPricesIncludeTax && li.IsTaxable && li.TaxRate > 0m)
+                    rawDisplayRecurring = li.ToContainerAmount(rawDisplayRecurring, lineContext.CatalogPricesIncludeTax);
+                    if (lineContext.DisplayPricesIncTax && !lineContext.CatalogPricesIncludeTax && li.IsTaxable && li.TaxRate > 0m)
                     {
                         rawDisplayRecurring *= 1m + (li.TaxRate / 100m);
                     }
-                    else if (!effectiveContext.DisplayPricesIncTax && effectiveContext.CatalogPricesIncludeTax && li.IsTaxable && li.TaxRate > 0m)
+                    else if (!lineContext.DisplayPricesIncTax && lineContext.CatalogPricesIncludeTax && li.IsTaxable && li.TaxRate > 0m)
                     {
                         rawDisplayRecurring /= 1m + (li.TaxRate / 100m);
                     }
@@ -370,7 +365,7 @@ public class CheckoutDtoMapper(
                 }
 
                 var displayDiscountAmount = li.GetDisplayDiscountTotal(
-                    effectiveContext, currencyService, applicableTaxRate,
+                    effectiveContext.ForLine(linkedItem, basket, isTaxExemptBasket), currencyService, applicableTaxRate,
                     linkedItem: linkedItem, subTotal: basket.SubTotal);
                 var hasPromotionalId = Guid.TryParse(discountIdObj.UnwrapJsonElement()?.ToString(), out var discountId)
                     && discountId != Guid.Empty;

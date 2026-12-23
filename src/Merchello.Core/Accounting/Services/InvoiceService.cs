@@ -24,6 +24,7 @@ using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Checkout.Strategies;
 using Merchello.Core.Checkout.Strategies.Interfaces;
 using Merchello.Core.Checkout.Strategies.Models;
+using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
@@ -206,7 +207,7 @@ public class InvoiceService(
         }
     }
 
-    public Task<CrudResult<Invoice>> CreateOrderFromBasketAsync(
+    public async Task<CrudResult<Invoice>> CreateOrderFromBasketAsync(
         Basket basket,
         CheckoutSession checkoutSession,
         InvoiceSource? source = null,
@@ -245,10 +246,33 @@ public class InvoiceService(
                     purchaseOrder,
                     suppressNotifications);
 
-        return BasketCheckoutLocks.ExecuteLockedAsync(
-            basket.Id,
-            ExecuteWithDraftLock,
-            cancellationToken);
+        // The invoice's customer is set on the basket while discounts are evaluated. Put the basket's own customer back
+        // afterwards: a guest who typed a member's email must not own a basket that looks like that member's.
+        var basketCustomerId = basket.CustomerId;
+        try
+        {
+            return await BasketCheckoutLocks.ExecuteLockedAsync(
+                basket.Id,
+                ExecuteWithDraftLock,
+                cancellationToken);
+        }
+        finally
+        {
+            basket.CustomerId = basketCustomerId;
+        }
+    }
+
+    private async Task<Customer?> ResolveMemberLinkedCustomerAsync(Guid? customerId, CancellationToken cancellationToken)
+    {
+        if (customerId is not { } id || id == Guid.Empty)
+        {
+            return null;
+        }
+
+        var customer = await customerService.GetByIdAsync(id, cancellationToken);
+        return customer is { MemberKey: not null, IsAnonymized: false } && !string.IsNullOrWhiteSpace(customer.Email)
+            ? customer
+            : null;
     }
 
     private async Task<CrudResult<Invoice>> CreateOrderFromBasketCoreAsync(
@@ -300,10 +324,26 @@ public class InvoiceService(
             return result;
         }
 
-        // Capture whether the basket already belonged to an authenticated customer before matching by email
+        // Remember which customer the basket belongs to before matching by email
         var priorBasketCustomerId = basket.CustomerId;
 
-        // Get or create customer from billing email
+        // Under GuestCheckoutPolicy.GuestOnly (for non-digital, non-subscription baskets), ignore any ambient
+        // Umbraco member session so guest-only checkout never silently grants member tax exemption or account terms.
+        var hasDigitalOrSubscriptionItems = basket.LineItems.Any(li =>
+            IsDigitalLineItem(li) || IsSubscriptionLineItem(li));
+        var isEffectiveGuestOnly =
+            runtimeSettings?.Checkout.GuestCheckoutPolicy == GuestCheckoutPolicy.GuestOnly &&
+            !hasDigitalOrSubscriptionItems &&
+            !string.Equals(source?.Type, Constants.InvoiceSources.Draft, StringComparison.OrdinalIgnoreCase);
+
+        // A basket carries a customer only when it belongs to a signed-in member. That customer owns the order even
+        // when the member's login email differs from the customer record. Everyone else is matched by billing email.
+        // A draft payment link can be opened by anyone who holds it, so it never proves who the buyer is.
+        var basketOwner = isEffectiveGuestOnly || linkedDraftOrderId.HasValue
+            ? null
+            : await ResolveMemberLinkedCustomerAsync(priorBasketCustomerId, cancellationToken);
+
+        // Get or create customer from the basket's owner or the billing email
         var marketingSource = !string.IsNullOrWhiteSpace(checkoutSession.MarketingConsentSource)
             ? checkoutSession.MarketingConsentSource
             : (string.Equals(source?.Type, Constants.InvoiceSources.Ucp, StringComparison.OrdinalIgnoreCase)
@@ -311,7 +351,7 @@ public class InvoiceService(
                 : Constants.MarketingConsentSources.Checkout);
         var customer = await customerService.GetOrCreateByEmailAsync(new GetOrCreateCustomerParameters
         {
-            Email = billingEmail,
+            Email = basketOwner?.Email ?? billingEmail,
             BillingAddress = checkoutSession.BillingAddress,
             AcceptsMarketing = checkoutSession.AcceptsMarketing,
             UpdateMarketingPreference = checkoutSession.HasExplicitMarketingPreference ?? true,
@@ -324,29 +364,16 @@ public class InvoiceService(
             basketProtectedData.TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var rawProtectedExempt) &&
             bool.TryParse(rawProtectedExempt, out parsedProtectedExempt);
 
-        // Under GuestCheckoutPolicy.GuestOnly (for non-digital, non-subscription baskets), ignore any ambient
-        // Umbraco member session so guest-only checkout never silently grants member tax exemption or account terms.
-        var hasDigitalOrSubscriptionItems = basket.LineItems.Any(li =>
-            IsDigitalLineItem(li) || IsSubscriptionLineItem(li));
-        var isEffectiveGuestOnly =
-            runtimeSettings?.Checkout.GuestCheckoutPolicy == GuestCheckoutPolicy.GuestOnly &&
-            !hasDigitalOrSubscriptionItems &&
-            !string.Equals(source?.Type, Constants.InvoiceSources.Draft, StringComparison.OrdinalIgnoreCase);
-
         // Only grant Customer.TaxExempt on storefront checkout to authenticated member-linked customers
         // (prevents unauthenticated guests from claiming tax exemption by matching any B2B customer's email).
         // Explicit server-protected basket flags (e.g., backoffice-issued draft orders with TaxExempt=true or false)
         // take precedence so a merchant's explicit taxable quote is never overridden by customer.TaxExempt.
-        var applyCustomerTaxExemption = hasProtectedBasketTaxExemption
-            ? parsedProtectedExempt
-            : (!isEffectiveGuestOnly &&
-               customer.TaxExempt &&
-               customer.MemberKey.HasValue &&
-               priorBasketCustomerId == customer.Id);
-
         var isVerifiedAccountOwner = !isEffectiveGuestOnly &&
             customer.MemberKey.HasValue &&
             priorBasketCustomerId == customer.Id;
+        var applyCustomerTaxExemption = hasProtectedBasketTaxExemption
+            ? parsedProtectedExempt
+            : isVerifiedAccountOwner && customer.TaxExempt;
 
         // Set customer on basket for discount eligibility
         basket.CustomerId = customer.Id;
@@ -1182,17 +1209,9 @@ public class InvoiceService(
             }
 
             // Snapshot gross pricing, market, and culture metadata onto the invoice (Milestone P4).
-            // When a Market or PriceList explicitly sets PricesIncludeTax on the basket, honor it even if false
-            // while store-level PricesIncludeTax is true.
-            var parsedPricesIncludeTaxOverride = false;
-            var hasBasketPricesIncludeTaxOverride = basketProtectedData.TryGetValue(
-                    Constants.ExtendedDataKeys.PricesIncludeTaxOverride, out var rawPricesIncludeTaxOverride) &&
-                bool.TryParse(rawPricesIncludeTaxOverride, out parsedPricesIncludeTaxOverride);
-            preparedInvoice.PricesIncludeTax = hasBasketPricesIncludeTaxOverride
-                ? parsedPricesIncludeTaxOverride
-                : (basket.MarketId.HasValue
-                    ? basket.PricesIncludeTax
-                    : (basket.PricesIncludeTax || (runtimeSettings?.Merchello.PricesIncludeTax ?? _settings.PricesIncludeTax)));
+            // The lines carry their own tax basis over from the basket.
+            preparedInvoice.PricesIncludeTax = basket.GetPricesIncludeTax(
+                runtimeSettings?.Merchello.PricesIncludeTax ?? _settings.PricesIncludeTax);
 
             if (basketProtectedData.TryGetValue(
                     Constants.ExtendedDataKeys.ShippingPricesIncludeTaxOverride, out var rawShipIncTaxOverride) &&
@@ -2157,6 +2176,7 @@ public class InvoiceService(
                     }
 
                     ApplyPricingRateToStoreAmounts(preparedInvoice, preparedOrders);
+                    BasketInvoiceAmountComparer.RememberBasket(basket, preparedInvoice);
 
                     // Stamp active StoreId onto invoice and child orders before validation notifications
                     // so handlers see the true StoreId on non-default stores (null on unpersisted default store).
@@ -5828,6 +5848,7 @@ public class InvoiceService(
 
         var isTaxExempt = IsInvoiceTaxExempt(invoice);
         var taxExemptionNumber = GetInvoiceTaxExemptionNumber(invoice);
+        invoice.AlignPricesIncludeTax(allLineItems, currencyService);
         var pricesIncludeTax = invoice.PricesIncludeTax;
         var shippingPricesIncludeTax = ResolveInvoiceShippingPricesIncludeTax(invoice, effectiveSettings);
         var enableCrossBorderDynamicVat = effectiveSettings.EnableCrossBorderDynamicVat;
@@ -5836,7 +5857,8 @@ public class InvoiceService(
             allLineItems,
             currencyService,
             currencyCode,
-            pricesIncludeTax);
+            pricesIncludeTax,
+            roundingMode);
         var netTaxableShippingForProvider = LineItemTaxCalculationExtensions.CalculateNetTaxableShipping(
             allLineItems,
             shippingTotal,
@@ -5900,6 +5922,16 @@ public class InvoiceService(
                     TaxCalculationSource = taxSource,
                     CurrencyCode = currencyCode,
                     LineItems = providerLineItems,
+                    RebuildLineItems = isTaxExempt || !allLineItems.HasMixedTaxBasis(pricesIncludeTax)
+                        ? null
+                        : lineResults =>
+                        {
+                            ApplyProviderLineResultsToLineItems(allLineItems, lineResults);
+                            var rebuilt = LineItemTaxCalculationExtensions.BuildDiscountedTaxableLineItems(allLineItems, currencyService, currencyCode, pricesIncludeTax, roundingMode);
+                            return stripHomeVatForExternalProvider && pricesIncludeTax
+                                ? StripEmbeddedHomeVatFromTaxableLineItems(rebuilt, homeTaxRatesByGroup, homeTaxRate, currencyCode)
+                                : rebuilt;
+                        },
                     ShippingAmount = providerShippingAmount,
                     CustomerId = invoice.CustomerId,
                     CustomerEmail = invoice.BillingAddress.Email,
@@ -5924,11 +5956,18 @@ public class InvoiceService(
 
         if (!orchestrationResult.UseCentralizedCalculation && orchestrationResult.ProviderResult != null)
         {
-            ApplyProviderLineResultsToLineItems(allLineItems, orchestrationResult.ProviderResult.LineResults);
+            // An exempt buyer's lines keep our own rates: prices with and without tax are compared with them.
+            if (!isTaxExempt || !allLineItems.HasMixedTaxBasis(pricesIncludeTax))
+            {
+                ApplyProviderLineResultsToLineItems(allLineItems, orchestrationResult.ProviderResult.LineResults);
+            }
 
             var baseResult = lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
             {
                 LineItems = allLineItems,
+                ProviderTaxByLineItemId = isTaxExempt
+                    ? null
+                    : ProviderLineTaxes.ByLineItemId(allLineItems, orchestrationResult.ProviderResult.LineResults),
                 ShippingAmount = shippingTotal,
                 TaxableShippingAmount = isTaxExempt && !shippingPricesIncludeTax ? 0m : taxableShippingTotal,
                 CurrencyCode = currencyCode,
@@ -7502,7 +7541,10 @@ public class InvoiceService(
                         attachOrder = matched.Order;
                         dependantSku = matched.LineItem.Sku;
                         parentLineItemId = matched.LineItem.Id;
-                        var remainingInvoiceCap = ToInvoiceCurrency(remainingStoreForLine);
+                        itemDiscountInvoice = matched.LineItem.FromContainerAmount(
+                            itemDiscountInvoice, previewInvoice.PricesIncludeTax, currencyService, invoiceCurrency);
+                        var remainingInvoiceCap = matched.LineItem.FromContainerAmount(
+                            ToInvoiceCurrency(remainingStoreForLine), previewInvoice.PricesIncludeTax, currencyService, invoiceCurrency);
                         var lineTotal = currencyService.Round(matched.LineItem.Amount * matched.LineItem.Quantity, invoiceCurrency);
                         itemDiscountInvoice = Math.Min(itemDiscountInvoice, Math.Min(remainingInvoiceCap, lineTotal));
                     }
@@ -7967,7 +8009,9 @@ public class InvoiceService(
 
         foreach (var (order, lineItem) in eligibleEntries)
         {
-            var unitPriceStore = toStoreCurrency(lineItem.Amount, lineItem.AmountInStoreCurrency);
+            var unitPriceStore = lineItem.ToContainerAmount(
+                toStoreCurrency(lineItem.Amount, lineItem.AmountInStoreCurrency),
+                invoice.PricesIncludeTax);
             var lineTotalStore = unitPriceStore * lineItem.Quantity;
             storeSubTotal += lineTotalStore;
 
@@ -8111,7 +8155,7 @@ public class InvoiceService(
 
                 if (target != null && remainingLineById.TryGetValue(target.Id, out var currentRemaining))
                 {
-                    var capped = Math.Min(discountAbsStore, currentRemaining);
+                    var capped = Math.Min(target.ToContainerAmount(discountAbsStore, source.PricesIncludeTax), currentRemaining);
                     remainingLineById[target.Id] = Math.Max(0m, currentRemaining - capped);
                     remainingSubTotal = Math.Max(0m, remainingSubTotal - capped);
                 }
@@ -8310,34 +8354,37 @@ public class InvoiceService(
     /// <inheritdoc />
     public async Task<Invoice?> GetUnpaidInvoiceForBasketAsync(Guid basketId, CancellationToken cancellationToken = default)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        var result = await scope.ExecuteWithContextAsync(async db =>
+        (Invoice? Invoice, Basket? Basket) result;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            // Get the basket (LineItems is stored as JSON, automatically deserialized)
-            var basket = await db.Baskets
-                .AsNoTracking()
-                .FirstOrDefaultAsync(b => b.Id == basketId, cancellationToken);
-
-            if (basket == null)
+            result = await scope.ExecuteWithContextAsync(async db =>
             {
-                return (Invoice: (Invoice?)null, Basket: (Basket?)null);
-            }
+                // Get the basket (LineItems is stored as JSON, automatically deserialized)
+                var basket = await db.Baskets
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(b => b.Id == basketId, cancellationToken);
 
-            // Query directly on BasketId column - efficient indexed lookup
-            // Include orders and line items for content validation
-            var invoice = await db.Invoices
-                .AsNoTracking()
-                .AsSplitQuery()
-                .Include(i => i.Payments)
-                .Include(i => i.Orders!)
-                    .ThenInclude(o => o.LineItems)
-                .Where(i => i.BasketId == basketId && !i.IsDeleted && !i.IsCancelled)
-                .OrderByDescending(i => i.DateCreated)
-                .FirstOrDefaultAsync(cancellationToken);
+                if (basket == null)
+                {
+                    return (Invoice: (Invoice?)null, Basket: (Basket?)null);
+                }
 
-            return (Invoice: invoice, Basket: basket);
-        });
-        scope.Complete();
+                // Query directly on BasketId column - efficient indexed lookup
+                // Include orders and line items for content validation
+                var invoice = await db.Invoices
+                    .AsNoTracking()
+                    .AsSplitQuery()
+                    .Include(i => i.Payments)
+                    .Include(i => i.Orders!)
+                        .ThenInclude(o => o.LineItems)
+                    .Where(i => i.BasketId == basketId && !i.IsDeleted && !i.IsCancelled)
+                    .OrderByDescending(i => i.DateCreated)
+                    .FirstOrDefaultAsync(cancellationToken);
+
+                return (Invoice: invoice, Basket: basket);
+            });
+            scope.Complete();
+        }
 
         var invoice = result.Invoice;
         var basket = result.Basket;
@@ -8369,7 +8416,9 @@ public class InvoiceService(
         }
 
         // Validate basket contents match invoice - ensures we don't reuse stale invoice data
-        if (!BasketMatchesInvoice(basket, invoice))
+        // The exemption is not stored on the basket: work it out again as checkout does.
+        var (isTaxExempt, _) = await CustomerTaxExemption.ResolveAsync(basket, customerService, _storeSettingsService, cancellationToken);
+        if (!BasketMatchesInvoice(basket, invoice, isTaxExempt))
         {
             logger.LogInformation(
                 "Basket {BasketId} contents do not match invoice {InvoiceId}. Will create new invoice instead.",
@@ -8975,7 +9024,7 @@ public class InvoiceService(
     /// Validates that basket line items match invoice order line items.
     /// Groups by (ProductId, Sku) summing quantities before comparing so multi-warehouse split orders match.
     /// </summary>
-    private static bool BasketMatchesInvoice(Basket basket, Invoice invoice)
+    private static bool BasketMatchesInvoice(Basket basket, Invoice invoice, bool isBasketTaxExempt)
     {
         if (!string.IsNullOrWhiteSpace(basket.Currency) &&
             !string.IsNullOrWhiteSpace(invoice.CurrencyCode) &&
@@ -9012,7 +9061,7 @@ public class InvoiceService(
             }
         }
 
-        // Compare discount counts/amounts in store currency
+        // Compare discount counts
         var basketDiscountCount = basket.LineItems.Count(li => li.LineItemType == LineItemType.Discount);
         var invoiceDiscountCount = allInvoiceLineItems.Count(li => li.LineItemType == LineItemType.Discount);
         if (basketDiscountCount != invoiceDiscountCount)
@@ -9020,42 +9069,14 @@ public class InvoiceService(
             return false;
         }
 
-        var invoiceDiscountInStoreCurrency = invoice.DiscountInStoreCurrency
-            ?? Math.Abs(allInvoiceLineItems
-                .Where(li => li.LineItemType == LineItemType.Discount)
-                .Sum(li => (li.AmountInStoreCurrency ?? li.Amount) * li.Quantity));
-        if (Math.Abs(basket.Discount - invoiceDiscountInStoreCurrency) > 0.02m)
-        {
-            return false;
-        }
-
         // Compare tax-exemption state
-        var basketProtected = basket.GetProtectedExtendedData();
-        var basketIsTaxExempt = basketProtected.TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var rawBasketExempt) &&
-                                bool.TryParse(rawBasketExempt, out var parsedBasketExempt)
-            ? parsedBasketExempt
-            : basket.IsTaxExempt;
-        if (basketIsTaxExempt != IsInvoiceTaxExempt(invoice))
+        if (isBasketTaxExempt != IsInvoiceTaxExempt(invoice))
         {
             return false;
         }
 
-        // Compare store-currency shipping, tax, and total (allowing 0.02 rounding tolerance across FX conversions)
-        var invoiceShippingInStore = (invoice.Orders ?? [])
-            .Sum(o => o.ShippingCostInStoreCurrency ?? o.ShippingCost);
-        if (Math.Abs(basket.Shipping - invoiceShippingInStore) > 0.02m)
-        {
-            return false;
-        }
-
-        var invoiceTaxInStore = invoice.TaxInStoreCurrency ?? invoice.Tax;
-        if (Math.Abs(basket.Tax - invoiceTaxInStore) > 0.02m)
-        {
-            return false;
-        }
-
-        var invoiceTotalInStore = invoice.TotalInStoreCurrency ?? invoice.Total;
-        if (Math.Abs(basket.Total - invoiceTotalInStore) > 0.02m)
+        // Compare line prices, discount, shipping, tax, payment fee and total in store currency
+        if (!BasketInvoiceAmountComparer.AmountsMatch(basket, invoice))
         {
             return false;
         }
@@ -9063,17 +9084,6 @@ public class InvoiceService(
         // Compare populated billing and shipping address fields so edits within the same country invalidate reuse
         if (!BasketAddressMatchesInvoiceAddress(basket.BillingAddress, invoice.BillingAddress) ||
             !BasketAddressMatchesInvoiceAddress(basket.ShippingAddress, invoice.ShippingAddress))
-        {
-            return false;
-        }
-
-        // Compare store-currency basket.PaymentFee against store-currency invoice payment fee
-        var basketPaymentFee = basket.PaymentFee ?? 0m;
-        var invoicePaymentFeeInStoreCurrency = invoice.PaymentFeeInStoreCurrency
-            ?? allInvoiceLineItems
-                .Where(li => li.LineItemType == LineItemType.PaymentFee)
-                .Sum(li => (li.AmountInStoreCurrency ?? li.Amount) * li.Quantity);
-        if (Math.Abs(basketPaymentFee - invoicePaymentFeeInStoreCurrency) > 0.01m)
         {
             return false;
         }
@@ -9198,7 +9208,7 @@ public class InvoiceService(
         foreach (var item in items)
         {
             var unitAmount = item.Amount;
-            if (item.IsTaxable && unitAmount > 0m)
+            if (item.IsTaxable && item.PricesIncludeTax != false && unitAmount > 0m)
             {
                 decimal? rate = null;
                 if (item.TaxGroupId.HasValue &&
@@ -9227,7 +9237,8 @@ public class InvoiceService(
                 Quantity = item.Quantity,
                 TaxGroupId = item.TaxGroupId,
                 TaxCode = item.TaxCode,
-                IsTaxable = item.IsTaxable
+                IsTaxable = item.IsTaxable,
+                PricesIncludeTax = false
             });
         }
 
@@ -9261,7 +9272,7 @@ public class InvoiceService(
             var rate = li.IsTaxable && li.TaxGroupId.HasValue && homeTaxRatesByGroup.TryGetValue(li.TaxGroupId.Value, out var groupRate)
                 ? Math.Max(0m, groupRate)
                 : 0m;
-            var weight = pricesIncludeTax && rate > 0m
+            var weight = li.GetPricesIncludeTax(pricesIncludeTax) && rate > 0m
                 ? lineTotal / (1m + (rate / 100m))
                 : lineTotal;
             totalWeight += weight;

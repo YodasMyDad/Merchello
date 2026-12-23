@@ -1224,6 +1224,7 @@ public partial class PdfOrderDocumentRenderer(
         bool hidePrices)
     {
         var invoiceCulture = LineItemDisplayExtensions.ResolveCultureOrInvariant(invoice.Culture);
+        var prices = ShownLinePrices.For(invoice, currencyService, currencyCode);
         var specs = new List<(string Header, double Weight, PdfTextAlignment Align, Func<LineItem, string> Value)>
         {
             ("Item", 210, PdfTextAlignment.Left, li => FormatLineItemDisplayPlain(li, invoiceCulture, 48))
@@ -1241,7 +1242,7 @@ public partial class PdfOrderDocumentRenderer(
 
         if (!hidePrices && pdfSettings.ShowUnitPriceColumn)
         {
-            specs.Add(("Unit", 75, PdfTextAlignment.Right, li => FormatMoney(li.Amount, symbol, currencyCode)));
+            specs.Add(("Unit", 75, PdfTextAlignment.Right, li => FormatMoney(prices.UnitPrice(li), symbol, currencyCode)));
         }
 
         if (!hidePrices && pdfSettings.ShowTaxColumn)
@@ -1251,7 +1252,7 @@ public partial class PdfOrderDocumentRenderer(
 
         if (!hidePrices && pdfSettings.ShowLineTotalColumn)
         {
-            specs.Add(("Total", 85, PdfTextAlignment.Right, li => FormatMoney(currencyService.Round(li.Amount * li.Quantity, currencyCode), symbol, currencyCode)));
+            specs.Add(("Total", 85, PdfTextAlignment.Right, li => FormatMoney(currencyService.Round(prices.LineTotal(li), currencyCode), symbol, currencyCode)));
         }
 
         var totalWeight = specs.Sum(s => s.Weight);
@@ -1311,15 +1312,16 @@ public partial class PdfOrderDocumentRenderer(
             .ToList();
 
         var invoiceCulture = LineItemDisplayExtensions.ResolveCultureOrInvariant(invoice.Culture);
+        var prices = ShownLinePrices.For(invoice, currencyService, currencyCode, itemList);
         var rows = new List<string[]>();
         foreach (var item in itemList)
         {
             var row = new List<string> { FormatLineItemDisplayPlain(item, invoiceCulture, 52) };
             if (pdfSettings.ShowSkuColumn) row.Add(Truncate(item.Sku ?? string.Empty, 22));
             if (pdfSettings.ShowQuantityColumn) row.Add(item.Quantity.ToString(CultureInfo.InvariantCulture));
-            if (includeUnitPrice) row.Add(FormatMoney(item.Amount, symbol, currencyCode));
+            if (includeUnitPrice) row.Add(FormatMoney(prices.UnitPrice(item), symbol, currencyCode));
             if (includeTax) row.Add(item.IsTaxable ? $"{item.TaxRate:0.##}%" : "0%");
-            if (includeLineTotal) row.Add(FormatMoney(currencyService.Round(item.Amount * item.Quantity, currencyCode), symbol, currencyCode));
+            if (includeLineTotal) row.Add(FormatMoney(currencyService.Round(prices.LineTotal(item), currencyCode), symbol, currencyCode));
             rows.Add(row.ToArray());
 
             if (item.ProductId.HasValue &&
@@ -1347,6 +1349,12 @@ public partial class PdfOrderDocumentRenderer(
         string currencyCode,
         decimal shippingTotal)
     {
+        var prices = ShownLinePrices.For(invoice, currencyService, currencyCode);
+        if (prices.IsMixed)
+        {
+            return (prices.SubTotal, prices.Discount);
+        }
+
         var effectiveSubTotal = invoice.SubTotal;
         var effectiveDiscount = invoice.Discount;
         if (InvoiceTaxShippingHelper.IsInvoiceTaxExempt(invoice) &&
@@ -1476,6 +1484,7 @@ public partial class PdfOrderDocumentRenderer(
                 .ToList();
 
             var invoiceCulture = LineItemDisplayExtensions.ResolveCultureOrInvariant(invoice.Culture);
+            var prices = ShownLinePrices.For(invoice, currencyService, currencyCode, itemList);
             var rows = new List<string[]>();
             foreach (var item in itemList)
             {
@@ -1483,7 +1492,7 @@ public partial class PdfOrderDocumentRenderer(
                 if (pdfSettings.ShowSkuColumn) row.Add(Truncate(item.Sku ?? string.Empty, 24));
                 row.Add(FormatLineItemDisplayPlain(item, invoiceCulture, 55));
                 if (pdfSettings.ShowQuantityColumn) row.Add(item.Quantity.ToString(CultureInfo.InvariantCulture));
-                if (includePrices) row.Add(FormatMoney(currencyService.Round(item.Amount * item.Quantity, currencyCode), symbol, currencyCode));
+                if (includePrices) row.Add(FormatMoney(currencyService.Round(prices.LineTotal(item), currencyCode), symbol, currencyCode));
                 rows.Add(row.ToArray());
 
                 if (item.ProductId.HasValue &&
@@ -1987,6 +1996,7 @@ public partial class PdfOrderDocumentRenderer(
             : (invoice.Orders ?? []);
 
         var invoiceCulture = LineItemDisplayExtensions.ResolveCultureOrInvariant(invoice.Culture);
+        var prices = ShownLinePrices.For(invoice, currencyService, currencyCode, sourceOrders.SelectMany(o => o.LineItems ?? []));
         foreach (var sourceOrder in sourceOrders)
         {
             var items = scopeLineItemsToOrder
@@ -1998,9 +2008,9 @@ public partial class PdfOrderDocumentRenderer(
                 sb.Append($"<tr><td>{FormatLineItemDisplayHtml(item, invoiceCulture)}</td>");
                 if (pdfSettings.ShowSkuColumn) sb.Append($"<td>{WebUtility.HtmlEncode(item.Sku ?? string.Empty)}</td>");
                 if (pdfSettings.ShowQuantityColumn) sb.Append($"<td class=\"num\">{item.Quantity}</td>");
-                if (!hidePrices && pdfSettings.ShowUnitPriceColumn) sb.Append($"<td class=\"num\">{WebUtility.HtmlEncode(FormatMoney(item.Amount, symbol, currencyCode))}</td>");
+                if (!hidePrices && pdfSettings.ShowUnitPriceColumn) sb.Append($"<td class=\"num\">{WebUtility.HtmlEncode(FormatMoney(prices.UnitPrice(item), symbol, currencyCode))}</td>");
                 if (!hidePrices && pdfSettings.ShowTaxColumn) sb.Append($"<td class=\"num\">{(item.IsTaxable ? $"{item.TaxRate:0.##}%" : "0%")}</td>");
-                if (!hidePrices && pdfSettings.ShowLineTotalColumn) sb.Append($"<td class=\"num\">{WebUtility.HtmlEncode(FormatMoney(currencyService.Round(item.Amount * item.Quantity, currencyCode), symbol, currencyCode))}</td>");
+                if (!hidePrices && pdfSettings.ShowLineTotalColumn) sb.Append($"<td class=\"num\">{WebUtility.HtmlEncode(FormatMoney(currencyService.Round(prices.LineTotal(item), currencyCode), symbol, currencyCode))}</td>");
                 sb.Append("</tr>");
 
                 if (scopeLineItemsToOrder &&

@@ -26,6 +26,17 @@ public interface IMjmlHelper
     IHtmlContent AddressBlock(Address? address, string? title = null);
     IHtmlContent LineItemsTable(IEnumerable<LineItem> items, string? currencySymbol = null);
     IHtmlContent LineItemsTable(IEnumerable<LineItem> items, string? currencyCode, string? currencySymbol);
+
+    /// <summary>
+    /// A table of an invoice's lines, or some of them, priced the way the invoice's totals are.
+    /// </summary>
+    IHtmlContent InvoiceLineItemsTable(
+        IEnumerable<LineItem> items,
+        Invoice? invoice,
+        bool hidePrices = false,
+        string? culture = null) =>
+        LineItemsTable(items, invoice?.CurrencyCode, invoice?.CurrencySymbol);
+
     IHtmlContent AbandonedCartItems(IEnumerable<AbandonedCheckoutLineItemSnapshot>? items);
     IHtmlContent UpsellSuggestions(MerchelloNotification notification);
 }
