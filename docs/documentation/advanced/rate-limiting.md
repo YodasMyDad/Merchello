@@ -57,12 +57,12 @@ public interface IRateLimiter
 - **`AtomicRateLimiter`:** manages a bounded `ConcurrentDictionary<string, RateLimitBucket>` (`MaxBuckets = 50_000`) with per-bucket locks (fixed window per key, zero global contention) and a 5-minute cleanup timer.
 - **In-memory scope:** buckets live per host instance in multi-node deployments (see [Rate Limiting v2 roadmap](../planned/planned-features.md)).
 
-### Built-In `IRateLimiter` Call Sites (63 Checks / 73 Calls Across 36 Classes)
+### Built-In `IRateLimiter` Call Sites (64 Checks / 74 Calls Across 37 Classes)
 
 | Flow | Component(s) | Key Pattern(s) | Limit |
 | --- | --- | --- | --- |
 | M2M Admin API keys | `CommerceApiKeyMiddleware`, `CommerceApiKeyAuthenticationHandler` | `commerce-api-key:{keyId}`, `commerce-api-key-auth-fail:{ip}` | Per-key `RateLimitPerMinute` (`1–10,000`, default `120`) + `30` invalid attempts / 1 min / IP (`429` + `Retry-After`) |
-| Checkout flow & payments | `CheckoutApiController`, `CheckoutPaymentsApiController`, `PaymentService` | `checkout-flow:{bucket}:{ip}`, `checkout-pay:{bucket}:{ip}`, `payment_rate_{invoiceId}`, `payment_process_{invoiceId}` | `60/min/IP` flow buckets; `30/min/IP` payment buckets; `10/min/invoice` session creation |
+| Checkout flow & payments | `CheckoutApiController`, `CheckoutPaymentsApiController`, `CheckoutPaymentSessionApiController`, `PaymentService` | `checkout-flow:{bucket}:{ip}`, `checkout-pay:{bucket}:{ip}`, `payment_rate_{invoiceId}`, `payment_process_{invoiceId}` | `60/min/IP` flow buckets; `30/min/IP` payment buckets; `10/min/invoice` session creation |
 | Discounts, promo codes & links | `CheckoutApiController`, `CheckoutDiscountService`, `DiscountLinkController`, `DiscountLinkMiddleware`, `GoogleAutoDiscountMiddleware` | `discount-code-ip:{ip}`, `discount-code-attempts:{basketId}`, `discount-link:{ip}` | `15/min/IP` + `5/min/basket` code attempts; `30/min/IP` shareable discount links (`429`) |
 | Gift cards & store credit | `CheckoutGiftCardsApiController`, `CheckoutApiController` | `giftcard:{ip}` *(plus `GiftCardPinFailureTracker`: 5 failed PIN attempts / card / 15 min)* | `10/min/IP` shared bucket (`429`) |
 | Guest order lookup & status | `CheckoutApiController`, `OrderStatusController` | `order-status:{ip}`, `order-lookup-ip:{ip}`, `order-lookup:{ip}:{order}` | `60/min/IP` status; `15/15min/IP` & `5/15min/IP+order` lookup (`429`) |

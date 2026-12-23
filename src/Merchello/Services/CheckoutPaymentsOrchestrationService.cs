@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Extensions;
@@ -20,6 +21,7 @@ using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Dtos;
+using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.Providers;
@@ -60,8 +62,11 @@ public class CheckoutPaymentsOrchestrationService(
     ICurrencyService? currencyService = null,
     IBasketCalculationService? basketCalculationService = null,
     IStatementService? statementService = null,
-    ISubscriptionService? subscriptionService = null) : ICheckoutPaymentsOrchestrationService
+    ISubscriptionService? subscriptionService = null) : ICheckoutPaymentsOrchestrationService, ICheckoutPaymentSessionCheckService
 {
+    private const string AlreadyCompletedMessage = "This order has already been completed.";
+    private const string AlreadyCompletedMessageKey = "checkout.recoveryCompletedHeading";
+
     private static readonly SemaphoreSlim[] ReturnInvoiceLocks =
         Enumerable.Range(0, 256).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
 
@@ -173,6 +178,11 @@ public class CheckoutPaymentsOrchestrationService(
         if (!ownership.IsAuthorized)
         {
             return CheckoutApiResult.Forbidden(ownership.ErrorMessage);
+        }
+
+        if (await GetInvoicePaymentHoldAsync(invoice, cancellationToken) is { } paymentHold)
+        {
+            return CheckoutApiResult.BadRequest(paymentHold);
         }
 
         // Verify provider and storefront checkout method are enabled and allowed
@@ -336,6 +346,7 @@ public class CheckoutPaymentsOrchestrationService(
         else
         {
             guardService.RecordPaymentSessionReturnProof(invoiceId, result.SessionId, result.ClientSecret);
+            await SavePaymentSessionAsync(invoiceId, request.ProviderAlias, result.SessionId, checkoutState: null, cancellationToken);
             logger.LogInformation(
                 "Payment session created for invoice {InvoiceId} with provider {Provider}, SessionId: {SessionId}",
                 invoiceId,
@@ -414,42 +425,7 @@ public class CheckoutPaymentsOrchestrationService(
                     };
                 }
 
-                // Publish deferred notifications, set signed confirmation token, and clear basket once the invoice is covered
-                string? redirectUrl = null;
-                var postReturnCt = CancellationToken.None;
-                var (isSettledPaid, _) = existingPayment.PaymentSuccess
-                    ? await IsInvoiceCoveredAfterPaymentAsync(paymentInvoice, null, existingPayment, postReturnCt)
-                    : (false, InvoicePaymentStatus.Unpaid);
-                if (!isSettledPaid && existingPayment.PaymentSuccess && IsPaymentIntentToken(transactionId))
-                {
-                    isSettledPaid = await TryCoverRemainderWithSessionGiftCardsAsync(paymentInvoice, existingPayment, postReturnCt);
-                }
-
-                if (isSettledPaid)
-                {
-                    await invoiceService.PublishDeferredInvoiceNotificationsAsync(existingPayment.InvoiceId, postReturnCt);
-                    guardService.SetConfirmationToken(existingPayment.InvoiceId);
-                    guardService.ClearBasketCookieAndSession();
-                    redirectUrl = await ResolvePostPurchaseRedirectSafeAsync(
-                        existingPayment.InvoiceId,
-                        existingPayment.PaymentProviderAlias ?? string.Empty,
-                        null,
-                        postReturnCt);
-                }
-
-                return new PaymentReturnResultDto
-                {
-                    Success = isSettledPaid,
-                    Message = isSettledPaid
-                        ? "Payment completed successfully."
-                        : (existingPayment.PaymentSuccess
-                            ? "Payment did not cover the order total. Please contact support."
-                            : "Payment was not successful."),
-                    InvoiceId = existingPayment.InvoiceId,
-                    PaymentId = existingPayment.Id,
-                    RedirectUrl = redirectUrl,
-                    HasPostPurchaseOffers = IsPostPurchaseRedirect(redirectUrl)
-                };
+                return await CompleteRecordedPaymentReturnAsync(paymentInvoice, existingPayment, isInvoiceLocked: false);
             }
         }
 
@@ -938,6 +914,11 @@ public class CheckoutPaymentsOrchestrationService(
 
             // If payment already recorded, return success without re-processing
             var existingPayments = await paymentService.GetPaymentsForInvoiceAsync(invoice.Id, cancellationToken);
+            if (invoice.IsCancelled)
+            {
+                return CreateCancelledOrderReturn(invoice, LatePaymentHandler.GetHeldGatewayMoney(existingPayments) > 0m);
+            }
+
             var existingAmazonPayment = existingPayments.FirstOrDefault(p =>
                 string.Equals(p.PaymentProviderAlias, providerAlias, StringComparison.OrdinalIgnoreCase) &&
                 p.PaymentSuccess);
@@ -1085,9 +1066,10 @@ public class CheckoutPaymentsOrchestrationService(
             var amazonOutcome = processResult.ResultObject?.PaymentResult;
             if (amazonOutcome is null || amazonOutcome.IsTransientFailure)
             {
-                await MarkReturnPaymentPendingAsync(invoice, providerAlias);
-                return CreatePaymentProcessingReturn(invoice.Id);
+                return await ResolveUnansweredReturnAsync(invoice, providerAlias);
             }
+
+            await RecordFailedReturnAsync(invoice.Id, providerAlias, amazonOutcome, sessionId);
 
             if (amazonOutcome.Status != PaymentResultStatus.RequiresAction && giftCardService != null)
             {
@@ -1209,7 +1191,8 @@ public class CheckoutPaymentsOrchestrationService(
                     (string.IsNullOrWhiteSpace(providerAlias) ||
                      string.Equals(p.PaymentProviderAlias, providerAlias, StringComparison.OrdinalIgnoreCase)));
 
-                if (successfulPayment != null &&
+                if (!invoice.IsCancelled &&
+                    successfulPayment != null &&
                     (await IsInvoiceCoveredAfterPaymentAsync(invoice, null, successfulPayment, CancellationToken.None)).IsCovered)
                 {
                     if (!await guardService.ValidateReturnOwnershipAsync(invoice, cancellationToken))
@@ -1242,7 +1225,7 @@ public class CheckoutPaymentsOrchestrationService(
                     };
                 }
 
-                if (invoice.IsCancelled || !await guardService.ValidateReturnOwnershipAsync(invoice, cancellationToken))
+                if (!await guardService.ValidateReturnOwnershipAsync(invoice, cancellationToken))
                 {
                     return new PaymentReturnResultDto
                     {
@@ -1253,16 +1236,16 @@ public class CheckoutPaymentsOrchestrationService(
                     };
                 }
 
-                // Payment not yet recorded - it may be processed asynchronously via webhook (e.g., SEPA/ACH/bank transfer).
-                // Mark the invoice with a pending async payment timestamp so the unpaid expiration job does not cancel it prematurely.
-                await MarkReturnPaymentPendingAsync(invoice, providerAlias);
-
-                return new PaymentReturnResultDto
+                if (invoice.IsCancelled)
                 {
-                    Success = true,
-                    Message = "Payment is being processed. Please wait for confirmation.",
-                    InvoiceId = query.InvoiceId
-                };
+                    // This gateway cannot be asked, so its webhook decides whether money was taken
+                    return LatePaymentHandler.GetHeldGatewayMoney(existingPayments) > 0m
+                        ? CreateCancelledOrderReturn(invoice, hasPaid: true)
+                        : CreatePaymentProcessingReturn(invoice.Id);
+                }
+
+                // Payment not yet recorded - it may be processed asynchronously via webhook (e.g., SEPA/ACH/bank transfer).
+                return await ResolveUnansweredReturnAsync(invoice, providerAlias);
             }
 
             return new PaymentReturnResultDto
@@ -1441,17 +1424,7 @@ public class CheckoutPaymentsOrchestrationService(
             methodDefinition.IntegrationType == PaymentIntegrationType.DirectForm &&
             !methodDefinition.RequiresInvoiceBeforeSession;
 
-        // Fallback to basket addresses if session is empty (session expired, different browser, etc.)
-        // The basket addresses are persisted to the database, while session is volatile (HTTP session)
-        if (string.IsNullOrWhiteSpace(session.BillingAddress.Name) &&
-            !string.IsNullOrWhiteSpace(basket.BillingAddress.Name))
-        {
-            logger.LogWarning(
-                "Checkout session addresses empty, falling back to basket addresses for basket {BasketId}",
-                basket.Id);
-            session.BillingAddress = basket.BillingAddress;
-            session.ShippingAddress = basket.ShippingAddress;
-        }
+        UseBasketAddressesWhenSessionIsEmpty(basket, session);
 
         if (!deferInvoiceForDirectForm)
         {
@@ -1597,7 +1570,18 @@ public class CheckoutPaymentsOrchestrationService(
                 {
                     Success = false,
                     InvoiceId = existingPaidInvoice.Id,
-                    ErrorMessage = "This order has already been completed."
+                    ErrorMessage = AlreadyCompletedMessage,
+                    ErrorMessageKey = AlreadyCompletedMessageKey
+                });
+            }
+
+            if (await FindPaymentHoldAsync(basket.Id, cancellationToken) is { } paymentHold)
+            {
+                return CheckoutApiResult.BadRequest(new PaymentSessionResultDto
+                {
+                    Success = false,
+                    ErrorMessage = paymentHold.Message,
+                    ErrorMessageKey = paymentHold.MessageKey
                 });
             }
         }
@@ -1695,7 +1679,7 @@ public class CheckoutPaymentsOrchestrationService(
                 {
                     var errorMsg = createResult.Messages.FirstOrDefault()?.Message ?? "Failed to create invoice";
                     logger.LogError("Invoice creation failed for basket {BasketId}: {Error}", basket.Id, errorMsg);
-                    return CheckoutApiResult.BadRequest(errorMsg);
+                    return CheckoutApiResult.BadRequest(new PaymentSessionResultDto { Success = false, ErrorMessage = errorMsg });
                 }
 
                 invoice = createResult.ResultObject;
@@ -1958,7 +1942,8 @@ public class CheckoutPaymentsOrchestrationService(
             Success = result.Success,
             InvoiceId = invoice?.Id,
             SessionId = result.SessionId,
-            IntegrationType = result.IntegrationType,
+            // A failed result has the default type, Redirect, which would tell checkout the method became a redirect
+            IntegrationType = result.Success ? result.IntegrationType : methodDefinition.IntegrationType,
             RedirectUrl = result.RedirectUrl,
             ClientToken = result.ClientToken,
             ClientSecret = result.ClientSecret,
@@ -1985,7 +1970,8 @@ public class CheckoutPaymentsOrchestrationService(
                     Label = o.Label
                 }).ToList()
             }).ToList(),
-            ErrorMessage = result.ErrorMessage
+            ErrorMessage = result.ErrorMessage,
+            SupportsSessionCheck = true
         };
 
         if (!result.Success)
@@ -2001,6 +1987,12 @@ public class CheckoutPaymentsOrchestrationService(
             if (invoice != null)
             {
                 guardService.RecordPaymentSessionReturnProof(invoice.Id, result.SessionId, result.ClientSecret);
+                await SavePaymentSessionAsync(
+                    invoice.Id,
+                    request.ProviderAlias,
+                    result.SessionId,
+                    CheckoutPaymentStateFingerprint.Create(result.SessionId, basket, session, giftCardCoverage),
+                    cancellationToken);
             }
 
             logger.LogInformation(
@@ -2014,6 +2006,230 @@ public class CheckoutPaymentsOrchestrationService(
             },
             cancellationToken);
     }
+
+    /// <inheritdoc />
+    public async Task<CheckPaymentSessionResultDto> CheckPaymentSessionAsync(
+        CheckPaymentSessionDto request,
+        CancellationToken cancellationToken = default)
+    {
+        var basket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken);
+        if (basket == null || basket.LineItems.Count == 0)
+        {
+            return new CheckPaymentSessionResultDto
+            {
+                ErrorMessage = "Your basket is empty, or this order has already been completed.",
+                ErrorMessageKey = "checkout.basketEmptyOrCompleted"
+            };
+        }
+
+        var paidInvoice = await invoiceService.GetPaidInvoiceForBasketAsync(basket.Id, cancellationToken);
+        if (paidInvoice != null && guardService.ValidateInvoicePayable(paidInvoice) != null)
+        {
+            return new CheckPaymentSessionResultDto
+            {
+                ErrorMessage = AlreadyCompletedMessage,
+                ErrorMessageKey = AlreadyCompletedMessageKey
+            };
+        }
+
+        if (await FindPaymentHoldAsync(basket.Id, cancellationToken) is { } paymentHold)
+        {
+            return new CheckPaymentSessionResultDto
+            {
+                ErrorMessage = paymentHold.Message,
+                ErrorMessageKey = paymentHold.MessageKey
+            };
+        }
+
+        var session = await checkoutSessionService.GetSessionAsync(basket.Id, cancellationToken);
+        UseBasketAddressesWhenSessionIsEmpty(basket, session);
+        var invoice = await invoiceService.GetInvoiceAsync(request.InvoiceId, cancellationToken);
+        if (invoice == null ||
+            invoice.BasketId != basket.Id ||
+            session.InvoiceId != invoice.Id ||
+            guardService.ValidateInvoicePayable(invoice) != null ||
+            guardService.ValidateInvoicePaymentMethodParity(invoice, request.ProviderAlias, request.MethodAlias) != null)
+        {
+            return new CheckPaymentSessionResultDto();
+        }
+
+        IReadOnlyList<CheckoutGiftCardHelper.GiftCardCoverage> giftCardCoverage = [];
+        if (giftCardService != null && session.AppliedGiftCards.Count > 0)
+        {
+            var customerId = await CheckoutGiftCardHelper.ResolveAuthenticatedCustomerIdAsync(memberManager, customerService, cancellationToken);
+            giftCardCoverage = await CheckoutGiftCardHelper.EstimateVerifiedCoverageAsync(
+                giftCardService,
+                invoice,
+                session,
+                customerId,
+                cancellationToken);
+        }
+
+        var savedState = invoice.ExtendedData.GetValueOrDefault(CheckoutPaymentStateFingerprint.ExtendedDataKey)
+            .UnwrapJsonElement()?.ToString();
+        var isCurrent = string.Equals(
+            savedState,
+            CheckoutPaymentStateFingerprint.Create(request.SessionId, basket, session, giftCardCoverage),
+            StringComparison.Ordinal);
+        if (isCurrent && invoiceService is ICheckoutInvoiceService checkoutInvoiceService)
+        {
+            await checkoutInvoiceService.BeginPaymentAttemptAsync(
+                invoice.Id,
+                session.BillingAddress,
+                session.ShippingAddress,
+                cancellationToken);
+        }
+
+        return new CheckPaymentSessionResultDto { IsCurrent = isCurrent };
+    }
+
+    /// <summary>
+    /// The HTTP session can expire or start again in another browser, but the basket keeps its addresses in the database.
+    /// </summary>
+    private void UseBasketAddressesWhenSessionIsEmpty(Basket basket, CheckoutSession session)
+    {
+        if (string.IsNullOrWhiteSpace(session.BillingAddress.Name) &&
+            !string.IsNullOrWhiteSpace(basket.BillingAddress.Name))
+        {
+            logger.LogWarning(
+                "Checkout session addresses empty, falling back to basket addresses for basket {BasketId}",
+                basket.Id);
+            session.BillingAddress = basket.BillingAddress;
+            session.ShippingAddress = basket.ShippingAddress;
+        }
+    }
+
+    private async Task SavePaymentSessionAsync(
+        Guid invoiceId,
+        string providerAlias,
+        string? sessionId,
+        string? checkoutState,
+        CancellationToken cancellationToken)
+    {
+        if (invoiceService is ICheckoutInvoiceService checkoutInvoiceService)
+        {
+            await checkoutInvoiceService.StartPaymentSessionAsync(
+                invoiceId,
+                providerAlias,
+                sessionId,
+                checkoutState == null
+                    ? null
+                    : new Dictionary<string, string> { [CheckoutPaymentStateFingerprint.ExtendedDataKey] = checkoutState },
+                cancellationToken);
+        }
+        else if (checkoutState != null)
+        {
+            await invoiceService.UpdateExtendedDataPropertyAsync(
+                invoiceId,
+                CheckoutPaymentStateFingerprint.ExtendedDataKey,
+                checkoutState,
+                cancellationToken);
+        }
+    }
+
+    private async Task<PaymentHold?> FindPaymentHoldAsync(Guid basketId, CancellationToken cancellationToken) =>
+        invoiceService is ICheckoutInvoiceService checkoutInvoiceService
+            ? await checkoutInvoiceService.GetPaymentHoldAsync(basketId, cancellationToken)
+            : null;
+
+    private async Task<string?> GetPaymentHoldAsync(Guid basketId, CancellationToken cancellationToken) =>
+        (await FindPaymentHoldAsync(basketId, cancellationToken))?.Message;
+
+    /// <summary>
+    /// The hold for an invoice paid by its own link, which may have no basket.
+    /// </summary>
+    private Task<PaymentHold?> FindInvoicePaymentHoldAsync(Invoice invoice, CancellationToken cancellationToken) =>
+        invoice.BasketId is { } basketId && basketId != Guid.Empty
+            ? FindPaymentHoldAsync(basketId, cancellationToken)
+            : Task.FromResult(LatePaymentHandler.GetPaymentHold([invoice], DateTime.UtcNow));
+
+    private async Task<string?> GetInvoicePaymentHoldAsync(Invoice invoice, CancellationToken cancellationToken) =>
+        (await FindInvoicePaymentHoldAsync(invoice, cancellationToken))?.Message;
+
+    /// <inheritdoc />
+    public async Task<PaymentHoldDto> GetPaymentHoldAsync(Guid? invoiceId = null, CancellationToken cancellationToken = default)
+    {
+        if (invoiceService is not ICheckoutInvoiceService checkoutInvoiceService ||
+            await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken) is not { } basket)
+        {
+            return new PaymentHoldDto();
+        }
+
+        var hold = invoiceId == null
+            ? await checkoutInvoiceService.GetPaymentHoldAsync(basket.Id, cancellationToken)
+            : null;
+        if (hold == null && await FindInvoicePaidByIdAsync(basket, invoiceId, cancellationToken) is { } invoice)
+        {
+            hold = await FindInvoicePaymentHoldAsync(invoice, cancellationToken);
+        }
+
+        return MapPaymentHold(hold);
+    }
+
+    /// <inheritdoc />
+    public async Task<PaymentHoldDto> ReleasePaymentHoldAsync(Guid? invoiceId = null, CancellationToken cancellationToken = default)
+    {
+        if (invoiceService is not ICheckoutInvoiceService checkoutInvoiceService ||
+            await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken) is not { } basket)
+        {
+            return new PaymentHoldDto();
+        }
+
+        var hold = invoiceId == null
+            ? await BasketCheckoutLocks.ExecuteLockedAsync(
+                basket.Id,
+                () => checkoutInvoiceService.ReleasePaymentHoldAsync(basket.Id, cancellationToken),
+                cancellationToken)
+            : null;
+        if (hold == null && await FindInvoicePaidByIdAsync(basket, invoiceId, cancellationToken) is { } invoice)
+        {
+            hold = await BasketCheckoutLocks.ExecuteLockedAsync(
+                invoice.BasketId ?? Guid.Empty,
+                () => checkoutInvoiceService.ReleaseInvoicePaymentHoldAsync(invoice.Id, cancellationToken),
+                cancellationToken);
+        }
+
+        return MapPaymentHold(hold);
+    }
+
+    /// <summary>
+    /// Finds an invoice that is paid by its own ID (<c>POST /{invoiceId}/pay</c>), which the basket says nothing about:
+    /// the one asked for, or the one this checkout is paying when that has no basket. Null when the shopper may not pay it.
+    /// </summary>
+    private async Task<Invoice?> FindInvoicePaidByIdAsync(Basket basket, Guid? invoiceId, CancellationToken cancellationToken)
+    {
+        var session = await checkoutSessionService.GetSessionAsync(basket.Id, cancellationToken);
+        if ((invoiceId ?? session.InvoiceId) is not { } id ||
+            id == Guid.Empty ||
+            await invoiceService.GetInvoiceAsync(id, cancellationToken) is not { } invoice ||
+            (invoiceId == null && invoice.BasketId is { } basketId && basketId != Guid.Empty))
+        {
+            return null;
+        }
+
+        var ownership = await guardService.ValidateInvoiceCheckoutOwnershipAsync(
+            invoice,
+            id,
+            "PaymentHold",
+            basket,
+            session,
+            cancellationToken);
+        return ownership.IsAuthorized ? invoice : null;
+    }
+
+    private static PaymentHoldDto MapPaymentHold(PaymentHold? hold) => new()
+    {
+        IsHeld = hold != null,
+        Message = hold?.Message,
+        MessageKey = hold?.MessageKey,
+        CanPayAnotherWay = hold?.CanPayAnotherWay == true
+    };
+
+    private async Task<string?> GetCurrentBasketPaymentHoldAsync(CancellationToken cancellationToken) =>
+        invoiceService is ICheckoutInvoiceService &&
+        await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken) is { } basket
+            ? await GetPaymentHoldAsync(basket.Id, cancellationToken)
+            : null;
 
     /// <summary>
     /// Process a payment after client-side tokenization (e.g., Braintree Drop-in, Stripe Elements).
@@ -2076,10 +2292,16 @@ public class CheckoutPaymentsOrchestrationService(
         }
 
         // Guard against cancelled, refunded, or already-paid invoices before charging
+        var isAlreadyCharged = IsConfirmedInBrowser(request);
         var payableError = guardService.ValidateInvoicePayable(invoice);
         if (payableError != null)
         {
             logger.LogWarning("ProcessPayment blocked for invoice {InvoiceId}: {Reason}", request.InvoiceId, payableError);
+            if (isAlreadyCharged)
+            {
+                return CheckoutApiResult.Ok(CreateReturnPageCheck(request));
+            }
+
             return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
             {
                 Success = false,
@@ -2105,6 +2327,16 @@ public class CheckoutPaymentsOrchestrationService(
             {
                 Success = false,
                 ErrorMessage = ownership.ErrorMessage
+            });
+        }
+
+        if (!isAlreadyCharged && await GetInvoicePaymentHoldAsync(invoice, cancellationToken) is { } paymentHold)
+        {
+            return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+            {
+                Success = false,
+                InvoiceId = request.InvoiceId,
+                ErrorMessage = paymentHold
             });
         }
 
@@ -2165,7 +2397,7 @@ public class CheckoutPaymentsOrchestrationService(
             invoice,
             request.ProviderAlias,
             authorizedMethod.Alias);
-        if (processMethodParityError != null)
+        if (processMethodParityError != null && !isAlreadyCharged)
         {
             return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
             {
@@ -2181,7 +2413,7 @@ public class CheckoutPaymentsOrchestrationService(
             request.ProviderAlias,
             authorizedMethod.Alias,
             cancellationToken);
-        if (processPricingError != null)
+        if (processPricingError != null && !isAlreadyCharged)
         {
             return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
             {
@@ -2198,7 +2430,7 @@ public class CheckoutPaymentsOrchestrationService(
             invoice,
             currentBasket,
             processSessionForParity);
-        if (processJurisdictionError != null)
+        if (processJurisdictionError != null && !isAlreadyCharged)
         {
             return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
             {
@@ -2513,17 +2745,7 @@ public class CheckoutPaymentsOrchestrationService(
                 return CheckoutApiResult.Ok(UnconfirmedPaymentResults.Create(request.InvoiceId));
             }
 
-            // Stripe already confirmed this payment in the browser, so the return page can keep checking it
-            return CheckoutApiResult.Ok(new ProcessPaymentResultDto
-            {
-                Success = true,
-                InvoiceId = request.InvoiceId,
-                TransactionId = request.PaymentMethodToken,
-                Status = "pending",
-                RedirectUrl = StoreRoutingHelper.BuildCheckoutUrl(
-                    httpContextAccessor.HttpContext,
-                    $"return?invoiceId={request.InvoiceId}&provider={Uri.EscapeDataString(request.ProviderAlias)}&payment_intent={Uri.EscapeDataString(request.PaymentMethodToken!)}")
-            });
+            return CheckoutApiResult.Ok(CreateReturnPageCheck(request));
         }
 
         if (!result.Success || result.ResultObject == null)
@@ -3062,6 +3284,16 @@ public class CheckoutPaymentsOrchestrationService(
             }
         }
 
+        if (await GetPaymentHoldAsync(currentBasket.Id, cancellationToken) is { } directPaymentHold)
+        {
+            return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+            {
+                Success = false,
+                InvoiceId = request.InvoiceId ?? Guid.Empty,
+                ErrorMessage = directPaymentHold
+            });
+        }
+
         // Get or create invoice. Always check GetUnpaidInvoiceForBasketAsync so basket changes
         // invalidate stale session invoices rather than charging/submitting an outdated invoice.
         Invoice? invoice = null;
@@ -3231,7 +3463,7 @@ public class CheckoutPaymentsOrchestrationService(
             {
                 var errorMsg = createResult.Messages.FirstOrDefault()?.Message ?? "Failed to create invoice";
                 logger.LogError("Invoice creation failed for basket {BasketId}: {Error}", currentBasket.Id, errorMsg);
-                return CheckoutApiResult.BadRequest(errorMsg);
+                return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto { Success = false, ErrorMessage = errorMsg });
             }
 
             invoice = createResult.ResultObject;
@@ -3590,10 +3822,14 @@ public class CheckoutPaymentsOrchestrationService(
         => expressPaymentService.GetExpressCheckoutMethodsAsync(cancellationToken);
 
     /// <inheritdoc />
-    public Task<CheckoutApiResult> ProcessExpressCheckoutAsync(
+    public async Task<CheckoutApiResult> ProcessExpressCheckoutAsync(
         ExpressCheckoutRequestDto request,
-        CancellationToken cancellationToken = default)
-        => expressPaymentService.ProcessExpressCheckoutAsync(request, cancellationToken);
+        CancellationToken cancellationToken = default) =>
+        // A confirmed Stripe intent has been charged already, so the express service has to deal with it either way
+        !IsPaymentIntentToken(request.PaymentToken) &&
+        await GetCurrentBasketPaymentHoldAsync(cancellationToken) is { } paymentHold
+            ? CheckoutApiResult.BadRequest(new ExpressCheckoutResponseDto { Success = false, ErrorMessage = paymentHold })
+            : await expressPaymentService.ProcessExpressCheckoutAsync(request, cancellationToken);
 
     /// <inheritdoc />
     public Task<ExpressCheckoutConfigDto> GetExpressCheckoutConfigAsync(
@@ -3613,24 +3849,52 @@ public class CheckoutPaymentsOrchestrationService(
         => expressPaymentService.QuoteExpressCheckoutAsync(request, ct);
 
     /// <inheritdoc />
-    public Task<CheckoutApiResult> CreateExpressPaymentIntentAsync(
+    public async Task<CheckoutApiResult> CreateExpressPaymentIntentAsync(
         ExpressPaymentIntentRequestDto request,
-        CancellationToken cancellationToken = default)
-        => expressPaymentService.CreateExpressPaymentIntentAsync(request, cancellationToken);
+        CancellationToken cancellationToken = default) =>
+        await GetCurrentBasketPaymentHoldAsync(cancellationToken) is { } paymentHold
+            ? CheckoutApiResult.BadRequest(new ExpressPaymentIntentResponseDto { Success = false, ErrorMessage = paymentHold })
+            : await expressPaymentService.CreateExpressPaymentIntentAsync(request, cancellationToken);
 
     /// <inheritdoc />
-    public Task<CheckoutApiResult> CreateWidgetOrderAsync(
+    public async Task<CheckoutApiResult> CreateWidgetOrderAsync(
         string providerAlias,
         CreateWidgetOrderDto request,
-        CancellationToken cancellationToken = default)
-        => expressPaymentService.CreateWidgetOrderAsync(providerAlias, request, cancellationToken);
+        CancellationToken cancellationToken = default) =>
+        await GetCurrentBasketPaymentHoldAsync(cancellationToken) is { } paymentHold
+            ? CheckoutApiResult.Ok(new CreateWidgetOrderResultDto { Success = false, ErrorMessage = paymentHold })
+            : await expressPaymentService.CreateWidgetOrderAsync(providerAlias, request, cancellationToken);
 
     /// <inheritdoc />
-    public Task<CheckoutApiResult> CaptureWidgetOrderAsync(
+    public async Task<CheckoutApiResult> CaptureWidgetOrderAsync(
         string providerAlias,
         CaptureWidgetOrderDto request,
         CancellationToken cancellationToken = default)
-        => expressPaymentService.CaptureWidgetOrderAsync(providerAlias, request, cancellationToken);
+    {
+        // The page stays usable while the wallet is open, so the basket can change before the shopper approves.
+        // Capturing would then charge the old total, so check first, as ProcessPayment does.
+        if (request.InvoiceId is { } invoiceId &&
+            await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken) is { } basket &&
+            await invoiceService.GetInvoiceAsync(invoiceId, cancellationToken) is { } invoice &&
+            guardService.ValidateInvoicePayable(invoice) == null)
+        {
+            var parityError = CheckoutInvoicePricingParityHelper.ValidateBasketInvoiceJurisdictionAndTotalsParity(
+                invoice,
+                basket,
+                await checkoutSessionService.GetSessionAsync(basket.Id, cancellationToken));
+            if (parityError != null)
+            {
+                return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
+                {
+                    Success = false,
+                    InvoiceId = invoice.Id,
+                    ErrorMessage = parityError
+                });
+            }
+        }
+
+        return await expressPaymentService.CaptureWidgetOrderAsync(providerAlias, request, cancellationToken);
+    }
 
     /// <inheritdoc />
     public Task<CheckoutApiResult> ValidateWorldPayApplePayMerchantAsync(
@@ -3649,10 +3913,14 @@ public class CheckoutPaymentsOrchestrationService(
         => savedPaymentService.GetPaymentOptionsAsync(cancellationToken);
 
     /// <inheritdoc />
-    public Task<CheckoutApiResult> ProcessSavedPaymentAsync(
+    public async Task<CheckoutApiResult> ProcessSavedPaymentAsync(
         ProcessSavedPaymentMethodDto request,
-        CancellationToken cancellationToken = default)
-        => savedPaymentService.ProcessSavedPaymentAsync(request, cancellationToken);
+        CancellationToken cancellationToken = default) =>
+        // After a 3D Secure check the request finishes a payment that was already made
+        string.IsNullOrWhiteSpace(request.ConfirmedPaymentIntentId) &&
+        await GetCurrentBasketPaymentHoldAsync(cancellationToken) is { } paymentHold
+            ? CheckoutApiResult.BadRequest(new ProcessPaymentResultDto { Success = false, InvoiceId = request.InvoiceId ?? Guid.Empty, ErrorMessage = paymentHold })
+            : await savedPaymentService.ProcessSavedPaymentAsync(request, cancellationToken);
 
     /// <summary>
     /// Completes a zero-value ($0.00) checkout order after server-side total re-verification.
@@ -4825,6 +5093,17 @@ public class CheckoutPaymentsOrchestrationService(
 
             // Re-check inside lock in case a webhook recorded the payment before or during browser return
             var existingPayments = (await paymentService.GetPaymentsForInvoiceAsync(invoice.Id, cancellationToken)).ToList();
+            if (invoice.IsCancelled)
+            {
+                return await HandleCancelledInvoiceReturnAsync(
+                    invoice,
+                    existingPayments,
+                    providerAlias,
+                    methodAlias,
+                    providerSessionOrToken,
+                    cancellationToken);
+            }
+
             var existingPayment = existingPayments.FirstOrDefault(p =>
                 p.PaymentSuccess &&
                 string.Equals(p.PaymentProviderAlias, providerAlias, StringComparison.OrdinalIgnoreCase));
@@ -4957,6 +5236,12 @@ public class CheckoutPaymentsOrchestrationService(
                         CurrentHttpContext.Request.Query["error"].FirstOrDefault() == "tl_hpp_abandoned" &&
                         pendingResult.ProviderData?.GetValueOrDefault("status")?.ToString() == "authorizing")
                     {
+                        // They gave up on this payment, so let them check out again
+                        if (invoiceService is ICheckoutInvoiceService checkoutInvoiceService)
+                        {
+                            await checkoutInvoiceService.AbandonPaymentAsync(invoice.Id, CancellationToken.None);
+                        }
+
                         return new PaymentReturnResultDto
                         {
                             Success = false,
@@ -5041,8 +5326,7 @@ public class CheckoutPaymentsOrchestrationService(
                     providerAlias,
                     invoice.Id,
                     errorMessage);
-                await MarkReturnPaymentPendingAsync(invoice, providerAlias);
-                return CreatePaymentProcessingReturn(invoice.Id);
+                return await ResolveUnansweredReturnAsync(invoice, providerAlias);
             }
 
             await CompensateReturnGiftCardsAsync(invoice.Id, redeemedGiftCards);
@@ -5062,6 +5346,8 @@ public class CheckoutPaymentsOrchestrationService(
                     InvoiceId = invoice.Id
                 };
             }
+
+            await RecordFailedReturnAsync(invoice.Id, providerAlias, outcome, providerSessionOrToken);
 
             if (outcome.Status != PaymentResultStatus.RequiresAction && giftCardService != null)
             {
@@ -5087,6 +5373,171 @@ public class CheckoutPaymentsOrchestrationService(
     }
 
     /// <summary>
+    /// Finishes a return for a payment that is already recorded: confirms the order once it is covered, or tells the
+    /// shopper their money is safe when the order it was for no longer stands.
+    /// </summary>
+    private async Task<PaymentReturnResultDto> CompleteRecordedPaymentReturnAsync(
+        Invoice invoice,
+        Payment payment,
+        bool isInvoiceLocked)
+    {
+        if (invoice.IsCancelled)
+        {
+            return CreateCancelledOrderReturn(invoice, payment.PaymentSuccess);
+        }
+
+        var postReturnCt = CancellationToken.None;
+        var (isSettledPaid, _) = payment.PaymentSuccess
+            ? await IsInvoiceCoveredAfterPaymentAsync(invoice, null, payment, postReturnCt)
+            : (false, InvoicePaymentStatus.Unpaid);
+        if (!isSettledPaid && payment.PaymentSuccess && IsPaymentIntentToken(payment.TransactionId))
+        {
+            isSettledPaid = await TryCoverRemainderWithSessionGiftCardsAsync(invoice, payment, isInvoiceLocked, postReturnCt);
+        }
+
+        if (!isSettledPaid && payment.PaymentSuccess && invoice.ExtendedData.ContainsKey(Core.Constants.ExtendedDataKeys.LatePaymentReceivedUtc))
+        {
+            return CreateCancelledOrderReturn(invoice, hasPaid: true);
+        }
+
+        string? redirectUrl = null;
+        if (isSettledPaid)
+        {
+            await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, postReturnCt);
+            guardService.SetConfirmationToken(invoice.Id);
+            guardService.ClearBasketCookieAndSession();
+            redirectUrl = await ResolvePostPurchaseRedirectSafeAsync(
+                invoice.Id,
+                payment.PaymentProviderAlias ?? string.Empty,
+                null,
+                postReturnCt);
+        }
+
+        return new PaymentReturnResultDto
+        {
+            Success = isSettledPaid,
+            Message = isSettledPaid
+                ? "Payment completed successfully."
+                : (payment.PaymentSuccess
+                    ? "Payment did not cover the order total. Please contact support."
+                    : "Payment was not successful."),
+            InvoiceId = invoice.Id,
+            PaymentId = payment.Id,
+            RedirectUrl = redirectUrl,
+            HasPostPurchaseOffers = IsPostPurchaseRedirect(redirectUrl)
+        };
+    }
+
+    /// <summary>
+    /// The shopper is back from a payment page, but their order was cancelled in the meantime. Asks the gateway whether
+    /// it took the money, and records it if so. The webhook does the same if it arrives first.
+    /// </summary>
+    private async Task<PaymentReturnResultDto> HandleCancelledInvoiceReturnAsync(
+        Invoice invoice,
+        IReadOnlyList<Payment> existingPayments,
+        string providerAlias,
+        string? methodAlias,
+        string providerSessionOrToken,
+        CancellationToken cancellationToken)
+    {
+        if (LatePaymentHandler.GetHeldGatewayMoney(existingPayments) > 0m)
+        {
+            return CreateCancelledOrderReturn(invoice, hasPaid: true);
+        }
+
+        PaymentResult outcome;
+        try
+        {
+            var registeredProvider = await providerManager.GetProviderAsync(providerAlias, requireEnabled: true, cancellationToken);
+            if (registeredProvider == null)
+            {
+                return CreateCancelledOrderReturn(invoice, hasPaid: false);
+            }
+
+            // For a session or payment reference these providers only look the payment up. None of them charges here.
+            outcome = await registeredProvider.Provider.ProcessPaymentAsync(
+                new ProcessPaymentRequest
+                {
+                    InvoiceId = invoice.Id,
+                    ProviderAlias = providerAlias,
+                    MethodAlias = methodAlias,
+                    SessionId = providerSessionOrToken,
+                    PaymentMethodToken = providerSessionOrToken,
+                    CurrencyCode = invoice.CurrencyCode
+                },
+                cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogError(ex, "HandleReturn ({Provider}): could not look up the payment for cancelled invoice {InvoiceId}.", providerAlias, invoice.Id);
+            return CreatePaymentProcessingReturn(invoice.Id);
+        }
+
+        if (outcome.IsTransientFailure || outcome is { Success: true, Status: PaymentResultStatus.Pending })
+        {
+            return CreatePaymentProcessingReturn(invoice.Id);
+        }
+
+        if (!outcome.Success || outcome.Amount is not > 0m || string.IsNullOrWhiteSpace(outcome.TransactionId))
+        {
+            return CreateCancelledOrderReturn(invoice, hasPaid: false);
+        }
+
+        var recorded = await paymentService.RecordPaymentAsync(
+            new RecordPaymentParameters
+            {
+                InvoiceId = invoice.Id,
+                ProviderAlias = providerAlias,
+                MethodAlias = methodAlias,
+                TransactionId = outcome.TransactionId,
+                Amount = outcome.Amount.Value,
+                CurrencyCode = invoice.CurrencyCode,
+                Description = $"Payment for Invoice {invoice.InvoiceNumber}",
+                SettlementCurrencyCode = outcome.SettlementCurrency,
+                SettlementExchangeRate = outcome.SettlementExchangeRate,
+                SettlementAmount = outcome.SettlementAmount,
+                SettlementExchangeRateSource = outcome.SettlementAmount.HasValue ? providerAlias : null,
+                RiskScore = outcome.RiskScore,
+                RiskScoreSource = outcome.RiskScoreSource,
+                CaptureStatus = outcome.Status == PaymentResultStatus.Authorized
+                    ? PaymentCaptureStatus.Authorized
+                    : PaymentCaptureStatus.Captured,
+                AllowRecordOnExpiredInvoice = true
+            },
+            CancellationToken.None);
+        if (!recorded.Success || recorded.ResultObject == null)
+        {
+            logger.LogCritical(
+                "HandleReturn ({Provider}): payment {TransactionId} was taken for cancelled invoice {InvoiceId} but could not be recorded: {Error}",
+                providerAlias,
+                outcome.TransactionId,
+                invoice.Id,
+                recorded.Messages.FirstOrDefault()?.Message);
+            return CreatePaymentProcessingReturn(invoice.Id);
+        }
+
+        var current = await invoiceService.GetInvoiceAsync(invoice.Id, CancellationToken.None) ?? invoice;
+        return await CompleteRecordedPaymentReturnAsync(current, recorded.ResultObject, isInvoiceLocked: true);
+    }
+
+    /// <summary>
+    /// Money for an order that no longer stands is reported as received, never as a failure that invites a second payment.
+    /// </summary>
+    private static PaymentReturnResultDto CreateCancelledOrderReturn(Invoice invoice, bool hasPaid) => hasPaid
+        ? new PaymentReturnResultDto
+        {
+            Success = true,
+            Message = "We received your payment, but your order changed while it was being confirmed. You don't need to pay again. We'll check it and contact you.",
+            InvoiceId = invoice.Id
+        }
+        : new PaymentReturnResultDto
+        {
+            Success = false,
+            Message = "This order was cancelled and no payment was taken.",
+            InvoiceId = invoice.Id
+        };
+
+    /// <summary>
     /// The gateway's own payment reference on the return URL of a hosted page, for gateways that can be asked about it.
     /// </summary>
     private string? ResolveReturnedGatewayReference(string? providerAlias)
@@ -5104,6 +5555,28 @@ public class CheckoutPaymentsOrchestrationService(
             .Select(name => CurrentHttpContext.Request.Query[name].FirstOrDefault()?.Trim())
             .FirstOrDefault(value => !string.IsNullOrEmpty(value) && !value.Contains('{'));
     }
+
+    /// <summary>
+    /// Stripe takes the money in the browser and only then calls the server. A mismatch found at that point can no
+    /// longer stop the charge, so it must never stop the payment being recorded: Stripe is asked what it charged.
+    /// </summary>
+    private static bool IsConfirmedInBrowser(ProcessPaymentDto request) =>
+        string.Equals(request.ProviderAlias, Core.Constants.PaymentProviders.Aliases.Stripe, StringComparison.OrdinalIgnoreCase) &&
+        IsPaymentIntentToken(request.PaymentMethodToken);
+
+    /// <summary>
+    /// Sends the shopper to the return page, which asks the gateway about the payment and settles or explains it.
+    /// </summary>
+    private ProcessPaymentResultDto CreateReturnPageCheck(ProcessPaymentDto request) => new()
+    {
+        Success = true,
+        InvoiceId = request.InvoiceId,
+        TransactionId = request.PaymentMethodToken,
+        Status = "pending",
+        RedirectUrl = StoreRoutingHelper.BuildCheckoutUrl(
+            httpContextAccessor.HttpContext,
+            $"return?invoiceId={request.InvoiceId}&provider={Uri.EscapeDataString(request.ProviderAlias)}&payment_intent={Uri.EscapeDataString(request.PaymentMethodToken!)}")
+    };
 
     private static bool IsPaymentIntentToken(string? token) =>
         token?.StartsWith("pi_", StringComparison.Ordinal) == true;
@@ -5139,26 +5612,50 @@ public class CheckoutPaymentsOrchestrationService(
                 Message = "Your bank payment was not completed."
             };
 
-    private async Task MarkReturnPaymentPendingAsync(Invoice invoice, string? providerAlias)
+    /// <summary>
+    /// The gateway said that the payment failed, so it no longer keeps the shopper waiting.
+    /// </summary>
+    private async Task RecordFailedReturnAsync(Guid invoiceId, string? providerAlias, PaymentResult outcome, string? reference)
     {
-        if (invoice.ExtendedData.ContainsKey(Core.Constants.ExtendedDataKeys.PendingPaymentInitiatedUtc))
+        if (outcome.Status is not (PaymentResultStatus.Failed or PaymentResultStatus.Cancelled) ||
+            invoiceService is not ICheckoutInvoiceService checkoutInvoiceService)
         {
             return;
         }
 
         try
         {
-            await invoiceService.UpdateExtendedDataPropertyAsync(
-                invoice.Id,
-                Core.Constants.ExtendedDataKeys.PendingPaymentInitiatedUtc,
-                DateTime.UtcNow.ToString("O"),
+            await checkoutInvoiceService.RecordFailedReturnAsync(
+                invoiceId,
+                providerAlias,
+                string.IsNullOrWhiteSpace(outcome.TransactionId) ? reference : outcome.TransactionId,
                 CancellationToken.None);
-            if (!string.IsNullOrWhiteSpace(providerAlias))
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "HandleReturn: could not end the wait for a failed payment on invoice {InvoiceId}.", invoiceId);
+        }
+    }
+
+    /// <summary>
+    /// Answers a shopper who came back from a gateway that cannot say what happened. The payment counts as in flight,
+    /// so the invoice is kept and no second payment is invited, unless the gateway already reported that it failed.
+    /// </summary>
+    private async Task<PaymentReturnResultDto> ResolveUnansweredReturnAsync(Invoice invoice, string? providerAlias)
+    {
+        var isInFlight = true;
+        try
+        {
+            if (invoiceService is ICheckoutInvoiceService checkoutInvoiceService)
             {
-                await invoiceService.UpdateExtendedDataPropertyAsync(
+                isInFlight = await checkoutInvoiceService.ResolveReturnedPaymentAsync(invoice.Id, providerAlias, CancellationToken.None);
+            }
+            else
+            {
+                await paymentService.MarkInvoicePendingPaymentAsync(
                     invoice.Id,
-                    Core.Constants.ExtendedDataKeys.PendingPaymentProviderAlias,
-                    providerAlias,
+                    providerAlias ?? string.Empty,
+                    transactionId: null,
                     CancellationToken.None);
             }
         }
@@ -5168,6 +5665,28 @@ public class CheckoutPaymentsOrchestrationService(
                 "HandleReturn: failed to persist pending async payment marker for invoice {InvoiceId}.",
                 invoice.Id);
         }
+
+        if (isInFlight)
+        {
+            return CreatePaymentProcessingReturn(invoice.Id);
+        }
+
+        if (giftCardService != null)
+        {
+            await CheckoutGiftCardHelper.CompensateUnpaidInvoiceGiftCardPaymentsAsync(
+                giftCardService,
+                paymentService,
+                logger,
+                invoice.Id,
+                CancellationToken.None);
+        }
+
+        return new PaymentReturnResultDto
+        {
+            Success = false,
+            Message = "Your payment was not completed. You can try again or choose another payment method.",
+            InvoiceId = invoice.Id
+        };
     }
 
     /// <summary>
@@ -5241,10 +5760,15 @@ public class CheckoutPaymentsOrchestrationService(
     private async Task<bool> TryCoverRemainderWithSessionGiftCardsAsync(
         Invoice invoice,
         Payment recordedPayment,
+        bool isInvoiceLocked,
         CancellationToken cancellationToken)
     {
-        var invoiceLock = GetReturnInvoiceLock(invoice.Id);
-        await invoiceLock.WaitAsync(cancellationToken);
+        var invoiceLock = isInvoiceLocked ? null : GetReturnInvoiceLock(invoice.Id);
+        if (invoiceLock != null)
+        {
+            await invoiceLock.WaitAsync(cancellationToken);
+        }
+
         try
         {
             var payments = (await paymentService.GetPaymentsForInvoiceAsync(invoice.Id, cancellationToken)).ToList();
@@ -5257,7 +5781,7 @@ public class CheckoutPaymentsOrchestrationService(
         }
         finally
         {
-            invoiceLock.Release();
+            invoiceLock?.Release();
         }
     }
 

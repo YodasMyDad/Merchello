@@ -42,7 +42,7 @@ Because Umbraco 18 replaced Swashbuckle with native `Microsoft.AspNetCore.OpenAp
 Controllers map to OpenAPI documents via Umbraco's `[MapToApi]` and `[ApiExplorerSettings(GroupName)]` attributes:
 
 - **Backoffice (`merchello`):** All admin controllers inherit `MerchelloApiControllerBase`, which applies `[BackOfficeRoute("api/v{version:apiVersion}")]`, `[Authorize(Policy = MerchelloAuthorizationPolicies.SectionAccessMerchello)]`, and `[MapToApi("merchello")]`. Each controller adds `[ApiVersion("1.0")]` and `[ApiExplorerSettings(GroupName = "Merchello")]`.
-- **Storefront (`merchello-storefront`):** Mapped across all **15** public SPA/storefront controllers so generated clients cover the entire shopper lifecycle:
+- **Storefront (`merchello-storefront`):** Mapped across all **16** public SPA/storefront controllers so generated clients cover the entire shopper lifecycle:
   - `StorefrontApiController` (`/api/merchello/storefront`; context, localization, baskets, custom uploads, countries/regions, currency, availability)
   - `StorefrontCatalogApiController` (`/api/merchello/storefront/catalog`; headless catalog products, collections, product types, filters, search & autocomplete)
   - `StorefrontReviewsApiController` (`/api/merchello/storefront/reviews`; product/store review reads, verified submissions, photo upload/serving, helpfulness votes)
@@ -53,6 +53,7 @@ Controllers map to OpenAPI documents via Umbraco's `[MapToApi]` and `[ApiExplore
   - `CheckoutApiController` (`/api/merchello/checkout`; state, order-status/lookup, basket, addresses, saved addresses, lookup, fulfillment mode, shipping, discounts, unified promo code, notes, accounts, recovery, confirmation)
   - `CheckoutGiftCardsApiController` (`/api/merchello/checkout/gift-cards`; check balance, apply/remove gift cards, 1-click store credit apply/remove)
   - `CheckoutPaymentsApiController` (`/api/merchello/checkout`; payment methods/options, pay, process, saved/direct/free-order/express payments, widget orders, returns; internal HTML bridges `worldpay/3ds-return` and `opayo/3ds-return` excluded)
+  - `CheckoutPaymentSessionApiController` (`/api/merchello/checkout/payment-session/{check,hold,hold/release}`; check that a payment session still matches the checkout before charging it, and let a shopper pay another way when an earlier payment was never confirmed)
   - `CheckoutLogApiController` (`/api/merchello/checkout/log`)
   - `DraftOrderCheckoutController` (`/api/merchello/checkout/draft/{token}`; draft-order preview and checkout start; hosted HTML landing pages `GET`/`POST /checkout/draft/{token}` excluded)
   - `PostPurchaseUpsellController` (`/api/merchello/checkout/post-purchase`)

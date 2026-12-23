@@ -333,6 +333,10 @@ export interface PaymentFormFieldDto {
 export interface PaymentSessionResultDto {
   success: boolean;
   errorMessage?: string | null;
+  /** Translation key for errorMessage. */
+  errorMessageKey?: string | null;
+  /** True when the server has the payment-session/check endpoint for this session. */
+  supportsSessionCheck?: boolean;
   invoiceId?: string | null;
   sessionId?: string | null;
   providerAlias?: string | null;

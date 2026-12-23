@@ -1,0 +1,301 @@
+using System.Text.Json;
+using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Checkout.Dtos;
+using Merchello.Core.Checkout.Models;
+using Merchello.Core.Checkout.Services.Interfaces;
+using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.GiftCards.Models;
+using Merchello.Core.GiftCards.Services.Interfaces;
+using Merchello.Core.GiftCards.Services.Parameters;
+using Merchello.Core.Locality.Dtos;
+using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Payments.Dtos;
+using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Providers;
+using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Storefront.Services.Interfaces;
+using Merchello.Core.Upsells.Services.Interfaces;
+using Merchello.Services;
+using Merchello.Tests.TestInfrastructure;
+using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using Shouldly;
+using Umbraco.Cms.Core.PropertyEditors;
+using Umbraco.Cms.Core.Security;
+using Umbraco.Cms.Core.Services;
+
+namespace Merchello.Tests.Checkout;
+
+/// <summary>
+/// Drives a shopper through checkout against the real services and database. Only the payment gateway is a stand-in.
+/// </summary>
+internal sealed class CheckoutPaymentTestDriver
+{
+    internal const string Email = "shopper@example.com";
+    internal const string Postcode = "SW1A 1AA";
+
+    private readonly ServiceTestFixture _fixture;
+    private readonly ICheckoutService _checkout;
+    private readonly CheckoutPaymentsOrchestrationService _orchestration;
+    private int _sessionCount;
+
+    internal CheckoutPaymentTestDriver(ServiceTestFixture fixture)
+    {
+        _fixture = fixture;
+        _fixture.ResetDatabase();
+        _fixture.ResetMocks();
+        _fixture.MockHttpContext.ClearSession();
+        _fixture.MockHttpContext.HttpContext!.Request.QueryString = QueryString.Empty;
+        _checkout = fixture.GetService<ICheckoutService>();
+        Sessions = fixture.GetService<ICheckoutSessionService>();
+        Invoices = fixture.GetService<IInvoiceService>();
+        Payments = fixture.GetService<IPaymentService>();
+
+        Gateway.SetupGet(p => p.Metadata).Returns(new PaymentProviderMetadata { Alias = "stripe", DisplayName = "Stripe" });
+        Gateway.Setup(p => p.GetAvailablePaymentMethods()).Returns(
+        [
+            new PaymentMethodDefinition { Alias = "cards", DisplayName = "Card", IntegrationType = PaymentIntegrationType.HostedFields }
+        ]);
+        Gateway
+            .Setup(p => p.CreatePaymentSessionAsync(It.IsAny<PaymentRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => PaymentSessionResult.HostedFields("stripe", "cards", "/a.js", "/s.js", sessionId: $"pi_{++_sessionCount}"));
+        fixture.PaymentProviderManagerMock
+            .Setup(m => m.GetProviderAsync("stripe", It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredPaymentProvider(
+                Gateway.Object,
+                new PaymentProviderSetting { ProviderAlias = "stripe", DisplayName = "Stripe", IsEnabled = true }));
+
+        var guard = new CheckoutPaymentGuardService(
+            Payments,
+            _checkout,
+            Sessions,
+            fixture.GetService<ICustomerService>(),
+            Mock.Of<IPostPurchaseUpsellService>(),
+            Mock.Of<IMediaService>(),
+            new MediaUrlGeneratorCollection(() => []),
+            Mock.Of<IMemberManager>(),
+            fixture.MockHttpContext,
+            NullLogger<CheckoutPaymentGuardService>.Instance);
+        _orchestration = new CheckoutPaymentsOrchestrationService(
+            fixture.PaymentProviderManagerMock.Object,
+            Payments,
+            Mock.Of<ISavedPaymentMethodService>(),
+            Invoices,
+            _checkout,
+            Sessions,
+            fixture.GetService<ICustomerService>(),
+            fixture.GetService<IStorefrontContextService>(),
+            Mock.Of<IMerchelloNotificationPublisher>(),
+            Mock.Of<IMemberManager>(),
+            fixture.MockHttpContext,
+            guard,
+            Express.Object,
+            Saved.Object,
+            NullLogger<CheckoutPaymentsOrchestrationService>.Instance,
+            giftCardService: fixture.GetService<IGiftCardService>(),
+            currencyService: fixture.GetService<ICurrencyService>());
+    }
+
+    internal Mock<IPaymentProvider> Gateway { get; } = new();
+
+    internal Mock<ICheckoutExpressPaymentService> Express { get; } = new();
+
+    internal Mock<ICheckoutSavedPaymentService> Saved { get; } = new();
+
+    internal ICheckoutPaymentsOrchestrationService Orchestration => _orchestration;
+
+    internal ICheckoutSessionService Sessions { get; }
+
+    internal IInvoiceService Invoices { get; }
+
+    internal IPaymentService Payments { get; }
+
+    internal Guid BasketId { get; private set; }
+
+    internal async Task StartCheckoutAsync(string currency = "USD", decimal price = 100m, decimal taxRate = 0m)
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var warehouse = builder.CreateWarehouse("Main", "GB");
+        builder.AddServiceRegion(warehouse, "GB");
+        builder.CreateShippingOption("Standard", warehouse, fixedCost: 0m);
+        var root = builder.CreateProductRoot("Jacket", builder.CreateTaxGroup("Tax", taxRate));
+        var product = builder.CreateProduct("Jacket", root, price);
+        builder.AddWarehouseToProductRoot(root, warehouse);
+        builder.CreateProductWarehouse(product, warehouse, stock: 5, trackStock: true);
+        await builder.SaveChangesAsync();
+
+        var basket = _checkout.CreateBasket(currency, currency);
+        await _checkout.AddToBasketAsync(basket, _checkout.CreateLineItem(product, 1), "GB");
+        await _checkout.SaveBasketAsync(new SaveBasketParameters { Basket = basket });
+        BasketId = basket.Id;
+        await SaveAddressAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+    }
+
+    /// <summary>
+    /// Saves the shopper's details and picks delivery again, as the checkout page does.
+    /// </summary>
+    internal async Task SaveAddressAsync(string postcode = Postcode, string email = Email, string street = "1 High Street")
+    {
+        var basket = await GetBasketAsync();
+        var address = new AddressDto
+        {
+            Name = "Test Shopper",
+            AddressOne = street,
+            TownCity = "London",
+            PostalCode = postcode,
+            Country = "United Kingdom",
+            CountryCode = "GB",
+            Email = email
+        };
+        (await _checkout.SaveAddressesAsync(new SaveAddressesParameters
+        {
+            Basket = basket,
+            Email = email,
+            BillingAddress = address,
+            ShippingAddress = address,
+            ShippingSameAsBilling = true
+        })).ResultObject.ShouldNotBeNull();
+
+        var initialized = await _checkout.InitializeCheckoutAsync(new InitializeCheckoutParameters
+        {
+            Basket = await GetBasketAsync(),
+            CountryCode = "GB",
+            AutoSelectShipping = true,
+            Email = email
+        });
+        initialized.Success.ShouldBeTrue();
+        _fixture.DbContext.ChangeTracker.Clear();
+    }
+
+    internal async Task ChangeQuantityAsync(int quantity)
+    {
+        var basket = await GetBasketAsync();
+        await _checkout.UpdateLineItemQuantity(basket.LineItems.First(li => li.ProductId != null).Id, quantity, "GB");
+        _fixture.DbContext.ChangeTracker.Clear();
+        await SaveAddressAsync();
+    }
+
+    /// <summary>
+    /// Saves the shopper's details the way the page does while they type, and before a wallet charges.
+    /// </summary>
+    internal async Task CaptureAddressAsync(string postcode = Postcode, string street = "1 High Street", string name = "Test Shopper")
+    {
+        var address = new AddressDto
+        {
+            Name = name,
+            AddressOne = street,
+            TownCity = "London",
+            PostalCode = postcode,
+            Country = "United Kingdom",
+            CountryCode = "GB",
+            Email = Email
+        };
+        (await _checkout.SaveAddressesAsync(new SaveAddressesParameters
+        {
+            Basket = await GetBasketAsync(),
+            Email = Email,
+            BillingAddress = address,
+            ShippingAddress = address,
+            ShippingSameAsBilling = true,
+            IsPartial = true
+        })).ResultObject.ShouldNotBeNull();
+    }
+
+    internal async Task<GiftCard> IssueGiftCardAsync(decimal balance)
+    {
+        var result = await _fixture.GetService<IGiftCardService>().CreateGiftCardAsync(new CreateGiftCardParameters
+        {
+            InitialBalance = balance,
+            CurrencyCode = "USD"
+        });
+        _fixture.DbContext.ChangeTracker.Clear();
+        return result.ResultObject.ShouldNotBeNull();
+    }
+
+    internal async Task<PaymentSessionResultDto> OpenPaymentFormAsync()
+    {
+        var result = await _orchestration.InitiatePaymentAsync(new InitiatePaymentDto
+        {
+            ProviderAlias = "stripe",
+            MethodAlias = "cards",
+            ReturnUrl = "/checkout/return",
+            CancelUrl = "/checkout/cancel"
+        });
+        _fixture.DbContext.ChangeTracker.Clear();
+        return result.Payload.ShouldBeOfType<PaymentSessionResultDto>();
+    }
+
+    internal async Task<Invoice> OpenPaymentFormForInvoiceAsync()
+    {
+        var session = await OpenPaymentFormAsync();
+        session.Success.ShouldBeTrue(session.ErrorMessage);
+        return await LoadAsync(session.InvoiceId!.Value);
+    }
+
+    internal Task<CheckPaymentSessionResultDto> CheckAsync(PaymentSessionResultDto session, string methodAlias = "cards") =>
+        _orchestration.CheckPaymentSessionAsync(new CheckPaymentSessionDto
+        {
+            InvoiceId = session.InvoiceId!.Value,
+            SessionId = session.SessionId,
+            ProviderAlias = "stripe",
+            MethodAlias = methodAlias
+        });
+
+    internal async Task<ProcessPaymentResultDto> SubmitConfirmedPaymentAsync(Guid invoiceId, string token)
+    {
+        var result = await _orchestration.ProcessPaymentAsync(new ProcessPaymentDto
+        {
+            InvoiceId = invoiceId,
+            ProviderAlias = "stripe",
+            MethodAlias = "cards",
+            PaymentMethodToken = token
+        });
+        _fixture.DbContext.ChangeTracker.Clear();
+        return result.Payload.ShouldBeOfType<ProcessPaymentResultDto>();
+    }
+
+    internal async Task<PaymentReturnResultDto> ReturnAsync(Guid invoiceId, string token)
+    {
+        _fixture.MockHttpContext.HttpContext!.Request.QueryString =
+            new QueryString($"?invoiceId={invoiceId}&provider=stripe&payment_intent={token}");
+        var result = await _orchestration.HandleReturnAsync(new PaymentReturnQueryDto { InvoiceId = invoiceId, Provider = "stripe" });
+        _fixture.DbContext.ChangeTracker.Clear();
+        return result;
+    }
+
+    internal void GatewayAnswers(PaymentResult result) => Gateway
+        .Setup(p => p.ProcessPaymentAsync(It.IsAny<ProcessPaymentRequest>(), It.IsAny<CancellationToken>()))
+        .ReturnsAsync(result);
+
+    internal async Task<Invoice> LoadAsync(Guid invoiceId)
+    {
+        await using var db = _fixture.CreateDbContext();
+        return await db.Invoices
+            .AsNoTracking()
+            .Include(i => i.Payments)
+            .Include(i => i.Orders)
+            .SingleAsync(i => i.Id == invoiceId);
+    }
+
+    private async Task<Basket> GetBasketAsync() =>
+        (await _checkout.GetBasket(new GetBasketParameters())).ShouldNotBeNull();
+
+    /// <summary>
+    /// The page shows the text of the key instead of the message, so the English text of both must be the same.
+    /// </summary>
+    public static void ShouldBeTranslatable(string? message, string? key)
+    {
+        using var stream = typeof(Merchello.Core.Constants).Assembly.GetManifestResourceStream(
+            typeof(Merchello.Core.Constants).Assembly.GetManifestResourceNames().Single(n => n.EndsWith("checkout.en.json", StringComparison.Ordinal)));
+        var texts = JsonSerializer.Deserialize<Dictionary<string, string>>(stream!)!;
+        texts.ShouldContainKeyAndValue(key.ShouldNotBeNull(), message.ShouldNotBeNull());
+    }
+}

@@ -11,17 +11,19 @@ End-to-end JSON API for custom and headless checkouts: state snapshots, basket t
 !!! warning "Money & multi-currency invariant"
     Never compute totals, tax, discounts, or FX client-side. Basket amounts stay in **store currency**; render DTO `display*` / `formattedDisplay*` fields and let the server compute the authoritative invoice charge.
 
-!!! note "CSRF protection (`StorefrontCsrfValidator`) on 9 checkout endpoints"
-    Because member authentication and checkout confirmation rely on cookies, the following **9** mutating endpoints under `/api/merchello/checkout` enforce `StorefrontCsrfValidator` and return **`403 Forbidden`** unless the caller sends `X-Requested-With: XMLHttpRequest` (or `fetch`) or `X-Merchello-Csrf: 1` from a trusted `Origin`/`Referer` (the API host, the store's **Website URL** origin, or an origin allowed by your CORS policy with `.AllowCredentials()`):
+!!! note "CSRF protection (`StorefrontCsrfValidator`) on 11 checkout endpoints"
+    Because member authentication and checkout confirmation rely on cookies, the following **11** mutating endpoints under `/api/merchello/checkout` enforce `StorefrontCsrfValidator` and return **`403 Forbidden`** unless the caller sends `X-Requested-With: XMLHttpRequest` (or `fetch`) or `X-Merchello-Csrf: 1` from a trusted `Origin`/`Referer` (the API host, the store's **Website URL** origin, or an origin allowed by your CORS policy with `.AllowCredentials()`):
 
     - `POST /sign-out`
     - `POST /gift-cards/apply-store-credit` and `DELETE /gift-cards/store-credit`
     - `POST /process-saved-payment`
     - `POST /complete-free-order`
+    - `POST /payment-session/check`
+    - `POST /payment-session/hold/release`
     - `POST /payment-session/vault`
     - `POST /post-purchase/{invoiceId}/preview`, `POST /post-purchase/{invoiceId}/add`, and `POST /post-purchase/{invoiceId}/skip`
 
-    Merchello's built-in checkout app and adapters attach this header automatically; custom/headless frontends must include it on those 9 routes.
+    Merchello's built-in checkout app and adapters attach this header automatically; custom/headless frontends must include it on those routes.
 
 ## Cookies, Credentials & Headless Flow
 
@@ -135,6 +137,9 @@ await fetch('/api/merchello/checkout/shipping', {
 | `GET` | `/payment-options` | `CheckoutPaymentOptionsDto`: `providers`, `savedPaymentMethods`, `hasSavedPaymentMethods`, `canSavePaymentMethods`. |
 | `POST` | `/payment-method` | Saves selected method (`SelectPaymentMethodDto`) on session → `CheckoutBasketDto` (`400` if invalid). |
 | `POST` | `/pay` & `/{invoiceId}/pay` | Creates invoice from basket (`/pay`) or reuses unpaid invoice (`/{invoiceId}/pay`). Req (`InitiatePaymentDto`): `{ providerAlias, methodAlias, returnUrl, cancelUrl, savePaymentMethod }`. Res (`PaymentSessionResultDto`): `{ success, invoiceId, sessionId, integrationType, redirectUrl, clientToken, clientSecret, javaScriptSdkUrl, sdkConfiguration, adapterUrl, providerAlias, methodAlias, formFields }`. `400` includes `correlationId` & `unavailableItems`; `404` if invoice missing. |
+| `POST` | `/payment-session/check` | Checks that the payment session on screen still matches the basket, addresses, delivery, discounts and total. Call it just before you confirm the payment. Req (`CheckPaymentSessionDto`): `{ invoiceId, sessionId, providerAlias, methodAlias }` → `CheckPaymentSessionResultDto` (`isCurrent`, `errorMessage`, `errorMessageKey`). When `isCurrent` is `false`, don't confirm: call `/pay` again and show the new total. When `errorMessage` is set, show it and don't charge this basket. `errorMessageKey` is its key in the checkout translations, if it has one. A session from `/pay` has `supportsSessionCheck: true` when this endpoint is available. `429` above 30 req / 1 min / IP. |
+| `GET` | `/payment-session/hold?invoiceId=` | Tells whether an earlier payment stops this basket from being paid → `PaymentHoldDto` (`isHeld`, `message`, `messageKey`, `canPayAnotherWay`). Call it when a payment is refused. `canPayAnotherWay` becomes `true` 15 minutes after a payment that was never confirmed. Add `invoiceId` when you pay with `/{invoiceId}/pay`. |
+| `POST` | `/payment-session/hold/release?invoiceId=` | Lets the shopper pay another way → `PaymentHoldDto`. Call it only when `canPayAnotherWay` is `true` and the shopper has accepted that both payments could go through. Then call `/pay` again. The store gets a note on the invoice. `429` above 30 req / 1 min / IP. |
 | `POST` | `/payment-session/vault` | Changes "save payment method" on the payment session already on screen, so a typed card is kept (`UpdatePaymentSessionVaultDto`: `{ providerAlias, methodAlias, sessionId, savePaymentMethod }`) → `UpdatePaymentSessionVaultResultDto` (`success`, `errorMessage`, `savePaymentMethod` as applied — `false` for guests or when vaulting is off). `400` when the provider cannot update a session in place (only Stripe PaymentIntent sessions can): call `/pay` again for a new session instead. `429` above 30 req / 1 min / IP. |
 | `POST` | `/process-payment` | `HostedFields`/tokenized completion (`ProcessPaymentDto`: `{ invoiceId, providerAlias, methodAlias, paymentMethodToken, formData, savePaymentMethod, setAsDefaultMethod }`) → `ProcessPaymentResultDto` (`success`, `invoiceId`, `paymentId`, `transactionId`, `redirectUrl`, `hasPostPurchaseOffers`, `paymentMethodSaved`). |
 | `POST` | `/process-direct-payment` | `DirectForm` completion (e.g., PO; `ProcessDirectPaymentDto`: `{ invoiceId?, providerAlias, methodAlias, formData }`) → `ProcessPaymentResultDto`. |
@@ -184,7 +189,7 @@ Requires valid `Merchello.ConfirmationToken` matching `invoiceId` (and matching 
 | `POST /address-lookup/suggestions` / `/resolve` | 30 / 20 req / 1 min / IP | `429` |
 | `GET /recover/{token}`, `/validate`, `POST /recover/unsubscribe` | 10 req / 1 min / IP | `429` |
 | `GET /draft/{token}`, `POST /draft/{token}/start` | 20 req / 1 min / IP per bucket (`draft-link:{bucket}:{ip}`) | `429` |
-| `POST /pay`, `/{invoiceId}/pay`, `/process-*`, `/complete-free-order`, `/payment-method`, `/payment-session/vault`, `/express*`, `GET /express-config`, `/{providerAlias}/create-order`, `/{providerAlias}/capture-order`, `/worldpay/apple-pay-validate`, `/paypal/patch-order` | 30 req / 1 min / IP per bucket (`checkout-pay:{bucket}:{ip}`); `/pay` & `/{invoiceId}/pay` also enforce 10 sessions / 1 min / invoice | `429` (`400` on per-invoice cap) |
+| `POST /pay`, `/{invoiceId}/pay`, `/process-*`, `/complete-free-order`, `/payment-method`, `/payment-session/check`, `/payment-session/hold/release`, `/payment-session/vault`, `/express*`, `GET /express-config`, `/{providerAlias}/create-order`, `/{providerAlias}/capture-order`, `/worldpay/apple-pay-validate`, `/paypal/patch-order` | 30 req / 1 min / IP per bucket (`checkout-pay:{bucket}:{ip}`); `/pay` & `/{invoiceId}/pay` also enforce 10 sessions / 1 min / invoice | `429` (`400` on per-invoice cap) |
 | `GET /post-purchase/{invoiceId}`, `POST /preview`, `/add`, `/skip` | Dual IP + per-invoice limits per 1 min: `get` 60/IP & 30/invoice, `preview` 60/IP & 20/invoice, `add` & `skip` 30/IP & 10/invoice | `429` |
 | `POST /log` | 20 req / 1 min / IP (≤25 entries, 32 KB) | `204` (silent) |
 

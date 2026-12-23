@@ -1,0 +1,87 @@
+using Merchello.Core.Accounting.Models;
+using Merchello.Core.Locality.Models;
+using Merchello.Core.Shared.Models;
+
+namespace Merchello.Core.Accounting.Services.Interfaces;
+
+/// <summary>
+/// Checkout-only invoice operations that protect payments which are still in flight. Companion to
+/// <see cref="IInvoiceService"/>, implemented by the same service, so custom implementations keep compiling.
+/// </summary>
+public interface ICheckoutInvoiceService
+{
+    /// <summary>
+    /// Explains why this basket must not be charged or checked out again yet: an earlier payment is still being
+    /// confirmed, or the store holds money for an order that was cancelled. Returns null when checkout can continue.
+    /// </summary>
+    Task<PaymentHold?> GetPaymentHoldAsync(Guid basketId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Lets a shopper pay again although an earlier payment was never confirmed, and leaves a staff note. Does nothing
+    /// while <see cref="PaymentHold.CanPayAnotherWay"/> is false. Money that still arrives is recorded as usual.
+    /// </summary>
+    /// <returns>The hold that remains, or null when the basket can be paid.</returns>
+    Task<PaymentHold?> ReleasePaymentHoldAsync(Guid basketId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The same as <see cref="ReleasePaymentHoldAsync"/>, for an invoice that is paid by its own ID and may have no
+    /// basket. The other invoices of its basket, if it has one, are included.
+    /// </summary>
+    Task<PaymentHold?> ReleaseInvoicePaymentHoldAsync(Guid invoiceId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Records that a payment session was opened for the invoice, so a failure of an earlier session no longer applies.
+    /// </summary>
+    /// <param name="invoiceId">The invoice being paid.</param>
+    /// <param name="providerAlias">The payment provider the session belongs to.</param>
+    /// <param name="sessionId">The provider's session reference.</param>
+    /// <param name="extendedData">Values to save on the invoice in the same write.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    Task StartPaymentSessionAsync(
+        Guid invoiceId,
+        string? providerAlias,
+        string? sessionId,
+        IReadOnlyDictionary<string, string>? extendedData = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Records that the shopper is about to pay with the session they already have, so an earlier failure of the same
+    /// session no longer applies. The unpaid invoice also takes the addresses as they are now, so a corrected name,
+    /// street or phone number is on the order. Call it only when the price and the delivery are unchanged.
+    /// </summary>
+    Task BeginPaymentAttemptAsync(
+        Guid invoiceId,
+        Address billingAddress,
+        Address shippingAddress,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Settles a shopper's return from a gateway that gave no answer: the payment is marked as in flight, unless the
+    /// gateway already reported that it failed. The check and the write are atomic, so it does not matter whether the
+    /// shopper or the gateway's webhook arrives first.
+    /// </summary>
+    /// <returns>True when the payment may still arrive, false when it is known to have failed.</returns>
+    Task<bool> ResolveReturnedPaymentAsync(Guid invoiceId, string? providerAlias, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Records that the gateway called the payment failed when the shopper returned, so they can pay again at once. A
+    /// failure of an older session says nothing about the payment that is in flight now, and leaves it alone.
+    /// </summary>
+    Task RecordFailedReturnAsync(
+        Guid invoiceId,
+        string? providerAlias,
+        string? transactionId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Clears the in-flight payment because the shopper abandoned it, so they can check out again.
+    /// </summary>
+    Task AbandonPaymentAsync(Guid invoiceId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Cancels an abandoned checkout invoice, unless it has been paid or has a payment in flight. The check and the
+    /// cancellation are atomic, so a payment confirmed at the same moment is never cancelled underneath.
+    /// </summary>
+    /// <returns>True when the invoice was cancelled, false when it was kept.</returns>
+    Task<CrudResult<bool>> CancelUnpaidInvoiceAsync(Guid invoiceId, string reason, CancellationToken cancellationToken = default);
+}

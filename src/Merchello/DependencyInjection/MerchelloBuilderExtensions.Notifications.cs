@@ -266,6 +266,7 @@ internal static partial class MerchelloBuilderExtensions
         // =====================================================
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, GiftCardPurchaseFulfilmentHandler>();
         builder.AddNotificationAsyncHandler<PaymentCapturedNotification, GiftCardPurchaseFulfilmentHandler>();
+        builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, GiftCardPurchaseFulfilmentHandler>();
         builder.AddNotificationAsyncHandler<PaymentRefundedNotification, GiftCardRefundClawbackHandler>();
         builder.AddNotificationAsyncHandler<InvoiceCancelledNotification, GiftCardRefundClawbackHandler>();
         builder.AddNotificationAsyncHandler<PaymentDisputeOpenedNotification, GiftCardRefundClawbackHandler>();
@@ -275,6 +276,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<InvoiceSavedNotification, DraftOrderCheckoutCompletionHandler>();
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, Core.Subscriptions.Handlers.SubscriptionCheckoutHandler>();
         builder.AddNotificationAsyncHandler<PaymentCapturedNotification, Core.Subscriptions.Handlers.SubscriptionCheckoutHandler>();
+        builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, Core.Subscriptions.Handlers.SubscriptionCheckoutHandler>();
 
         // =====================================================
         // Payment Link Lifecycle Handlers

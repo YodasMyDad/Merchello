@@ -108,11 +108,21 @@ async function patchPayPalExpressOrder(
   return parsed.data;
 }
 
+const PAYPAL_ERROR_MESSAGE = "PayPal encountered an error. Please try again.";
+
 function showInlineError(message: string): void {
   const el = currentContainer?.querySelector<HTMLElement>("#paypal-errors");
   if (el) {
     el.textContent = message;
     el.classList.remove("hidden");
+  }
+}
+
+function clearInlineError(): void {
+  const el = currentContainer?.querySelector<HTMLElement>("#paypal-errors");
+  if (el) {
+    el.textContent = "";
+    el.classList.add("hidden");
   }
 }
 
@@ -247,12 +257,18 @@ async function handleStandardApproval(
   data: { orderID?: string },
   session: PaymentSessionResultDto,
 ): Promise<ProcessPaymentResultDto> {
+  clearInlineError();
   if (window.MerchelloPayment?.beginExternalSubmit && !window.MerchelloPayment.beginExternalSubmit()) {
-    const busyMsg = "Another payment is already in progress.";
-    showInlineError(busyMsg);
+    // Checkout shows its own reason above the payment methods
+    const checkoutReason = window.MerchelloPayment.error;
+    const busyMsg = checkoutReason || "Another payment is already in progress.";
+    if (!checkoutReason) {
+      showInlineError(busyMsg);
+    }
     return { success: false, error: busyMsg, errorMessage: busyMsg };
   }
 
+  const submitId = window.MerchelloPayment?.externalSubmitId;
   const providerAlias = session.providerAlias || "paypal";
   const vault = getVaultSettings();
   let didRedirect = false;
@@ -302,7 +318,7 @@ async function handleStandardApproval(
     return { success: false, error: msg, errorMessage: msg };
   } finally {
     if (!didRedirect) {
-      window.MerchelloPayment?.endExternalSubmit?.();
+      window.MerchelloPayment?.endExternalSubmit?.(submitId);
     }
   }
 }
@@ -407,13 +423,30 @@ async function renderStandardButton(
       buttonStyle.label = config.buttonLabel || "paypal";
     }
 
+    let hasShownReason = false;
     const buttonsConfig: Record<string, unknown> = {
       style: buttonStyle,
-      createOrder: () => createStandardOrder(session),
+      createOrder: async (): Promise<string> => {
+        clearInlineError();
+        hasShownReason = false;
+        try {
+          return await createStandardOrder(session);
+        } catch (error) {
+          hasShownReason = true;
+          // Checkout shows its own reason above the payment methods
+          if (!window.MerchelloPayment?.error) {
+            showInlineError(error instanceof Error ? error.message : PAYPAL_ERROR_MESSAGE);
+          }
+          throw error;
+        }
+      },
       onApprove: (data: { orderID?: string }) => handleStandardApproval(data, session),
       onCancel: () => undefined,
       onError: () => {
-        showInlineError("PayPal encountered an error. Please try again.");
+        // PayPal also reports an order we did not create. The reason is already on the page then.
+        if (!hasShownReason) {
+          showInlineError(PAYPAL_ERROR_MESSAGE);
+        }
       },
     };
     if (fundingSource) {
@@ -483,18 +516,33 @@ async function renderExpressButton(
       buttonStyle.label = "paypal";
     }
 
+    let hasShownReason = false;
     const buttonConfig: Record<string, unknown> = {
       style: buttonStyle,
       createOrder: async () => {
+        hasShownReason = false;
         if (checkout?.isProcessing) {
+          hasShownReason = true; // Checkout is visibly busy with the other payment
           throw new Error("Another payment is already in progress.");
         }
         activeOrderId = undefined;
         selectedShippingKey = undefined;
         lastShippingAddress = null;
-        const orderId = await createExpressOrder(method, config);
-        activeOrderId = orderId;
-        return orderId;
+        if (checkout) {
+          checkout.error = null;
+        }
+        try {
+          const orderId = await createExpressOrder(method, config);
+          activeOrderId = orderId;
+          return orderId;
+        } catch (error) {
+          hasShownReason = true;
+          // Checkout shows its own reason above the payment methods
+          if (checkout && !window.MerchelloPayment?.error) {
+            checkout.error = error instanceof Error ? error.message : PAYPAL_ERROR_MESSAGE;
+          }
+          throw error;
+        }
       },
       onShippingAddressChange: async (
         data: {
@@ -610,7 +658,9 @@ async function renderExpressButton(
       },
       onError: () => {
         if (checkout) {
-          checkout.error = "PayPal encountered an error. Please try again.";
+          if (!hasShownReason) {
+            checkout.error = PAYPAL_ERROR_MESSAGE;
+          }
           checkout.isProcessing = false;
         }
       },

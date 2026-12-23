@@ -219,9 +219,15 @@ export interface PaymentHostApi {
    */
   beginExternalSubmit?(): boolean;
   /**
-   * Releases the submission lock acquired via beginExternalSubmit() when the flow ends without redirecting.
+   * Identifies the payment that beginExternalSubmit() started. Undefined when none is running.
    */
-  endExternalSubmit?(): void;
+  externalSubmitId?: number;
+  /**
+   * Releases the submission lock acquired via beginExternalSubmit() when the flow ends without redirecting.
+   * @param id The externalSubmitId read right after beginExternalSubmit(). The call then does nothing when the shopper
+   * gave that payment up, because another one may be running by now. Without it, the running payment ends.
+   */
+  endExternalSubmit?(id?: number): void;
   fetchWithTimeout(url: string, options?: RequestInit, timeoutMs?: number): Promise<Response>;
   loadScript(src: string): Promise<void>;
   handlePaymentFlow(session: PaymentSessionResultDto, options?: PaymentFlowOptions): Promise<void>;

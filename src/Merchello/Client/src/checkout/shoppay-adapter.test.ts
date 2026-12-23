@@ -421,6 +421,42 @@ describe("Shop Pay Payment Adapter", () => {
     expect(onPaymentSuccess).not.toHaveBeenCalled();
   });
 
+  it("tells the Shop Pay window the reason checkout gives, without repeating it on the page", async () => {
+    const harness = createMockShopPayHarness();
+    window.ShopPay = { PaymentRequest: harness.sdk } as never;
+    const reason = "Wir speichern gerade Ihre letzten Änderungen.";
+    window.MerchelloPayment = { error: reason, beginExternalSubmit: () => false, getVaultSettings: () => ({}), getCustomerContext: () => ({}) } as never;
+    const container = document.body.appendChild(document.createElement("div"));
+    await shopPayPaymentAdapter.render(container, createBaseSession());
+
+    harness.dispatch("paymentconfirmationrequested", { token: "tok" });
+    await flushMicrotasks();
+
+    expect(harness.completePaymentConfirmationRequestMock).toHaveBeenCalledWith({ errors: [{ type: "generalError", message: reason }] });
+    expect(container.querySelector("#shoppay-errors")?.textContent).toBe("");
+    delete window.MerchelloPayment;
+  });
+
+  it("shows the reason checkout gives for a refused session only once", async () => {
+    const harness = createMockShopPayHarness();
+    window.ShopPay = { PaymentRequest: harness.sdk } as never;
+    window.MerchelloPayment = {
+      error: "We couldn't save your latest changes.",
+      flushPendingCheckoutData: () => Promise.reject(new Error("We couldn't save your latest changes.")),
+      getVaultSettings: () => ({}),
+      getCustomerContext: () => ({}),
+    } as never;
+    const container = document.body.appendChild(document.createElement("div"));
+    await shopPayPaymentAdapter.render(container, createBaseSession());
+
+    harness.dispatch("sessionrequested", {});
+    await flushMicrotasks();
+
+    expect(harness.completeSessionRequestMock).not.toHaveBeenCalled();
+    expect(container.querySelector("#shoppay-errors")?.textContent).toBe("");
+    delete window.MerchelloPayment;
+  });
+
   it("continues to the return page when the shopper closes the window after submitting", async () => {
     const harness = createMockShopPayHarness();
     vi.stubGlobal("ShopPay", { PaymentRequest: harness.sdk });

@@ -89,11 +89,13 @@ export class PaymentHost implements PaymentHostApi {
   public currentAdapter: IMerchelloPaymentAdapter | null = null;
   public invoiceId: string | null = null;
   public isProcessing = false;
+  public externalSubmitId?: number;
   public error: string | null = null;
   /** Localizer supplied by the checkout engine; falls back to the English literal when absent. */
   public translate?: (key: string, fallback: string, ...args: Array<string | number>) => string;
 
   private _renderSequence = 0;
+  private _externalSubmitCount = 0;
   private _callbacks: PaymentHostCallbacks;
 
   constructor(callbacks?: PaymentHostCallbacks) {
@@ -148,18 +150,27 @@ export class PaymentHost implements PaymentHostApi {
     if (typeof this._callbacks.beginExternalSubmit === "function") {
       const acquired = this._callbacks.beginExternalSubmit();
       if (acquired) {
-        this.isProcessing = true;
+        this._markExternalSubmit();
       }
       return acquired;
     }
     if (this.isProcessing) {
       return false;
     }
-    this.isProcessing = true;
+    this._markExternalSubmit();
     return true;
   }
 
-  public endExternalSubmit(): void {
+  private _markExternalSubmit(): void {
+    this.isProcessing = true;
+    this.externalSubmitId = ++this._externalSubmitCount;
+  }
+
+  public endExternalSubmit(id?: number): void {
+    if (id !== undefined && id !== this.externalSubmitId) {
+      return;
+    }
+    this.externalSubmitId = undefined;
     this.isProcessing = false;
     this._callbacks.endExternalSubmit?.();
   }

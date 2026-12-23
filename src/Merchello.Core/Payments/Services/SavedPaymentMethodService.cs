@@ -1147,6 +1147,7 @@ public class SavedPaymentMethodService(
             }
 
             PaymentResult paymentResult;
+            var attemptStartedUtc = DateTime.UtcNow;
             try
             {
                 paymentResult = unrecordedCharge ?? await registeredProvider.Provider.ChargeVaultedMethodAsync(
@@ -1166,6 +1167,7 @@ public class SavedPaymentMethodService(
                 await paymentService.MarkInvoicePaymentUnconfirmedAsync(
                     parameters.InvoiceId,
                     savedMethod.ProviderAlias,
+                    attemptStartedUtc,
                     CancellationToken.None);
             }
 

@@ -1282,6 +1282,7 @@ public class CheckoutExpressPaymentService(
             };
 
             ExpressCheckoutResult result;
+            var attemptStartedUtc = DateTime.UtcNow;
             try
             {
                 result = await provider.Provider.ProcessExpressCheckoutAsync(expressRequest, cancellationToken);
@@ -1294,7 +1295,7 @@ public class CheckoutExpressPaymentService(
 
             if (result is { Success: false, IsTransientFailure: true })
             {
-                await paymentService.MarkInvoicePaymentUnconfirmedAsync(invoice.Id, request.ProviderAlias, CancellationToken.None);
+                await paymentService.MarkInvoicePaymentUnconfirmedAsync(invoice.Id, request.ProviderAlias, attemptStartedUtc, CancellationToken.None);
 
                 // Wallet payments confirmed in the browser aren't linked to the invoice yet, so no webhook could settle
                 // them later: cancel those and release the gift cards. Anything else may still settle, so keep the holds.

@@ -114,6 +114,26 @@ Return `PaymentSessionResult.HostedFields(providerAlias, methodAlias, adapterUrl
 })();
 ```
 
+### Adapters with their own pay button
+
+A widget that charges from its own button or window must tell the checkout, so nothing else can be charged at the same time. The third argument of `render` has these methods:
+
+```javascript
+async function onPayClick(checkout) {
+  // Saves what the shopper typed and checks the total. False means: do not charge.
+  if (!(await checkout.flushPendingCheckoutData())) return;
+  if (!checkout.beginExternalSubmit()) return; // Another payment is running
+  const paymentId = checkout.externalSubmitId;
+  try {
+    await openPaymentWindow();
+  } catch {
+    checkout.endExternalSubmit(paymentId); // The shopper can pay again
+  }
+}
+```
+
+`paymentId` is optional. With it, a window that closes late does nothing when the shopper has started another payment. Without it, the payment that is running ends. Older checkout versions have no `externalSubmitId`; the call then works as before.
+
 Ship adapters as standalone IIFE bundles at stable unhashed URLs (`/_content/YourLib/...` or `/App_Plugins/...`); see [Checkout Frontend Asset Pipeline](../advanced/checkout-asset-pipeline.md).
 
 ## Configuration Fields & Reading Settings

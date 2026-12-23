@@ -210,6 +210,17 @@ public interface IPaymentService
         MarkInvoicePendingPaymentAsync(invoiceId, providerAlias, transactionId: null, cancellationToken);
 
     /// <summary>
+    /// As <see cref="MarkInvoicePaymentUnconfirmedAsync(Guid, string, CancellationToken)"/>, but does nothing when the
+    /// gateway reported this attempt as failed while it was running.
+    /// </summary>
+    Task MarkInvoicePaymentUnconfirmedAsync(
+        Guid invoiceId,
+        string providerAlias,
+        DateTime attemptStartedUtc,
+        CancellationToken cancellationToken = default) =>
+        MarkInvoicePaymentUnconfirmedAsync(invoiceId, providerAlias, cancellationToken);
+
+    /// <summary>
     /// Calculates the full <see cref="PaymentStatusDetails"/> (including <c>TotalAuthorized</c>
     /// and <c>BalanceDue</c>) for an invoice.
     /// </summary>

@@ -3,6 +3,7 @@ using System.Text.Json;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Extensions;
@@ -5868,6 +5869,7 @@ public class CheckoutService(
     /// unpaid invoice. Any tax-, shipping-, region-, pickup-location-, or email-significant change MUST NOT mutate
     /// the invoice in place: instead it clears <c>session.InvoiceId</c> and cancels the unpaid payment-free invoice
     /// so checkout creates a freshly priced invoice with recalculated tax, shipping, and serviceability.
+    /// An invoice whose payment is still in flight is left exactly as the shopper paid it.
     /// </summary>
     private async Task SyncUnpaidCheckoutInvoiceAddressesAsync(Basket basket, CancellationToken cancellationToken)
     {
@@ -5886,7 +5888,8 @@ public class CheckoutService(
                 invoice.IsCancelled ||
                 invoice.IsDeleted ||
                 !string.IsNullOrWhiteSpace(invoice.PurchaseOrder) ||
-                invoice.Payments?.Any(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment) == true)
+                invoice.Payments?.Any(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment) == true ||
+                UnpaidInvoiceExpirationService.IsWithinPendingAsyncPaymentWindow(invoice, DateTime.UtcNow))
             {
                 return;
             }
@@ -5923,16 +5926,30 @@ public class CheckoutService(
                     invoiceId,
                     basketId);
 
-                await checkoutSessionService.ClearInvoiceIdAsync(basketId, cancellationToken);
-
-                var cancelResult = await invoiceService.CancelInvoiceAsync(
-                    new Accounting.Services.Parameters.CancelInvoiceParameters
+                if (invoiceService is ICheckoutInvoiceService checkoutInvoiceService)
+                {
+                    var cancelResult = await checkoutInvoiceService.CancelUnpaidInvoiceAsync(
+                        invoiceId,
+                        LatePaymentHandler.CheckoutDetailsChangedReason,
+                        cancellationToken);
+                    cancelResult.LogErrorMessages(logger);
+                    if (!cancelResult.ResultObject)
                     {
-                        InvoiceId = invoiceId,
-                        Reason = "Checkout address jurisdiction, pickup location, or billing email changed before payment."
-                    },
-                    cancellationToken);
-                cancelResult.LogErrorMessages(logger);
+                        return;
+                    }
+                }
+                else
+                {
+                    (await invoiceService.CancelInvoiceAsync(
+                        new Accounting.Services.Parameters.CancelInvoiceParameters
+                        {
+                            InvoiceId = invoiceId,
+                            Reason = LatePaymentHandler.CheckoutDetailsChangedReason
+                        },
+                        cancellationToken)).LogErrorMessages(logger);
+                }
+
+                await checkoutSessionService.ClearInvoiceIdAsync(basketId, cancellationToken);
                 return;
             }
 
@@ -6135,7 +6152,7 @@ public class CheckoutService(
         }
     }
 
-    private static bool CheckoutAddressesMatch(Address? left, Address? right)
+    internal static bool CheckoutAddressesMatch(Address? left, Address? right)
     {
         if (left == null || right == null)
         {

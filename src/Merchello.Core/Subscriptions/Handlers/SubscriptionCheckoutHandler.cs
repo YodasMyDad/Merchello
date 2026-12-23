@@ -1,9 +1,12 @@
 using System.Collections.Immutable;
+using System.Text.Json;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications;
+using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
@@ -33,6 +36,7 @@ namespace Merchello.Core.Subscriptions.Handlers;
 /// Provisions <see cref="Subscription"/> records when initial checkout payment settles on an invoice
 /// containing recurring subscription line items (<see cref="Constants.ExtendedDataKeys.IsSubscription"/> = true).
 /// Idempotent across PaymentCreated and PaymentCaptured notifications.
+/// An order held for a late or second payment starts nothing until staff release it.
 /// </summary>
 [NotificationHandlerPriority(1550)]
 public class SubscriptionCheckoutHandler(
@@ -49,8 +53,11 @@ public class SubscriptionCheckoutHandler(
     IPaymentService? paymentService = null,
     IShippingCostResolver? shippingCostResolver = null)
     : INotificationAsyncHandler<PaymentCreatedNotification>,
-      INotificationAsyncHandler<PaymentCapturedNotification>
+      INotificationAsyncHandler<PaymentCapturedNotification>,
+      INotificationAsyncHandler<OrderStatusChangedNotification>
 {
+    private const string HeldVaultedMethodKey = "HeldSubscriptionPaymentMethod";
+
     private static readonly SemaphoreSlim[] InvoiceProvisioningLocks =
         Enumerable.Range(0, 256).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
 
@@ -60,6 +67,45 @@ public class SubscriptionCheckoutHandler(
 
     public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken cancellationToken) =>
         TryProvisionSubscriptionsAsync(notification.Payment, cancellationToken);
+
+    /// <summary>
+    /// Starts the subscriptions that waited for staff to release an order held for a late or second payment.
+    /// </summary>
+    public async Task HandleAsync(OrderStatusChangedNotification notification, CancellationToken cancellationToken)
+    {
+        if (!LatePaymentHandler.IsReleaseOfLatePaymentHold(notification))
+        {
+            return;
+        }
+
+        try
+        {
+            var invoice = await invoiceService.GetInvoiceAsync(notification.Order.InvoiceId, cancellationToken);
+            var payment = invoice?.Payments?
+                .Where(p => p.PaymentSuccess &&
+                            p.PaymentType == PaymentType.Payment &&
+                            p.CaptureStatus == PaymentCaptureStatus.Captured)
+                .OrderBy(p => IsGiftCard(p.PaymentProviderAlias))
+                .ThenByDescending(p => p.DateCreated)
+                .FirstOrDefault();
+            if (payment == null)
+            {
+                return;
+            }
+
+            payment.PaymentResult ??= RestoreVaultedMethod(invoice!, payment);
+            await TryProvisionSubscriptionsAsync(payment, cancellationToken);
+            if (invoice!.ExtendedData.ContainsKey(HeldVaultedMethodKey) &&
+                invoice.Orders?.Any(LatePaymentHandler.IsHeldForLatePayment) != true)
+            {
+                await invoiceService.UpdateExtendedDataPropertyAsync(invoice.Id, HeldVaultedMethodKey, null, cancellationToken);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Error starting subscriptions for released order {OrderId}", notification.Order.Id);
+        }
+    }
 
     private async Task TryProvisionSubscriptionsAsync(
         Payment payment,
@@ -164,6 +210,15 @@ public class SubscriptionCheckoutHandler(
             .SelectMany(o => (o.LineItems ?? []).Select(li => (Order: o, Line: li)))
             .Where(x => x.Line.ProductId.HasValue && IsSubscriptionLineItem(x.Line))
             .ToList();
+
+        if (subscriptionLineEntries.Any(x => LatePaymentHandler.IsHeldForLatePayment(x.Order)))
+        {
+            await KeepVaultedMethodForReleaseAsync(payment, ct);
+            subscriptionLineEntries.RemoveAll(x => LatePaymentHandler.IsHeldForLatePayment(x.Order));
+            logger.LogInformation(
+                "Subscriptions on invoice {InvoiceId} wait until staff release the order: it is on hold for a late or second payment.",
+                invoiceId);
+        }
 
         if (subscriptionLineEntries.Count == 0)
         {
@@ -510,6 +565,49 @@ public class SubscriptionCheckoutHandler(
             }
         }
     }
+
+    /// <summary>
+    /// The card saved with a payment is only known while the payment is being recorded, so keep it for the release.
+    /// </summary>
+    private async Task KeepVaultedMethodForReleaseAsync(Payment payment, CancellationToken ct)
+    {
+        if (payment.PaymentResult?.VaultedMethodDetails is { Success: true } method &&
+            !string.IsNullOrWhiteSpace(method.ProviderMethodId))
+        {
+            await invoiceService.UpdateExtendedDataPropertyAsync(
+                payment.InvoiceId,
+                HeldVaultedMethodKey,
+                JsonSerializer.Serialize(new HeldVaultedMethod(payment.Id, method.ProviderMethodId, method.ProviderCustomerId)),
+                ct);
+        }
+    }
+
+    private static PaymentResult? RestoreVaultedMethod(Invoice invoice, Payment payment)
+    {
+        if (!invoice.ExtendedData.TryGetValue(HeldVaultedMethodKey, out var value) ||
+            value.UnwrapJsonElement()?.ToString() is not { Length: > 0 } json ||
+            JsonSerializer.Deserialize<HeldVaultedMethod>(json) is not { } held ||
+            held.PaymentId != payment.Id)
+        {
+            return null;
+        }
+
+        return new PaymentResult
+        {
+            Success = true,
+            VaultedMethodDetails = new VaultConfirmResult
+            {
+                Success = true,
+                ProviderMethodId = held.ProviderMethodId,
+                ProviderCustomerId = held.ProviderCustomerId
+            }
+        };
+    }
+
+    private static bool IsGiftCard(string? providerAlias) =>
+        string.Equals(providerAlias, Constants.PaymentProviders.Aliases.GiftCard, StringComparison.OrdinalIgnoreCase);
+
+    private sealed record HeldVaultedMethod(Guid PaymentId, string ProviderMethodId, string? ProviderCustomerId);
 
     private static async Task ExecuteInvoiceLockedAsync(
         Guid invoiceId,

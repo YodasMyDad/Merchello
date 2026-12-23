@@ -1,6 +1,5 @@
 using System.Data.Common;
 using System.Globalization;
-using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
@@ -1051,23 +1050,7 @@ public class ProductEditorSaveIsolationTests : IClassFixture<ServiceTestFixture>
         private void FailWhenDue(DbCommand command)
         {
             if (!WithDoubleQuotes(command).Contains("INSERT INTO \"merchelloProductExcludedShippingOptions\"")) return;
-            if (++Attempts <= deadlocks) throw CreateDeadlockException();
-        }
-
-        // SqlClient has no public way to create a SqlException
-        private static SqlException CreateDeadlockException()
-        {
-            const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
-            var constructor = typeof(SqlError).GetConstructors(hidden).MinBy(c => c.GetParameters().Length)!;
-            var error = constructor.Invoke([.. constructor.GetParameters().Select((p, i) =>
-                i == 0 ? 1205 :
-                p.ParameterType == typeof(string) ? "Deadlock victim" :
-                p.ParameterType.IsValueType ? Activator.CreateInstance(p.ParameterType) : null)]);
-            var errors = Activator.CreateInstance(typeof(SqlErrorCollection), nonPublic: true)!;
-            typeof(SqlErrorCollection).GetMethod("Add", hidden)!.Invoke(errors, [error]);
-            return (SqlException)typeof(SqlException)
-                .GetMethod("CreateException", hidden, [typeof(SqlErrorCollection), typeof(string)])!
-                .Invoke(null, [errors, "16.0"])!;
+            if (++Attempts <= deadlocks) throw SqlServerDeadlock.CreateException();
         }
     }
 

@@ -116,13 +116,14 @@ public class InvoiceService(
     IPriceAdjusterPipeline? priceAdjusterPipeline = null,
     IDraftOrderService? draftOrderService = null,
     IPriceFreezerService? priceFreezerService = null,
-    ISellingPlanService? sellingPlanService = null) : IInvoiceService
+    ISellingPlanService? sellingPlanService = null) : IInvoiceService, ICheckoutInvoiceService
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
     private readonly IPaymentService _paymentService = paymentService;
 
     private const int MaxInvoiceNumberRetryAttempts = 5;
+    private const int InvoiceKeptForPayment = -1;
     private const string ExplodedBundleComponentsExtendedDataKey = "Fulfilment:ExplodedBundleComponents";
 
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> InvoiceNumberLocks =
@@ -131,7 +132,7 @@ public class InvoiceService(
     private static SemaphoreSlim GetInvoiceNumberLock(string prefix) =>
         InvoiceNumberLocks.GetOrAdd(prefix ?? string.Empty, _ => new SemaphoreSlim(1, 1));
 
-    private readonly record struct StockReleaseItem(
+    internal readonly record struct StockReleaseItem(
         Guid ProductId,
         Guid WarehouseId,
         int Quantity,
@@ -792,6 +793,13 @@ public class InvoiceService(
                 result.AddErrorMessage($"No exchange rate available to create invoice in '{presentmentCurrency}' (store currency '{storeCurrency}').");
                 return result;
             }
+        }
+
+        // Checked before any stock moves; the supersede below repeats the check inside the transaction.
+        if (await GetPaymentHoldAsync(basket.Id, cancellationToken) is { } paymentHold)
+        {
+            result.AddErrorMessage(paymentHold.Message);
+            return result;
         }
 
         // Release any temporary inventory hold on a linked Draft Order strictly AFTER shipping/discount/FX
@@ -2232,7 +2240,7 @@ public class InvoiceService(
                                     // Supersede older unpaid checkout invoices for this basket (and any prior unpaid invoice on the linked DraftOrder)
                                     // collecting their stock releases to run AFTER scope.Complete() so InventoryService never nests inside this transaction.
                                     // Abort immediately if the basket already has a paid/confirmed invoice or was deleted after checkout.
-                                    var (supersededIds, pendingReleases, blockedBySettledBasket) = await SupersedePreviousUnpaidInvoicesAsync(
+                                    var (supersededIds, pendingReleases, blockedReason) = await SupersedePreviousUnpaidInvoicesAsync(
                                         db,
                                         preparedInvoice.BasketId,
                                         preparedInvoice.Id,
@@ -2240,9 +2248,9 @@ public class InvoiceService(
                                         cancellationToken,
                                         extraInvoiceIdToSupersede: priorUnpaidDraftInvoiceId);
 
-                                    if (blockedBySettledBasket)
+                                    if (blockedReason != null)
                                     {
-                                        result.AddErrorMessage("This basket has already been checked out.");
+                                        result.AddErrorMessage(blockedReason);
                                         return (null, [], []);
                                     }
 
@@ -3834,9 +3842,195 @@ public class InvoiceService(
     }
 
     /// <inheritdoc />
-    public async Task<CrudResult<int>> CancelInvoiceAsync(
+    public Task<CrudResult<int>> CancelInvoiceAsync(
         CancelInvoiceParameters parameters,
+        CancellationToken cancellationToken = default) =>
+        CancelInvoiceAsync(parameters, onlyIfUnpaid: false, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<CrudResult<bool>> CancelUnpaidInvoiceAsync(
+        Guid invoiceId,
+        string reason,
         CancellationToken cancellationToken = default)
+    {
+        var cancelled = await CancelInvoiceAsync(
+            new CancelInvoiceParameters { InvoiceId = invoiceId, Reason = reason },
+            onlyIfUnpaid: true,
+            cancellationToken);
+        var result = new CrudResult<bool> { ResultObject = cancelled.ResultObject != InvoiceKeptForPayment };
+        result.Messages.AddRange(cancelled.Messages);
+        return result;
+    }
+
+    /// <inheritdoc />
+    public async Task<PaymentHold?> GetPaymentHoldAsync(Guid basketId, CancellationToken cancellationToken = default)
+    {
+        if (basketId == Guid.Empty)
+        {
+            return null;
+        }
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var invoices = await scope.ExecuteWithContextAsync(async db =>
+            await LatePaymentHandler.LoadHoldCandidatesAsync(
+                db,
+                basketId,
+                await LatePaymentHandler.GetInvoiceIdsAsync(db, basketId, invoiceId: null, cancellationToken),
+                cancellationToken));
+        scope.Complete();
+        return LatePaymentHandler.GetPaymentHold(invoices, DateTime.UtcNow);
+    }
+
+    /// <inheritdoc />
+    public Task<PaymentHold?> ReleasePaymentHoldAsync(Guid basketId, CancellationToken cancellationToken = default) =>
+        basketId == Guid.Empty
+            ? Task.FromResult<PaymentHold?>(null)
+            : ReleasePaymentHoldAsync(
+                db => LatePaymentHandler.LockInvoicesAsync(db, basketId, invoiceId: null, cancellationToken),
+                cancellationToken);
+
+    /// <inheritdoc />
+    public Task<PaymentHold?> ReleaseInvoicePaymentHoldAsync(Guid invoiceId, CancellationToken cancellationToken = default) =>
+        ReleasePaymentHoldAsync(
+            db => LatePaymentHandler.LockInvoiceAndBasketAsync(db, invoiceId, cancellationToken),
+            cancellationToken);
+
+    private async Task<PaymentHold?> ReleasePaymentHoldAsync(
+        Func<MerchelloDbContext, Task<HashSet<Guid>>> lockInvoicesAsync,
+        CancellationToken cancellationToken)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var remainingHold = await scope.ExecuteWriteWithContextAsync(async db =>
+        {
+            var invoiceIds = await lockInvoicesAsync(db);
+            var invoices = await LatePaymentHandler.LoadEachAsync(
+                db.Invoices.Include(i => i.Payments).Where(i => !i.IsDeleted),
+                invoiceIds,
+                cancellationToken);
+            var hold = LatePaymentHandler.ReleasePaymentHold(invoices, DateTime.UtcNow);
+            await db.SaveChangesAsync(cancellationToken);
+            return hold;
+        });
+        scope.Complete();
+        return remainingHold;
+    }
+
+    /// <inheritdoc />
+    public Task StartPaymentSessionAsync(
+        Guid invoiceId,
+        string? providerAlias,
+        string? sessionId,
+        IReadOnlyDictionary<string, string>? extendedData = null,
+        CancellationToken cancellationToken = default) =>
+        UpdatePaymentStateAsync(
+            invoiceId,
+            invoice =>
+            {
+                InFlightPayment.StartSession(invoice, providerAlias, sessionId);
+                foreach (var (key, value) in extendedData ?? new Dictionary<string, string>())
+                {
+                    invoice.ExtendedData[key] = value;
+                }
+
+                return true;
+            },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public Task BeginPaymentAttemptAsync(
+        Guid invoiceId,
+        Address billingAddress,
+        Address shippingAddress,
+        CancellationToken cancellationToken = default) =>
+        UpdatePaymentStateAsync(
+            invoiceId,
+            invoice =>
+            {
+                var hasChanges = InFlightPayment.BeginAttempt(invoice);
+                if (!CheckoutService.CheckoutAddressesMatch(invoice.BillingAddress, billingAddress))
+                {
+                    invoice.BillingAddress = CloneAddress(billingAddress);
+                    hasChanges = true;
+                }
+
+                if (!CheckoutService.CheckoutAddressesMatch(invoice.ShippingAddress, shippingAddress))
+                {
+                    invoice.ShippingAddress = CloneAddress(shippingAddress);
+                    hasChanges = true;
+                }
+
+                return hasChanges;
+            },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<bool> ResolveReturnedPaymentAsync(
+        Guid invoiceId,
+        string? providerAlias,
+        CancellationToken cancellationToken = default)
+    {
+        var isInFlight = true;
+        await UpdatePaymentStateAsync(
+            invoiceId,
+            invoice =>
+            {
+                isInFlight = InFlightPayment.ResolveReturn(invoice, providerAlias, DateTime.UtcNow);
+                return true;
+            },
+            cancellationToken);
+        return isInFlight;
+    }
+
+    /// <inheritdoc />
+    public Task RecordFailedReturnAsync(
+        Guid invoiceId,
+        string? providerAlias,
+        string? transactionId,
+        CancellationToken cancellationToken = default) =>
+        UpdatePaymentStateAsync(
+            invoiceId,
+            invoice => InFlightPayment.RecordFailure(invoice, providerAlias, transactionId, DateTime.UtcNow),
+            cancellationToken);
+
+    /// <inheritdoc />
+    public Task AbandonPaymentAsync(Guid invoiceId, CancellationToken cancellationToken = default) =>
+        UpdatePaymentStateAsync(
+            invoiceId,
+            invoice =>
+            {
+                InFlightPayment.Clear(invoice);
+                return true;
+            },
+            cancellationToken);
+
+    /// <param name="invoiceId">The invoice to change.</param>
+    /// <param name="update">Changes the invoice and returns whether there is anything to save.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    private async Task UpdatePaymentStateAsync(Guid invoiceId, Func<Invoice, bool> update, CancellationToken cancellationToken)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+        {
+            await OrderRowLock.AcquireInvoiceAsync(db, invoiceId, cancellationToken);
+            var invoice = await db.Invoices.FirstOrDefaultAsync(
+                i => i.Id == invoiceId && !i.IsDeleted && !i.IsCancelled,
+                cancellationToken);
+            if (invoice == null || !update(invoice))
+            {
+                return false;
+            }
+
+            invoice.DateUpdated = DateTime.UtcNow;
+            await db.SaveChangesAsync(cancellationToken);
+            return true;
+        });
+        scope.Complete();
+    }
+
+    private async Task<CrudResult<int>> CancelInvoiceAsync(
+        CancelInvoiceParameters parameters,
+        bool onlyIfUnpaid,
+        CancellationToken cancellationToken)
     {
         var result = new CrudResult<int>();
         Invoice? cancelledInvoice = null;
@@ -3935,6 +4129,20 @@ public class InvoiceService(
                 saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     await OrderRowLock.AcquireInvoiceAsync(db, parameters.InvoiceId, cancellationToken);
+                    if (onlyIfUnpaid)
+                    {
+                        var current = await db.Invoices
+                            .AsNoTracking()
+                            .Include(i => i.Payments)
+                            .FirstOrDefaultAsync(i => i.Id == parameters.InvoiceId, cancellationToken);
+                        if (current != null &&
+                            (HasSuccessfulPayment(current.Payments) ||
+                             UnpaidInvoiceExpirationService.IsWithinPendingAsyncPaymentWindow(current, DateTime.UtcNow)))
+                        {
+                            result.ResultObject = InvoiceKeptForPayment;
+                            return false;
+                        }
+                    }
 
                     var invoice = await db.Invoices
                         .ApplyStoreScope(storeContext, i => i.StoreId)
@@ -4892,16 +5100,22 @@ public class InvoiceService(
             .ToListAsync(cancellationToken);
     }
 
-    private static async Task<List<StockReleaseItem>> CollectOrderStockReleasesAsync(
+    internal static async Task<List<StockReleaseItem>> CollectOrderStockReleasesAsync(
         MerchelloDbContext db,
         Order order,
         CancellationToken cancellationToken)
     {
         var items = new List<StockReleaseItem>();
         var explodedAllocatedByLineItemId = ExtractActiveShipmentExplodedBundleAllocations(order);
+        var unclaimedLines = LatePaymentHandler.GetUnclaimedLines(order);
 
         foreach (var (lineItem, unallocatedQuantity) in GetUnallocatedPhysicalLineItems(order))
         {
+            if (unclaimedLines.Contains(lineItem.Id))
+            {
+                continue;
+            }
+
             if (explodedAllocatedByLineItemId.TryGetValue(lineItem.Id, out var allocatedByCompId) &&
                 allocatedByCompId.Count > 0 &&
                 lineItem.ProductId.HasValue)
@@ -8348,7 +8562,7 @@ public class InvoiceService(
         }
     }
 
-    private async Task<(List<Guid> SupersededIds, List<StockReleaseItem> PendingStockReleases, bool BlockedBySettledBasket)> SupersedePreviousUnpaidInvoicesAsync(
+    private async Task<(List<Guid> SupersededIds, List<StockReleaseItem> PendingStockReleases, string? BlockedReason)> SupersedePreviousUnpaidInvoicesAsync(
         MerchelloDbContext db,
         Guid? basketId,
         Guid currentInvoiceId,
@@ -8358,25 +8572,28 @@ public class InvoiceService(
     {
         if (!basketId.HasValue && !extraInvoiceIdToSupersede.HasValue)
         {
-            return ([], [], false);
+            return ([], [], null);
         }
 
+        const string alreadyCheckedOut = "This basket has already been checked out.";
         var supersededAt = DateTime.UtcNow;
-        var reason = $"Superseded by newer checkout invoice {replacementInvoiceNumber}";
+        var reason = $"{LatePaymentHandler.SupersededReason} {replacementInvoiceNumber}";
 
-        var staleInvoices = await db.Invoices
-            .Include(i => i.Payments)
-            .Include(i => i.Orders!)
-                .ThenInclude(o => o.LineItems)
-            .Include(i => i.Orders!)
-                .ThenInclude(o => o.Shipments)
-            .AsSplitQuery()
-            .Where(i => ((basketId.HasValue && i.BasketId == basketId) ||
-                         (extraInvoiceIdToSupersede.HasValue && i.Id == extraInvoiceIdToSupersede.Value)) &&
-                        i.Id != currentInvoiceId &&
-                        !i.IsDeleted &&
-                        !i.IsCancelled)
-            .ToListAsync(cancellationToken);
+        var invoiceIds = await LatePaymentHandler.LockInvoicesAsync(db, basketId, extraInvoiceIdToSupersede, cancellationToken);
+
+        var staleInvoices = await LatePaymentHandler.LoadEachAsync(
+            db.Invoices
+                .Include(i => i.Payments)
+                .Include(i => i.Orders!)
+                    .ThenInclude(o => o.LineItems)
+                .Include(i => i.Orders!)
+                    .ThenInclude(o => o.Shipments)
+                .AsSplitQuery()
+                .Where(i => i.Id != currentInvoiceId &&
+                            !i.IsDeleted &&
+                            !i.IsCancelled),
+            invoiceIds,
+            cancellationToken);
 
         if (staleInvoices.Count == 0)
         {
@@ -8391,18 +8608,18 @@ public class InvoiceService(
                 {
                     var hadPriorInvoiceForBasket = await db.Invoices
                         .AsNoTracking()
-                        .AnyAsync(i => i.BasketId == basketId.Value && i.Id != currentInvoiceId, cancellationToken);
+                        .AnyAsync(
+                            i => invoiceIds.Contains(i.Id) && i.BasketId == basketId.Value && i.Id != currentInvoiceId,
+                            cancellationToken);
                     if (hadPriorInvoiceForBasket)
                     {
                         logger.LogWarning(
                             "Blocking duplicate invoice creation for basket {BasketId}: basket row was already deleted after prior checkout.",
                             basketId.Value);
-                        return ([], [], true);
+                        return ([], [], alreadyCheckedOut);
                     }
                 }
             }
-
-            return ([], [], false);
         }
 
         // Abort invoice creation if any non-deleted, non-cancelled invoice for this basket is already paid,
@@ -8422,9 +8639,23 @@ public class InvoiceService(
                         "Blocking duplicate invoice creation for basket {BasketId}: invoice {InvoiceId} is already paid or confirmed.",
                         basketId.Value,
                         existing.Id);
-                    return ([], [], true);
+                    return ([], [], alreadyCheckedOut);
                 }
             }
+        }
+
+        // A payment in flight, or money held for a cancelled order, must be dealt with before this basket is charged again.
+        var holdCandidates = basketId is { } holdBasketId && holdBasketId != Guid.Empty
+            ? await LatePaymentHandler.LoadHoldCandidatesAsync(db, holdBasketId, invoiceIds, cancellationToken)
+            : [];
+        if (LatePaymentHandler.GetPaymentHold(
+                holdCandidates.Where(i => i.Id != currentInvoiceId).Concat(staleInvoices),
+                supersededAt) is { } paymentHold)
+        {
+            logger.LogInformation(
+                "Keeping the earlier invoices for basket {BasketId}: a payment is in flight or held.",
+                basketId);
+            return ([], [], paymentHold.Message);
         }
 
         var supersededIds = new List<Guid>();
@@ -8478,7 +8709,7 @@ public class InvoiceService(
 
                 var oldStatus = order.Status;
                 await statusHandler.OnStatusChangingAsync(order, oldStatus, OrderStatus.Cancelled, cancellationToken);
-                order.Status = OrderStatus.Cancelled;
+                OrderHoldState.SetStatus(order, OrderStatus.Cancelled);
                 order.CancellationReason = reason;
                 order.DateUpdated = supersededAt;
                 await statusHandler.OnStatusChangedAsync(order, oldStatus, OrderStatus.Cancelled, cancellationToken);
@@ -8505,7 +8736,7 @@ public class InvoiceService(
             await ReleaseBulkCouponCodesForInvoicesAsync(db, supersededIds, cancellationToken);
         }
 
-        return (supersededIds, pendingReleases, false);
+        return (supersededIds, pendingReleases, null);
     }
 
     private static async Task<List<Guid>> CancelPreparingShipmentsAndCollectReversalsAsync(

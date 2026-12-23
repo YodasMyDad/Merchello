@@ -150,6 +150,7 @@ interface SubmittedPayment {
   result: ShopPayCaptureOrderResultDto;
   invoiceId: string;
   providerAlias: string;
+  submitId: number | undefined;
 }
 
 function generateIdempotencyKey(): string {
@@ -331,11 +332,11 @@ function finishSubmittedPayment(isConfirmedByShopPay: boolean): void {
     return;
   }
 
-  const { result, invoiceId, providerAlias } = submitted;
+  const { result, invoiceId, providerAlias, submitId } = submitted;
   const isAccepted = result.success === true || result.isPending === true;
   if (!isAccepted && !isConfirmedByShopPay) {
     const message = result.errorMessage || UNCONFIRMED_MESSAGE;
-    window.MerchelloPayment?.endExternalSubmit?.();
+    window.MerchelloPayment?.endExternalSubmit?.(submitId);
     showInlineError(message);
     currentHostCallbacks?.onPaymentError?.(message);
     return;
@@ -357,11 +358,12 @@ function finishSubmittedPayment(isConfirmedByShopPay: boolean): void {
 
 /** Shop Pay reported that a submitted payment failed. The shopper can try again, in the same window or a new one. */
 function releaseFailedPayment(): void {
-  if (!takeSubmittedPayment()) {
+  const submitted = takeSubmittedPayment();
+  if (!submitted) {
     return;
   }
   currentIdempotencyKey = null;
-  window.MerchelloPayment?.endExternalSubmit?.();
+  window.MerchelloPayment?.endExternalSubmit?.(submitted.submitId);
 }
 
 function handleWindowClosed(event: ShopPaySdkEvent): void {
@@ -391,7 +393,10 @@ async function handleSessionRequested(
     await shopPaySession.completeSessionRequest(payload);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to initialize Shop Pay session.";
-    showInlineError(message);
+    // Checkout shows its own reason above the payment methods
+    if (!window.MerchelloPayment?.error) {
+      showInlineError(message);
+    }
     try {
       if (typeof shopPaySession.close === "function") {
         shopPaySession.close();
@@ -416,8 +421,14 @@ async function handlePaymentConfirmationRequested(
   }
 
   if (window.MerchelloPayment?.beginExternalSubmit && !window.MerchelloPayment.beginExternalSubmit()) {
-    const busyMessage = "Another payment is already in progress.";
-    showInlineError(busyMessage);
+    // Checkout shows its own reason above the payment methods, and Shop Pay's window needs it too
+    const checkoutReason = window.MerchelloPayment.error;
+    const busyMessage = checkoutReason || "Another payment is already in progress.";
+    if (checkoutReason) {
+      clearInlineError();
+    } else {
+      showInlineError(busyMessage);
+    }
     try {
       await shopPaySession.completePaymentConfirmationRequest?.({
         errors: [{ type: "generalError", message: busyMessage }],
@@ -429,6 +440,7 @@ async function handlePaymentConfirmationRequested(
   }
 
   isCapturing = true;
+  const submitId = window.MerchelloPayment?.externalSubmitId;
   let isHoldingSubmit = false;
   clearInlineError();
 
@@ -493,6 +505,7 @@ async function handlePaymentConfirmationRequested(
       result,
       invoiceId: result.invoiceId || session.invoiceId || "",
       providerAlias,
+      submitId,
     };
     if (isWindowClosed) {
       finishSubmittedPayment(false);
@@ -521,7 +534,7 @@ async function handlePaymentConfirmationRequested(
   } finally {
     isCapturing = false;
     if (!isHoldingSubmit) {
-      window.MerchelloPayment?.endExternalSubmit?.();
+      window.MerchelloPayment?.endExternalSubmit?.(submitId);
     }
   }
 }

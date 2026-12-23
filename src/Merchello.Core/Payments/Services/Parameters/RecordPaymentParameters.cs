@@ -115,10 +115,14 @@ public class RecordPaymentParameters
     public PaymentResult? PaymentResult { get; init; }
 
     /// <summary>
-    /// When true (intended for verified payment settlement webhooks), allows recording a settled payment
-    /// against an invoice cancelled by the automatic unpaid-invoice expiration job, reinstating the invoice
-    /// and flagging it for merchant stock/fulfilment review. Never permits recording on deleted or manually
-    /// cancelled invoices.
+    /// Money a gateway took is always recorded, even when the invoice was cancelled in the meantime, so most callers
+    /// can leave this false. Set it to true to also record a manual payment on a cancelled invoice. A gift card
+    /// payment, a zero amount and a deleted invoice are refused either way.
+    /// <para>
+    /// If checkout or the unpaid invoice job cancelled the invoice, it is opened again with its orders on hold. If a
+    /// person cancelled it, or another invoice for the same basket is already paid, it stays cancelled. Staff get an
+    /// invoice note in every case.
+    /// </para>
     /// </summary>
     public bool AllowRecordOnExpiredInvoice { get; init; }
 

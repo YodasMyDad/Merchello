@@ -1,9 +1,11 @@
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.GiftCards.Models;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Parameters;
 using Merchello.Core.Notifications;
+using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services;
@@ -19,6 +21,7 @@ namespace Merchello.Core.GiftCards.Handlers;
 
 /// <summary>
 /// Automatically issues and activates purchased LineItemType.GiftCard items once their invoice reaches Paid status.
+/// Those in an order held for a late or second payment wait until staff release it, because a spent card cannot be refunded.
 /// Serialized per-invoice under <see cref="InvoicePaymentLocks"/> and protected across cluster nodes by
 /// the unique filtered index on <c>(SourceInvoiceId, SourceLineItemId, IssuanceIndex)</c>.
 /// </summary>
@@ -31,32 +34,42 @@ public class GiftCardPurchaseFulfilmentHandler(
     IStoreContext? storeContext = null,
     IMerchelloMultiStoreService? multiStoreService = null)
     : INotificationAsyncHandler<PaymentCreatedNotification>,
-      INotificationAsyncHandler<PaymentCapturedNotification>
+      INotificationAsyncHandler<PaymentCapturedNotification>,
+      INotificationAsyncHandler<OrderStatusChangedNotification>
 {
     public Task HandleAsync(PaymentCreatedNotification notification, CancellationToken cancellationToken)
-        => HandlePaymentSettledAsync(notification.Payment, cancellationToken);
+        => IssueGiftCardsAsync(GetSettledInvoiceId(notification.Payment), cancellationToken);
 
     public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken cancellationToken)
-        => HandlePaymentSettledAsync(notification.Payment, cancellationToken);
+        => IssueGiftCardsAsync(GetSettledInvoiceId(notification.Payment), cancellationToken);
 
-    private async Task HandlePaymentSettledAsync(Payment payment, CancellationToken cancellationToken)
+    public Task HandleAsync(OrderStatusChangedNotification notification, CancellationToken cancellationToken)
+        => IssueGiftCardsAsync(
+            LatePaymentHandler.IsReleaseOfLatePaymentHold(notification) ? notification.Order.InvoiceId : null,
+            cancellationToken);
+
+    private static Guid? GetSettledInvoiceId(Payment payment) =>
+        payment.PaymentSuccess && payment.PaymentType == PaymentType.Payment ? payment.InvoiceId : null;
+
+    private async Task IssueGiftCardsAsync(Guid? settledInvoiceId, CancellationToken cancellationToken)
     {
+        if (settledInvoiceId is not { } invoiceId)
+        {
+            return;
+        }
+
         try
         {
-            if (!payment.PaymentSuccess || payment.PaymentType != PaymentType.Payment)
+            await InvoicePaymentLocks.ExecuteLockedAsync(invoiceId, async () =>
             {
-                return;
-            }
-
-            await InvoicePaymentLocks.ExecuteLockedAsync(payment.InvoiceId, async () =>
-            {
-                var invoice = await invoiceService.GetInvoiceAsync(payment.InvoiceId, cancellationToken);
+                var invoice = await invoiceService.GetInvoiceAsync(invoiceId, cancellationToken);
                 if (invoice == null || invoice.IsCancelled || invoice.IsDeleted || invoice.Orders == null || invoice.Orders.Count == 0)
                 {
                     return;
                 }
 
                 var giftCardItems = invoice.Orders
+                    .Where(o => !LatePaymentHandler.IsHeldForLatePayment(o))
                     .SelectMany(o => o.LineItems ?? [])
                     .Where(li => li.LineItemType == LineItemType.GiftCard && li.Quantity > 0 && li.Amount > 0m)
                     .ToList();
@@ -162,7 +175,7 @@ public class GiftCardPurchaseFulfilmentHandler(
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Error issuing purchased gift cards for payment {PaymentId}", payment.Id);
+            logger.LogError(ex, "Error issuing purchased gift cards for invoice {InvoiceId}", invoiceId);
         }
     }
 

@@ -94,6 +94,19 @@ public class PaymentSessionResultDto
     public string? ErrorMessage { get; set; }
 
     /// <summary>
+    /// Checkout translation key for <see cref="ErrorMessage"/>. Null when the message has no translation.
+    /// </summary>
+    [JsonPropertyName("errorMessageKey")]
+    public string? ErrorMessageKey { get; set; }
+
+    /// <summary>
+    /// True when <c>payment-session/check</c> must confirm this session before it is charged.
+    /// Missing on servers from before that endpoint existed.
+    /// </summary>
+    [JsonPropertyName("supportsSessionCheck")]
+    public bool SupportsSessionCheck { get; set; }
+
+    /// <summary>
     /// Correlation ID for error tracking and support troubleshooting.
     /// Populated when Success is false.
     /// </summary>

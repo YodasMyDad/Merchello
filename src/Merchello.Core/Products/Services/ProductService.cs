@@ -26,7 +26,6 @@ using Merchello.Core.Shipping.Models;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Razor.Compilation;
-using Microsoft.Data.SqlClient;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -693,23 +692,7 @@ public class ProductService(
 
         var allowedProductRootIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
         HashSet<Guid> changedProductRootIds = [];
-        const int maxAttempts = 5;
-        for (var attempt = 1; ; attempt++)
-        {
-            try
-            {
-                await SaveOnceAsync();
-                break;
-            }
-            catch (Exception ex) when (attempt < maxAttempts && IsSqlServerDeadlock(ex))
-            {
-                // SQL Server rolled everything back, so read and write again from the start
-                logger.LogWarning(ex, "Deadlock while saving shipping exclusions. Attempt {Attempt}/{MaxAttempts}.", attempt, maxAttempts);
-                result.Messages.Clear();
-                changedProductRootIds.Clear();
-                await Task.Delay(Random.Shared.Next(20, 100) * attempt, cancellationToken);
-            }
-        }
+        await TransientDatabaseRetry.ExecuteAsync(SaveOnceAsync, logger, "Saving shipping exclusions", cancellationToken);
 
         result.ResultObject = result.Success;
         if (result.Success && changedProductRootIds.Count > 0)
@@ -730,6 +713,8 @@ public class ProductService(
 
         async Task SaveOnceAsync()
         {
+            result.Messages.Clear();
+            changedProductRootIds.Clear();
             using var scope = efCoreScopeProvider.CreateScope();
             await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
@@ -3727,16 +3712,6 @@ public class ProductService(
             return sqliteException.SqliteErrorCode is 5 or 6 ||
                    sqliteException.Message.Contains("database is locked", StringComparison.OrdinalIgnoreCase) ||
                    sqliteException.Message.Contains("database table is locked", StringComparison.OrdinalIgnoreCase);
-        }
-
-        return false;
-    }
-
-    private static bool IsSqlServerDeadlock(Exception? exception)
-    {
-        for (; exception != null; exception = exception.InnerException)
-        {
-            if (exception is SqlException { Number: 1205 }) return true;
         }
 
         return false;
