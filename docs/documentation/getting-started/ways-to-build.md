@@ -125,7 +125,7 @@ Follow the 5-minute copy-paste walkthrough in **[Add a Store to an Existing Site
 
 - **Virtual Product Routing (`ProductContentFinder`):** Serves root-level (`/{slug}`) and localized (`/de/produkte/{slug}`) product pages through `~/Views/Products/Default.cshtml` (or per-product `ViewAlias`) with zero Umbraco content-node bloat.
 - **Canonical Pricing & Availability:** Render tax-inclusive, multi-currency, Market/Price-List-accurate prices with `<merchello-price product="product" />` or `product.GetDisplayPriceAsync(displayContext, TaxService, CurrencyService)`—never duplicate VAT or FX math by hand.
-- **Built-In or Customized Checkout:** Keep Merchello's self-hosted `/checkout` (customized via Backoffice branding, `data-checkout-slot` snippets, or Razor view overrides in `~/Views/Checkout/`) so you inherit all 17 payment gateways, express wallets, gift cards, and subscriptions automatically.
+- **Built-In or Customized Checkout:** Keep Merchello's self-hosted `/checkout` (customized via Backoffice branding, `data-checkout-slot` snippets, or Razor view overrides in `~/Views/Checkout/`) so you inherit all 18 payment gateways, express wallets, gift cards, and subscriptions automatically.
 
 **Continue here:** [Add a Store to an Existing Site (Custom Razor Path)](./build-your-store.md#path-b-full-custom-razor-views-and-rest-apis) → [Building Product Views](../products/product-views.md) → [Customizing Checkout Views](../checkout/checkout-razor.md)
 

@@ -15,4 +15,7 @@ internal sealed class QuickpayCreatePaymentRequest
 
     [JsonPropertyName("variables")]
     public Dictionary<string, string>? Variables { get; set; }
+
+    [JsonPropertyName("basket")]
+    public List<QuickpayBasketItem>? Basket { get; set; }
 }

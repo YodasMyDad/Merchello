@@ -578,6 +578,110 @@ describe("Payment & Express Adapters", () => {
     stripePaymentAdapter.teardown?.();
   });
 
+  describe("WorldPay device data collection", () => {
+    const sdkUrl = "https://try.access.worldpay.com/access-checkout/v2/checkout.js";
+    let bodies: Array<{ metadata?: Record<string, string> }> = [];
+
+    const startPayment = async (challengeUrl: string): Promise<Promise<{ success: boolean; errorMessage?: string | null }>[]> => {
+      vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(() => undefined);
+      const script = document.createElement("script");
+      script.src = sdkUrl;
+      document.head.appendChild(script);
+      vi.stubGlobal("Worldpay", {
+        checkout: {
+          init: vi.fn((_opts: unknown, cb: (err: null, checkout: unknown) => void) =>
+            cb(null, {
+              generateSessionState: (gcb: (err: null, state: string) => void) => gcb(null, "session"),
+              clear: vi.fn(),
+            }),
+          ),
+        },
+      });
+      bodies = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (_url: string, init?: RequestInit) => {
+          bodies.push(JSON.parse(String(init?.body)));
+          return {
+            ok: true,
+            status: 200,
+            json: async () =>
+              bodies.length === 1
+                ? {
+                    success: false,
+                    status: "requiresAction",
+                    actionRequired: {
+                      type: "3ds_device_data",
+                      challengeUrl,
+                      challengeData: { jwt: "jwt", bin: "400000", continuation: "3dsDeviceData.link.mac" },
+                    },
+                  }
+                : { success: true },
+          };
+        }),
+      );
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      await worldpayPaymentAdapter.render(container, {
+        success: true,
+        providerAlias: "worldpay",
+        methodAlias: "cards",
+        integrationType: IntegrationType.HostedFields,
+        javaScriptSdkUrl: sdkUrl,
+        sdkConfiguration: { merchantId: "merch-1" },
+      });
+      vi.useFakeTimers();
+      return [worldpayPaymentAdapter.submit("inv", { idempotencyKey: "key" })];
+    };
+
+    afterEach(() => {
+      worldpayPaymentAdapter.teardown?.();
+      vi.useRealTimers();
+    });
+
+    it("continues without a collection reference when the issuer never answers", async () => {
+      const [payment] = await startPayment("https://ddc.worldpay.test/collect");
+      await vi.advanceTimersByTimeAsync(9_900);
+      expect(bodies).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(200);
+
+      expect((await payment).success).toBe(true);
+      expect(bodies[1].metadata?.ddcCollectionReference).toBe("");
+      expect(document.querySelector("#worldpay-3ds-ddc-iframe")).toBeNull();
+    });
+
+    it("continues without a collection reference when collection fails", async () => {
+      const [payment] = await startPayment("https://ddc.worldpay.test/collect");
+      await vi.advanceTimersByTimeAsync(0);
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "https://ddc.worldpay.test",
+          data: { MessageType: "profile.completed", SessionId: "0_ignored", Status: false },
+        }),
+      );
+
+      expect((await payment).success).toBe(true);
+      expect(bodies[1].metadata?.ddcCollectionReference).toBe("");
+    });
+
+    it("never opens an unsafe collection URL", async () => {
+      const [payment] = await startPayment("javascript:alert(1)");
+
+      expect((await payment).success).toBe(true);
+      expect(document.querySelector("#worldpay-3ds-ddc-iframe")).toBeNull();
+      expect(bodies[1].metadata?.ddcCollectionReference).toBe("");
+    });
+
+    it("does not send the payment when the shopper leaves the form during collection", async () => {
+      const [payment] = await startPayment("https://ddc.worldpay.test/collect");
+      await vi.advanceTimersByTimeAsync(0);
+      worldpayPaymentAdapter.teardown?.();
+
+      expect((await payment).success).toBe(false);
+      expect(bodies).toHaveLength(1);
+    });
+  });
+
   it("FE-02: hosted-field adapters and DirectForm forward idempotencyKey (including WorldPay 3DS suffix)", async () => {
     const capturedBodies: Array<Record<string, unknown>> = [];
     const okJsonResponse = (body: Record<string, unknown>) => ({
@@ -709,7 +813,7 @@ describe("Payment & Express Adapters", () => {
     expect(capturedBodies[capturedBodies.length - 1]?.idempotencyKey).toBe("pay-bt-3");
     await braintreePaymentAdapter.teardown?.();
 
-    // 4. WorldPay (initial + 3DS follow-up)
+    // 4. WorldPay (initial + 3DS device data + 3DS challenge)
     vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(() => undefined);
     const wpSdkUrl = "https://try.access.worldpay.com/access-checkout/v2/checkout.js";
     const wpScript = document.createElement("script");
@@ -736,13 +840,20 @@ describe("Payment & Express Adapters", () => {
             success: false,
             status: "requiresAction",
             actionRequired: {
+              type: "3ds_device_data",
+              challengeUrl: "https://ddc.worldpay.test/collect",
+              challengeData: { jwt: "ddc-jwt", bin: "400000", continuation: "3dsDeviceData.link.mac" },
+            },
+          });
+        }
+        if (wpCall === 2) {
+          return okJsonResponse({
+            success: false,
+            status: "requiresAction",
+            actionRequired: {
               type: "3ds_challenge",
               challengeUrl: "https://challenge.worldpay.test/3ds",
-              challengeData: {
-                jwt: "jwt-token",
-                reference: "ref-123",
-                sessionState: "wp-session-1",
-              },
+              challengeData: { jwt: "jwt-token", reference: "ref-123", continuation: "3dsChallenges.link.mac" },
             },
           });
         }
@@ -762,6 +873,17 @@ describe("Payment & Express Adapters", () => {
     });
     const wpSubmitPromise = worldpayPaymentAdapter.submit("inv-4", { idempotencyKey: "pay-wp-4" });
     await new Promise((r) => setTimeout(r, 10));
+    const ddcForm = document.querySelector<HTMLFormElement>("#worldpay-3ds-ddc-form");
+    expect(ddcForm?.action).toBe("https://ddc.worldpay.test/collect");
+    expect(ddcForm?.querySelector<HTMLInputElement>("[name=Bin]")?.value).toBe("400000");
+    expect(ddcForm?.querySelector<HTMLInputElement>("[name=JWT]")?.value).toBe("ddc-jwt");
+    const profileCompleted = JSON.stringify({ MessageType: "profile.completed", SessionId: "0_session", Status: true });
+    window.dispatchEvent(new MessageEvent("message", { origin: "https://evil.test", data: profileCompleted }));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(wpCall).toBe(1);
+    window.dispatchEvent(new MessageEvent("message", { origin: "https://ddc.worldpay.test", data: profileCompleted }));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(document.querySelector("#worldpay-3ds-ddc-iframe")).toBeNull();
     const threeDsIframe = document.querySelector<HTMLIFrameElement>("#worldpay-3ds-iframe");
     window.dispatchEvent(
       new MessageEvent("message", {
@@ -772,8 +894,16 @@ describe("Payment & Express Adapters", () => {
     );
     const wpResult = await wpSubmitPromise;
     expect(wpResult.success).toBe(true);
-    expect(capturedBodies[capturedBodies.length - 2]?.idempotencyKey).toBe("pay-wp-4");
-    expect(capturedBodies[capturedBodies.length - 1]?.idempotencyKey).toBe("pay-wp-4-3ds");
+    const [wpFirst, wpDevice, wpChallenge] = capturedBodies.slice(-3);
+    expect(wpFirst.idempotencyKey).toBe("pay-wp-4");
+    expect(wpFirst.metadata).not.toHaveProperty("threeDSContinuation");
+    expect(wpDevice.idempotencyKey).toBe("pay-wp-4-3ds-device");
+    expect(wpDevice.metadata).toMatchObject({
+      threeDSContinuation: "3dsDeviceData.link.mac",
+      ddcCollectionReference: "0_session",
+    });
+    expect(wpChallenge.idempotencyKey).toBe("pay-wp-4-3ds");
+    expect(wpChallenge.metadata).toMatchObject({ threeDSContinuation: "3dsChallenges.link.mac" });
     worldpayPaymentAdapter.teardown?.();
 
     // 5. DirectForm via PaymentHost

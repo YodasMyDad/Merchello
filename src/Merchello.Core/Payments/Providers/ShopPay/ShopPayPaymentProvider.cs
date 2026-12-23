@@ -28,6 +28,7 @@ public partial class ShopPayPaymentProvider(
     private const string MethodAlias = "shoppay";
     private const string MethodTypeShopPay = "shop-pay";
     private const string DefaultApiVersion = "2026-10";
+    private const string InvalidResponseCode = "INVALID_RESPONSE";
     private const string ShopPayJsSdkUrl = "https://cdn.shopify.com/shopifycloud/shop-js/shop-pay-payment-request.js";
     private const string ShopPayAdapterUrl = "/App_Plugins/Merchello/js/checkout/adapters/shoppay-payment-adapter.js";
 
@@ -59,11 +60,7 @@ public partial class ShopPayPaymentProvider(
           shopPayPaymentRequestSessionSubmit(token: $token, paymentRequest: $paymentRequest, idempotencyKey: $idempotencyKey) {
             paymentRequestReceipt {
               token
-              processingStatus {
-                state
-                errorCode
-                message
-              }
+              processingStatusType
             }
             userErrors {
               field
@@ -174,10 +171,15 @@ public partial class ShopPayPaymentProvider(
         """;
 
     private const string RefundCreateMutation = """
-        mutation ShopPayRefundCreate($input: RefundInput!) {
-          refundCreate(input: $input) {
+        mutation ShopPayRefundCreate($input: RefundInput!, $idempotencyKey: String!) {
+          refundCreate(input: $input) @idempotent(key: $idempotencyKey) {
             refund {
               id
+              transactions(first: 10) {
+                nodes {
+                  status
+                }
+              }
               totalRefundedSet {
                 presentmentMoney {
                   amount
@@ -572,7 +574,8 @@ public partial class ShopPayPaymentProvider(
                 formattedAmount,
                 currency,
                 string.IsNullOrWhiteSpace(request.Description) ? $"Order #{request.InvoiceId}" : request.Description,
-                locale);
+                locale,
+                request.PaymentMethodToken);
 
             var variables = new Dictionary<string, object?>
             {
@@ -597,7 +600,10 @@ public partial class ShopPayPaymentProvider(
 
             if (!success || root is null)
             {
-                return PaymentResult.Failed(errorMessage ?? "Failed to submit Shop Pay payment session.", errorCode);
+                var message = errorMessage ?? "Failed to submit Shop Pay payment session.";
+                return IsUnknownOutcome(errorCode)
+                    ? PaymentResult.TransientFailure(message, errorCode)
+                    : PaymentResult.Failed(message, errorCode);
             }
 
             using (root)
@@ -605,59 +611,36 @@ public partial class ShopPayPaymentProvider(
                 if (!TryGetObjectProperty(root.RootElement, "data", out var dataElement) ||
                     !TryGetObjectProperty(dataElement, "shopPayPaymentRequestSessionSubmit", out var payloadElement))
                 {
-                    return PaymentResult.Failed("Shop Pay did not return a payment submission payload.");
+                    return PaymentResult.TransientFailure("Shop Pay did not return a payment submission payload.");
                 }
 
                 if (TryExtractUserError(payloadElement, out var userErrorMsg, out var userErrorCode))
                 {
-                    return PaymentResult.Failed(userErrorMsg, userErrorCode);
+                    // Both codes mean an earlier submission of this session may have been charged
+                    return userErrorCode is "IDEMPOTENCY_KEY_ALREADY_USED" or "PAYMENT_REQUEST_SESSION_ALREADY_SUBMITTED"
+                        ? PaymentResult.TransientFailure(userErrorMsg, userErrorCode)
+                        : PaymentResult.Failed(userErrorMsg, userErrorCode);
                 }
 
                 if (!TryGetObjectProperty(payloadElement, "paymentRequestReceipt", out var receiptElement))
                 {
-                    return PaymentResult.Failed("Shop Pay did not return a paymentRequestReceipt.");
+                    return PaymentResult.TransientFailure("Shop Pay did not return a paymentRequestReceipt.");
                 }
 
                 var receiptToken = GetStringProperty(receiptElement, "token") ?? token;
-                string? processingStatusState = null;
-                string? statusErrorMessage = null;
-                string? statusErrorCode = null;
-
-                if (TryGetObjectProperty(receiptElement, "processingStatus", out var statusElement))
-                {
-                    processingStatusState = GetStringProperty(statusElement, "state");
-                    statusErrorMessage = GetStringProperty(statusElement, "message");
-                    statusErrorCode = GetStringProperty(statusElement, "errorCode");
-                }
-
-                // Clean fallback for older Shopify API versions that return processingStatusType
-                processingStatusState ??= GetStringProperty(receiptElement, "processingStatusType");
-
+                var processingStatusState = GetStringProperty(receiptElement, "processingStatusType");
                 var normalizedStatus = processingStatusState?.Trim().ToUpperInvariant();
                 var amount = request.Amount.Value;
 
                 return normalizedStatus switch
                 {
-                    "COMPLETED" or "READY" => PaymentResult.Completed(receiptToken, amount),
-                    "PENDING" or "PROCESSING" => PaymentResult.Pending(receiptToken, amount),
-                    "ACTION_REQUIRED" => new PaymentResult
-                    {
-                        Success = false,
-                        TransactionId = receiptToken,
-                        Amount = amount,
-                        Status = PaymentResultStatus.RequiresAction,
-                        ErrorMessage = statusErrorMessage ?? "Additional customer action is required to complete Shop Pay payment.",
-                        ErrorCode = statusErrorCode ?? "ACTION_REQUIRED",
-                        ActionRequired = new PaymentActionRequired
-                        {
-                            Type = "shop_pay_action_required",
-                            ClientSecret = receiptToken
-                        }
-                    },
-                    "FAILED" => PaymentResult.Failed(
-                        statusErrorMessage ?? "Shop Pay payment failed.",
-                        statusErrorCode ?? "PAYMENT_FAILED"),
-                    _ => PaymentResult.Failed(
+                    "COMPLETED" => PaymentResult.Completed(receiptToken, amount),
+                    // "ready" is only queued: Shopify has not authorised the payment yet. "action required" means
+                    // the Shop Pay window runs 3D Secure itself once the submission has been accepted.
+                    "READY" or "PENDING" or "PROCESSING" or "ACTION_REQUIRED" =>
+                        PaymentResult.Pending(receiptToken, amount),
+                    "FAILED" => PaymentResult.Failed("Shop Pay payment failed.", "PAYMENT_FAILED"),
+                    _ => PaymentResult.TransientFailure(
                         $"Unexpected Shop Pay receipt status: {processingStatusState ?? "unknown"}")
                 };
             }
@@ -665,12 +648,12 @@ public partial class ShopPayPaymentProvider(
         catch (HttpRequestException ex)
         {
             logger.LogError(ex, "HTTP error submitting Shop Pay session {Token}", token);
-            return PaymentResult.Failed($"Network error communicating with Shopify: {ex.Message}");
+            return PaymentResult.TransientFailure($"Network error communicating with Shopify: {ex.Message}");
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Error processing Shop Pay payment for session {Token}", token);
-            return PaymentResult.Failed(ex.Message);
+            return PaymentResult.TransientFailure(ex.Message);
         }
     }
 
@@ -894,7 +877,10 @@ public partial class ShopPayPaymentProvider(
                 Query = RefundCreateMutation,
                 Variables = new Dictionary<string, object?>
                 {
-                    ["input"] = refundInput
+                    ["input"] = refundInput,
+                    ["idempotencyKey"] = string.IsNullOrWhiteSpace(request.IdempotencyKey)
+                        ? Guid.NewGuid().ToString()
+                        : request.IdempotencyKey.Trim()
                 }
             };
 
@@ -930,7 +916,15 @@ public partial class ShopPayPaymentProvider(
                 }
 
                 var refundId = GetStringProperty(refundElement, "id") ?? $"{request.TransactionId}-refund";
-                var refundedAmount = ExtractRefundedAmount(refundElement) ?? refundAmount.Value;
+                if (IsRefundDeclined(refundElement))
+                {
+                    return RefundResult.Failure($"Shopify could not process refund '{refundId}'.", "REFUND_FAILED");
+                }
+
+                // A refund that is still pending may not be counted in the total yet
+                var refundedAmount = ExtractRefundedAmount(refundElement) is { } reported && reported > 0m
+                    ? reported
+                    : refundAmount.Value;
 
                 return RefundResult.Successful(refundId, refundedAmount);
             }
@@ -1754,7 +1748,7 @@ public partial class ShopPayPaymentProvider(
         catch (JsonException ex)
         {
             logger.LogWarning(ex, "Invalid JSON returned by Shopify GraphQL API.");
-            return (false, null, "Invalid JSON returned by Shopify API.", null);
+            return (false, null, "Invalid JSON returned by Shopify API.", InvalidResponseCode);
         }
 
         if (doc.RootElement.ValueKind == JsonValueKind.Object &&
@@ -1781,11 +1775,14 @@ public partial class ShopPayPaymentProvider(
         string formattedAmount,
         string currency,
         string label,
-        string locale) =>
+        string locale,
+        string? paymentMethod) =>
         new
         {
             locale = NormalizeLocale(locale),
             presentmentCurrency = currency,
+            // One-time token from the paymentconfirmationrequested event
+            paymentMethod = string.IsNullOrWhiteSpace(paymentMethod) ? null : paymentMethod.Trim(),
             subtotal = new { amount = formattedAmount, currencyCode = currency },
             total = new { amount = formattedAmount, currencyCode = currency },
             lineItems = new[]
@@ -1898,6 +1895,26 @@ public partial class ShopPayPaymentProvider(
         }
 
         return (parentId, gateway, amount, currency);
+    }
+
+    /// <summary>
+    /// Whether a failed payment submission may still have reached Shopify.
+    /// </summary>
+    private static bool IsUnknownOutcome(string? errorCode) =>
+        errorCode is InvalidResponseCode or "INTERNAL_SERVER_ERROR" or "408" ||
+        (int.TryParse(errorCode, NumberStyles.None, CultureInfo.InvariantCulture, out var status) && status >= 500);
+
+    private static bool IsRefundDeclined(JsonElement refundElement)
+    {
+        if (!TryGetObjectProperty(refundElement, "transactions", out var transactions) ||
+            !transactions.TryGetProperty("nodes", out var nodes) ||
+            nodes.ValueKind != JsonValueKind.Array ||
+            nodes.GetArrayLength() == 0)
+        {
+            return false;
+        }
+
+        return nodes.EnumerateArray().All(node => GetStringProperty(node, "status") is "FAILURE" or "ERROR");
     }
 
     private static decimal? ExtractRefundedAmount(JsonElement refundElement)

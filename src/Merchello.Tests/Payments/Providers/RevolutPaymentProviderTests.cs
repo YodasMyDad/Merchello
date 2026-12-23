@@ -1303,6 +1303,164 @@ public class RevolutPaymentProviderTests
         webhookResult.InvoiceId.ShouldBe(invoiceId);
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, "{}", true)]
+    [InlineData(HttpStatusCode.TooManyRequests, "{}", true)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "{}", true)]
+    [InlineData(HttpStatusCode.OK, "<html>proxy</html>", true)]
+    [InlineData(HttpStatusCode.NotFound, "{}", false)]
+    public async Task ProcessPaymentAsync_WhenLookupFails_OnlyMissingOrderIsFailed(
+        HttpStatusCode statusCode,
+        string body,
+        bool expectedTransient)
+    {
+        var handler = new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(statusCode, body)));
+
+        var result = await LookupOrderAsync(handler, Guid.NewGuid());
+
+        result.Success.ShouldBeFalse();
+        result.IsTransientFailure.ShouldBe(expectedTransient);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProcessPaymentAsync_WhenLookupDoesNotComplete_ReportsUnknownOutcome(bool timedOut)
+    {
+        var handler = new StubHttpMessageHandler((_, _) => throw (timedOut
+            ? (Exception)new TaskCanceledException("The request timed out.")
+            : new HttpRequestException("Connection reset.")));
+
+        (await LookupOrderAsync(handler, Guid.NewGuid())).IsTransientFailure.ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData("something_new", true)]
+    [InlineData("failed", false)]
+    public async Task ProcessPaymentAsync_WhenOrderIsNotPaid_OnlyUnrecognisedStateIsUnknown(string state, bool expectedTransient)
+    {
+        var invoiceId = Guid.NewGuid();
+        var handler = new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, $$"""
+                {
+                  "id": "rev_ord_state",
+                  "state": "{{state}}",
+                  "amount": 2500,
+                  "currency": "GBP",
+                  "merchant_order_data": { "reference": "{{invoiceId}}" }
+                }
+                """)));
+
+        var result = await LookupOrderAsync(handler, invoiceId);
+
+        result.Success.ShouldBeFalse();
+        result.IsTransientFailure.ShouldBe(expectedTransient);
+    }
+
+    [Theory]
+    [InlineData("ORDER_COMPLETED", "completed", WebhookEventType.RefundCompleted)]
+    [InlineData("ORDER_FAILED", "failed", WebhookEventType.RefundFailed)]
+    [InlineData("ORDER_PAYMENT_FAILED", "failed", WebhookEventType.RefundFailed)]
+    [InlineData("ORDER_PAYMENT_DECLINED", "failed", WebhookEventType.RefundFailed)]
+    public async Task ProcessWebhookAsync_ForRefundOrder_MapsRefundOutcomeInsteadOfPayment(
+        string eventName,
+        string orderState,
+        WebhookEventType expectedEventType)
+    {
+        var handler = new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, $$"""
+                {
+                  "id": "rev_refund_1",
+                  "type": "refund",
+                  "state": "{{orderState}}",
+                  "amount": 1500,
+                  "currency": "GBP",
+                  "related_order_id": "rev_ord_paid_1"
+                }
+                """)));
+
+        var provider = CreateProvider(handler);
+        await provider.ConfigureAsync(CreateConfig());
+
+        var result = await provider.ProcessWebhookAsync(
+            $$"""{"event":"{{eventName}}","order_id":"rev_refund_1"}""",
+            new Dictionary<string, string>());
+
+        result.Success.ShouldBeTrue();
+        result.EventType.ShouldBe(expectedEventType);
+        result.TransactionId.ShouldBe("rev_refund_1");
+        result.OriginalTransactionId.ShouldBe("rev_ord_paid_1");
+        result.Amount.ShouldBe(15.00m);
+        result.CurrencyCode.ShouldBe("GBP");
+    }
+
+    [Fact]
+    public async Task ProcessWebhookAsync_WhenFailedOrderCannotBeRead_FailsSoRevolutRedelivers()
+    {
+        var handler = new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(HttpStatusCode.ServiceUnavailable, "{}")));
+
+        var provider = CreateProvider(handler);
+        await provider.ConfigureAsync(CreateConfig());
+
+        var result = await provider.ProcessWebhookAsync(
+            """{"event":"ORDER_FAILED","order_id":"rev_refund_1"}""",
+            new Dictionary<string, string>());
+
+        result.Success.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task RefundPaymentAsync_ShortensIdempotencyKeyToRevolutLimit()
+    {
+        List<string> sentKeys = [];
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Headers.TryGetValues("Idempotency-Key", out var values))
+            {
+                sentKeys.Add(values.Single());
+            }
+
+            return Task.FromResult(StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """
+                { "id": "rev_refund_2", "type": "refund", "state": "completed", "amount": 1000, "currency": "GBP" }
+                """));
+        });
+
+        var provider = CreateProvider(handler);
+        await provider.ConfigureAsync(CreateConfig());
+
+        var request = new RefundRequest
+        {
+            PaymentId = Guid.NewGuid(),
+            TransactionId = "rev_ord_paid_1",
+            Amount = 10m,
+            CurrencyCode = "GBP",
+            IdempotencyKey = $"refund-{Guid.NewGuid():N}-{Guid.NewGuid():N}"
+        };
+        await provider.RefundPaymentAsync(request);
+        await provider.RefundPaymentAsync(request);
+
+        sentKeys.Count.ShouldBe(2);
+        sentKeys[0].Length.ShouldBeLessThanOrEqualTo(50);
+        sentKeys[1].ShouldBe(sentKeys[0]);
+    }
+
+    private async Task<PaymentResult> LookupOrderAsync(StubHttpMessageHandler handler, Guid invoiceId)
+    {
+        var provider = CreateProvider(handler);
+        await provider.ConfigureAsync(CreateConfig());
+
+        return await provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = invoiceId,
+            ProviderAlias = "revolut",
+            SessionId = "rev_ord_state",
+            Amount = 25m,
+            CurrencyCode = "GBP"
+        });
+    }
+
     private sealed class StubHttpMessageHandler(
         Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler) : HttpMessageHandler
     {

@@ -1,5 +1,6 @@
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.Interfaces;
@@ -8,6 +9,7 @@ using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Subscriptions.Models;
 using Merchello.Core.Subscriptions.Services.Interfaces;
+using Merchello.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -30,7 +32,8 @@ public class PaymentWebhookController(
     IStoreContext? storeContext = null,
     IMerchelloMultiStoreService? multiStoreService = null,
     ISubscriptionService? subscriptionService = null,
-    ISavedPaymentMethodService? savedPaymentMethodService = null) : ControllerBase
+    ISavedPaymentMethodService? savedPaymentMethodService = null,
+    IGiftCardService? giftCardService = null) : ControllerBase
 {
 
     private const long MaxWebhookPayloadBytes = 2 * 1024 * 1024;
@@ -121,12 +124,19 @@ public class PaymentWebhookController(
         // Never allow untrusted public HTTP callers to smuggle internal headers
         headers.Remove("X-Merchello-Skip-Validation");
         headers.Remove("X-Merchello-Internal-Request-Uri");
+        headers.Remove("X-Merchello-Internal-Request-Path");
         headers.Remove("X-Buckaroo-Request-Uri");
 
-        // Record the authentic server-observed request URI for providers whose HMAC covers the request URL (e.g., Buckaroo)
+        // Record the authentic server-observed request URI and path for providers whose signature covers them (e.g., Buckaroo, TrueLayer)
         if (Request.Host.HasValue)
         {
             headers["X-Merchello-Internal-Request-Uri"] = $"{Request.Host}{Request.PathBase}{Request.Path}{Request.QueryString}";
+        }
+
+        var internalRequestPath = $"{Request.PathBase}{Request.Path}";
+        if (!string.IsNullOrWhiteSpace(internalRequestPath))
+        {
+            headers["X-Merchello-Internal-Request-Path"] = internalRequestPath;
         }
 
         // Read the payload - handle Braintree form fields specifically, raw body for all other providers (including form-encoded Mollie webhooks)
@@ -170,7 +180,8 @@ public class PaymentWebhookController(
             payload = await reader.ReadToEndAsync(cancellationToken);
         }
 
-        if (string.IsNullOrEmpty(payload))
+        // Some gateways identify the order in the callback URL alone and send no body (Kustom)
+        if (string.IsNullOrEmpty(payload) && !Request.QueryString.HasValue)
         {
             logger.LogWarning("Empty webhook payload received for provider: {Provider}", providerAlias);
             return BadRequest("Empty payload.");
@@ -184,8 +195,9 @@ public class PaymentWebhookController(
         }
         catch (Exception ex)
         {
+            // The signature couldn't be checked, so ask for a retry. Amazon Pay drops a message after any 4xx.
             logger.LogError(ex, "Error validating webhook signature for provider: {Provider}", providerAlias);
-            return BadRequest("Webhook validation failed.");
+            return StatusCode(StatusCodes.Status500InternalServerError, "Webhook validation failed.");
         }
 
         if (!isValid)
@@ -217,7 +229,9 @@ public class PaymentWebhookController(
                 providerAlias,
                 result.ErrorMessage ?? "Processing failed",
                 remoteIp);
-            return BadRequest(result.ErrorMessage);
+
+            // The sender is authenticated, so this is ours to recover from (for example a failed gateway look-up)
+            return StatusCode(StatusCodes.Status500InternalServerError, result.ErrorMessage);
         }
 
         if (result.AlreadyProcessed)
@@ -536,6 +550,8 @@ public class PaymentWebhookController(
                                 }
                             }
 
+                            await SettleReservedGiftCardsAsync(targetInvoiceId.Value, postSettlementCt);
+
                             // Only publish deferred invoice/order notifications once the invoice is Paid
                             // (or fully covered by a manual-capture authorization).
                             if (await ShouldPublishDeferredNotificationsAsync(
@@ -639,6 +655,8 @@ public class PaymentWebhookController(
 
                         if (existingPayment.PaymentSuccess)
                         {
+                            await SettleReservedGiftCardsAsync(existingPayment.InvoiceId, CancellationToken.None);
+
                             // Idempotently re-drive deferred notifications once the invoice is Paid
                             if (await ShouldPublishDeferredNotificationsAsync(
                                     existingPayment.InvoiceId,
@@ -804,6 +822,35 @@ public class PaymentWebhookController(
                         result.OriginalTransactionId,
                         result.Amount,
                         refundResult.ResultObject?.Id);
+                }
+                break;
+
+            case WebhookEventType.RefundFailed:
+                if (!string.IsNullOrWhiteSpace(result.TransactionId))
+                {
+                    if (!await IsWebhookTargetInActiveStoreAsync(
+                            result.InvoiceId,
+                            result.OriginalTransactionId ?? result.TransactionId,
+                            cancellationToken))
+                    {
+                        return (null, true);
+                    }
+
+                    var refundFailure = await paymentService.RecordWebhookRefundFailureAsync(
+                        new RecordWebhookRefundFailureParameters
+                        {
+                            ProviderAlias = providerAlias,
+                            RefundTransactionId = result.TransactionId,
+                            OriginalTransactionId = result.OriginalTransactionId,
+                            InvoiceId = result.InvoiceId,
+                            Reason = result.Reason
+                        },
+                        CancellationToken.None);
+
+                    if (!refundFailure.Success)
+                    {
+                        return (refundFailure.Messages.FirstOrDefault()?.Message ?? "Failed to reconcile refund failure.", false);
+                    }
                 }
                 break;
 
@@ -1108,6 +1155,32 @@ public class PaymentWebhookController(
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Takes the gift card share of a split-tender order whose shopper paid the gateway share but never came back.
+    /// </summary>
+    private async Task SettleReservedGiftCardsAsync(Guid invoiceId, CancellationToken cancellationToken)
+    {
+        if (giftCardService == null ||
+            await invoiceService.GetInvoiceAsync(invoiceId, cancellationToken) is not { } invoice)
+        {
+            return;
+        }
+
+        try
+        {
+            await CheckoutGiftCardHelper.SettleSavedCoverageAsync(
+                giftCardService,
+                paymentService,
+                logger,
+                invoice,
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to redeem the gift card share of invoice {InvoiceId}.", invoiceId);
+        }
     }
 
     private async Task<bool> ShouldPublishDeferredNotificationsAsync(

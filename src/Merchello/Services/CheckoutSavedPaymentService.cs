@@ -898,6 +898,11 @@ public class CheckoutSavedPaymentService(
                 });
             }
 
+            if (chargeResult.ResultObject is { Success: false, IsTransientFailure: true })
+            {
+                return CheckoutApiResult.Ok(UnconfirmedPaymentResults.Create(invoiceId));
+            }
+
             // A completed/authorized provider result means money moved even when ChargeAsync also reports an error
             // (e.g. recording the payment inside the lock failed): that is never a decline, so it must not take this branch.
             if (chargeResult.ResultObject is not

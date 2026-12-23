@@ -6,7 +6,7 @@ description: Understand Merchello's three-layer payment architecture, checkout i
 
 Merchello separates payments into three layers so gateways, wallets, and offline B2B flows swap cleanly without rewriting checkout:
 
-1. **Payment Provider (`IPaymentProvider`):** Gateway plugin talking to external APIs, rendering/redirecting UI, and verifying webhooks across **17 built-in providers** ([Built-in Payment Providers](payment-providers.md)).
+1. **Payment Provider (`IPaymentProvider`):** Gateway plugin talking to external APIs, rendering/redirecting UI, and verifying webhooks across **18 built-in providers** ([Built-in Payment Providers](payment-providers.md)).
 2. **Payment Methods:** Individual checkout options (Cards, Apple Pay, PayPal, iDEAL, Purchase Order, etc.) toggled, labeled, and ordered in **Merchello → Configuration → Providers → Payments** (with optional per-method `PaymentFeeType` fees).
 3. **Payment Lifecycle (`IPaymentService`):** Central orchestration for invoice creation, exchange-rate locking, idempotent recording, capture/void, refunds, disputes, and status calculation ([`IPaymentService.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Services/Interfaces/IPaymentService.cs)).
 
@@ -19,7 +19,7 @@ Merchello separates payments into three layers so gateways, wallets, and offline
 |------|------------------------|-------------------|
 | `HostedFields` | Provider card iframes embedded inline (**SAQ A / A-EP**) | Stripe Payment/Card Elements, Braintree Hosted Fields, WorldPay Access Checkout, Opayo Pi v1 Drop-in |
 | `Widget` | Branded wallet button/sheet, often one-tap Express (**SAQ A**) | Apple Pay, Google Pay, PayPal Buttons, Shop Pay, Braintree EU local methods |
-| `Redirect` | Hosted gateway page returning to `/checkout/return` (**SAQ A**) | Stripe Checkout, Mollie, Quickpay, Revolut, Amazon Pay, Buckaroo, Nets Easy, Kustom, Klarna |
+| `Redirect` | Hosted gateway page returning to `/checkout/return` (**SAQ A**) | Stripe Checkout, Mollie, Quickpay, Revolut, Amazon Pay, Buckaroo, Nets Easy, Kustom, Klarna, TrueLayer |
 | `DirectForm` | Server-defined form/internal tender (zero card data; invoice deferred until submit unless `RequiresInvoiceBeforeSession = true`, which creates/reuses the unpaid invoice up front so invoice-bound instructions receive the real `InvoiceId`, balance due, and currency) | Purchase Order (`purchaseorder`), Gift Card (`gift-card`), Zero-Value (`zero`), Manual (`manual`) |
 
 ## End-to-End Payment Flow
@@ -47,11 +47,21 @@ flowchart TB
 
 ![Merchello Payment Providers Hub](../assets/screenshots/backoffice-providers-payments.png){ loading=lazy }
 
-<figcaption><strong>Payment Providers Hub:</strong> Drag to reorder checkout payment methods, preview shopper checkout, test connections, and simulate webhooks across all 17 built-in providers.</figcaption>
+<figcaption><strong>Payment Providers Hub:</strong> Drag to reorder checkout payment methods, preview shopper checkout, test connections, and simulate webhooks across all 18 built-in providers.</figcaption>
 </figure>
 
 - **Webhooks are essential:** Never rely solely on `/checkout/return`—buyers close tabs or use async bank methods. Configuring `/umbraco/merchello/webhooks/payments/{providerAlias}` (or `/{providerAlias}/{storeKey}` for store-scoped overrides) guarantees reconciliation and safely deduplicates against return-URL callbacks.
 - **Digital-only invoices:** When fully paid, `DigitalProductPaymentHandler` (priority `1500` on `PaymentCreatedNotification`) generates HMAC download links and completes the order automatically ([Digital Products](../products/digital-products.md)).
+
+## Unconfirmed Payments { #unconfirmed-payments }
+
+Sometimes a gateway takes a payment but the reply never arrives (a timeout, a dropped connection, or a server error). Merchello treats this as **unknown**, not as a decline:
+
+- The customer is told they may have been charged and to check with their bank before trying again. The API returns `status: "unconfirmed"`.
+- Gift cards used in the order stay redeemed, and the unpaid invoice is kept so the webhook can still complete it.
+- The invoice gets an internal note naming the gateway.
+
+The gateway's webhook normally settles the order within minutes. If the invoice still shows the note and no payment, look it up in the gateway's dashboard. Opayo, and Braintree cards, send no webhook for a new payment, so always check those by hand.
 
 ## Payment Method Fees & Fee Waivers
 
@@ -92,7 +102,7 @@ var status = await paymentService.GetInvoicePaymentStatusAsync(invoiceId, ct); /
 ## Idempotency, Webhooks & Capture / Void { #idempotency-webhooks-capture-void }
 
 - **Idempotency & deduplication:** Every custom payment flow must preserve `Payment.IdempotencyKey` and `Payment.WebhookEventId`. `IPaymentIdempotencyService` checks the DB + 5-minute in-flight marker; `RecordPaymentAsync` deduplicates on `IdempotencyKey`, `WebhookEventId`, and `TransactionId` with DB unique-constraint fallback.
-- **Incoming webhooks (`POST /umbraco/merchello/webhooks/payments/{providerAlias}`):** [`PaymentWebhookController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/PaymentWebhookController.cs) enforces 60 req/min per provider+IP (`429`), resolves providers with `requireEnabled: false` (handling raw JSON and Braintree form payloads), fails closed via `ValidateWebhookAsync()`, deduplicates via `IWebhookSecurityService`, and reconciles `PaymentCompleted` (honouring `Authorized` vs `Captured`), `PaymentFailed`/`PaymentCancelled`, `RefundCompleted` (external gateway refunds), `DisputeOpened`/`DisputeResolved` (`PaymentDisputeOrderHoldHandler` at priority `1600` auto-holds unshipped orders; resolving as `"lost"` records an idempotent negative `PaymentType.Chargeback` child debit, transitions status to `ChargedBack` when net payment `<= 0` or `PartiallyPaid` when partial, revokes digital downloads, cancels purchased gift cards via `GiftCardRefundClawbackHandler`, and deducts from net sales), and `Subscription*` events. See [Webhook API](../api/webhook-api.md).
+- **Incoming webhooks (`POST /umbraco/merchello/webhooks/payments/{providerAlias}`):** [`PaymentWebhookController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/PaymentWebhookController.cs) enforces 60 req/min per provider+IP (`429`), resolves providers with `requireEnabled: false` (handling raw JSON and Braintree form payloads), fails closed via `ValidateWebhookAsync()` (`400` for a bad signature, `500` when a genuine event can't be processed so the gateway retries), deduplicates via `IWebhookSecurityService`, and reconciles `PaymentCompleted` (honouring `Authorized` vs `Captured`), `PaymentFailed`/`PaymentCancelled`, `RefundCompleted` (external gateway refunds), `RefundFailed` (refunds that fail after being accepted), `DisputeOpened`/`DisputeResolved` (`PaymentDisputeOrderHoldHandler` at priority `1600` auto-holds unshipped orders; resolving as `"lost"` records an idempotent negative `PaymentType.Chargeback` child debit, transitions status to `ChargedBack` when net payment `<= 0` or `PartiallyPaid` when partial, revokes digital downloads, cancels purchased gift cards via `GiftCardRefundClawbackHandler`, and deducts from net sales), and `Subscription*` events. See [Webhook API](../api/webhook-api.md).
 - **Backoffice Order Detail dispute & chargeback guards:** Order Detail surfaces gateway dispute status/reason and lost-chargeback alert banners, shows **Charged Back** amounts separately from **Already Refunded** in the refund modal, and hides/blocks payment link generation, **Record Payment**, and **Create Return** actions while an invoice has an active dispute or lost chargeback.
 - **Capture & Void (`PaymentCaptureStatus`: `Captured`, `Authorized`, `Voided`):**
   - `POST /umbraco/api/v1/payments/{id}/capture` (`CapturePaymentAsync`): full/partial gateway capture across supported providers (`Stripe`, `PayPal`, `Braintree`, `WorldPay`, `Amazon Pay`, `Mollie`, `Quickpay`, `Revolut`, `Buckaroo`, `Nets Easy`, `Opayo`, `Kustom`, `Klarna`) or local recording (`isManualCapture: true`). Requires `Merchello.Orders.Write`.
@@ -106,7 +116,7 @@ var status = await paymentService.GetInvoicePaymentStatusAsync(invoiceId, ct); /
 |----------|-------------|
 | **Checkout & recording** | `CreatePaymentSessionAsync` (rate-limited 10/min/invoice), `ProcessPaymentAsync`, `RecordPaymentAsync`, `RecordManualPaymentAsync`, `BatchMarkAsPaidAsync` |
 | **Capture & void** | `CapturePaymentAsync`, `VoidAuthorizationAsync` |
-| **Reconciliation** | `RecordPaymentFailureAsync`, `RecordWebhookRefundAsync`, `RecordPaymentDisputeAsync` |
+| **Reconciliation** | `RecordPaymentFailureAsync`, `RecordWebhookRefundAsync`, `RecordWebhookRefundFailureAsync`, `RecordPaymentDisputeAsync` |
 | **Refunds** | `ProcessRefundAsync`, `PreviewRefundAsync`, `RecordManualRefundAsync` ([Refunds](refunds.md)) |
 | **Queries** | `GetPaymentsForInvoiceAsync`, `GetPaymentAsync`, `GetPaymentByTransactionIdAsync`, `GetInvoicePaymentStatusAsync`, `CalculatePaymentStatus` |
 

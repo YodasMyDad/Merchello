@@ -11,7 +11,7 @@ Enterprise ecommerce NuGet package for Umbraco v17 LTS (`2.x`, `net10.0`), v18 (
   - `docs/internal/ef-core-and-migrations.md`: dual-provider SQLite + SQL Server EF Core, tri-branch migration parity, `EFCoreScope`, filtered unique indexes, `HostedServiceRuntimeGate`.
   - `docs/internal/backoffice-ui.md`: Umbraco v17/v18/v19 backoffice UI/UX rules (UUI/Umbraco primitives, `umb-property`, cookie auth, modals, tables, grouped RBAC sidebar, manifests, tokens, security).
 - **Subsystem deep dives (`docs/internal/subsystems/`):**
-  - `checkout-and-payments.md`: checkout routing/Lit frontend/adapters, payment orchestration, all 17 providers, webhooks, refunds, payment links, vaulting.
+  - `checkout-and-payments.md`: checkout routing/Lit frontend/adapters, payment orchestration, all 18 providers, webhooks, refunds, payment links, vaulting.
   - `shipping-tax-fulfilment.md`: flat/dynamic shipping, tiers, grouping, tax orchestration/providers, exchange rates, ShipBob & Supplier Direct fulfilment.
   - `discounts-upsells-abandoned.md`: composable discounts/BXGY/adjusters, upsells/auto-add/post-purchase, abandoned checkout recovery.
   - `digital-email-and-actions.md`: digital products/HMAC downloads, Razor+MJML email pipeline & attachments, Merchello Actions.
@@ -86,6 +86,7 @@ dotnet test src/Merchello.Tests/Merchello.Tests.csproj --no-build
     - `Merchello.AI` and `Merchello.Automate` register adapters/tools/triggers/actions/middleware as **singletons** — ALWAYS inject `IServiceScopeFactory` and resolve scoped services + authorizers inside a scope.
 11. **Idempotency, Notifications & Caching:**
     - Preserve `Payment.IdempotencyKey`, `Payment.WebhookEventId`, saved-payment ownership checks, post-charge `CancellationToken.None` persistence/publish isolation, and `IFulfilmentService.TryLogWebhookAsync()`.
+    - A payment provider call that may have charged the shopper but gave no clear answer (timeout, 5xx, dropped connection, duplicate reference) MUST return `PaymentResult`/`ExpressCheckoutResult.TransientFailure`, never `Failed`: checkout then keeps gift card holds, adds a staff note and does not invite a second payment. Payment webhooks return `400` only for an invalid signature and `500` when our side fails, so the gateway retries.
     - `[NotificationHandlerPriority(N)]` (lower first, default `1000`: 100–500 validation, 1000 core, 1500–1900 post-processing, 2000 timeline/audit, 2050 email enrichment, 2100 email, 2150 search, 2200 webhook/conversion, 2250–2300 Automate/auto-add upsells, 3000 UCP). Side-effect handlers catch/log and never rethrow; post-commit `PublishAsync` runs all handlers to completion with `CancellationToken.None`.
     - Use `ICacheService` with `Constants.CacheKeys`/`CacheTags` and `StoreCacheKeyHelper` (`MerchelloCacheRefresher.ResolvePrefixForTag` aligned). `MerchelloProviderCacheInvalidationHandler` refreshes `SearchProviderManager` ONLY on `ClearAll`, `"providers"`, or `"search-providers"` (never on `CacheTags.Search`). Preserve `Invoice.Source` (`Constants.InvoiceSources`).
 12. **Domain Quick Rules:**

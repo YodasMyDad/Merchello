@@ -368,10 +368,11 @@ public class ShopPayPaymentProviderTests
 
     [Theory]
     [InlineData("COMPLETED", true, PaymentResultStatus.Completed)]
+    [InlineData("ready", true, PaymentResultStatus.Pending)]
     [InlineData("PENDING", true, PaymentResultStatus.Pending)]
     [InlineData("PROCESSING", true, PaymentResultStatus.Pending)]
     [InlineData("FAILED", false, PaymentResultStatus.Failed)]
-    [InlineData("ACTION_REQUIRED", false, PaymentResultStatus.RequiresAction)]
+    [InlineData("action_required", true, PaymentResultStatus.Pending)]
     public async Task ProcessPaymentAsync_SubmitsSessionUsing2026_10ProcessingStatusAndMandatoryLocale(
         string processingState,
         bool expectedSuccess,
@@ -392,11 +393,7 @@ public class ShopPayPaymentProviderTests
                     "shopPayPaymentRequestSessionSubmit": {
                       "paymentRequestReceipt": {
                         "token": "sp_receipt_abc",
-                        "processingStatus": {
-                          "state": "{{processingState}}",
-                          "errorCode": null,
-                          "message": null
-                        }
+                        "processingStatusType": "{{processingState}}"
                       },
                       "userErrors": []
                     }
@@ -424,15 +421,9 @@ public class ShopPayPaymentProviderTests
         result.Success.ShouldBe(expectedSuccess);
         result.Status.ShouldBe(expectedStatus);
 
-        if (expectedSuccess || expectedStatus == PaymentResultStatus.RequiresAction)
+        if (expectedSuccess)
         {
             result.TransactionId.ShouldBe("sp_receipt_abc");
-        }
-
-        if (expectedStatus == PaymentResultStatus.RequiresAction)
-        {
-            result.ActionRequired.ShouldNotBeNull();
-            result.ActionRequired.ClientSecret.ShouldBe("sp_receipt_abc");
         }
 
         capturedIdempotencyHeader.ShouldBe("idem-submit-42");
@@ -440,8 +431,8 @@ public class ShopPayPaymentProviderTests
         using var doc = JsonDocument.Parse(capturedBody);
         var query = doc.RootElement.GetProperty("query").GetString()!;
         query.ShouldContain("$paymentRequest: ShopPayPaymentRequestInput!");
-        query.ShouldContain("processingStatus {");
-        query.ShouldNotContain("processingStatusType");
+        query.ShouldContain("processingStatusType");
+        query.ShouldNotContain("processingStatus {");
         var vars = doc.RootElement.GetProperty("variables");
         vars.GetProperty("token").GetString().ShouldBe("sp_sess_abc");
         vars.GetProperty("idempotencyKey").GetString().ShouldBe("idem-submit-42");
@@ -449,6 +440,7 @@ public class ShopPayPaymentProviderTests
         pr.GetProperty("locale").GetString().ShouldBe("en-US");
         pr.GetProperty("presentmentCurrency").GetString().ShouldBe("USD");
         pr.GetProperty("total").GetProperty("amount").GetString().ShouldBe("75.00");
+        pr.GetProperty("paymentMethod").GetString().ShouldBe("""{"type":"shop_pay"}""");
         vars.TryGetProperty("paymentMethodData", out _).ShouldBeFalse();
     }
 
@@ -466,7 +458,6 @@ public class ShopPayPaymentProviderTests
             using var doc = JsonDocument.Parse(body);
             capturedLocale = doc.RootElement.GetProperty("variables").GetProperty("paymentRequest").GetProperty("locale").GetString();
 
-            // Also verify legacy processingStatusType fallback still works when processingStatus is absent
             return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """
                 {
                   "data": {
@@ -620,7 +611,8 @@ public class ShopPayPaymentProviderTests
         idempotencyKeys[1].ShouldBe("idem-sp-ref-1");
 
         using var refundDoc = JsonDocument.Parse(requestBodies[1]);
-        refundDoc.RootElement.GetProperty("query").GetString()!.ShouldContain("refundCreate");
+        refundDoc.RootElement.GetProperty("query").GetString()!.ShouldContain("refundCreate(input: $input) @idempotent(key: $idempotencyKey)");
+        refundDoc.RootElement.GetProperty("variables").GetProperty("idempotencyKey").GetString().ShouldBe("idem-sp-ref-1");
         var input = refundDoc.RootElement.GetProperty("variables").GetProperty("input");
         input.GetProperty("orderId").GetString().ShouldBe("gid://shopify/Order/555001");
         input.GetProperty("currency").GetString().ShouldBe("USD");
@@ -1252,6 +1244,110 @@ public class ShopPayPaymentProviderTests
 
         failedResult.Success.ShouldBeTrue();
         failedResult.EventType.ShouldBe(WebhookEventType.Unknown);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadGateway, "{}", true)]
+    [InlineData(HttpStatusCode.RequestTimeout, "{}", true)]
+    [InlineData(HttpStatusCode.Unauthorized, "{}", false)]
+    [InlineData(HttpStatusCode.OK, "<html>proxy</html>", true)]
+    [InlineData(HttpStatusCode.OK, """{"errors":[{"message":"Internal error","extensions":{"code":"INTERNAL_SERVER_ERROR"}}]}""", true)]
+    [InlineData(HttpStatusCode.OK, """{"errors":[{"message":"Throttled","extensions":{"code":"THROTTLED"}}]}""", false)]
+    [InlineData(HttpStatusCode.OK, """{"data":{"shopPayPaymentRequestSessionSubmit":{"paymentRequestReceipt":null,"userErrors":[{"message":"Used","code":"IDEMPOTENCY_KEY_ALREADY_USED"}]}}}""", true)]
+    [InlineData(HttpStatusCode.OK, """{"data":{"shopPayPaymentRequestSessionSubmit":{"paymentRequestReceipt":null,"userErrors":[{"message":"Invalid","code":"PAYMENT_REQUEST_INVALID_INPUT"}]}}}""", false)]
+    [InlineData(HttpStatusCode.OK, """{"data":{"shopPayPaymentRequestSessionSubmit":{"paymentRequestReceipt":{"token":"r","processingStatusType":"something_new"},"userErrors":[]}}}""", true)]
+    [InlineData(HttpStatusCode.OK, """{"data":{"shopPayPaymentRequestSessionSubmit":{"paymentRequestReceipt":{"token":"r","processingStatusType":"failed"},"userErrors":[]}}}""", false)]
+    public async Task ProcessPaymentAsync_WhenNotPaid_SeparatesUnknownOutcomesFromRefusals(
+        HttpStatusCode statusCode,
+        string body,
+        bool expectedTransient)
+    {
+        var result = await SubmitSessionAsync(new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(StubHttpMessageHandler.JsonResponse(statusCode, body))));
+
+        result.Success.ShouldBeFalse();
+        result.IsTransientFailure.ShouldBe(expectedTransient);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProcessPaymentAsync_WhenSubmissionDoesNotComplete_ReportsUnknownOutcome(bool timedOut)
+    {
+        var result = await SubmitSessionAsync(new StubHttpMessageHandler((_, _) => throw (timedOut
+            ? (Exception)new TaskCanceledException("The request timed out.")
+            : new HttpRequestException("Connection reset."))));
+
+        result.IsTransientFailure.ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData("PENDING", true)]
+    [InlineData("FAILURE", false)]
+    public async Task RefundPaymentAsync_UsesRefundTransactionStatusAndNeverRecordsZero(string transactionStatus, bool expectedSuccess)
+    {
+        var handler = new StubHttpMessageHandler(async (req, _) =>
+        {
+            var body = await req.Content!.ReadAsStringAsync();
+            return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, body.Contains("refundCreate", StringComparison.Ordinal)
+                ? $$"""
+                    {
+                      "data": {
+                        "refundCreate": {
+                          "refund": {
+                            "id": "gid://shopify/Refund/888002",
+                            "transactions": { "nodes": [ { "status": "{{transactionStatus}}" } ] },
+                            "totalRefundedSet": { "presentmentMoney": { "amount": "0.00", "currencyCode": "USD" } }
+                          },
+                          "userErrors": []
+                        }
+                      }
+                    }
+                    """
+                : """
+                    {
+                      "data": {
+                        "order": {
+                          "id": "gid://shopify/Order/555009",
+                          "currencyCode": "USD",
+                          "transactions": [ { "id": "gid://shopify/OrderTransaction/777009", "kind": "SALE", "status": "SUCCESS", "gateway": "shopify_payments" } ]
+                        }
+                      }
+                    }
+                    """);
+        });
+
+        var provider = CreateProvider(handler);
+        await provider.ConfigureAsync(CreateConfig());
+
+        var result = await provider.RefundPaymentAsync(new RefundRequest
+        {
+            PaymentId = Guid.NewGuid(),
+            TransactionId = "gid://shopify/Order/555009",
+            Amount = 12.50m,
+            CurrencyCode = "USD"
+        });
+
+        result.Success.ShouldBe(expectedSuccess);
+        if (expectedSuccess)
+        {
+            result.AmountRefunded.ShouldBe(12.50m);
+        }
+    }
+
+    private async Task<PaymentResult> SubmitSessionAsync(StubHttpMessageHandler handler)
+    {
+        var provider = CreateProvider(handler);
+        await provider.ConfigureAsync(CreateConfig());
+
+        return await provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            ProviderAlias = "shoppay",
+            SessionId = "sp_sess_abc",
+            Amount = 75m,
+            CurrencyCode = "USD"
+        });
     }
 
     private sealed class StubHttpMessageHandler(

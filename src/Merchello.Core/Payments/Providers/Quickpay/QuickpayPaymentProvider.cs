@@ -326,7 +326,10 @@ public class QuickpayPaymentProvider(
             {
                 Currency = normalizedCurrency,
                 OrderId = GenerateOrderId(request.InvoiceId),
-                Variables = BuildVariables(request.InvoiceId, "merchello", request.MethodAlias, request.Metadata)
+                Variables = BuildVariables(request.InvoiceId, "merchello", request.MethodAlias, request.Metadata),
+                Basket = string.Equals(request.MethodAlias?.Trim(), "klarna", StringComparison.OrdinalIgnoreCase)
+                    ? BuildBasket(request, amountMinorUnits, normalizedCurrency)
+                    : null
             };
 
             var (payment, createError, createCode) = await CreatePaymentResourceAsync(
@@ -407,14 +410,17 @@ public class QuickpayPaymentProvider(
 
         try
         {
-            var (payment, errorMessage, errorCode) = await FetchPaymentAsync(
+            var (payment, errorMessage, errorCode, isUnconfirmed) = await FetchPaymentAsync(
                 paymentId,
                 config.BasicAuthCredentials,
                 cancellationToken);
 
             if (payment is null)
             {
-                return PaymentResult.Failed(errorMessage ?? "Failed to retrieve Quickpay payment.", errorCode);
+                errorMessage ??= "Failed to retrieve Quickpay payment.";
+                return isUnconfirmed
+                    ? PaymentResult.TransientFailure(errorMessage, errorCode)
+                    : PaymentResult.Failed(errorMessage, errorCode);
             }
 
             if (!config.IsTestMode && payment.TestMode)
@@ -523,7 +529,7 @@ public class QuickpayPaymentProvider(
                 return PaymentResult.Pending(transactionId, pendingAmount);
             }
 
-            return PaymentResult.Failed($"Unexpected Quickpay payment state: {payment.State}", payment.State);
+            return PaymentResult.TransientFailure($"Unexpected Quickpay payment state: {payment.State}", payment.State);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -532,12 +538,12 @@ public class QuickpayPaymentProvider(
         catch (HttpRequestException ex)
         {
             logger.LogError(ex, "HTTP error calling Quickpay API while processing payment {PaymentId}", paymentId);
-            return PaymentResult.Failed($"Network error communicating with Quickpay: {ex.Message}");
+            return PaymentResult.TransientFailure($"Network error communicating with Quickpay: {ex.Message}");
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Error processing Quickpay payment {PaymentId}", paymentId);
-            return PaymentResult.Failed(ex.Message);
+            return PaymentResult.TransientFailure("The Quickpay payment status could not be confirmed.");
         }
     }
 
@@ -587,7 +593,7 @@ public class QuickpayPaymentProvider(
             }
             else
             {
-                var (payment, fetchError, fetchCode) = await FetchPaymentAsync(
+                var (payment, fetchError, fetchCode, _) = await FetchPaymentAsync(
                     transactionId,
                     config.BasicAuthCredentials,
                     cancellationToken);
@@ -813,7 +819,7 @@ public class QuickpayPaymentProvider(
             }
             else
             {
-                var (payment, fetchError, fetchCode) = await FetchPaymentAsync(
+                var (payment, fetchError, fetchCode, _) = await FetchPaymentAsync(
                     request.TransactionId,
                     config.BasicAuthCredentials,
                     cancellationToken);
@@ -1581,7 +1587,7 @@ public class QuickpayPaymentProvider(
         return (linkUrl, null, null);
     }
 
-    private async Task<(QuickpayPaymentResponse? Payment, string? ErrorMessage, string? ErrorCode)> FetchPaymentAsync(
+    private async Task<(QuickpayPaymentResponse? Payment, string? ErrorMessage, string? ErrorCode, bool IsUnconfirmed)> FetchPaymentAsync(
         string paymentId,
         string basicAuthCredentials,
         CancellationToken cancellationToken)
@@ -1596,17 +1602,24 @@ public class QuickpayPaymentProvider(
             var (errorMessage, errorCode) = ParseErrorResponse(responseBody, response.StatusCode);
             logger.LogWarning("Quickpay payment lookup failed for {PaymentId}: {StatusCode} - {Error}",
                 paymentId, response.StatusCode, errorMessage);
-            return (null, errorMessage, errorCode);
+            return (null, errorMessage, errorCode, IsUnconfirmedLookupStatus(response.StatusCode));
         }
 
         var payment = TryDeserializePayment(responseBody);
         if (payment is null)
         {
-            return (null, "Quickpay returned an empty payment response.", null);
+            return (null, "Quickpay returned an empty payment response.", null, true);
         }
 
-        return (payment, null, null);
+        return (payment, null, null, false);
     }
+
+    private static bool IsUnconfirmedLookupStatus(HttpStatusCode statusCode) =>
+        statusCode is HttpStatusCode.Unauthorized
+            or HttpStatusCode.Forbidden
+            or HttpStatusCode.RequestTimeout
+            or HttpStatusCode.TooManyRequests ||
+        (int)statusCode >= 500;
 
     private static QuickpayPaymentResponse? TryDeserializePayment(string responseBody)
     {
@@ -1713,6 +1726,49 @@ public class QuickpayPaymentProvider(
         return originalAmount is > 0m
             ? currencyService.ToMinorUnits(originalAmount.Value, currency)
             : 0L;
+    }
+
+    /// <summary>
+    /// Builds the basket Klarna requires. Its total must equal the payment amount, so part payments (no order lines),
+    /// discounted baskets and any mismatch are sent as one line for the full amount.
+    /// </summary>
+    private List<QuickpayBasketItem> BuildBasket(PaymentRequest request, long amountMinorUnits, string currency)
+    {
+        var basket = (request.OrderLines ?? [])
+            .Select((line, index) => new QuickpayBasketItem
+            {
+                Quantity = line.Quantity,
+                ItemNumber = string.IsNullOrWhiteSpace(line.Sku)
+                    ? (index + 1).ToString(CultureInfo.InvariantCulture)
+                    : line.Sku.Trim(),
+                ItemName = string.IsNullOrWhiteSpace(line.Name) ? "Item" : line.Name.Trim(),
+                ItemPrice = currencyService.ToMinorUnits(line.UnitPrice, currency),
+                VatRate = line.TaxRate / 100m
+            })
+            .ToList();
+
+        if (basket.Count > 0 &&
+            basket.All(item => item.ItemPrice >= 0) &&
+            basket.Sum(item => item.ItemPrice * item.Quantity) == amountMinorUnits)
+        {
+            return basket;
+        }
+
+        var vatRate = request.TaxAmount is { } tax && tax > 0m && tax < request.Amount
+            ? Math.Round(tax / (request.Amount - tax), 4, MidpointRounding.AwayFromZero)
+            : 0m;
+
+        return
+        [
+            new QuickpayBasketItem
+            {
+                Quantity = 1,
+                ItemNumber = "order",
+                ItemName = string.IsNullOrWhiteSpace(request.Description) ? "Order" : request.Description.Trim(),
+                ItemPrice = amountMinorUnits,
+                VatRate = vatRate
+            }
+        ];
     }
 
     private static string? ResolvePaymentMethods(string? methodAlias, string? configuredOverride)

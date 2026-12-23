@@ -8,7 +8,7 @@ Single canonical catalog verified against `Startup.cs`, `src/Merchello/Dependenc
 
 | Plugin Interface | Built-in Implementations | Base Class |
 | --- | --- | --- |
-| `IPaymentProvider` | 17 built-in: `Manual`, `Stripe`, `PayPal`, `Braintree`, `WorldPay`, `AmazonPay`, `Mollie`, `Quickpay`, `Revolut`, `ShopPay`, `Buckaroo`, `NetsEasy`, `Opayo`, `Kustom`, `Klarna`, `GiftCard`, `Zero` | `PaymentProviderBase` |
+| `IPaymentProvider` | 18 built-in: `Manual`, `Stripe`, `PayPal`, `Braintree`, `WorldPay`, `AmazonPay`, `Mollie`, `Quickpay`, `Revolut`, `ShopPay`, `Buckaroo`, `NetsEasy`, `Opayo`, `Kustom`, `Klarna`, `TrueLayer`, `GiftCard`, `Zero` | `PaymentProviderBase` |
 | `IShippingProvider` | `FlatRate`, `Ups`, `FedEx`, `Dhl`, `EasyPost`, `Shipmondo` | `ShippingProviderBase` |
 | `ITaxProvider` | `Manual`, `Avalara`, `StripeTax`, `TaxJar` | `TaxProviderBase` |
 | `IFulfilmentProvider` | `ShipBob`, `SupplierDirect` | `FulfilmentProviderBase` |

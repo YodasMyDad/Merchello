@@ -2,10 +2,16 @@ using System.Text.Json.Serialization;
 
 namespace Merchello.Core.Payments.Providers.WorldPay.Models;
 
-internal class WorldPayAuthorizationRequest
+/// <summary>
+/// Body of <c>POST /api/payments</c>.
+/// </summary>
+internal class WorldPayPaymentRequest
 {
     [JsonPropertyName("transactionReference")]
     public string? TransactionReference { get; set; }
+
+    [JsonPropertyName("orderReference")]
+    public string? OrderReference { get; set; }
 
     [JsonPropertyName("merchant")]
     public WorldPayMerchant? Merchant { get; set; }

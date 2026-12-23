@@ -1,6 +1,6 @@
 ---
 title: Home
-description: Enterprise open-source ecommerce for Umbraco 17 LTS (v2), Umbraco 18 (v3), and Umbraco 19 (v4). Launch in 5 minutes with drop-in widgets or the Starter Site, then scale to Multi-Store, Markets, 28 languages with RTL, 17 payment gateways, subscriptions, bundles, AI, and automation.
+description: Enterprise open-source ecommerce for Umbraco 17 LTS (v2), Umbraco 18 (v3), and Umbraco 19 (v4). Launch in 5 minutes with drop-in widgets or the Starter Site, then scale to Multi-Store, Markets, 28 languages with RTL, 18 payment gateways, subscriptions, bundles, AI, and automation.
 hide:
   - navigation
   - toc
@@ -19,7 +19,7 @@ hide:
 <h1>Enterprise ecommerce, built <span class="merch-gradient-text">natively for Umbraco.</span></h1>
 
 <p class="merch-hero__lead">
-  Launch a store in five minutes with the Starter Site, <strong>30 drop-in storefront widgets</strong> (13 zero-CDN web components + 17 Razor widgets), and a built-in checkout. When you are ready to grow, unlock unlimited Multi-Store brands, Markets, 28 languages with RTL, 17 payment gateways, Reviews, Returns/RMA, Click &amp; Collect, Subscriptions, AI, and Automation—without rewriting a line.
+  Launch a store in five minutes with the Starter Site, <strong>30 drop-in storefront widgets</strong> (13 zero-CDN web components + 17 Razor widgets), and a built-in checkout. When you are ready to grow, unlock unlimited Multi-Store brands, Markets, 28 languages with RTL, 18 payment gateways, Reviews, Returns/RMA, Click &amp; Collect, Subscriptions, AI, and Automation—without rewriting a line.
 </p>
 
 <div class="merch-hero__actions">
@@ -123,7 +123,7 @@ Pick the path that matches your role and project today—every path uses the sam
   <a class="merch-step-card" href="store-configuration/store-settings/">
     <span class="merch-step-card__num">3</span>
     <span class="merch-step-card__title">Configure Commerce</span>
-    <p class="merch-step-card__desc">Guided Setup Wizard, 17 payment gateways, flat/live shipping tiers, tax engines, and checkout branding.</p>
+    <p class="merch-step-card__desc">Guided Setup Wizard, 18 payment gateways, flat/live shipping tiers, tax engines, and checkout branding.</p>
   </a>
   <a class="merch-step-card" href="global-commerce/multi-store/">
     <span class="merch-step-card__num">4</span>
@@ -235,7 +235,7 @@ Click any screenshot below to inspect it full-size.
 
 === ":material-credit-card-check-outline: Built-In Checkout & RTL"
 
-    Link your cart to `/checkout` for a self-hosted, zero-CDN single-page checkout with `$0` free orders & `$0` subscription trials, 1-click Store Credit, split-tender Gift Cards, Click & Collect pickup, Google Places & getAddress.io autocomplete, shareable discount links, guest order status tracking, 17 payment gateways, and **28 languages with automatic `dir="rtl"`**.
+    Link your cart to `/checkout` for a self-hosted, zero-CDN single-page checkout with `$0` free orders & `$0` subscription trials, 1-click Store Credit, split-tender Gift Cards, Click & Collect pickup, Google Places & getAddress.io autocomplete, shareable discount links, guest order status tracking, 18 payment gateways, and **28 languages with automatic `dir="rtl"`**.
 
     <div class="merch-gallery">
       <figure class="merch-shot">
@@ -377,7 +377,7 @@ All **11 lockstep NuGet packages** target Umbraco 17 LTS (`2.x`, `.NET 10`), Umb
 
 | Package | Purpose | Install *(replace `2.*` with `3.*` / `4.*`)* |
 | --- | --- | --- |
-| **`Umbraco.Community.Merchello`** | Web RCL, Backoffice UI, Checkout, 30 Storefront Widgets, 17 payment gateways, Multi-Store, Markets, Product Reviews, Returns/RMA, Click & Collect, Audit Trail, M2M API Keys, 28-language i18n, DataSync, Feeds (Google/OpenAI/Meta/TikTok/Pinterest), MCP & UCP | `dotnet add package Umbraco.Community.Merchello --version 2.*` |
+| **`Umbraco.Community.Merchello`** | Web RCL, Backoffice UI, Checkout, 30 Storefront Widgets, 18 payment gateways, Multi-Store, Markets, Product Reviews, Returns/RMA, Click & Collect, Audit Trail, M2M API Keys, 28-language i18n, DataSync, Feeds (Google/OpenAI/Meta/TikTok/Pinterest), MCP & UCP | `dotnet add package Umbraco.Community.Merchello --version 2.*` |
 | **`Umbraco.Community.Merchello.Core`** / **`.Core.Sqlite`** / **`.Core.SqlServer`** *(3 packages)* | Domain services, factories, providers, and dual-provider EF Core migrations *(pulled transitively by `Umbraco.Community.Merchello` — reference `.Core` directly only in class libraries)* | *(Transitive)* |
 | **`Umbraco.Community.Merchello.StarterSite`** | Complete modern storefront `.NET` template with Razor views, built-in widgets, studio photography & uSync content | `dotnet new install Umbraco.Community.Merchello.StarterSite@2.*` |
 | **`Umbraco.Community.Merchello.AI`** | Native **Umbraco.AI** companion: 8 entity adapters, 28 RBAC Copilot tools (25 read + 3 stage), 7 scopes, `MerchelloKnowledgeSet` (28 languages) | `dotnet add package Umbraco.Community.Merchello.AI --version 2.*` |
@@ -419,7 +419,7 @@ All **11 lockstep NuGet packages** target Umbraco 17 LTS (`2.x`, `.NET 10`), Umb
 
     ---
 
-    17 built-in payment gateways, Returns & RMA, Draft Orders & Quote PDFs, Custom Statuses, Composable Discounts & shareable discount links, Multi-Channel Feeds (Google, OpenAI, Meta, TikTok, Pinterest), M2M Admin API Keys, Compliance Audit Trail, and 20-verb RBAC + Refund Caps.
+    18 built-in payment gateways, Returns & RMA, Draft Orders & Quote PDFs, Custom Statuses, Composable Discounts & shareable discount links, Multi-Channel Feeds (Google, OpenAI, Meta, TikTok, Pinterest), M2M Admin API Keys, Compliance Audit Trail, and 20-verb RBAC + Refund Caps.
 
     [Payment Providers](payments/payment-providers.md) · [Returns & RMA](orders/returns-and-rma.md) · [Draft Orders](orders/draft-orders-and-quotes.md) · [Feeds](product-feeds/product-feeds-overview.md) · [Audit Trail](store-configuration/audit-trail.md) · [RBAC](store-configuration/permissions-and-rbac.md)
 

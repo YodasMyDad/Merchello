@@ -9,6 +9,8 @@ using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
+using Merchello.Core.GiftCards.Services.Interfaces;
+using Merchello.Core.GiftCards.Services.Parameters;
 using Merchello.Core.Locality.Factories;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Payments.Dtos;
@@ -205,6 +207,111 @@ public class PostAuditCheckoutPaymentParityTests : IClassFixture<ServiceTestFixt
         plainProviderSession.Payload.ShouldBeOfType<PaymentSessionResultDto>().Success.ShouldBeTrue();
     }
 
+    [Theory]
+    [InlineData("tok_card", true, "unconfirmed", false, 0)]
+    [InlineData("pi_confirmed_in_browser", true, "pending", true, 0)] // The return page can keep asking about this one
+    [InlineData("tok_card", false, null, false, 20)]
+    public async Task ProcessPayment_KeepsGiftCardsUntilTheOutcomeIsKnown(
+        string token,
+        bool isUnknown,
+        string? expectedStatus,
+        bool isSuccess,
+        int expectedGiftCardBalance)
+    {
+        RegisterCardProvider(PlainProvider, feeAmount: null)
+            .Setup(p => p.ProcessPaymentAsync(It.IsAny<ProcessPaymentRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(isUnknown ? PaymentResult.TransientFailure("Timed out") : PaymentResult.Failed("Card declined"));
+        var (basket, session) = await SeedCheckoutBasketAsync("SKU-UNKNOWN", 40m);
+        await PersistBasketAndSessionAsync(basket, session);
+        var invoice = (await _invoiceService.CreateOrderFromBasketAsync(basket, session, suppressNotifications: true)).ResultObject!;
+        await _checkoutSessionService.SetInvoiceIdAsync(basket.Id, invoice.Id);
+        var giftCardId = await ApplyGiftCardAsync(basket.Id);
+
+        var response = await CreateOrchestrationService().ProcessPaymentAsync(new ProcessPaymentDto
+        {
+            InvoiceId = invoice.Id,
+            ProviderAlias = PlainProvider,
+            MethodAlias = CardsMethod,
+            PaymentMethodToken = token
+        });
+
+        var result = response.Payload.ShouldBeOfType<ProcessPaymentResultDto>();
+        result.Success.ShouldBe(isSuccess);
+        result.Status.ShouldBe(expectedStatus);
+        (result.RedirectUrl?.Contains($"payment_intent={token}") ?? false).ShouldBe(isSuccess);
+        (await GetGiftCardBalanceAsync(giftCardId)).ShouldBe(expectedGiftCardBalance);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExpressCheckout_OutcomeUnknown_OnlyReleasesGiftCardsWhenThePaymentCouldBeCancelled(bool isConfirmedInBrowser)
+    {
+        const string token = "pi_express_unknown";
+        var provider = RegisterExpressProvider();
+        provider
+            .Setup(p => p.ProcessExpressCheckoutAsync(It.IsAny<ExpressCheckoutRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("Connection reset"));
+        provider
+            .Setup(p => p.VoidPaymentAsync(token, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PaymentVoidResult.Successful(token));
+        var (basket, session) = await SeedCheckoutBasketAsync("SKU-UNKNOWN-EXPRESS", 40m);
+        await PersistBasketAndSessionAsync(basket, session);
+        var giftCardId = await ApplyGiftCardAsync(basket.Id);
+        if (isConfirmedInBrowser)
+        {
+            await _checkoutSessionService.SaveActiveExpressOrderAsync(basket.Id, token, ExpressProvider);
+        }
+
+        var response = await CreateExpressService().ProcessExpressCheckoutAsync(new ExpressCheckoutRequestDto
+        {
+            ProviderAlias = ExpressProvider,
+            MethodAlias = ExpressMethod,
+            PaymentToken = token,
+            CustomerData = new ExpressCheckoutCustomerDataDto
+            {
+                Email = session.BillingAddress.Email!,
+                FullName = session.BillingAddress.Name,
+                ShippingAddress = MapToExpressAddress(session.ShippingAddress),
+                BillingAddress = MapToExpressAddress(session.BillingAddress)
+            }
+        });
+
+        var result = response.Payload.ShouldBeOfType<ExpressCheckoutResponseDto>();
+        result.Success.ShouldBeFalse();
+        result.ErrorCode.ShouldBe("PAYMENT_UNCONFIRMED");
+        (await GetGiftCardBalanceAsync(giftCardId)).ShouldBe(isConfirmedInBrowser ? 20m : 0m);
+        provider.Verify(p => p.VoidPaymentAsync(token, It.IsAny<CancellationToken>()), isConfirmedInBrowser ? Times.Once : Times.Never);
+    }
+
+    private async Task<Guid> ApplyGiftCardAsync(Guid basketId)
+    {
+        var card = (await _fixture.GetService<IGiftCardService>().CreateGiftCardAsync(new CreateGiftCardParameters
+        {
+            InitialBalance = 20m,
+            CurrencyCode = "USD",
+            ActivateImmediately = true
+        })).ResultObject!;
+        await _checkoutSessionService.SaveAppliedGiftCardsAsync(basketId,
+        [
+            new AppliedGiftCardSessionItem
+            {
+                GiftCardId = card.Id,
+                Code = card.Code,
+                CurrencyCode = card.CurrencyCode,
+                AvailableBalance = 20m,
+                AppliedAmount = 20m
+            }
+        ]);
+        return card.Id;
+    }
+
+    private async Task<decimal> GetGiftCardBalanceAsync(Guid giftCardId)
+    {
+        _fixture.DbContext.ChangeTracker.Clear();
+        return (await _fixture.GetService<IGiftCardService>().GetGiftCardAsync(giftCardId))!.CurrentBalance;
+    }
+
     private async Task<CheckoutApiResult> ProcessSavedPaymentByInvoiceIdAsync(Guid invoiceId, string providerAlias)
     {
         var dataBuilder = _fixture.CreateDataBuilder();
@@ -267,7 +374,7 @@ public class PostAuditCheckoutPaymentParityTests : IClassFixture<ServiceTestFixt
             ? raw.UnwrapJsonElement()?.ToString()
             : null;
 
-    private void RegisterExpressProvider()
+    private Mock<IPaymentProvider> RegisterExpressProvider()
     {
         var providerMock = new Mock<IPaymentProvider>();
         providerMock.SetupGet(x => x.Metadata).Returns(new PaymentProviderMetadata
@@ -306,9 +413,10 @@ public class PostAuditCheckoutPaymentParityTests : IClassFixture<ServiceTestFixt
                 DisplayName = "Stripe",
                 IsEnabled = true
             }));
+        return providerMock;
     }
 
-    private void RegisterCardProvider(string providerAlias, decimal? feeAmount)
+    private Mock<IPaymentProvider> RegisterCardProvider(string providerAlias, decimal? feeAmount)
     {
         var providerMock = new Mock<IPaymentProvider>();
         providerMock.SetupGet(x => x.Metadata).Returns(new PaymentProviderMetadata
@@ -355,6 +463,7 @@ public class PostAuditCheckoutPaymentParityTests : IClassFixture<ServiceTestFixt
         _fixture.PaymentProviderManagerMock
             .Setup(x => x.GetProviderAsync(providerAlias, true, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new RegisteredPaymentProvider(providerMock.Object, setting));
+        return providerMock;
     }
 
     private CheckoutExpressPaymentService CreateExpressService() =>
@@ -378,7 +487,8 @@ public class PostAuditCheckoutPaymentParityTests : IClassFixture<ServiceTestFixt
             Options.Create(new MerchelloSettings { StoreCurrencyCode = "USD" }),
             _httpContextAccessor,
             new Mock<ILogger<CheckoutExpressPaymentService>>().Object,
-            lineItemService: _fixture.GetService<ILineItemService>());
+            lineItemService: _fixture.GetService<ILineItemService>(),
+            giftCardService: _fixture.GetService<IGiftCardService>());
 
     private CheckoutPaymentsOrchestrationService CreateOrchestrationService()
     {
@@ -411,7 +521,8 @@ public class PostAuditCheckoutPaymentParityTests : IClassFixture<ServiceTestFixt
             CreateExpressService(),
             savedService,
             new Mock<ILogger<CheckoutPaymentsOrchestrationService>>().Object,
-            checkoutDiscountService: _fixture.GetService<ICheckoutDiscountService>());
+            checkoutDiscountService: _fixture.GetService<ICheckoutDiscountService>(),
+            giftCardService: _fixture.GetService<IGiftCardService>());
     }
 
     private CheckoutPaymentGuardService CreateGuardService(IMemberManager? memberManager = null) =>

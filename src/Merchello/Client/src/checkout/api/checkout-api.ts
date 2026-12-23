@@ -156,7 +156,7 @@ export interface AddressLookupResolveResponse {
   address?: AddressLookupAddressDto;
 }
 
-export interface PaymentReturnResponse {
+export interface PaymentReturnResponse extends ApiFailureInfo {
   success: boolean;
   paymentId?: string | null;
   invoiceId?: string | null;

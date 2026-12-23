@@ -286,6 +286,10 @@ describe("Payment Provider Deep Audit Frontend Regressions", () => {
       expect(capturedBodies).toHaveLength(1);
       expect(capturedBodies[0].idempotencyKey).toBeTruthy();
       expect(completePaymentConfirmationRequestMock).toHaveBeenCalledWith({});
+      expect(onPaymentSuccess).not.toHaveBeenCalled();
+      for (const handler of listeners.get("paymentcomplete") ?? []) {
+        handler({});
+      }
       expect(onPaymentSuccess).toHaveBeenCalledWith(
         expect.objectContaining({
           success: true,

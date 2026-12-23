@@ -1,6 +1,7 @@
 using System.Text;
 using System.Xml;
 using Braintree;
+using Braintree.Exceptions;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.Braintree;
@@ -382,7 +383,7 @@ public class BraintreePaymentProviderTests
 
         // Verify subscription & refund events
         templates.ShouldContain(t => t.EventType == "refund_failed" &&
-                                     t.MerchelloEventType == WebhookEventType.Unknown);
+                                     t.MerchelloEventType == WebhookEventType.RefundFailed);
         templates.ShouldContain(t => t.EventType == "subscription_charged_successfully" &&
                                      t.MerchelloEventType == WebhookEventType.SubscriptionRenewed);
         templates.ShouldContain(t => t.EventType == "subscription_went_past_due" &&
@@ -769,7 +770,8 @@ public class BraintreePaymentProviderTests
         refundFailHeaders["X-Merchello-Skip-Validation"] = "true";
         var refundFailResult = await _provider.ProcessWebhookAsync(refundFailPayload, refundFailHeaders);
         refundFailResult.Success.ShouldBeTrue();
-        refundFailResult.EventType.ShouldBe(WebhookEventType.Unknown);
+        refundFailResult.EventType.ShouldBe(WebhookEventType.RefundFailed);
+        refundFailResult.TransactionId.ShouldBe("tx_ref_fail");
     }
 
     [Fact]
@@ -961,4 +963,231 @@ public class BraintreePaymentProviderTests
         config.ShouldNotBeNull();
         config!.SdkConfig!["intent"].ShouldBe(expectedIntent);
     }
+
+    [Theory]
+    [InlineData("timeout", true)]
+    [InlineData("connection_lost", true)]
+    [InlineData("408", true)]
+    [InlineData("500", true)]
+    [InlineData("502", true)]
+    [InlineData("503", true)]
+    [InlineData("504", true)]
+    [InlineData("unparseable", true)]
+    [InlineData("connection_refused", false)]
+    [InlineData("400", false)]
+    [InlineData("401", false)]
+    [InlineData("403", false)]
+    [InlineData("404", false)]
+    [InlineData("429", false)]
+    public async Task Sale_Exceptions_AreTransientOnlyWhenTheShopperMayHaveBeenCharged(string failure, bool expectedTransient)
+    {
+        var txGatewayMock = new Mock<ITransactionGateway>();
+        txGatewayMock.Setup(t => t.SaleAsync(It.IsAny<TransactionRequest>())).ThrowsAsync(CreateSaleException(failure));
+        SetTransactionGateway(txGatewayMock);
+
+        var payment = await _provider.ProcessPaymentAsync(CreateProcessRequest());
+        payment.Success.ShouldBeFalse();
+        payment.Status.ShouldBe(PaymentResultStatus.Failed);
+        payment.IsTransientFailure.ShouldBe(expectedTransient);
+
+        var express = await _provider.ProcessExpressCheckoutAsync(CreateExpressRequest());
+        express.Success.ShouldBeFalse();
+        express.IsTransientFailure.ShouldBe(expectedTransient);
+
+        var vaulted = await _provider.ChargeVaultedMethodAsync(CreateVaultedRequest());
+        vaulted.Success.ShouldBeFalse();
+        vaulted.IsTransientFailure.ShouldBe(expectedTransient);
+    }
+
+    [Theory]
+    [InlineData("915232", true)] // Key already used by an attempt with another nonce
+    [InlineData("915233", true)] // Earlier attempt with this key still in flight
+    [InlineData("91508", false)] // Any other validation error: nothing was charged
+    public async Task Sale_ValidationErrors_AreTransientOnlyForAnUnresolvedApiRequestKey(string errorCode, bool expectedTransient)
+    {
+        var errors = new ValidationErrors();
+        errors.AddError("transaction", new ValidationError("api_request_key", errorCode, "Rejected"));
+        var txGatewayMock = new Mock<ITransactionGateway>();
+        txGatewayMock
+            .Setup(t => t.SaleAsync(It.IsAny<TransactionRequest>()))
+            .ReturnsAsync(new ResultImpl<Transaction>(errors));
+        SetTransactionGateway(txGatewayMock);
+
+        (await _provider.ProcessPaymentAsync(CreateProcessRequest())).IsTransientFailure.ShouldBe(expectedTransient);
+        (await _provider.ProcessExpressCheckoutAsync(CreateExpressRequest())).IsTransientFailure.ShouldBe(expectedTransient);
+        (await _provider.ChargeVaultedMethodAsync(CreateVaultedRequest())).IsTransientFailure.ShouldBe(expectedTransient);
+    }
+
+    [Fact]
+    public async Task ProcessPaymentAsync_TimeoutBeforeTheSale_IsADefiniteFailure()
+    {
+        var customerGatewayMock = new Mock<ICustomerGateway>();
+        customerGatewayMock.Setup(c => c.FindAsync(It.IsAny<string>())).ThrowsAsync(new TaskCanceledException());
+        var txGatewayMock = new Mock<ITransactionGateway>();
+        var gatewayMock = new Mock<IBraintreeGateway>();
+        gatewayMock.SetupGet(g => g.Customer).Returns(customerGatewayMock.Object);
+        gatewayMock.SetupGet(g => g.Transaction).Returns(txGatewayMock.Object);
+        _provider.SetGatewayForTesting(gatewayMock.Object);
+
+        var result = await _provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            ProviderAlias = "braintree",
+            Amount = 20m,
+            CurrencyCode = "USD",
+            PaymentMethodToken = "nonce",
+            SavePaymentMethod = true,
+            CustomerId = Guid.NewGuid(),
+            CustomerEmail = "shopper@example.com"
+        });
+
+        result.Success.ShouldBeFalse();
+        result.IsTransientFailure.ShouldBeFalse();
+        txGatewayMock.Verify(t => t.SaleAsync(It.IsAny<TransactionRequest>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData("ideal", true, PaymentResultStatus.Completed)]
+    [InlineData("cards", false, PaymentResultStatus.Authorized)]
+    public async Task ProcessPaymentAsync_ManualCapture_StillSettlesLocalPayments(
+        string methodAlias,
+        bool expectedSubmitForSettlement,
+        PaymentResultStatus expectedStatus)
+    {
+        await _provider.ConfigureAsync(new PaymentProviderConfiguration(new Dictionary<string, string>
+        {
+            ["merchantId"] = "bt_merch",
+            ["publicKey"] = "pub",
+            ["privateKey"] = "priv",
+            ["captureMode"] = "manual"
+        }, isTestMode: true));
+
+        TransactionRequest? captured = null;
+        var txMock = new Mock<Transaction>();
+        txMock.SetupGet(t => t.Id).Returns("bt_tx_lpm");
+        txMock.SetupGet(t => t.Amount).Returns(20m);
+        txMock.SetupGet(t => t.CurrencyIsoCode).Returns("EUR");
+        txMock.SetupGet(t => t.Status).Returns(expectedSubmitForSettlement ? TransactionStatus.SETTLING : TransactionStatus.AUTHORIZED);
+        var txGatewayMock = new Mock<ITransactionGateway>();
+        txGatewayMock
+            .Setup(t => t.SaleAsync(It.IsAny<TransactionRequest>()))
+            .Callback<TransactionRequest>(r => captured = r)
+            .ReturnsAsync(new ResultImpl<Transaction>(txMock.Object));
+        SetTransactionGateway(txGatewayMock);
+
+        var result = await _provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            ProviderAlias = "braintree",
+            MethodAlias = methodAlias,
+            Amount = 20m,
+            CurrencyCode = "EUR",
+            PaymentMethodToken = "nonce"
+        });
+
+        result.Status.ShouldBe(expectedStatus);
+        captured!.Options.SubmitForSettlement.ShouldBe(expectedSubmitForSettlement);
+    }
+
+    [Fact]
+    public void GetAvailablePaymentMethods_OnlyCardsSupportSubscriptions()
+    {
+        _provider.GetAvailablePaymentMethods()
+            .Where(m => m.SupportsSubscriptions)
+            .ShouldHaveSingleItem()
+            .Alias.ShouldBe("cards");
+    }
+
+    [Theory]
+    [InlineData("refund_failed", "credit", WebhookEventType.RefundFailed, "tx_sale")]
+    [InlineData("transaction_settlement_declined", "credit", WebhookEventType.RefundFailed, "tx_sale")]
+    [InlineData("transaction_settled", "credit", WebhookEventType.RefundCompleted, "tx_sale")]
+    [InlineData("transaction_settlement_declined", "sale", WebhookEventType.PaymentFailed, null)]
+    [InlineData("transaction_settled", "sale", WebhookEventType.PaymentCompleted, null)]
+    public async Task ProcessNotification_TransactionEvents_DistinguishRefundsFromSales(
+        string kind,
+        string type,
+        WebhookEventType expectedEventType,
+        string? expectedOriginalTransactionId)
+    {
+        var refundedId = type == "credit" ? "<refunded-transaction-id>tx_sale</refunded-transaction-id>" : string.Empty;
+        var xmlDoc = new XmlDocument();
+        xmlDoc.LoadXml($"""
+            <notification>
+                <kind>{kind}</kind>
+                <timestamp type="datetime">2026-01-01T00:00:00Z</timestamp>
+                <subject>
+                    <transaction>
+                        <id>tx_event</id>
+                        <type>{type}</type>
+                        <amount>15.00</amount>
+                        <currency-iso-code>USD</currency-iso-code>
+                        {refundedId}
+                    </transaction>
+                </subject>
+            </notification>
+            """);
+        var notification = new WebhookNotification(new NodeWrapper(xmlDoc.DocumentElement!), Mock.Of<IBraintreeGateway>());
+
+        var result = await _provider.ProcessBraintreeNotificationAsync(notification);
+
+        result.EventType.ShouldBe(expectedEventType);
+        result.TransactionId.ShouldBe("tx_event");
+        result.OriginalTransactionId.ShouldBe(expectedOriginalTransactionId);
+    }
+
+    private void SetTransactionGateway(Mock<ITransactionGateway> txGatewayMock)
+    {
+        var gatewayMock = new Mock<IBraintreeGateway>();
+        gatewayMock.SetupGet(g => g.Transaction).Returns(txGatewayMock.Object);
+        _provider.SetGatewayForTesting(gatewayMock.Object);
+    }
+
+    private static Exception CreateSaleException(string failure) => failure switch
+    {
+        "timeout" => new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout"),
+        "connection_lost" => new HttpRequestException(HttpRequestError.ResponseEnded),
+        "connection_refused" => new HttpRequestException(HttpRequestError.ConnectionError),
+        "unparseable" => new XmlException("Root element is missing"),
+        "400" => new UnexpectedException { Source = "Unexpected HTTP_RESPONSE BadRequest" },
+        "401" => new AuthenticationException(),
+        "403" => new AuthorizationException("Forbidden"),
+        "404" => new NotFoundException(),
+        "408" => new RequestTimeoutException(),
+        "429" => new TooManyRequestsException(),
+        "500" => new ServerException(),
+        "502" => new UnexpectedException { Source = "Unexpected HTTP_RESPONSE BadGateway" },
+        "503" => new ServiceUnavailableException(),
+        "504" => new GatewayTimeoutException(),
+        _ => throw new ArgumentOutOfRangeException(nameof(failure))
+    };
+
+    private static ProcessPaymentRequest CreateProcessRequest() => new()
+    {
+        InvoiceId = Guid.NewGuid(),
+        ProviderAlias = "braintree",
+        MethodAlias = "cards",
+        Amount = 20m,
+        CurrencyCode = "USD",
+        PaymentMethodToken = "nonce"
+    };
+
+    private static ExpressCheckoutRequest CreateExpressRequest() => new()
+    {
+        BasketId = Guid.NewGuid(),
+        MethodAlias = "paypal",
+        PaymentToken = "nonce",
+        Amount = 20m,
+        Currency = "USD",
+        CustomerData = new ExpressCheckoutCustomerData { Email = "shopper@example.com", FullName = "Test Shopper" }
+    };
+
+    private static ChargeVaultedMethodRequest CreateVaultedRequest() => new()
+    {
+        InvoiceId = Guid.NewGuid(),
+        CustomerId = Guid.NewGuid(),
+        ProviderMethodId = "vault_token",
+        Amount = 20m,
+        CurrencyCode = "USD"
+    };
 }

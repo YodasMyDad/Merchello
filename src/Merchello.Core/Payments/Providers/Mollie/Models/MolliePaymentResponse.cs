@@ -37,6 +37,9 @@ internal sealed class MolliePaymentResponse
 
     public JsonElement? Metadata { get; set; }
 
+    [JsonPropertyName("_embedded")]
+    public MolliePaymentEmbedded? Embedded { get; set; }
+
     [JsonPropertyName("_links")]
     public MolliePaymentLinks? Links { get; set; }
 }

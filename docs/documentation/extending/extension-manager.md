@@ -25,7 +25,7 @@ Authoritative list: [`DiscoverProviderAssemblies()` in `Startup.cs`](https://git
 
 | Interface | Built-In Implementations | Guide |
 | --- | --- | --- |
-| [`IPaymentProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Providers/Interfaces/IPaymentProvider.cs) | 17 (14 gateways: Stripe, PayPal, Braintree, WorldPay, Amazon Pay, Mollie, Quickpay, Revolut, Shop Pay, Buckaroo, Nets Easy, Opayo, Kustom, Klarna + Manual, Gift Card, Zero) | [Payment Providers](creating-payment-providers.md) |
+| [`IPaymentProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Payments/Providers/Interfaces/IPaymentProvider.cs) | 18 (15 gateways: Stripe, PayPal, Braintree, WorldPay, Amazon Pay, Mollie, Quickpay, Revolut, Shop Pay, Buckaroo, Nets Easy, Opayo, Kustom, Klarna, TrueLayer + Manual, Gift Card, Zero) | [Payment Providers](creating-payment-providers.md) |
 | [`IShippingProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Providers/Interfaces/IShippingProvider.cs) | 6 (Flat Rate, UPS, FedEx, DHL Express, EasyPost, Shipmondo) | [Shipping Providers](creating-shipping-providers.md) |
 | [`ITaxProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Tax/Providers/Interfaces/ITaxProvider.cs) | 4 (Manual, Avalara, Stripe Tax, TaxJar) | [Tax Providers](creating-tax-providers.md) |
 | [`IFulfilmentProvider`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Fulfilment/Providers/Interfaces/IFulfilmentProvider.cs) | 2 (ShipBob, Supplier Direct) | [Fulfilment Providers](creating-fulfilment-providers.md) |
