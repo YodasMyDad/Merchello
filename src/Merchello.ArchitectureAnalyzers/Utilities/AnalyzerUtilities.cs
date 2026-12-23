@@ -188,6 +188,14 @@ internal static class AnalyzerUtilities
            type.Name == "IStoreContext" &&
            (type.ContainingNamespace?.ToDisplayString() ?? string.Empty).StartsWith("Merchello", StringComparison.Ordinal);
 
+    /// <summary>True when the method carries this attribute and says why. An empty reason does not count.</summary>
+    public static bool HasAttributeWithReason(IMethodSymbol method, string attributeName) =>
+        method.GetAttributes().Any(x =>
+            x.AttributeClass?.Name == attributeName &&
+            x.ConstructorArguments.Length > 0 &&
+            x.ConstructorArguments[0].Value is string reason &&
+            !string.IsNullOrWhiteSpace(reason));
+
     public static bool IsTestAssembly(Compilation compilation)
         => compilation.AssemblyName?.EndsWith(".Tests", StringComparison.Ordinal) == true;
 

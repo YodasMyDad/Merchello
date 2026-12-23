@@ -664,8 +664,8 @@ public class McpSecurityHardeningTests : IClassFixture<ServiceTestFixture>
         // Concurrent double-execute CAS race
         var tasks = new[]
         {
-            service.ExecuteAsync(proposalId, "CONFIRM NOW", admin, "https://shop.example.com"),
-            service.ExecuteAsync(proposalId, "CONFIRM NOW", admin, "https://shop.example.com")
+            Task.Run(() => service.ExecuteAsync(proposalId, "CONFIRM NOW", admin, "https://shop.example.com")),
+            Task.Run(() => service.ExecuteAsync(proposalId, "CONFIRM NOW", admin, "https://shop.example.com"))
         };
         var raceResults = await Task.WhenAll(tasks);
         raceResults.Count(r => r.Succeeded).ShouldBe(1);

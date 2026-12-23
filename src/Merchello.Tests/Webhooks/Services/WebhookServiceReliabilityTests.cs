@@ -209,8 +209,8 @@ public class WebhookServiceReliabilityTests : IClassFixture<ServiceTestFixture>
         await _fixture.DbContext.SaveChangesAsync();
 
         await Task.WhenAll(
-            _webhookService.DeliverAsync(delivery.Id),
-            _webhookService.DeliverAsync(delivery.Id));
+            Task.Run(() => _webhookService.DeliverAsync(delivery.Id)),
+            Task.Run(() => _webhookService.DeliverAsync(delivery.Id)));
 
         _httpHandler.ReceivedRequests.Count.ShouldBe(1);
         var persisted = await _webhookService.GetDeliveryAsync(delivery.Id);

@@ -121,8 +121,8 @@ public class SubscriptionCheckoutHandlerTests : IClassFixture<ServiceTestFixture
         };
 
         await Task.WhenAll(
-            handler.HandleAsync(new PaymentCreatedNotification(payment), CancellationToken.None),
-            handler.HandleAsync(new PaymentCapturedNotification(payment, payment.Amount), CancellationToken.None));
+            Task.Run(() => handler.HandleAsync(new PaymentCreatedNotification(payment), CancellationToken.None)),
+            Task.Run(() => handler.HandleAsync(new PaymentCapturedNotification(payment, payment.Amount), CancellationToken.None)));
 
         createCount.ShouldBe(1);
     }

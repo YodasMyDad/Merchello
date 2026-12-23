@@ -268,13 +268,13 @@ public class AuditSecurityAndGiftCardRegressionTests : IClassFixture<ServiceTest
         // Concurrent overspend storm (5 parallel 40 USD redemptions on a 50 USD card)
         // Total debited across all concurrent callers MUST NEVER exceed initial balance (50 USD)
         var concurrentTasks = Enumerable.Range(1, 5)
-            .Select(i => giftCardService.RedeemAsync(new RedeemGiftCardParameters
+            .Select(i => Task.Run(() => giftCardService.RedeemAsync(new RedeemGiftCardParameters
             {
                 Code = card.Code,
                 Amount = 40m,
                 CurrencyCode = "USD",
                 TransactionReference = $"race-{i}-{Guid.NewGuid():N}"
-            }))
+            })))
             .ToArray();
         var results = await Task.WhenAll(concurrentTasks);
 

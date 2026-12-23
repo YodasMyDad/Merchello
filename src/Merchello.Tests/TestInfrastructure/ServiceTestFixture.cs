@@ -70,6 +70,7 @@ using Merchello.Core.DraftOrders.Services;
 using Merchello.Core.DraftOrders.Services.Interfaces;
 using Merchello.Core.GiftCards.Factories;
 using Merchello.Testing.Host;
+using Merchello.Tests.TestInfrastructure.Databases;
 using Merchello.Core.GiftCards.Handlers;
 using Merchello.Core.GiftCards.Models;
 using Merchello.Core.GiftCards.Services;
@@ -189,8 +190,8 @@ using Merchello.Core.Fulfilment.Providers;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Services;
 using Merchello.Core.Fulfilment.Services.Interfaces;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
@@ -208,18 +209,18 @@ using Umbraco.Cms.Persistence.EFCore.Scoping;
 namespace Merchello.Tests.TestInfrastructure;
 
 /// <summary>
-/// Shared test fixture providing DI container and in-memory database for integration tests.
-/// Uses SQLite in-memory mode for fast, isolated test execution.
-/// Uses Moq to create scope provider that forwards calls to real DbContext.
+/// Shared test fixture providing a DI container of real services over an isolated database.
+/// The database is SQLite set up as a live store runs it (<see cref="SqliteTestDatabase"/>), so scopes overlap and
+/// races are real. <see cref="SqlServerServiceTestFixture"/> runs the same services on SQL Server. To run every
+/// test on SQL Server, set <see cref="DatabaseVariable"/> to <c>sqlserver</c>.
 /// </summary>
 public class ServiceTestFixture : IDisposable
 {
-    private readonly string _databaseFilePath;
-    private readonly string _connectionString;
-    private readonly string[] _tableNames;
+    /// <summary>Environment variable that picks the database of this fixture: <c>sqlite</c> (default) or <c>sqlserver</c>.</summary>
+    public const string DatabaseVariable = "MERCHELLO_TEST_DATABASE";
 
-    // Keep a master connection open so the shared database persists while tests run
-    private SqliteConnection _keepAliveConnection;
+    private readonly TestDatabase _database;
+
     private readonly ServiceProvider _serviceProvider;
     private readonly IServiceScope _rootTestScope;
     private readonly MaxLengthEnforcingSaveChangesInterceptor _maxLengthInterceptor = new();
@@ -280,23 +281,13 @@ public class ServiceTestFixture : IDisposable
     public Mock<IShippingQuoteService> ShippingQuoteServiceMock => _shippingQuoteServiceMock;
 
     public ServiceTestFixture()
+        : this(CreateDefaultDatabase())
     {
-        _databaseFilePath = Path.Combine(Path.GetTempPath(), $"merchello_tests_{Guid.NewGuid():N}.db");
-        _connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = _databaseFilePath,
-            Cache = SqliteCacheMode.Shared,
-            Pooling = false
-        }.ToString();
+    }
 
-        if (File.Exists(_databaseFilePath))
-        {
-            File.Delete(_databaseFilePath);
-        }
-
-        // Create and open a SQLite connection (kept alive for DB lifetime)
-        _keepAliveConnection = new SqliteConnection(_connectionString);
-        _keepAliveConnection.Open();
+    private protected ServiceTestFixture(TestDatabase database)
+    {
+        _database = database;
 
         var services = new ServiceCollection();
 
@@ -305,27 +296,13 @@ public class ServiceTestFixture : IDisposable
         services.AddMemoryCache();
 
         // DbContext with SQLite + SQL Server MaxLength parity enforcement
-        services.AddDbContext<MerchelloDbContext>(options =>
-            options.UseSqlite(_connectionString).AddInterceptors(_maxLengthInterceptor));
-        services.AddDbContextFactory<MerchelloDbContext>(options =>
-            options.UseSqlite(_connectionString).AddInterceptors(_maxLengthInterceptor));
-
-        // Ensure the schema exists and cache table names for fast reset operations
-        using (var setupContext = CreateDbContext())
-        {
-            setupContext.Database.EnsureCreated();
-            _tableNames = setupContext.Model.GetEntityTypes()
-                .Select(t => t.GetTableName())
-                .Where(n => !string.IsNullOrWhiteSpace(n))
-                .Distinct()
-                .Select(n => n!)
-                .ToArray();
-        }
+        services.AddDbContext<MerchelloDbContext>(ConfigureDbContext);
+        services.AddDbContextFactory<MerchelloDbContext>(ConfigureDbContext);
 
         DbContext = CreateDbContext();
 
         // Real transactional + ambient-nested scope provider (S14-02 / S12-10)
-        var scopeProvider = TestEfCoreScopeProviderProxy.Create(CreateDbContext);
+        var scopeProvider = _database.CreateScopeProvider(CreateDbContext);
         services.AddSingleton(scopeProvider);
 
         // Factories
@@ -1059,29 +1036,7 @@ public class ServiceTestFixture : IDisposable
     {
         DbContext.Dispose();
 
-        using var resetContext = CreateDbContext();
-        resetContext.Database.OpenConnection();
-        try
-        {
-            resetContext.Database.ExecuteSqlRaw("PRAGMA foreign_keys = OFF;");
-            try
-            {
-                foreach (var table in _tableNames)
-                {
-#pragma warning disable EF1002 // Table names come from EF metadata, not user input
-                    resetContext.Database.ExecuteSqlRaw($"""DELETE FROM "{table}";""");
-#pragma warning restore EF1002
-                }
-            }
-            finally
-            {
-                resetContext.Database.ExecuteSqlRaw("PRAGMA foreign_keys = ON;");
-            }
-        }
-        finally
-        {
-            resetContext.Database.CloseConnection();
-        }
+        _database.DeleteAllRows();
 
         DbContext = CreateDbContext();
         (_rootTestScope?.ServiceProvider.GetService<ISigningKeyStore>() as SigningKeyStore)?.ClearCache();
@@ -1143,12 +1098,27 @@ public class ServiceTestFixture : IDisposable
     /// </summary>
     public MerchelloDbContext CreateDbContext()
     {
-        var options = new DbContextOptionsBuilder<MerchelloDbContext>()
-            .UseSqlite(_connectionString)
-            .AddInterceptors(_maxLengthInterceptor)
-            .Options;
+        var options = new DbContextOptionsBuilder<MerchelloDbContext>();
+        ConfigureDbContext(options);
+        return new MerchelloDbContext(options.Options);
+    }
 
-        return new MerchelloDbContext(options);
+    /// <summary>
+    /// Creates a scope provider on the shared test database whose DbContexts carry extra EF Core interceptors.
+    /// </summary>
+    internal IEFCoreScopeProvider<MerchelloDbContext> CreateScopeProvider(params IInterceptor[] interceptors)
+        => _database.CreateScopeProvider(() =>
+        {
+            var options = new DbContextOptionsBuilder<MerchelloDbContext>();
+            ConfigureDbContext(options);
+            options.AddInterceptors(interceptors);
+            return new MerchelloDbContext(options.Options);
+        });
+
+    private void ConfigureDbContext(DbContextOptionsBuilder options)
+    {
+        _database.Configure(options);
+        options.AddInterceptors(_maxLengthInterceptor);
     }
 
     /// <summary>
@@ -1384,23 +1354,17 @@ public class ServiceTestFixture : IDisposable
         _rootTestScope?.Dispose();
         _serviceProvider?.Dispose();
 
-        _keepAliveConnection?.Dispose();
-
-        // Clean up the temp database file
-        try
-        {
-            if (File.Exists(_databaseFilePath))
-            {
-                File.Delete(_databaseFilePath);
-            }
-        }
-        catch
-        {
-            // Best effort cleanup - file may be locked
-        }
+        _database.Dispose();
 
         GC.SuppressFinalize(this);
     }
+
+    private static TestDatabase CreateDefaultDatabase() => Environment.GetEnvironmentVariable(DatabaseVariable)?.ToLowerInvariant() switch
+    {
+        null or "" or "sqlite" => new SqliteTestDatabase(),
+        "sqlserver" => new SqlServerTestDatabase(),
+        var other => throw new InvalidOperationException($"{DatabaseVariable} must be 'sqlite' or 'sqlserver', not '{other}'.")
+    };
 
     private sealed class FixtureOrderGroupingStrategyResolver(IServiceScopeFactory scopeFactory)
         : IOrderGroupingStrategyResolver, IDisposable

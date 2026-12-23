@@ -151,10 +151,9 @@ public class AuditBatchB39aTestHarnessAndConcurrencyTests
     [Fact]
     public async Task S14_05_GiftCardService_ConcurrentReloadAndRedeem_PreservesExactFinalBalance()
     {
-        // Parallel Task.Run callers cannot produce a lost update here: the harness opens each scope's SQLite
-        // transaction eagerly, so the callers are fully serialised and the old form of this test passed even with
-        // the card locks and the ConcurrencyStamp retry removed. A lost update needs another writer to commit
-        // between this call's load and its save. A competing write issued on the same connection inside the save
+        // Parallel Task.Run callers cannot produce a lost update here: the card lock and the SQLite write lock run
+        // them one after another, so they never reach the ConcurrencyStamp retry. A lost update needs another
+        // writer to commit between this call's load and its save. A competing write issued on the same connection inside the save
         // would be rolled back together with the failed attempt (leaving the same final balance with or without the
         // stamp check), so the competitor commits first through its own connection and the service's first tracked
         // load is handed the pre-competitor snapshot (balance + stamp): exactly what a stale read observes.

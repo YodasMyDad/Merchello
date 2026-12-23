@@ -1618,6 +1618,7 @@ public class FulfilmentService(
     /// <summary>
     /// Gets orders that are ready for retry based on retry count and delay.
     /// </summary>
+    [CrossStoreQuery("FulfilmentRetryJob retries the orders of every store, each one inside the scope of its own store.")]
     public async Task<IReadOnlyList<Order>> GetOrdersReadyForRetryAsync(CancellationToken cancellationToken = default)
     {
         var now = DateTime.UtcNow;

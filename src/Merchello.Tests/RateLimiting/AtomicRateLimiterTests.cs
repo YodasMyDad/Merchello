@@ -165,24 +165,42 @@ public class AtomicRateLimiterTests : IDisposable
     [Fact]
     public async Task TryAcquire_AfterWindowExpires_ShouldResetCount()
     {
-        // Arrange
+        // One attempt uses up the limit. Longer waits than this change nothing, so a busy machine cannot fail the test.
+        // That more attempts are blocked before the window ends is checked below, with a clock of its own.
         var key = "test-key-8";
-        var maxAttempts = 2;
-        var window = TimeSpan.FromMilliseconds(100); // Short window for test
+        var window = TimeSpan.FromMilliseconds(50);
+        _rateLimiter.TryAcquire(key, maxAttempts: 1, window).IsAllowed.ShouldBeTrue();
 
-        // Exhaust the limit
-        _rateLimiter.TryAcquire(key, maxAttempts, window);
-        _rateLimiter.TryAcquire(key, maxAttempts, window);
-        var blockedResult = _rateLimiter.TryAcquire(key, maxAttempts, window);
-        blockedResult.IsAllowed.ShouldBeFalse();
+        // An attempt also counts, less and less, in the window after its own.
+        for (var bothWindowsEnd = DateTime.UtcNow + (2 * window); DateTime.UtcNow < bothWindowsEnd;)
+        {
+            await Task.Delay(window);
+        }
 
-        // Act - wait for window to expire
-        await Task.Delay(150);
-
-        // Assert - should be allowed again
-        var afterExpiryResult = _rateLimiter.TryAcquire(key, maxAttempts, window);
+        var afterExpiryResult = _rateLimiter.TryAcquire(key, maxAttempts: 1, window);
         afterExpiryResult.IsAllowed.ShouldBeTrue();
         afterExpiryResult.CurrentCount.ShouldBe(1);
+    }
+
+    [Fact]
+    public void Bucket_BlocksUntilItsWindowEnds_AndThenCountsAgain()
+    {
+        const int maxAttempts = 2;
+        var window = TimeSpan.FromMinutes(1);
+        var start = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var bucket = new RateLimitBucket(start, window, maxAttempts);
+
+        CountAt(start).ShouldBe(2);
+        CountAt(start).ShouldBeGreaterThan(maxAttempts);
+        CountAt(start + window - TimeSpan.FromTicks(1)).ShouldBeGreaterThan(maxAttempts);
+        CountAt(start + (1.5 * window)).ShouldBe(2); // Half of the two earlier attempts, and this one.
+        CountAt(start + (4 * window)).ShouldBe(1);
+
+        int CountAt(DateTime now)
+        {
+            bucket.TryIncrementAndGet(now, window, maxAttempts, out var count, out _).ShouldBeTrue();
+            return count;
+        }
     }
 
     [Fact]

@@ -998,7 +998,7 @@ public class FulfilmentServiceTests
         // Act
         var results = await Task.WhenAll(
             Enumerable.Range(0, 12)
-                .Select(_ => service.TryLogWebhookAsync(config.Id, "msg-concurrent", "shipment.created", "{}")));
+                .Select(_ => Task.Run(() => service.TryLogWebhookAsync(config.Id, "msg-concurrent", "shipment.created", "{}"))));
 
         // Assert
         results.Count(x => x).ShouldBe(1);

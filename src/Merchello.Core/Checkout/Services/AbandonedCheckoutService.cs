@@ -2698,6 +2698,7 @@ public class AbandonedCheckoutService(
         return EvaluateRecoverySuppressionReason(checkout, abandonedSettings, hasEmailOptOut, matchedCustomers);
     }
 
+    [CrossStoreQuery("An opt-out from recovery emails in one store counts in every store. It can only stop an email of the current store's checkouts.")]
     private async Task<(HashSet<string> UnsubscribedEmails, List<CustomerMarketingSnapshot> CustomerStates)>
         LoadSuppressionContextForCheckoutsAsync(IReadOnlyCollection<AbandonedCheckout> checkouts, CancellationToken ct)
     {

@@ -1012,17 +1012,19 @@ public class AuditBatchB22FulfilmentAndShipmentConcurrencyTests : IClassFixture<
             CancellationToken cancellationToken = default)
         {
             if (!Fired &&
-                command.CommandText.StartsWith("UPDATE \"merchelloShipments\"", StringComparison.Ordinal) &&
-                command.CommandText.Contains("\"Status\" =", StringComparison.Ordinal))
+                command.CommandText.StartsWith("UPDATE", StringComparison.Ordinal) &&
+                command.CommandText.Contains("merchelloShipments", StringComparison.Ordinal) &&
+                (command.CommandText.Contains("\"Status\" =", StringComparison.Ordinal) ||
+                 command.CommandText.Contains("[Status] =", StringComparison.Ordinal)))
             {
                 Fired = true;
                 await using var competing = command.Connection!.CreateCommand();
                 competing.Transaction = command.Transaction;
                 competing.CommandText =
-                    "UPDATE \"merchelloShipments\" SET \"Status\" = $status, \"RowVersion\" = $rowVersion WHERE \"Id\" = $id";
-                AddParameter(competing, "$status", (int)ShipmentStatus.Cancelled);
-                AddParameter(competing, "$rowVersion", Guid.NewGuid().ToByteArray());
-                AddParameter(competing, "$id", shipmentId.ToString().ToUpperInvariant());
+                    "UPDATE \"merchelloShipments\" SET \"Status\" = @status, \"RowVersion\" = @rowVersion WHERE \"Id\" = @id";
+                AddParameter(competing, "@status", (int)ShipmentStatus.Cancelled);
+                AddParameter(competing, "@rowVersion", Guid.NewGuid().ToByteArray());
+                AddParameter(competing, "@id", shipmentId.ToString().ToUpperInvariant());
                 (await competing.ExecuteNonQueryAsync(cancellationToken)).ShouldBe(1);
             }
 

@@ -9,6 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio">
@@ -22,7 +23,9 @@
     <PackageReference Include="Moq" />
     <PackageReference Include="Shouldly" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
+    <PackageReference Include="Umbraco.Cms.Persistence.EFCore.Sqlite" />
     <PackageReference Include="Umbraco.Cms.Persistence.Sqlite" />
+    <PackageReference Include="Umbraco.Cms.Persistence.SqlServer" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
     <PackageReference Include="Umbraco.Automate.Testing" />
     <PackageReference Include="Umbraco.Cms.Search.Provider.Examine" />

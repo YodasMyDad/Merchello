@@ -1020,8 +1020,14 @@ public class FinancialReportingService(
                 Dictionary<Guid, string> marketNames = [];
                 if (parameters.Dimension == SalesDimension.Market)
                 {
+                    var marketIds = invoices.Select(i => i.MarketId)
+                        .Concat(priorRefundedInvoices.Select(i => i.MarketId))
+                        .OfType<Guid>()
+                        .Distinct()
+                        .ToList();
                     var markets = await db.Markets
                         .AsNoTracking()
+                        .Where(m => marketIds.Contains(m.Id))
                         .Select(m => new { m.Id, m.Name })
                         .ToListAsync(cancellationToken);
                     marketNames = markets.ToDictionary(m => m.Id, m => m.Name);

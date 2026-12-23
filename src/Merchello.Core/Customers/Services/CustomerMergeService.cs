@@ -235,6 +235,7 @@ public class CustomerMergeService(
     }
 
     /// <inheritdoc />
+    [CrossStoreQuery("Customers are shared: a merge moves the email deliveries of every store. CustomersApiController.MergeCustomers refuses users and API keys limited to some stores, and no delivery is returned.")]
     public async Task<CrudResult<CustomerMergeResultDto>> MergeAsync(
         MergeCustomersParameters parameters,
         CancellationToken ct = default)

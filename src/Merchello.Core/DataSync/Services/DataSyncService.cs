@@ -1047,6 +1047,7 @@ public class DataSyncService(
         return result;
     }
 
+    [CrossStoreQuery("Stock is shared: a revert must see the later imports of every store, or it would overwrite their stock levels. Only a count reaches the caller.")]
     public async Task<CrudResult<DataSyncRunDto>> RevertRunAsync(Guid runId, CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<DataSyncRunDto>();

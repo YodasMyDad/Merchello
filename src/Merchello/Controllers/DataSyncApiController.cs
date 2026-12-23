@@ -1,4 +1,5 @@
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Authorization.Services.Interfaces;
 using Merchello.Core.Authorization;
 using Merchello.Core.DataSync.Dtos;
@@ -543,6 +544,7 @@ public class DataSyncApiController(
     [ProducesResponseType<DataSyncMappingPresetDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [WithoutGlobalAuthorization("A preset belongs to one store: DataSyncService keeps the store in the stored name and only finds presets of the current store.")]
     public async Task<IActionResult> SavePreset(
         [FromBody] SaveDataSyncMappingPresetDto request,
         CancellationToken cancellationToken = default)
@@ -560,6 +562,7 @@ public class DataSyncApiController(
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [WithoutGlobalAuthorization("A preset belongs to one store: DataSyncService keeps the store in the stored name and only finds presets of the current store.")]
     public async Task<IActionResult> DeletePreset(Guid presetId, CancellationToken cancellationToken = default)
     {
         if (!HasAnyDataSyncWritePermission())
