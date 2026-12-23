@@ -1,7 +1,12 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
+using Merchello.Core.Payments.Models;
+using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shipping.Models;
 using Merchello.Core.Upsells.Services;
 using Microsoft.EntityFrameworkCore;
 
@@ -18,6 +23,14 @@ internal static class OrderHoldState
     /// </summary>
     public const string PlacedByKey = "HoldPlacedBy";
 
+    // Together with the owner these describe one hold, and go away with it.
+    private const string PlacedAtKey = "HoldPlacedAtUtc";
+    private const string PreviousStatusKey = "HoldPreviousStatus";
+    private const string ReasonKey = "HoldReason";
+    private const string StaffNameKey = "HoldStaffName";
+
+    private static readonly string[] RecordKeys = [PlacedByKey, PlacedAtKey, PreviousStatusKey, ReasonKey, StaffNameKey];
+
     // Written by fulfilment status updates since before holds had an owner.
     private const string ProviderStatusDateKey = "Fulfilment:StatusUpdatedAt";
 
@@ -25,8 +38,20 @@ internal static class OrderHoldState
     /// Sets the status together with its hold record. Every write that can place or end a hold must go through here, so
     /// a new hold never inherits an old owner. Everything else stored next to the record is left as it is.
     /// </summary>
-    public static void SetStatus(Order order, OrderStatus status, OrderHoldOwner holdOwner = OrderHoldOwner.Staff)
+    /// <param name="order">The order to change.</param>
+    /// <param name="status">The new status.</param>
+    /// <param name="holdOwner">Who owns the hold, when the status is <see cref="OrderStatus.OnHold"/>.</param>
+    /// <param name="details">
+    /// Given when somebody asks for a hold, also on an order that is already held: it then counts as a new hold. Without
+    /// it, an owner that reports its own hold again changes nothing.
+    /// </param>
+    public static void SetStatus(
+        Order order,
+        OrderStatus status,
+        OrderHoldOwner holdOwner = OrderHoldOwner.Staff,
+        OrderHoldDetails? details = null)
     {
+        var previousStatus = order.Status;
         order.Status = status;
 
         // Data that is not a JSON object belongs to something else and has no room for a record. Such a hold counts as staff's.
@@ -37,15 +62,144 @@ internal static class OrderHoldState
 
         if (status == OrderStatus.OnHold)
         {
+            var wasOnHold = previousStatus == OrderStatus.OnHold;
+            if (wasOnHold && details == null && ReadRecord(order) == holdOwner)
+            {
+                return;
+            }
+
             data[PlacedByKey] = holdOwner.ToString();
+            data[PlacedAtKey] = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+            SetOrRemove(data, ReasonKey, details?.Reason);
+            SetOrRemove(data, StaffNameKey, details?.StaffName);
+            if (!wasOnHold)
+            {
+                data[PreviousStatusKey] = previousStatus.ToString();
+            }
         }
-        else if (!data.Remove(PlacedByKey))
+        else if (RecordKeys.Count(data.Remove) == 0)
         {
             return;
         }
 
         order.ProtectedExtendedDataJson = data.Count == 0 ? null : data.ToJsonString();
     }
+
+    /// <summary>
+    /// Identifies the hold an order is on. Empty for a hold from before the record existed.
+    /// </summary>
+    public static string GetVersion(Order order) => ReadValue(order, PlacedAtKey) ?? string.Empty;
+
+    /// <summary>
+    /// When the hold was placed (UTC), when it is known.
+    /// </summary>
+    public static DateTime? GetPlacedAtUtc(Order order) =>
+        DateTime.TryParse(
+            ReadValue(order, PlacedAtKey),
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.RoundtripKind,
+            out var placedAtUtc)
+            ? placedAtUtc
+            : null;
+
+    /// <summary>
+    /// The reason given for the hold and who placed it by hand, when they are known.
+    /// </summary>
+    public static OrderHoldDetails GetDetails(Order order) => new(ReadValue(order, ReasonKey), ReadValue(order, StaffNameKey));
+
+    /// <summary>
+    /// Whether the order still waited for stock when it was held, or holds no stock because a late payment reopened it.
+    /// Needs the line items, and <see cref="Order.Invoice"/> for a hold from before the record existed.
+    /// </summary>
+    public static bool IsWaitingForStock(Order order)
+    {
+        if (UnreservedStock.Has(order))
+        {
+            return true;
+        }
+
+        // These lines may have got their stock in the meantime. Backorder promotion checks that right after the release,
+        // so waiting is the safe answer.
+        return GetPreviousStatus(order) is { } previousStatus and not OrderStatus.Cancelled
+            ? previousStatus == OrderStatus.AwaitingStock
+            : order.LineItems?.Any(li => li.GetIsBackorder()) == true;
+    }
+
+    /// <summary>
+    /// The status an order on hold returns to. It follows from what happened to the order, also during the hold, because
+    /// shipments and provider updates are still recorded then. Needs the line items, shipments and
+    /// <see cref="Order.Invoice"/> loaded.
+    /// </summary>
+    public static OrderStatus GetReleaseStatus(Order order)
+    {
+        var previousStatus = GetPreviousStatus(order);
+        var shipments = (order.Shipments ?? []).Where(s => s.Status != ShipmentStatus.Cancelled).ToList();
+        var ordered = (order.LineItems ?? []).Where(IsShippable).Sum(li => li.Quantity);
+        var shipped = shipments
+            .Where(s => s.Status is ShipmentStatus.Shipped or ShipmentStatus.Delivered or ShipmentStatus.PickedUp)
+            .SelectMany(s => s.LineItems ?? [])
+            .Where(IsShippable)
+            .Sum(li => li.Quantity);
+
+        // A provider can report "shipped" without a shipment. Then the date and the earlier status are all there is.
+        var hasNoShipments = (order.Shipments ?? []).Count == 0;
+        if ((ordered > 0 && shipped >= ordered) ||
+            (hasNoShipments && (order.ShippedDate != null || previousStatus == OrderStatus.Shipped)))
+        {
+            return shipments.Count > 0 &&
+                   shipments.All(s => s.Status is ShipmentStatus.Delivered or ShipmentStatus.PickedUp)
+                ? OrderStatus.Completed
+                : OrderStatus.Shipped;
+        }
+
+        if (shipped > 0 || (hasNoShipments && previousStatus == OrderStatus.PartiallyShipped))
+        {
+            return OrderStatus.PartiallyShipped;
+        }
+
+        // The provider already has the order, or somebody is packing it. ReadyToFulfill would send it a second time.
+        if (!string.IsNullOrWhiteSpace(order.FulfilmentProviderReference) ||
+            shipments.Count > 0 ||
+            (previousStatus == OrderStatus.Processing && string.IsNullOrWhiteSpace(order.FulfilmentErrorMessage)))
+        {
+            return OrderStatus.Processing;
+        }
+
+        return IsWaitingForStock(order) ? OrderStatus.AwaitingStock : OrderStatus.ReadyToFulfill;
+    }
+
+    // Before the record existed, only a post-purchase window kept the status an order had before its hold.
+    private static OrderStatus? GetPreviousStatus(Order order)
+    {
+        if (Enum.TryParse<OrderStatus>(ReadValue(order, PreviousStatusKey), out var recorded))
+        {
+            return recorded;
+        }
+
+        return order.Invoice != null &&
+               PostPurchaseInvoiceState.ReadHeldOrders(order.Invoice.ExtendedData).TryGetValue(order.Id, out var beforeWindow)
+            ? beforeWindow
+            : null;
+    }
+
+    private static bool IsShippable(LineItem lineItem) =>
+        lineItem.LineItemType is LineItemType.Product or LineItemType.Custom &&
+        !(lineItem.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsDigital, out var isDigital) &&
+          isDigital.UnwrapJsonElement() is true or "true" or "True");
+
+    private static void SetOrRemove(JsonObject data, string key, string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            data.Remove(key);
+        }
+        else
+        {
+            data[key] = value;
+        }
+    }
+
+    private static string? ReadValue(Order order, string key) => ReadProtectedData(order)?[key]?.ToString();
 
     /// <summary>
     /// Whether <paramref name="releasedBy"/> may end the hold the order is on. A provider that reports progress may also
@@ -76,18 +230,15 @@ internal static class OrderHoldState
         }
 
         // The dispute handler takes the hold over. This covers the moment before it runs, or a failure in it.
-        return !await HasOpenDisputeAsync(db, order.InvoiceId, ct);
+        return !await GetPaymentsPastLocks(db, order.InvoiceId).AnyAsync(p => p.IsDisputed, ct);
     }
 
     // The caller holds the invoice row here, and a new payment waits for that row while its own is locked. Waiting for
     // the payment would deadlock on SQL Server, so read past the lock. A dispute that is still being saved counts too.
-    private static Task<bool> HasOpenDisputeAsync(MerchelloDbContext db, Guid invoiceId, CancellationToken ct)
-    {
-        var payments = OrderRowLock.IsSqlServer(db)
+    internal static IQueryable<Payment> GetPaymentsPastLocks(MerchelloDbContext db, Guid invoiceId) =>
+        OrderRowLock.IsSqlServer(db)
             ? db.Payments.FromSql($"SELECT * FROM [merchelloPayments] WITH (NOLOCK) WHERE [InvoiceId] = {invoiceId}")
             : db.Payments.Where(p => p.InvoiceId == invoiceId);
-        return payments.AnyAsync(p => p.IsDisputed, ct);
-    }
 
     /// <summary>
     /// Who owns the hold of an order that is <see cref="OrderStatus.OnHold"/>. Needs <see cref="Order.Invoice"/> loaded.
@@ -119,7 +270,7 @@ internal static class OrderHoldState
             : IsUnrecordedPostPurchaseHold(order));
 
     private static OrderHoldOwner? ReadRecord(Order order) =>
-        Enum.TryParse<OrderHoldOwner>(ReadProtectedData(order)?[PlacedByKey]?.ToString(), ignoreCase: true, out var owner)
+        Enum.TryParse<OrderHoldOwner>(ReadValue(order, PlacedByKey), ignoreCase: true, out var owner)
             ? owner
             : null;
 

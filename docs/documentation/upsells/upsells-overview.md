@@ -107,7 +107,7 @@ The order stays `OnHold` with a staff note until the gateway reports the outcome
 
 - **Payment settles:** the item is added and the order is released. If the item no longer costs exactly what was paid, the order total was changed in the meantime, or the order can't be edited any more, the order stays as it is and a staff note asks you to check it, then add the item or refund the payment.
 - **Payment fails:** the order is released without the item.
-- **A failure is reported that may be about another payment:** nothing changes, because clearing the wrong payment could charge the shopper twice. A staff note asks you to check the payment in the gateway. If it failed, use **Release hold** on the order.
+- **A failure is reported that may be about another payment:** nothing changes, because clearing the wrong payment could charge the shopper twice. A staff note asks you to check the payment in the gateway. If it failed, use [**Release hold**](../orders/order-holds.md) on the order.
 - **No outcome arrives:** check the payment in the gateway, then use **Release hold** on the order. If the payment settles later, the item is still added when the order allows it, or a staff note asks you to check the order. If you sell the item by hand instead, by adding it to the order and taking a new payment, that payment is not mistaken for the first one.
 
 ## Analytics Event Tracking

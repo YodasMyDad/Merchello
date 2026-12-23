@@ -117,4 +117,14 @@ public class FulfillmentOrderDto
     /// Optional merchant-defined custom order sub-status badge hex color.
     /// </summary>
     public string? CustomOrderStatusColorHex { get; set; }
+
+    /// <summary>
+    /// Why the order is on hold and what releasing it does. Null when it is not on hold. Only filled on the order detail.
+    /// </summary>
+    public OrderHoldDto? Hold { get; set; }
+
+    /// <summary>
+    /// Whether staff can put this order on hold. Also true for a hold that would otherwise end by itself.
+    /// </summary>
+    public bool CanPlaceHold { get; set; }
 }

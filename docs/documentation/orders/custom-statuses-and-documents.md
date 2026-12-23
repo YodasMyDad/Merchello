@@ -23,6 +23,12 @@ flowchart LR
 3. Optionally bind a **Trigger Email Topic** or **Trigger Webhook Topic** (`order.custom_status_changed` / `OrderCustomStatusChangedNotification`).
 4. Assign sub-statuses inline on Order Detail or automate them via the `Set Order Custom Status` action in **Umbraco Automate** ([Automation Triggers](../automation/triggers.md)).
 
+**A custom status is a label.** If it stands for another core status than the order has, Order Detail asks whether to **change the order status too** or **change the label only**. Stock, emails, webhooks and fulfilment only follow the core status. The bulk action on the orders list always changes both. In the API, `syncMappedOrderStatus` is `false` unless you set it.
+
+**An order on hold stays on hold.** It only gets the label, also in the bulk action, an automation or an API call that asks for more. Use [**Release hold**](order-holds.md) to let the order go on. A custom status that stands for `Cancelled` still cancels the order. The bulk action says how many orders stayed on hold, and `PUT /orders/{orderId}/custom-status` returns `orderStayedOnHold: true`.
+
+The name of a custom status and the reason you give for it are for staff. They are on the timeline, but not in the customer's order status email. The `order.custom_status_changed` webhook does contain both, because it goes to your own systems. Do not point it at a system that shows them to customers.
+
 <div class="merch-gallery" markdown="1">
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">

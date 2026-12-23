@@ -183,6 +183,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<StockReleasedNotification, Core.BackInStock.Handlers.BackInStockTriggerHandler>();
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, BackorderPromotionHandler>();
         builder.AddNotificationAsyncHandler<PaymentCapturedNotification, BackorderPromotionHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Aggregate.InvoiceAggregateChangedNotification, BackorderPromotionHandler>();
         builder.AddNotificationAsyncHandler<StockAdjustedNotification, SmartCollectionSyncNotificationHandler>();
         builder.AddNotificationAsyncHandler<StockReservedNotification, SmartCollectionSyncNotificationHandler>();
         builder.AddNotificationAsyncHandler<StockAllocatedNotification, SmartCollectionSyncNotificationHandler>();

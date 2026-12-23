@@ -893,6 +893,7 @@ public class OrderOpsService(
                 : null;
 
             var updatedOrders = 0;
+            var stayedOnHold = false;
             string? firstError = null;
 
             foreach (var order in eligibleOrders)
@@ -907,6 +908,8 @@ public class OrderOpsService(
                 if (assignResult.Success)
                 {
                     updatedOrders++;
+                    stayedOnHold |= parameters.SyncMappedOrderStatus &&
+                                    assignResult.ResultObject?.IsHeldDespiteCustomStatus() == true;
                 }
                 else
                 {
@@ -919,11 +922,13 @@ public class OrderOpsService(
             if (updatedOrders > 0 && firstError == null)
             {
                 response.SucceededCount++;
+                response.StayedOnHoldCount += stayedOnHold ? 1 : 0;
                 response.Items.Add(new BulkOrderActionItemResultDto
                 {
                     InvoiceId = invoice.Id,
                     InvoiceNumber = invoice.InvoiceNumber,
-                    Succeeded = true
+                    Succeeded = true,
+                    StayedOnHold = stayedOnHold
                 });
             }
             else
@@ -934,6 +939,7 @@ public class OrderOpsService(
                     InvoiceId = invoice.Id,
                     InvoiceNumber = invoice.InvoiceNumber,
                     Succeeded = false,
+                    StayedOnHold = stayedOnHold,
                     Message = firstError ?? "Failed to assign custom status."
                 });
             }

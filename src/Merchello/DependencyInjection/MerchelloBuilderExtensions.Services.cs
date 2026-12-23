@@ -290,6 +290,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<IOrderExportRenderer, DefaultOrderExportRenderer>();
         builder.Services.AddScoped<IInvoiceEditService, InvoiceEditService>();
         builder.Services.AddScoped<IOrderOpsService, OrderOpsService>();
+        builder.Services.AddScoped<IOrderHoldService, OrderHoldService>();
         builder.Services.AddScoped<IInvoiceReminderService, InvoiceReminderService>();
         builder.Services.AddScoped<IUnpaidInvoiceExpirationService, UnpaidInvoiceExpirationService>();
         builder.Services.AddScoped<ILineItemService, LineItemService>();

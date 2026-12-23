@@ -1,5 +1,9 @@
 {
   "merchelloOrders": {
+    "holdSourceFulfilmentProvider": "The fulfillment provider put it on hold. The hold normally ends when they report progress.",
+    "putOnHoldInfo": "The order waits until somebody releases it. Until then it is not sent to a fulfillment provider, no shipment can be created and its downloads are blocked.",
+    "customStatusChangeInfo": "If you change it, stock, emails, webhooks and fulfillment follow the new order status.",
+    "customStatusCancelInfo": "If you change it, the order is canceled and its stock is released. No money is paid back.",
     "statusFulfilmentFailed": "Fulfillment Failed",
     "searchPlaceholder": "Search orders by invoice #, name, ZIP / postal code, or email...",
     "invoiceCancelledHeadline": "Invoice Canceled",

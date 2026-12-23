@@ -11,7 +11,7 @@ namespace Merchello.Core.Payments.Handlers;
 
 /// <summary>
 /// Automatically places unshipped orders OnHold when a chargeback/dispute is opened on a payment,
-/// preventing further fulfilment until the dispute is reviewed.
+/// preventing further fulfilment until the dispute is reviewed. Only staff see why.
 /// </summary>
 [NotificationHandlerPriority(1600)]
 public class PaymentDisputeOrderHoldHandler(
@@ -47,7 +47,8 @@ public class PaymentDisputeOrderHoldHandler(
                     {
                         OrderId = order.Id,
                         NewStatus = OrderStatus.OnHold,
-                        Reason = reason
+                        // Shown with the hold. The timeline already says that a dispute was opened.
+                        HoldDetails = new OrderHoldDetails(reason, StaffName: null)
                     },
                     cancellationToken);
 

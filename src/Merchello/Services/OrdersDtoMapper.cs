@@ -740,7 +740,8 @@ public class OrdersDtoMapper(
             CustomOrderStatusId = order.CustomOrderStatusId,
             CustomOrderStatusAlias = order.CustomOrderStatus?.Alias,
             CustomOrderStatusName = order.CustomOrderStatus?.Name,
-            CustomOrderStatusColorHex = order.CustomOrderStatus?.ColorHex
+            CustomOrderStatusColorHex = order.CustomOrderStatus?.ColorHex,
+            CanPlaceHold = !invoiceIsCancelled && order.CanBePutOnHold()
         };
     }
 

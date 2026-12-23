@@ -22,7 +22,14 @@ public class AssignCustomOrderStatusDto
 
     /// <summary>
     /// When true and a custom status is assigned, also updates the order's core <see cref="Models.OrderStatus"/>
-    /// to <see cref="Models.CustomOrderStatus.MappedOrderStatus"/>.
+    /// to <see cref="Models.CustomOrderStatus.MappedOrderStatus"/>. An order on hold keeps its hold, unless the custom
+    /// status stands for cancelled: <see cref="CustomOrderStatusDto.OrderStayedOnHold"/> is true then.
     /// </summary>
     public bool SyncMappedOrderStatus { get; set; }
+
+    /// <summary>
+    /// Optional order status the person saw. With <see cref="SyncMappedOrderStatus"/>, nothing changes when the order has
+    /// another status by now, so an old page cannot end a hold it never showed.
+    /// </summary>
+    public Models.OrderStatus? ExpectedOrderStatus { get; set; }
 }

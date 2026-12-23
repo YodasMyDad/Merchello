@@ -271,9 +271,9 @@ public class UnpaidInvoiceExpirationService(
 
                         foreach (var order in activeOrders)
                         {
-                            foreach (var lineItem in (order.LineItems ?? []).Where(li => li.ProductId.HasValue && li.Quantity > 0 && !IsDigitalLineItem(li)))
+                            foreach (var item in await InvoiceService.CollectOrderStockReleasesAsync(db, order, cancellationToken))
                             {
-                                invoiceStockReleases.Add((invoice.Id, order.Id, lineItem.Id, lineItem.ProductId!.Value, order.WarehouseId, lineItem.Quantity));
+                                invoiceStockReleases.Add((invoice.Id, order.Id, item.LineItemId, item.ProductId, item.WarehouseId, item.Quantity));
                             }
 
                             var oldStatus = order.Status;
@@ -551,21 +551,5 @@ public class UnpaidInvoiceExpirationService(
         }
 
         return nowUtc - initiatedUtc < PendingAsyncPaymentMaxAge;
-    }
-
-    private static bool IsDigitalLineItem(LineItem lineItem)
-    {
-        if (!lineItem.ExtendedData.TryGetValue("IsDigital", out var value))
-        {
-            return false;
-        }
-
-        var unwrapped = value.UnwrapJsonElement();
-        return unwrapped switch
-        {
-            bool b => b,
-            string s => bool.TryParse(s, out var parsed) && parsed,
-            _ => false
-        };
     }
 }

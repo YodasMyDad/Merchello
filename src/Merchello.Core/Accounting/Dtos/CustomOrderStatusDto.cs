@@ -19,4 +19,10 @@ public class CustomOrderStatusDto
     public string? TriggerWebhookTopic { get; set; }
     public DateTime DateCreated { get; set; }
     public DateTime DateUpdated { get; set; }
+
+    /// <summary>
+    /// Only set by an assignment that asked to change the order status too: true when the order was on hold, so that
+    /// only the label changed.
+    /// </summary>
+    public bool? OrderStayedOnHold { get; set; }
 }

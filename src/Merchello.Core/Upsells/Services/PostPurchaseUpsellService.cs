@@ -98,7 +98,6 @@ public class PostPurchaseUpsellService(
     private const string PostPurchaseWindowEndsKey = "PostPurchaseWindowEndsUtc";
     private const string PostPurchaseProviderAliasKey = "PostPurchaseProviderAlias";
     private const string PostPurchaseSavedMethodIdKey = "PostPurchaseSavedMethodId";
-    private const string PostPurchaseNeedsReviewKey = "PostPurchaseNeedsReview";
     private const string PostPurchasePendingVaultProviderKey = "PostPurchasePendingVaultProvider";
     private const string PendingChargeMessage =
         "The payment for your extra item is still being processed. We will add the item to your order once it goes through. Please do not pay again.";
@@ -302,7 +301,7 @@ public class PostPurchaseUpsellService(
                 OrderId = order.Id,
                 NewStatus = OrderStatus.OnHold,
                 ExpectedCurrentStatus = order.Status,
-                Reason = "Post-purchase upsell window active",
+                InternalReason = "Post-purchase upsell window active",
                 RequestedBy = OrderHoldOwner.PostPurchase,
             }, ct);
 
@@ -1077,7 +1076,7 @@ public class PostPurchaseUpsellService(
         await UpdateInvoiceExtendedDataAsync(invoice.Id, data =>
         {
             data.Remove(PostPurchaseInvoiceState.PendingChargeKey);
-            data[PostPurchaseNeedsReviewKey] = true;
+            data[PostPurchaseInvoiceState.NeedsReviewKey] = true;
         }, ct);
 
         var preEditOrderIds = (invoice.Orders ?? []).Select(o => o.Id).ToHashSet();
@@ -1114,7 +1113,7 @@ public class PostPurchaseUpsellService(
             return;
         }
 
-        await UpdateInvoiceExtendedDataAsync(invoice.Id, data => data.Remove(PostPurchaseNeedsReviewKey), ct);
+        await UpdateInvoiceExtendedDataAsync(invoice.Id, data => data.Remove(PostPurchaseInvoiceState.NeedsReviewKey), ct);
         await CompleteAddedItemAsync(invoice, preEditOrderIds, charge.UpsellRuleId, charge.ProductId, analyticsAmount);
     }
 
@@ -1355,7 +1354,7 @@ public class PostPurchaseUpsellService(
                 OrderId = orderId,
                 NewStatus = originalStatus,
                 ExpectedCurrentStatus = OrderStatus.OnHold,
-                Reason = reason,
+                InternalReason = reason,
                 RequestedBy = OrderHoldOwner.PostPurchase,
             }, ct);
 
@@ -1418,7 +1417,7 @@ public class PostPurchaseUpsellService(
                 data.Remove(PostPurchaseEligibleKey);
                 data.Remove(PostPurchaseWindowEndsKey);
                 data.Remove(PostPurchasePendingVaultProviderKey);
-                data[PostPurchaseNeedsReviewKey] = true;
+                data[PostPurchaseInvoiceState.NeedsReviewKey] = true;
             }, ct);
         }
         catch (Exception ex)
@@ -1483,7 +1482,7 @@ public class PostPurchaseUpsellService(
                     {
                         OrderId = newOrder.Id,
                         NewStatus = OrderStatus.Completed,
-                        Reason = "Digital post-purchase upsell order auto-completed"
+                        InternalReason = "Digital post-purchase upsell order auto-completed"
                     }, ct);
                     continue;
                 }
@@ -1492,7 +1491,7 @@ public class PostPurchaseUpsellService(
                 {
                     OrderId = newOrder.Id,
                     NewStatus = OrderStatus.ReadyToFulfill,
-                    Reason = "Post-purchase upsell order ready for fulfillment"
+                    InternalReason = "Post-purchase upsell order ready for fulfillment"
                 }, ct);
 
                 if (readyResult.Success &&
@@ -2449,9 +2448,7 @@ public class PostPurchaseUpsellService(
          Convert.ToBoolean(eligible.UnwrapJsonElement(), CultureInfo.InvariantCulture));
 
     private static bool IsFlaggedForManualReview(Invoice invoice) =>
-        invoice.ExtendedData.TryGetValue(PostPurchaseNeedsReviewKey, out var flag) &&
-        flag != null &&
-        Convert.ToBoolean(flag.UnwrapJsonElement(), CultureInfo.InvariantCulture);
+        PostPurchaseInvoiceState.NeedsReview(invoice.ExtendedData);
 
     private static bool TryGetPostPurchaseWindowEnd(Invoice invoice, out DateTime endsAt)
     {

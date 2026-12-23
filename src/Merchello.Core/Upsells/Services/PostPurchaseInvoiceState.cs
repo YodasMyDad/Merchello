@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services;
@@ -16,6 +17,7 @@ internal static class PostPurchaseInvoiceState
     public const string HeldOrdersKey = "PostPurchaseOriginalOrderStatus";
     public const string EligibleKey = "PostPurchaseEligible";
     public const string PendingChargeKey = "PostPurchasePendingCharge";
+    public const string NeedsReviewKey = "PostPurchaseNeedsReview";
     public const string EarlyFailuresKey = "PostPurchaseEarlyChargeFailures";
 
     private const int MaxEarlyFailures = 5;
@@ -36,6 +38,14 @@ internal static class PostPurchaseInvoiceState
 
         extendedData[HeldOrdersKey] = JsonSerializer.Serialize(heldOrders);
     }
+
+    /// <summary>
+    /// Whether money was taken for an offer although the item is not on the order.
+    /// </summary>
+    public static bool NeedsReview(Dictionary<string, object> extendedData) =>
+        extendedData.TryGetValue(NeedsReviewKey, out var flag) &&
+        flag != null &&
+        Convert.ToBoolean(flag.UnwrapJsonElement(), CultureInfo.InvariantCulture);
 
     public static PostPurchasePendingCharge? ReadPendingCharge(Dictionary<string, object> extendedData) =>
         ReadJson<PostPurchasePendingCharge>(extendedData, PendingChargeKey);

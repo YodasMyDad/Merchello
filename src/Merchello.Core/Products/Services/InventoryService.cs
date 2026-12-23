@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications.Interfaces;
@@ -103,6 +104,50 @@ public class InventoryService(
                 Quantity = kvp.Value
             })
             .ToList();
+    }
+
+    /// <summary>
+    /// Reserves items nobody else has reserved, all of them or none, never from backorder capacity. The caller holds the
+    /// stock locks, runs this in its write scope and saves it together with its own change.
+    /// </summary>
+    /// <returns>The changed stock, or null when it is not enough.</returns>
+    internal static async Task<IReadOnlyList<ProductWarehouse>?> ReserveFreeStockAsync(
+        MerchelloDbContext db,
+        InventoryMovementFactory movementFactory,
+        Guid orderId,
+        Guid warehouseId,
+        IReadOnlyDictionary<Guid, int> needed,
+        CancellationToken cancellationToken)
+    {
+        var productIds = needed.Keys.ToList();
+        var stock = await db.ProductWarehouses
+            .Where(pw => pw.WarehouseId == warehouseId && productIds.Contains(pw.ProductId))
+            .ToDictionaryAsync(pw => pw.ProductId, cancellationToken);
+        if (!OrderStock.CanReserve(needed, stock))
+        {
+            return null;
+        }
+
+        var reserved = stock.Values.Where(pw => pw.TrackStock).ToList();
+        foreach (var row in reserved)
+        {
+            var reservedBefore = row.ReservedStock;
+            row.ReservedStock += needed[row.ProductId];
+            db.InventoryMovements.Add(movementFactory.Create(
+                row.ProductId,
+                warehouseId,
+                InventoryMovementType.Reserved,
+                stockBefore: row.Stock,
+                stockAfter: row.Stock,
+                reservedBefore: reservedBefore,
+                reservedAfter: row.ReservedStock,
+                reason: "Stock reserved for a waiting order",
+                referenceId: orderId,
+                referenceType: "Order",
+                actorName: "System"));
+        }
+
+        return reserved;
     }
 
     private static long GetReservableQuantity(ProductWarehouse pw)

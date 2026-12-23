@@ -694,6 +694,7 @@ public class ServiceTestFixture : IDisposable
         services.AddScoped<IDigitalProductService, DigitalProductService>();
         services.AddScoped<IInvoiceEditService, InvoiceEditService>();
         services.AddScoped<IOrderOpsService, OrderOpsService>();
+        services.AddScoped<IOrderHoldService, OrderHoldService>();
 
         // Upsells
         services.AddSingleton<UpsellFactory>();

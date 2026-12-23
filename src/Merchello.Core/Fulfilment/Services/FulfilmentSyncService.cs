@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Fulfilment.Models;
@@ -855,16 +856,17 @@ public class FulfilmentSyncService(
                                     li.Order.Invoice != null &&
                                     !li.Order.Invoice.IsCancelled &&
                                     !li.Order.Invoice.IsDeleted)
-                                .Select(li => new { ProductId = li.ProductId!.Value, li.Quantity })
+                                .Select(li => new { li.Id, ProductId = li.ProductId!.Value, li.Quantity, li.Order!.ExtendedData })
                                 .ToListAsync(cancellationToken);
 
                             var awaitingReserved = 0;
                             Dictionary<Guid, List<ProductBundleComponent>>? bundleCache = null;
                             foreach (var line in awaitingOrderLines)
                             {
+                                var reservedQuantity = line.Quantity - UnreservedStock.Get(line.ExtendedData).GetValueOrDefault(line.Id);
                                 if (line.ProductId == productId)
                                 {
-                                    awaitingReserved += line.Quantity;
+                                    awaitingReserved += reservedQuantity;
                                 }
                                 else
                                 {
@@ -879,7 +881,7 @@ public class FulfilmentSyncService(
                                     {
                                         if (comp.ComponentProductId == productId)
                                         {
-                                            awaitingReserved += comp.Quantity * line.Quantity;
+                                            awaitingReserved += comp.Quantity * reservedQuantity;
                                         }
                                     }
                                 }

@@ -65,7 +65,8 @@ public class OrdersApiController(
     Merchello.Core.Checkout.Services.Interfaces.ICustomLineItemFileService? customLineItemFileService = null,
     IStoreContext? storeContext = null,
     IMerchelloMultiStoreService? multiStoreService = null,
-    IOrderOpsService? orderOpsService = null) : MerchelloApiControllerBase
+    IOrderOpsService? orderOpsService = null,
+    IOrderHoldService? orderHoldService = null) : MerchelloApiControllerBase
 {
     internal const int MaxBatchPrintInvoiceIds = 200;
     internal const int MaxBatchExportInvoiceIds = 1000;
@@ -259,6 +260,11 @@ public class OrdersApiController(
         if (orderOpsService != null)
         {
             detail.EmailDeliveries = await orderOpsService.GetInvoiceEmailDeliveriesAsync(id, ct);
+        }
+
+        if (orderHoldService != null && detail.Orders.Any(o => o.Status == OrderStatus.OnHold))
+        {
+            detail.AddHolds(await orderHoldService.GetHoldsAsync(id, ct));
         }
 
         return Ok(detail);
@@ -786,6 +792,89 @@ public class OrdersApiController(
             Message = message ?? string.Empty,
             FulfilmentProviderReference = order.FulfilmentProviderReference
         });
+    }
+
+    /// <summary>
+    /// Release an order that is on hold.
+    /// </summary>
+    [HttpPost("orders/{orderId:guid}/hold/release")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
+    [ProducesResponseType<OrderHoldResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> ReleaseOrderHold(Guid orderId, [FromBody] ReleaseOrderHoldDto request, CancellationToken ct)
+    {
+        if (orderHoldService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order hold service is not configured.");
+        }
+
+        if (await EnsureOrderInStoreScopeAsync(orderId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
+        var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
+        var result = await orderHoldService.ReleaseAsync(new ReleaseOrderHoldParameters
+        {
+            OrderId = orderId,
+            HoldVersion = request.HoldVersion,
+            AcknowledgedWarnings = (request.AcknowledgedWarnings ?? [])
+                .Select(name => Enum.TryParse<OrderHoldWarning>(name, out var warning) ? warning : (OrderHoldWarning?)null)
+                .OfType<OrderHoldWarning>()
+                .ToList(),
+            Reason = request.Reason,
+            AuthorId = currentUser?.Key,
+            AuthorName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name
+        }, ct);
+
+        return OrderHoldResponse(orderId, result);
+    }
+
+    /// <summary>
+    /// Put an order on hold until staff release it.
+    /// </summary>
+    [HttpPost("orders/{orderId:guid}/hold")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
+    [ProducesResponseType<OrderHoldResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> PlaceOrderHold(Guid orderId, [FromBody] PlaceOrderHoldDto request, CancellationToken ct)
+    {
+        if (orderHoldService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order hold service is not configured.");
+        }
+
+        if (await EnsureOrderInStoreScopeAsync(orderId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
+        var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
+        var result = await orderHoldService.PlaceAsync(new PlaceOrderHoldParameters
+        {
+            OrderId = orderId,
+            Reason = request.Reason,
+            AuthorId = currentUser?.Key,
+            AuthorName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name
+        }, ct);
+
+        return OrderHoldResponse(orderId, result);
+    }
+
+    private IActionResult OrderHoldResponse(Guid orderId, CrudResult<OrderStatus?> result)
+    {
+        if (CrudError(result) is { } error)
+        {
+            return error;
+        }
+
+        return result.ResultObject is { } status
+            ? Ok(new OrderHoldResultDto { OrderId = orderId, Status = status, StatusLabel = status.ToLabel() })
+            : Conflict(result.Messages.FirstOrDefault()?.Message);
     }
 
     /// <summary>

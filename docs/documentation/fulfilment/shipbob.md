@@ -66,7 +66,7 @@ POST /umbraco/merchello/webhooks/fulfilment/shipbob/{storeKey}  # multi-store ov
 | `order.shipment.on_hold` | `shipment_onhold` | `OnHold` |
 | `order.shipment.cancelled` | `shipment_cancelled` | `Cancelled` |
 
-ShipBob can end a hold it placed itself. If you put the order on hold, or a payment on it is disputed, the order stays `OnHold` until you use **Release hold** on the order. ShipBob's status, shipments, and tracking are still recorded. A ShipBob cancellation still cancels the order.
+ShipBob can end a hold it placed itself. If you put the order on hold, or a payment on it is disputed, the order stays `OnHold` until you use [**Release hold**](../orders/order-holds.md) on the order. ShipBob's status, shipments, and tracking are still recorded. A ShipBob cancellation still cancels the order.
 
 *The backoffice webhook simulator provides test templates for all five topics (`order.shipped`, `order.shipment.delivered`, `order.shipment.cancelled`, `order.shipment.exception`, `order.shipment.on_hold`).*
 

@@ -1,6 +1,8 @@
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Notifications;
+using Merchello.Core.Notifications.Aggregate;
 using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
@@ -12,8 +14,8 @@ namespace Merchello.Core.Products.Handlers;
 
 /// <summary>
 /// Automatically promotes <see cref="OrderStatus.AwaitingStock"/> orders in FIFO order when
-/// tracked stock is replenished, existing reservations are released, or payment settles on an
-/// order whose stock arrived before payment completed.
+/// tracked stock is replenished, existing reservations are released, payment settles on an
+/// order whose stock arrived before payment completed, or staff edit an order that a late payment reopened.
 /// </summary>
 [NotificationHandlerPriority(1500)]
 public class BackorderPromotionHandler(
@@ -23,7 +25,8 @@ public class BackorderPromotionHandler(
     : INotificationAsyncHandler<StockAdjustedNotification>,
       INotificationAsyncHandler<StockReleasedNotification>,
       INotificationAsyncHandler<PaymentCreatedNotification>,
-      INotificationAsyncHandler<PaymentCapturedNotification>
+      INotificationAsyncHandler<PaymentCapturedNotification>,
+      INotificationAsyncHandler<InvoiceAggregateChangedNotification>
 {
     public async Task HandleAsync(StockAdjustedNotification notification, CancellationToken cancellationToken)
     {
@@ -81,6 +84,47 @@ public class BackorderPromotionHandler(
     public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken cancellationToken) =>
         HandlePaymentSettledAsync(notification.Payment, cancellationToken);
 
+    /// <summary>
+    /// Removing what is missing from a late paid order changes no stock, so nothing else would let the order go on.
+    /// </summary>
+    public async Task HandleAsync(InvoiceAggregateChangedNotification notification, CancellationToken cancellationToken)
+    {
+        if (notification.Source != AggregateChangeSource.Invoice || notification.ChangeType != AggregateChangeType.Updated)
+        {
+            return;
+        }
+
+        try
+        {
+            await PromoteAsync((notification.Invoice.Orders ?? []).Where(LatePaymentHandler.WasHeldForLatePayment), cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            // Side-effect handler: never rethrow and break the edit
+            logger.LogError(
+                ex,
+                "Error promoting awaiting-stock orders after a change to invoice {InvoiceId}.",
+                notification.Invoice.Id);
+        }
+    }
+
+    private async Task PromoteAsync(IEnumerable<Order> orders, CancellationToken cancellationToken)
+    {
+        var awaitingWarehouseIds = orders
+            .Where(o => o.Status == OrderStatus.AwaitingStock && o.WarehouseId != Guid.Empty)
+            .Select(o => o.WarehouseId)
+            .Distinct()
+            .ToList();
+
+        foreach (var warehouseId in awaitingWarehouseIds)
+        {
+            await backorderPromotionService.PromoteAwaitingStockOrdersAsync(
+                Guid.Empty,
+                warehouseId,
+                cancellationToken);
+        }
+    }
+
     private async Task HandlePaymentSettledAsync(Payment payment, CancellationToken cancellationToken)
     {
         if (invoiceService == null || !payment.PaymentSuccess || payment.PaymentType != PaymentType.Payment)
@@ -96,19 +140,7 @@ public class BackorderPromotionHandler(
                 return;
             }
 
-            var awaitingWarehouseIds = invoice.Orders
-                .Where(o => o.Status == OrderStatus.AwaitingStock && o.WarehouseId != Guid.Empty)
-                .Select(o => o.WarehouseId)
-                .Distinct()
-                .ToList();
-
-            foreach (var warehouseId in awaitingWarehouseIds)
-            {
-                await backorderPromotionService.PromoteAwaitingStockOrdersAsync(
-                    Guid.Empty,
-                    warehouseId,
-                    cancellationToken);
-            }
+            await PromoteAsync(invoice.Orders, cancellationToken);
         }
         catch (Exception ex)
         {

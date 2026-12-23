@@ -40,11 +40,6 @@ internal static class LatePaymentHandler
         "We've already received a payment for this order, so please don't pay again. Contact us and we'll sort it out for you.";
 
     /// <summary>
-    /// On an order reopened by a late payment: ids of the lines that hold no stock, comma separated.
-    /// </summary>
-    private const string UnclaimedStockLinesKey = "LatePaymentUnclaimedStockLines";
-
-    /// <summary>
     /// On an order this class put on hold. It stays after the hold ends, so the release can start what waited for it.
     /// </summary>
     private const string LatePaymentHoldKey = "LatePaymentHold";
@@ -333,11 +328,25 @@ internal static class LatePaymentHandler
         {
             if (order.Status == OrderStatus.Cancelled)
             {
-                reservedForCancelledOrders.UnionWith(GetUnclaimedLines(order).Where(id => !shortages.ContainsKey(id)));
+                reservedForCancelledOrders.UnionWith(UnreservedStock.Get(order).Keys.Where(id => !shortages.ContainsKey(id)));
                 continue;
             }
 
-            SetUnclaimedLines(order, GetUnclaimedLines(order).Where(shortages.ContainsKey));
+            var unreserved = UnreservedStock.Get(order);
+            foreach (var line in (order.LineItems ?? []).Where(li => unreserved.ContainsKey(li.Id) && !shortages.ContainsKey(li.Id)))
+            {
+                // A reservation from backorder capacity waits its turn, like at checkout.
+                if (await OrderStock.IsBackorderedAsync(db, order.WarehouseId, line, cancellationToken))
+                {
+                    line.ExtendedData[Constants.ExtendedDataKeys.IsBackorder] = true;
+                }
+                else
+                {
+                    line.ExtendedData.Remove(Constants.ExtendedDataKeys.IsBackorder);
+                }
+            }
+
+            UnreservedStock.Set(order, unreserved.Where(unit => shortages.ContainsKey(unit.Key)));
         }
 
         invoice.Notes.RemoveAll(n => n.Description?.StartsWith(StockNotReservedNote, StringComparison.Ordinal) == true);
@@ -378,30 +387,6 @@ internal static class LatePaymentHandler
         notification.NewStatus is not (OrderStatus.OnHold or OrderStatus.Cancelled) &&
         WasHeldForLatePayment(notification.Order);
 
-    /// <summary>
-    /// Lines of an order that hold no stock, so cancelling the order must not hand any back.
-    /// </summary>
-    internal static HashSet<Guid> GetUnclaimedLines(Order order) =>
-        order.ExtendedData.TryGetValue(UnclaimedStockLinesKey, out var raw)
-            ? (raw.UnwrapJsonElement()?.ToString() ?? string.Empty)
-                .Split(',', StringSplitOptions.RemoveEmptyEntries)
-                .Select(id => Guid.TryParse(id, out var lineId) ? lineId : Guid.Empty)
-                .ToHashSet()
-            : [];
-
-    private static void SetUnclaimedLines(Order order, IEnumerable<Guid> lineIds)
-    {
-        var value = string.Join(',', lineIds);
-        if (value.Length > 0)
-        {
-            order.ExtendedData[UnclaimedStockLinesKey] = value;
-        }
-        else
-        {
-            order.ExtendedData.Remove(UnclaimedStockLinesKey);
-        }
-    }
-
     private static async Task<IReadOnlyList<InvoiceService.StockReleaseItem>> ReopenOnHoldAsync(
         MerchelloDbContext db,
         Invoice invoice,
@@ -416,10 +401,10 @@ internal static class LatePaymentHandler
         List<InvoiceService.StockReleaseItem> neededStock = [];
         foreach (var order in reopenedOrders)
         {
-            // Ask for exactly what cancelling the order gave back. Lines count as unclaimed until they are reserved.
-            SetUnclaimedLines(order, []);
+            // Ask for exactly what cancelling the order gave back. Nothing counts as reserved until it is.
+            UnreservedStock.Set(order, []);
             var orderStock = await InvoiceService.CollectOrderStockReleasesAsync(db, order, cancellationToken);
-            SetUnclaimedLines(order, orderStock.Select(item => item.LineItemId).Distinct());
+            UnreservedStock.Set(order, orderStock.GroupBy(item => item.LineItemId, (id, items) => KeyValuePair.Create(id, items.Max(i => i.Quantity))));
             neededStock.AddRange(orderStock);
         }
 

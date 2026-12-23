@@ -193,7 +193,7 @@ public class SqlServerPaymentTests(SqlServerFixture fixture, ITestOutputHelper o
         var needed = invoices
             .SelectMany(i => i.Orders!)
             .Where(o => o.Status != OrderStatus.Cancelled)
-            .Sum(o => o.LineItems!.Where(li => li.ProductId != null && !LatePaymentHandler.GetUnclaimedLines(o).Contains(li.Id)).Sum(li => li.Quantity));
+            .Sum(o => o.LineItems!.Where(li => li.ProductId != null).Sum(li => li.Quantity) - UnreservedStock.Get(o).Values.Sum());
         (await db.ProductWarehouses.SumAsync(pw => pw.ReservedStock)).ShouldBe(needed);
     }
 

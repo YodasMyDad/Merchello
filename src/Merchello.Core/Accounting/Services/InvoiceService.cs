@@ -3359,6 +3359,14 @@ public class InvoiceService(
                 return;
             }
 
+            // An order only goes on with items that are reserved for it.
+            var needsOwnStock = parameters.NewStatus is not (OrderStatus.OnHold or OrderStatus.AwaitingStock or OrderStatus.Cancelled);
+            if (needsOwnStock && UnreservedStock.Has(precheckOrder))
+            {
+                await new OrderStockReserver(efCoreScopeProvider, notificationPublisher, logger)
+                    .TryReserveAsync(parameters.OrderId, cancellationToken);
+            }
+
             List<StockReleaseItem> pendingStockReleases = [];
             List<StockReversalItem> pendingStockReversals = [];
 
@@ -3420,6 +3428,26 @@ public class InvoiceService(
                         return false;
                     }
 
+                    if (parameters.IsStillWanted is { } isStillWanted && !await isStillWanted(db, order, cancellationToken))
+                    {
+                        result.Messages.Add(new ResultMessage
+                        {
+                            Message = "The hold on this order changed",
+                            ResultMessageType = ResultMessageType.Warning
+                        });
+                        return false;
+                    }
+
+                    if (needsOwnStock && UnreservedStock.Has(order))
+                    {
+                        result.Messages.Add(new ResultMessage
+                        {
+                            Message = "Not all items of this order are reserved for it, and there is not enough free stock. Add stock or edit the order.",
+                            ResultMessageType = ResultMessageType.Error
+                        });
+                        return false;
+                    }
+
                     if (parameters.NewStatus == OrderStatus.Cancelled && oldStatus != OrderStatus.Cancelled)
                     {
                         var nowUtc = DateTime.UtcNow;
@@ -3451,7 +3479,16 @@ public class InvoiceService(
 
                     await statusHandler.OnStatusChangingAsync(order, oldStatus, parameters.NewStatus, cancellationToken);
 
-                    OrderHoldState.SetStatus(order, parameters.NewStatus, parameters.RequestedBy);
+                    OrderHoldState.SetStatus(
+                        order,
+                        parameters.NewStatus,
+                        parameters.RequestedBy,
+                        parameters.HoldDetails ?? new OrderHoldDetails(parameters.InternalReason ?? parameters.Reason, StaffName: null));
+                    if (parameters.GetStaffNote() is { } staffNote)
+                    {
+                        order.Invoice!.Notes.Add(staffNote);
+                        order.Invoice.DateUpdated = DateTime.UtcNow;
+                    }
                     if (!string.IsNullOrWhiteSpace(parameters.Reason) && parameters.NewStatus == OrderStatus.Cancelled)
                     {
                         order.CancellationReason = parameters.Reason;
@@ -5107,11 +5144,12 @@ public class InvoiceService(
     {
         var items = new List<StockReleaseItem>();
         var explodedAllocatedByLineItemId = ExtractActiveShipmentExplodedBundleAllocations(order);
-        var unclaimedLines = LatePaymentHandler.GetUnclaimedLines(order);
+        var unreserved = UnreservedStock.Get(order);
 
         foreach (var (lineItem, unallocatedQuantity) in GetUnallocatedPhysicalLineItems(order))
         {
-            if (unclaimedLines.Contains(lineItem.Id))
+            var unreservedQuantity = unreserved.GetValueOrDefault(lineItem.Id);
+            if (unallocatedQuantity <= unreservedQuantity)
             {
                 continue;
             }
@@ -5131,7 +5169,7 @@ public class InvoiceService(
                     {
                         var totalRequired = lineItem.Quantity * Math.Max(1, comp.Quantity);
                         var alreadyAllocated = allocatedByCompId.GetValueOrDefault(comp.ComponentProductId, 0);
-                        var remaining = Math.Max(0, totalRequired - alreadyAllocated);
+                        var remaining = Math.Max(0, totalRequired - alreadyAllocated - unreservedQuantity * Math.Max(1, comp.Quantity));
                         if (remaining > 0)
                         {
                             items.Add(new StockReleaseItem(
@@ -5150,7 +5188,7 @@ public class InvoiceService(
             items.Add(new StockReleaseItem(
                 lineItem.ProductId!.Value,
                 order.WarehouseId,
-                unallocatedQuantity,
+                unallocatedQuantity - unreservedQuantity,
                 order.Id,
                 lineItem.Id));
         }

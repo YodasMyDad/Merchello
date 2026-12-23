@@ -167,7 +167,7 @@ public class DigitalProductPaymentHandler(
                 OrderId = order.Id,
                 NewStatus = OrderStatus.Completed,
                 ExpectedCurrentStatus = order.Status,
-                Reason = "Digital-only order auto-completed upon payment"
+                InternalReason = "Digital-only order auto-completed upon payment"
             }, ct);
 
             if (updateResult.Success && updateResult.ResultObject)

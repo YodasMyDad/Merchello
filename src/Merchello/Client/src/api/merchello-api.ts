@@ -312,7 +312,7 @@ async function apiPost<T>(
   endpoint: string,
   body?: unknown,
   options?: { storeIdOverride?: string },
-): Promise<{ data?: T; error?: Error }> {
+): Promise<{ data?: T; error?: Error; statusCode?: number }> {
   try {
     const headers = await getHeaders(options?.storeIdOverride);
     const baseUrl = apiConfig.baseUrl || '';
@@ -325,7 +325,7 @@ async function apiPost<T>(
 
     if (!response.ok) {
       const message = await extractApiErrorMessage(response);
-      return { error: new Error(message) };
+      return { error: new Error(message), statusCode: response.status };
     }
 
     const contentType = response.headers.get('content-type') || '';
@@ -607,6 +607,9 @@ import type {
   CreateCustomOrderStatusDto,
   UpdateCustomOrderStatusDto,
   AssignCustomOrderStatusDto,
+  PlaceOrderHoldDto,
+  ReleaseOrderHoldDto,
+  OrderHoldResultDto,
   DocumentTemplateType,
   DocumentTemplateDto,
   CreateDocumentTemplateDto,
@@ -2009,6 +2012,13 @@ export const MerchelloApi = {
     apiPut<void>('custom-order-statuses/reorder', { orderedIds }),
   assignOrderCustomStatus: (orderId: string, data: AssignCustomOrderStatusDto) =>
     apiPut<CustomOrderStatusDto | undefined>(`orders/${orderId}/custom-status`, data),
+
+  /** Put an order on hold until staff release it. */
+  placeOrderHold: (orderId: string, data: PlaceOrderHoldDto) =>
+    apiPost<OrderHoldResultDto>(`orders/${orderId}/hold`, data),
+  /** Release an order that is on hold. Answers 409 when the order changed since it was read. */
+  releaseOrderHold: (orderId: string, data: ReleaseOrderHoldDto) =>
+    apiPost<OrderHoldResultDto>(`orders/${orderId}/hold/release`, data),
 
   // Print & Export Document Templates
   getDocumentTemplates: (templateType?: DocumentTemplateType) => {

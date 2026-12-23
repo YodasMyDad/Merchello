@@ -535,6 +535,60 @@ export interface FulfillmentOrderDto {
   customOrderStatusName?: string | null;
   /** Optional merchant-defined custom order sub-status color hex */
   customOrderStatusColorHex?: string | null;
+  /** The hold the order is on. Null when it is not on hold. */
+  hold?: OrderHoldDto | null;
+  /** Whether staff can put the order on hold. Also true while a hold that ends by itself is on it. */
+  canPlaceHold?: boolean;
+}
+
+/** What put an order on hold. */
+export type OrderHoldSource =
+  | "Unknown"
+  | "Staff"
+  | "Dispute"
+  | "LatePayment"
+  | "FulfilmentProvider"
+  | "PostPurchase"
+  | "System";
+
+/** What makes releasing an order risky. */
+export type OrderHoldWarning =
+  | "OpenDispute"
+  | "NotFullyPaid"
+  | "Refunded"
+  | "MissingStock"
+  | "PendingPostPurchaseCharge"
+  | "PostPurchaseItemMissing";
+
+export interface OrderHoldDto {
+  /** Identifies this hold. Send it back when releasing. */
+  version: string;
+  source: OrderHoldSource;
+  placedByName?: string | null;
+  placedAtUtc?: string | null;
+  reason?: string | null;
+  /** The status the order returns to when it is released. */
+  releaseStatus: OrderStatus;
+  releaseStatusLabel: string;
+  /** Whether releasing the order sends it to its fulfilment provider at once. */
+  submitsToFulfilmentProvider: boolean;
+  warnings: OrderHoldWarning[];
+}
+
+export interface PlaceOrderHoldDto {
+  reason: string;
+}
+
+export interface ReleaseOrderHoldDto {
+  holdVersion: string;
+  acknowledgedWarnings: OrderHoldWarning[];
+  reason: string;
+}
+
+export interface OrderHoldResultDto {
+  orderId: string;
+  status: OrderStatus;
+  statusLabel: string;
 }
 
 export interface CustomOrderStatusDto {
@@ -550,6 +604,8 @@ export interface CustomOrderStatusDto {
   triggerWebhookTopic?: string | null;
   dateCreated: string;
   dateUpdated: string;
+  /** Only after an assignment with syncMappedOrderStatus: the order was on hold, so only the label changed. */
+  orderStayedOnHold?: boolean | null;
 }
 
 export interface CreateCustomOrderStatusDto {
@@ -570,6 +626,8 @@ export interface AssignCustomOrderStatusDto {
   customOrderStatusAlias?: string | null;
   reason?: string | null;
   syncMappedOrderStatus?: boolean;
+  /** The order status staff saw. The order status is not changed when it is another one by now. */
+  expectedOrderStatus?: OrderStatus;
 }
 
 export enum DocumentTemplateType {
@@ -917,6 +975,7 @@ export interface BulkOrderActionItemResultDto {
   succeeded: boolean;
   skipped: boolean;
   message?: string | null;
+  stayedOnHold?: boolean;
 }
 
 export interface BulkOrderActionResultDto {
@@ -924,6 +983,8 @@ export interface BulkOrderActionResultDto {
   succeededCount: number;
   skippedCount: number;
   failedCount: number;
+  /** How many of the succeeded ones only got the custom status, because an order is on hold. */
+  stayedOnHoldCount?: number;
   items: BulkOrderActionItemResultDto[];
 }
 

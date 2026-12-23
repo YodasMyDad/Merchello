@@ -29,6 +29,17 @@ import { MERCHELLO_FULFILLMENT_MODAL } from "@orders/modals/fulfillment-modal.to
 import { MERCHELLO_EDIT_ORDER_MODAL } from "@orders/modals/edit-order-modal.token.js";
 import { MERCHELLO_CUSTOMER_ORDERS_MODAL } from "@orders/modals/customer-orders-modal.token.js";
 import { MERCHELLO_CANCEL_INVOICE_MODAL } from "@orders/modals/cancel-invoice-modal.token.js";
+import {
+  MERCHELLO_ORDER_HOLD_MODAL,
+  type OrderHoldModalValue,
+  type OrderHoldResponse,
+} from "@orders/modals/order-hold-modal.token.js";
+import {
+  MERCHELLO_CUSTOM_STATUS_MODAL,
+  type CustomStatusModalValue,
+  type CustomStatusResponse,
+} from "@orders/modals/custom-status-modal.token.js";
+import { followModal } from "@orders/utils/follow-modal.js";
 import { MERCHELLO_MANUAL_PAYMENT_MODAL } from "@orders/modals/manual-payment-modal.token.js";
 import { MERCHELLO_CREATE_RETURN_MODAL } from "@returns/modals/create-return-modal.token.js";
 import { ReturnType, type ReturnListItemDto } from "@returns/types/return.types.js";
@@ -54,6 +65,9 @@ import "@orders/components/shipments-view.element.js";
 // Import the payment panel component
 import "@orders/components/payment-panel.element.js";
 
+// Import the hold panel component
+import "@orders/components/order-hold-panel.element.js";
+
 // Import the payment link panel component
 import "@orders/components/payment-link-panel.element.js";
 
@@ -66,6 +80,9 @@ import "@extensions/components/merchello-extension-slots.element.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
 import { getActiveBackofficeLocale, localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 import { localizeBalanceStatusLabel, localizeFulfilmentStatusLabel } from "@orders/utils/order-localization.js";
+
+// Not empty: uui-select shows nothing at all when it is set back to an empty value.
+const NO_CUSTOM_STATUS_VALUE = "none";
 
 @customElement("merchello-order-detail")
 export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
@@ -292,6 +309,118 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     } catch {
       // Cancelled
     }
+  }
+
+  private async _handleCustomStatusChange(fulfillmentOrder: FulfillmentOrderDto, select: HTMLSelectElement): Promise<void> {
+    const customStatus = this._customStatuses.find((status) => status.id === select.value);
+    if (!customStatus || customStatus.mappedOrderStatus === fulfillmentOrder.status) {
+      await this._handleAssignCustomStatus(fulfillmentOrder.id, customStatus?.id ?? "");
+      return;
+    }
+
+    const { value, response, isAnswerUnseen } = await followModal<CustomStatusModalValue, CustomStatusResponse>(
+      (onRequest) =>
+        this.#modalManager
+          ?.open(this, MERCHELLO_CUSTOM_STATUS_MODAL, { data: { order: fulfillmentOrder, customStatus, onRequest } })
+          .onSubmit(),
+    );
+    if (!this.#isConnected) return;
+    const customStatusSelect = `[data-custom-status="${fulfillmentOrder.id}"]`;
+    if (!response || response.error) {
+      select.value = fulfillmentOrder.customOrderStatusId ?? NO_CUSTOM_STATUS_VALUE;
+      if (!response) return;
+
+      // Refused, for example because the order changed. The page shows it as it is now.
+      if (isAnswerUnseen) this._notifyError(response.error?.message);
+      await this.#workspaceContext?.reload();
+      await this._focusAfterDialog(customStatusSelect);
+      return;
+    }
+
+    this.#notificationContext?.peek("positive", {
+      data: {
+        headline: localizeTerm(this, "merchelloOrders_customStatusUpdatedHeadline", "Updated"),
+        message: !value
+          ? localizeTerm(this, "merchelloOrders_customStatusUpdatedMessage", "Custom order status updated.")
+          : value.isOrderStatusChanged
+          ? localizeTerm(
+              this,
+              "merchelloOrders_orderStatusIsNow",
+              "The order status is now: %0%.",
+              localizeFulfilmentStatusLabel(this, customStatus.mappedOrderStatusLabel),
+            )
+          : localizeTerm(
+              this,
+              "merchelloOrders_customStatusLabelOnlyMessage",
+              "Only the label changed. The order status is still: %0%.",
+              localizeFulfilmentStatusLabel(this, fulfillmentOrder.statusLabel),
+            ),
+      },
+    });
+    await this.#workspaceContext?.reload();
+    await this._focusAfterDialog(customStatusSelect);
+  }
+
+  private async _openOrderHoldModal(fulfillmentOrder: FulfillmentOrderDto, action: "place" | "release"): Promise<void> {
+    if (!this._order || !this.#modalManager) return;
+
+    const invoiceId = this._order.id;
+    const { response, isAnswerUnseen } = await followModal<OrderHoldModalValue, OrderHoldResponse>((onRequest) =>
+      this.#modalManager
+        ?.open(this, MERCHELLO_ORDER_HOLD_MODAL, { data: { action, order: fulfillmentOrder, onRequest } })
+        .onSubmit(),
+    );
+    if (!this.#isConnected || !response) return;
+
+    if (response.data) {
+      this.#notificationContext?.peek("positive", {
+        data: {
+          headline: localizeTerm(this, "merchelloOrders_customStatusUpdatedHeadline", "Updated"),
+          message: localizeTerm(
+            this,
+            "merchelloOrders_orderStatusIsNow",
+            "The order status is now: %0%.",
+            localizeFulfilmentStatusLabel(this, response.data.statusLabel),
+          ),
+        },
+      });
+    } else if (isAnswerUnseen) {
+      this._notifyError(
+        response.statusCode === 409
+          ? localizeTerm(
+              this,
+              "merchelloOrders_holdChanged",
+              "This order changed since you opened it, so nothing was done. Reload it and check it again.",
+            )
+          : response.error?.message,
+      );
+    }
+
+    await this._reloadOrderAndPanels(invoiceId);
+    await this._focusAfterDialog(`[data-hold-control="${fulfillmentOrder.id}"]`);
+  }
+
+  /**
+   * The control that opened the dialog may be gone, so the focus goes to the one that took its place. The page cannot
+   * take the focus until the dialog has slid away, and nothing announces that moment.
+   */
+  private async _focusAfterDialog(selector: string): Promise<void> {
+    for (let attempt = 0; attempt < 10 && this.#isConnected; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const control = this.renderRoot.querySelector<HTMLElement>(selector);
+      control?.focus();
+      await this.updateComplete;
+      if (control?.matches(":focus-within")) return;
+    }
+  }
+
+  private _notifyError(message?: string): void {
+    this.#notificationContext?.peek("danger", {
+      data: {
+        headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+        message: message ?? localizeTerm(this, "merchelloCommon_errorOccurred", "An error occurred."),
+      },
+    });
   }
 
   private async _handleAssignCustomStatus(orderId: string, statusId: string): Promise<void> {
@@ -1646,6 +1775,11 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       ? localizeTerm(this, "merchelloOrders_preparePickup", "Prepare Pickup")
       : localizeTerm(this, "merchelloOrders_fulfil", "Fulfil");
     const releaseToSupplierLabel = localizeTerm(this, "merchelloOrders_releaseToSupplier", "Release to Supplier");
+    const canEditOrder = this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite);
+    const canPlaceHold = canEditOrder && (fulfillmentOrder.canPlaceHold ?? false);
+    const placeHoldLabel = fulfillmentOrder.hold
+      ? localizeTerm(this, "merchelloOrders_keepOnHold", "Keep on hold")
+      : localizeTerm(this, "merchelloOrders_putOnHold", "Put on hold");
 
     const disabledFulfillLabel =
       fulfillmentOrder.status === OrderStatus.Shipped || fulfillmentOrder.status === OrderStatus.Completed
@@ -1673,12 +1807,13 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                     : nothing}
                   <uui-select
                     class="custom-status-select"
+                    data-custom-status=${fulfillmentOrder.id}
                     label=${localizeTerm(this, "merchelloOrders_customOrderStageLabel", "Custom order stage")}
                     ?disabled=${this._updatingCustomStatusOrderId === fulfillmentOrder.id}
                     .options=${[
                       {
                         name: localizeTerm(this, "merchelloOrders_noCustomStage", "No custom stage"),
-                        value: "",
+                        value: NO_CUSTOM_STATUS_VALUE,
                         selected: !fulfillmentOrder.customOrderStatusId,
                       },
                       ...this._customStatuses.map((cs) => ({
@@ -1688,7 +1823,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                       })),
                     ]}
                     @change=${(e: Event) =>
-                      void this._handleAssignCustomStatus(fulfillmentOrder.id, (e.target as HTMLSelectElement).value)}
+                      void this._handleCustomStatusChange(fulfillmentOrder, e.target as HTMLSelectElement)}
                   ></uui-select>
                 </div>
               `
@@ -1759,6 +1894,16 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
             </span>
           ` : nothing}
         </div>
+        ${fulfillmentOrder.hold
+          ? html`
+              <merchello-order-hold-panel
+                data-hold-control=${canPlaceHold ? nothing : fulfillmentOrder.id}
+                .hold=${fulfillmentOrder.hold}
+                ?canRelease=${canEditOrder}
+                @release-hold=${() => void this._openOrderHoldModal(fulfillmentOrder, "release")}
+              ></merchello-order-hold-panel>
+            `
+          : nothing}
         ${!isSimpleMode() && fulfillmentOrder.fulfilmentErrorMessage ? html`
           <div class="fulfillment-error" role="alert">
             <uui-icon name="icon-alert"></uui-icon>
@@ -1827,6 +1972,18 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
               .orderId=${fulfillmentOrder.id}
               @action-completed=${this._handleActionCompleted}
             ></merchello-actions-dropdown>
+            ${canPlaceHold
+              ? html`
+                  <uui-button
+                    look="secondary"
+                    data-hold-control=${fulfillmentOrder.id}
+                    label=${placeHoldLabel}
+                    @click=${() => void this._openOrderHoldModal(fulfillmentOrder, "place")}
+                  >
+                    ${placeHoldLabel}
+                  </uui-button>
+                `
+              : nothing}
             ${!isSimpleMode() && fulfillmentOrder.canReleaseSupplierDirect && this.#permissions.has(MERCHELLO_PERMISSIONS.ordersFulfil)
               ? html`
                   <uui-button

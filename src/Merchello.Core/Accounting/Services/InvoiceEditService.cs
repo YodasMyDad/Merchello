@@ -1741,12 +1741,14 @@ public class InvoiceEditService(
                             var newQty = editItem.Quantity.Value;
                             var qtyDiff = newQty - oldQty;
 
-                            if (lineItem.ProductId.HasValue &&
-                                !IsDigitalLineItem(lineItem) &&
-                                (qtyDiff > 0 || (qtyDiff < 0 && editItem.ShouldReturnToStock)))
+                            if (lineItem.ProductId.HasValue && !IsDigitalLineItem(lineItem))
                             {
                                 var order = loadedOrders.First(o => o.LineItems?.Contains(lineItem) == true);
-                                AddPlannedStockDelta(lineItem.ProductId.Value, order.WarehouseId, qtyDiff, lineItem.Name ?? "Product");
+                                var reservedDiff = qtyDiff > 0 ? qtyDiff : -UnreservedStock.Take(order, lineItem.Id, -qtyDiff);
+                                if (reservedDiff > 0 || editItem.ShouldReturnToStock)
+                                {
+                                    AddPlannedStockDelta(lineItem.ProductId.Value, order.WarehouseId, reservedDiff, lineItem.Name ?? "Product");
+                                }
                             }
 
                             plannedQuantities[lineItem.Id] = newQty;
@@ -1765,10 +1767,14 @@ public class InvoiceEditService(
 
                         plannedQuantities.Remove(lineItem.Id);
 
-                        if (removal.ShouldReturnToStock && lineItem.ProductId.HasValue && !IsDigitalLineItem(lineItem))
+                        if (lineItem.ProductId.HasValue && !IsDigitalLineItem(lineItem))
                         {
                             var order = loadedOrders.First(o => o.LineItems?.Contains(lineItem) == true);
-                            AddPlannedStockDelta(lineItem.ProductId.Value, order.WarehouseId, -removeQty, lineItem.Name ?? "Product");
+                            var reservedQty = UnreservedStock.Take(order, lineItem.Id, removeQty);
+                            if (removal.ShouldReturnToStock)
+                            {
+                                AddPlannedStockDelta(lineItem.ProductId.Value, order.WarehouseId, -reservedQty, lineItem.Name ?? "Product");
+                            }
                         }
                     }
 
@@ -2753,6 +2759,7 @@ public class InvoiceEditService(
                             // 4a. Update existing tracked orders and line items; remove deleted line items
                             foreach (var trackedOrder in orders)
                             {
+                                var unreservedBefore = UnreservedStock.Get(trackedOrder);
                                 if (finalPlanOrdersById.TryGetValue(trackedOrder.Id, out var planOrder))
                                 {
                                     trackedOrder.ShippingCost = planOrder.ShippingCost;
@@ -2760,19 +2767,22 @@ public class InvoiceEditService(
                                     trackedOrder.ExtendedData = new Dictionary<string, object>(planOrder.ExtendedData);
                                 }
 
+                                var unreservedAfter = UnreservedStock.Get(trackedOrder);
                                 var existingLines = (trackedOrder.LineItems ?? []).ToList();
                                 foreach (var trackedLine in existingLines)
                                 {
+                                    var reservedQty = trackedLine.Quantity - unreservedBefore.GetValueOrDefault(trackedLine.Id);
                                     if (!finalPlanLinesById.TryGetValue(trackedLine.Id, out var planLine))
                                     {
                                         if (trackedLine.ProductId.HasValue &&
                                             !IsDigitalLineItem(trackedLine) &&
+                                            reservedQty > 0 &&
                                             removeReturnToStockById.GetValueOrDefault(trackedLine.Id, false))
                                         {
-                                            AddActualStockDelta(trackedLine.ProductId.Value, trackedOrder.WarehouseId, -trackedLine.Quantity, trackedLine.Name ?? "Product");
+                                            AddActualStockDelta(trackedLine.ProductId.Value, trackedOrder.WarehouseId, -reservedQty, trackedLine.Name ?? "Product");
                                             if (trackedStockKeys.Contains((trackedLine.ProductId.Value, trackedOrder.WarehouseId)))
                                             {
-                                                changes.Add($"Returned {trackedLine.Quantity} units of {trackedLine.Name} to available stock");
+                                                changes.Add($"Returned {reservedQty} units of {trackedLine.Name} to available stock");
                                             }
                                         }
 
@@ -2783,7 +2793,7 @@ public class InvoiceEditService(
 
                                     if (planLine.Quantity != trackedLine.Quantity)
                                     {
-                                        var qtyDiff = planLine.Quantity - trackedLine.Quantity;
+                                        var qtyDiff = planLine.Quantity - unreservedAfter.GetValueOrDefault(trackedLine.Id) - reservedQty;
                                         if (trackedLine.ProductId.HasValue && !IsDigitalLineItem(trackedLine))
                                         {
                                             if (qtyDiff > 0)
@@ -3174,9 +3184,11 @@ public class InvoiceEditService(
             .OrderBy(o => o.Id)
             .Select(o =>
             {
+                var unreserved = UnreservedStock.Get(o);
                 var lineParts = (o.LineItems ?? [])
                     .OrderBy(li => li.Id)
-                    .Select(li => FormattableString.Invariant($"{li.Id:N}:{li.LineItemType}:{li.Quantity}:{li.Amount:F4}:{li.TaxRate:F4}"));
+                    .Select(li => FormattableString.Invariant($"{li.Id:N}:{li.LineItemType}:{li.Quantity}:{li.Amount:F4}:{li.TaxRate:F4}") +
+                                  (unreserved.TryGetValue(li.Id, out var units) ? FormattableString.Invariant($":U{units}") : string.Empty));
                 var shipmentParts = (o.Shipments ?? [])
                     .OrderBy(s => s.Id)
                     .Select(s =>

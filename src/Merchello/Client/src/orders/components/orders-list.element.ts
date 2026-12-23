@@ -590,6 +590,16 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
         localizeTerm(this, "merchelloOrders_bulkResultSucceeded", "%0% succeeded", result.succeededCount),
       );
     }
+    if (result.stayedOnHoldCount) {
+      parts.push(
+        localizeTerm(
+          this,
+          "merchelloOrders_bulkResultStayedOnHold",
+          "%0% on hold (only the custom status changed)",
+          result.stayedOnHoldCount,
+        ),
+      );
+    }
     if (result.skippedCount > 0) {
       parts.push(
         localizeTerm(this, "merchelloOrders_bulkResultSkipped", "%0% skipped", result.skippedCount),
@@ -612,7 +622,7 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
         ? result.succeededCount > 0
           ? "warning"
           : "danger"
-        : result.succeededCount > 0
+        : result.succeededCount > 0 && !result.stayedOnHoldCount
           ? "positive"
           : "warning";
 
