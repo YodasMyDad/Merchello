@@ -30,6 +30,7 @@ namespace Merchello.Core.Payments.Providers.WorldPay;
 /// - merchantEntity: Entity for billing/reporting
 /// - merchantId: AccessCheckoutIdentity for Checkout SDK
 /// - captureMode: automatic (default) or manual
+/// - mismatchAction: accept (default), cancelSecurityCode or cancelAny, for automatic capture
 /// - appleMerchantId / applePayMerchantCertPem / applePayMerchantKeyPem: (Optional) Apple Pay mTLS setup
 /// - googleMerchantId / googlePayBusinessMerchantId: (Optional) Google Pay setup
 ///
@@ -86,11 +87,15 @@ public class WorldPayPaymentProvider : PaymentProviderBase
         string? NarrativeLine1,
         string DefaultCurrency,
         string CaptureMode,
+        string? MismatchAction,
         string? CountryCode,
         bool IsTestMode)
     {
         public bool IsConfigured => BaseAddress is not null && !string.IsNullOrEmpty(BasicAuthCredentials);
         public bool IsManualCapture => string.Equals(CaptureMode, "manual", StringComparison.OrdinalIgnoreCase);
+        public bool CancelsOnAddressMismatch => string.Equals(MismatchAction, "cancelAny", StringComparison.OrdinalIgnoreCase);
+        public bool CancelsOnSecurityCodeMismatch =>
+            CancelsOnAddressMismatch || string.Equals(MismatchAction, "cancelSecurityCode", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -181,7 +186,7 @@ public class WorldPayPaymentProvider : PaymentProviderBase
 
             Ask your Implementation Manager to confirm that your account can use the **Payments API** (`/api/payments`, version `2024-06-01`) with integrated 3D Secure.
 
-            Automatic capture settles a payment even when the security code or address does not match, as WorldPay recommends. If you want to review those payments before taking the money, use Manual.
+            Automatic capture takes a payment the bank approved even when the security code or address does not match, as WorldPay recommends. To cancel those payments instead, change **If Card Details Do Not Match**. Address checks often fail for genuine shoppers, especially outside the UK and US.
 
             ### 3. Configure Webhooks
 
@@ -347,6 +352,21 @@ public class WorldPayPaymentProvider : PaymentProviderBase
             },
             new()
             {
+                Key = "mismatchAction",
+                Label = "If Card Details Do Not Match",
+                Description = "What automatic capture does when the bank approves a payment but reports a wrong security code or address",
+                FieldType = ConfigurationFieldType.Select,
+                IsRequired = false,
+                DefaultValue = "accept",
+                Options =
+                [
+                    new SelectOption { Value = "accept", Label = "Take the payment (recommended by WorldPay)" },
+                    new SelectOption { Value = "cancelSecurityCode", Label = "Cancel if the security code is wrong" },
+                    new SelectOption { Value = "cancelAny", Label = "Cancel if the security code or address is wrong" }
+                ]
+            },
+            new()
+            {
                 Key = "narrativeLine1",
                 Label = "Statement Descriptor",
                 Description = "Text that appears on customer's statement (max 24 chars)",
@@ -503,6 +523,7 @@ public class WorldPayPaymentProvider : PaymentProviderBase
             NarrativeLine1: configuration.GetValue("narrativeLine1")?.Trim(),
             DefaultCurrency: defaultCurrency,
             CaptureMode: captureMode,
+            MismatchAction: configuration.GetValue("mismatchAction")?.Trim(),
             CountryCode: configuration.GetValue("countryCode")?.Trim().ToUpperInvariant(),
             IsTestMode: isTestMode);
     }
@@ -817,10 +838,14 @@ public class WorldPayPaymentProvider : PaymentProviderBase
                 Settlement = new WorldPaySettlement
                 {
                     Auto = !config.IsManualCapture,
-                    // By default WorldPay cancels an auto-settled payment when the CVC or address does not match, and recommends turning that off
+                    // Always explicit, because WorldPay's default is to cancel and a later API version changes it
                     CancelOn = config.IsManualCapture
                         ? null
-                        : new WorldPaySettlementCancelOn { CvcNotMatched = "disabled", AvsNotMatched = "disabled" }
+                        : new WorldPaySettlementCancelOn
+                        {
+                            CvcNotMatched = config.CancelsOnSecurityCodeMismatch ? "enabled" : "disabled",
+                            AvsNotMatched = config.CancelsOnAddressMismatch ? "enabled" : "disabled"
+                        }
                 }
             },
             Channel = "ecom"

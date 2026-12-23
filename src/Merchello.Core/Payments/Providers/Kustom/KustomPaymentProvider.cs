@@ -58,7 +58,7 @@ public class KustomPaymentProvider(
         DisplayName = "Kustom (Klarna Checkout)",
         Icon = "icon-wallet",
         IconHtml = ProviderBrandLogoCatalog.Kustom,
-        Description = "Accept Nordic and European payments via Kustom Checkout (formerly Klarna Checkout) — Pay Now, Pay Later, and Slice It.",
+        Description = "Accept Nordic and European payments via Kustom Checkout (formerly Klarna Checkout). Shoppers choose card, bank, pay later or financing on the Kustom page.",
         SupportsRefunds = true,
         SupportsPartialRefunds = true,
         SupportsAuthAndCapture = true,
@@ -89,41 +89,6 @@ public class KustomPaymentProvider(
             IntegrationType = PaymentIntegrationType.Redirect,
             ShowInCheckoutByDefault = true,
             DefaultSortOrder = 10
-        },
-        new PaymentMethodDefinition
-        {
-            Alias = "pay-now",
-            DisplayName = "Kustom Pay Now",
-            Icon = "icon-credit-card",
-            IconHtml = ProviderBrandLogoCatalog.Kustom,
-            Description = "Pay immediately via Kustom.",
-            IntegrationType = PaymentIntegrationType.Redirect,
-            ShowInCheckoutByDefault = false,
-            DefaultSortOrder = 11
-        },
-        new PaymentMethodDefinition
-        {
-            Alias = "pay-later",
-            DisplayName = "Kustom Pay Later",
-            Icon = "icon-wallet",
-            IconHtml = ProviderBrandLogoCatalog.Kustom,
-            Description = "Buy now, pay later with Kustom.",
-            IntegrationType = PaymentIntegrationType.Redirect,
-            ShowInCheckoutByDefault = false,
-            DefaultSortOrder = 12,
-            MethodType = PaymentMethodTypes.BuyNowPayLater
-        },
-        new PaymentMethodDefinition
-        {
-            Alias = "slice-it",
-            DisplayName = "Kustom Slice It",
-            Icon = "icon-wallet",
-            IconHtml = ProviderBrandLogoCatalog.Kustom,
-            Description = "Split payments over time with Kustom Slice It.",
-            IntegrationType = PaymentIntegrationType.Redirect,
-            ShowInCheckoutByDefault = false,
-            DefaultSortOrder = 13,
-            MethodType = PaymentMethodTypes.BuyNowPayLater
         }
     ];
 

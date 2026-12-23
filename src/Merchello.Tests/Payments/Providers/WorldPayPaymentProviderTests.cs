@@ -64,6 +64,7 @@ public class WorldPayPaymentProviderTests
         string? merchantId = "access-checkout-id",
         string? webhookSecret = "wp_hmac_secret",
         string? captureMode = "automatic",
+        string? mismatchAction = null,
         string? narrativeLine1 = "Merchello Store",
         string? appleMerchantId = "merchant.com.merchello",
         string? appleMerchantDomain = "shop.merchello.test",
@@ -80,6 +81,7 @@ public class WorldPayPaymentProviderTests
         if (merchantId is not null) values["merchantId"] = merchantId;
         if (webhookSecret is not null) values["webhookSecret"] = webhookSecret;
         if (captureMode is not null) values["captureMode"] = captureMode;
+        if (mismatchAction is not null) values["mismatchAction"] = mismatchAction;
         if (narrativeLine1 is not null) values["narrativeLine1"] = narrativeLine1;
         if (appleMerchantId is not null) values["appleMerchantId"] = appleMerchantId;
         if (appleMerchantDomain is not null) values["appleMerchantDomain"] = appleMerchantDomain;
@@ -365,6 +367,37 @@ public class WorldPayPaymentProviderTests
             var settlement = doc.RootElement.GetProperty("instruction").GetProperty("settlement");
             settlement.GetProperty("auto").GetBoolean().ShouldBe(captureMode == "automatic");
             settlement.TryGetProperty("cancelOn", out _).ShouldBe(captureMode == "automatic");
+        }
+    }
+
+    [Theory]
+    [InlineData("accept", "disabled", "disabled")]
+    [InlineData("cancelSecurityCode", "enabled", "disabled")]
+    [InlineData("cancelAny", "enabled", "enabled")]
+    public async Task Payment_MismatchAction_DecidesWhatWorldPayCancels(string mismatchAction, string cvcNotMatched, string avsNotMatched)
+    {
+        List<string> bodies = [];
+        var provider = CreateProvider(new StubHttpMessageHandler(async (req, _) =>
+        {
+            bodies.Add(await req.Content!.ReadAsStringAsync());
+            return StubHttpMessageHandler.JsonResponse(HttpStatusCode.Created, """{ "outcome": "sentForCancellation", "paymentId": "payI-1" }""");
+        }));
+        await provider.ConfigureAsync(CreateConfig(mismatchAction: mismatchAction));
+
+        var card = await provider.ProcessPaymentAsync(CreateCardRequest());
+        var express = await provider.ProcessExpressCheckoutAsync(CreateGooglePayRequest());
+
+        card.Success.ShouldBeFalse();
+        card.IsTransientFailure.ShouldBeFalse();
+        express.Success.ShouldBeFalse();
+        express.IsTransientFailure.ShouldBeFalse();
+        bodies.Count.ShouldBe(2);
+        foreach (var body in bodies)
+        {
+            using var doc = JsonDocument.Parse(body);
+            var cancelOn = doc.RootElement.GetProperty("instruction").GetProperty("settlement").GetProperty("cancelOn");
+            cancelOn.GetProperty("cvcNotMatched").GetString().ShouldBe(cvcNotMatched);
+            cancelOn.GetProperty("avsNotMatched").GetString().ShouldBe(avsNotMatched);
         }
     }
 
