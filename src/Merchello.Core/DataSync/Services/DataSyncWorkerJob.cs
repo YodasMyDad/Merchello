@@ -47,34 +47,8 @@ public class DataSyncWorkerJob(
             return;
         }
 
-        // Recover any runs interrupted by a prior crash/restart
-        try
-        {
-            if (!seedDataInstallationState.IsInstalling &&
-                HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(DataSyncWorkerJob)))
-            {
-                using var scope = serviceScopeFactory.CreateScope();
-                var dataSyncService = scope.ServiceProvider.GetRequiredService<IDataSyncService>();
-                await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                    () => dataSyncService.RecoverStaleRunsAsync(recoverAllRunning: true, stoppingToken),
-                    logger,
-                    "data sync stale-run startup recovery",
-                    stoppingToken);
-            }
-        }
-        catch (Exception ex) when (IsDatabaseNotReady(ex))
-        {
-            logger.LogDebug("Database not ready yet, skipping data sync startup recovery.");
-        }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-        {
-            return;
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Error recovering stale DataSync runs on startup.");
-        }
-
+        // Interrupted runs are found by TryProcessNextQueuedRunAsync, on every cycle. Not all running ones at start-up:
+        // during a deployment the old server can still be busy with one.
         var pollInterval = TimeSpan.FromSeconds(Math.Max(2, _settings.WorkerIntervalSeconds));
         logger.LogInformation("DataSyncWorkerJob started (channel-signaled, fallback poll {Interval}s).", pollInterval.TotalSeconds);
 

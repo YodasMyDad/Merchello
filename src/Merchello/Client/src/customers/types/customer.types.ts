@@ -454,6 +454,11 @@ export interface ExternalProcessorChecklistItemDto {
   actionRequired: string;
 }
 
+/** Only sent when a customer was deleted and staff still have to do something. */
+export interface CustomerDeleteResultDto {
+  warnings: string[];
+}
+
 export interface CustomerErasureResultDto {
   customerId: string;
   anonymizedEmail: string;

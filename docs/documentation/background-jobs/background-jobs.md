@@ -27,7 +27,7 @@ Merchello registers **29 hosted `BackgroundService` workers** in [`MerchelloBuil
 | `ProductSyncWorkerJob` | `WorkerIntervalSeconds` (`10s`) | `Merchello:ProductSync` | Processes queued legacy Shopify CSV import/export runs |
 | `ProductSyncCleanupJob` | Fixed `24h` | `Merchello:ProductSync` | Purges expired product sync runs and CSV artifact files |
 | `DataSyncWorkerJob` | Channel-signaled (fallback `10s`) | `Merchello:DataSync` | Processes queued universal DataSync multi-entity import/export runs (incl. AI-staged sessions) |
-| `DataSyncCleanupJob` | Fixed `6h` (`5m` delay) | `Merchello:DataSync` | Purges expired DataSync sessions, completed runs, and temporary CSV artifacts |
+| `DataSyncCleanupJob` | Fixed `6h` (`5m` delay) | `Merchello:DataSync` | Purges expired DataSync sessions, completed runs, and CSV files, and removes values that older versions copied from import files into presets and runs. Runs on **every** server to delete unused files from its own disk; the database part runs on the scheduling server only |
 | `McpMaintenanceJob` | Fixed `1h` (`2m` startup delay) | `Merchello:Mcp` | Expires stale pending AI proposals; purges expired OAuth requests/codes/grants/API keys and nulls completed proposal payloads >90d |
 | `InvoiceReminderJob` | `CheckIntervalHours` (`24h`) | Backoffice (**Store Settings → General & Policies → Store & Currency**) | Dispatches due-soon (`InvoiceReminderNotification`) and overdue (`InvoiceOverdueNotification`) alerts |
 | `UnpaidInvoiceExpirationJob` | `UnpaidInvoiceExpirationIntervalMinutes` (`15m`, min `5m`) | Backoffice (**Store Settings → Checkout → Flow & Recovery**) / `Merchello:Checkout` | Cancels unpaid, unconfirmed checkout ghost invoices older than `UnpaidInvoiceExpirationHours` (`24h`) and releases reserved stock *(Backoffice runtime settings take precedence per store over `Merchello:Checkout` defaults)* |
@@ -87,7 +87,7 @@ Infrastructure worker settings live in `appsettings.json` (configuring any retry
     },
     "DataSync": {
       "WorkerIntervalSeconds": 10,
-      "StaleRunTimeoutMinutes": 120,
+      "StaleRunTimeoutMinutes": 10,
       "SessionRetentionHours": 48,
       "RunRetentionDays": 90,
       "ArtifactRetentionDays": 30

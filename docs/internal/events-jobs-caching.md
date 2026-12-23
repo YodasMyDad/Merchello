@@ -99,7 +99,7 @@ All DB workers follow [ef-core-and-migrations.md](ef-core-and-migrations.md) (`H
 | `EmailAttachmentCleanupJob` | `Email` | Deletes expired temporary email attachment folders (`AttachmentRetentionHours`, 72h) |
 | `ProductFeedRefreshJob` | `ProductFeeds` | Rebuilds enabled Google Shopping & OpenAI product feed artifacts |
 | `ProductSyncWorkerJob` / `CleanupJob` | `ProductSync` | Runs queued legacy Shopify CSV runs and purges expired runs/artifacts |
-| `DataSyncWorkerJob` / `CleanupJob` | `DataSync` | Runs queued universal DataSync sessions and purges expired sessions/files |
+| `DataSyncWorkerJob` / `CleanupJob` | `DataSync` | Runs queued universal DataSync sessions, and ends runs without a heartbeat (`StaleRunTimeoutMinutes`, default `10`) on every cycle; purges expired sessions/files. `CleanupJob` runs on every server for its own disk (`DeleteUnusedLocalFilesAsync`), database work on the scheduling node only |
 | `McpMaintenanceJob` | `Mcp` | Expires/purges OAuth requests/codes/grants/API keys/proposals; nulls completed proposal payloads >90d |
 | `GiftCardExpirationJob` | `GiftCards` | Expires past-expiry active gift cards and emits expiring-soon notifications |
 | `DraftOrderExpiryJob` | `DraftOrders` | Expires timed draft-order payment links and releases draft inventory holds |

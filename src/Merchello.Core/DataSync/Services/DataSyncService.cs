@@ -4,7 +4,9 @@ using System.Text;
 using System.Text.Json;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Caching.Services.Interfaces;
+using Merchello.Core.Customers.Services;
 using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.DataSync.Adapters;
@@ -21,6 +23,8 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
+using Merchello.Core.Shared.Services;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -47,7 +51,8 @@ public class DataSyncService(
     IStoreContext? storeContext = null,
     IMerchelloMultiStoreService? multiStoreService = null,
     ICustomerService? customerService = null,
-    ICacheService? cacheService = null) : IDataSyncService
+    ICacheService? cacheService = null,
+    IDataProtectionProvider? dataProtectionProvider = null) : IDataSyncService
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -65,7 +70,11 @@ public class DataSyncService(
     /// </summary>
     private static readonly TimeSpan StaleRevertClaimThreshold = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan RevertClaimHeartbeatInterval = TimeSpan.FromMinutes(5);
-    private const int StageMessageMaxLength = 500;
+    internal const int StageMessageMaxLength = 500;
+    private static readonly TimeSpan RecordSaveInterval = TimeSpan.FromSeconds(5);
+
+    private const string FileGoneMessage =
+        "The import file is no longer available. It is deleted when it is too old, or when it held a customer whose data was erased or deleted. Upload the file again without that customer.";
 
     private readonly DataSyncSettings _settings = options.Value;
     private readonly List<IImportSourceAdapter> _adapters = adapters.ToList();
@@ -396,10 +405,10 @@ public class DataSyncService(
 
         var options = request.Options ?? DeserializeOrDefault<DataSyncImportOptionsDto>(session.OptionsJson) ?? new DataSyncImportOptionsDto();
         var overrides = DeserializeOrDefault<List<DataSyncCellOverrideDto>>(session.CellOverridesJson) ?? [];
-        var document = await LoadAndParseSessionDocumentAsync(session.ArtifactFilePath, options, overrides, cancellationToken);
+        var document = await LoadSessionDocumentAsync(session, options, overrides, cancellationToken);
         if (document == null)
         {
-            result.AddErrorMessage("Session file artifact is no longer available.");
+            result.AddErrorMessage(FileGoneMessage);
             return result;
         }
 
@@ -485,10 +494,10 @@ public class DataSyncService(
         var options = DeserializeOrDefault<DataSyncImportOptionsDto>(session.OptionsJson) ?? new DataSyncImportOptionsDto();
         var mappings = DeserializeOrDefault<List<DataSyncColumnMappingDto>>(session.ColumnMappingsJson) ?? [];
 
-        var document = await LoadAndParseSessionDocumentAsync(session.ArtifactFilePath, options, overrides, cancellationToken);
+        var document = await LoadSessionDocumentAsync(session, options, overrides, cancellationToken);
         if (document == null)
         {
-            result.AddErrorMessage("Session file artifact is no longer available.");
+            result.AddErrorMessage(FileGoneMessage);
             return result;
         }
 
@@ -561,10 +570,10 @@ public class DataSyncService(
                 break;
         }
 
-        var document = await LoadAndParseSessionDocumentAsync(session.ArtifactFilePath, options, overrides, cancellationToken);
+        var document = await LoadSessionDocumentAsync(session, options, overrides, cancellationToken);
         if (document == null)
         {
-            result.AddErrorMessage("Session file artifact is no longer available.");
+            result.AddErrorMessage(FileGoneMessage);
             return result;
         }
 
@@ -605,7 +614,7 @@ public class DataSyncService(
         var mappings = DeserializeOrDefault<List<DataSyncColumnMappingDto>>(session.ColumnMappingsJson) ?? [];
         var validation = DeserializeOrDefault<DataSyncValidationResultDto>(session.LastValidationJson);
 
-        var document = await LoadAndParseSessionDocumentAsync(session.ArtifactFilePath, options, overrides, cancellationToken);
+        var document = await LoadSessionDocumentAsync(session, options, overrides, cancellationToken);
         if (document == null)
         {
             return null;
@@ -764,10 +773,10 @@ public class DataSyncService(
         var overrides = DeserializeOrDefault<List<DataSyncCellOverrideDto>>(session.CellOverridesJson) ?? [];
         var mappings = DeserializeOrDefault<List<DataSyncColumnMappingDto>>(session.ColumnMappingsJson) ?? [];
 
-        var document = await LoadAndParseSessionDocumentAsync(session.ArtifactFilePath, options, overrides, cancellationToken);
+        var document = await LoadSessionDocumentAsync(session, options, overrides, cancellationToken);
         if (document == null)
         {
-            result.AddErrorMessage("Staged file is missing or expired. Please upload the file again.");
+            result.AddErrorMessage(FileGoneMessage);
             return result;
         }
 
@@ -782,7 +791,7 @@ public class DataSyncService(
             new DataSyncCommittedRunSnapshot(
                 IsSnapshot: true,
                 Options: options,
-                ColumnMappings: mappings,
+                ColumnMappings: DataSyncStoredMappings.WithoutSampleValues(mappings),
                 CellOverrides: overrides),
             JsonOptions);
 
@@ -807,6 +816,20 @@ public class DataSyncService(
                     return false;
                 }
 
+                var committedSession = await db.DataSyncSessions.FirstAsync(s => s.Id == sessionId, cancellationToken);
+                if (string.IsNullOrWhiteSpace(committedSession.ArtifactFilePath))
+                {
+                    // A customer in it was removed a moment ago.
+                    run.InputFilePath = null;
+                    run.OptionsJson = null;
+                }
+
+                if (DataSyncErasureMarks.Read(committedSession.TransformsJson) is { Count: > 0 } marks)
+                {
+                    run.OptionsJson = DataSyncErasureMarks.Add(run.OptionsJson, marks);
+                }
+
+                DataSyncStoredDataCleaner.ClearCommittedSession(committedSession);
                 db.DataSyncRuns.Add(run);
                 await db.SaveChangesAsync(cancellationToken);
                 return true;
@@ -1061,25 +1084,25 @@ public class DataSyncService(
         var revertClaimedInDb = false;
         try
         {
-            List<DataSyncRunRecord> records;
+            List<DataSyncRunRecord> records = [];
             DataSyncRun? run;
 
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                (run, records, revertClaimedInDb) = await scope.ExecuteWriteWithContextAsync(async db =>
+                (run, revertClaimedInDb) = await scope.ExecuteWriteWithContextAsync(async db =>
                 {
                     var r = await db.DataSyncRuns
                         .ApplyStoreScope(storeContext, x => x.StoreId)
                         .FirstOrDefaultAsync(x => x.Id == runId, cancellationToken);
                     if (r == null)
                     {
-                        return ((DataSyncRun?)null, new List<DataSyncRunRecord>(), false);
+                        return ((DataSyncRun?)null, false);
                     }
 
                     if (r.Direction != DataSyncDirection.Import ||
                         r.Status is not (DataSyncRunStatus.Completed or DataSyncRunStatus.CompletedWithErrors or DataSyncRunStatus.Cancelled or DataSyncRunStatus.Failed))
                     {
-                        return ((DataSyncRun?)r, new List<DataSyncRunRecord>(), false);
+                        return (r, false);
                     }
 
                     // Atomically claim the run for revert across nodes. An unclaimed run (RevertedAtUtc == null) can be
@@ -1102,16 +1125,24 @@ public class DataSyncService(
 
                     if (claimedRows != 1)
                     {
-                        return ((DataSyncRun?)r, new List<DataSyncRunRecord>(), false);
+                        return (r, false);
                     }
 
-                    var recs = await db.DataSyncRunRecords
-                        .Where(x => x.RunId == runId)
-                        .OrderByDescending(x => x.DateCreatedUtc)
-                        .ToListAsync(cancellationToken);
-                    return ((DataSyncRun?)r, recs, true);
+                    return (r, true);
                 });
                 scope.Complete();
+            }
+
+            if (revertClaimedInDb)
+            {
+                // Not together with the claim: a server that lost this run may still be saving a batch. That locks its
+                // records and then the run, so the two would wait for each other.
+                using var recordScope = efCoreScopeProvider.CreateScope();
+                records = await recordScope.ExecuteWithContextAsync(db => db.DataSyncRunRecords
+                    .Where(x => x.RunId == runId)
+                    .OrderByDescending(x => x.DateCreatedUtc)
+                    .ToListAsync(cancellationToken));
+                recordScope.Complete();
             }
 
             if (run == null)
@@ -1334,7 +1365,10 @@ public class DataSyncService(
                         continue;
                     }
 
-                    var deleteResult = await customerService.DeleteAsync(customerId, cancellationToken);
+                    // A revert is an undo, not a privacy request. It must not delete a corrected upload or an earlier export.
+                    var deleteResult = await customerService.DeleteAsync(
+                        new DeleteCustomerParameters { CustomerId = customerId, KeepImportData = true },
+                        cancellationToken);
                     if (deleteResult.Success)
                     {
                         tally.Reverted++;
@@ -1945,6 +1979,17 @@ public class DataSyncService(
             return null;
         }
 
+        var checker = CreateMarkedFileChecker();
+        switch (await checker.CheckRunAsync(run.Id, cancellationToken))
+        {
+            case DataSyncFileCheck.Deleted:
+                return null;
+            case DataSyncFileCheck.Unknown:
+                // It may hold a customer who was removed, so nobody gets it. Staff see why on the run.
+                await checker.AddNotDownloadableNoteAsync(run.Id, cancellationToken);
+                return null;
+        }
+
         var stream = await artifactService.OpenReadAsync(path, cancellationToken);
         return stream == null ? null : (stream, downloadName, "text/csv; charset=utf-8");
     }
@@ -1984,7 +2029,8 @@ public class DataSyncService(
                 Name = StripPresetStorePrefix(p.Name),
                 EntityType = p.EntityType,
                 SourceAdapterAlias = p.SourceAdapterAlias,
-                ColumnMappings = DeserializeOrDefault<List<DataSyncColumnMappingDto>>(p.ColumnMappingsJson) ?? [],
+                ColumnMappings = DataSyncStoredMappings.WithoutSampleValues(
+                    DeserializeOrDefault<List<DataSyncColumnMappingDto>>(p.ColumnMappingsJson)),
                 Options = DeserializeOrDefault<DataSyncImportOptionsDto>(p.OptionsJson),
                 DateUpdatedUtc = p.DateUpdatedUtc
             })
@@ -2022,7 +2068,9 @@ public class DataSyncService(
             return result;
         }
 
-        var mappingsJson = JsonSerializer.Serialize(request.ColumnMappings, JsonOptions);
+        // A preset outlives the file, so it must not keep values from it.
+        var mappings = DataSyncStoredMappings.WithoutSampleValues(request.ColumnMappings);
+        var mappingsJson = JsonSerializer.Serialize(mappings, JsonOptions);
         var optionsJson = request.Options != null ? JsonSerializer.Serialize(request.Options, JsonOptions) : null;
 
         using var scope = efCoreScopeProvider.CreateScope();
@@ -2055,7 +2103,7 @@ public class DataSyncService(
             Name = StripPresetStorePrefix(saved.Name),
             EntityType = saved.EntityType,
             SourceAdapterAlias = saved.SourceAdapterAlias,
-            ColumnMappings = request.ColumnMappings,
+            ColumnMappings = mappings,
             Options = request.Options,
             DateUpdatedUtc = saved.DateUpdatedUtc
         };
@@ -2410,8 +2458,11 @@ public class DataSyncService(
         return value;
     }
 
+    [CrossStoreQuery("The worker runs the imports and exports of every store, one import at a time.")]
     public async Task<bool> TryProcessNextQueuedRunAsync(CancellationToken cancellationToken = default)
     {
+        await RecoverStaleRunsAsync(cancellationToken: cancellationToken);
+
         Guid? claimedRunId;
         using (var claimScope = efCoreScopeProvider.CreateScope())
         {
@@ -2423,6 +2474,19 @@ public class DataSyncService(
                     .OrderBy(r => r.DateCreatedUtc)
                     .Select(r => new { r.Id, r.Direction })
                     .ToListAsync(cancellationToken);
+                if (queuedRuns.Count == 0)
+                {
+                    return (Guid?)null;
+                }
+
+                // Two servers must not each start another import: neither sees the other's uncommitted claim. On SQLite the
+                // write scope already lets only one in.
+                if (!db.Database.IsSqlite())
+                {
+                    await db.Database.ExecuteSqlRawAsync(
+                        "EXEC sp_getapplock @Resource = 'merchello:datasync-claim', @LockMode = 'Exclusive', @LockOwner = 'Transaction'",
+                        cancellationToken);
+                }
 
                 foreach (var queuedRun in queuedRuns)
                 {
@@ -2437,18 +2501,27 @@ public class DataSyncService(
                                 x.Status == DataSyncRunStatus.Running));
                     }
 
+                    // CompletedAtUtc is the first sign of life. See DataSyncRunHeartbeat.
                     var startedAtUtc = DateTime.UtcNow;
                     var affectedRows = await claimQuery.ExecuteUpdateAsync(setters => setters
                             .SetProperty(r => r.Status, DataSyncRunStatus.Running)
                             .SetProperty(r => r.StartedAtUtc, startedAtUtc)
+                            .SetProperty(r => r.CompletedAtUtc, _ => DateTime.UtcNow)
                             .SetProperty(r => r.StageMessage, "Starting..."),
                         cancellationToken);
 
                     if (affectedRows == 1)
                     {
-                        return (Guid?)queuedRun.Id;
+                        return queuedRun.Id;
                     }
                 }
+
+                // Only imports are left, and one is running.
+                await db.DataSyncRuns
+                    .Where(r => r.Status == DataSyncRunStatus.Queued &&
+                                r.Direction == DataSyncDirection.Import &&
+                                (r.StageMessage == null || r.StageMessage != WaitingForImportMessage))
+                    .ExecuteUpdateAsync(s => s.SetProperty(r => r.StageMessage, WaitingForImportMessage), cancellationToken);
 
                 return (Guid?)null;
             });
@@ -2460,93 +2533,182 @@ public class DataSyncService(
             return false;
         }
 
+        // From here the run must always reach an end state: while it is running, no other import can start.
+        var runId = claimedRunId.Value;
+        using var runCts = queueSignal.RegisterActiveRun(runId, cancellationToken);
+        var heartbeat = new DataSyncRunHeartbeat(
+            efCoreScopeProvider, runId, HeartbeatInterval, runCts, logger);
+        try
+        {
+            await ExecuteClaimedRunAsync(runId, heartbeat, runCts.Token);
+        }
+        catch (Exception ex)
+        {
+            var isStopped = ex is OperationCanceledException && runCts.IsCancellationRequested;
+            if (heartbeat.IsLost)
+            {
+                logger.LogWarning("DataSync run {RunId} stopped here, because another server had ended it.", runId);
+            }
+            else if (isStopped && cancellationToken.IsCancellationRequested)
+            {
+                await EndRunAsync(runId, DataSyncRunStatus.Failed, "the site was stopped or restarted");
+            }
+            else if (isStopped)
+            {
+                await EndRunAsync(runId, DataSyncRunStatus.Cancelled, "Cancelled by user.");
+            }
+            else
+            {
+                logger.LogError(ex, "DataSync run {RunId} failed with unhandled exception.", runId);
+                await EndRunAsync(runId, DataSyncRunStatus.Failed, ex.Message, isInterrupted: false);
+            }
+        }
+        finally
+        {
+            await heartbeat.DisposeAsync();
+            queueSignal.UnregisterActiveRun(runId);
+        }
+
+        return true;
+    }
+
+    private async Task ExecuteClaimedRunAsync(Guid runId, DataSyncRunHeartbeat heartbeat, CancellationToken ct)
+    {
         DataSyncRun? run;
         using (var loadScope = efCoreScopeProvider.CreateScope())
         {
             run = await loadScope.ExecuteWithContextAsync(async db =>
                 await db.DataSyncRuns
                     .AsNoTracking()
-                    .FirstOrDefaultAsync(r => r.Id == claimedRunId.Value, cancellationToken));
+                    .FirstOrDefaultAsync(r => r.Id == runId, ct));
             loadScope.Complete();
         }
 
         if (run == null)
         {
-            return false;
+            return;
         }
 
-        using var runCts = queueSignal.RegisterActiveRun(run.Id, cancellationToken);
-        var storeTarget = await storeContext.ResolveStoreScopeTargetAsync(run.StoreId, multiStoreService, runCts.Token);
+        var storeTarget = await storeContext.ResolveStoreScopeTargetAsync(run.StoreId, multiStoreService, ct);
         var isMultiStoreActive = storeContext?.IsMultiStoreActive == true ||
             (storeTarget.HasValue && !storeTarget.Value.IsDefault && storeTarget.Value.StoreId != Guid.Empty) ||
-            (multiStoreService != null && await multiStoreService.GetActiveStoreCountAsync(runCts.Token) > 1);
+            (multiStoreService != null && await multiStoreService.GetActiveStoreCountAsync(ct) > 1);
         using var storeScope = storeTarget.HasValue && storeContext != null
             ? storeContext.BeginScope(storeTarget.Value.StoreId, storeTarget.Value.StoreKey, storeTarget.Value.IsDefault, isMultiStoreActive)
             : null;
+
+        if (run.Direction == DataSyncDirection.Export)
+        {
+            await ExecuteExportRunAsync(run, ct);
+        }
+        else
+        {
+            await ExecuteImportRunAsync(run, heartbeat, ct);
+        }
+    }
+
+    /// <summary>
+    /// Ends a run whatever happened to it, also while the site is stopping. If even this cannot be written, the missing
+    /// signs of life end the run later.
+    /// </summary>
+    private async Task EndRunAsync(Guid runId, DataSyncRunStatus status, string message, bool isInterrupted = true)
+    {
         try
         {
-            if (run.Direction == DataSyncDirection.Export)
-            {
-                await ExecuteExportRunAsync(run, runCts.Token);
-            }
-            else
-            {
-                await ExecuteImportRunAsync(run, runCts.Token);
-            }
-        }
-        catch (OperationCanceledException) when (runCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-        {
-            await MarkRunTerminalAsync(run.Id, DataSyncRunStatus.Cancelled, "Cancelled by user.", null, cancellationToken);
+            await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                () => MarkRunTerminalAsync(
+                    runId, status, message, null, CancellationToken.None,
+                    isInterrupted && status == DataSyncRunStatus.Failed),
+                logger,
+                "data sync run end",
+                CancellationToken.None);
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "DataSync run {RunId} failed with unhandled exception.", run.Id);
-            await MarkRunTerminalAsync(run.Id, DataSyncRunStatus.Failed, ex.Message, null, cancellationToken);
+            logger.LogError(ex, "Could not record that DataSync run {RunId} ended. It is marked as failed later.", runId);
         }
-        finally
-        {
-            queueSignal.UnregisterActiveRun(run.Id);
-        }
-
-        return true;
     }
 
+    private const string WaitingForImportMessage = "Waiting for another import to finish.";
+
+    /// <summary>
+    /// A run that an older version started shows no signs of life, so it gets longer.
+    /// </summary>
+    private const int MinUnmonitoredRunTimeoutMinutes = 120;
+
+    /// <summary>
+    /// How often a run shows that it is alive. Tests shorten it.
+    /// </summary>
+    internal TimeSpan HeartbeatInterval { get; init; } = DataSyncRunHeartbeat.DefaultInterval;
+
+    private TimeSpan StaleRunTimeout => TimeSpan.FromMinutes(Math.Max(5, _settings.StaleRunTimeoutMinutes));
+
+    [CrossStoreQuery("A dead run of any store blocks the imports of every store. Only a count reaches the caller.")]
     public async Task<int> RecoverStaleRunsAsync(bool recoverAllRunning = false, CancellationToken cancellationToken = default)
     {
-        var cutoff = DateTime.UtcNow.AddMinutes(-Math.Max(10, _settings.StaleRunTimeoutMinutes));
+        // The database's own time is used throughout, so servers with different clocks agree.
+        var timeoutMinutes = StaleRunTimeout.TotalMinutes;
+        var unmonitoredTimeoutMinutes = Math.Max(MinUnmonitoredRunTimeoutMinutes, timeoutMinutes);
+        IQueryable<DataSyncRun> StaleRuns(MerchelloDbContext db) => db.DataSyncRuns
+            .Where(r => r.Status == DataSyncRunStatus.Running &&
+                        (recoverAllRunning ||
+                         (r.CompletedAtUtc != null
+                             ? r.CompletedAtUtc < DateTime.UtcNow.AddMinutes(-timeoutMinutes)
+                             : (r.StartedAtUtc ?? r.DateCreatedUtc) < DateTime.UtcNow.AddMinutes(-unmonitoredTimeoutMinutes))));
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var count = await scope.ExecuteWriteWithContextAsync(async db =>
+        List<Guid> staleIds;
+        using (var readScope = efCoreScopeProvider.CreateScope())
         {
-            var stale = await db.DataSyncRuns
-                .Where(r => r.Status == DataSyncRunStatus.Running &&
-                            (recoverAllRunning || (r.StartedAtUtc.HasValue && r.StartedAtUtc.Value < cutoff)))
-                .ToListAsync(cancellationToken);
+            staleIds = await readScope.ExecuteWithContextAsync(db =>
+                StaleRuns(db).Select(r => r.Id).ToListAsync(cancellationToken));
+            readScope.Complete();
+        }
 
-            foreach (var run in stale)
+        var recovered = 0;
+        foreach (var runId in staleIds)
+        {
+            DataSyncRun? run;
+            using (var scope = efCoreScopeProvider.CreateScope())
             {
-                run.Status = DataSyncRunStatus.Failed;
-                run.CompletedAtUtc = DateTime.UtcNow;
-                run.ErrorMessage = "Run was interrupted by application restart or exceeded timeout.";
-                run.StageMessage = "Interrupted";
+                run = await scope.ExecuteWriteWithContextAsync(async db =>
+                {
+                    // Asks again in the same statement: the run may have shown a sign of life or ended since.
+                    var ended = await StaleRuns(db)
+                        .Where(r => r.Id == runId)
+                        .ExecuteUpdateAsync(s => s
+                            .SetProperty(r => r.Status, DataSyncRunStatus.Failed)
+                            .SetProperty(r => r.CompletedAtUtc, _ => DateTime.UtcNow), cancellationToken);
+                    if (ended == 0)
+                    {
+                        return null;
+                    }
+
+                    var tracked = await db.DataSyncRuns.FirstAsync(r => r.Id == runId, cancellationToken);
+                    SetRunEnd(tracked, DescribeInterruption(tracked, "the server that ran it stopped"));
+                    await db.SaveChangesAsync(cancellationToken);
+                    return tracked;
+                });
+                scope.Complete();
             }
 
-            if (stale.Count > 0)
+            if (run == null)
             {
-                await db.SaveChangesAsync(cancellationToken);
+                continue;
             }
 
-            return stale.Count;
-        });
-        scope.Complete();
+            recovered++;
+            logger.LogWarning("DataSync run {RunId} showed no sign of life and was marked as failed.", runId);
+            await PublishRunEndAsync(run, run.ErrorMessage);
+        }
 
-        return count;
+        return recovered;
     }
 
     public async Task<int> CleanupExpiredAsync(CancellationToken cancellationToken = default)
     {
         var sessionCutoff = DateTime.UtcNow.AddHours(-Math.Max(2, _settings.SessionRetentionHours));
         var runCutoff = DateTime.UtcNow.AddDays(-Math.Max(7, _settings.RunRetentionDays));
+        var artifactCutoff = DateTime.UtcNow.AddDays(-Math.Max(1, _settings.ArtifactRetentionDays));
         var artifactPaths = new List<string?>();
 
         int removed;
@@ -2613,6 +2775,29 @@ public class DataSyncService(
                 }
 
                 db.DataSyncRuns.RemoveRange(expiredRuns);
+
+                // The run stays in the history after its files are gone. Clearing the path also lets every other server
+                // delete its copy, see DeleteUnusedLocalFilesAsync.
+                var removedPaths = artifactPaths.OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var runsWithFiles = await db.DataSyncRuns
+                    .Where(r => r.Status != DataSyncRunStatus.Queued &&
+                                r.Status != DataSyncRunStatus.Running &&
+                                r.DateCreatedUtc >= runCutoff &&
+                                (r.InputFilePath != null || r.OutputFilePath != null ||
+                                 r.ErrorReportFilePath != null || r.RedirectMapFilePath != null))
+                    .ToListAsync(cancellationToken);
+                foreach (var r in runsWithFiles)
+                {
+                    if ((r.CompletedAtUtc ?? r.DateCreatedUtc) < artifactCutoff)
+                    {
+                        artifactPaths.AddRange(ClearFilePaths(r));
+                    }
+                    else if (r.InputFilePath != null && removedPaths.Contains(r.InputFilePath))
+                    {
+                        r.InputFilePath = null;
+                    }
+                }
+
                 await db.SaveChangesAsync(cancellationToken);
                 return expiredSessions.Count + removedCommittedSessions + expiredRuns.Count;
             });
@@ -2624,8 +2809,88 @@ public class DataSyncService(
             await artifactService.DeleteIfExistsAsync(path, cancellationToken);
         }
 
+        var cleaned = await DataSyncStoredDataCleaner.CleanAsync(efCoreScopeProvider, cancellationToken);
+        if (cleaned > 0)
+        {
+            logger.LogInformation("Removed values copied from import files from {Count} stored DataSync records.", cleaned);
+        }
+
         return removed;
     }
+
+    /// <summary>
+    /// Removes the paths of all files from a run and returns them.
+    /// </summary>
+    internal static List<string> ClearFilePaths(DataSyncRun run)
+    {
+        List<string> paths = [.. new[] { run.InputFilePath, run.OutputFilePath, run.ErrorReportFilePath, run.RedirectMapFilePath }
+            .OfType<string>()
+            .Where(p => !string.IsNullOrWhiteSpace(p))];
+        run.InputFilePath = null;
+        run.OutputFilePath = null;
+        run.ErrorReportFilePath = null;
+        run.RedirectMapFilePath = null;
+        return paths;
+    }
+
+    /// <summary>
+    /// A file is written before its session or run is saved, so a newer file may only look unused.
+    /// </summary>
+    private static readonly TimeSpan UnusedFileMinAge = TimeSpan.FromHours(2);
+
+    [CrossStoreQuery("Compares the files on this server with those that any store still uses. Only a count reaches the caller.")]
+    public async Task<int> DeleteUnusedLocalFilesAsync(CancellationToken cancellationToken = default)
+    {
+        await DataSyncCustomerDataEraser.ResumePendingAsync(
+            efCoreScopeProvider, artifactService, dataProtectionProvider, logger, cancellationToken);
+        await CreateMarkedFileChecker().CheckAllAsync(cancellationToken);
+
+        var newestToDelete = DateTime.UtcNow - UnusedFileMinAge;
+
+        // List the files first: whatever is saved after this belongs to a newer file.
+        var candidates = artifactService.GetLocalFiles().Where(f => f.LastWriteTimeUtc < newestToDelete).ToList();
+        if (candidates.Count == 0)
+        {
+            return 0;
+        }
+
+        List<string?> usedPaths;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            usedPaths = await scope.ExecuteWithContextAsync(async db =>
+            {
+                List<string?> paths = await db.DataSyncSessions
+                    .Where(s => s.ArtifactFilePath != null)
+                    .Select(s => s.ArtifactFilePath)
+                    .ToListAsync(cancellationToken);
+                var runPaths = await db.DataSyncRuns
+                    .Where(r => r.InputFilePath != null || r.OutputFilePath != null ||
+                                r.ErrorReportFilePath != null || r.RedirectMapFilePath != null)
+                    .Select(r => new { r.InputFilePath, r.OutputFilePath, r.ErrorReportFilePath, r.RedirectMapFilePath })
+                    .ToListAsync(cancellationToken);
+                paths.AddRange(runPaths.SelectMany(r =>
+                    new[] { r.InputFilePath, r.OutputFilePath, r.ErrorReportFilePath, r.RedirectMapFilePath }));
+                return paths;
+            });
+            scope.Complete();
+        }
+
+        // Compare by name. It is unique, and the folder can differ between servers.
+        var usedNames = usedPaths.OfType<string>().Select(GetFileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var deleted = 0;
+        foreach (var file in candidates.Where(f => !usedNames.Contains(GetFileName(f.FilePath))))
+        {
+            if (await artifactService.TryDeleteAsync(file.FilePath, cancellationToken))
+            {
+                deleted++;
+            }
+        }
+
+        return deleted;
+    }
+
+    // A path can come from a server with the other separator.
+    private static string GetFileName(string path) => path[(path.LastIndexOfAny(['/', '\\']) + 1)..];
 
     private async Task<CrudResult<DataSyncSessionDto>> InitializeSessionFromArtifactAsync(
         string fileName,
@@ -2762,6 +3027,12 @@ public class DataSyncService(
                 return null;
             }
 
+            if (string.IsNullOrWhiteSpace(tracked.ArtifactFilePath))
+            {
+                // A customer in it was removed a moment ago. Do not write the values back.
+                return tracked;
+            }
+
             tracked.EntityType = updatedState.EntityType;
             tracked.SourceAdapterAlias = updatedState.SourceAdapterAlias;
             tracked.DetectedEncoding = updatedState.DetectedEncoding;
@@ -2792,7 +3063,7 @@ public class DataSyncService(
         List<DataSyncColumnMappingDto>? ColumnMappings,
         List<DataSyncCellOverrideDto>? CellOverrides);
 
-    private async Task ExecuteImportRunAsync(DataSyncRun run, CancellationToken ct)
+    private async Task ExecuteImportRunAsync(DataSyncRun run, DataSyncRunHeartbeat heartbeat, CancellationToken ct)
     {
         if (!_processors.TryGetValue(run.EntityType, out var processor))
         {
@@ -2826,10 +3097,13 @@ public class DataSyncService(
             mappings = DeserializeOrDefault<List<DataSyncColumnMappingDto>>(session?.ColumnMappingsJson) ?? [];
         }
 
-        var document = await LoadAndParseSessionDocumentAsync(run.InputFilePath ?? session?.ArtifactFilePath, options, overrides, ct);
+        // A customer whose removal started a moment ago counts too. An import that goes on without proof says so at the end.
+        var document = await CreateMarkedFileChecker().CheckRunAsync(run.Id, ct) != DataSyncFileCheck.Deleted
+            ? await LoadAndParseSessionDocumentAsync(run.InputFilePath ?? session?.ArtifactFilePath, options, overrides, ct)
+            : null;
         if (document == null)
         {
-            await MarkRunTerminalAsync(run.Id, DataSyncRunStatus.Failed, "Import file artifact could not be read.", null, ct);
+            await MarkRunTerminalAsync(run.Id, DataSyncRunStatus.Failed, FileGoneMessage, null, ct);
             return;
         }
 
@@ -2840,7 +3114,11 @@ public class DataSyncService(
         }
 
         var lastDbUpdate = DateTime.MinValue;
-        var context = new DataSyncProcessingContext
+        var savedRecordCount = 0;
+        var lastRecordSave = DateTime.UtcNow;
+        var guard = new DataSyncRunningImportGuard(dataProtectionProvider, document);
+        DataSyncProcessingContext? context = null;
+        context = new DataSyncProcessingContext
         {
             Run = run,
             Document = document,
@@ -2849,6 +3127,8 @@ public class DataSyncService(
             CancellationToken = ct,
             ReportProgressAsync = async (progress, token) =>
             {
+                // Every processor reports after each batch, so this is before the next one.
+                await heartbeat.EnsureStillRunningAsync(token);
                 await progressNotifier.PublishProgressAsync(progress, token);
 
                 // Throttle DB progress writes to at most every 750ms or completion
@@ -2857,6 +3137,15 @@ public class DataSyncService(
                 {
                     lastDbUpdate = now;
                     await PersistProgressSnapshotAsync(progress, token);
+
+                    // If this server dies, a revert knows only the records saved here.
+                    if (now - lastRecordSave >= RecordSaveInterval && context!.SharedRecords.Count > savedRecordCount)
+                    {
+                        var newRecords = context.SharedRecords.Skip(savedRecordCount).ToList();
+                        await PersistMissingRunRecordsAsync(run.Id, newRecords, guard, token);
+                        savedRecordCount += newRecords.Count;
+                        lastRecordSave = now;
+                    }
                 }
             }
         };
@@ -2864,132 +3153,33 @@ public class DataSyncService(
         DataSyncProcessingResult processingResult;
         try
         {
+            await heartbeat.EnsureStillRunningAsync(ct);
             processingResult = await processor.ImportAsync(context);
         }
         catch
         {
             // Persist any rollback records accumulated before cancellation or failure so RevertRunAsync works (S09-08)
-            await PersistMissingRunRecordsAsync(run.Id, context.SharedRecords, CancellationToken.None);
+            await PersistMissingRunRecordsAsync(run.Id, context.SharedRecords, guard, CancellationToken.None);
             throw;
         }
 
-        // Generate optional downloadable error CSV & 301 redirect CSV artifacts
-        string? errorReportPath = null;
-        if (processingResult.Issues.Count > 0)
+        (DataSyncRunStatus Status, DataSyncRunSummaryDto Summary)? saved;
+        try
         {
-            var (_, path, stream) = await artifactService.CreateArtifactAsync("errors", $"errors-{run.Id:N}.csv", ct);
-            await using (stream)
-            {
-                string[] errHeaders = ["Severity", "Stage", "Code", "RowNumber", "EntityKey", "Field", "Message", "RawValue"];
-                var errRows = processingResult.Issues.Select(i => (IReadOnlyDictionary<string, string?>)new Dictionary<string, string?>
-                {
-                    ["Severity"] = i.Severity.ToString(),
-                    ["Stage"] = i.Stage.ToString(),
-                    ["Code"] = i.Code,
-                    ["RowNumber"] = i.RowNumber?.ToString(CultureInfo.InvariantCulture),
-                    ["EntityKey"] = i.EntityKey,
-                    ["Field"] = i.Field,
-                    ["Message"] = i.Message,
-                    ["RawValue"] = i.RawValue
-                });
-                await csvEngine.WriteCsvAsync(stream, errHeaders, errRows, sanitizeFormulas: true, ct);
-            }
-
-            errorReportPath = path;
+            saved = await SaveImportResultAsync(run, context, processingResult, guard);
+        }
+        catch
+        {
+            await PersistMissingRunRecordsAsync(run.Id, [.. processingResult.Records, .. context.SharedRecords], guard, CancellationToken.None);
+            throw;
         }
 
-        string? redirectMapPath = null;
-        if (processingResult.RedirectRows.Count > 0)
+        if (saved == null)
         {
-            var (_, path, stream) = await artifactService.CreateArtifactAsync("redirects", $"redirects-{run.Id:N}.csv", ct);
-            await using (stream)
-            {
-                string[] redirHeaders = ["SourcePath", "TargetPath", "StatusCode", "Handle"];
-                await csvEngine.WriteCsvAsync(
-                    stream,
-                    redirHeaders,
-                    processingResult.RedirectRows.Select(r => (IReadOnlyDictionary<string, string?>)r),
-                    sanitizeFormulas: true,
-                    ct);
-            }
-
-            redirectMapPath = path;
+            return;
         }
 
-        var finalStatus = processingResult.ErrorCount > 0 && processingResult.ItemsCreated == 0 && processingResult.ItemsUpdated == 0
-            ? DataSyncRunStatus.Failed
-            : processingResult.WarningCount > 0 || processingResult.ErrorCount > 0
-                ? DataSyncRunStatus.CompletedWithErrors
-                : DataSyncRunStatus.Completed;
-
-        var summary = new DataSyncRunSummaryDto
-        {
-            CreatedCount = processingResult.ItemsCreated,
-            UpdatedCount = processingResult.ItemsUpdated,
-            SkippedCount = processingResult.ItemsSkipped,
-            FailedCount = processingResult.ErrorCount,
-            BodyHtmlImagesLocalizedCount = GetMetricInt(processingResult.SummaryMetrics, "BodyHtmlImagesLocalized"),
-            AddressesSavedCount = GetMetricInt(processingResult.SummaryMetrics, "AddressesCreated"),
-            LineItemsLinkedBySkuCount = GetMetricInt(processingResult.SummaryMetrics, "LineItemsLinkedBySku"),
-            LineItemsLinkedByTitleCount = GetMetricInt(processingResult.SummaryMetrics, "LineItemsLinkedByTitle"),
-            LineItemsHistoricalSnapshotCount = GetMetricInt(processingResult.SummaryMetrics, "LineItemsHistoricalUnlinked"),
-            RedirectEntriesCount = processingResult.RedirectRows.Count,
-            VerificationMessage = $"Processed {processingResult.ItemsProcessed} {run.EntityType.ToString().ToLowerInvariant()}: {processingResult.ItemsCreated} created, {processingResult.ItemsUpdated} updated, {processingResult.ItemsSkipped} skipped."
-        };
-
-        using (var saveScope = efCoreScopeProvider.CreateScope())
-        {
-            await saveScope.ExecuteWriteWithContextAsync(async db =>
-            {
-                var tracked = await db.DataSyncRuns.FirstAsync(r => r.Id == run.Id, ct);
-                tracked.Status = finalStatus;
-                tracked.CurrentStage = DataSyncStage.Verification;
-                tracked.StageMessage = summary.VerificationMessage;
-                tracked.TotalItems = Math.Max(tracked.TotalItems, processingResult.ItemsProcessed);
-                tracked.ItemsProcessed = processingResult.ItemsProcessed;
-                tracked.ItemsCreated = processingResult.ItemsCreated;
-                tracked.ItemsUpdated = processingResult.ItemsUpdated;
-                tracked.ItemsSkipped = processingResult.ItemsSkipped;
-                tracked.ItemsFailed = processingResult.ErrorCount;
-                tracked.WarningCount = processingResult.WarningCount;
-                tracked.ErrorCount = processingResult.ErrorCount;
-                tracked.ErrorReportFilePath = errorReportPath;
-                tracked.RedirectMapFilePath = redirectMapPath;
-                tracked.SummaryJson = JsonSerializer.Serialize(summary, JsonOptions);
-                tracked.CompletedAtUtc = DateTime.UtcNow;
-
-                if (processingResult.Issues.Count > 0)
-                {
-                    db.DataSyncIssues.AddRange(processingResult.Issues.Take(5000));
-                }
-
-                var allRecords = processingResult.Records
-                    .Concat(context.SharedRecords)
-                    .GroupBy(r => r.Id)
-                    .Select(g => g.First())
-                    .ToList();
-
-                if (allRecords.Count > 0)
-                {
-                    var existingIds = (await db.DataSyncRunRecords
-                        .AsNoTracking()
-                        .Where(r => r.RunId == run.Id)
-                        .Select(r => r.Id)
-                        .ToListAsync(ct))
-                        .ToHashSet();
-
-                    var missing = allRecords.Where(r => !existingIds.Contains(r.Id)).ToList();
-                    if (missing.Count > 0)
-                    {
-                        db.DataSyncRunRecords.AddRange(missing);
-                    }
-                }
-
-                await db.SaveChangesAsync(ct);
-                return true;
-            });
-            saveScope.Complete();
-        }
+        var (finalStatus, summary) = saved.Value;
 
         await progressNotifier.PublishProgressAsync(new DataSyncProgressUpdate
         {
@@ -3008,6 +3198,189 @@ public class DataSyncService(
             WarningCount = processingResult.WarningCount,
             ErrorCount = processingResult.ErrorCount
         }, ct);
+    }
+
+    private async Task<string?> GetRunOptionsAsync(Guid runId)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var runOptions = await scope.ExecuteWithContextAsync(db =>
+            db.DataSyncRuns.Where(r => r.Id == runId).Select(r => r.OptionsJson).FirstOrDefaultAsync());
+        scope.Complete();
+        return runOptions;
+    }
+
+    /// <summary>
+    /// Records what a finished import did. Everything is imported by now, so a cancellation no longer applies.
+    /// </summary>
+    /// <returns>Null when the run was already marked as ended.</returns>
+    private async Task<(DataSyncRunStatus Status, DataSyncRunSummaryDto Summary)?> SaveImportResultAsync(
+        DataSyncRun run,
+        DataSyncProcessingContext context,
+        DataSyncProcessingResult processingResult,
+        DataSyncRunningImportGuard guard)
+    {
+        List<DataSyncRunRecord> records = [.. processingResult.Records, .. context.SharedRecords];
+        string? errorReportPath = null;
+        string? redirectMapPath = null;
+        try
+        {
+            // A customer in the file may have been removed while the import ran. Asked again when the result is saved.
+            var removedCustomer = guard.FindRemovedCustomer(await GetRunOptionsAsync(run.Id), records, processingResult.Issues);
+            if (removedCustomer == PersonalDataMatch.Certain)
+            {
+                processingResult.Issues.ForEach(DataSyncRunningImportGuard.RemoveValues);
+            }
+
+            // Generate optional downloadable error CSV & 301 redirect CSV artifacts
+            if (processingResult.Issues.Count > 0)
+            {
+                var (_, path, stream) = await artifactService.CreateArtifactAsync("errors", $"errors-{run.Id:N}.csv", CancellationToken.None);
+                errorReportPath = path;
+                await using (stream)
+                {
+                    string[] errHeaders = ["Severity", "Stage", "Code", "RowNumber", "EntityKey", "Field", "Message", "RawValue"];
+                    var errRows = processingResult.Issues.Select(i => (IReadOnlyDictionary<string, string?>)new Dictionary<string, string?>
+                    {
+                        ["Severity"] = i.Severity.ToString(),
+                        ["Stage"] = i.Stage.ToString(),
+                        ["Code"] = i.Code,
+                        ["RowNumber"] = i.RowNumber?.ToString(CultureInfo.InvariantCulture),
+                        ["EntityKey"] = i.EntityKey,
+                        ["Field"] = i.Field,
+                        ["Message"] = i.Message,
+                        ["RawValue"] = i.RawValue
+                    });
+                    await csvEngine.WriteCsvAsync(stream, errHeaders, errRows, sanitizeFormulas: true, CancellationToken.None);
+                }
+            }
+
+            if (processingResult.RedirectRows.Count > 0)
+            {
+                var (_, path, stream) = await artifactService.CreateArtifactAsync("redirects", $"redirects-{run.Id:N}.csv", CancellationToken.None);
+                redirectMapPath = path;
+                await using (stream)
+                {
+                    string[] redirHeaders = ["SourcePath", "TargetPath", "StatusCode", "Handle"];
+                    await csvEngine.WriteCsvAsync(
+                        stream,
+                        redirHeaders,
+                        processingResult.RedirectRows.Select(r => (IReadOnlyDictionary<string, string?>)r),
+                        sanitizeFormulas: true,
+                        CancellationToken.None);
+                }
+            }
+
+            var finalStatus = processingResult.ErrorCount > 0 && processingResult.ItemsCreated == 0 && processingResult.ItemsUpdated == 0
+                ? DataSyncRunStatus.Failed
+                : processingResult.WarningCount > 0 || processingResult.ErrorCount > 0
+                    ? DataSyncRunStatus.CompletedWithErrors
+                    : DataSyncRunStatus.Completed;
+
+            var summary = new DataSyncRunSummaryDto
+            {
+                CreatedCount = processingResult.ItemsCreated,
+                UpdatedCount = processingResult.ItemsUpdated,
+                SkippedCount = processingResult.ItemsSkipped,
+                FailedCount = processingResult.ErrorCount,
+                BodyHtmlImagesLocalizedCount = GetMetricInt(processingResult.SummaryMetrics, "BodyHtmlImagesLocalized"),
+                AddressesSavedCount = GetMetricInt(processingResult.SummaryMetrics, "AddressesCreated"),
+                LineItemsLinkedBySkuCount = GetMetricInt(processingResult.SummaryMetrics, "LineItemsLinkedBySku"),
+                LineItemsLinkedByTitleCount = GetMetricInt(processingResult.SummaryMetrics, "LineItemsLinkedByTitle"),
+                LineItemsHistoricalSnapshotCount = GetMetricInt(processingResult.SummaryMetrics, "LineItemsHistoricalUnlinked"),
+                RedirectEntriesCount = processingResult.RedirectRows.Count,
+                VerificationMessage = $"Processed {processingResult.ItemsProcessed} {run.EntityType.ToString().ToLowerInvariant()}: {processingResult.ItemsCreated} created, {processingResult.ItemsUpdated} updated, {processingResult.ItemsSkipped} skipped."
+            };
+
+            var isErrorReportKept = true;
+            bool isSaved;
+            using (var saveScope = efCoreScopeProvider.CreateScope())
+            {
+                isSaved = await saveScope.ExecuteWriteWithContextAsync(async db =>
+                {
+                    // Another server may have ended the run, and staff may have reverted it since. Its records are still kept.
+                    var isRunning = await db.DataSyncRuns
+                        .Where(r => r.Id == run.Id && r.Status == DataSyncRunStatus.Running)
+                        .ExecuteUpdateAsync(s => s.SetProperty(r => r.Status, finalStatus), CancellationToken.None) == 1;
+                    if (!isRunning)
+                    {
+                        await AddMissingRunRecordsAsync(db, run.Id, records, guard, CancellationToken.None);
+                        await db.SaveChangesAsync();
+                        return false;
+                    }
+
+                    var tracked = await db.DataSyncRuns.FirstAsync(r => r.Id == run.Id, CancellationToken.None);
+                    var removedCustomerNow = removedCustomer == PersonalDataMatch.Certain
+                        ? removedCustomer
+                        : guard.FindRemovedCustomer(tracked.OptionsJson, records, processingResult.Issues);
+                    if (removedCustomerNow == PersonalDataMatch.Certain && removedCustomer != PersonalDataMatch.Certain)
+                    {
+                        // Just now. The error report already has the values, so it goes.
+                        processingResult.Issues.ForEach(DataSyncRunningImportGuard.RemoveValues);
+                        isErrorReportKept = false;
+                    }
+
+                    if (removedCustomerNow != PersonalDataMatch.None)
+                    {
+                        summary.VerificationMessage = DataSyncMarkedFileChecker.AddNote(
+                            summary.VerificationMessage,
+                            removedCustomerNow == PersonalDataMatch.Certain
+                                ? DataSyncRunningImportGuard.Warning
+                                : DataSyncMarkedFileChecker.PossibleMessage);
+                    }
+
+                    tracked.OptionsJson = DataSyncStoredMappings.StripRunOptions(tracked.OptionsJson);
+                    tracked.CurrentStage = DataSyncStage.Verification;
+                    tracked.StageMessage = DataSyncHelpers.Truncate(summary.VerificationMessage, StageMessageMaxLength);
+                    tracked.TotalItems = Math.Max(tracked.TotalItems, processingResult.ItemsProcessed);
+                    tracked.ItemsProcessed = processingResult.ItemsProcessed;
+                    tracked.ItemsCreated = processingResult.ItemsCreated;
+                    tracked.ItemsUpdated = processingResult.ItemsUpdated;
+                    tracked.ItemsSkipped = processingResult.ItemsSkipped;
+                    tracked.ItemsFailed = processingResult.ErrorCount;
+                    tracked.WarningCount = processingResult.WarningCount;
+                    tracked.ErrorCount = processingResult.ErrorCount;
+                    tracked.ErrorReportFilePath = isErrorReportKept ? errorReportPath : null;
+                    tracked.RedirectMapFilePath = redirectMapPath;
+                    tracked.SummaryJson = JsonSerializer.Serialize(summary, JsonOptions);
+                    tracked.CompletedAtUtc = DateTime.UtcNow;
+
+                    if (processingResult.Issues.Count > 0)
+                    {
+                        db.DataSyncIssues.AddRange(processingResult.Issues.Take(5000));
+                    }
+
+                    await AddMissingRunRecordsAsync(db, run.Id, records, guard, CancellationToken.None);
+                    await db.SaveChangesAsync();
+                    return true;
+                });
+                saveScope.Complete();
+            }
+
+            if (isSaved)
+            {
+                if (!isErrorReportKept)
+                {
+                    await artifactService.DeleteIfExistsAsync(errorReportPath, CancellationToken.None);
+                }
+
+                return (finalStatus, summary);
+            }
+        }
+        catch
+        {
+            await DeleteReportsAsync();
+            throw;
+        }
+
+        logger.LogWarning("DataSync run {RunId} finished after it was marked as ended. Its status was not changed.", run.Id);
+        await DeleteReportsAsync();
+        return null;
+
+        async Task DeleteReportsAsync()
+        {
+            await artifactService.DeleteIfExistsAsync(errorReportPath, CancellationToken.None);
+            await artifactService.DeleteIfExistsAsync(redirectMapPath, CancellationToken.None);
+        }
     }
 
     private async Task ExecuteExportRunAsync(DataSyncRun run, CancellationToken ct)
@@ -3046,24 +3419,49 @@ public class DataSyncService(
             VerificationMessage = $"Exported {itemCount} {run.EntityType.ToString().ToLowerInvariant()} ({rowCount} CSV rows)."
         };
 
-        using (var saveScope = efCoreScopeProvider.CreateScope())
+        bool isSaved;
+        try
         {
-            await saveScope.ExecuteWriteWithContextAsync(async db =>
+            using (var saveScope = efCoreScopeProvider.CreateScope())
             {
-                var tracked = await db.DataSyncRuns.FirstAsync(r => r.Id == run.Id, ct);
-                tracked.Status = DataSyncRunStatus.Completed;
-                tracked.CurrentStage = DataSyncStage.Verification;
-                tracked.StageMessage = summary.VerificationMessage;
-                tracked.TotalItems = itemCount;
-                tracked.ItemsProcessed = itemCount;
-                tracked.OutputFileName = fileName;
-                tracked.OutputFilePath = filePath;
-                tracked.SummaryJson = JsonSerializer.Serialize(summary, JsonOptions);
-                tracked.CompletedAtUtc = DateTime.UtcNow;
-                await db.SaveChangesAsync(ct);
-                return true;
-            });
-            saveScope.Complete();
+                isSaved = await saveScope.ExecuteWriteWithContextAsync(async db =>
+                {
+                    // Not when another server ended the run, nor when a customer was erased while the file was written.
+                    var isRunning = await db.DataSyncRuns
+                        .Where(r => r.Id == run.Id && r.Status == DataSyncRunStatus.Running && !r.CancelRequested)
+                        .ExecuteUpdateAsync(s => s.SetProperty(r => r.Status, DataSyncRunStatus.Completed), ct) == 1;
+                    if (!isRunning)
+                    {
+                        return false;
+                    }
+
+                    var tracked = await db.DataSyncRuns.FirstAsync(r => r.Id == run.Id, ct);
+                    tracked.CurrentStage = DataSyncStage.Verification;
+                    tracked.StageMessage = summary.VerificationMessage;
+                    tracked.TotalItems = itemCount;
+                    tracked.ItemsProcessed = itemCount;
+                    tracked.OutputFileName = fileName;
+                    tracked.OutputFilePath = filePath;
+                    tracked.SummaryJson = JsonSerializer.Serialize(summary, JsonOptions);
+                    tracked.CompletedAtUtc = DateTime.UtcNow;
+                    await db.SaveChangesAsync(ct);
+                    return true;
+                });
+                saveScope.Complete();
+            }
+        }
+        catch
+        {
+            // Nothing points at the file yet, so it would stay until the next clean-up of unused files.
+            await artifactService.DeleteIfExistsAsync(filePath, CancellationToken.None);
+            throw;
+        }
+
+        if (!isSaved)
+        {
+            await artifactService.DeleteIfExistsAsync(filePath, CancellationToken.None);
+            await MarkRunTerminalAsync(run.Id, DataSyncRunStatus.Cancelled, "Cancelled by user.", null, CancellationToken.None);
+            return;
         }
 
         await progressNotifier.PublishProgressAsync(new DataSyncProgressUpdate
@@ -3117,23 +3515,36 @@ public class DataSyncService(
         DataSyncRunStatus status,
         string? message,
         string? summaryJson,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool isInterrupted = false)
     {
         DataSyncRun? run;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             run = await scope.ExecuteWriteWithContextAsync(async db =>
             {
-                var tracked = await db.DataSyncRuns.FirstOrDefaultAsync(r => r.Id == runId, ct);
-                if (tracked == null)
+                // Only while it is running: another server may have ended it, and staff may have reverted it since.
+                var ended = await db.DataSyncRuns
+                    .Where(r => r.Id == runId && r.Status == DataSyncRunStatus.Running)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(r => r.Status, status)
+                        .SetProperty(r => r.CompletedAtUtc, _ => DateTime.UtcNow), ct);
+                if (ended == 0)
                 {
                     return null;
                 }
 
-                tracked.Status = status;
-                tracked.CompletedAtUtc = DateTime.UtcNow;
-                tracked.ErrorMessage = status == DataSyncRunStatus.Failed ? message : tracked.ErrorMessage;
-                tracked.StageMessage = DataSyncHelpers.Truncate(message, 300);
+                var tracked = await db.DataSyncRuns.FirstAsync(r => r.Id == runId, ct);
+                if (isInterrupted)
+                {
+                    message = DescribeInterruption(tracked, message);
+                }
+                else if (tracked.StageMessage == ExportStoppedByErasureMessage)
+                {
+                    message = ExportStoppedByErasureMessage;
+                }
+
+                SetRunEnd(tracked, message);
                 if (summaryJson != null)
                 {
                     tracked.SummaryJson = summaryJson;
@@ -3147,15 +3558,54 @@ public class DataSyncService(
 
         if (run != null)
         {
+            await PublishRunEndAsync(run, message);
+        }
+    }
+
+    /// <summary>
+    /// Shown on an export that was stopped because it may hold a customer whose data was removed while it ran.
+    /// </summary>
+    internal const string ExportStoppedByErasureMessage =
+        "Stopped because a customer's data was erased or deleted during this export. Start the export again.";
+
+    private static void SetRunEnd(DataSyncRun run, string? message)
+    {
+        run.ErrorMessage = run.Status == DataSyncRunStatus.Failed ? message : run.ErrorMessage;
+        run.StageMessage = DataSyncHelpers.Truncate(message, StageMessageMaxLength);
+        run.OptionsJson = DataSyncStoredMappings.StripRunOptions(run.OptionsJson);
+    }
+
+    /// <summary>
+    /// Tells staff why the run stopped, what is already in the store and what to do next.
+    /// </summary>
+    private static string DescribeInterruption(DataSyncRun run, string? reason)
+    {
+        if (run.Direction == DataSyncDirection.Export)
+        {
+            return $"The export was interrupted because {reason}. No file was created. Start the export again.";
+        }
+
+        return run.ItemsProcessed == 0
+            ? $"The import was interrupted because {reason}. It had not reported any progress yet, but the first items may already " +
+              "be saved. Import the file again."
+            : $"The import was interrupted because {reason}. At least {run.ItemsProcessed} of {run.TotalItems} were processed " +
+              $"({run.ItemsCreated} created, {run.ItemsUpdated} updated, {run.ItemsSkipped} skipped), and those changes are saved. " +
+              "Import the file again to add the rest, or revert this run to remove what it created.";
+    }
+
+    private async Task PublishRunEndAsync(DataSyncRun run, string? message)
+    {
+        try
+        {
             await progressNotifier.PublishProgressAsync(new DataSyncProgressUpdate
             {
                 RunId = run.Id,
                 EntityType = run.EntityType,
                 Direction = run.Direction,
-                Status = status,
-                StatusLabel = DataSyncHelpers.GetRunStatusLabel(status),
-                StatusCssClass = DataSyncHelpers.GetRunStatusCssClass(status),
-                Stage = message ?? status.ToString(),
+                Status = run.Status,
+                StatusLabel = DataSyncHelpers.GetRunStatusLabel(run.Status),
+                StatusCssClass = DataSyncHelpers.GetRunStatusCssClass(run.Status),
+                Stage = message ?? run.Status.ToString(),
                 ProcessedItems = run.ItemsProcessed,
                 TotalItems = run.TotalItems,
                 CreatedCount = run.ItemsCreated,
@@ -3164,9 +3614,28 @@ public class DataSyncService(
                 WarningCount = run.WarningCount,
                 ErrorCount = run.ErrorCount,
                 Message = message
-            }, ct);
+            }, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not send the end of DataSync run {RunId} to the backoffice.", run.Id);
         }
     }
+
+    private DataSyncMarkedFileChecker CreateMarkedFileChecker() =>
+        new(efCoreScopeProvider, artifactService, dataProtectionProvider, logger);
+
+    /// <summary>
+    /// Null when the file is gone, also when it turns out to hold a customer who was removed.
+    /// </summary>
+    private async Task<DataSyncTableDocument?> LoadSessionDocumentAsync(
+        DataSyncSession session,
+        DataSyncImportOptionsDto options,
+        IReadOnlyList<DataSyncCellOverrideDto>? overrides,
+        CancellationToken ct) =>
+        await CreateMarkedFileChecker().CheckSessionAsync(session, ct) != DataSyncFileCheck.Deleted
+            ? await LoadAndParseSessionDocumentAsync(session.ArtifactFilePath, options, overrides, ct)
+            : null;
 
     private async Task<DataSyncTableDocument?> LoadAndParseSessionDocumentAsync(
         string? filePath,
@@ -3293,7 +3762,7 @@ public class DataSyncService(
             HasErrorReport = !string.IsNullOrWhiteSpace(r.ErrorReportFilePath),
             HasRedirectMap = !string.IsNullOrWhiteSpace(r.RedirectMapFilePath),
             StartedAtUtc = r.StartedAtUtc,
-            CompletedAtUtc = r.CompletedAtUtc,
+            CompletedAtUtc = DataSyncStoredDataCleaner.HasEnded(r.Status) ? r.CompletedAtUtc : null,
             RevertedAtUtc = r.RevertedAtUtc,
             DateCreatedUtc = r.DateCreatedUtc,
             ErrorMessage = r.ErrorMessage,
@@ -3566,6 +4035,7 @@ public class DataSyncService(
     private async Task PersistMissingRunRecordsAsync(
         Guid runId,
         List<DataSyncRunRecord> records,
+        DataSyncRunningImportGuard guard,
         CancellationToken cancellationToken)
     {
         if (records.Count == 0)
@@ -3575,28 +4045,11 @@ public class DataSyncService(
 
         try
         {
-            var deduplicated = records
-                .GroupBy(r => r.Id)
-                .Select(g => g.First())
-                .ToList();
-
             using var scope = efCoreScopeProvider.CreateScope();
             await scope.ExecuteWriteWithContextAsync(async db =>
             {
-                var existingIds = (await db.DataSyncRunRecords
-                    .AsNoTracking()
-                    .Where(r => r.RunId == runId)
-                    .Select(r => r.Id)
-                    .ToListAsync(cancellationToken))
-                    .ToHashSet();
-
-                var missing = deduplicated.Where(r => !existingIds.Contains(r.Id)).ToList();
-                if (missing.Count > 0)
-                {
-                    db.DataSyncRunRecords.AddRange(missing);
-                    await db.SaveChangesAsync(cancellationToken);
-                }
-
+                await AddMissingRunRecordsAsync(db, runId, records, guard, cancellationToken);
+                await db.SaveChangesAsync(cancellationToken);
                 return true;
             });
             scope.Complete();
@@ -3605,6 +4058,37 @@ public class DataSyncService(
         {
             logger.LogWarning(ex, "Failed to persist partial rollback records for DataSync run {RunId}.", runId);
         }
+    }
+
+    private static async Task AddMissingRunRecordsAsync(
+        MerchelloDbContext db,
+        Guid runId,
+        List<DataSyncRunRecord> records,
+        DataSyncRunningImportGuard guard,
+        CancellationToken cancellationToken)
+    {
+        if (records.Count == 0)
+        {
+            return;
+        }
+
+        // Changes nothing, but waits for an erasure that is marking this run, and makes the next one wait for these records.
+        var run = db.DataSyncRuns.Where(r => r.Id == runId);
+        await run.ExecuteUpdateAsync(s => s.SetProperty(r => r.CancelRequested, r => r.CancelRequested), cancellationToken);
+        if (guard.FindRemovedCustomer(await run.Select(r => r.OptionsJson).FirstOrDefaultAsync(cancellationToken), records, []) == PersonalDataMatch.Certain)
+        {
+            // Processors save records with their batch too. All those batches are done, so none waits for the run.
+            await DataSyncRunningImportGuard.RemoveStoredKeysAsync(db, runId, cancellationToken);
+            records.ForEach(DataSyncRunningImportGuard.RemoveValues);
+        }
+
+        var savedIds = (await db.DataSyncRunRecords
+            .AsNoTracking()
+            .Where(r => r.RunId == runId)
+            .Select(r => r.Id)
+            .ToListAsync(cancellationToken))
+            .ToHashSet();
+        db.DataSyncRunRecords.AddRange(records.DistinctBy(r => r.Id).Where(r => !savedIds.Contains(r.Id)));
     }
 
     private static bool IsInvitableActivationEmail(string? email, Dictionary<string, object>? extendedData)

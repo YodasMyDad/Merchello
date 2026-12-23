@@ -73,6 +73,13 @@ public interface ICustomerService
     /// </summary>
     Task<CrudResult<bool>> DeleteAsync(Guid customerId, CancellationToken ct = default);
 
+    /// <summary>
+    /// Deletes a customer, with the choice to keep the imports and exports that hold them. Warnings in the result say
+    /// what staff still have to do.
+    /// </summary>
+    Task<CrudResult<bool>> DeleteAsync(DeleteCustomerParameters parameters, CancellationToken ct = default) =>
+        DeleteAsync(parameters.CustomerId, ct);
+
     // =====================================================
     // Checkout Integration (Primary Use Case)
     // =====================================================

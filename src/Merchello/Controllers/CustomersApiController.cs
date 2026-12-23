@@ -13,6 +13,7 @@ using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Models.Enums;
 using Merchello.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -772,9 +773,11 @@ public class CustomersApiController(
     /// Permanently delete a customer with zero financial or legal history.
     /// Customers with invoices, subscriptions, returns, or active-balance gift cards return 409 Conflict
     /// and must use GDPR Erasure / Anonymization instead.
+    /// Returns 204 when nothing is left to do, and 200 with warnings when staff still have to do something.
     /// </summary>
     [HttpDelete("customers/{id:guid}")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersErase)]
+    [ProducesResponseType<CustomerDeleteResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -804,7 +807,12 @@ public class CustomersApiController(
             return BadRequest(message);
         }
 
-        return NoContent();
+        var warnings = result.Messages
+            .Where(m => m.ResultMessageType == ResultMessageType.Warning)
+            .Select(m => m.Message)
+            .OfType<string>()
+            .ToList();
+        return warnings.Count > 0 ? Ok(new CustomerDeleteResultDto { Warnings = warnings }) : NoContent();
     }
 
     /// <summary>

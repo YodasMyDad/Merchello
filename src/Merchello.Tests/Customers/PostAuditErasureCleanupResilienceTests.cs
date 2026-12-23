@@ -44,24 +44,28 @@ public class PostAuditErasureCleanupResilienceTests
     }
 
     [Fact]
-    public async Task UnreadableDataSyncArtifact_IsReportedAsWarningAndChecklistItem_AndMemberAndNotificationStillHappen()
+    public async Task DataSyncArtifactThatCannotBeReadOrDeleted_IsReported_AndMemberAndNotificationStillHappen()
     {
         var (customer, memberKey) = await SeedMemberLinkedCustomerWithArchivedArtifactAsync("io.fail@example.com");
-        var artifacts = new FakeArtifactService(_ => throw new IOException("disk read error"));
+        var artifacts = new FakeArtifactService(_ => throw new IOException("disk read error"), canDelete: false);
         var (service, publisher, memberPrivacy) = CreateService(artifacts);
 
         var result = await service.EraseCustomerAsync(EraseParameters(customer.Id));
 
         result.Success.ShouldBeTrue(Describe(result));
-        result.ResultObject!.Warnings.ShouldContain(w => w.Contains(ArtifactPath) && w.Contains("could not be scanned"));
-        result.ResultObject.ExternalProcessorChecklist.ShouldContain(c => c.ExternalReference == ArtifactPath);
+        // The name of the file can have the customer's address in it, so the run is named instead.
+        var file = await DescribeArtifactAsync();
+        result.ResultObject!.Warnings.ShouldContain(w => w.Contains(file) && w.Contains("could not be read"));
+        result.ResultObject.Warnings.ShouldContain(w => w.Contains(file) && w.Contains("could not be deleted"));
+        result.ResultObject.Warnings.ShouldNotContain(w => w.Contains(ArtifactPath));
+        result.ResultObject.ExternalProcessorChecklist.ShouldContain(c => c.ExternalReference == file);
         result.ResultObject.LinkedMemberDeleted.ShouldBeTrue();
         memberPrivacy.Verify(m => m.DeleteMemberAsync(memberKey, It.IsAny<CancellationToken>()), Times.Once);
         publisher.Published.OfType<CustomerErasedNotification>().ShouldHaveSingleItem().CustomerId.ShouldBe(customer.Id);
     }
 
     [Fact]
-    public async Task CancelledDataSyncArtifactScan_IsNotTreatedAsClean()
+    public async Task DataSyncArtifactThatCannotBeRead_IsDeleted_AndStaffAreTold()
     {
         var (customer, memberKey) = await SeedMemberLinkedCustomerWithArchivedArtifactAsync("scan.cancel@example.com");
         var artifacts = new FakeArtifactService(_ => throw new OperationCanceledException("scan aborted"));
@@ -70,10 +74,17 @@ public class PostAuditErasureCleanupResilienceTests
         var result = await service.EraseCustomerAsync(EraseParameters(customer.Id));
 
         result.Success.ShouldBeTrue(Describe(result));
-        result.ResultObject!.Warnings.ShouldContain(w => w.Contains(ArtifactPath) && w.Contains("could not be scanned"));
-        result.ResultObject.ExternalProcessorChecklist.ShouldContain(c => c.ExternalReference == ArtifactPath);
+        artifacts.DeletedPaths.ShouldContain(ArtifactPath);
+        result.ResultObject!.Warnings.ShouldHaveSingleItem()
+            .ShouldBe($"DataSync artifact '{await DescribeArtifactAsync()}' could not be read, so it was deleted without checking whether it holds this customer.");
         memberPrivacy.Verify(m => m.DeleteMemberAsync(memberKey, It.IsAny<CancellationToken>()), Times.Once);
         publisher.Published.OfType<CustomerErasedNotification>().ShouldHaveSingleItem();
+    }
+
+    private async Task<string> DescribeArtifactAsync()
+    {
+        await using var db = _fixture.CreateDbContext();
+        return $"file of run {(await db.DataSyncRuns.SingleAsync()).Id}";
     }
 
     [Fact]
@@ -231,12 +242,21 @@ public class PostAuditErasureCleanupResilienceTests
             where TNotification : ICancelableNotification => Task.FromResult(false);
     }
 
-    private sealed class FakeArtifactService(Func<string, Stream> openRead, Action? onDelete = null) : IDataSyncArtifactService
+    private sealed class FakeArtifactService(
+        Func<string, Stream> openRead,
+        Action? onDelete = null,
+        bool canDelete = true) : IDataSyncArtifactService
     {
         public List<string> DeletedPaths { get; } = [];
 
         public Task<Stream?> OpenReadAsync(string? filePath, CancellationToken cancellationToken = default) =>
             Task.FromResult<Stream?>(openRead(filePath!));
+
+        public async Task<bool> TryDeleteAsync(string? filePath, CancellationToken cancellationToken = default)
+        {
+            await DeleteIfExistsAsync(filePath, cancellationToken);
+            return canDelete;
+        }
 
         public Task DeleteIfExistsAsync(string? filePath, CancellationToken cancellationToken = default)
         {

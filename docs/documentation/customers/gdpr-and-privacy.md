@@ -12,7 +12,7 @@ Merchello enforces a strict legal boundary between deleting a customer record an
 
 | Operation | Endpoint | Required Permission | When to Use |
 | --- | --- | --- | --- |
-| **Hard Delete** | `DELETE /umbraco/api/v1/customers/{id}` | `Merchello.Customers.Erase` | Test, duplicate, or zero-history customers with **no** invoices, subscriptions, returns, active-balance gift cards, or open draft orders (`Open` / `LinkSent`). Permanently removes the customer row, revokes vaulted payment methods at the provider, and cleans up orphaned addresses/segments/baskets/rules. Returns **`409 Conflict`** if any financial, legal, or open draft order history exists. |
+| **Hard Delete** | `DELETE /umbraco/api/v1/customers/{id}` | `Merchello.Customers.Erase` | Test, duplicate, or zero-history customers with **no** invoices, subscriptions, returns, active-balance gift cards, or open draft orders (`Open` / `LinkSent`). Permanently removes the customer row, revokes vaulted payment methods at the provider, and cleans up orphaned addresses/segments/baskets/rules. Returns **`204 No Content`**, or **`200 OK`** with a `warnings` list when staff still have to do something. The backoffice shows that list. Returns **`409 Conflict`** if any financial, legal, or open draft order history exists. |
 | **GDPR Erasure (Anonymization)** | `POST /umbraco/api/v1/customers/{id}/erase` | `Merchello.Customers.Erase` | Any customer with invoices, orders, payments, cancelled/ended subscriptions, returns, or gift cards. Scrubs PII across all customer-touching tables (including reviews/photos, waitlist subscriptions, MCP proposals, DataSync, protocol sessions, and fulfilment webhook logs), deletes disk email attachments, revokes vaulted payment methods, optionally deletes the linked Umbraco Member, and replaces the customer record with an anonymized stub (`anonymized-{id:N}@deleted.invalid`) while keeping financial totals, locked FX rates, and tax jurisdiction codes intact for statutory tax retention. |
 
 Check a customer's privacy footprint and eligibility before taking action via `GET /umbraco/api/v1/customers/{id}/privacy-summary` (requires `Merchello.Customers.Read`), or open any customer in **Merchello → Sales → Customers** and use the **`Profile & orders`** tab → **`Privacy & lifecycle`** sidebar card (which launches the **DSAR Export**, **Anonymise / Erase**, and **Merge** modals).
@@ -33,6 +33,8 @@ GET /umbraco/api/v1/customers/{id}/dsar-export?includeOperationalLogs=true&inclu
   - Sensitive tokens and secrets (`DownloadLink.Token`, `PaymentLink.AccessToken`, `AbandonedCheckout.RecoveryToken`, raw payment provider tokens/IDs, and webhook signing headers) are never exported.
   - Third-party recipient PII on gift cards purchased for someone else is redacted so exporting one customer's data never exposes another person's personal data.
   - Includes an `externalSystemsNotice` listing payment/fulfilment providers that hold external records for the customer without exposing internal provider tokens.
+- **What is left out:** `omittedData` lists every kind of record that can hold the customer's data and is not in the export, with the reason and where to look, such as uploaded files, email text, and imports and exports. A part that failed is listed there too. Read this list before you answer the request.
+- **Coupon codes and offers:** `couponCodes` holds the one-time codes the customer redeemed. `upsellEvents` holds the offers they saw or clicked, and is only filled with `includeOperationalLogs=true`.
 - **Notifications:** Publishes cancelable `CustomerDataExportingNotification` before building the package and `CustomerDataExportedNotification` afterward for audit logging.
 
 ### Extending DSAR Exports (`IDsarExportContributor`)
@@ -104,7 +106,35 @@ Content-Type: application/json
 | **Reviews & Invitations** | `ProductReviews` anonymized (author name/email/location scrubbed and uploaded customer review photos deleted via `IReviewPhotoService`) and `ReviewInvitations` scrubbed/cleaned. |
 | **Abandoned Checkouts & Outbound Deliveries** | Recovery tokens, emails, names, and serialized address snapshots scrubbed; `OutboundDelivery` email recipients/bodies/headers and webhook payloads (including `"Return"` webhooks & merchant notification emails) scrubbed, and queued email attachment folders deleted from disk. |
 | **Returns, Subscriptions, Gift Cards, Draft Orders & Audit** | Customer-linked PII scrubbed across `Return`, `Subscription`, `GiftCard`, `DraftOrder`, and `AuditTrailEntries` while maintaining referential integrity. |
-| **MCP, DataSync, Protocols & Fulfilment Logs** | Customer-linked PII scrubbed or removed across `McpActionProposals`, `DataSyncSessions` / `DataSyncRuns` / `DataSyncRunRecords` / `DataSyncIssues` (including sync artifacts), `ProtocolSessions` / `ProtocolIdempotencyRecords`, and `FulfilmentWebhookLogs`. |
+| **MCP, DataSync, Protocols & Fulfilment Logs** | Customer-linked PII scrubbed or removed across `McpActionProposals`, `DataSyncSessions` / `DataSyncRuns` / `DataSyncRunRecords` / `DataSyncIssues` / `DataSyncMappingPresets` (including files on disk, see below), `ProtocolSessions` / `ProtocolIdempotencyRecords`, and `FulfilmentWebhookLogs`. |
+| **Segments, Discounts & Offers** | The customer's email address is removed from segment rules, and from the names and descriptions of segments, discounts and offers. See below. |
+
+### Import and Export Files
+
+Both erasure and hard delete remove the customer from DataSync files on disk:
+
+- **A file that holds the customer is deleted as a whole, also when it holds other customers.** It is a working copy: you have the original of an import, and you can export again. The run stays in **Run History** without its files.
+- **Whole addresses only.** Removing `jo@example.com` leaves files with `maryjo@example.com` alone. An address is also found when it is quoted or encoded.
+- **An address that can be read in two ways is kept.** For example, `_jo@example.com_` can be `jo@example.com` in italics, or an address that starts with `_`. Merchello never changes what may be someone else's data. The result, or the run in **Run History**, says where to look. Check it yourself.
+- **An upload that waits for confirmation, or an import that waits in the queue, is deleted only when it does hold the customer.** The result then has a warning. Upload the file again without that customer.
+- **A file that cannot be read** is deleted, with a warning, because nobody can check it. If an import still needs it, it is kept, and checked before the import starts.
+- **A file on another server** is not deleted on a guess. The run or upload gets a mark, and the server that has the file checks it before anyone downloads or imports it, within 6 hours at the latest. It deletes the file if it holds the customer. The result has a warning with the number of these files. The mark is an encrypted hash and does not contain the address. All servers must [share their data protection keys](https://learn.microsoft.com/aspnet/core/security/data-protection/configuration/overview). Without that, the other server cannot check the file. It keeps the file, but nobody can download it. The reason is shown on the run in **Run History** and in the log.
+- **A file that is open** can no longer be downloaded, and is deleted later, within about 8 hours. If a file is still there after an erasure, the result has a warning and an entry in the checklist. They name the run or a short file reference, not the file name, because a file name can hold an address too.
+- **If the server stops during a removal,** the customer is gone, and the clean-up job removes the rest from imports and exports within about 6 hours. It does the same when the database was too busy. The result then has a warning.
+- A customer, order or review export that is running stops without a file. Start it again.
+- **An import that is running, or starts during the removal, goes on when its file cannot be stopped in time, and may create the customer again.** The run has a warning, and so has the result when the import was already running. Search for the customer when the run has finished, and remove them again if they are there. The report of that run keeps its counts and row numbers, but no values from the file.
+- **Reverting an import is not a privacy request.** It deletes the customers that the import created, but keeps other uploads and exports, such as a corrected file that waits for confirmation.
+
+### Email Addresses in Segments
+
+A segment rule that names the customer, such as *Email equals `jane.doe@example.com`*, is not deleted, because a segment without rules can mean everyone. The address is replaced with one that nobody has, so the same other customers stay in the segment. If a *contains* rule also found several other customers, it cannot be replaced exactly, and the result has a warning with the name of the segment to check. A rule on another field, such as a *Tag* that contains the address, may stop finding other customers, so it also gets a warning. An address that another customer still uses is not changed.
+
+### What You Have to Do Yourself
+
+- **Payment gateway:** a card saved for a payment that is still on hold is listed in the `externalProcessorChecklist`. Delete it in the gateway's dashboard.
+- **Your own data:** Merchello removes the `ExtendedData` values that it stored about the customer, and the email addresses, names, phone numbers and street addresses it knows. If your code stores other personal data there or in its own tables, remove it in a `CustomerErasedNotification` handler.
+- **Email pickup folder:** if Umbraco writes emails to a folder on disk (`Umbraco:CMS:Global:Smtp:PickupDirectoryLocation`), clean that folder yourself.
+- **Tracking numbers** stay on shipments.
 
 ### Zero-PII Compliance Response & Sub-Processor Checklist
 

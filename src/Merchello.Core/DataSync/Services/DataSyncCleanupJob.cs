@@ -24,9 +24,9 @@ public class DataSyncCleanupJob(
 
     private async Task ExecuteCoreAsync(CancellationToken stoppingToken)
     {
-        if (!await HostedServiceRuntimeGate.WaitForSchedulingNodeAsync(
+        // Every server, not only the scheduling one: each can have its own disk with customers' files on it.
+        if (!await HostedServiceRuntimeGate.WaitForRunLevelAsync(
                 runtimeState,
-                serverRoleAccessor,
                 logger,
                 nameof(DataSyncCleanupJob),
                 stoppingToken))
@@ -61,6 +61,12 @@ public class DataSyncCleanupJob(
                         logger,
                         "data sync cleanup cycle",
                         stoppingToken);
+                }
+
+                if (!seedDataInstallationState.IsInstalling)
+                {
+                    using var scope = serviceScopeFactory.CreateScope();
+                    await scope.ServiceProvider.GetRequiredService<IDataSyncService>().DeleteUnusedLocalFilesAsync(stoppingToken);
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)

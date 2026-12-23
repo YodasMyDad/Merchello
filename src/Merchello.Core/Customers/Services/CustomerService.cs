@@ -12,6 +12,8 @@ using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
+using Merchello.Core.DataSync.Models;
+using Merchello.Core.DataSync.Services;
 using Merchello.Core.DataSync.Services.Interfaces;
 using Merchello.Core.DraftOrders.Models;
 using Merchello.Core.Email.Services.Interfaces;
@@ -1322,8 +1324,13 @@ public class CustomerService(
     }
 
     /// <inheritdoc />
-    public async Task<CrudResult<bool>> DeleteAsync(Guid customerId, CancellationToken ct = default)
+    public Task<CrudResult<bool>> DeleteAsync(Guid customerId, CancellationToken ct = default) =>
+        DeleteAsync(new DeleteCustomerParameters { CustomerId = customerId }, ct);
+
+    /// <inheritdoc />
+    public async Task<CrudResult<bool>> DeleteAsync(DeleteCustomerParameters parameters, CancellationToken ct = default)
     {
+        var customerId = parameters.CustomerId;
         var result = new CrudResult<bool>();
 
         var deleteLock = CustomerDeleteLocks[(customerId.GetHashCode() & int.MaxValue) % CustomerDeleteLocks.Length];
@@ -1449,18 +1456,37 @@ public class CustomerService(
         List<Guid> deletedDeliveryIds = [];
         HashSet<string> customUploadTokensToDelete = new(StringComparer.OrdinalIgnoreCase);
         HashSet<string> reviewPhotoTokensToDelete = new(StringComparer.OrdinalIgnoreCase);
-        HashSet<string> dataSyncArtifactPathsToDelete = new(StringComparer.OrdinalIgnoreCase);
+        DataSyncCustomerDataEraser? dataSyncEraser = null;
         var customLineItemFileService = serviceProvider?.GetService<Checkout.Services.Interfaces.ICustomLineItemFileService>();
         var reviewPhotoService = serviceProvider?.GetService<IReviewPhotoService>();
         var dataSyncArtifactService = serviceProvider?.GetService<IDataSyncArtifactService>();
         var memberPrivacyService = serviceProvider?.GetService<ICustomerMemberPrivacyService>();
 
-        bool deleted;
+        var deleted = false;
+        List<string> txWarnings = [];
         try
         {
+            // If this loses a deadlock, for example to a running import, nothing was saved and it runs again from the start.
+            await TransientDatabaseRetry.ExecuteAsync(DeleteInTransactionAsync, logger, "Deleting a customer", ct);
+        }
+        catch (DbUpdateException ex) when (IsForeignKeyViolation(ex))
+        {
+            logger.LogWarning(ex, "Cannot delete customer {CustomerId} due to foreign key constraint", customerId);
+            result.AddErrorMessage("Cannot delete customer because they have existing invoices or related records. Use GDPR Erasure / Anonymization instead.");
+            return result;
+        }
+
+        async Task DeleteInTransactionAsync()
+        {
+            txWarnings.Clear();
+            deletedDeliveryIds = [];
+            customUploadTokensToDelete.Clear();
+            reviewPhotoTokensToDelete.Clear();
+
             using var scope = efCoreScopeProvider.CreateScope();
             deleted = await scope.ExecuteWriteWithContextAsync(async db =>
             {
+                await DeadlockPriority.YieldToOthersAsync(db, ct);
                 var toDelete = await db.Customers.FirstOrDefaultAsync(c => c.Id == customerId, ct);
                 if (toDelete == null) return false;
 
@@ -1602,6 +1628,16 @@ public class CustomerService(
                 foreach (var rec in idempotencyById.Values)
                 {
                     rec.ResponseBody = "[Redacted]";
+                }
+
+                foreach (var emailVariant in emailSearchVariants)
+                {
+                    foreach (var log in await db.FulfilmentWebhookLogs
+                                 .Where(l => l.Payload != null && l.Payload.ToLower().Contains(emailVariant))
+                                 .ToListAsync(ct))
+                    {
+                        log.Payload = "[Redacted]";
+                    }
                 }
 
                 var downloadLinks = await db.DownloadLinks
@@ -1930,105 +1966,37 @@ public class CustomerService(
                     }
                 }
 
-                // Scrub DataSync records, issues, sessions, runs, and collect CSV artifacts
-                var dataSyncRecords = await db.DataSyncRunRecords
-                    .Where(r => r.EntityKind == "Customer" && r.EntityId == customerId)
+                // Note that the customer has to go from imports and exports too. That happens after this transaction:
+                // together they would block a running import.
+                var savedAddresses = await db.CustomerAddresses
+                    .AsNoTracking()
+                    .Where(a => a.CustomerId == customerId)
+                    .Select(a => new { a.Phone, a.AddressOne })
                     .ToListAsync(ct);
-                var matchedDataSyncRunIds = dataSyncRecords.Select(r => r.RunId).ToHashSet();
-                if (dataSyncRecords.Count > 0)
+                if (!parameters.KeepImportData)
                 {
-                    db.DataSyncRunRecords.RemoveRange(dataSyncRecords);
+                    dataSyncEraser = new DataSyncCustomerDataEraser(
+                        efCoreScopeProvider,
+                        dataSyncArtifactService,
+                        dataProtectionProvider ?? serviceProvider?.GetService<IDataProtectionProvider>(),
+                        new DataSyncErasureSubject
+                        {
+                            CustomerIds = [customerId],
+                            RelatedEntityIds = productReviewIds,
+                            Emails = normalizedHistoricalEmails,
+                            FullName = originalFullName,
+                            OtherValues = CustomerPrivacyService.CollectContactValues(
+                                [toDelete.Phone, .. savedAddresses.Select(a => a.Phone)],
+                                savedAddresses.Select(a => a.AddressOne))
+                        },
+                        logger);
+                    dataSyncEraser.AddPending(db);
                 }
 
-                var matchedDataSyncIssueIds = new HashSet<Guid>();
-                foreach (var emailVariant in emailSearchVariants)
-                {
-                    var issueIds = await db.DataSyncIssues.AsNoTracking()
-                        .Where(i =>
-                            (i.EntityKey != null && i.EntityKey.ToLower().Contains(emailVariant)) ||
-                            (i.RawValue != null && i.RawValue.ToLower().Contains(emailVariant)) ||
-                            (i.SuggestedValue != null && i.SuggestedValue.ToLower().Contains(emailVariant)) ||
-                            (i.Message != null && i.Message.ToLower().Contains(emailVariant)))
-                        .Select(i => i.Id)
-                        .ToListAsync(ct);
-                    foreach (var id in issueIds)
-                    {
-                        matchedDataSyncIssueIds.Add(id);
-                    }
-                }
-                if (matchedDataSyncIssueIds.Count > 0)
-                {
-                    var dataSyncIssues = await db.DataSyncIssues
-                        .Where(i => matchedDataSyncIssueIds.Contains(i.Id))
-                        .ToListAsync(ct);
-                    foreach (var issue in dataSyncIssues)
-                    {
-                        matchedDataSyncRunIds.Add(issue.RunId);
-                        issue.EntityKey = CustomerPrivacyService.RedactCustomerTokens(issue.EntityKey, redactionEmails, originalFullName);
-                        issue.RawValue = null;
-                        issue.SuggestedValue = null;
-                        issue.Message = CustomerPrivacyService.RedactCustomerTokens(issue.Message, redactionEmails, originalFullName) ?? issue.Message;
-                    }
-                }
+                txWarnings.AddRange(await CustomerSegmentEmailEraser.EraseAsync(
+                    db, customerId, normalizedHistoricalEmails, scrubbedAtUtc, ct));
 
-                var matchedDataSyncSessionIds = new HashSet<Guid>();
-                foreach (var emailVariant in emailSearchVariants)
-                {
-                    var sessionIds = await db.DataSyncSessions.AsNoTracking()
-                        .Where(s =>
-                            (s.DryRunPreviewJson != null && s.DryRunPreviewJson.ToLower().Contains(emailVariant)) ||
-                            (s.CellOverridesJson != null && s.CellOverridesJson.ToLower().Contains(emailVariant)) ||
-                            (s.LastValidationJson != null && s.LastValidationJson.ToLower().Contains(emailVariant)))
-                        .Select(s => s.Id)
-                        .ToListAsync(ct);
-                    foreach (var id in sessionIds)
-                    {
-                        matchedDataSyncSessionIds.Add(id);
-                    }
-                }
-                if (matchedDataSyncSessionIds.Count > 0)
-                {
-                    var sessionsToScrub = await db.DataSyncSessions
-                        .Where(s => matchedDataSyncSessionIds.Contains(s.Id))
-                        .ToListAsync(ct);
-                    foreach (var session in sessionsToScrub)
-                    {
-                        session.DryRunPreviewJson = CustomerPrivacyService.RedactCustomerTokens(session.DryRunPreviewJson, redactionEmails, originalFullName);
-                        session.CellOverridesJson = CustomerPrivacyService.RedactCustomerTokens(session.CellOverridesJson, redactionEmails, originalFullName);
-                        session.LastValidationJson = CustomerPrivacyService.RedactCustomerTokens(session.LastValidationJson, redactionEmails, originalFullName);
-                        if (!string.IsNullOrWhiteSpace(session.ArtifactFilePath))
-                        {
-                            dataSyncArtifactPathsToDelete.Add(session.ArtifactFilePath);
-                            session.ArtifactFilePath = null;
-                        }
-                        session.DateUpdatedUtc = scrubbedAtUtc;
-                    }
-                }
-
-                if (matchedDataSyncRunIds.Count > 0)
-                {
-                    var runsToScrub = await db.DataSyncRuns
-                        .Where(r => matchedDataSyncRunIds.Contains(r.Id))
-                        .ToListAsync(ct);
-                    foreach (var run in runsToScrub)
-                    {
-                        if (!string.IsNullOrWhiteSpace(run.InputFilePath))
-                        {
-                            dataSyncArtifactPathsToDelete.Add(run.InputFilePath);
-                            run.InputFilePath = null;
-                        }
-                        if (!string.IsNullOrWhiteSpace(run.OutputFilePath))
-                        {
-                            dataSyncArtifactPathsToDelete.Add(run.OutputFilePath);
-                            run.OutputFilePath = null;
-                        }
-                        if (!string.IsNullOrWhiteSpace(run.ErrorReportFilePath))
-                        {
-                            dataSyncArtifactPathsToDelete.Add(run.ErrorReportFilePath);
-                            run.ErrorReportFilePath = null;
-                        }
-                    }
-                }
+                await CustomerEligibilityRuleHelper.RedactEmailsFromOffersAsync(db, customerId, normalizedHistoricalEmails, ct);
 
                 // Cancel and scrub MCP action proposals referencing this customer's ID or email
                 var matchedProposalIds = new HashSet<Guid>();
@@ -2105,21 +2073,25 @@ public class CustomerService(
                 }
 
                 db.Customers.Remove(toDelete);
+                if (PossibleAddressFinder.GetWarning(db, normalizedHistoricalEmails) is { } possibleAddressWarning)
+                {
+                    txWarnings.Add(possibleAddressWarning);
+                }
+
                 await db.SaveChangesAsync(ct);
                 return true;
             });
 
             scope.Complete();
         }
-        catch (DbUpdateException ex) when (IsForeignKeyViolation(ex))
-        {
-            logger.LogWarning(ex, "Cannot delete customer {CustomerId} due to foreign key constraint", customerId);
-            result.AddErrorMessage("Cannot delete customer because they have existing invoices or related records. Use GDPR Erasure / Anonymization instead.");
-            return result;
-        }
 
         if (deleted)
         {
+            foreach (var warning in txWarnings)
+            {
+                result.AddWarningMessage(warning);
+            }
+
             if (customLineItemFileService != null && customUploadTokensToDelete.Count > 0)
             {
                 foreach (var token in customUploadTokensToDelete)
@@ -2170,18 +2142,12 @@ public class CustomerService(
                 }
             }
 
-            if (dataSyncArtifactService != null && dataSyncArtifactPathsToDelete.Count > 0)
+            if (dataSyncEraser != null)
             {
-                foreach (var artifactPath in dataSyncArtifactPathsToDelete)
+                await dataSyncEraser.EraseAsync();
+                foreach (var warning in dataSyncEraser.Warnings)
                 {
-                    try
-                    {
-                        await dataSyncArtifactService.DeleteIfExistsAsync(artifactPath, ct);
-                    }
-                    catch (Exception ex)
-                    {
-                        logger.LogWarning(ex, "Failed to delete DataSync artifact {ArtifactPath} during customer hard delete", artifactPath);
-                    }
+                    result.AddWarningMessage(warning);
                 }
             }
 

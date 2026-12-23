@@ -11,6 +11,7 @@ import {
   getMarketingStatusMeta,
   isPendingMarketingConfirmation,
 } from "@customers/utils/marketing-consent.utils.js";
+import { getCustomerDeleteWarnings, showCustomerDeleteWarnings } from "@customers/utils/customer-delete.utils.js";
 import type { ConfiguredLanguageDto } from "@localization/types/localization.types.js";
 import type { CountryInfo, SubdivisionInfo } from "@warehouses/types/warehouses.types.js";
 import type { SelectOption } from "@shared/types/index.js";
@@ -852,14 +853,22 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
 
     if (!this.#isConnected) return;
     this._isDeleting = true;
-    const { error } = await MerchelloApi.deleteCustomer(customer.id);
+    const { data, error } = await MerchelloApi.deleteCustomer(customer.id);
     if (!this.#isConnected) return;
-    this._isDeleting = false;
 
     if (error) {
+      this._isDeleting = false;
       this._errors = { general: error.message };
       return;
     }
+
+    const warnings = getCustomerDeleteWarnings(data);
+    if (warnings.length > 0) {
+      await showCustomerDeleteWarnings(this, this.#modalManager, warnings);
+      if (!this.#isConnected) return;
+    }
+
+    this._isDeleting = false;
 
     this.value = { isDeleted: true };
     this.modalContext?.submit();

@@ -160,8 +160,8 @@ Opt-in ASP.NET Core forwarded-header middleware so rate limiting, audit logging,
 | `ProductSync:MaxCsvBytes` / `MaxValidationIssuesReturned` | `15728640` (15 MB) / `1000` | Legacy CSV byte cap and max returned validation issues. |
 | `ProductSync:ImageDownloadTimeoutSeconds` / `MaxImageRedirects` / `MaxImageBytes` | `30` / `5` / `20971520` (20 MB) | Legacy remote image import limits. |
 | `ProductSync:ArtifactStoragePath` / `MediaImportRootFolderName` | `"App_Data/ProductSync"` / `"Products"` | Legacy CSV artifact path and Umbraco Media folder. |
-| `DataSync:WorkerIntervalSeconds` / `StaleRunTimeoutMinutes` | `10` / `120` | Universal `DataSyncSettings` worker fallback interval and stale timeout. |
-| `DataSync:SessionRetentionHours` / `RunRetentionDays` / `ArtifactRetentionDays` | `48` / `90` / `30` | DataSync session, run, and artifact retention. |
+| `DataSync:WorkerIntervalSeconds` / `StaleRunTimeoutMinutes` | `10` / `10` | Universal `DataSyncSettings` worker fallback interval, and minutes without a sign of life after which a running import or export counts as interrupted (minimum `5`). A running one reports every 15 seconds, so this does not limit how long it may take. |
+| `DataSync:SessionRetentionHours` / `RunRetentionDays` / `ArtifactRetentionDays` | `48` / `90` / `30` | Hours to keep sessions and uploaded files, days to keep the run history, and days to keep export, error report and redirect files. |
 | `DataSync:MaxCsvBytes` / `MaxValidationIssuesReturned` | `52428800` (50 MB) / `2000` | DataSync CSV byte cap and max validation issues returned. |
 | `DataSync:ImageDownloadTimeoutSeconds` / `MaxImageRedirects` / `MaxImageBytes` | `30` / `5` / `20971520` (20 MB) | DataSync remote image download limits. |
 | `DataSync:ArtifactStoragePath` / `MediaImportRootFolderName` | `"App_Data/DataSync"` / `"Products"` | DataSync artifact directory and Umbraco Media root folder. |
