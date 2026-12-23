@@ -48,6 +48,21 @@ Registered in [`WebhookTopicRegistry`](https://github.com/YodasMyDad/Merchello/b
 | **Gift Cards** | `gift_card.created`, `gift_card.activated`, `gift_card.redeemed`, `gift_card.reloaded`, `gift_card.expired` |
 | **Subscriptions** | `subscription.created`, `subscription.renewed`, `subscription.payment_failed`, `subscription.trial_ending`, `subscription.cancelled`, `subscription.paused`, `subscription.resumed`, `subscription.ended` |
 
+### `order.status_changed` reasons
+
+`order.status_changed` is sent once for every real change of status. When the change follows from something else, `reason` says what:
+
+| `reason` | Cause |
+| --- | --- |
+| `Shipments changed` | A shipment was created, updated, cancelled, or deleted |
+| `Sent to the fulfilment provider` | The order was submitted |
+| `The fulfilment provider did not accept the order` | The submission failed for good |
+| `Expired unpaid checkout invoice` | An unpaid checkout expired |
+| `Replaced by a newer checkout attempt` | The shopper changed the checkout and tried again |
+| `Updated from the source store` | A new import changed an imported order |
+
+Expired and replaced checkouts were never paid, so your endpoint may not have received `order.created` for them. Ignore orders it does not know.
+
 ## Creating a Subscription
 
 Create subscriptions in **Merchello → Configuration → Developer → Webhooks** or via Admin API:

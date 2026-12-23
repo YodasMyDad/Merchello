@@ -17,6 +17,7 @@ using Merchello.Core.DataSync.Services.Interfaces;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Factories;
 using Merchello.Core.Locality.Models;
+using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Payments.Factories;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Settings.Extensions;
@@ -49,7 +50,8 @@ public class OrderDataSyncProcessor(
     DataSyncRunRecordFactory recordFactory,
     ILogger<OrderDataSyncProcessor> logger,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : IDataSyncEntityProcessor
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IMerchelloNotificationPublisher? notificationPublisher = null) : IDataSyncEntityProcessor
 {
     private const int BatchSize = 50;
     internal const string ExternalFulfillmentIdExtendedDataKey = "DataSync:ExternalFulfillmentId";
@@ -278,6 +280,7 @@ public class OrderDataSyncProcessor(
                 }
             }
 
+            var resyncedOrders = new List<(Order Order, OrderStatus Before)>();
             using (var scope = efCoreScopeProvider.CreateScope())
             {
                 await scope.ExecuteWriteWithContextAsync(async db =>
@@ -337,6 +340,8 @@ public class OrderDataSyncProcessor(
                                 invoiceNumber));
                             continue;
                         }
+
+                        resyncedOrders.AddRange((existingInvoice.Orders ?? []).Select(o => (o, o.Status)));
 
                         try
                         {
@@ -858,6 +863,17 @@ public class OrderDataSyncProcessor(
                 });
                 scope.Complete();
             }
+
+            // Stock that arrived in the source store is not announced: that announcement would send an order the
+            // source store fulfils to this store's fulfilment provider.
+            await OrderStatusChangePublisher.PublishAllAsync(
+                notificationPublisher,
+                resyncedOrders
+                    .DistinctBy(c => c.Order.Id)
+                    .Where(c => c.Before != OrderStatus.AwaitingStock || c.Order.Status != OrderStatus.ReadyToFulfill)
+                    .ToList(),
+                OrderStatusChangeSource.Resync,
+                logger);
 
             result.ItemsProcessed = Math.Min(batchStart + batch.Count, orderGroups.Count);
 

@@ -75,6 +75,21 @@ Registered in [`IEmailTopicRegistry`](https://github.com/YodasMyDad/Merchello/bl
 | **Returns** | `return.requested`, `return.approved`, `return.rejected`, `return.received`, `return.refunded`, `return.status_changed` |
 | **Subscriptions** | `subscription.created`, `subscription.renewed`, `subscription.payment_failed`, `subscription.trial_ending`, `subscription.paused`, `subscription.resumed`, `subscription.cancelled`, `subscription.ended` |
 
+### Order status changes that do not send `order.status_changed`
+
+`order.status_changed` is sent when staff, the API, or a fulfilment provider sets the status of an order. It is **not** sent when the status only follows from something else, even though the change is announced to webhooks, automations, and the timeline:
+
+| What happened | Email the customer gets instead |
+| --- | --- |
+| A shipment was created, updated, cancelled, or deleted | `shipment.created` when the shipment is made (also for shipments a fulfilment provider reports), then `shipment.shipped`, `shipment.delivered`, or `shipment.cancelled` when its status changes |
+| The order was sent to the fulfilment provider, or the provider did not accept it | None |
+| An unpaid checkout expired, or was replaced by a newer attempt | None |
+| An imported order was updated by a new import | `digital.delivered`, if a paid order was on hold and has digital items |
+
+An email is sent only if you have an enabled email for its topic. A shipment that is already on its way when it is recorded, such as one a fulfilment provider reports, sends `shipment.created` and `shipment.shipped` at once, so enable only one of them if you do not want two emails. A fulfilment provider's shipment sends no email when it is already delivered by the time it is first reported, when the order was sent by an earlier version that did not record its shipments, or when the provider cancels it ([details](../fulfilment/shipbob.md#shipment-emails)). There is one exception to this table: when one of these changes ends a hold, `order.status_changed` is sent for shipments and for orders sent to the provider.
+
+In code, these changes have `OrderStatusChangedNotification.SuppressCustomerMessages` set. `ShipmentCreatedNotification` and `ShipmentStatusChangedNotification` have the same property. Check it in your own handlers before you message a customer.
+
 ## No-Code Email Copy & Store Branding
 
 Non-developer merchants can customize transactional email copy and branding directly in Backoffice without touching `.cshtml` files:

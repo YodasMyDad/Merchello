@@ -114,6 +114,8 @@ public class MyNotificationComposer : IComposer
 - **Fulfilment & Shipping:** `FulfilmentSubmitting`/`Submitted` (`1900` → `2000` → `2200`) → `ShipmentCreating`/`Created` → `ShipmentStatusChanging`/`Changed` → `OrderStatusChanging`/`Changed` / `OrderCustomStatusChanging`/`Changed`
 - **Refund & Cancellation:** `PaymentRefunding`/`Refunded` (`1560`/`1850`/`2000`/`2100`/`2200`/`3000`) · `InvoiceCancelling`/`Cancelled` (releases stock, claws back unspent purchased gift cards, voids external tax transactions, cancels payment links, emails/webhooks)
 
+`OrderStatusChanged` is published once for every real change of status, after it is saved, whatever caused it. `OldStatus`, `NewStatus`, and `Reason` say what happened. When `SuppressCustomerMessages` is `true`, the change only followed from something else (a shipment, a submission to a provider, an expired or replaced checkout, an import): do not message the customer about it. [Which email covers it instead](../email/email-overview.md#order-status-changes-that-do-not-send-orderstatus_changed). `ShipmentCreated` and `ShipmentStatusChanged` have the same property. It is `true` when a fulfilment provider cancels a shipment, or reports one that is [no longer news](../fulfilment/shipbob.md#shipment-emails) for the customer.
+
 ## Available Notifications (219 Domain Classes)
 
 Standard 6-event CRUD uses `Creating*`/`Created`, `Saving*`/`Saved`, `Deleting*`/`Deleted` (`*` = cancelable):

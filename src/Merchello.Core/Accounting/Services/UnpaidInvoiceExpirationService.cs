@@ -7,6 +7,7 @@ using Merchello.Core.Data.Extensions;
 using Merchello.Core.Discounts.Services;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Parameters;
+using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services;
 using Merchello.Core.Products.Services.Interfaces;
@@ -29,7 +30,8 @@ public class UnpaidInvoiceExpirationService(
     IOrderStatusHandler statusHandler,
     ILogger<UnpaidInvoiceExpirationService> logger,
     IStoreContext? storeContext = null,
-    IGiftCardService? giftCardService = null) : IUnpaidInvoiceExpirationService
+    IGiftCardService? giftCardService = null,
+    IMerchelloNotificationPublisher? notificationPublisher = null) : IUnpaidInvoiceExpirationService
 {
     private const int BatchSize = 100;
     private const string ExpirationReason = "Expired unpaid checkout invoice";
@@ -152,6 +154,8 @@ public class UnpaidInvoiceExpirationService(
             // Populated only once this invoice's cancellation is durably committed.
             var committedStockReleases = new List<(Guid InvoiceId, Guid OrderId, Guid LineItemId, Guid ProductId, Guid WarehouseId, int Quantity)>();
 
+            var committedOrderChanges = new List<(Order Order, OrderStatus Before)>();
+
             async Task ExpireCandidateAsync()
             {
                 Invoice? snapshot;
@@ -218,6 +222,7 @@ public class UnpaidInvoiceExpirationService(
                 // active gift card Payment rows, cancel orders/invoice, and release bulk coupon redemptions FIRST.
                 var invoiceStockReleases = new List<(Guid InvoiceId, Guid OrderId, Guid LineItemId, Guid ProductId, Guid WarehouseId, int Quantity)>();
                 var voidedGiftCards = new List<(Guid PaymentId, Guid GiftCardId, decimal UnrefundedAmount, string TxRef)>();
+                var orderChanges = new List<(Order Order, OrderStatus Before)>();
                 var cancelledThisInvoice = false;
 
                 using (var writeScope = efCoreScopeProvider.CreateScope())
@@ -282,6 +287,7 @@ public class UnpaidInvoiceExpirationService(
                             order.CancellationReason = ExpirationReason;
                             order.DateUpdated = now;
                             await statusHandler.OnStatusChangedAsync(order, oldStatus, OrderStatus.Cancelled, cancellationToken);
+                            orderChanges.Add((order, oldStatus));
                         }
 
                         invoice.IsCancelled = true;
@@ -318,6 +324,7 @@ public class UnpaidInvoiceExpirationService(
 
                 expiredCount++;
                 committedStockReleases.AddRange(invoiceStockReleases);
+                committedOrderChanges.AddRange(orderChanges);
 
                 // Step 2b: ONLY AFTER the invoice cancellation and payment row voids are durably committed,
                 // credit the voided gift card balances back (outside any open EF Core scope, using CancellationToken.None
@@ -388,6 +395,8 @@ public class UnpaidInvoiceExpirationService(
                 // cancellation is durably committed. A cancelled invoice is no longer a candidate on later runs,
                 // so its releases must never wait on (or be discarded by a failure of) the invoices that follow.
                 await ReleaseCommittedStockReservationsAsync(committedStockReleases);
+                await OrderStatusChangePublisher.PublishAllAsync(
+                    notificationPublisher, committedOrderChanges, OrderStatusChangeSource.Expiry, logger);
             }
         }
 

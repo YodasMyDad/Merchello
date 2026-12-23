@@ -1,5 +1,6 @@
 using System.Reflection;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Fulfilment.Services;
 using Merchello.Core.ApiKeys.Models;
 using Merchello.Core.BackInStock.Models;
 using Merchello.Core.Checkout.Models;
@@ -227,14 +228,36 @@ public class MerchelloDbContext : DbContext
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
+        MarkOrdersSeenBeforeSent();
         UpdateConcurrencyTokens();
         return base.SaveChanges(acceptAllChangesOnSuccess);
     }
 
     public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
+        MarkOrdersSeenBeforeSent();
         UpdateConcurrencyTokens();
         return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    /// <summary>
+    /// Every route that sends an order (staff, the API, bulk actions, imports, automations, shipments) saves it here. Only
+    /// orders that go to a fulfilment provider need the mark.
+    /// </summary>
+    private void MarkOrdersSeenBeforeSent()
+    {
+        foreach (var entry in ChangeTracker.Entries<Order>().Where(entry => entry.State == EntityState.Modified).ToList())
+        {
+            if (entry.Entity.Status is OrderStatus.Shipped or OrderStatus.Completed &&
+                (entry.Entity.FulfilmentProviderConfigurationId.HasValue ||
+                 !string.IsNullOrEmpty(entry.Entity.FulfilmentProviderReference)))
+            {
+                OrderSeenBeforeSent.Mark(
+                    entry.Entity,
+                    entry.Property(x => x.Status).OriginalValue,
+                    entry.Property(x => x.ShippedDate).OriginalValue);
+            }
+        }
     }
 
     private void UpdateConcurrencyTokens()

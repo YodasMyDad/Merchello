@@ -72,29 +72,43 @@ public static class ShipBobStatusMapper
             return OrderStatus.Processing;
         }
 
-        // First check by status detail ID for more precision
-        if (statusDetailId.HasValue)
+        var status = MapShipmentStatusName(shipmentStatus);
+
+        // A detail makes the status more precise. It never takes back a cancellation or a parcel that has left.
+        if (status == OrderStatus.Cancelled ||
+            statusDetailId is not { } detailId ||
+            MapStatusDetailId(detailId) is not { } statusById)
         {
-            var statusById = MapStatusDetailId(statusDetailId.Value);
-            if (statusById != null)
-            {
-                return statusById.Value;
-            }
+            return status;
         }
 
+        return status == OrderStatus.Shipped && statusById is OrderStatus.Processing or OrderStatus.OnHold
+            ? status
+            : statusById;
+    }
+
+    /// <summary>
+    /// Whether the carrier could not deliver a parcel that has left ShipBob.
+    /// </summary>
+    internal static bool IsDeliveryException(string? shipmentStatus, int? statusDetailId) =>
+        statusDetailId == 204 ||
+        string.Equals(shipmentStatus?.Replace("_", ""), "deliveryexception", StringComparison.OrdinalIgnoreCase);
+
+    private static OrderStatus MapShipmentStatusName(string shipmentStatus)
+    {
         return shipmentStatus.ToLowerInvariant() switch
         {
             // Processing sub-states (100-102)
             "picked" => OrderStatus.Processing,
             "packed" => OrderStatus.Processing,
-            "labeled" => OrderStatus.Shipped, // Label printed = shipped
+            "labeled" or "labeledcreated" => OrderStatus.Shipped, // Label printed = shipped
 
             // Completed/delivery sub-states (200-204)
             "processing" => OrderStatus.Processing,
             "intransit" or "in_transit" or "in transit" => OrderStatus.Shipped,
             "outfordelivery" or "out_for_delivery" or "out for delivery" => OrderStatus.Shipped,
             "delivered" => OrderStatus.Completed,
-            "deliveryexception" or "delivery_exception" => OrderStatus.OnHold,
+            "deliveryexception" or "delivery_exception" => OrderStatus.Shipped, // Left ShipBob, the carrier has a problem
 
             // Exception states (300-308)
             "exception" => OrderStatus.OnHold,
@@ -120,7 +134,7 @@ public static class ShipBobStatusMapper
             "autoprocessingpause" => OrderStatus.OnHold,
 
             // Completed/fulfilled
-            "completed" or "fulfilled" => OrderStatus.Shipped,
+            "completed" or "fulfilled" or "shipped" => OrderStatus.Shipped,
 
             // Cancelled
             "cancelled" or "canceled" => OrderStatus.Cancelled,
@@ -142,11 +156,11 @@ public static class ShipBobStatusMapper
             102 => OrderStatus.Shipped,    // Labeled
 
             // Completed statuses (200-204)
-            200 => OrderStatus.Processing,   // Processing
+            200 => OrderStatus.Shipped,      // Processing: left ShipBob, waiting for the carrier
             201 => OrderStatus.Shipped,      // InTransit
             202 => OrderStatus.Shipped,      // OutForDelivery
             203 => OrderStatus.Completed,    // Delivered
-            204 => OrderStatus.OnHold,       // DeliveryException
+            204 => OrderStatus.Shipped,      // DeliveryException: left ShipBob, the carrier has a problem
 
             // Exception statuses (300-308)
             >= 300 and <= 308 => OrderStatus.OnHold,
@@ -174,6 +188,7 @@ public static class ShipBobStatusMapper
         {
             // Date-versioned format (for example 2025-07, 2026-01)
             "order.shipped" => "shipped",
+            "order.delivered" => "delivered",
             "order.shipment.delivered" => "delivered",
             "order.shipment.exception" => "exception",
             "order.shipment.on_hold" => "on_hold",

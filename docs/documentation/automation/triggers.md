@@ -18,6 +18,9 @@ All triggers share the following guarantees:
 
 ## Orders & Invoices (7 Triggers)
 
+!!! warning "Order Status Changed also runs for shipments, expired checkouts, and imports"
+    `merchello.orderStatusChanged` runs for every change of status. If your automation emails the customer, filter on `ToStatus` and check `${trigger.reason}`: it is `Expired unpaid checkout invoice` or `Replaced by a newer checkout attempt` for checkouts that were never paid. All reasons are listed under [Webhooks](../webhooks/webhooks-overview.md#orderstatus_changed-reasons).
+
 | Alias | Display Name | Source Notification(s) | Required Permission | Key Filter Settings | Key `${trigger.*}` Output Fields |
 | --- | --- | --- | --- | --- | --- |
 | `merchello.orderCreated` | **Order Created** | `OrderCreatedNotification` | `Merchello.Orders.Read` | `Warehouse` *(picker)*, `SourceType`, `MinTotalInStoreCurrency` | `orderId`, `invoiceId`, `invoiceNumber`, `warehouseId`, `warehouseName`, `status`, `customerId`, `customerEmail`, `memberKey`, `sourceType`, `total`, `currencyCode`, `totalInStoreCurrency`, `storeCurrencyCode`, `shippingCost`, `itemCount`, `dateCreatedUtc` |

@@ -116,11 +116,11 @@ public class ShipBobStatusMapperTests
     [InlineData(100, OrderStatus.Processing)] // Picked
     [InlineData(101, OrderStatus.Processing)] // Packed
     [InlineData(102, OrderStatus.Shipped)]    // Labeled
-    [InlineData(200, OrderStatus.Processing)] // Processing
+    [InlineData(200, OrderStatus.Shipped)]    // Processing by the carrier: listed under Completed in ShipBob's status reference
     [InlineData(201, OrderStatus.Shipped)]    // InTransit
     [InlineData(202, OrderStatus.Shipped)]    // OutForDelivery
     [InlineData(203, OrderStatus.Completed)]  // Delivered
-    [InlineData(204, OrderStatus.OnHold)]     // DeliveryException
+    [InlineData(204, OrderStatus.Shipped)]    // DeliveryException: also under Completed, the parcel has left ShipBob
     public void MapShipmentStatus_ByDetailId_MapsCorrectly(int detailId, OrderStatus expected)
     {
         var result = ShipBobStatusMapper.MapShipmentStatus("AnyStatus", detailId);

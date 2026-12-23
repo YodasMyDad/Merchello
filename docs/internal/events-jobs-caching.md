@@ -65,7 +65,7 @@ Shared entity `OutboundDelivery` (`DeliveryType`: `Webhook=0`, `Email=1`), retri
 
 ### Shared Runtime Bridge Mappings
 - `BasketCreated` → `basket.created` webhook; `BasketItem{Added,Removed,QuantityChanged}/Cleared` → `basket.updated` webhook; `CustomerSaved` → `customer.updated` (Email & Webhook).
-- `ShipmentCreated` → `shipment.created` always + `shipment.preparing` when `Status == Preparing` (+ `shipment.created` webhook); `ShipmentStatusChanged` → `shipment.{ready_for_pickup,shipped,picked_up,delivered,cancelled}` emails + `shipment.status_changed` webhook.
+- `ShipmentCreated` → `shipment.created` always + `shipment.preparing` when `Status == Preparing` (+ `shipment.created` webhook); `ShipmentStatusChanged` → `shipment.{ready_for_pickup,shipped,picked_up,delivered,cancelled}` emails + `shipment.status_changed` webhook. No email when `SuppressCustomerMessages` is set.
 - `PaymentCreated` → `payment.created` & `invoice.paid` emails + `payment.authorized`/`payment.captured` & `invoice.paid` webhooks; `PaymentCaptured` → `invoice.paid` email + `payment.captured` & `invoice.paid` webhooks; `PaymentFailed` → `payment.failed` email & webhook; `PaymentDisputeOpened`/`Resolved` → `payment.dispute.{opened,resolved}` webhooks; `PaymentRefunded` → `payment.refunded` & `invoice.refunded` emails + `invoice.refunded` webhook; `Review*` → `review.{created,approved,status_changed,replied,deleted}` webhooks.
 
 ### Webhooks (`IWebhookService`, `IWebhookDispatcher`, `IWebhookTopicRegistry`)

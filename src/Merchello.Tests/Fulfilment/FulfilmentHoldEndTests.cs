@@ -91,7 +91,7 @@ public class FulfilmentHoldEndTests : IClassFixture<ServiceTestFixture>
     }
 
     [Fact]
-    public async Task SubmissionFails_WhileStaffHoldTheOrder_AnnouncesNothing()
+    public async Task SubmissionFails_WhileStaffHoldTheOrder_AnnouncesOnlyThatItWasSent()
     {
         var (_, orderId) = await CreateMixedOrderAsync();
         var service = await CreateSubmittingServiceAsync(orderId, OrderHoldOwner.Staff, throws: false, maxAttempts: 1);
@@ -100,17 +100,23 @@ public class FulfilmentHoldEndTests : IClassFixture<ServiceTestFixture>
         _fixture.DbContext.ChangeTracker.Clear();
 
         (await GetStatusAsync(orderId)).ShouldBe(OrderStatus.OnHold);
-        _publisher.Published.OfType<OrderStatusChangedNotification>().ShouldBeEmpty();
+        var change = _publisher.Published.OfType<OrderStatusChangedNotification>().ShouldHaveSingleItem();
+        change.OldStatus.ShouldNotBe(OrderStatus.OnHold);
+        change.NewStatus.ShouldBe(OrderStatus.Processing);
+        change.SuppressCustomerMessages.ShouldBeTrue();
     }
 
     [Fact]
-    public async Task ShipmentReported_OrderNotOnHold_DoesNotAnnounceAHoldEnd()
+    public async Task ShipmentReported_OrderNotOnHold_IsAnnouncedOnceWithoutMessagesToTheCustomer()
     {
         await CreateMixedOrderAsync();
 
         await ReportShipmentAsync(CreateService());
 
-        _publisher.Published.OfType<OrderStatusChangedNotification>().ShouldBeEmpty();
+        var change = _publisher.Published.OfType<OrderStatusChangedNotification>().ShouldHaveSingleItem();
+        change.OldStatus.ShouldNotBe(OrderStatus.OnHold);
+        change.NewStatus.ShouldBe(OrderStatus.Shipped);
+        change.SuppressCustomerMessages.ShouldBeTrue();
     }
 
     [Fact]

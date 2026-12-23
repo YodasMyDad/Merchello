@@ -64,6 +64,7 @@ public class ShipmentService(
         CancellationToken cancellationToken)
     {
         List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> allocations = [];
+        (Order Order, OrderStatus Before)? orderChange = null;
 
         List<Shipment> shipments;
         using (var scope = efCoreScopeProvider.CreateScope())
@@ -75,6 +76,7 @@ public class ShipmentService(
                 .ApplyStoreScope(storeContext, o => o.StoreId)
                 .Include(o => o.LineItems)
                 .Include(o => o.Shipments)
+                .Include(o => o.Invoice)
                 .AsSplitQuery()
                 .FirstOrDefaultAsync(o => o.Id == parameters.OrderId, cancellationToken);
 
@@ -232,6 +234,7 @@ public class ShipmentService(
                 }
 
                 await db.SaveChangesAsync(cancellationToken);
+                orderChange = (order, readOrderStatus);
             }
 
             logger.LogInformation("Created {ShipmentCount} shipments for order {OrderId}. Order status: {Status}",
@@ -274,6 +277,8 @@ public class ShipmentService(
                 await RecordUnallocatedLineItemsAsync(shipment, failedLineIds, CancellationToken.None);
             }
         }
+
+        await PublishOrderStatusChangeAsync(orderChange);
 
         return shipments;
     }
@@ -403,6 +408,7 @@ public class ShipmentService(
         Shipment? createdShipment = null;
         Invoice? invoiceForNotification = null;
 
+        (Order Order, OrderStatus Before)? orderChange = null;
         bool created;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -488,6 +494,7 @@ public class ShipmentService(
                     }
                 }
 
+                orderChange = (order, readOrderStatus);
                 result.ResultObject = candidateShipment;
                 createdShipment = candidateShipment;
                 invoiceForNotification = order.Invoice;
@@ -535,6 +542,8 @@ public class ShipmentService(
         }
 
         // Publish notifications AFTER scope completion to avoid nested scope issues
+        await PublishOrderStatusChangeAsync(orderChange);
+
         if (createdShipment != null)
         {
             await notificationPublisher.PublishAsync(new ShipmentCreatedNotification(createdShipment), cancellationToken);
@@ -688,6 +697,7 @@ public class ShipmentService(
         // Phase 1 (short read scope): Load detached snapshot & apply proposed updates
         Shipment? candidateShipment = null;
         ShipmentStatus? previousStatus = null;
+        (Order Order, OrderStatus Before)? orderChange = null;
 
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
@@ -836,6 +846,7 @@ public class ShipmentService(
                     .ToList();
                 if (order != null && activeShipments is { Count: > 0 })
                 {
+                    orderChange = (order, order.Status);
                     var allDelivered = activeShipments.All(s => s.ActualDeliveryDate.HasValue);
 
                     if (allDelivered && order.Status == OrderStatus.Shipped)
@@ -879,6 +890,8 @@ public class ShipmentService(
         }
 
         // Publish "After" notifications
+        await PublishOrderStatusChangeAsync(orderChange);
+
         if (result.ResultObject != null)
         {
             await notificationPublisher.PublishAsync(
@@ -1060,6 +1073,7 @@ public class ShipmentService(
         ShipmentStatus? oldStatusForNotification = null;
         ShipmentStatus? newStatusForNotification = null;
         Invoice? invoiceForNotification = null;
+        (Order Order, OrderStatus Before)? orderChange = null;
         List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> allocationsToRestore = [];
         var restoreToCancelledOrder = false;
 
@@ -1182,6 +1196,7 @@ public class ShipmentService(
                 var order = shipment.Order;
                 if (order != null)
                 {
+                    orderChange = (order, order.Status);
                     await UpdateOrderStatusFromShipmentsAsync(
                         order,
                         db,
@@ -1228,6 +1243,8 @@ public class ShipmentService(
             "shipment cancellation");
 
         // Publish notifications AFTER scope completion to avoid nested scope issues
+        await PublishOrderStatusChangeAsync(orderChange);
+
         if (updatedShipment != null && oldStatusForNotification.HasValue && newStatusForNotification.HasValue)
         {
             await notificationPublisher.PublishAsync(
@@ -1244,6 +1261,15 @@ public class ShipmentService(
 
         return result;
     }
+
+    /// <summary>
+    /// Announces the order status that a committed shipment change led to.
+    /// </summary>
+    private Task PublishOrderStatusChangeAsync((Order Order, OrderStatus Before)? change) =>
+        change is { } c
+            ? OrderStatusChangePublisher.PublishAsync(
+                notificationPublisher, c.Order, c.Before, c.Order.Status, OrderStatusChangeSource.Shipment)
+            : Task.CompletedTask;
 
     /// <summary>
     /// Updates order status based on the current state of all its shipments.
@@ -1398,6 +1424,7 @@ public class ShipmentService(
         var restoreToCancelledOrder = false;
         Shipment? deletedShipment = null;
         Invoice? invoiceForNotification = null;
+        (Order Order, OrderStatus Before)? orderChange = null;
 
         bool success;
         using (var scope = efCoreScopeProvider.CreateScope())
@@ -1451,6 +1478,7 @@ public class ShipmentService(
 
                 if (order != null)
                 {
+                    orderChange = (order, order.Status);
                     await UpdateOrderStatusFromShipmentsAsync(
                         order,
                         db,
@@ -1479,6 +1507,8 @@ public class ShipmentService(
                 restoreToCancelledOrder,
                 shipmentId,
                 "shipment deletion");
+
+            await PublishOrderStatusChangeAsync(orderChange);
 
             if (deletedShipment != null && invoiceForNotification != null)
             {

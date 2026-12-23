@@ -8,10 +8,16 @@ namespace Merchello.Core.Fulfilment.Providers.ShipBob.Models;
 public sealed record ShipBobOrderRequest
 {
     /// <summary>
-    /// External reference ID (Merchello order number).
+    /// Unique external reference: the Merchello order ID. ShipBob rejects a second order with the same reference.
     /// </summary>
     [JsonPropertyName("reference_id")]
     public required string ReferenceId { get; init; }
+
+    /// <summary>
+    /// Order type. Required by ShipBob; Merchello orders go straight to the customer.
+    /// </summary>
+    [JsonPropertyName("type")]
+    public string Type { get; init; } = "DTC";
 
     /// <summary>
     /// Display order number.
@@ -40,7 +46,7 @@ public sealed record ShipBobOrderRequest
     /// <summary>
     /// Optional: Force order to specific fulfillment center.
     /// </summary>
-    [JsonPropertyName("fulfillment_center_id")]
+    [JsonPropertyName("location_id")]
     public int? FulfillmentCenterId { get; init; }
 
     /// <summary>
@@ -48,6 +54,12 @@ public sealed record ShipBobOrderRequest
     /// </summary>
     [JsonPropertyName("purchase_date")]
     public DateTime? PurchaseDate { get; init; }
+
+    /// <summary>
+    /// Requested delivery date in UTC.
+    /// </summary>
+    [JsonPropertyName("requested_delivery_date")]
+    public DateTime? RequestedDeliveryDate { get; init; }
 
     /// <summary>
     /// Gift message to include.

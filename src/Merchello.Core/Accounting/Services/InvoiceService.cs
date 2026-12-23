@@ -971,6 +971,7 @@ public class InvoiceService(
         Invoice? invoice = null;
         List<Order> orders = [];
         List<StockReleaseItem> supersededStockReleases = [];
+        List<(Order Order, OrderStatus Before)> supersededOrders = [];
         var scopeCommitted = false;
 
         try
@@ -2240,13 +2241,15 @@ public class InvoiceService(
                                     // Supersede older unpaid checkout invoices for this basket (and any prior unpaid invoice on the linked DraftOrder)
                                     // collecting their stock releases to run AFTER scope.Complete() so InventoryService never nests inside this transaction.
                                     // Abort immediately if the basket already has a paid/confirmed invoice or was deleted after checkout.
+                                    supersededOrders.Clear();
                                     var (supersededIds, pendingReleases, blockedReason) = await SupersedePreviousUnpaidInvoicesAsync(
                                         db,
                                         preparedInvoice.BasketId,
                                         preparedInvoice.Id,
                                         preparedInvoice.InvoiceNumber,
                                         cancellationToken,
-                                        extraInvoiceIdToSupersede: priorUnpaidDraftInvoiceId);
+                                        extraInvoiceIdToSupersede: priorUnpaidDraftInvoiceId,
+                                        cancelledOrders: supersededOrders);
 
                                     if (blockedReason != null)
                                     {
@@ -2470,6 +2473,8 @@ public class InvoiceService(
         // The superseded invoices are already committed as cancelled (the expiry job skips them), so this must
         // never observe the request token or prevent the committed invoice from being returned.
         await ReleaseStockItemsOutsideScopeAsync(supersededStockReleases, "superseded unpaid invoice", CancellationToken.None);
+        await OrderStatusChangePublisher.PublishAllAsync(
+            notificationPublisher, supersededOrders, OrderStatusChangeSource.Superseded, logger);
 
         // Publish post-persistence notifications AFTER scope completion
         // This ensures handlers get their own clean DbContext without nesting issues
@@ -5452,6 +5457,7 @@ public class InvoiceService(
         CancellationToken cancellationToken)
     {
         List<StockReleaseItem> pendingReleases = [];
+        List<(Order Order, OrderStatus Before)> supersededOrders = [];
         int supersededCount;
 
         using (var scope = efCoreScopeProvider.CreateScope())
@@ -5464,7 +5470,8 @@ public class InvoiceService(
                     Guid.Empty,
                     "newer checkout attempt",
                     cancellationToken,
-                    extraInvoiceIdToSupersede: extraInvoiceIdToSupersede);
+                    extraInvoiceIdToSupersede: extraInvoiceIdToSupersede,
+                    cancelledOrders: supersededOrders);
                 if (ids.Count > 0)
                 {
                     await db.SaveChangesAsync(cancellationToken);
@@ -5480,14 +5487,11 @@ public class InvoiceService(
             }
         }
 
-        if (pendingReleases.Count == 0)
-        {
-            return false;
-        }
-
         // The stale invoices are already committed as cancelled: release their reservations regardless of the request token.
         await ReleaseStockItemsOutsideScopeAsync(pendingReleases, "early superseded unpaid invoice", CancellationToken.None);
-        return true;
+        await OrderStatusChangePublisher.PublishAllAsync(
+            notificationPublisher, supersededOrders, OrderStatusChangeSource.Superseded, logger);
+        return pendingReleases.Count > 0;
     }
 
     /// <summary>
@@ -8606,7 +8610,8 @@ public class InvoiceService(
         Guid currentInvoiceId,
         string replacementInvoiceNumber,
         CancellationToken cancellationToken,
-        Guid? extraInvoiceIdToSupersede = null)
+        Guid? extraInvoiceIdToSupersede = null,
+        List<(Order Order, OrderStatus Before)>? cancelledOrders = null)
     {
         if (!basketId.HasValue && !extraInvoiceIdToSupersede.HasValue)
         {
@@ -8751,6 +8756,7 @@ public class InvoiceService(
                 order.CancellationReason = reason;
                 order.DateUpdated = supersededAt;
                 await statusHandler.OnStatusChangedAsync(order, oldStatus, OrderStatus.Cancelled, cancellationToken);
+                cancelledOrders?.Add((order, oldStatus));
             }
 
             staleInvoice.IsCancelled = true;

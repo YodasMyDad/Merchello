@@ -106,7 +106,14 @@ public class EmailNotificationHandler(
         => ProcessEmailsScopedAsync(Constants.EmailTopics.OrderCreated, notification, notification.Order.Id, "Order", token => ResolveOrderStoreScopeTargetAsync(notification.Order, token), ct);
 
     public Task HandleAsync(OrderStatusChangedNotification notification, CancellationToken ct)
-        => ProcessEmailsScopedAsync(Constants.EmailTopics.OrderStatusChanged, notification, notification.Order.Id, "Order", token => ResolveOrderStoreScopeTargetAsync(notification.Order, token), ct);
+    {
+        if (notification.SuppressCustomerMessages)
+        {
+            return Task.CompletedTask;
+        }
+
+        return ProcessEmailsScopedAsync(Constants.EmailTopics.OrderStatusChanged, notification, notification.Order.Id, "Order", token => ResolveOrderStoreScopeTargetAsync(notification.Order, token), ct);
+    }
 
     public async Task HandleAsync(OrderCustomStatusChangedNotification notification, CancellationToken ct)
     {
@@ -348,6 +355,11 @@ public class EmailNotificationHandler(
 
     public async Task HandleAsync(ShipmentCreatedNotification notification, CancellationToken ct)
     {
+        if (notification.SuppressCustomerMessages)
+        {
+            return;
+        }
+
         try
         {
             var storeScopeTarget = await ResolveShipmentStoreScopeTargetAsync(notification.Shipment, ct);
@@ -373,6 +385,11 @@ public class EmailNotificationHandler(
 
     public async Task HandleAsync(ShipmentStatusChangedNotification notification, CancellationToken ct)
     {
+        if (notification.SuppressCustomerMessages)
+        {
+            return;
+        }
+
         // Route to appropriate topic based on new status
         var topic = notification.NewStatus switch
         {

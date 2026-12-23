@@ -51,7 +51,7 @@ public class ReviewInvitationTriggerHandler(
     {
         try
         {
-            if (notification.NewStatus != OrderStatus.Completed)
+            if (notification.NewStatus != OrderStatus.Completed || notification.SuppressCustomerMessages)
             {
                 return;
             }
@@ -75,6 +75,11 @@ public class ReviewInvitationTriggerHandler(
     {
         try
         {
+            if (notification.SuppressCustomerMessages)
+            {
+                return;
+            }
+
             var invoiceId = await ResolveInvoiceIdForOrderAsync(notification.Shipment.OrderId, cancellationToken);
             if (!invoiceId.HasValue)
             {
@@ -100,6 +105,11 @@ public class ReviewInvitationTriggerHandler(
     {
         try
         {
+            if (notification.SuppressCustomerMessages)
+            {
+                return;
+            }
+
             if (notification.NewStatus is not (ShipmentStatus.Delivered or ShipmentStatus.PickedUp))
             {
                 return;
