@@ -108,6 +108,7 @@ describe("Phase 8: product bulk edit modal", () => {
       processedRootCount: 2,
       updatedVariantCount: 4,
       skippedCount: 0,
+      removedScheduleDateCount: 0,
       errors: [],
     };
     bulkEditProductsMock.mockResolvedValue({ data: mockResult });
@@ -275,6 +276,7 @@ describe("Phase 8: product bulk edit modal", () => {
       processedRootCount: 1,
       updatedVariantCount: 2,
       skippedCount: 1,
+      removedScheduleDateCount: 0,
       errors: ["Widget B: Warehouse cannot be unassigned while stock is reserved."],
     };
     bulkEditProductsMock.mockResolvedValue({ data: partialResult });

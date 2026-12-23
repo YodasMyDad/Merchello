@@ -74,6 +74,16 @@ Every `ProductRoot` tracks its publishing state (`ProductRoot.Status`) and optio
 
 `ProductPublishingScheduleJob` polls every minute (`HostedServiceRuntimeGate`), transitioning scheduled products between `Draft` → `Active` and `Active` → `Archived`, detecting scheduled sale window transitions (`SaleStartUtc` / `SaleEndUtc`), invoking `IProductSearchService.IndexProductAsync` / `RemoveProductAsync`, refreshing affected Smart Collections, and invalidating `Constants.CacheTags.Catalog` and `Constants.CacheTags.Search`.
 
+A schedule date is used once. When someone puts a product back to `Draft`, or changes the end date of a draft, a publish date that has already passed is removed, and the Backoffice says so. The product stays in `Draft` until it is published or scheduled again. In the same way, setting an `Archived` product back to `Active` removes an unpublish date that has already passed.
+
+These dates are never removed:
+
+- a future date
+- a new date. A draft given a different publish date in the past goes live on the next run of the job
+- a date the job is about to act on, for example because the site was offline when it passed
+
+Sending the same save again changes nothing: a removed date is remembered, so an integration that repeats `Draft` with the old `publishAtUtc` does not publish the product, even if someone published it by hand in between. The removed date is forgotten only when a different date is set. Unpublish dates work the same way.
+
 ### Scheduled Price Sales (`SaleStartUtc` / `SaleEndUtc`)
 
 Every product variant (`Product`) supports optional UTC sale window timestamps (`SaleStartUtc` and `SaleEndUtc`) alongside `OnSale` and `PreviousPrice` (the regular / compare-at price):

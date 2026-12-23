@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
 using System.Text.Json;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.DigitalProducts.Extensions;
@@ -25,6 +26,7 @@ using Merchello.Core.Shipping.Models;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Razor.Compilation;
+using Microsoft.Data.SqlClient;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -52,7 +54,8 @@ public class ProductService(
     IMerchelloMultiStoreService? multiStoreService = null,
     IStoreContext? storeContext = null,
     ProductTagFactory? productTagFactory = null,
-    ProductCollectionFactory? productCollectionFactory = null) : IProductService
+    ProductCollectionFactory? productCollectionFactory = null,
+    ICacheService? cacheService = null) : IProductService
 {
     private const int MaxVariantsPerProduct = 500;
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -519,9 +522,10 @@ public class ProductService(
         Guid variantId,
         List<Guid> excludedShippingOptionIds,
         CancellationToken cancellationToken = default)
-        => UpdateExcludedShippingOptionsCore(
+        => SaveShippingExclusionsAsync(
             p => p.Id == variantId,
             excludedShippingOptionIds,
+            (_, requested) => requested,
             "Variant not found",
             cancellationToken);
 
@@ -596,9 +600,10 @@ public class ProductService(
         Guid productRootId,
         List<Guid> excludedShippingOptionIds,
         CancellationToken cancellationToken = default)
-        => UpdateExcludedShippingOptionsCore(
+        => SaveShippingExclusionsAsync(
             p => p.ProductRootId == productRootId,
             excludedShippingOptionIds,
+            (_, requested) => requested,
             "Product not found",
             cancellationToken);
 
@@ -653,80 +658,153 @@ public class ProductService(
         return query;
     }
 
-    private async Task<CrudResult<bool>> UpdateExcludedShippingOptionsCore(
+    /// <inheritdoc />
+    public Task<CrudResult<bool>> ChangeShippingExclusionsAsync(
+        ChangeShippingExclusionsParameters parameters,
+        CancellationToken cancellationToken = default)
+        => SaveShippingExclusionsAsync(
+            p => p.ProductRootId == parameters.ProductRootId &&
+                 (parameters.VariantId == null || p.Id == parameters.VariantId),
+            parameters.AllowShippingOptionIds == null ? null : parameters.ExcludeShippingOptionIds,
+            (current, requested) => current
+                .Where(so => !parameters.AllowShippingOptionIds!.Contains(so.Id))
+                .UnionBy(requested, so => so.Id)
+                .ToList(),
+            parameters.VariantId.HasValue ? "Variant not found" : "Product not found",
+            cancellationToken);
+
+    /// <summary>
+    /// Saves the shipping exclusions of the matching variants. <paramref name="getExclusions"/> receives a variant's
+    /// current exclusions and the requested options, and returns the exclusions the variant should have.
+    /// </summary>
+    private async Task<CrudResult<bool>> SaveShippingExclusionsAsync(
         Expression<Func<Product, bool>> variantFilter,
-        List<Guid> excludedShippingOptionIds,
+        IReadOnlyCollection<Guid>? requestedOptionIds,
+        Func<ICollection<ShippingOption>, List<ShippingOption>, List<ShippingOption>> getExclusions,
         string notFoundMessage,
         CancellationToken cancellationToken)
     {
         var result = new CrudResult<bool>();
-        var allowedProductRootIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
-        using var scope = efCoreScopeProvider.CreateScope();
-
-        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+        if (requestedOptionIds == null)
         {
-            var variants = await db.Products
-                .Include(p => p.ExcludedShippingOptions)
-                .Where(variantFilter)
-                .ToListAsync(cancellationToken);
+            result.AddErrorMessage("A list of shipping option IDs is required. Send an empty list for none.");
+            return result;
+        }
 
-            if (allowedProductRootIds != null)
+        var allowedProductRootIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
+        HashSet<Guid> changedProductRootIds = [];
+        const int maxAttempts = 5;
+        for (var attempt = 1; ; attempt++)
+        {
+            try
             {
-                variants = variants.Where(v => allowedProductRootIds.Contains(v.ProductRootId)).ToList();
+                await SaveOnceAsync();
+                break;
+            }
+            catch (Exception ex) when (attempt < maxAttempts && IsSqlServerDeadlock(ex))
+            {
+                // SQL Server rolled everything back, so read and write again from the start
+                logger.LogWarning(ex, "Deadlock while saving shipping exclusions. Attempt {Attempt}/{MaxAttempts}.", attempt, maxAttempts);
+                result.Messages.Clear();
+                changedProductRootIds.Clear();
+                await Task.Delay(Random.Shared.Next(20, 100) * attempt, cancellationToken);
+            }
+        }
+
+        result.ResultObject = result.Success;
+        if (result.Success && changedProductRootIds.Count > 0)
+        {
+            // Cached quotes can still offer an option that is now excluded
+            if (cacheService != null)
+            {
+                await cacheService.RemoveByTagAsync(Constants.CacheTags.ShippingQuotes, CancellationToken.None);
             }
 
-            return await UpdateShippingExclusionsAsync(
-                db, variants, excludedShippingOptionIds, result, notFoundMessage, cancellationToken);
-        });
+            foreach (var productRootId in changedProductRootIds)
+            {
+                await PublishProductSavedNotificationByIdAsync(productRootId, CancellationToken.None);
+            }
+        }
 
-        scope.Complete();
         return result;
+
+        async Task SaveOnceAsync()
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+            {
+                var requestedOptions = await db.ShippingOptions
+                    .Where(so => requestedOptionIds.Contains(so.Id))
+                    .ToListAsync(cancellationToken);
+
+                var keys = await db.Products
+                    .Where(variantFilter)
+                    .Select(p => new { p.Id, p.ProductRootId })
+                    .ToListAsync(cancellationToken);
+
+                // Writing to a row before reading it locks it until the transaction ends (SQLite already holds its write
+                // lock). Otherwise two saves at once could each read the old list and leave exclusions with the mode None.
+                // One row at a time in .NET Guid order, because SaveChanges updates rows in that order: a single UPDATE
+                // locks them in SQL Server's own order and deadlocks with other writers.
+                List<Product> variants = [];
+                foreach (var key in keys
+                    .Where(k => allowedProductRootIds == null || allowedProductRootIds.Contains(k.ProductRootId))
+                    .OrderBy(k => k.Id))
+                {
+                    var variantQuery = db.Products.Where(p => p.Id == key.Id);
+                    await variantQuery.ExecuteUpdateAsync(
+                        setters => setters.SetProperty(p => p.ShippingRestrictionMode, p => p.ShippingRestrictionMode),
+                        cancellationToken);
+                    variants.AddRange(await variantQuery.Include(p => p.ExcludedShippingOptions).ToListAsync(cancellationToken));
+                }
+
+                if (variants.Count == 0)
+                {
+                    result.AddErrorMessage(notFoundMessage);
+                    return false;
+                }
+
+                foreach (var variant in variants)
+                {
+                    if (ApplyShippingExclusions(variant, getExclusions(variant.ExcludedShippingOptions, requestedOptions)))
+                    {
+                        changedProductRootIds.Add(variant.ProductRootId);
+                    }
+                }
+
+                await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                return result.Success;
+            });
+
+            if (result.Success)
+            {
+                scope.Complete();
+            }
+        }
     }
 
-    private async Task<bool> UpdateShippingExclusionsAsync(
-        MerchelloDbContext db,
-        IReadOnlyCollection<Product> variants,
-        IReadOnlyCollection<Guid> excludedShippingOptionIds,
-        CrudResult<bool> result,
-        string notFoundMessage,
-        CancellationToken cancellationToken)
+    /// <summary>
+    /// Returns true when the variant's exclusions, or a restriction mode that did not match them, changed.
+    /// </summary>
+    private static bool ApplyShippingExclusions(Product variant, List<ShippingOption> excluded)
     {
-        if (variants.Count == 0)
+        var isSameList = excluded.Select(so => so.Id).ToHashSet().SetEquals(variant.ExcludedShippingOptions.Select(so => so.Id));
+        var restrictionMode = excluded.Count > 0 ? ShippingRestrictionMode.ExcludeList : ShippingRestrictionMode.None;
+        if (isSameList &&
+            (variant.ShippingRestrictionMode == restrictionMode ||
+             (excluded.Count == 0 && variant.ShippingRestrictionMode == ShippingRestrictionMode.AllowList)))
         {
-            result.AddErrorMessage(notFoundMessage);
             return false;
         }
 
-        // Load shipping options to exclude
-        var optionsToExclude = await db.ShippingOptions
-            .Where(so => excludedShippingOptionIds.Contains(so.Id))
-            .ToListAsync(cancellationToken);
-
-        // Apply exclusions to variants (single or bulk)
-        ApplyShippingExclusions(variants, optionsToExclude);
-
-        await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
-        result.ResultObject = result.Success;
-        return result.Success;
-    }
-
-    private static void ApplyShippingExclusions(
-        IEnumerable<Product> variants,
-        IReadOnlyCollection<ShippingOption> optionsToExclude)
-    {
-        var restrictionMode = optionsToExclude.Count > 0
-            ? ShippingRestrictionMode.ExcludeList
-            : ShippingRestrictionMode.None;
-
-        foreach (var variant in variants)
+        variant.ShippingRestrictionMode = restrictionMode;
+        variant.ExcludedShippingOptions.Clear();
+        foreach (var option in excluded)
         {
-            variant.ShippingRestrictionMode = restrictionMode;
-            variant.ExcludedShippingOptions.Clear();
-            foreach (var option in optionsToExclude)
-            {
-                variant.ExcludedShippingOptions.Add(option);
-            }
+            variant.ExcludedShippingOptions.Add(option);
         }
+
+        return true;
     }
 
     /// <summary>
@@ -746,6 +824,9 @@ public class ProductService(
             // Find the variant with warehouse stock data for availability check
             var targetVariant = await db.Products
                 .Include(p => p.ProductWarehouses)
+                .Include(p => p.ProductRoot)
+                    .ThenInclude(pr => pr.ProductRootWarehouses)
+                .AsSplitQuery()
                 .FirstOrDefaultAsync(p => p.Id == variantId, cancellationToken);
 
             if (targetVariant == null ||
@@ -756,7 +837,7 @@ public class ProductService(
             }
 
             // Validate the variant is available before setting as default
-            if (!IsVariantAvailable(targetVariant))
+            if (!IsVariantAvailable(targetVariant, targetVariant.ProductRoot.ProductRootWarehouses))
             {
                 result.AddErrorMessage("Cannot set an unavailable variant as the default. The variant must be available for purchase and have stock (if tracked).");
                 return false;
@@ -798,6 +879,9 @@ public class ProductService(
             // Get all variants with their warehouse stock
             var variants = await db.Products
                 .Include(p => p.ProductWarehouses)
+                .Include(p => p.ProductRoot)
+                    .ThenInclude(pr => pr.ProductRootWarehouses)
+                .AsSplitQuery()
                 .Where(p => p.ProductRootId == productRootId)
                 .ToListAsync(cancellationToken);
 
@@ -816,7 +900,7 @@ public class ProductService(
             }
 
             // Check if current default is available
-            if (IsVariantAvailable(currentDefault))
+            if (IsVariantAvailable(currentDefault, currentDefault.ProductRoot.ProductRootWarehouses))
             {
                 result.ResultObject = true;
                 return false;
@@ -825,7 +909,7 @@ public class ProductService(
             // Find cheapest available variant using active effective sale price
             var nowUtc = DateTime.UtcNow;
             var newDefault = variants
-                .Where(v => v.Id != currentDefault.Id && IsVariantAvailable(v))
+                .Where(v => v.Id != currentDefault.Id && IsVariantAvailable(v, v.ProductRoot.ProductRootWarehouses))
                 .OrderBy(v => v.GetEffectiveSalePricing(nowUtc).EffectivePrice)
                 .FirstOrDefault();
 
@@ -857,23 +941,31 @@ public class ProductService(
     }
 
     /// <summary>
-    /// Checks if a variant is available for purchase based on availability flags and stock.
+    /// Checks if a variant can be bought, based on its availability flags and the stock checkout would find: one of the
+    /// product's warehouses must be untracked, or have stock or backorder capacity.
     /// </summary>
-    private static bool IsVariantAvailable(Product variant)
+    private static bool IsVariantAvailable(Product variant, ICollection<ProductRootWarehouse> rootWarehouses)
     {
         if (!variant.AvailableForPurchase || !variant.CanPurchase)
             return false;
 
-        if (variant.ProductWarehouses == null || variant.ProductWarehouses.Count == 0)
+        if (SellsWithoutOwnStock(variant) || (rootWarehouses.Count == 0 && variant.ProductWarehouses is not { Count: > 0 }))
             return true;
 
-        // If any warehouse has stock tracking disabled, variant has unlimited availability
-        if (variant.ProductWarehouses.Any(pw => !pw.TrackStock))
-            return true;
-
-        // Check if any tracked warehouse has available stock
-        return variant.ProductWarehouses.Any(pw => pw.Stock - pw.ReservedStock > 0);
+        return (variant.ProductWarehouses ?? []).Any(pw =>
+            (rootWarehouses.Count == 0 || rootWarehouses.Any(rw => rw.WarehouseId == pw.WarehouseId)) &&
+            (!pw.TrackStock ||
+             pw.Stock - pw.ReservedStock > 0 ||
+             (pw.AllowBackorder && (!pw.BackorderLimit.HasValue || (long)pw.Stock + pw.BackorderLimit.Value - pw.ReservedStock > 0))));
     }
+
+    /// <summary>
+    /// Digital products need no stock, and a bundle that is exploded into its components sells from their stock.
+    /// Keep in line with the stock filter in <see cref="BuildBaseProductQuery"/>.
+    /// </summary>
+    private static bool SellsWithoutOwnStock(Product variant) =>
+        variant.ProductRoot?.IsDigitalProduct == true ||
+        (variant.IsBundle && variant.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents);
 
     /// <summary>
     /// Applies ordering to product query based on OrderBy parameter.
@@ -1439,29 +1531,37 @@ public class ProductService(
 
         if (parameters.StockStatusFilter != ProductStockStatusFilter.All)
         {
+            // Same rules as MapToProductVariantDto, so the list and the product page agree. Only stock at the product's
+            // own warehouses counts, and Untracked is listed with In Stock.
             var threshold = effectiveLowStockThreshold;
-            baseQuery = parameters.StockStatusFilter switch
+            var stockQuery = baseQuery.Select(x => new
             {
-                ProductStockStatusFilter.InStock => baseQuery.Where(x =>
-                    !x.ProductWarehouses.Any(pw => pw.TrackStock) ||
-                    x.ProductWarehouses
-                        .Where(pw => pw.TrackStock)
-                        .Sum(pw => pw.Stock > pw.ReservedStock ? pw.Stock - pw.ReservedStock : 0) > threshold),
-                ProductStockStatusFilter.LowStock => baseQuery.Where(x =>
-                    x.ProductWarehouses.Any(pw => pw.TrackStock) &&
-                    x.ProductWarehouses
-                        .Where(pw => pw.TrackStock)
-                        .Sum(pw => pw.Stock > pw.ReservedStock ? pw.Stock - pw.ReservedStock : 0) > 0 &&
-                    x.ProductWarehouses
-                        .Where(pw => pw.TrackStock)
-                        .Sum(pw => pw.Stock > pw.ReservedStock ? pw.Stock - pw.ReservedStock : 0) <= threshold),
-                ProductStockStatusFilter.OutOfStock => baseQuery.Where(x =>
-                    x.ProductWarehouses.Any(pw => pw.TrackStock) &&
-                    x.ProductWarehouses
-                        .Where(pw => pw.TrackStock)
-                        .Sum(pw => pw.Stock > pw.ReservedStock ? pw.Stock - pw.ReservedStock : 0) <= 0),
-                _ => baseQuery
-            };
+                Product = x,
+                IsUntracked =
+                    x.ProductRoot.IsDigitalProduct ||
+                    (x.IsBundle && x.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents) ||
+                    (!x.ProductRoot.ProductRootWarehouses.Any() && !x.ProductWarehouses.Any()) ||
+                    x.ProductWarehouses.Any(pw =>
+                        !pw.TrackStock &&
+                        (!x.ProductRoot.ProductRootWarehouses.Any() ||
+                         x.ProductRoot.ProductRootWarehouses.Any(rw => rw.WarehouseId == pw.WarehouseId))),
+                HasStock = x.ProductWarehouses.Any(pw =>
+                    pw.Stock > pw.ReservedStock &&
+                    (!x.ProductRoot.ProductRootWarehouses.Any() ||
+                     x.ProductRoot.ProductRootWarehouses.Any(rw => rw.WarehouseId == pw.WarehouseId))),
+                HasLowStock = x.ProductWarehouses.Any(pw =>
+                    pw.Stock > pw.ReservedStock &&
+                    pw.Stock - pw.ReservedStock <= threshold &&
+                    (!x.ProductRoot.ProductRootWarehouses.Any() ||
+                     x.ProductRoot.ProductRootWarehouses.Any(rw => rw.WarehouseId == pw.WarehouseId)))
+            });
+            baseQuery = (parameters.StockStatusFilter switch
+            {
+                ProductStockStatusFilter.InStock => stockQuery.Where(s => s.IsUntracked || (s.HasStock && !s.HasLowStock)),
+                ProductStockStatusFilter.LowStock => stockQuery.Where(s => !s.IsUntracked && s.HasLowStock),
+                ProductStockStatusFilter.OutOfStock => stockQuery.Where(s => !s.IsUntracked && !s.HasStock),
+                _ => stockQuery
+            }).Select(s => s.Product);
         }
 
         if (parameters.MinPrice.HasValue)
@@ -2738,11 +2838,17 @@ public class ProductService(
                 var trimmedViewAlias = request.ViewAlias.Trim();
                 productRoot.ViewAlias = string.IsNullOrEmpty(trimmedViewAlias) ? null : trimmedViewAlias;
             }
+            var nowUtc = DateTime.UtcNow;
+            var previousStatus = productRoot.Status;
+            var previousPublishAtUtc = productRoot.PublishAtUtc;
+            var previousUnpublishAtUtc = productRoot.UnpublishAtUtc;
             if (request.Status.HasValue) productRoot.Status = request.Status.Value;
             if (request.ClearPublishAtUtc) productRoot.PublishAtUtc = null;
-            else if (request.PublishAtUtc.HasValue) productRoot.PublishAtUtc = request.PublishAtUtc;
+            else if (request.PublishAtUtc.HasValue) productRoot.PublishAtUtc = ProductScheduleRules.ToUtc(request.PublishAtUtc);
             if (request.ClearUnpublishAtUtc) productRoot.UnpublishAtUtc = null;
-            else if (request.UnpublishAtUtc.HasValue) productRoot.UnpublishAtUtc = request.UnpublishAtUtc;
+            else if (request.UnpublishAtUtc.HasValue) productRoot.UnpublishAtUtc = ProductScheduleRules.ToUtc(request.UnpublishAtUtc);
+            ProductScheduleRules.DiscardSpentDates(
+                productRoot, previousStatus, previousPublishAtUtc, previousUnpublishAtUtc, nowUtc);
             if (request.IsSubscriptionProduct.HasValue) productRoot.IsSubscriptionProduct = request.IsSubscriptionProduct.Value;
             if (request.SubscriptionBillingInterval.HasValue) productRoot.SubscriptionBillingInterval = request.SubscriptionBillingInterval;
             if (request.SubscriptionBillingIntervalCount.HasValue) productRoot.SubscriptionBillingIntervalCount = request.SubscriptionBillingIntervalCount;
@@ -2927,7 +3033,8 @@ public class ProductService(
                             {
                                 ProductId = variant.Id,
                                 WarehouseId = defaultWarehouseId.Value,
-                                TrackStock = false
+                                // A variant tracked elsewhere starts empty here, so a sold-out one stays sold out
+                                TrackStock = variant.ProductWarehouses.Any(existing => existing.TrackStock)
                             };
                             variant.ProductWarehouses.Add(pw);
                             db.ProductWarehouses.Add(pw);
@@ -3342,17 +3449,57 @@ public class ProductService(
                             .Where(pw => pw.ProductId == variantId && requestedWarehouseIds.Contains(pw.WarehouseId))
                             .ToDictionaryAsync(pw => pw.WarehouseId, cancellationToken);
 
+                        // Refuse a stock figure typed against an out-of-date page. A figure that already matches is
+                        // accepted, so a repeated request succeeds.
+                        foreach (var stockRequest in deduplicatedStocks)
+                        {
+                            var liveStock = existingStocks.GetValueOrDefault(stockRequest.WarehouseId)?.Stock ?? 0;
+                            if (stockRequest.Stock.HasValue &&
+                                stockRequest.ExpectedStock.HasValue &&
+                                liveStock != stockRequest.ExpectedStock.Value &&
+                                liveStock != stockRequest.Stock.Value)
+                            {
+                                var warehouseName = await db.Warehouses
+                                    .Where(w => w.Id == stockRequest.WarehouseId)
+                                    .Select(w => w.Name)
+                                    .FirstOrDefaultAsync(cancellationToken);
+                                result.Messages.Add(new StockConflictMessage
+                                {
+                                    ResultMessageType = ResultMessageType.Error,
+                                    Message = $"Stock at {warehouseName ?? "the warehouse"} changed from {stockRequest.ExpectedStock} to {liveStock} while you were editing, so {stockRequest.Stock} was not saved. Check the figure and save again.",
+                                    Conflict = new StockConflictDto
+                                    {
+                                        VariantId = variantId,
+                                        WarehouseId = stockRequest.WarehouseId,
+                                        ExpectedStock = stockRequest.ExpectedStock.Value,
+                                        LiveStock = liveStock
+                                    }
+                                });
+                            }
+                        }
+
+                        if (!result.Success)
+                        {
+                            return false;
+                        }
+
                         foreach (var stockRequest in deduplicatedStocks)
                         {
                             if (existingStocks.TryGetValue(stockRequest.WarehouseId, out var existingStock))
                             {
                                 var previousStock = existingStock.Stock;
                                 var previousTrackStock = existingStock.TrackStock;
-                                existingStock.Stock = stockRequest.Stock;
-                                existingStock.ReorderPoint = stockRequest.ReorderPoint;
-                                existingStock.ReorderQuantity = stockRequest.ReorderQuantity;
-                                existingStock.TrackStock = stockRequest.TrackStock;
-                                if (previousTrackStock && !stockRequest.TrackStock)
+                                existingStock.Stock = stockRequest.Stock ?? existingStock.Stock;
+                                existingStock.TrackStock = stockRequest.TrackStock ?? existingStock.TrackStock;
+                                if (stockRequest.HasReorderPoint)
+                                {
+                                    existingStock.ReorderPoint = stockRequest.ReorderPoint;
+                                }
+                                if (stockRequest.HasReorderQuantity)
+                                {
+                                    existingStock.ReorderQuantity = stockRequest.ReorderQuantity;
+                                }
+                                if (previousTrackStock && !existingStock.TrackStock)
                                 {
                                     disabledTrackStockWarehouses.Add(stockRequest.WarehouseId);
                                 }
@@ -3369,15 +3516,15 @@ public class ProductService(
                                     existingStock.BackorderLimit = stockRequest.BackorderLimit.Value;
                                 }
 
-                                if (stockRequest.TrackStock && previousStock != stockRequest.Stock)
+                                if (existingStock.TrackStock && previousStock != existingStock.Stock)
                                 {
-                                    stockAdjustments.Add((stockRequest.WarehouseId, previousStock, stockRequest.Stock));
+                                    stockAdjustments.Add((stockRequest.WarehouseId, previousStock, existingStock.Stock));
                                     db.InventoryMovements.Add(_movementFactory.Create(
                                         variantId,
                                         stockRequest.WarehouseId,
                                         InventoryMovementType.ManualSet,
                                         stockBefore: previousStock,
-                                        stockAfter: stockRequest.Stock,
+                                        stockAfter: existingStock.Stock,
                                         reservedBefore: existingStock.ReservedStock,
                                         reservedAfter: existingStock.ReservedStock,
                                         reason: "Variant stock updated",
@@ -3386,27 +3533,29 @@ public class ProductService(
                             }
                             else
                             {
+                                var newStock = stockRequest.Stock ?? 0;
+                                var newTrackStock = stockRequest.TrackStock ?? true;
                                 db.ProductWarehouses.Add(new ProductWarehouse
                                 {
                                     ProductId = variantId,
                                     WarehouseId = stockRequest.WarehouseId,
-                                    Stock = stockRequest.Stock,
+                                    Stock = newStock,
                                     ReorderPoint = stockRequest.ReorderPoint,
                                     ReorderQuantity = stockRequest.ReorderQuantity,
-                                    TrackStock = stockRequest.TrackStock,
+                                    TrackStock = newTrackStock,
                                     AllowBackorder = stockRequest.AllowBackorder ?? false,
                                     BackorderLimit = stockRequest.ClearBackorderLimit ? null : stockRequest.BackorderLimit
                                 });
 
-                                if (stockRequest.TrackStock && stockRequest.Stock > 0)
+                                if (newTrackStock && newStock > 0)
                                 {
-                                    stockAdjustments.Add((stockRequest.WarehouseId, 0, stockRequest.Stock));
+                                    stockAdjustments.Add((stockRequest.WarehouseId, 0, newStock));
                                     db.InventoryMovements.Add(_movementFactory.Create(
                                         variantId,
                                         stockRequest.WarehouseId,
                                         InventoryMovementType.ManualSet,
                                         stockBefore: 0,
-                                        stockAfter: stockRequest.Stock,
+                                        stockAfter: newStock,
                                         reservedBefore: 0,
                                         reservedAfter: 0,
                                         reason: "Variant stock initialized",
@@ -3578,6 +3727,16 @@ public class ProductService(
             return sqliteException.SqliteErrorCode is 5 or 6 ||
                    sqliteException.Message.Contains("database is locked", StringComparison.OrdinalIgnoreCase) ||
                    sqliteException.Message.Contains("database table is locked", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return false;
+    }
+
+    private static bool IsSqlServerDeadlock(Exception? exception)
+    {
+        for (; exception != null; exception = exception.InnerException)
+        {
+            if (exception is SqlException { Number: 1205 }) return true;
         }
 
         return false;
@@ -4089,19 +4248,16 @@ public class ProductService(
             .CartesianObjects()
             .ToList();
 
-        // Get existing variant keys to filter out already-existing combinations
-        var existingKeys = productRoot.Products
+        // Get existing variant combinations. A stored key keeps the option order it was created with, so
+        // combinations are compared regardless of order (options may have been reordered since).
+        var existingCombinations = productRoot.Products
             .Where(p => !string.IsNullOrEmpty(p.VariantOptionsKey))
-            .Select(p => p.VariantOptionsKey!)
-            .ToHashSet();
+            .Select(p => NormalizeVariantKey(p.VariantOptionsKey!))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         // Filter to only new combinations
         var newCombinations = allCombinations
-            .Where(combo =>
-            {
-                var key = combo.GenerateVariantKeyName().Key;
-                return !existingKeys.Contains(key);
-            })
+            .Where(combo => !existingCombinations.Contains(NormalizeVariantKey(combo.GenerateVariantKeyName().Key)))
             .ToList();
 
         if (newCombinations.Count == 0) return 0;
@@ -4166,6 +4322,11 @@ public class ProductService(
 
         return variantData.Count;
     }
+
+    private static string NormalizeVariantKey(string variantOptionsKey) =>
+        string.Join(",", variantOptionsKey
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Order(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
     /// Regenerates variants based on current options inside an existing <see cref="MerchelloDbContext"/> transaction.
@@ -4598,20 +4759,17 @@ public class ProductService(
     }
 
     /// <summary>
-    /// Calculates aggregate stock status across all warehouses.
-    /// Uses the "worst" status from tracked warehouses, or Untracked if none track stock.
+    /// Calculates aggregate stock status across all warehouses, in line with what checkout can sell: one untracked
+    /// warehouse is enough to sell without limit, and a variant is out of stock only when every warehouse is.
     /// </summary>
     private static StockStatus CalculateAggregateStockStatus(List<VariantWarehouseStockDto> warehouseStock)
     {
-        var trackedWarehouses = warehouseStock.Where(ws => ws.TrackStock).ToList();
-
-        if (trackedWarehouses.Count == 0)
+        if (warehouseStock.Count == 0 || warehouseStock.Any(ws => !ws.TrackStock))
             return StockStatus.Untracked;
 
-        // Return the worst status (OutOfStock > LowStock > InStock)
-        if (trackedWarehouses.Any(ws => ws.StockStatus == StockStatus.OutOfStock))
+        if (warehouseStock.All(ws => ws.StockStatus == StockStatus.OutOfStock))
             return StockStatus.OutOfStock;
-        if (trackedWarehouses.Any(ws => ws.StockStatus == StockStatus.LowStock))
+        if (warehouseStock.Any(ws => ws.StockStatus == StockStatus.LowStock))
             return StockStatus.LowStock;
 
         return StockStatus.InStock;
@@ -4647,6 +4805,8 @@ public class ProductService(
     /// </summary>
     public static ProductVariantDto MapToProductVariantDto(Product product, ICollection<ProductRootWarehouse> rootWarehouses, int lowStockThreshold)
     {
+        var sellsWithoutOwnStock = SellsWithoutOwnStock(product);
+
         // Build warehouse stock from root warehouses (falling back to direct ProductWarehouses when root assignments aren't loaded)
         List<VariantWarehouseStockDto> warehouseStock;
         if (rootWarehouses.Count > 0)
@@ -4659,7 +4819,8 @@ public class ProductService(
                     var stock = existingStock?.Stock ?? 0;
                     var reservedStock = existingStock?.ReservedStock ?? 0;
                     var availableStock = Math.Max(0, stock - reservedStock);
-                    var trackStock = existingStock?.TrackStock ?? false;
+                    // Checkout refuses a warehouse with no stock record, so show it as empty, not unlimited
+                    var trackStock = existingStock?.TrackStock ?? !sellsWithoutOwnStock;
                     var allowBackorder = existingStock?.AllowBackorder ?? false;
                     var backorderLimit = existingStock?.BackorderLimit;
                     var backorderedQuantity = trackStock ? Math.Max(0, reservedStock - stock) : 0;
@@ -4711,21 +4872,16 @@ public class ProductService(
                 }).ToList();
         }
 
-        // Calculate CanBeDefault: must be purchaseable and have stock or backorder capacity (if tracked)
-        var canBeDefault = product.AvailableForPurchase && product.CanPurchase &&
-            (warehouseStock.All(ws => !ws.TrackStock) || warehouseStock.Any(ws =>
-                ws.TrackStock &&
-                (ws.AvailableStock > 0 ||
-                 (ws.AllowBackorder && (!ws.BackorderLimit.HasValue || (ws.Stock + ws.BackorderLimit.Value - ws.ReservedStock) > 0)))));
-
-        var aggregateStockStatus = CalculateAggregateStockStatus(warehouseStock);
+        var aggregateStockStatus = sellsWithoutOwnStock
+            ? StockStatus.Untracked
+            : CalculateAggregateStockStatus(warehouseStock);
 
         return new ProductVariantDto
         {
             Id = product.Id,
             ProductRootId = product.ProductRootId,
             Default = product.Default,
-            CanBeDefault = canBeDefault,
+            CanBeDefault = IsVariantAvailable(product, rootWarehouses),
             Name = product.Name,
             Sku = product.Sku,
             Gtin = product.Gtin,

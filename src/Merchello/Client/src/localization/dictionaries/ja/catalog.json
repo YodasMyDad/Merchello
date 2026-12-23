@@ -372,6 +372,7 @@
     "productsDeleted": "商品を削除しました",
     "profitLabel": "利益:",
     "publishingLifecycleHeadline": "公開ライフサイクルとスケジュール",
+    "pastScheduleDatesRemoved": "既に過ぎた予約日時は削除されました。再度予約するには新しい日時を設定してください。",
     "publishingStatus": "公開ステータス",
     "purchaseable": "購入可能",
     "quantityAvailable": "利用可能数量",

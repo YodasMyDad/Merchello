@@ -170,6 +170,10 @@ public static class Constants
         public const string BulkCouponCodeId = "BulkCouponCodeId";
         public const string PriceAdjustments = "PriceAdjustments";
 
+        // Schedule dates a person cancelled. Stored with a product's extended data, never shown in it.
+        public const string CancelledPublishAtUtc = "Merchello:CancelledPublishAtUtc";
+        public const string CancelledUnpublishAtUtc = "Merchello:CancelledUnpublishAtUtc";
+
         // Digital products
         public const string IsDigital = "IsDigital";
         public const string DigitalDeliveryMethod = "DigitalDeliveryMethod";    // "InstantDownload" or "EmailDelivered"

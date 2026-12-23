@@ -363,6 +363,14 @@ export interface UpdateShippingExclusionsDto {
   excludedShippingOptionIds: string[];
 }
 
+/** Request to exclude or allow single shipping options; options that are not named keep their setting */
+export interface ChangeShippingExclusionsDto {
+  /** Leave out to change every variant */
+  variantId?: string;
+  excludeShippingOptionIds: string[];
+  allowShippingOptionIds: string[];
+}
+
 export interface VariantWarehouseStockDto {
   warehouseId: string;
   warehouseName: string | null;
@@ -542,9 +550,20 @@ export interface UpdateVariantDto {
   warehouseStock?: UpdateWarehouseStockDto[];
 }
 
+/** A stock figure that was not saved because the live figure moved after the page loaded it. */
+export interface StockConflictDto {
+  variantId: string;
+  warehouseId: string;
+  expectedStock: number;
+  liveStock: number;
+}
+
+/** Only the values that are present change; anything left out keeps its current value. */
 export interface UpdateWarehouseStockDto {
   warehouseId: string;
   stock?: number;
+  /** The figure the user was looking at when editing stock; the server refuses the save if stock has moved since */
+  expectedStock?: number;
   reorderPoint?: number | null;
   trackStock?: boolean;
   allowBackorder?: boolean;
@@ -906,5 +925,7 @@ export interface BulkEditProductsResultDto {
   processedRootCount: number;
   updatedVariantCount: number;
   skippedCount: number;
+  /** Products whose past publish or unpublish date was removed by the status change */
+  removedScheduleDateCount: number;
   errors: string[];
 }

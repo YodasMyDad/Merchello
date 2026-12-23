@@ -294,6 +294,12 @@ public class ProductsApiController(
     public async Task<IActionResult> UpdateVariant(Guid productRootId, Guid variantId, [FromBody] UpdateVariantDto request, CancellationToken ct)
     {
         var result = await productService.UpdateVariant(productRootId, variantId, request, ct);
+        var stockConflicts = result.Messages.OfType<StockConflictMessage>().Select(m => m.Conflict).ToList();
+        if (stockConflicts.Count > 0)
+        {
+            return BadRequest(new { errors = result.Messages.Select(m => m.Message).ToList(), stockConflicts });
+        }
+
         if (CrudErrors(result) is { } error) return error;
 
         var reloaded = await productService.GetVariant(productRootId, variantId, ct) ?? result.ResultObject!;
@@ -361,6 +367,33 @@ public class ProductsApiController(
         var result = await productService.UpdateProductRootExcludedShippingOptionsAsync(
             productRootId,
             request.ExcludedShippingOptionIds,
+            ct);
+
+        if (CrudError(result) is { } error) return error;
+        return NoContent();
+    }
+
+    /// <summary>
+    /// Excludes or allows single shipping options for all variants, or for one variant. Other exclusions are kept.
+    /// </summary>
+    [HttpPatch("products/{productRootId:guid}/shipping-exclusions")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ChangeShippingExclusions(
+        Guid productRootId,
+        [FromBody] ChangeShippingExclusionsDto request,
+        CancellationToken ct)
+    {
+        var result = await productService.ChangeShippingExclusionsAsync(
+            new ChangeShippingExclusionsParameters
+            {
+                ProductRootId = productRootId,
+                VariantId = request.VariantId,
+                ExcludeShippingOptionIds = request.ExcludeShippingOptionIds,
+                AllowShippingOptionIds = request.AllowShippingOptionIds
+            },
             ct);
 
         if (CrudError(result) is { } error) return error;

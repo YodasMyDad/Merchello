@@ -993,15 +993,20 @@ public class ProductCatalogOpsService(
                             var addedVariantWarehouses = new List<(Product Variant, ProductWarehouse Row)>();
                             var removedVariantWarehouses = new List<(Product Variant, ProductWarehouse Row)>();
                             var updatedVariantsForRoot = 0;
+                            var removedScheduleDate = false;
 
                             if (request.Status.HasValue)
                             {
+                                var previousStatus = root.Status;
                                 root.Status = request.Status.Value;
+                                removedScheduleDate = ProductScheduleRules.DiscardSpentDates(
+                                    root, previousStatus, root.PublishAtUtc, root.UnpublishAtUtc, nowUtc);
                                 if (request.Status.Value == ProductStatus.Active)
                                 {
                                     if (root.UnpublishAtUtc.HasValue && root.UnpublishAtUtc.Value <= nowUtc)
                                     {
-                                        root.UnpublishAtUtc = null;
+                                        ProductScheduleRules.CancelUnpublish(root);
+                                        removedScheduleDate = true;
                                     }
 
                                     if (root.PublishAtUtc.HasValue && root.PublishAtUtc.Value > nowUtc)
@@ -1101,6 +1106,13 @@ public class ProductCatalogOpsService(
                             // Warehouses (skip for digital products)
                             if (!root.IsDigitalProduct)
                             {
+                                // Read before any removal, so moving a variant between warehouses keeps its setting.
+                                // Untracked (unlimited) only when the variant is already untracked everywhere.
+                                var untrackedVariantIds = root.Products
+                                    .Where(v => v.ProductWarehouses.Count > 0 && v.ProductWarehouses.All(pw => !pw.TrackStock))
+                                    .Select(v => v.Id)
+                                    .ToHashSet();
+
                                 if (removeWarehouseIds.Count > 0)
                                 {
                                     foreach (var prw in root.ProductRootWarehouses.Where(x => removeWarehouseIds.Contains(x.WarehouseId)).ToList())
@@ -1151,11 +1163,13 @@ public class ProductCatalogOpsService(
                                         {
                                             if (!variant.ProductWarehouses.Any(pw => pw.WarehouseId == whId))
                                             {
+                                                // The new location starts empty with backorders off, so assigning a
+                                                // warehouse never makes a sold-out variant buyable.
                                                 var pw = new ProductWarehouse
                                                 {
                                                     ProductId = variant.Id,
                                                     WarehouseId = whId,
-                                                    TrackStock = false
+                                                    TrackStock = !untrackedVariantIds.Contains(variant.Id)
                                                 };
                                                 variant.ProductWarehouses.Add(pw);
                                                 db.ProductWarehouses.Add(pw);
@@ -1284,6 +1298,7 @@ public class ProductCatalogOpsService(
                             summary.UpdatedVariantCount += updatedVariantsForRoot;
                             updatedRoots.Add(root);
                             summary.ProcessedRootCount++;
+                            if (removedScheduleDate) summary.RemovedScheduleDateCount++;
                         }
 
                         // Only persist brand-new ProductTag entities that are referenced by at least one

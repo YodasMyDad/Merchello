@@ -494,7 +494,8 @@ public class MerchelloStoreSettingsService(
                                     {
                                         ProductId = variant.Id,
                                         WarehouseId = singleWarehouseId,
-                                        TrackStock = false
+                                        // A variant tracked elsewhere starts empty here, so a sold-out one stays sold out
+                                        TrackStock = variant.ProductWarehouses.Any(pw => pw.TrackStock)
                                     });
                                 }
                             }

@@ -372,6 +372,7 @@
     "productsDeleted": "Товари видалено",
     "profitLabel": "Прибуток:",
     "publishingLifecycleHeadline": "Життєвий цикл і розклад публікації",
+    "pastScheduleDatesRemoved": "Дати розкладу, що вже минули, видалено. Укажіть нову дату, щоб запланувати знову.",
     "publishingStatus": "Статус публікації",
     "purchaseable": "Доступний для придбання",
     "quantityAvailable": "Доступна кількість",

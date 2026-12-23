@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MerchelloApi, setApiConfig } from "@api/merchello-api.js";
+import { StockConflictError } from "@products/types/stock-conflict-error.js";
 
 interface MockResponseOptions {
   ok?: boolean;
@@ -43,6 +44,24 @@ describe("merchello api client", () => {
       baseUrl: "",
       credentials: "same-origin",
     });
+  });
+
+  it("keeps the stock conflicts of a refused variant save, and none when the response has none", async () => {
+    const stockConflicts = [{ variantId: "v", warehouseId: "w", expectedStock: 10, liveStock: 6 }];
+    const refusal = (jsonData: unknown): Response =>
+      createMockResponse({ ok: false, status: 400, statusText: "Bad Request", jsonData });
+    fetchMock
+      .mockResolvedValueOnce(refusal({ errors: ["Stock changed", "Stock changed"], stockConflicts }))
+      .mockResolvedValueOnce(refusal({ errors: ["Stock changed"] }));
+
+    const { error } = await MerchelloApi.updateVariant("p", "v", { sku: "A" });
+    expect(error).toBeInstanceOf(StockConflictError);
+    expect(error?.message).toBe("Stock changed; Stock changed");
+    expect((error as StockConflictError).stockConflicts).toEqual(stockConflicts);
+
+    const { error: older } = await MerchelloApi.updateVariant("p", "v", { sku: "A" });
+    expect(older).not.toBeInstanceOf(StockConflictError);
+    expect(older?.message).toBe("Stock changed");
   });
 
   it("uses GET with default base url and parses json responses", async () => {

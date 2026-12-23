@@ -372,6 +372,7 @@
     "productsDeleted": "Produtos excluídos",
     "profitLabel": "Lucro:",
     "publishingLifecycleHeadline": "Ciclo de Vida e Agendamento de Publicação",
+    "pastScheduleDatesRemoved": "As datas agendadas que já haviam passado foram removidas. Defina uma nova data para agendar novamente.",
     "publishingStatus": "Status de Publicação",
     "purchaseable": "Disponível para compra",
     "quantityAvailable": "Quantidade Disponível",

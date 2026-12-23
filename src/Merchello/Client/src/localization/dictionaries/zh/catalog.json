@@ -372,6 +372,7 @@
     "productsDeleted": "商品已删除",
     "profitLabel": "利润：",
     "publishingLifecycleHeadline": "发布生命周期与计划",
+    "pastScheduleDatesRemoved": "已移除已过期的计划日期。如需重新安排，请设置新日期。",
     "publishingStatus": "发布状态",
     "purchaseable": "可购买",
     "quantityAvailable": "可用数量",

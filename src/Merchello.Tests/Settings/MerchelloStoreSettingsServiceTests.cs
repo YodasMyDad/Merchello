@@ -324,6 +324,46 @@ public class MerchelloStoreSettingsServiceTests : IDisposable
         variantLinks[0].TrackStock.ShouldBeFalse();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)] // Control: passes on the old code too
+    public async Task SwitchStoreMode_ToSimple_KeepsTheTrackingAVariantHasAtAnotherWarehouse(bool trackedElsewhere)
+    {
+        (await _service.SwitchStoreModeAsync(StoreMode.Advanced, CancellationToken.None)).Success.ShouldBeTrue();
+        _db.ChangeTracker.Clear();
+        var store = await _db.MerchelloStores.SingleAsync();
+        store.RestrictWarehousesToAssigned = true;
+        var main = new Warehouse { Name = "Main", Code = "MAIN" };
+        var other = new Warehouse { Name = "Other store", Code = "OTHER" };
+        var variant = new Product
+        {
+            ProductRoot = new ProductRoot
+            {
+                RootName = "Lamp",
+                RootUrl = "lamp",
+                TaxGroup = new TaxGroup { Name = "Standard", TaxPercentage = 20m },
+                ProductType = new ProductType { Name = "Physical", Alias = "physical" }
+            },
+            Name = "Lamp",
+            Sku = "LAMP-001",
+            Price = 49.99m,
+            Default = true
+        };
+        _db.Warehouses.AddRange(main, other);
+        _db.Products.Add(variant);
+        _db.ProductWarehouses.Add(new ProductWarehouse { Product = variant, Warehouse = other, TrackStock = trackedElsewhere });
+        _db.MerchelloStoreWarehouses.Add(new MerchelloStoreWarehouse { StoreId = store.Id, WarehouseId = main.Id });
+        await _db.SaveChangesAsync();
+        _db.ChangeTracker.Clear();
+
+        var result = await _service.SwitchStoreModeAsync(StoreMode.Simple, CancellationToken.None);
+
+        result.Success.ShouldBeTrue();
+        var added = await _db.ProductWarehouses.AsNoTracking().SingleAsync(pw => pw.WarehouseId == main.Id);
+        added.TrackStock.ShouldBe(trackedElsewhere);
+        added.Stock.ShouldBe(0);
+    }
+
     [Fact]
     public async Task GetRuntimeSettings_AutoDetectsExistingMultiWarehouseStore_AsAdvancedAndSetupCompleted()
     {

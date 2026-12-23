@@ -372,6 +372,7 @@
     "productsDeleted": "已刪除商品",
     "profitLabel": "利潤：",
     "publishingLifecycleHeadline": "發佈生命週期與排程",
+    "pastScheduleDatesRemoved": "已移除已過期的排程日期。如需重新排程，請設定新日期。",
     "publishingStatus": "發佈狀態",
     "purchaseable": "可購買",
     "quantityAvailable": "可用數量",

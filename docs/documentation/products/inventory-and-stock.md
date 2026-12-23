@@ -33,6 +33,41 @@ Each `ProductWarehouse` row stores:
 
 **Available stock** is `Math.Max(0, Stock - ReservedStock)`. Never check `Stock` alone.
 
+## Editing Stock in the Backoffice and Admin API
+
+- **Only edited fields are saved.** The product editor, variant editor, variants grid, and **Batch Update** leave every stock value you did not change as it is, even if orders shipped while the page was open.
+- **An edited stock figure becomes the new `Stock`.** If the live figure changed while you were editing, the save is refused with a message showing the old and new figures. Your figure stays in the field: check it and save again to confirm. Editing the figure never changes `ReservedStock`.
+- **Bulk Edit → Assign warehouses** adds the new location with `Stock = 0` and tracking on, unless the variant is already untracked at all of its locations.
+- **A selected warehouse with no stock record** shows as **Out of Stock**, because checkout cannot sell from it. The variant as a whole is out of stock only when none of its warehouses can sell it, and **Untracked** (sold without limit) when any of them is untracked. A bundle that is exploded into its components sells from their stock, so it shows as **Untracked** itself. The stock filter in the products list follows the same rules and lists **Untracked** products under **In Stock**.
+
+`PUT /umbraco/api/v1/products/{productRootId}/variants/{variantId}` follows the same rule for each `warehouseStock` item. Every field except `warehouseId` is optional:
+
+```json
+{
+  "warehouseStock": [
+    { "warehouseId": "…", "stock": 20, "expectedStock": 10 }
+  ]
+}
+```
+
+| Field | When left out | Notes |
+|-------|---------------|-------|
+| `stock` | Keeps the live figure | Absolute figure, not a difference |
+| `expectedStock` | No check; `stock` overwrites the live figure | The figure your system last read. When the live figure is neither `expectedStock` nor `stock`, the request returns `400` with `stockConflicts` and nothing is saved |
+| `reorderPoint` / `reorderQuantity` | Keeps the current value | Send `null` to clear |
+| `trackStock` | Keeps the current setting | A new stock record is tracked by default |
+
+A refused request names each figure by ID. To confirm your figure, send it again with `liveStock` as the new `expectedStock`:
+
+```json
+{
+  "errors": ["Stock at Main changed from 10 to 6 while you were editing, so 20 was not saved. Check the figure and save again."],
+  "stockConflicts": [
+    { "variantId": "…", "warehouseId": "…", "expectedStock": 10, "liveStock": 6 }
+  ]
+}
+```
+
 ## Stock Lifecycle
 
 | Stage | Method (`IInventoryService`) | Mutation | Notes |

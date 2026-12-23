@@ -17,7 +17,6 @@ import type {
   ProductOptionValueDto,
   ProductTypeDto,
   ProductTagDto,
-  UpdateProductRootDto,
   CreateProductRootDto,
   ProductViewDto,
   RichTextEditorValue,
@@ -92,6 +91,15 @@ import {
   formatUrlAsBreadcrumb,
 } from "@products/utils/variant-helpers.js";
 import { getSelectedWarehouseSetupSummary } from "@products/utils/warehouse-setup.js";
+import {
+  buildProductRootChanges,
+  acceptLiveStock,
+  buildVariantChanges,
+  isScheduleDateRemoved,
+  mergeOptionEdits,
+  toSaveOptionRequests,
+} from "@products/utils/product-save-requests.js";
+import { saveShippingExclusionChanges } from "@products/utils/shipping-exclusions.js";
 import { getCurrencySymbol, isSimpleMode, subscribeStoreSettings } from "@api/store-settings.js";
 
 import { UmbDataTypeDetailRepository } from "@umbraco-cms/backoffice/data-type";
@@ -217,6 +225,9 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
   // Shipping exclusions state
   @state() private _shippingOptions: ShippingOptionExclusionDto[] = [];
 
+  /** Shipping options the user has toggled since the product loaded */
+  #shippingExclusionChanges = new Map<string, boolean>();
+
   // ============================================
   // State: Element Type (custom content)
   // ============================================
@@ -310,6 +321,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
             this._formData = { ...product };
             // Initialize shipping options from product data
             this._shippingOptions = product.availableShippingOptions ?? [];
+            this.#shippingExclusionChanges.clear();
             // Reset batch-selection and inline edit state when product reloads
             this._selectedVariantIds = [];
             this._inlineVariantEdits = {};
@@ -1339,7 +1351,8 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       Object.keys(this._inlineVariantRawInputs).length > 0 ||
       this._tagInput.trim().length > 0 ||
       this._pendingAddFilterIds.length > 0 ||
-      this._pendingRemoveFilterIds.length > 0
+      this._pendingRemoveFilterIds.length > 0 ||
+      this.#shippingExclusionChanges.size > 0
     ) {
       return true;
     }
@@ -1597,66 +1610,12 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
   private async _updateProduct(): Promise<void> {
     if (!this._product?.id) return;
 
-    const request: UpdateProductRootDto = {
-      rootName: this._formData.rootName,
-      rootImages: this._formData.rootImages,
-      rootUrl: this._formData.rootUrl ?? undefined,
-      googleShoppingFeedCategory: this._formData.googleShoppingFeedCategory ?? undefined,
-      vendor: this._formData.vendor?.trim() || null,
-      clearVendor: !this._formData.vendor?.trim() && Boolean(this._product.vendor),
-      tags: this._formData.tags ?? [],
-      shoppingFeedBrand: this._formData.shoppingFeedBrand ?? undefined,
-      shoppingFeedCondition: this._formData.shoppingFeedCondition ?? undefined,
-      isDigitalProduct: this._formData.isDigitalProduct,
-      digitalDeliveryMethod: this._formData.digitalDeliveryMethod ?? undefined,
-      digitalFileIds: this._formData.digitalFileIds ?? undefined,
-      downloadLinkExpiryDays: this._formData.downloadLinkExpiryDays ?? undefined,
-      maxDownloadsPerLink: this._formData.maxDownloadsPerLink ?? undefined,
-      taxGroupId: this._formData.taxGroupId,
-      productTypeId: this._formData.productTypeId,
-      collectionIds: this._formData.collectionIds,
-      warehouseIds: this._isSimpleMode ? undefined : this._formData.warehouseIds,
-      description: this._formData.description ?? undefined,
-      metaDescription: this._formData.metaDescription ?? undefined,
-      pageTitle: this._formData.pageTitle ?? undefined,
-      noIndex: this._formData.noIndex,
-      openGraphImage: this._formData.openGraphImage ?? undefined,
-      canonicalUrl: this._formData.canonicalUrl ?? undefined,
-      defaultPackageConfigurations: this._formData.defaultPackageConfigurations,
-      // View alias for front-end rendering
-      viewAlias: this._formData.viewAlias,
-      // Element Type selection for custom properties
-      elementTypeAlias: this._formData.elementTypeAlias ?? "",
-      // Element Type property values
-      elementProperties: Object.keys(this._elementPropertyValues).length > 0
-        ? this._elementPropertyValues
-        : undefined,
-      // Publishing lifecycle & subscription settings (P5)
-      status: this._formData.status,
-      publishAtUtc: this._formData.publishAtUtc || null,
-      clearPublishAtUtc: !this._formData.publishAtUtc && Boolean(this._product.publishAtUtc),
-      unpublishAtUtc: this._formData.unpublishAtUtc || null,
-      clearUnpublishAtUtc: !this._formData.unpublishAtUtc && Boolean(this._product.unpublishAtUtc),
-      isSubscriptionProduct: this._formData.isSubscriptionProduct ?? false,
-      subscriptionBillingInterval: this._formData.isSubscriptionProduct
-        ? (this._formData.subscriptionBillingInterval ?? 30)
-        : null,
-      subscriptionBillingIntervalCount: this._formData.isSubscriptionProduct
-        ? Math.max(1, this._formData.subscriptionBillingIntervalCount ?? 1)
-        : null,
-      subscriptionTrialDays: this._formData.isSubscriptionProduct
-        ? (this._formData.subscriptionTrialDays ?? 0)
-        : null,
-      stripePriceId: this._formData.isSubscriptionProduct
-        ? (this._formData.stripePriceId?.trim() ?? "")
-        : "",
-      payPalPlanId: this._formData.isSubscriptionProduct
-        ? (this._formData.payPalPlanId?.trim() ?? "")
-        : "",
-      braintreePlanId: this._formData.isSubscriptionProduct
-        ? (this._formData.braintreePlanId?.trim() ?? "")
-        : "",
-    };
+    const request = buildProductRootChanges(
+      this._product,
+      this._formData,
+      this._elementPropertyValues,
+      this._isSimpleMode,
+    );
 
     const { data, error } = await MerchelloApi.updateProduct(this._product.id, request);
 
@@ -1671,9 +1630,22 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       return;
     }
 
+    if (data && isScheduleDateRemoved(this._product, request, data)) {
+      this.#notificationContext?.peek("warning", {
+        data: {
+          headline: localizeTerm(this, "merchelloProducts_publishingLifecycleHeadline", "Publishing Lifecycle & Schedule"),
+          message: localizeTerm(
+            this,
+            "merchelloProducts_pastScheduleDatesRemoved",
+            "Schedule dates that had already passed were removed. Set a new date to schedule again.",
+          ),
+        },
+      });
+    }
+
     // For single-variant products, also save variant data; for multi-variant, flush any inline grid edits
     if (this._isSingleVariant() && this._product.variants[0]) {
-      const variantError = await this._saveVariantData(this._product.id, this._product.variants[0].id);
+      const variantError = await this._saveVariantData(this._product.id, this._product.variants[0]);
       if (variantError) {
         this._errorMessage = variantError.message;
         this.#notificationContext?.peek("danger", {
@@ -1703,11 +1675,25 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       return;
     }
 
-    // Save shipping exclusions (bulk mode - applies to all variants)
-    await this._saveShippingExclusions();
+    // Save toggled shipping exclusions (applies to all variants)
+    const exclusionsError = await this._saveShippingExclusions();
+    if (exclusionsError) {
+      this._errorMessage = exclusionsError.message;
+      return;
+    }
 
     // Save option sort order if changed (sort-only, no variant regeneration)
-    await this._saveOptionSortOrderIfChanged();
+    const optionOrderError = await this._saveOptionSortOrderIfChanged();
+    if (optionOrderError) {
+      this._errorMessage = optionOrderError.message;
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: localizeTerm(this, "merchelloProducts_failedToSaveOptions", "Failed to save options"),
+          message: optionOrderError.message,
+        },
+      });
+      return;
+    }
 
     // Flush any unsaved Subscribe & Save selling plan group assignments (from any active tab)
     if (
@@ -1749,130 +1735,70 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
     }
   }
 
-  private async _saveOptionSortOrderIfChanged(): Promise<void> {
-    if (!this._product?.id) return;
+  private async _saveOptionSortOrderIfChanged(): Promise<Error | null> {
+    if (!this._product?.id) return null;
     const original = this._product.productOptions ?? [];
     const current = this._formData.productOptions ?? [];
-    if (original.length === 0) return;
+    if (original.length === 0) return null;
 
     const orderChanged = original.some((o, i) => {
       const cur = current[i];
       return !cur || cur.id !== o.id || cur.sortOrder !== o.sortOrder;
     });
-    if (!orderChanged) return;
+    if (!orderChanged) return null;
 
-    const options = current.map((opt, index) => ({
-      id: opt.id,
-      name: opt.name,
-      alias: opt.alias ?? undefined,
-      sortOrder: index,
-      optionTypeAlias: opt.optionTypeAlias ?? undefined,
-      optionUiAlias: opt.optionUiAlias ?? undefined,
-      isVariant: opt.isVariant,
-      isMultiSelect: opt.isVariant ? false : (opt.isMultiSelect ?? true),
-      isRequired: opt.isVariant ? false : (opt.isRequired ?? false),
-      inputType: opt.isVariant ? 0 : (opt.inputType ?? 0),
-      maxLength: opt.isVariant ? null : (opt.maxLength ?? null),
-      validationRegex: opt.isVariant ? null : (opt.validationRegex ?? null),
-      allowedFileExtensions: opt.isVariant ? null : (opt.allowedFileExtensions ?? null),
-      maxFileSizeBytes: opt.isVariant ? null : (opt.maxFileSizeBytes ?? null),
-      values: opt.values.map((val, valIndex) => ({
-        id: val.id,
-        name: val.name,
-        sortOrder: valIndex,
-        hexValue: val.hexValue ?? undefined,
-        mediaKey: val.mediaKey ?? undefined,
-        priceAdjustment: val.priceAdjustment,
-        costAdjustment: val.costAdjustment,
-        skuSuffix: val.skuSuffix ?? undefined,
-        weightKg: val.weightKg ?? undefined,
-      })),
-    }));
+    const { data: latest, error: loadError } = await MerchelloApi.getProductDetail(this._product.id);
+    if (loadError || !latest) return loadError ?? new Error("Product not found");
 
-    await MerchelloApi.saveProductOptions(this._product.id, options);
+    // Send the new order only: the content of each option comes from the server
+    const reordered = current.flatMap((option) => original.find((o) => o.id === option.id) ?? []);
+    const { error } = await MerchelloApi.saveProductOptions(
+      this._product.id,
+      toSaveOptionRequests(mergeOptionEdits(latest.productOptions, original, reordered)),
+    );
+    return error ?? null;
   }
 
-  /** Saves shipping exclusions for all variants (bulk mode) */
-  private async _saveShippingExclusions(): Promise<void> {
-    if (!this._product?.id) return;
+  /** Saves the shipping options the user toggled, for all variants */
+  private async _saveShippingExclusions(): Promise<Error | null> {
+    if (!this._product?.id) return null;
 
-    // Get the IDs of options that are excluded
-    const excludedIds = this._shippingOptions
-      .filter((o) => o.isExcluded)
-      .map((o) => o.id);
-
-    // Only call API if there are exclusions or we're clearing existing ones
-    const hasExclusions = excludedIds.length > 0;
-    const hadExclusions = this._shippingOptions.some((o) => o.isPartiallyExcluded || o.excludedVariantCount > 0);
-
-    if (hasExclusions || hadExclusions) {
-      const { error } = await MerchelloApi.updateProductShippingExclusions(this._product.id, excludedIds);
-      if (error) {
-        this.#notificationContext?.peek("warning", {
-          data: {
-            headline: localizeTerm(this, "merchelloProducts_shippingExclusionsNotSaved", "Shipping exclusions not saved"),
-            message: error.message,
-          },
-        });
-      }
+    const error = await saveShippingExclusionChanges(this._product.id, this.#shippingExclusionChanges);
+    if (error) {
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: localizeTerm(this, "merchelloProducts_shippingExclusionsNotSaved", "Shipping exclusions not saved"),
+          message: error.message,
+        },
+      });
     }
+    return error;
   }
 
   /**
-   * Saves variant data for single-variant products
+   * Saves edited variant data for single-variant products
    */
-  private async _saveVariantData(productId: string, variantId: string): Promise<Error | null> {
-    const request = {
-      sku: this._variantFormData.sku ?? undefined,
-      gtin: this._variantFormData.gtin ?? undefined,
-      supplierSku: this._variantFormData.supplierSku ?? undefined,
-      price: this._variantFormData.price,
-      costOfGoods: this._variantFormData.costOfGoods,
-      onSale: this._variantFormData.onSale,
-      previousPrice: this._variantFormData.previousPrice ?? undefined,
-      clearPreviousPrice:
-        (this._variantFormData.previousPrice === null || this._variantFormData.previousPrice === undefined) &&
-        this._product?.variants[0]?.previousPrice !== null &&
-        this._product?.variants[0]?.previousPrice !== undefined,
-      saleStartUtc: this._variantFormData.saleStartUtc ?? null,
-      clearSaleStartUtc:
-        !this._variantFormData.saleStartUtc && Boolean(this._product?.variants[0]?.saleStartUtc),
-      saleEndUtc: this._variantFormData.saleEndUtc ?? null,
-      clearSaleEndUtc:
-        !this._variantFormData.saleEndUtc && Boolean(this._product?.variants[0]?.saleEndUtc),
-      availableForPurchase: this._variantFormData.availableForPurchase,
-      canPurchase: this._variantFormData.canPurchase,
-      url: this._variantFormData.url ?? undefined,
-      hsCode: this._variantFormData.hsCode ?? undefined,
-      // Shopping feed
-      shoppingFeedTitle: this._variantFormData.shoppingFeedTitle ?? undefined,
-      shoppingFeedDescription: this._variantFormData.shoppingFeedDescription ?? undefined,
-      shoppingFeedColour: this._variantFormData.shoppingFeedColour ?? undefined,
-      shoppingFeedMaterial: this._variantFormData.shoppingFeedMaterial ?? undefined,
-      shoppingFeedSize: this._variantFormData.shoppingFeedSize ?? undefined,
-      shoppingFeedBrand: this._variantFormData.shoppingFeedBrand ?? undefined,
-      shoppingFeedCondition: this._variantFormData.shoppingFeedCondition ?? undefined,
-      shoppingFeedWidth: this._variantFormData.shoppingFeedWidth ?? undefined,
-      shoppingFeedHeight: this._variantFormData.shoppingFeedHeight ?? undefined,
-      removeFromFeed: this._variantFormData.removeFromFeed,
-      isPreOrder: this._variantFormData.isPreOrder ?? false,
-      expectedReleaseDateUtc: this._variantFormData.expectedReleaseDateUtc ?? null,
-      clearExpectedReleaseDateUtc:
-        !this._variantFormData.expectedReleaseDateUtc && Boolean(this._product?.variants[0]?.expectedReleaseDateUtc),
-      // Warehouse stock settings
-      warehouseStock: this._variantFormData.warehouseStock?.map((ws) => ({
-        warehouseId: ws.warehouseId,
-        stock: ws.stock,
-        reorderPoint: ws.reorderPoint,
-        trackStock: ws.trackStock,
-        allowBackorder: ws.allowBackorder ?? false,
-        backorderLimit: ws.backorderLimit ?? null,
-        clearBackorderLimit: ws.backorderLimit === null,
-      })),
-    };
+  private async _saveVariantData(productId: string, variant: ProductVariantDto): Promise<Error | null> {
+    const request = buildVariantChanges(variant, this._variantFormData);
+    if (!request) return null;
 
-    const { error } = await MerchelloApi.updateVariant(productId, variantId, request);
+    const { error } = await MerchelloApi.updateVariant(productId, variant.id, request);
+    if (error) this._acceptLiveStock(variant, error);
     return error ?? null;
+  }
+
+  /** After a refused stock edit, saving again confirms the live figures that the error showed */
+  private _acceptLiveStock(variant: ProductVariantDto, error: Error): void {
+    const accepted = acceptLiveStock(variant, error);
+    if (accepted !== variant) this._patchVariantsKeepingEdits([accepted]);
+  }
+
+  /** Replaces variants in the loaded product without discarding unsaved edits elsewhere on the page */
+  private _patchVariantsKeepingEdits(variants: ProductVariantDto[]): void {
+    if (variants.length === 0 || !this.#workspaceContext) return;
+    this.#skipFormSyncOnce = true;
+    this.#workspaceContext.patchVariants(variants);
+    this.#skipFormSyncOnce = false;
   }
 
   /**
@@ -2976,12 +2902,19 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
 
   /** Handles shipping exclusions change from the shared component */
   private _handleShippingExclusionsChange(e: CustomEvent<ShippingExclusionsChangeDetail>): void {
-    // Update the local state - when checked=true, the option IS excluded
-    this._shippingOptions = this._shippingOptions.map((o) => ({
-      ...o,
-      isExcluded: e.detail.excludedShippingOptionIds.includes(o.id),
-      isPartiallyExcluded: false, // When bulk editing, clear partial state
-    }));
+    const { optionId, isExcluded } = e.detail;
+    this.#shippingExclusionChanges.set(optionId, isExcluded);
+    // Only the toggled option now applies to every variant; the others keep their per-variant state
+    this._shippingOptions = this._shippingOptions.map((o) =>
+      o.id === optionId
+        ? {
+            ...o,
+            isExcluded,
+            isPartiallyExcluded: false,
+            excludedVariantCount: isExcluded ? o.totalVariantCount : 0,
+          }
+        : o,
+    );
   }
 
   private _renderSeoTab(): unknown {
@@ -3446,6 +3379,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
     const remainingEdits = { ...this._inlineVariantEdits };
     const remainingRaw = { ...this._inlineVariantRawInputs };
     const nextRowErrors: Record<string, string> = {};
+    const refused: Array<{ variant: ProductVariantDto; error: Error }> = [];
     let updatedCount = 0;
 
     for (const [variantId, edit] of entries) {
@@ -3460,14 +3394,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
         edit.stockByWarehouse && Object.keys(edit.stockByWarehouse).length > 0
           ? Object.entries(edit.stockByWarehouse).map(([warehouseId, stock]) => {
               const existing = variant.warehouseStock?.find((ws) => ws.warehouseId === warehouseId);
-              return {
-                warehouseId,
-                stock,
-                reorderPoint: existing?.reorderPoint ?? null,
-                trackStock: existing?.trackStock ?? true,
-                allowBackorder: existing?.allowBackorder ?? false,
-                backorderLimit: existing?.backorderLimit ?? null,
-              };
+              return { warehouseId, stock, expectedStock: existing?.stock ?? 0 };
             })
           : undefined;
 
@@ -3482,6 +3409,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       if (error) {
         nextRowErrors[variantId] = error.message;
         errors.push(`${variant.name || variant.sku || variantId}: ${error.message}`);
+        refused.push({ variant, error });
       } else {
         updatedCount++;
         delete remainingEdits[variantId];
@@ -3498,9 +3426,9 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
     this._inlineVariantErrors = nextRowErrors;
 
     // Patch succeeded variants in place without triggering a full workspace reload that would wipe unsaved root edits
-    if (succeededVariants.length > 0 && this.#workspaceContext) {
-      this.#skipFormSyncOnce = true;
-      this.#workspaceContext.patchVariants(succeededVariants);
+    this._patchVariantsKeepingEdits(succeededVariants);
+    for (const { variant, error } of refused) {
+      this._acceptLiveStock(variant, error);
     }
 
     if (errors.length > 0) {
@@ -4722,33 +4650,17 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
     }
 
     try {
-      const options = (this._formData.productOptions || []).map((opt, index) => ({
-        id: opt.id,
-        name: opt.name,
-        alias: opt.alias ?? undefined,
-        sortOrder: index,
-        optionTypeAlias: opt.optionTypeAlias ?? undefined,
-        optionUiAlias: opt.optionUiAlias ?? undefined,
-        isVariant: opt.isVariant,
-        isMultiSelect: opt.isVariant ? false : (opt.isMultiSelect ?? true),
-        isRequired: opt.isVariant ? false : (opt.isRequired ?? false),
-        inputType: opt.isVariant ? 0 : (opt.inputType ?? 0),
-        maxLength: opt.isVariant ? null : (opt.maxLength ?? null),
-        validationRegex: opt.isVariant ? null : (opt.validationRegex ?? null),
-        allowedFileExtensions: opt.isVariant ? null : (opt.allowedFileExtensions ?? null),
-        maxFileSizeBytes: opt.isVariant ? null : (opt.maxFileSizeBytes ?? null),
-        values: opt.values.map((val, valIndex) => ({
-          id: val.id,
-          name: val.name,
-          sortOrder: valIndex,
-          hexValue: val.hexValue ?? undefined,
-          mediaKey: val.mediaKey ?? undefined,
-          priceAdjustment: val.priceAdjustment,
-          costAdjustment: val.costAdjustment,
-          skuSuffix: val.skuSuffix ?? undefined,
-          weightKg: val.weightKg ?? undefined,
-        })),
-      }));
+      const { data: latest, error: loadError } = await MerchelloApi.getProductDetail(this._product.id);
+      if (!this.#isConnected) return;
+      if (loadError || !latest) throw loadError ?? new Error("Product not found");
+
+      const options = toSaveOptionRequests(
+        mergeOptionEdits(
+          latest.productOptions,
+          this._product.productOptions ?? [],
+          this._formData.productOptions ?? [],
+        ),
+      );
 
       // Classify changes for conditional notifications
       const changes = this._classifyVariantChanges();

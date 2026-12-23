@@ -7,13 +7,15 @@ import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notificatio
 import type { UmbRoute, UmbRouterSlotChangeEvent, UmbRouterSlotInitEvent } from "@umbraco-cms/backoffice/router";
 import type { UmbPropertyDatasetElement, UmbPropertyValueData } from "@umbraco-cms/backoffice/property";
 import type { MerchelloProductsWorkspaceContext } from "@products/contexts/products-workspace.context.js";
-import type { ProductRootDetailDto, ProductVariantDto, ProductPackageDto, UpdateVariantDto, ShippingOptionExclusionDto } from "@products/types/product.types.js";
+import type { ProductRootDetailDto, ProductVariantDto, ProductPackageDto, ShippingOptionExclusionDto } from "@products/types/product.types.js";
 import type { ProductFilterGroupDto } from "@filters/types/filters.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
 import { getProductVariantsTabHref, navigateToVariantDetail } from "@shared/utils/navigation.js";
 import type { SelectOption } from "@shared/types/index.js";
 import { validateVariant } from "@products/utils/validation.js";
+import { acceptLiveStock, buildVariantChanges } from "@products/utils/product-save-requests.js";
+import { saveShippingExclusionChanges } from "@products/utils/shipping-exclusions.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
@@ -101,6 +103,8 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
   #workspaceContext?: MerchelloProductsWorkspaceContext;
   #notificationContext?: UmbNotificationContext;
   #variantId: string | undefined;
+  /** Shipping options the user has toggled since the variant loaded */
+  #shippingExclusionChanges = new Map<string, boolean>();
   #isConnected = false;
 
   // ============================================
@@ -198,6 +202,7 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
     const availableOptions = this._product?.availableShippingOptions ?? [];
     // Store the variant's currently excluded IDs
     this._variantExcludedOptionIds = variant.excludedShippingOptionIds ?? [];
+    this.#shippingExclusionChanges.clear();
 
     // Create a variant-specific view of the options
     this._variantShippingOptions = availableOptions.map((option) => ({
@@ -411,71 +416,33 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
     this._errorMessage = null;
 
     try {
-      const request: UpdateVariantDto = {
-        name: this._formData.name ?? undefined,
-        sku: this._formData.sku ?? undefined,
-        gtin: this._formData.gtin ?? undefined,
-        supplierSku: this._formData.supplierSku ?? undefined,
-        price: this._formData.price,
-        costOfGoods: this._formData.costOfGoods,
-        onSale: this._formData.onSale,
-        previousPrice: this._formData.previousPrice ?? undefined,
-        clearPreviousPrice:
-          (this._formData.previousPrice === null || this._formData.previousPrice === undefined) &&
-          this._variant.previousPrice !== null &&
-          this._variant.previousPrice !== undefined,
-        saleStartUtc: this._formData.saleStartUtc ?? null,
-        clearSaleStartUtc: !this._formData.saleStartUtc && Boolean(this._variant.saleStartUtc),
-        saleEndUtc: this._formData.saleEndUtc ?? null,
-        clearSaleEndUtc: !this._formData.saleEndUtc && Boolean(this._variant.saleEndUtc),
-        availableForPurchase: this._formData.availableForPurchase,
-        canPurchase: this._formData.canPurchase,
-        images: this._formData.images,
-        excludeRootProductImages: this._formData.excludeRootProductImages,
-        url: this._formData.url ?? undefined,
-        hsCode: this._formData.hsCode ?? undefined,
-        packageConfigurations: this._formData.packageConfigurations,
-        shoppingFeedTitle: this._formData.shoppingFeedTitle ?? undefined,
-        shoppingFeedDescription: this._formData.shoppingFeedDescription ?? undefined,
-        shoppingFeedColour: this._formData.shoppingFeedColour ?? undefined,
-        shoppingFeedMaterial: this._formData.shoppingFeedMaterial ?? undefined,
-        shoppingFeedSize: this._formData.shoppingFeedSize ?? undefined,
-        shoppingFeedBrand: this._formData.shoppingFeedBrand ?? undefined,
-        shoppingFeedCondition: this._formData.shoppingFeedCondition ?? undefined,
-        shoppingFeedWidth: this._formData.shoppingFeedWidth ?? undefined,
-        shoppingFeedHeight: this._formData.shoppingFeedHeight ?? undefined,
-        removeFromFeed: this._formData.removeFromFeed,
-        isPreOrder: this._formData.isPreOrder ?? false,
-        expectedReleaseDateUtc: this._formData.expectedReleaseDateUtc ?? null,
-        clearExpectedReleaseDateUtc: !this._formData.expectedReleaseDateUtc && Boolean(this._variant.expectedReleaseDateUtc),
-        warehouseStock: this._formData.warehouseStock?.map((ws) => ({
-          warehouseId: ws.warehouseId,
-          stock: ws.stock,
-          reorderPoint: ws.reorderPoint,
-          trackStock: ws.trackStock,
-          allowBackorder: ws.allowBackorder ?? false,
-          backorderLimit: ws.backorderLimit ?? null,
-          clearBackorderLimit: ws.backorderLimit === null,
-        })),
-      };
+      const request = buildVariantChanges(this._variant, this._formData);
+      if (request) {
+        const { error } = await MerchelloApi.updateVariant(this._product.id, this._variant.id, request);
 
-      const { error } = await MerchelloApi.updateVariant(this._product.id, this._variant.id, request);
+        if (!this.#isConnected) return;
 
-      if (!this.#isConnected) return;
-
-      if (error) {
-        this._errorMessage = error.message;
-        this.#notificationContext?.peek("danger", {
-          data: { headline: localizeTerm(this, "merchelloProducts_failedToSaveVariant", "Failed to save variant"), message: error.message },
-        });
-        return;
+        if (error) {
+          this._errorMessage = error.message;
+          this.#notificationContext?.peek("danger", {
+            data: { headline: localizeTerm(this, "merchelloProducts_failedToSaveVariant", "Failed to save variant"), message: error.message },
+          });
+          // Saving again confirms the live stock figures that the error showed
+          this._variant = acceptLiveStock(this._variant, error);
+          return;
+        }
       }
 
       // Save filter assignments
       await this._saveFilterAssignments();
 
       // Save shipping exclusions
-      await this._saveShippingExclusions();
+      const exclusionsError = await this._saveShippingExclusions();
+      if (!this.#isConnected) return;
+      if (exclusionsError) {
+        this._errorMessage = exclusionsError.message;
+        return;
+      }
 
       this.#notificationContext?.peek("positive", {
         data: {
@@ -741,6 +708,7 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
 
   /** Handles shipping exclusions change from the shared component */
   private _handleShippingExclusionsChange(e: CustomEvent<ShippingExclusionsChangeDetail>): void {
+    this.#shippingExclusionChanges.set(e.detail.optionId, e.detail.isExcluded);
     this._variantExcludedOptionIds = e.detail.excludedShippingOptionIds;
     // Update the local state
     this._variantShippingOptions = this._variantShippingOptions.map((o) => ({
@@ -867,24 +835,25 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
     this._originalAssignedFilterIds = [...this._assignedFilterIds];
   }
 
-  /** Saves shipping exclusions for this variant */
-  private async _saveShippingExclusions(): Promise<void> {
-    if (!this._product?.id || !this._variant?.id) return;
+  /** Saves the shipping options the user toggled for this variant */
+  private async _saveShippingExclusions(): Promise<Error | null> {
+    if (!this._product?.id || !this._variant?.id) return null;
 
-    const { error } = await MerchelloApi.updateVariantShippingExclusions(
+    const error = await saveShippingExclusionChanges(
       this._product.id,
+      this.#shippingExclusionChanges,
       this._variant.id,
-      this._variantExcludedOptionIds
     );
 
     if (error) {
-      this.#notificationContext?.peek("warning", {
+      this.#notificationContext?.peek("danger", {
         data: {
           headline: localizeTerm(this, "merchelloProducts_shippingExclusionsNotSaved", "Shipping exclusions not saved"),
           message: error.message,
         },
       });
     }
+    return error;
   }
 
   private _renderFooter(): unknown {

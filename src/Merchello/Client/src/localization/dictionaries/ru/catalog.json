@@ -372,6 +372,7 @@
     "productsDeleted": "Товары удалены",
     "profitLabel": "Прибыль:",
     "publishingLifecycleHeadline": "Жизненный цикл и расписание публикации",
+    "pastScheduleDatesRemoved": "Уже прошедшие даты расписания удалены. Укажите новую дату, чтобы запланировать снова.",
     "publishingStatus": "Статус публикации",
     "purchaseable": "Доступен для покупки",
     "quantityAvailable": "Доступное количество",

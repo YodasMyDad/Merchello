@@ -372,6 +372,7 @@
     "productsDeleted": "Produkte gelöscht",
     "profitLabel": "Gewinn:",
     "publishingLifecycleHeadline": "Veröffentlichungszyklus & Zeitplan",
+    "pastScheduleDatesRemoved": "Bereits verstrichene Zeitplandaten wurden entfernt. Legen Sie ein neues Datum fest, um erneut zu planen.",
     "publishingStatus": "Veröffentlichungsstatus",
     "purchaseable": "Kaufbar",
     "quantityAvailable": "Verfügbare Menge",

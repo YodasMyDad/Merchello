@@ -372,6 +372,7 @@
     "productsDeleted": "Produkter slettet",
     "profitLabel": "Fortjeneste:",
     "publishingLifecycleHeadline": "Udgivelsesstatus og tidsplan",
+    "pastScheduleDatesRemoved": "Planlagte datoer, der allerede var passeret, blev fjernet. Angiv en ny dato for at planlægge igen.",
     "publishingStatus": "Udgivelsesstatus",
     "purchaseable": "Kan købes",
     "quantityAvailable": "Tilgængeligt antal",

@@ -36,6 +36,14 @@ public interface IProductService
     /// Updates shipping exclusions for all variants of a product (bulk mode).
     /// </summary>
     Task<CrudResult<bool>> UpdateProductRootExcludedShippingOptionsAsync(Guid productRootId, List<Guid> excludedShippingOptionIds, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Excludes or allows single shipping options for all variants of a product, or for one variant, in one
+    /// transaction. Exclusions of options that are not named stay as they are.
+    /// </summary>
+    Task<CrudResult<bool>> ChangeShippingExclusionsAsync(ChangeShippingExclusionsParameters parameters, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("This product service cannot change single shipping exclusions.");
+
     Task<CrudResult<bool>> SetDefaultVariant(Guid variantId, CancellationToken cancellationToken = default);
 
     /// <summary>

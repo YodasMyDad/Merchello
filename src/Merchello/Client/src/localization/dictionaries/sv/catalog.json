@@ -372,6 +372,7 @@
     "productsDeleted": "Produkter borttagna",
     "profitLabel": "Vinst:",
     "publishingLifecycleHeadline": "Publiceringslivscykel och schema",
+    "pastScheduleDatesRemoved": "Schemalagda datum som redan hade passerat togs bort. Ange ett nytt datum för att schemalägga igen.",
     "publishingStatus": "Publiceringsstatus",
     "purchaseable": "Köpbar",
     "quantityAvailable": "Tillgängligt antal",

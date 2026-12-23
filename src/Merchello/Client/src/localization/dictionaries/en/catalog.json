@@ -372,6 +372,7 @@
     "productsDeleted": "Products deleted",
     "profitLabel": "Profit:",
     "publishingLifecycleHeadline": "Publishing Lifecycle & Schedule",
+    "pastScheduleDatesRemoved": "Schedule dates that had already passed were removed. Set a new date to schedule again.",
     "publishingStatus": "Publishing Status",
     "purchaseable": "Purchaseable",
     "quantityAvailable": "Quantity Available",

@@ -127,14 +127,37 @@ async function getHeaders(storeIdOverride?: string): Promise<HeadersInit> {
   return headers;
 }
 
-async function extractApiErrorMessage(response: Response): Promise<string> {
-  const fallback = `HTTP ${response.status}: ${response.statusText}`;
-  let rawText = '';
+async function readErrorBody(response: Response): Promise<string> {
   try {
-    rawText = (await response.text()).trim();
+    return (await response.text()).trim();
   } catch {
-    return fallback;
+    return '';
   }
+}
+
+async function extractApiErrorMessage(response: Response): Promise<string> {
+  return toApiErrorMessage(response, await readErrorBody(response));
+}
+
+/** Error for a refused save. Keeps the stock conflicts of the response when there are any. */
+async function toSaveError(response: Response): Promise<Error> {
+  const rawText = await readErrorBody(response);
+  const message = toApiErrorMessage(response, rawText);
+  const stockConflicts = parseStockConflicts(rawText);
+  return stockConflicts.length > 0 ? new StockConflictError(message, stockConflicts) : new Error(message);
+}
+
+function parseStockConflicts(rawText: string): StockConflictDto[] {
+  try {
+    const body = JSON.parse(rawText) as { stockConflicts?: unknown } | null;
+    return Array.isArray(body?.stockConflicts) ? (body.stockConflicts as StockConflictDto[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function toApiErrorMessage(response: Response, rawText: string): string {
+  const fallback = `HTTP ${response.status}: ${response.statusText}`;
 
   if (!rawText) {
     return fallback;
@@ -359,8 +382,7 @@ async function apiPut<T>(endpoint: string, body?: unknown): Promise<{ data?: T; 
     });
 
     if (!response.ok) {
-      const message = await extractApiErrorMessage(response);
-      return { error: new Error(message) };
+      return { error: await toSaveError(response) };
     }
 
     const contentType = response.headers.get('content-type') || '';
@@ -710,12 +732,15 @@ import type {
   ElementTypeListItemDto,
   ShippingOptionExclusionDto,
   UpdateShippingExclusionsDto,
+  ChangeShippingExclusionsDto,
   VariantLookupDto,
   ProductTagDto,
   CloneProductDto,
   BulkEditProductsDto,
   BulkEditProductsResultDto,
+  StockConflictDto,
 } from '@products/types/product.types.js';
+import { StockConflictError } from '@products/types/stock-conflict-error.js';
 
 // Import product feed types
 import type {
@@ -2590,6 +2615,10 @@ export const MerchelloApi = {
     apiPut<void>(`products/${productRootId}/shipping-exclusions`, {
       excludedShippingOptionIds: excludedIds,
     } as UpdateShippingExclusionsDto),
+
+  /** Exclude or allow single shipping options for all variants, or for one, keeping other exclusions */
+  changeShippingExclusions: (productRootId: string, request: ChangeShippingExclusionsDto) =>
+    apiPatch<void>(`products/${productRootId}/shipping-exclusions`, request),
 
   /** Update shipping exclusions for a specific variant */
   updateVariantShippingExclusions: (productRootId: string, variantId: string, excludedIds: string[]) =>

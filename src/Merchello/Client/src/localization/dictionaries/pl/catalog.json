@@ -372,6 +372,7 @@
     "productsDeleted": "Produkty usunięte",
     "profitLabel": "Zysk:",
     "publishingLifecycleHeadline": "Cykl życia i harmonogram publikacji",
+    "pastScheduleDatesRemoved": "Usunięto daty harmonogramu, które już minęły. Ustaw nową datę, aby zaplanować ponownie.",
     "publishingStatus": "Status publikacji",
     "purchaseable": "Dostępny do zakupu",
     "quantityAvailable": "Dostępna ilość",

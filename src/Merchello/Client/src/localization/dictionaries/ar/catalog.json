@@ -372,6 +372,7 @@
     "productsDeleted": "تم حذف المنتجات",
     "profitLabel": "الربح:",
     "publishingLifecycleHeadline": "دورة النشر والجدولة",
+    "pastScheduleDatesRemoved": "تمت إزالة تواريخ الجدولة التي انقضت بالفعل. عيّن تاريخاً جديداً للجدولة مرة أخرى.",
     "publishingStatus": "حالة النشر",
     "purchaseable": "قابل للشراء",
     "quantityAvailable": "الكمية المتاحة",
