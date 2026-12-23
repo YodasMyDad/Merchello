@@ -1,6 +1,6 @@
 # Merchello Documentation
 
-> Enterprise open-source ecommerce for Umbraco 17 LTS (v2), Umbraco 18 (v3), and Umbraco 19 (v4). Multi-store, multi-language, tax-inclusive pricing, 17 payment gateways, subscriptions, bundles, drop-in widgets, Umbraco.AI, Umbraco Automate, MCP, UCP, and agency DevOps.
+> Enterprise open-source ecommerce for Umbraco 17 LTS (v2), Umbraco 18 (v3), and Umbraco 19 (v4). Multi-store, multi-language, tax-inclusive pricing, 18 payment gateways, subscriptions, bundles, drop-in widgets, Umbraco.AI, Umbraco Automate, MCP, UCP, and agency DevOps.
 
 Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0, 18.0.0)`, `.NET 10`), **3.x** for Umbraco 18 (`[18.0.0, 19.0.0)`, `.NET 10`), and **4.x** for Umbraco 19 (`[19.0.0, 20.0.0)`, `.NET 11`). All three lines share Umbraco's SQLite or SQL Server database with identical EF Core migrations and include a built-in OAuth 2.1 Streamable HTTP MCP server at `/merchello/mcp`.
 
@@ -11,11 +11,11 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 
 ## Start Here
 
-- [Home](https://YodasMyDad.github.io/Merchello/): Enterprise open-source ecommerce for Umbraco 17 LTS (v2), Umbraco 18 (v3), and Umbraco 19 (v4). Launch in 5 minutes with drop-in widgets or the Starter Site, then scale to Multi-Store, Markets, 28 languages with RTL, 17 payment gateways, subscriptions, bundles, AI, and automation.
+- [Home](https://YodasMyDad.github.io/Merchello/): Enterprise open-source ecommerce for Umbraco 17 LTS (v2), Umbraco 18 (v3), and Umbraco 19 (v4). Launch in 5 minutes with drop-in widgets or the Starter Site, then scale to Multi-Store, Markets, 28 languages with RTL, 18 payment gateways, subscriptions, bundles, AI, and automation.
 
 ## Start Here - Evaluate & Switch
 
-- [Why Merchello?](https://YodasMyDad.github.io/Merchello/getting-started/why-merchello/): Executive and agency overview explaining why teams choose Merchello for enterprise Umbraco 17 LTS, Umbraco 18, and Umbraco 19 ecommerce—with visual proof of Multi-Store, 17 gateways, Drop-In Widgets, Gross VAT, and AI/DevOps readiness.
+- [Why Merchello?](https://YodasMyDad.github.io/Merchello/getting-started/why-merchello/): Executive and agency overview explaining why teams choose Merchello for enterprise Umbraco 17 LTS, Umbraco 18, and Umbraco 19 ecommerce—with visual proof of Multi-Store, 18 gateways, Drop-In Widgets, Gross VAT, and AI/DevOps readiness.
 - [Switching from Umbraco Commerce](https://YodasMyDad.github.io/Merchello/getting-started/migrating-from-umbraco-commerce/): Practical agency guide mapping Umbraco Commerce concepts, APIs, DevOps tooling, and payment gateways directly to Merchello.
 
 ## Start Here - Get Started Fast
@@ -106,10 +106,10 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 ## Operations & Growth - Payments
 
 - [Payment System & Method Fees](https://YodasMyDad.github.io/Merchello/payments/payment-system-overview/): Understand Merchello's three-layer payment architecture, checkout integration modes, webhook deduplication, capture/void, payment status calculation, and multi-currency rules.
-- [17 Built-In Providers](https://YodasMyDad.github.io/Merchello/payments/payment-providers/): Compare Merchello's 17 built-in payment providers, configure credentials and webhooks, test in sandbox mode, and go live.
+- [18 Built-In Providers](https://YodasMyDad.github.io/Merchello/payments/payment-providers/): Compare Merchello's 18 built-in payment providers, configure credentials and webhooks, test in sandbox mode, and go live.
 - [Saved Payment Methods](https://YodasMyDad.github.io/Merchello/payments/saved-payment-methods/): Enable card and wallet vaulting, build a My Account Add Card flow, and charge saved payment methods during checkout or off-session.
 - [Payment Links](https://YodasMyDad.github.io/Merchello/payments/payment-links/): Generate shareable backoffice payment links across supported providers and automate due-soon and overdue invoice reminder emails.
-- [Refunds & Refund Caps](https://YodasMyDad.github.io/Merchello/payments/refunds/): Issue full or partial gateway refunds, record manual refunds in the backoffice or API, enforce RBAC refund caps, and check capabilities across all 17 payment providers.
+- [Refunds & Refund Caps](https://YodasMyDad.github.io/Merchello/payments/refunds/): Issue full or partial gateway refunds, record manual refunds in the backoffice or API, enforce RBAC refund caps, and check capabilities across all 18 payment providers.
 
 ## Operations & Growth - Shipping, Warehouses & Fulfilment
 

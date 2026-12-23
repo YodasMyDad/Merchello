@@ -307,6 +307,10 @@ public class PaymentService(
                     }
                     else
                     {
+                        result.ResultObject = paymentFactory.CreateNonPersistedResultCarrier(
+                            request.InvoiceId,
+                            request.ProviderAlias,
+                            cachedResult);
                         result.AddErrorMessage(cachedResult.ErrorMessage ?? "Payment previously failed.");
                     }
                     return result;
@@ -428,7 +432,29 @@ public class PaymentService(
             var providerRequest = string.Equals(idempotencyKey, request.IdempotencyKey, StringComparison.Ordinal)
                 ? request
                 : CloneWithIdempotencyKey(request, idempotencyKey);
-            var paymentResult = await registeredProvider.Provider.ProcessPaymentAsync(providerRequest, cancellationToken);
+            PaymentResult paymentResult;
+            try
+            {
+                paymentResult = await registeredProvider.Provider.ProcessPaymentAsync(providerRequest, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                // The call may have reached the gateway before it failed or the shopper disconnected
+                logger.LogError(ex, "Payment for invoice {InvoiceId} via {Provider} ended without an outcome.", request.InvoiceId, request.ProviderAlias);
+                paymentResult = PaymentResult.TransientFailure($"Payment processing failed: {ex.Message}");
+            }
+
+            if (paymentResult is { Success: false, IsTransientFailure: true })
+            {
+                // Never cached: the same key must be able to ask the gateway again
+                await MarkInvoicePaymentUnconfirmedAsync(request.InvoiceId, request.ProviderAlias, CancellationToken.None);
+                result.ResultObject = paymentFactory.CreateNonPersistedResultCarrier(
+                    request.InvoiceId,
+                    request.ProviderAlias,
+                    paymentResult);
+                result.AddErrorMessage(paymentResult.ErrorMessage ?? "Payment could not be confirmed.");
+                return result;
+            }
 
             if (!paymentResult.Success)
             {
@@ -451,6 +477,11 @@ public class PaymentService(
                     hasProcessingMarker = false;
                 }
 
+                // Attach the unpersisted outcome so callers can tell a confirmed decline from an unverified one
+                result.ResultObject = paymentFactory.CreateNonPersistedResultCarrier(
+                    request.InvoiceId,
+                    request.ProviderAlias,
+                    paymentResult);
                 result.AddErrorMessage(paymentResult.ErrorMessage ?? "Payment processing failed.");
                 return result;
             }
@@ -3696,6 +3727,149 @@ public class PaymentService(
     }
 
     /// <inheritdoc />
+    public async Task<CrudResult<Payment?>> RecordWebhookRefundFailureAsync(
+        RecordWebhookRefundFailureParameters parameters,
+        CancellationToken cancellationToken = default)
+    {
+        var result = new CrudResult<Payment?>();
+
+        // Resolve the invoice through the original payment first: the refund row may not be persisted yet when the
+        // failure webhook races a backoffice refund that still holds the invoice lock.
+        Guid? invoiceId;
+        using (var lookupScope = efCoreScopeProvider.CreateScope())
+        {
+            invoiceId = await lookupScope.ExecuteWithContextAsync(async db => await db.Payments
+                .AsNoTracking()
+                .Where(p => p.PaymentProviderAlias == parameters.ProviderAlias &&
+                            ((p.PaymentType == PaymentType.Payment && p.TransactionId == parameters.OriginalTransactionId) ||
+                             (p.PaymentType != PaymentType.Payment && p.TransactionId == parameters.RefundTransactionId)))
+                .Select(p => (Guid?)p.InvoiceId)
+                .FirstOrDefaultAsync(cancellationToken));
+            lookupScope.Complete();
+        }
+
+        invoiceId ??= parameters.InvoiceId;
+        if (!invoiceId.HasValue)
+        {
+            logger.LogWarning(
+                "Refund failure webhook from {Provider} could not match an existing payment (RefundTx={RefundTx}, OriginalTx={OriginalTx}).",
+                parameters.ProviderAlias, parameters.RefundTransactionId, parameters.OriginalTransactionId);
+            result.AddWarningMessage("No matching payment found for refund failure webhook.");
+            return result;
+        }
+
+        await InvoicePaymentLocks.ExecuteLockedAsync(invoiceId.Value, async () =>
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+            {
+                var refunds = await db.Payments
+                    .Where(p => p.InvoiceId == invoiceId.Value &&
+                                p.PaymentProviderAlias == parameters.ProviderAlias &&
+                                (p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund))
+                    .ToListAsync(cancellationToken);
+                var refund = refunds.FirstOrDefault(r => r.TransactionId == parameters.RefundTransactionId);
+                // One refund can span several gateway refunds, whose IDs are stored together
+                var splitRefund = refund == null
+                    ? refunds.FirstOrDefault(r => r.TransactionId?.Split(',').Contains(parameters.RefundTransactionId) == true)
+                    : null;
+                if (splitRefund != null)
+                {
+                    result.ResultObject = splitRefund;
+                    await AddRefundFailureCheckNoteAsync(
+                        db,
+                        invoiceId.Value,
+                        $"Part of the {_currencyService.FormatAmount(Math.Abs(splitRefund.Amount), splitRefund.CurrencyCode)} refund failed",
+                        parameters,
+                        cancellationToken);
+                    return true;
+                }
+
+                if (refund == null)
+                {
+                    result.AddWarningMessage("Failed refund was never recorded.");
+                    // Some gateways return no ID for a refund, so the failed one may be a refund that still counts as paid out
+                    if (refunds.Any(r => r.PaymentSuccess))
+                    {
+                        await AddRefundFailureCheckNoteAsync(
+                            db,
+                            invoiceId.Value,
+                            "A refund that could not be matched to one on this order failed",
+                            parameters,
+                            cancellationToken);
+                    }
+
+                    return true;
+                }
+
+                result.ResultObject = refund;
+                if (!refund.PaymentSuccess)
+                {
+                    result.AddWarningMessage("Refund failure already recorded.");
+                    return true;
+                }
+
+                refund.PaymentSuccess = false;
+
+                var invoice = await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoiceId.Value, cancellationToken);
+                if (invoice != null)
+                {
+                    var nowUtc = DateTime.UtcNow;
+                    invoice.Notes.Add(new InvoiceNote
+                    {
+                        DateCreated = nowUtc,
+                        Author = "System",
+                        VisibleToCustomer = false,
+                        Description = $"Refund of {_currencyService.FormatAmount(Math.Abs(refund.Amount), invoice.CurrencyCode)} failed at {parameters.ProviderAlias} ({parameters.RefundTransactionId}): {parameters.Reason ?? "no reason given"}. The customer has not been refunded; reissue the refund."
+                    });
+                    invoice.DateUpdated = nowUtc;
+                }
+
+                await db.SaveChangesAsync(cancellationToken);
+                logger.LogError(
+                    "Refund {RefundTx} on invoice {InvoiceId} failed at {Provider}: {Reason}. The refund must be reissued.",
+                    parameters.RefundTransactionId, invoiceId.Value, parameters.ProviderAlias, parameters.Reason);
+                return true;
+            });
+            scope.Complete();
+        }, cancellationToken);
+
+        return result;
+    }
+
+    /// <summary>
+    /// Asks staff to work out what the customer is still owed, when the failure cannot be applied to one recorded refund.
+    /// </summary>
+    private async Task AddRefundFailureCheckNoteAsync(
+        MerchelloDbContext db,
+        Guid invoiceId,
+        string failure,
+        RecordWebhookRefundFailureParameters parameters,
+        CancellationToken cancellationToken)
+    {
+        var invoice = await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoiceId, cancellationToken);
+        var description = $"{failure} at {parameters.ProviderAlias} ({parameters.RefundTransactionId}): {parameters.Reason ?? "no reason given"}. Check {parameters.ProviderAlias} for the amount the customer is still owed.";
+        if (invoice == null || invoice.Notes.Any(n => n.Description == description))
+        {
+            return;
+        }
+
+        var nowUtc = DateTime.UtcNow;
+        invoice.Notes.Add(new InvoiceNote
+        {
+            DateCreated = nowUtc,
+            Author = "System",
+            VisibleToCustomer = false,
+            Description = description
+        });
+        invoice.DateUpdated = nowUtc;
+        await db.SaveChangesAsync(cancellationToken);
+        logger.LogError(
+            "Refund {RefundTx} on invoice {InvoiceId} failed at {Provider} and needs a manual check: {Reason}.",
+            parameters.RefundTransactionId, invoiceId, parameters.ProviderAlias, parameters.Reason);
+    }
+
+    /// <inheritdoc />
     public async Task<CrudResult<Payment?>> RecordPaymentDisputeAsync(
         RecordPaymentDisputeParameters parameters,
         CancellationToken cancellationToken = default)
@@ -4404,11 +4578,31 @@ public class PaymentService(
     }
 
     /// <inheritdoc />
-    public async Task MarkInvoicePendingPaymentAsync(
+    public Task MarkInvoicePendingPaymentAsync(
         Guid invoiceId,
         string providerAlias,
         string? transactionId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        MarkInvoicePendingPaymentAsync(invoiceId, providerAlias, transactionId, note: null, cancellationToken);
+
+    /// <inheritdoc />
+    public Task MarkInvoicePaymentUnconfirmedAsync(
+        Guid invoiceId,
+        string providerAlias,
+        CancellationToken cancellationToken = default) =>
+        MarkInvoicePendingPaymentAsync(
+            invoiceId,
+            providerAlias,
+            transactionId: null,
+            note: $"A payment attempt via {providerAlias} ended without a confirmed outcome. The customer may have been charged: check {providerAlias} before taking another payment.",
+            cancellationToken);
+
+    private async Task MarkInvoicePendingPaymentAsync(
+        Guid invoiceId,
+        string providerAlias,
+        string? transactionId,
+        string? note,
+        CancellationToken cancellationToken)
     {
         try
         {
@@ -4429,6 +4623,17 @@ public class PaymentService(
                 if (!string.IsNullOrWhiteSpace(transactionId))
                 {
                     invoice.ExtendedData[Constants.ExtendedDataKeys.PendingPaymentTransactionId] = transactionId;
+                }
+
+                if (note != null && invoice.Notes.All(n => n.Description != note))
+                {
+                    invoice.Notes.Add(new InvoiceNote
+                    {
+                        DateCreated = nowUtc,
+                        Author = "System",
+                        VisibleToCustomer = false,
+                        Description = note
+                    });
                 }
 
                 invoice.DateUpdated = nowUtc;

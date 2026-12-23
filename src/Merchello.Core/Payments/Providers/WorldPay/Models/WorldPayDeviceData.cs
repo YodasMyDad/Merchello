@@ -2,11 +2,8 @@ using System.Text.Json.Serialization;
 
 namespace Merchello.Core.Payments.Providers.WorldPay.Models;
 
-internal class WorldPay3DSDeviceData
+internal class WorldPayDeviceData
 {
-    [JsonPropertyName("collectionReference")]
-    public string? CollectionReference { get; set; }
-
     [JsonPropertyName("acceptHeader")]
     public string? AcceptHeader { get; set; }
 
@@ -15,9 +12,6 @@ internal class WorldPay3DSDeviceData
 
     [JsonPropertyName("browserLanguage")]
     public string? BrowserLanguage { get; set; }
-
-    [JsonPropertyName("ipAddress")]
-    public string? IpAddress { get; set; }
 
     [JsonPropertyName("browserScreenHeight")]
     public int? BrowserScreenHeight { get; set; }
@@ -32,8 +26,11 @@ internal class WorldPay3DSDeviceData
     public string? TimeZone { get; set; }
 
     [JsonPropertyName("browserJavaEnabled")]
-    public bool? BrowserJavaEnabled { get; set; }
+    public bool BrowserJavaEnabled { get; set; }
 
     [JsonPropertyName("browserJavascriptEnabled")]
-    public bool? BrowserJavascriptEnabled { get; set; }
+    public bool BrowserJavascriptEnabled { get; set; }
+
+    [JsonPropertyName("channel")]
+    public string? Channel { get; set; }
 }

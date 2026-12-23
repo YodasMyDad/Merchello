@@ -30,7 +30,7 @@ namespace Merchello.Core.Payments.Providers.Stripe;
 /// Required webhook events: checkout.session.completed, checkout.session.expired,
 /// payment_intent.succeeded, payment_intent.amount_capturable_updated,
 /// payment_intent.payment_failed, payment_intent.canceled,
-/// charge.refunded, refund.created, refund.updated, charge.dispute.created, charge.dispute.closed
+/// charge.refunded, refund.created, refund.updated, refund.failed, charge.dispute.created, charge.dispute.closed
 /// </remarks>
 public class StripePaymentProvider(
     ICurrencyService currencyService,
@@ -40,6 +40,16 @@ public class StripePaymentProvider(
     private const string HttpClientName = "Stripe";
     private const string CaptureModeAutomatic = "automatic";
     private const string CaptureModeManual = "manual";
+
+    private static readonly HashSet<string> StripePayByBankSupportedCurrencies = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "GBP", "EUR"
+    };
+
+    private static readonly HashSet<string> SingleUseNonVaultableMethodTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "pay_by_bank", "ideal", "bancontact", "eps", "p24", "blik", "sofort", "giropay", "fpx"
+    };
 
     private volatile StripeConfig? _config;
     private readonly ICurrencyService _currencyService = currencyService;
@@ -74,7 +84,7 @@ public class StripePaymentProvider(
         DisplayName = "Stripe",
         Icon = "icon-credit-card",
         IconHtml = ProviderBrandLogoCatalog.Stripe,
-        Description = "Accept payments via Stripe. Supports credit cards, Apple Pay, Google Pay, and more.",
+        Description = "Accept payments via Stripe. Supports credit cards, Pay by Bank (Open Banking), Apple Pay, Google Pay, Link, and more.",
         SupportsRefunds = true,
         SupportsPartialRefunds = true,
         SupportsAuthAndCapture = true,
@@ -106,11 +116,14 @@ public class StripePaymentProvider(
                ```
             4. Select these events:
                - `checkout.session.completed`
+               - `checkout.session.async_payment_succeeded`
+               - `checkout.session.async_payment_failed`
                - `payment_intent.succeeded`
                - `payment_intent.payment_failed`
                - `charge.refunded`
                - `refund.created`
                - `refund.updated`
+               - `refund.failed`
                - `charge.dispute.created`
             5. Click **"Add endpoint"**
             6. Click **"Reveal"** under "Signing secret" and copy the `whsec_...` value
@@ -140,7 +153,17 @@ public class StripePaymentProvider(
 
             The CLI will display a webhook signing secret (`whsec_...`) - use this in the configuration.
 
-            ### 3. Test Card Numbers
+            ### 3. Pay by Bank (Open Banking — UK & EU)
+
+            Stripe Pay by Bank supports `GBP` (United Kingdom) and `EUR` (Ireland, Finland, and eligible EEA markets) for one-off payments with full and partial refunds.
+
+            1. Enable **Pay by Bank** in your Stripe Dashboard under **Settings → Payment methods**
+            2. Choose how to present it in Merchello:
+               - **Inside Payment Element (`cards-elements`)**: Shown automatically when **Capture Mode** is set to **Automatic** and the customer is not saving a payment method or buying a subscription.
+               - **Standalone checkout option (`paybybank`)**: Enable **Pay by Bank** in **Payment Methods** settings. Uses Stripe Checkout (Redirect) and automatically forces immediate capture even if Stripe cards use manual capture.
+            3. Ensure `checkout.session.async_payment_succeeded` and `checkout.session.async_payment_failed` are enabled on your Stripe webhook endpoint.
+
+            ### 4. Test Card Numbers
 
             Use these test cards with any future expiry date and any 3-digit CVC:
 
@@ -151,7 +174,7 @@ public class StripePaymentProvider(
             | `4000 0000 0000 9995` | Declined (insufficient funds) |
             | `4000 0000 0000 0002` | Declined (generic) |
 
-            ### 4. Going Live
+            ### 5. Going Live
 
             1. Complete your Stripe account verification
             2. Toggle off **Test mode** in the Stripe Dashboard
@@ -200,6 +223,30 @@ public class StripePaymentProvider(
             IsExpressCheckout = false,
             DefaultSortOrder = 15,
             MethodType = PaymentMethodTypes.Cards
+        },
+        new PaymentMethodDefinition
+        {
+            Alias = Constants.PaymentProviders.MethodAliases.PayByBank,
+            DisplayName = "Pay by Bank",
+            Icon = "icon-bank",
+            IconHtml = ProviderBrandLogoCatalog.PayByBank,
+            CheckoutIconHtml = ProviderBrandLogoCatalog.PayByBank,
+            Description = "Pay directly and securely from your bank account via Open Banking.",
+            IntegrationType = PaymentIntegrationType.Redirect,
+            IsExpressCheckout = false,
+            ShowInCheckoutByDefault = false,
+            DefaultSortOrder = 25,
+            MethodType = PaymentMethodTypes.BankTransfer,
+            SupportsSubscriptions = false,
+            SupportedRegions =
+            [
+                new PaymentMethodRegion { Code = "GB", Name = "United Kingdom" },
+                new PaymentMethodRegion { Code = "IE", Name = "Ireland" },
+                new PaymentMethodRegion { Code = "FI", Name = "Finland" },
+                new PaymentMethodRegion { Code = "BE", Name = "Belgium" },
+                new PaymentMethodRegion { Code = "FR", Name = "France" },
+                new PaymentMethodRegion { Code = "DE", Name = "Germany" }
+            ]
         },
         new PaymentMethodDefinition
         {
@@ -410,11 +457,97 @@ public class StripePaymentProvider(
         return request.MethodAlias switch
         {
             "cards" => await CreateStripeCheckoutSessionAsync(config, request, cancellationToken),
+            "paybybank" or "pay_by_bank" => await CreatePayByBankCheckoutSessionAsync(config, request, cancellationToken),
             "cards-elements" => await CreatePaymentIntentSessionAsync(config, request, cancellationToken),
             "cards-hosted" => await CreateCardElementsSessionAsync(config, request, cancellationToken),
             "applepay" or "googlepay" or "link" or "amazonpay" or "paypal" or "klarna" => await CreateExpressCheckoutSessionAsync(config, request, cancellationToken),
             _ => await CreatePaymentIntentSessionAsync(config, request, cancellationToken) // Default to Payment Element
         };
+    }
+
+    /// <summary>
+    /// Creates a Stripe Checkout session (redirect flow) restricted to Open Banking Pay by Bank (<c>pay_by_bank</c>).
+    /// Forces automatic capture and omits <c>setup_future_usage</c>, as Stripe Pay by Bank is single-use and immediate-capture only.
+    /// </summary>
+    private async Task<PaymentSessionResult> CreatePayByBankCheckoutSessionAsync(
+        StripeConfig config,
+        PaymentRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.Amount <= 0m)
+        {
+            return PaymentSessionResult.Failed(
+                "Stripe Pay by Bank requires a positive payment amount and does not support $0 trial setups or recurring subscriptions.",
+                "invalid_amount");
+        }
+
+        var normalizedCurrency = request.Currency?.Trim().ToUpperInvariant() ?? string.Empty;
+        if (!StripePayByBankSupportedCurrencies.Contains(normalizedCurrency))
+        {
+            return PaymentSessionResult.Failed(
+                $"Stripe Pay by Bank only supports GBP and EUR currencies (received '{request.Currency}').",
+                "unsupported_currency");
+        }
+
+        try
+        {
+            var client = CreateStripeClient(config);
+            var sessionService = new SessionService(client);
+
+            List<SessionLineItemOptions> lineItems =
+            [
+                new()
+                {
+                    PriceData = new SessionLineItemPriceDataOptions
+                    {
+                        Currency = normalizedCurrency.ToLowerInvariant(),
+                        UnitAmount = ConvertToStripeAmount(request.Amount, normalizedCurrency),
+                        ProductData = new SessionLineItemPriceDataProductDataOptions
+                        {
+                            Name = request.Description ?? "Invoice Payment",
+                            Description = request.Description is null ? $"Invoice #{request.InvoiceId}" : null
+                        }
+                    },
+                    Quantity = 1
+                }
+            ];
+
+            var metadata = BuildMetadata(request);
+            metadata["paymentMethodType"] = "pay_by_bank";
+
+            // Pay by Bank does not support capture_method=manual or setup_future_usage=off_session.
+            var sessionOptions = new SessionCreateOptions
+            {
+                AllowedPaymentMethodTypes = ["pay_by_bank"],
+                LineItems = lineItems,
+                Mode = "payment",
+                SuccessUrl = BuildCheckoutReturnUrl(request.ReturnUrl, request.InvoiceId),
+                CancelUrl = BuildCheckoutReturnUrl(request.CancelUrl, request.InvoiceId),
+                Metadata = metadata,
+                PaymentIntentData = new SessionPaymentIntentDataOptions
+                {
+                    Metadata = metadata,
+                    CaptureMethod = null
+                }
+            };
+
+            if (!string.IsNullOrEmpty(request.CustomerEmail))
+            {
+                sessionOptions.CustomerEmail = request.CustomerEmail;
+            }
+
+            var session = await sessionService.CreateAsync(sessionOptions, cancellationToken: cancellationToken);
+
+            return PaymentSessionResult.Redirect(
+                redirectUrl: session.Url,
+                sessionId: session.Id);
+        }
+        catch (StripeException ex)
+        {
+            return PaymentSessionResult.Failed(
+                errorMessage: SanitizeStripeError(ex),
+                errorCode: ex.StripeError?.Code);
+        }
     }
 
     /// <summary>
@@ -869,6 +1002,124 @@ public class StripePaymentProvider(
             return await ProcessZeroTrialSetupIntentAsync(config, paymentIntentId, request, cancellationToken);
         }
 
+        if (paymentIntentId.StartsWith("cs_", StringComparison.Ordinal))
+        {
+            return await ProcessCheckoutSessionReturnAsync(config, paymentIntentId, request, cancellationToken);
+        }
+
+        return await ProcessPaymentIntentAsync(config, paymentIntentId, request, cancellationToken);
+    }
+
+    private async Task<PaymentResult> ProcessCheckoutSessionReturnAsync(
+        StripeConfig config,
+        string sessionId,
+        ProcessPaymentRequest request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var client = CreateStripeClient(config);
+            var sessionService = new SessionService(client);
+            var session = await sessionService.GetAsync(
+                sessionId,
+                new SessionGetOptions { Expand = ["payment_intent"] },
+                cancellationToken: cancellationToken);
+
+            if (request.InvoiceId != Guid.Empty)
+            {
+                if (session.Metadata == null ||
+                    !session.Metadata.TryGetValue("invoiceId", out var sessionInvoiceId) ||
+                    !Guid.TryParse(sessionInvoiceId, out var parsedInvoiceId) ||
+                    parsedInvoiceId != request.InvoiceId)
+                {
+                    logger.LogWarning(
+                        "Stripe Checkout Session {SessionId} invoiceId mismatch. Expected {ExpectedInvoiceId}.",
+                        session.Id, request.InvoiceId);
+                    return PaymentResult.Failed(
+                        "Checkout session does not match this invoice.",
+                        "invoice_mismatch");
+                }
+            }
+
+            if (string.Equals(session.Mode, "setup", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(session.SetupIntentId))
+            {
+                return await ProcessZeroTrialSetupIntentAsync(config, session.SetupIntentId, request, cancellationToken);
+            }
+
+            if (!string.IsNullOrWhiteSpace(request.CurrencyCode) &&
+                !string.IsNullOrWhiteSpace(session.Currency) &&
+                !string.Equals(session.Currency, request.CurrencyCode, StringComparison.OrdinalIgnoreCase))
+            {
+                logger.LogWarning(
+                    "Stripe Checkout Session {SessionId} currency mismatch. Expected {ExpectedCurrency}, got {ActualCurrency}.",
+                    session.Id, request.CurrencyCode, session.Currency);
+                return PaymentResult.Failed(
+                    "Checkout session currency does not match invoice currency.",
+                    "currency_mismatch");
+            }
+
+            if (request.Amount.HasValue && session.AmountTotal.HasValue)
+            {
+                var validationCurrency = !string.IsNullOrWhiteSpace(request.CurrencyCode)
+                    ? request.CurrencyCode
+                    : session.Currency ?? "USD";
+                var expectedMinorUnits = ConvertToStripeAmount(request.Amount.Value, validationCurrency);
+                if (session.AmountTotal.Value != expectedMinorUnits)
+                {
+                    logger.LogWarning(
+                        "Stripe Checkout Session {SessionId} amount mismatch. Expected {ExpectedMinorUnits}, got {ActualMinorUnits}.",
+                        session.Id, expectedMinorUnits, session.AmountTotal.Value);
+                    return PaymentResult.Failed(
+                        "Checkout session amount does not match invoice amount.",
+                        "amount_mismatch");
+                }
+            }
+
+            if (string.Equals(session.Status, "expired", StringComparison.OrdinalIgnoreCase))
+            {
+                return PaymentResult.Cancelled("Stripe checkout session expired.");
+            }
+
+            // An open session can still be paid or retried on Stripe's page, whatever the last attempt's outcome was
+            if (string.Equals(session.Status, "open", StringComparison.OrdinalIgnoreCase))
+            {
+                return PaymentResult.Pending(session.PaymentIntentId ?? session.Id, request.Amount ?? 0m);
+            }
+
+            if (!string.IsNullOrWhiteSpace(session.PaymentIntentId))
+            {
+                return await ProcessPaymentIntentAsync(config, session.PaymentIntentId, request, cancellationToken);
+            }
+
+            var resolvedAmount = session.AmountTotal.HasValue
+                ? ConvertFromStripeAmount(session.AmountTotal.Value, session.Currency)
+                : request.Amount ?? 0m;
+
+            if (string.Equals(session.PaymentStatus, "paid", StringComparison.OrdinalIgnoreCase))
+            {
+                return PaymentResult.Completed(session.Id, resolvedAmount);
+            }
+
+            if (string.Equals(session.PaymentStatus, "unpaid", StringComparison.OrdinalIgnoreCase))
+            {
+                return PaymentResult.Pending(session.Id, resolvedAmount);
+            }
+
+            return PaymentResult.Failed($"Unexpected Stripe checkout session status: {session.Status}", session.Status);
+        }
+        catch (StripeException ex)
+        {
+            return FromStripeException(ex);
+        }
+    }
+
+    private async Task<PaymentResult> ProcessPaymentIntentAsync(
+        StripeConfig config,
+        string paymentIntentId,
+        ProcessPaymentRequest request,
+        CancellationToken cancellationToken)
+    {
         try
         {
             var client = CreateStripeClient(config);
@@ -964,15 +1215,6 @@ public class StripePaymentProvider(
             {
                 if (request.CustomerId.HasValue && !string.IsNullOrWhiteSpace(request.CustomerEmail))
                 {
-                    var stripeCustomerId = !string.IsNullOrEmpty(paymentIntent.CustomerId)
-                        ? paymentIntent.CustomerId
-                        : await GetOrCreateStripeCustomerAsync(
-                            client,
-                            request.CustomerId.Value,
-                            request.CustomerEmail,
-                            request.CustomerName,
-                            cancellationToken);
-
                     var paymentMethodService = new PaymentMethodService(client);
                     var paymentMethod = paymentIntent.PaymentMethod as PaymentMethod;
 
@@ -983,8 +1225,18 @@ public class StripePaymentProvider(
                             cancellationToken: cancellationToken);
                     }
 
-                    if (paymentMethod != null)
+                    if (paymentMethod != null &&
+                        !IsSingleUseNonVaultablePaymentMethod(paymentMethod.Type))
                     {
+                        var stripeCustomerId = !string.IsNullOrEmpty(paymentIntent.CustomerId)
+                            ? paymentIntent.CustomerId
+                            : await GetOrCreateStripeCustomerAsync(
+                                client,
+                                request.CustomerId.Value,
+                                request.CustomerEmail,
+                                request.CustomerName,
+                                cancellationToken);
+
                         var isAttachedToCustomer = true;
 
                         if (string.IsNullOrEmpty(paymentMethod.CustomerId))
@@ -1094,7 +1346,7 @@ public class StripePaymentProvider(
         }
         catch (StripeException ex)
         {
-            return PaymentResult.Failed(SanitizeStripeError(ex), ex.StripeError?.Code);
+            return FromStripeException(ex);
         }
     }
 
@@ -1363,9 +1615,9 @@ public class StripePaymentProvider(
         }
         catch (StripeException ex)
         {
-            return ExpressCheckoutResult.Failed(
-                error: SanitizeStripeError(ex),
-                errorCode: ex.StripeError?.Code);
+            return IsUnknownOutcome(ex, createsCharge: false)
+                ? ExpressCheckoutResult.TransientFailure(SanitizeStripeError(ex), ex.StripeError?.Code)
+                : ExpressCheckoutResult.Failed(SanitizeStripeError(ex), ex.StripeError?.Code);
         }
     }
 
@@ -1856,6 +2108,7 @@ public class StripePaymentProvider(
                 "checkout.session.async_payment_failed" or "payment_intent.payment_failed" => WebhookEventType.PaymentFailed,
                 "payment_intent.canceled" or "checkout.session.expired" => WebhookEventType.PaymentCancelled,
                 "charge.refunded" or "refund.created" or "refund.updated" => WebhookEventType.RefundCompleted,
+                "refund.failed" => WebhookEventType.RefundFailed,
                 "charge.dispute.created" => WebhookEventType.DisputeOpened,
                 "charge.dispute.closed" => WebhookEventType.DisputeResolved,
                 "invoice.paid" => WebhookEventType.SubscriptionRenewed,
@@ -1994,6 +2247,7 @@ public class StripePaymentProvider(
 
             case "refund.created":
             case "refund.updated":
+            case "refund.failed":
                 return HandleRefundEvent(stripeEvent);
 
             case "charge.dispute.created":
@@ -2451,7 +2705,12 @@ public class StripePaymentProvider(
             eventType: WebhookEventType.PaymentFailed,
             transactionId: session.PaymentIntentId ?? session.Id,
             invoiceId: invoiceId,
-            eventId: stripeEvent.Id);
+            amount: session.AmountTotal.HasValue
+                ? ConvertFromStripeAmount(session.AmountTotal.Value, session.Currency)
+                : null,
+            eventId: stripeEvent.Id,
+            currencyCode: session.Currency,
+            reason: "Async bank payment failed");
     }
 
     private WebhookProcessingResult HandleCheckoutSessionExpired(Event stripeEvent)
@@ -2606,7 +2865,18 @@ public class StripePaymentProvider(
             return WebhookProcessingResult.Failure("Could not parse refund.");
         }
 
-        // Only emit RefundCompleted once the refund has succeeded (ignore pending/failed/canceled).
+        // Bank-based refunds (e.g. Pay by Bank) settle asynchronously and can fail after Stripe accepted them.
+        if (refund.Status is "failed" or "canceled" && !string.IsNullOrWhiteSpace(refund.Id))
+        {
+            return WebhookProcessingResult.Successful(
+                eventType: WebhookEventType.RefundFailed,
+                transactionId: refund.Id,
+                eventId: stripeEvent.Id,
+                originalTransactionId: refund.PaymentIntentId ?? refund.ChargeId,
+                reason: refund.FailureReason ?? refund.Status);
+        }
+
+        // Only emit RefundCompleted once the refund has succeeded (ignore pending).
         if (!string.Equals(refund.Status, "succeeded", StringComparison.OrdinalIgnoreCase))
         {
             return WebhookProcessingResult.Successful(
@@ -2868,6 +3138,22 @@ public class StripePaymentProvider(
             },
             new()
             {
+                EventType = "checkout.session.async_payment_succeeded",
+                DisplayName = "Checkout Session Async Payment Succeeded",
+                Description = "Fired when an asynchronous redirect payment (such as Pay by Bank or bank transfer) settles.",
+                Category = WebhookEventCategory.Payment,
+                MerchelloEventType = WebhookEventType.PaymentCompleted
+            },
+            new()
+            {
+                EventType = "checkout.session.async_payment_failed",
+                DisplayName = "Checkout Session Async Payment Failed",
+                Description = "Fired when an asynchronous redirect payment (such as Pay by Bank or bank transfer) fails.",
+                Category = WebhookEventCategory.Payment,
+                MerchelloEventType = WebhookEventType.PaymentFailed
+            },
+            new()
+            {
                 EventType = "payment_intent.succeeded",
                 DisplayName = "Payment Intent Succeeded",
                 Description = "Fired when a PaymentIntent is successfully confirmed. Used for Payment Element and Express Checkout.",
@@ -2942,6 +3228,8 @@ public class StripePaymentProvider(
         var dataObject = parameters.EventType switch
         {
             "checkout.session.completed" => GenerateCheckoutSessionPayload(transactionId, invoiceId, amount, currency),
+            "checkout.session.async_payment_succeeded" => GenerateCheckoutSessionPayload(transactionId, invoiceId, amount, currency),
+            "checkout.session.async_payment_failed" => GenerateCheckoutSessionPayload(transactionId, invoiceId, amount, currency, paymentStatus: "unpaid"),
             "payment_intent.succeeded" => GeneratePaymentIntentPayload(transactionId, invoiceId, amount, currency, "succeeded"),
             "payment_intent.payment_failed" => GeneratePaymentIntentPayload(transactionId, invoiceId, amount, currency, "requires_payment_method"),
             "charge.refunded" => GenerateChargeRefundedPayload(transactionId, amount, currency),
@@ -2984,7 +3272,12 @@ public class StripePaymentProvider(
         return ValueTask.FromResult<(string, IDictionary<string, string>)>((payload, headers));
     }
 
-    private static string GenerateCheckoutSessionPayload(string transactionId, Guid invoiceId, long amount, string currency)
+    private static string GenerateCheckoutSessionPayload(
+        string transactionId,
+        Guid invoiceId,
+        long amount,
+        string currency,
+        string paymentStatus = "paid")
     {
         var sessionId = $"cs_test_{Guid.NewGuid():N}";
         return $$"""
@@ -3001,7 +3294,7 @@ public class StripePaymentProvider(
                 },
                 "mode": "payment",
                 "payment_intent": "{{transactionId}}",
-                "payment_status": "paid",
+                "payment_status": "{{paymentStatus}}",
                 "status": "complete",
                 "success_url": "https://example.com/success",
                 "cancel_url": "https://example.com/cancel"
@@ -3896,7 +4189,7 @@ public class StripePaymentProvider(
                 };
             }
 
-            return PaymentResult.Failed(SanitizeStripeError(ex), ex.StripeError?.Code);
+            return FromStripeException(ex, createsCharge: string.IsNullOrWhiteSpace(request.ConfirmedPaymentIntentId));
         }
     }
 
@@ -4945,6 +5238,25 @@ public class StripePaymentProvider(
             "incomplete" or "unpaid" or "incomplete_expired" => SubscriptionStatus.Unpaid,
             _ => SubscriptionStatus.Unpaid
         };
+
+    /// <summary>
+    /// Maps a Stripe API error, flagging it as transient when it says nothing about whether the shopper paid.
+    /// </summary>
+    private static PaymentResult FromStripeException(StripeException ex, bool createsCharge = false)
+    {
+        return IsUnknownOutcome(ex, createsCharge)
+            ? PaymentResult.TransientFailure(SanitizeStripeError(ex), ex.StripeError?.Code)
+            : PaymentResult.Failed(SanitizeStripeError(ex), ex.StripeError?.Code);
+    }
+
+    // Auth and throttling errors hide the outcome of an earlier payment, but prove a new charge never started
+    private static bool IsUnknownOutcome(StripeException ex, bool createsCharge) =>
+        (int)ex.HttpStatusCode is 0 or 408 or >= 500 ||
+        (!createsCharge && (int)ex.HttpStatusCode is 401 or 403 or 429);
+
+    private static bool IsSingleUseNonVaultablePaymentMethod(string? paymentMethodType)
+        => !string.IsNullOrWhiteSpace(paymentMethodType) &&
+           SingleUseNonVaultableMethodTypes.Contains(paymentMethodType.Trim());
 
     private sealed record StripeConfig(
         string SecretKey,

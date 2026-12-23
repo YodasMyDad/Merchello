@@ -43,6 +43,12 @@ internal sealed class RevolutOrderResponse
     [JsonPropertyName("description")]
     public string? Description { get; init; }
 
+    /// <summary>
+    /// Original order ID, only returned on orders with <c>type: refund</c>.
+    /// </summary>
+    [JsonPropertyName("related_order_id")]
+    public string? RelatedOrderId { get; init; }
+
     [JsonPropertyName("payments")]
     public List<RevolutOrderPayment>? Payments { get; init; }
 }

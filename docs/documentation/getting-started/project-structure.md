@@ -108,7 +108,7 @@ if (!result.Success)
 
 | Interface | Built-in Implementations |
 | --- | --- |
-| `IPaymentProvider` | **17:** 14 gateways (Stripe, PayPal, Braintree, WorldPay, Amazon Pay, Mollie, Quickpay, Revolut, Shop Pay, Buckaroo, Nets Easy, Opayo, Kustom, Klarna) + 3 built-in (Manual, Gift Card, Zero) |
+| `IPaymentProvider` | **18:** 15 gateways (Stripe, PayPal, Braintree, WorldPay, Amazon Pay, Mollie, Quickpay, Revolut, Shop Pay, Buckaroo, Nets Easy, Opayo, Kustom, Klarna, TrueLayer) + 3 built-in (Manual, Gift Card, Zero) |
 | `IShippingProvider` | **6:** Flat Rate, FedEx, UPS, DHL Express, EasyPost, Shipmondo |
 | `ITaxProvider` | **4:** Manual, Avalara AvaTax, Stripe Tax, TaxJar |
 | `IFulfilmentProvider` | **2:** ShipBob, Supplier Direct |

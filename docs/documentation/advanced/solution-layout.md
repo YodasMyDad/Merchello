@@ -54,7 +54,7 @@ Merchello.Core/
   Markets/          Regional markets & fixed per-currency price lists
   Mcp/              Built-in OAuth 2.1 + PKCE MCP server (2025-11-25, 91 tools), scoped API keys, guarded proposals
   Notifications/    Cancelable & post-event notification pipeline
-  Payments/         Payment lifecycle, 17 built-in providers, method fees, vaulting, links, idempotency
+  Payments/         Payment lifecycle, 18 built-in providers, method fees, vaulting, links, idempotency
   ProductFeeds/     Google Shopping XML + Promotions, OpenAI, Social feeds (Meta, TikTok, Pinterest), Google Auto Discount PV2
   ProductSync/      Legacy Shopify CSV import/export (superseded by DataSync)
   Products/         ProductRoots, variants, bundles, options, collections (manual & Smart), tags, filters, publishing/sale schedules, inventory ledger

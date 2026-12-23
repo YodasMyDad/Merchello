@@ -89,6 +89,11 @@ export class MerchelloPaymentReturnElement extends LightDomElement {
     this._isChecking = true;
     try {
       const result = await checkoutApi.checkPaymentReturn(window.location.search);
+      if (!result.success && result.isAmbiguousFailure) {
+        this._onStatusCheckFailed();
+        return;
+      }
+
       this._message = result.message || "";
 
       if (result.success && result.paymentId) {
@@ -108,35 +113,45 @@ export class MerchelloPaymentReturnElement extends LightDomElement {
             this._t("checkout.unableLocateConfirmation", "Unable to locate your order confirmation. Please contact support.");
         }
       } else if (result.success) {
-        this._retryCount++;
-        if (this._retryCount < this._maxRetries) {
-          this._status = "pending";
-          this._retryTimer = window.setTimeout(() => {
-            this._retryTimer = null;
-            void this._checkPaymentStatus();
-          }, 3000);
-        } else {
-          this._status = "timed_out";
-          this._message =
-            this._message ||
-            this._t(
-              "checkout.paymentStillConfirming",
-              "Your payment is still being confirmed by the payment provider. You can check again or watch for your confirmation email.",
-            );
-        }
+        this._awaitConfirmation();
       } else {
         this._status = "error";
         this._message = this._message || this._t("checkout.couldNotConfirmPayment", "We could not confirm your payment.");
       }
     } catch {
-      this._status = "error";
-      this._message = this._t(
-        "checkout.paymentStatusCheckError",
-        "An error occurred while checking your payment status.",
-      );
+      this._onStatusCheckFailed();
     } finally {
       this._isChecking = false;
     }
+  }
+
+  // A failed check says nothing about the payment itself, so keep waiting rather than invite a second payment
+  private _onStatusCheckFailed(): void {
+    this._message = this._t(
+      "checkout.paymentStatusCheckError",
+      "An error occurred while checking your payment status.",
+    );
+    this._awaitConfirmation();
+  }
+
+  private _awaitConfirmation(): void {
+    this._retryCount++;
+    if (this._retryCount < this._maxRetries) {
+      this._status = "pending";
+      this._retryTimer = window.setTimeout(() => {
+        this._retryTimer = null;
+        void this._checkPaymentStatus();
+      }, 3000);
+      return;
+    }
+
+    this._status = "timed_out";
+    this._message =
+      this._message ||
+      this._t(
+        "checkout.paymentStillConfirming",
+        "Your payment is still being confirmed by the payment provider. You can check again or watch for your confirmation email.",
+      );
   }
 
   protected override render(): TemplateResult {

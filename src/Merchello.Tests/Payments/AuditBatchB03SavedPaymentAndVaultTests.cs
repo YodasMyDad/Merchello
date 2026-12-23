@@ -485,6 +485,38 @@ public class AuditBatchB03SavedPaymentAndVaultTests : IClassFixture<ServiceTestF
     }
 
     [Fact]
+    public async Task GetProviderMethods_LeavesOutHiddenExpressMethods()
+    {
+        var setting = new PaymentProviderSetting { Id = Guid.NewGuid(), ProviderAlias = "stripe", DisplayName = "Stripe" };
+        var providerMock = new Mock<IPaymentProvider>();
+        providerMock.Setup(p => p.Metadata).Returns(new PaymentProviderMetadata { Alias = "stripe", DisplayName = "Stripe" });
+        providerMock.Setup(p => p.GetAvailablePaymentMethods()).Returns(
+        [
+            new PaymentMethodDefinition { Alias = "applepay", DisplayName = "Apple Pay", IntegrationType = PaymentIntegrationType.Widget, IsExpressCheckout = true },
+            new PaymentMethodDefinition { Alias = "klarna", DisplayName = "Klarna", IntegrationType = PaymentIntegrationType.Widget, IsExpressCheckout = true, ShowInCheckoutByDefault = false },
+            new PaymentMethodDefinition { Alias = "paybybank", DisplayName = "Pay by Bank", IntegrationType = PaymentIntegrationType.Redirect, ShowInCheckoutByDefault = false }
+        ]);
+        var providerManagerMock = new Mock<IPaymentProviderManager>();
+        providerManagerMock.Setup(m => m.GetProviderSettingAsync(setting.Id, It.IsAny<CancellationToken>())).ReturnsAsync(setting);
+        providerManagerMock
+            .Setup(m => m.GetProviderAsync("stripe", false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredPaymentProvider(providerMock.Object, setting));
+        providerManagerMock.Setup(m => m.GetMethodSettingsAsync(setting.Id, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        var controller = new PaymentProvidersApiController(
+            providerManagerMock.Object,
+            Options.Create(new MerchelloSettings { StoreCurrencyCode = "USD" }),
+            Mock.Of<IMediaService>(),
+            new MediaUrlGeneratorCollection(() => []));
+
+        var response = await controller.GetProviderMethods(setting.Id);
+
+        response.ShouldBeOfType<OkObjectResult>().Value
+            .ShouldBeAssignableTo<IEnumerable<PaymentMethodSettingDto>>()!
+            .Select(m => m.MethodAlias)
+            .ShouldBe(["applepay", "paybybank"]);
+    }
+
+    [Fact]
     public async Task S05_04_PaymentProvidersApiController_AllEightTestEndpoints_BlockLiveModeWithZeroGatewayCalls()
     {
         var settingId = Guid.NewGuid();

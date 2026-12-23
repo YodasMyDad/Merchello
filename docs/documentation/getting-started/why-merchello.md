@@ -1,6 +1,6 @@
 ---
 title: Why Merchello?
-description: Executive and agency overview explaining why teams choose Merchello for enterprise Umbraco 17 LTS, Umbraco 18, and Umbraco 19 ecommerce—with visual proof of Multi-Store, 17 gateways, Drop-In Widgets, Gross VAT, and AI/DevOps readiness.
+description: Executive and agency overview explaining why teams choose Merchello for enterprise Umbraco 17 LTS, Umbraco 18, and Umbraco 19 ecommerce—with visual proof of Multi-Store, 18 gateways, Drop-In Widgets, Gross VAT, and AI/DevOps readiness.
 ---
 
 # Why Merchello?
@@ -9,7 +9,7 @@ description: Executive and agency overview explaining why teams choose Merchello
   Choosing an ecommerce platform for Umbraco used to force an uncomfortable trade-off: pay recurring per-domain commercial licensing fees, bolt on a separate SaaS platform that breaks editorial workflows, or build custom order plumbing from scratch. <strong>Merchello eliminates that trade-off.</strong>
 </p>
 
-Merchello is **100% MIT open-source enterprise ecommerce** built natively for **Umbraco 17 LTS (`2.x`, `.NET 10`)**, **Umbraco 18 (`3.x`, `.NET 10`)**, and **Umbraco 19 (`4.x`, `.NET 11`)**—delivering commercial-grade multi-store, multi-language (28 languages + RTL), fixed-price markets, gross/net tax, multi-gateway subscriptions & `$0` trials, component bundles, Product Reviews, Returns & RMA, Click & Collect, 30 storefront widgets, 17 payment gateways, Compliance Audit Trail, M2M Admin API Keys, Umbraco Search, AI, automation, and DevOps capabilities directly inside your Umbraco solution with **zero per-domain license costs**.
+Merchello is **100% MIT open-source enterprise ecommerce** built natively for **Umbraco 17 LTS (`2.x`, `.NET 10`)**, **Umbraco 18 (`3.x`, `.NET 10`)**, and **Umbraco 19 (`4.x`, `.NET 11`)**—delivering commercial-grade multi-store, multi-language (28 languages + RTL), fixed-price markets, gross/net tax, multi-gateway subscriptions & `$0` trials, component bundles, Product Reviews, Returns & RMA, Click & Collect, 30 storefront widgets, 18 payment gateways, Compliance Audit Trail, M2M Admin API Keys, Umbraco Search, AI, automation, and DevOps capabilities directly inside your Umbraco solution with **zero per-domain license costs**.
 
 ## How Merchello Fits Together
 
@@ -48,9 +48,9 @@ Launch one flagship store or twenty localized regional brands on the same Umbrac
   <span class="merch-shot__zoom-hint">Click to zoom</span>
 </div>
 
-![17 Built-In Payment Gateways](../assets/screenshots/backoffice-providers-payments-all.png){ loading=lazy }
+![18 Built-In Payment Gateways](../assets/screenshots/backoffice-providers-payments-all.png){ loading=lazy }
 
-<figcaption><strong>17 Built-In Payment Gateways:</strong> Stripe, PayPal, Braintree, WorldPay, Mollie, Buckaroo, Nets Easy, Opayo, Kustom, Klarna, Revolut, Shop Pay, Amazon Pay, Quickpay, Manual/PO, Gift Card, and $0 Free Orders.</figcaption>
+<figcaption><strong>18 Built-In Payment Gateways:</strong> Stripe, PayPal, Braintree, WorldPay, Mollie, Buckaroo, Nets Easy, Opayo, Kustom, Klarna, Revolut, Shop Pay, Amazon Pay, Quickpay, TrueLayer, Manual/PO, Gift Card, and $0 Free Orders.</figcaption>
 </figure>
 </div>
 

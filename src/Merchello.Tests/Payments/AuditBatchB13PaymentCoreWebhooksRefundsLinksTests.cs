@@ -191,7 +191,7 @@ public class AuditBatchB13PaymentCoreWebhooksRefundsLinksTests : IClassFixture<S
     [Fact]
     public async Task S05_06_PayPal_RejectsStaleTransmissionTime_AndWorldPay_AcceptsRetriedOldEventButRejectsFutureOrForged()
     {
-        // 1. PayPal: stale PAYPAL-TRANSMISSION-TIME rejected before calling PayPal verify API
+        // 1. PayPal: PAYPAL-TRANSMISSION-TIME older than PayPal's 3-day retry period rejected before calling PayPal verify API
         var verifyCalls = 0;
         var paypalHttpFactory = CreateMockHttpClientFactory((_, _) =>
         {
@@ -212,7 +212,7 @@ public class AuditBatchB13PaymentCoreWebhooksRefundsLinksTests : IClassFixture<S
         var stalePayPalHeaders = new Dictionary<string, string>
         {
             ["PAYPAL-TRANSMISSION-ID"] = "tx-1",
-            ["PAYPAL-TRANSMISSION-TIME"] = DateTimeOffset.UtcNow.AddHours(-2).ToString("O"),
+            ["PAYPAL-TRANSMISSION-TIME"] = DateTimeOffset.UtcNow.AddDays(-4).ToString("O"),
             ["PAYPAL-CERT-URL"] = "https://api.sandbox.paypal.com/cert",
             ["PAYPAL-AUTH-ALGO"] = "SHA256withRSA",
             ["PAYPAL-TRANSMISSION-SIG"] = "sig"

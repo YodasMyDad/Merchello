@@ -1,6 +1,6 @@
 # Merchello
 
-**Enterprise open-source ecommerce for Umbraco v17 LTS (`net10.0`), v18 (`net10.0`) & v19 (`net11.0`).** Umbraco's most complete MIT-licensed ecommerce platform — featuring Multi-Store & Multi-Language commerce (28 languages + RTL), Markets & Fixed Per-Currency Price Lists, Tax-Inclusive (Gross) & Net VAT math, 17 payment gateways, Subscriptions & Selling Plans, Bundles, Gift Cards, Returns & RMA, Native Product Reviews (+ 4 review providers), Draft Orders, 30 Drop-In Storefront Widgets, a built-in OAuth 2.1 MCP server, UCP agentic checkout, native Umbraco.AI, Umbraco Automate & Umbraco Search companions, and agency DevOps (`uSync`, `Deploy`, `Testing`).
+**Enterprise open-source ecommerce for Umbraco v17 LTS (`net10.0`), v18 (`net10.0`) & v19 (`net11.0`).** Umbraco's most complete MIT-licensed ecommerce platform — featuring Multi-Store & Multi-Language commerce (28 languages + RTL), Markets & Fixed Per-Currency Price Lists, Tax-Inclusive (Gross) & Net VAT math, 18 payment gateways, Subscriptions & Selling Plans, Bundles, Gift Cards, Returns & RMA, Native Product Reviews (+ 4 review providers), Draft Orders, 30 Drop-In Storefront Widgets, a built-in OAuth 2.1 MCP server, UCP agentic checkout, native Umbraco.AI, Umbraco Automate & Umbraco Search companions, and agency DevOps (`uSync`, `Deploy`, `Testing`).
 
 ## Full Documentation & Upgrade Guide
 
@@ -101,10 +101,10 @@ On first login, open **Merchello** to run the **Setup Wizard** (store identity, 
 - **Markets, Fixed Price Lists & Multi-Currency:** exact manual market prices (`£19.99` / `$24.99` / `€22.99`) with zero reverse-FX rounding drift, Member Group / Segment B2B pricing tiers, psychological rounding (`Dot99`/`Dot95`), live exchange rates (Frankfurter built-in, pluggable providers), and country-to-currency mapping with rate locking at checkout
 - **Multi-Language (i18n) & RTL:** catalog, URL, shipping, checkout, widget, and email translations synced with Umbraco Languages, plus full **28-language Umbraco parity** across both Backoffice and Storefront (`ar`, `bs`, `cs`, `cy`, `da`, `de`, `en`, `en-US`, `es`, `fr`, `he`, `hr`, `it`, `ja`, `ko`, `nb`, `nl`, `pl`, `pt`, `pt-BR`, `ro`, `ru`, `sv`, `tr`, `uk`, `vi`, `zh`, `zh-TW`) with automatic RTL (`dir="rtl"`) layout support
 
-### Payments (17 Built-in Providers)
+### Payments (18 Built-in Providers)
 
 - **Global & Wallets:** **Stripe**, **PayPal**, **Braintree**, **WorldPay**, **Amazon Pay**, **Revolut**, **Shop Pay**
-- **European Regional Gateways:** **Mollie**, **Quickpay**, **Buckaroo** (NL/BE — iDEAL, Bancontact, SEPA, AfterPay), **Nets Easy / Nexi** (Nordics — Dankort, Vipps, MobilePay, Swish), **Opayo / Elavon** (UK/IE), **Kustom** (formerly Klarna Checkout), **Standalone Klarna Payments** (EU/NA/OC)
+- **European Regional Gateways:** **Mollie**, **Quickpay**, **Buckaroo** (NL/BE — iDEAL, Bancontact, SEPA, AfterPay), **Nets Easy / Nexi** (Nordics — Dankort, Vipps, MobilePay, Swish), **Opayo / Elavon** (UK/IE), **Kustom** (formerly Klarna Checkout), **Standalone Klarna Payments** (EU/NA/OC), **TrueLayer** (UK/EU Pay by Bank)
 - **Built-In Tender & B2B:** **Gift Card** (split-tender), **Zero-Value (`$0`) Checkout**, and **Manual / Purchase Order**
 - Multi-gateway **Subscriptions** (Stripe, PayPal, Braintree), payment method fees, vaulted payment methods, payment links, manual capture & void, webhook reconciliation, and role-capped refunds
 

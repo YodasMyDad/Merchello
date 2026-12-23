@@ -217,6 +217,7 @@ public static class Constants
         public const string PendingPaymentInitiatedUtc = "PendingPaymentInitiatedUtc";
         public const string PendingPaymentProviderAlias = "PendingPaymentProviderAlias";
         public const string PendingPaymentTransactionId = "PendingPaymentTransactionId";
+        public const string PendingGiftCardCoverage = "PendingGiftCardCoverage";
         public const string CheckoutPaymentProviderAlias = "CheckoutPaymentProviderAlias";
         public const string CheckoutPaymentMethodAlias = "CheckoutPaymentMethodAlias";
         public const string CancelledByExpirationJob = "CancelledByExpirationJob";
@@ -348,12 +349,15 @@ public static class Constants
             public const string Opayo = "opayo";
             public const string Kustom = "kustom";
             public const string Klarna = "klarna";
+            public const string TrueLayer = "truelayer";
         }
 
         public static class MethodAliases
         {
             public const string Cards = "cards";
             public const string CardsElements = "cards-elements";
+            public const string PayByBank = "paybybank";
+            public const string TrueLayerPayByBank = "pay-by-bank";
             public const string ApplePay = "applepay";
             public const string GooglePay = "googlepay";
             public const string Link = "link";
@@ -379,6 +383,7 @@ public static class Constants
             public const string PublicKey = "publicKey";
             public const string PrivateKey = "privateKey";
             public const string MerchantAccountId = "merchantAccountId";
+            public const string SigningKeyId = "signingKeyId";
         }
 
         public static class MetadataKeys

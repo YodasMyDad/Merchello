@@ -283,6 +283,7 @@ export interface PaymentMethodDto {
   integrationType: number;
   requiresInvoiceBeforeSession?: boolean;
   supportsVaulting: boolean;
+  supportsSubscriptions?: boolean;
   isExpressCheckout: boolean;
   sortOrder: number;
   showInCheckout: boolean;

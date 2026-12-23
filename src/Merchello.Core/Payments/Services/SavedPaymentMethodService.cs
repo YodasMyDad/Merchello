@@ -1146,10 +1146,28 @@ public class SavedPaymentMethodService(
                 }
             }
 
-            var paymentResult = unrecordedCharge ?? await registeredProvider.Provider.ChargeVaultedMethodAsync(
-                chargeRequest, cancellationToken);
+            PaymentResult paymentResult;
+            try
+            {
+                paymentResult = unrecordedCharge ?? await registeredProvider.Provider.ChargeVaultedMethodAsync(
+                    chargeRequest, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                // The call may have reached the gateway before it failed or the shopper disconnected
+                logger.LogError(ex, "Saved payment method charge for invoice {InvoiceId} ended without an outcome.", parameters.InvoiceId);
+                paymentResult = PaymentResult.TransientFailure($"Payment processing failed: {ex.Message}");
+            }
 
             result.ResultObject = paymentResult;
+
+            if (paymentResult is { Success: false, IsTransientFailure: true } && paymentService != null)
+            {
+                await paymentService.MarkInvoicePaymentUnconfirmedAsync(
+                    parameters.InvoiceId,
+                    savedMethod.ProviderAlias,
+                    CancellationToken.None);
+            }
 
             if (paymentResult.Success &&
                 paymentResult.Status is PaymentResultStatus.Completed or PaymentResultStatus.Authorized)

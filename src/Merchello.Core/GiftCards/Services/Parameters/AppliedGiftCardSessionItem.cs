@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Merchello.Core.GiftCards.Models;
 
 namespace Merchello.Core.GiftCards.Services.Parameters;
@@ -10,6 +11,13 @@ public class AppliedGiftCardSessionItem
     public Guid GiftCardId { get; set; }
     public string Code { get; set; } = string.Empty;
     public string? Pin { get; set; }
+
+    /// <summary>
+    /// Set only for cards rebuilt from an invoice's reserved coverage, where the PIN is no longer available.
+    /// </summary>
+    [JsonIgnore]
+    public bool IsPinPreVerified { get; set; }
+
     public string MaskedCode { get; set; } = string.Empty;
     public string CurrencyCode { get; set; } = "USD";
     public GiftCardType CardType { get; set; } = GiftCardType.Digital;

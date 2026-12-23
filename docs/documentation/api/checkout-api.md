@@ -150,6 +150,9 @@ await fetch('/api/merchello/checkout/shipping', {
 | `GET` / `POST` | `/worldpay/3ds-return`, `/opayo/3ds-return` | Internal 3DSv2 ACS iframe HTML return relays (`[ApiExplorerSettings(IgnoreApi = true)]`, `Produces("text/html")`) that accept ACS `GET` or `POST` callbacks (`cres`/`cRes`) and `postMessage` completion to same-origin and configured `Store.WebsiteUrl` origins. |
 | `POST` | `/log` | Batched client logs (`CheckoutLogBatchDto`: `level`, `message` ≤500 chars, `category`, `errorCode`, `checkoutStep`, `url`, `sessionId`, `timestamp`, `userAgent`). Always returns `204 No Content`. |
 
+!!! warning "Handle the `unconfirmed` status separately from a decline"
+    `/process-payment`, `/process-direct-payment`, `/process-saved-payment`, and `/{providerAlias}/capture-order` return `success: false` with `status: "unconfirmed"` when the gateway never confirmed the outcome (`/express` returns `errorCode: "PAYMENT_UNCONFIRMED"`). The customer may have been charged, so show `errorMessage` and don't retry automatically. See [Unconfirmed payments](../payments/payment-system-overview.md#unconfirmed-payments).
+
 ---
 
 ## Post-Purchase Upsells (`/api/merchello/checkout/post-purchase`)

@@ -100,7 +100,7 @@ Checkout is provider-agnostic via `IPaymentProvider`. Each enabled method declar
 
 | `PaymentIntegrationType` | Behaviour | Built-In Examples |
 |--------------------------|-----------|-------------------|
-| `Redirect` (`0`) | Redirects to an external hosted payment page, then returns to `/checkout/return` | Stripe Checkout, Amazon Pay, Mollie, Quickpay, Revolut, Buckaroo, Nets Easy, Kustom, Klarna |
+| `Redirect` (`0`) | Redirects to an external hosted payment page, then returns to `/checkout/return` | Stripe Checkout, Amazon Pay, Mollie, Quickpay, Revolut, Buckaroo, Nets Easy, Kustom, Klarna, TrueLayer |
 | `HostedFields` (`10`) | Embeds PCI-compliant card iframes inline via provider SDK | Stripe Elements / Card Elements, Braintree Hosted Fields, WorldPay Access Checkout, Opayo |
 | `Widget` (`20`) | Renders an embedded wallet button or local payment widget | Apple Pay, Google Pay, PayPal Buttons, Shop Pay, Braintree EU local methods |
 | `DirectForm` (`30`) | Renders server-defined form fields (invoice deferred until validation passes by default, or created up front when `RequiresInvoiceBeforeSession = true`) | Purchase Order (checkout), Gift Card, Zero-Value, Manual Payment (backoffice only) |
@@ -251,5 +251,5 @@ Merchello wraps Umbraco's member system (`IMemberManager`, `IMemberSignInManager
 - [Customizing Views](./checkout-razor.md): branding, analytics hooks, named Razor slots, and view overrides
 - [Express Checkout](./express-checkout.md): enable Apple Pay, Google Pay, and PayPal in 3 steps
 - [Abandoned Cart Recovery](./abandoned-cart.md): recovery links (`/checkout/recover/{token}`) and automated reminders
-- [Payment Providers](../payments/payment-providers.md): all 17 built-in payment providers
+- [Payment Providers](../payments/payment-providers.md): all 18 built-in payment providers
 - [Shipping Overview](../shipping/shipping-overview.md): flat-rate rules, order grouping, and live carrier rates

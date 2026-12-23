@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Shared.Providers;
@@ -17,7 +18,7 @@ namespace Merchello.Core.Payments.Providers.Buckaroo;
 /// Supports iDEAL, Bancontact, SEPA Direct Debit, AfterPay/Riverty, and Credit Cards
 /// with HMAC-SHA256 request signing and constant-time push webhook validation.
 /// </summary>
-public class BuckarooPaymentProvider(
+public partial class BuckarooPaymentProvider(
     ILogger<BuckarooPaymentProvider> logger,
     ICurrencyService currencyService,
     IHttpClientFactory? httpClientFactory = null) : PaymentProviderBase, IDisposable
@@ -29,6 +30,15 @@ public class BuckarooPaymentProvider(
     private const string SkipValidationHeader = "X-Merchello-Skip-Validation";
     private const string SelectableCardBrands = "visa,mastercard,amex,maestro";
     private const string DefaultWebhookTestHost = "localhost";
+    private const string RivertyServiceCode = "afterpay";
+    private const string SepaDirectDebitServiceCode = "sepadirectdebit";
+    private const string InvoiceIdParameterName = "merchello_invoice_id";
+    private const string VatPercentageParameterName = "merchello_vat_percentage";
+    private const int InformationalMutationType = 3;
+
+    // Riverty rejects invoice numbers longer than 19 characters.
+    private const int RivertyInvoiceMaxLength = 19;
+    private const int RivertyRefundInvoiceBaseLength = 13;
 
     private static readonly Lazy<HttpClient> FallbackHttpClient = new(() => new HttpClient(new SocketsHttpHandler
     {
@@ -291,6 +301,7 @@ public class BuckarooPaymentProvider(
             var currency = request.Currency.Trim().ToUpperInvariant();
             var amount = currencyService.Round(request.Amount, currency);
             var normalizedMethod = request.MethodAlias?.Trim().ToLowerInvariant();
+            var isRiverty = IsRiverty(normalizedMethod);
 
             var returnUrl = BuildReturnUrl(request.ReturnUrl, request.InvoiceId);
             var rawCancelUrl = string.IsNullOrWhiteSpace(request.CancelUrl) ? request.ReturnUrl : request.CancelUrl;
@@ -300,7 +311,7 @@ public class BuckarooPaymentProvider(
             {
                 ["Currency"] = currency,
                 ["AmountDebit"] = amount,
-                ["Invoice"] = request.InvoiceId.ToString("N"),
+                ["Invoice"] = isRiverty ? BuildRivertyInvoiceNumber(request.InvoiceId) : request.InvoiceId.ToString("N"),
                 ["Description"] = request.Description ?? $"Invoice {request.InvoiceId:N}",
                 ["ReturnURL"] = returnUrl,
                 ["ReturnURLCancel"] = cancelUrl,
@@ -328,13 +339,33 @@ public class BuckarooPaymentProvider(
                         ? "Authorize"
                         : "Pay";
 
-                    payload["Services"] = new
+                    if (isRiverty)
                     {
-                        ServiceList = new[]
+                        var vatPercentage = GetEffectiveVatPercentage(request.TaxAmount, amount);
+                        payload["AdditionalParameters"] = BuildAdditionalParameters(request.InvoiceId, vatPercentage);
+                        payload["Services"] = new
                         {
-                            new { Name = serviceName, Action = action }
-                        }
-                    };
+                            ServiceList = new[]
+                            {
+                                new
+                                {
+                                    Name = serviceName,
+                                    Action = action,
+                                    Parameters = BuildRivertyParameters(request, amount, vatPercentage)
+                                }
+                            }
+                        };
+                    }
+                    else
+                    {
+                        payload["Services"] = new
+                        {
+                            ServiceList = new[]
+                            {
+                                new { Name = serviceName, Action = action }
+                            }
+                        };
+                    }
                 }
             }
 
@@ -420,7 +451,11 @@ public class BuckarooPaymentProvider(
                     (int)response.StatusCode,
                     transactionKey,
                     TruncateForLog(body));
-                return PaymentResult.Failed($"Buckaroo status check failed ({(int)response.StatusCode}).");
+                var statusCheckError = $"Buckaroo status check failed ({(int)response.StatusCode}).";
+                var statusCheckCode = ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture);
+                return IsUnconfirmedLookupStatus(response.StatusCode)
+                    ? PaymentResult.TransientFailure(statusCheckError, statusCheckCode)
+                    : PaymentResult.Failed(statusCheckError, statusCheckCode);
             }
 
             using var doc = JsonDocument.Parse(body);
@@ -433,9 +468,8 @@ public class BuckarooPaymentProvider(
             if (request.InvoiceId != Guid.Empty)
             {
                 var returnedInv = root.TryGetProperty("Invoice", out var invEl) ? invEl.GetString()?.Trim() : null;
-                if (string.IsNullOrWhiteSpace(returnedInv) ||
-                    (!string.Equals(returnedInv, request.InvoiceId.ToString("N"), StringComparison.OrdinalIgnoreCase) &&
-                     !string.Equals(returnedInv, request.InvoiceId.ToString("D"), StringComparison.OrdinalIgnoreCase)))
+                if (ResolveInvoiceId(root) != request.InvoiceId &&
+                    !string.Equals(returnedInv, BuildRivertyInvoiceNumber(request.InvoiceId), StringComparison.OrdinalIgnoreCase))
                 {
                     return PaymentResult.Failed("Buckaroo transaction invoice reference is missing or does not match the requested invoice.");
                 }
@@ -463,12 +497,13 @@ public class BuckarooPaymentProvider(
 
             return statusCode switch
             {
-                190 when !hasGatewayAmount || quantizedAmount <= 0m => PaymentResult.Failed("Buckaroo completed transaction did not report a valid amount."),
+                190 when !hasGatewayAmount || quantizedAmount <= 0m => PaymentResult.TransientFailure("Buckaroo completed transaction did not report a valid amount."),
                 190 when isAuthorize => PaymentResult.Authorized(transactionKey, quantizedAmount),
                 190 => PaymentResult.Completed(transactionKey, quantizedAmount),
-                790 or 791 or 792 or 793 => PaymentResult.Pending(transactionKey, hasGatewayAmount ? quantizedAmount : currencyService.Round(request.Amount ?? 0m, currency)),
+                790 or 791 or 792 or 793 or 794 => PaymentResult.Pending(transactionKey, hasGatewayAmount ? quantizedAmount : currencyService.Round(request.Amount ?? 0m, currency)),
                 890 or 891 => PaymentResult.Cancelled("Buckaroo payment was cancelled."),
-                _ => PaymentResult.Failed($"Buckaroo payment not completed (status code {statusCode}).", statusCode.ToString(CultureInfo.InvariantCulture))
+                490 or 491 or 492 or 690 => PaymentResult.Failed($"Buckaroo payment not completed (status code {statusCode}).", statusCode.ToString(CultureInfo.InvariantCulture)),
+                _ => PaymentResult.TransientFailure($"Buckaroo returned an unrecognised status code ({statusCode}).", statusCode.ToString(CultureInfo.InvariantCulture))
             };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -478,7 +513,7 @@ public class BuckarooPaymentProvider(
         catch (Exception ex)
         {
             logger.LogError(ex, "Error checking Buckaroo transaction {TransactionKey}", transactionKey);
-            return PaymentResult.Failed("An unexpected error occurred while verifying the Buckaroo payment.");
+            return PaymentResult.TransientFailure("The Buckaroo payment status could not be confirmed.");
         }
     }
 
@@ -547,6 +582,11 @@ public class BuckarooPaymentProvider(
                     }
                 }
             };
+
+            if (IsRiverty(original.ServiceCode) && original.InvoiceId is { } invoiceId)
+            {
+                payload["AdditionalParameters"] = BuildAdditionalParameters(invoiceId, original.VatPercentage);
+            }
 
             using var response = await SendSignedJsonAsync(config, HttpMethod.Post, "Transaction", payload, cancellationToken);
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
@@ -638,6 +678,11 @@ public class BuckarooPaymentProvider(
                     }
                 }
             };
+
+            if (IsRiverty(original.ServiceCode) && original.InvoiceId is { } invoiceId)
+            {
+                payload["AdditionalParameters"] = BuildAdditionalParameters(invoiceId, original.VatPercentage);
+            }
 
             using var response = await SendSignedJsonAsync(config, HttpMethod.Post, "Transaction", payload, cancellationToken);
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
@@ -735,7 +780,38 @@ public class BuckarooPaymentProvider(
                 }
             };
 
-            using var response = await SendSignedJsonAsync(config, HttpMethod.Post, "Transaction", payload, cancellationToken);
+            if (IsRiverty(original.ServiceCode))
+            {
+                // Riverty requires a unique invoice number for every refund.
+                payload["Invoice"] = BuildRivertyRefundInvoiceNumber(original.Invoice);
+                if (original.InvoiceId is { } invoiceId)
+                {
+                    payload["AdditionalParameters"] = BuildAdditionalParameters(invoiceId, original.VatPercentage);
+                }
+
+                if (original.VatPercentage is { } vatPercentage && refundAmount < original.AmountDebit)
+                {
+                    payload["Services"] = new
+                    {
+                        ServiceList = new[]
+                        {
+                            new
+                            {
+                                Name = original.ServiceCode,
+                                Action = "Refund",
+                                Parameters = BuildRivertyPartialRefundParameters(request.Reason, refundAmount, vatPercentage)
+                            }
+                        }
+                    };
+                }
+            }
+
+            // Buckaroo rejects SEPA Direct Debit refunds sent on the default "Web" channel (status 491).
+            var channel = string.Equals(original.ServiceCode, SepaDirectDebitServiceCode, StringComparison.OrdinalIgnoreCase)
+                ? "Backoffice"
+                : null;
+
+            using var response = await SendSignedJsonAsync(config, HttpMethod.Post, "Transaction", payload, cancellationToken, channel);
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
@@ -881,9 +957,7 @@ public class BuckarooPaymentProvider(
                 amount = currencyService.Round(debit, currency ?? "EUR");
             }
 
-            Guid? invoiceId = txNode.TryGetProperty("Invoice", out var invEl) && Guid.TryParse(invEl.GetString(), out var parsedId)
-                ? parsedId
-                : null;
+            var invoiceId = ResolveInvoiceId(txNode);
 
             var isCancelAuthorize = IsCancelAuthorizeTransaction(txNode);
             WebhookEventType eventType;
@@ -943,7 +1017,8 @@ public class BuckarooPaymentProvider(
                     var relationType = rel.TryGetProperty("RelationType", out var rtEl) ? rtEl.GetString() : null;
                     var isMatchingRelation =
                         (isCancelAuthorize &&
-                         (string.Equals(relationType, "cancelauthorize", StringComparison.OrdinalIgnoreCase) ||
+                         (string.Equals(relationType, "cancel_authorize", StringComparison.OrdinalIgnoreCase) ||
+                          string.Equals(relationType, "cancelauthorize", StringComparison.OrdinalIgnoreCase) ||
                           string.Equals(relationType, "authorization", StringComparison.OrdinalIgnoreCase) ||
                           string.Equals(relationType, "authorize", StringComparison.OrdinalIgnoreCase))) ||
                         (!isCancelAuthorize && isRefund &&
@@ -1103,6 +1178,8 @@ public class BuckarooPaymentProvider(
                 Invoice: null,
                 Currency: null,
                 AmountDebit: null,
+                InvoiceId: null,
+                VatPercentage: null,
                 ErrorMessage: $"Buckaroo transaction lookup failed ({(int)response.StatusCode}).");
         }
 
@@ -1138,6 +1215,14 @@ public class BuckarooPaymentProvider(
             Invoice: invoice,
             Currency: currency,
             AmountDebit: amountDebit,
+            InvoiceId: ResolveInvoiceId(root),
+            VatPercentage: decimal.TryParse(
+                GetAdditionalParameter(root, VatPercentageParameterName),
+                NumberStyles.Number,
+                CultureInfo.InvariantCulture,
+                out var vatPercentage)
+                ? vatPercentage
+                : null,
             ErrorMessage: null);
     }
 
@@ -1146,7 +1231,8 @@ public class BuckarooPaymentProvider(
         HttpMethod method,
         string relativePath,
         object? payload,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? channel = null)
     {
         var client = httpClientFactory?.CreateClient(HttpClientName) ?? FallbackHttpClient.Value;
         var fullUri = new Uri(new Uri(config.BaseUrl), relativePath);
@@ -1173,6 +1259,10 @@ public class BuckarooPaymentProvider(
             "hmac",
             $"{config.WebsiteKey}:{signature}:{nonce}:{timestamp}");
         request.Headers.Add("Culture", config.Culture);
+        if (channel != null)
+        {
+            request.Headers.Add("Channel", channel);
+        }
 
         return await client.SendAsync(request, ct);
     }
@@ -1269,8 +1359,16 @@ public class BuckarooPaymentProvider(
             }
         }
 
-        return false;
+        // Real Buckaroo responses and pushes leave Action null and use coded transaction types (V088, I038...).
+        // An authorization is recognisable because it is informational: it reserves funds without moving money.
+        return IsInformationalTransaction(txNode);
     }
+
+    private static bool IsInformationalTransaction(JsonElement txNode) =>
+        txNode.TryGetProperty("MutationType", out var mutationEl) &&
+        mutationEl.ValueKind == JsonValueKind.Number &&
+        mutationEl.TryGetInt32(out var mutationType) &&
+        mutationType == InformationalMutationType;
 
     private static bool IsCancelAuthorizeTransaction(JsonElement txNode)
     {
@@ -1287,8 +1385,213 @@ public class BuckarooPaymentProvider(
             }
         }
 
-        return false;
+        // A refund moves money, so an informational credit can only be a released authorization.
+        return IsInformationalTransaction(txNode) &&
+               txNode.TryGetProperty("AmountCredit", out var creditEl) &&
+               creditEl.ValueKind == JsonValueKind.Number &&
+               creditEl.TryGetDecimal(out var credit) &&
+               credit > 0m;
     }
+
+    private static bool IsUnconfirmedLookupStatus(HttpStatusCode statusCode) =>
+        statusCode is HttpStatusCode.Unauthorized
+            or HttpStatusCode.Forbidden
+            or HttpStatusCode.RequestTimeout
+            or HttpStatusCode.TooManyRequests ||
+        (int)statusCode >= 500;
+
+    private static bool IsRiverty(string? serviceCode) =>
+        string.Equals(serviceCode, RivertyServiceCode, StringComparison.OrdinalIgnoreCase);
+
+    private static string BuildRivertyInvoiceNumber(Guid invoiceId) =>
+        invoiceId.ToString("N")[..RivertyInvoiceMaxLength];
+
+    private static string BuildRivertyRefundInvoiceNumber(string originalInvoice)
+    {
+        var baseNumber = originalInvoice.Length > RivertyRefundInvoiceBaseLength
+            ? originalInvoice[..RivertyRefundInvoiceBaseLength]
+            : originalInvoice;
+        return $"{baseNumber}-R{Guid.NewGuid().ToString("N")[..4]}";
+    }
+
+    private static Guid? ResolveInvoiceId(JsonElement txNode)
+    {
+        if (Guid.TryParse(GetAdditionalParameter(txNode, InvoiceIdParameterName), out var additionalId))
+        {
+            return additionalId;
+        }
+
+        return txNode.TryGetProperty("Invoice", out var invoiceEl) &&
+               Guid.TryParse(invoiceEl.GetString()?.Trim(), out var invoiceId)
+            ? invoiceId
+            : null;
+    }
+
+    private static string? GetAdditionalParameter(JsonElement txNode, string name)
+    {
+        if (!txNode.TryGetProperty("AdditionalParameters", out var container) ||
+            container.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        // Requests use "AdditionalParameter"; Buckaroo echoes the values back under "List".
+        foreach (var listName in (string[])["List", "AdditionalParameter"])
+        {
+            if (!container.TryGetProperty(listName, out var list) || list.ValueKind != JsonValueKind.Array)
+            {
+                continue;
+            }
+
+            foreach (var item in list.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.Object &&
+                    item.TryGetProperty("Name", out var nameEl) &&
+                    string.Equals(nameEl.GetString(), name, StringComparison.OrdinalIgnoreCase) &&
+                    item.TryGetProperty("Value", out var valueEl))
+                {
+                    return valueEl.ValueKind == JsonValueKind.String ? valueEl.GetString() : valueEl.ToString();
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static object BuildAdditionalParameters(Guid invoiceId, decimal? vatPercentage)
+    {
+        var parameters = new List<object>
+        {
+            new { Name = InvoiceIdParameterName, Value = invoiceId.ToString("N") }
+        };
+
+        if (vatPercentage.HasValue)
+        {
+            parameters.Add(new { Name = VatPercentageParameterName, Value = FormatDecimal(vatPercentage.Value) });
+        }
+
+        return new { AdditionalParameter = parameters };
+    }
+
+    private static decimal GetEffectiveVatPercentage(decimal? taxAmount, decimal amount) =>
+        taxAmount is > 0m && taxAmount < amount
+            ? Math.Round(taxAmount.Value / (amount - taxAmount.Value) * 100m, 2, MidpointRounding.AwayFromZero)
+            : 0m;
+
+    private static List<object> BuildRivertyParameters(PaymentRequest request, decimal amount, decimal vatPercentage)
+    {
+        var parameters = new List<object>();
+
+        // Order lines are absent for part payments (deposits, gift card remainders), and Riverty needs the
+        // articles to add up to the amount, so those are sent as a single article.
+        var lines = request.OrderLines;
+        if (lines is not { Count: > 0 } || lines.Sum(l => l.TotalAmount) != amount)
+        {
+            lines =
+            [
+                new PaymentRequestLineItem
+                {
+                    Name = string.IsNullOrWhiteSpace(request.Description) ? "Order" : request.Description,
+                    Sku = "order",
+                    UnitPrice = amount,
+                    TotalAmount = amount,
+                    TaxRate = vatPercentage
+                }
+            ];
+        }
+
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var line = lines[i];
+            var groupId = (i + 1).ToString(CultureInfo.InvariantCulture);
+            AddParameter(parameters, "Article", groupId, "Description", line.Name);
+            AddParameter(parameters, "Article", groupId, "GrossUnitPrice", FormatDecimal(line.UnitPrice));
+            AddParameter(parameters, "Article", groupId, "VatPercentage", FormatDecimal(line.TaxRate));
+            AddParameter(parameters, "Article", groupId, "Quantity", line.Quantity.ToString(CultureInfo.InvariantCulture));
+            AddParameter(parameters, "Article", groupId, "Identifier", string.IsNullOrWhiteSpace(line.Sku) ? groupId : line.Sku);
+            AddParameter(parameters, "Article", groupId, "Type", line.Type switch
+            {
+                "digital" => "DigitalArticle",
+                "shipping_fee" => "ShippingFee",
+                "discount" => "Discount",
+                "surcharge" => "Surcharge",
+                _ => "PhysicalArticle"
+            });
+        }
+
+        // Anything still missing (birth date, salutation) is asked for on Buckaroo's page via ContinueOnIncomplete.
+        var (firstName, lastName) = SplitCustomerName(request.CustomerName);
+        var (street, streetNumber, streetNumberAdditional) = SplitStreet(request.BillingAddressOne, request.BillingAddressTwo);
+        AddParameter(parameters, "BillingCustomer", string.Empty, "Category", "Person");
+        AddParameter(parameters, "BillingCustomer", string.Empty, "FirstName", firstName);
+        AddParameter(parameters, "BillingCustomer", string.Empty, "LastName", lastName);
+        AddParameter(parameters, "BillingCustomer", string.Empty, "Street", street);
+        AddParameter(parameters, "BillingCustomer", string.Empty, "StreetNumber", streetNumber);
+        AddParameter(parameters, "BillingCustomer", string.Empty, "StreetNumberAdditional", streetNumberAdditional);
+        AddParameter(parameters, "BillingCustomer", string.Empty, "PostalCode", request.BillingPostalCode);
+        AddParameter(parameters, "BillingCustomer", string.Empty, "City", request.BillingTownCity);
+        AddParameter(parameters, "BillingCustomer", string.Empty, "Country", request.BillingCountryCode?.ToUpperInvariant());
+        AddParameter(parameters, "BillingCustomer", string.Empty, "MobilePhone", request.BillingPhone);
+        AddParameter(parameters, "BillingCustomer", string.Empty, "Email", request.CustomerEmail);
+
+        return parameters;
+    }
+
+    private static List<object> BuildRivertyPartialRefundParameters(string? reason, decimal amount, decimal vatPercentage)
+    {
+        var parameters = new List<object>();
+        AddParameter(parameters, "Article", "1", "RefundType", "Refund");
+        AddParameter(parameters, "Article", "1", "Description", string.IsNullOrWhiteSpace(reason) ? "Refund" : reason);
+        AddParameter(parameters, "Article", "1", "GrossUnitPrice", FormatDecimal(amount));
+        AddParameter(parameters, "Article", "1", "VatPercentage", FormatDecimal(vatPercentage));
+        AddParameter(parameters, "Article", "1", "Quantity", "1");
+        AddParameter(parameters, "Article", "1", "Identifier", "refund");
+        return parameters;
+    }
+
+    private static void AddParameter(List<object> parameters, string groupType, string groupId, string name, string? value)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            parameters.Add(new { Name = name, GroupType = groupType, GroupID = groupId, Value = value.Trim() });
+        }
+    }
+
+    private static string FormatDecimal(decimal value) => value.ToString("0.00", CultureInfo.InvariantCulture);
+
+    private static (string? FirstName, string? LastName) SplitCustomerName(string? customerName)
+    {
+        var name = customerName?.Trim();
+        if (string.IsNullOrEmpty(name))
+        {
+            return (null, null);
+        }
+
+        var separator = name.IndexOf(' ');
+        return separator < 0 ? (null, name) : (name[..separator], name[(separator + 1)..].Trim());
+    }
+
+    private static (string? Street, string? Number, string? Additional) SplitStreet(string? addressOne, string? addressTwo)
+    {
+        var address = addressOne?.Trim();
+        if (string.IsNullOrEmpty(address))
+        {
+            return (null, null, null);
+        }
+
+        var match = StreetPattern().Match(address);
+        if (!match.Success && addressTwo?.Trim() is { Length: > 0 } second && char.IsAsciiDigit(second[0]))
+        {
+            match = StreetPattern().Match($"{address} {second}");
+        }
+
+        return match.Success
+            ? (match.Groups["street"].Value, match.Groups["number"].Value, match.Groups["additional"].Value.TrimStart('-', '/', ' '))
+            : (address, null, null);
+    }
+
+    [GeneratedRegex(@"^(?<street>.+?)\s+(?<number>[0-9]+)\s*(?<additional>[\p{L}/-].*)?$", RegexOptions.CultureInvariant)]
+    private static partial Regex StreetPattern();
 
     private static bool TryGetHeader(IDictionary<string, string> headers, string name, out string value)
     {
@@ -1351,5 +1654,7 @@ public class BuckarooPaymentProvider(
         string? Invoice,
         string? Currency,
         decimal? AmountDebit,
+        Guid? InvoiceId,
+        decimal? VatPercentage,
         string? ErrorMessage);
 }

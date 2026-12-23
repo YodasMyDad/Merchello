@@ -84,6 +84,13 @@ public class PaymentResult
     /// </summary>
     public bool SkipPaymentRecording { get; init; }
 
+    /// <summary>
+    /// Whether the provider could not be reached or could not report an outcome (timeout, 5xx, throttling).
+    /// The payment may still have succeeded, so callers must not treat this as a decline or release
+    /// split-tender gift card holds.
+    /// </summary>
+    public bool IsTransientFailure { get; init; }
+
     // =====================================================
     // Vaulted Payments
     // =====================================================
@@ -107,6 +114,18 @@ public class PaymentResult
         ErrorMessage = errorMessage,
         ErrorCode = errorCode,
         Status = PaymentResultStatus.Failed
+    };
+
+    /// <summary>
+    /// Creates a result for a payment whose outcome could not be confirmed. See <see cref="IsTransientFailure"/>.
+    /// </summary>
+    public static PaymentResult TransientFailure(string errorMessage, string? errorCode = null) => new()
+    {
+        Success = false,
+        ErrorMessage = errorMessage,
+        ErrorCode = errorCode,
+        Status = PaymentResultStatus.Failed,
+        IsTransientFailure = true
     };
 
     /// <summary>

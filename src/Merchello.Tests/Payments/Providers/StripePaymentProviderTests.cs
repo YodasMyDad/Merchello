@@ -871,7 +871,9 @@ public class StripePaymentProviderTests
     [InlineData("refund.created", "succeeded", WebhookEventType.RefundCompleted)]
     [InlineData("refund.updated", "succeeded", WebhookEventType.RefundCompleted)]
     [InlineData("refund.created", "pending", WebhookEventType.Unknown)]
-    [InlineData("refund.updated", "failed", WebhookEventType.Unknown)]
+    [InlineData("refund.updated", "failed", WebhookEventType.RefundFailed)]
+    [InlineData("refund.updated", "canceled", WebhookEventType.RefundFailed)]
+    [InlineData("refund.failed", "failed", WebhookEventType.RefundFailed)]
     public async Task ProcessWebhookAsync_RefundCreatedAndUpdated_EmitsRefundCompletedOnlyWhenSucceeded(
         string stripeEventType,
         string refundStatus,
@@ -1669,6 +1671,283 @@ public class StripePaymentProviderTests
         result.RefundEntries[0].Amount.ShouldBe(20.00m);
         result.RefundEntries[1].TransactionId.ShouldBe("re_2");
         result.RefundEntries[1].Amount.ShouldBe(30.00m);
+    }
+
+    #endregion
+
+    #region Pay by Bank (Open Banking) Tests
+
+    [Fact]
+    public void GetAvailablePaymentMethods_IncludesPayByBankRedirectMethod()
+    {
+        using var harness = CreateHarness();
+
+        var payByBank = harness.Provider.GetAvailablePaymentMethods()
+            .Single(m => m.Alias == Core.Constants.PaymentProviders.MethodAliases.PayByBank);
+
+        payByBank.DisplayName.ShouldBe("Pay by Bank");
+        payByBank.IntegrationType.ShouldBe(PaymentIntegrationType.Redirect);
+        payByBank.ShowInCheckoutByDefault.ShouldBeFalse();
+        payByBank.IsExpressCheckout.ShouldBeFalse();
+        payByBank.MethodType.ShouldBe(PaymentMethodTypes.BankTransfer);
+        payByBank.SupportsSubscriptions.ShouldBeFalse();
+        payByBank.IconHtml.ShouldBe(ProviderBrandLogoCatalog.PayByBank);
+        payByBank.CheckoutIconHtml.ShouldBe(ProviderBrandLogoCatalog.PayByBank);
+        payByBank.SupportedRegions.ShouldNotBeNull();
+        payByBank.SupportedRegions.Select(r => r.Code).ShouldContain("GB");
+        payByBank.SupportedRegions.Select(r => r.Code).ShouldContain("IE");
+        payByBank.SupportedRegions.Select(r => r.Code).ShouldContain("FI");
+    }
+
+    [Fact]
+    public async Task CreatePaymentSessionAsync_PayByBank_UsesPayByBankTypeAndForcesAutomaticCaptureWithoutVaulting()
+    {
+        var invoiceId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+
+        using var harness = CreateHarness((req, _, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/v1/checkout/sessions")
+            {
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, """
+                {
+                  "id": "cs_test_pbb_123",
+                  "object": "checkout.session",
+                  "url": "https://checkout.stripe.com/c/pay/cs_test_pbb_123"
+                }
+                """));
+            }
+
+            return Task.FromResult(JsonResponse(HttpStatusCode.NotFound, "{}"));
+        });
+
+        // Even when provider has manual capture enabled and SavePaymentMethod is requested,
+        // Stripe Pay by Bank must force automatic capture and omit setup_future_usage.
+        await harness.Provider.ConfigureAsync(CreateConfig(captureMode: "manual"));
+
+        var result = await harness.Provider.CreatePaymentSessionAsync(new PaymentRequest
+        {
+            InvoiceId = invoiceId,
+            MethodAlias = "paybybank",
+            Amount = 89.50m,
+            Currency = "GBP",
+            ReturnUrl = "https://shop.example.co.uk/checkout/return",
+            CancelUrl = "https://shop.example.co.uk/checkout/cancel",
+            CustomerId = customerId,
+            CustomerEmail = "buyer@example.co.uk",
+            SavePaymentMethod = true,
+            Description = "Order #1042"
+        });
+
+        result.Success.ShouldBeTrue();
+        result.IntegrationType.ShouldBe(PaymentIntegrationType.Redirect);
+        result.SessionId.ShouldBe("cs_test_pbb_123");
+        result.RedirectUrl.ShouldBe("https://checkout.stripe.com/c/pay/cs_test_pbb_123");
+
+        var sessionReq = harness.Handler.Requests.Single(r => r.Uri.AbsolutePath == "/v1/checkout/sessions");
+        var form = ParseFormBody(sessionReq.Body);
+        form["mode"].ShouldBe("payment");
+        form.Values.ShouldContain("pay_by_bank");
+        form.Keys.ShouldNotContain(k => k.Contains("capture_method", StringComparison.OrdinalIgnoreCase));
+        form.Keys.ShouldNotContain(k => k.Contains("setup_future_usage", StringComparison.OrdinalIgnoreCase));
+        form["line_items[0][price_data][currency]"].ShouldBe("gbp");
+        form["line_items[0][price_data][unit_amount]"].ShouldBe("8950");
+        form["metadata[invoiceId]"].ShouldBe(invoiceId.ToString());
+        form["payment_intent_data[metadata][paymentMethodType]"].ShouldBe("pay_by_bank");
+    }
+
+    [Fact]
+    public async Task CreatePaymentSessionAsync_PayByBank_RejectsUnsupportedCurrencyAndZeroAmount()
+    {
+        using var harness = CreateHarness((_, _, _) => throw new InvalidOperationException("Should not call Stripe API"));
+        await harness.Provider.ConfigureAsync(CreateConfig());
+
+        var usdResult = await harness.Provider.CreatePaymentSessionAsync(new PaymentRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            MethodAlias = "paybybank",
+            Amount = 40m,
+            Currency = "USD",
+            ReturnUrl = "https://shop.example.com/checkout/return",
+            CancelUrl = "https://shop.example.com/checkout/cancel"
+        });
+        usdResult.Success.ShouldBeFalse();
+        usdResult.ErrorCode.ShouldBe("unsupported_currency");
+
+        var zeroResult = await harness.Provider.CreatePaymentSessionAsync(new PaymentRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            MethodAlias = "paybybank",
+            Amount = 0m,
+            Currency = "GBP",
+            SavePaymentMethod = true,
+            ReturnUrl = "https://shop.example.co.uk/checkout/return",
+            CancelUrl = "https://shop.example.co.uk/checkout/cancel"
+        });
+        zeroResult.Success.ShouldBeFalse();
+        zeroResult.ErrorCode.ShouldBe("invalid_amount");
+    }
+
+    [Fact]
+    public async Task ProcessPaymentAsync_CheckoutSessionReturn_VerifiesUnderlyingPaymentIntentAndSkipsSingleUseVaultAttach()
+    {
+        var invoiceId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var attachCalled = false;
+
+        using var harness = CreateHarness((req, _, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path == "/v1/checkout/sessions/cs_test_pbb_999")
+            {
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, $$"""
+                {
+                  "id": "cs_test_pbb_999",
+                  "object": "checkout.session",
+                  "mode": "payment",
+                  "status": "complete",
+                  "payment_status": "paid",
+                  "currency": "gbp",
+                  "amount_total": 6500,
+                  "payment_intent": "pi_pbb_999",
+                  "metadata": { "invoiceId": "{{invoiceId}}" }
+                }
+                """));
+            }
+
+            if (path == "/v1/payment_intents/pi_pbb_999")
+            {
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, $$"""
+                {
+                  "id": "pi_pbb_999",
+                  "object": "payment_intent",
+                  "amount": 6500,
+                  "amount_received": 6500,
+                  "currency": "gbp",
+                  "status": "succeeded",
+                  "payment_method": {
+                    "id": "pm_pbb_999",
+                    "object": "payment_method",
+                    "type": "pay_by_bank"
+                  },
+                  "metadata": { "invoiceId": "{{invoiceId}}" }
+                }
+                """));
+            }
+
+            if (path.EndsWith("/attach", StringComparison.Ordinal))
+            {
+                attachCalled = true;
+            }
+
+            return Task.FromResult(JsonResponse(HttpStatusCode.NotFound, "{}"));
+        });
+
+        await harness.Provider.ConfigureAsync(CreateConfig());
+
+        var result = await harness.Provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = invoiceId,
+            ProviderAlias = "stripe",
+            MethodAlias = "paybybank",
+            SessionId = "cs_test_pbb_999",
+            Amount = 65.00m,
+            CurrencyCode = "GBP",
+            CustomerId = customerId,
+            CustomerEmail = "buyer@example.co.uk",
+            SavePaymentMethod = true
+        });
+
+        result.Success.ShouldBeTrue();
+        result.Status.ShouldBe(PaymentResultStatus.Completed);
+        result.TransactionId.ShouldBe("pi_pbb_999");
+        result.Amount.ShouldBe(65.00m);
+        result.VaultedMethodDetails.ShouldBeNull();
+        attachCalled.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ProcessPaymentAsync_OpenCheckoutSession_StaysPendingEvenWhenLastAttemptFailed()
+    {
+        var invoiceId = Guid.NewGuid();
+        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(HttpStatusCode.OK, $$"""
+            {
+              "id": "cs_test_open_1",
+              "object": "checkout.session",
+              "mode": "payment",
+              "status": "open",
+              "payment_status": "unpaid",
+              "currency": "gbp",
+              "amount_total": 6500,
+              "payment_intent": "pi_open_1",
+              "metadata": { "invoiceId": "{{invoiceId}}" }
+            }
+            """)));
+        await harness.Provider.ConfigureAsync(CreateConfig());
+
+        var result = await harness.Provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = invoiceId,
+            ProviderAlias = "stripe",
+            SessionId = "cs_test_open_1",
+            Amount = 65.00m,
+            CurrencyCode = "GBP"
+        });
+
+        result.Success.ShouldBeTrue();
+        result.Status.ShouldBe(PaymentResultStatus.Pending);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, true)]
+    [InlineData(HttpStatusCode.NotFound, false)]
+    public async Task ProcessPaymentAsync_RetrievalErrors_FlagUnknownOutcomesAsTransient(HttpStatusCode statusCode, bool isTransient)
+    {
+        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(
+            statusCode,
+            """{ "error": { "type": "invalid_request_error", "message": "Nope" } }""")));
+        await harness.Provider.ConfigureAsync(CreateConfig());
+
+        var result = await harness.Provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            ProviderAlias = "stripe",
+            PaymentMethodToken = "pi_unknown_1",
+            Amount = 65.00m,
+            CurrencyCode = "GBP"
+        });
+
+        result.Success.ShouldBeFalse();
+        result.IsTransientFailure.ShouldBe(isTransient);
+    }
+
+    [Fact]
+    public async Task WebhookTemplates_IncludeAsyncCheckoutSessionEventsForPayByBank()
+    {
+        using var harness = CreateHarness();
+        await harness.Provider.ConfigureAsync(CreateConfig());
+
+        var templates = await harness.Provider.GetWebhookEventTemplatesAsync();
+        templates.Select(t => t.EventType).ShouldContain("checkout.session.async_payment_succeeded");
+        templates.Select(t => t.EventType).ShouldContain("checkout.session.async_payment_failed");
+
+        var invoiceId = Guid.NewGuid();
+        var (payload, headers) = await harness.Provider.GenerateTestWebhookPayloadAsync(new Core.Payments.Services.Parameters.TestWebhookParameters
+        {
+            EventType = "checkout.session.async_payment_succeeded",
+            InvoiceId = invoiceId,
+            TransactionId = "pi_async_pbb_1",
+            Amount = 32.00m,
+            Currency = "GBP"
+        });
+        headers["X-Merchello-Skip-Validation"] = "true";
+
+        var processed = await harness.Provider.ProcessWebhookAsync(payload, headers);
+        processed.Success.ShouldBeTrue();
+        processed.EventType.ShouldBe(WebhookEventType.PaymentCompleted);
+        processed.InvoiceId.ShouldBe(invoiceId);
+        processed.TransactionId.ShouldBe("pi_async_pbb_1");
+        processed.Amount.ShouldBe(32.00m);
     }
 
     #endregion

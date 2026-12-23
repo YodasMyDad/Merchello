@@ -39,15 +39,22 @@ export interface ShopPayCompleteConfirmationPayload {
   errors?: ShopPayConfirmationError[];
 }
 
-export interface ShopPaySdkEvent {
+export interface ShopPayEventPaymentRequest {
+  /** One-time payment token, only present on `paymentconfirmationrequested`. */
+  paymentMethod?: string;
+}
+
+export interface ShopPayEventPayload {
   token?: string;
+  paymentMethod?: string;
   paymentMethodData?: unknown;
-  paymentRequest?: unknown;
-  detail?: {
-    token?: string;
-    paymentMethodData?: unknown;
-    paymentRequest?: unknown;
-  };
+  paymentRequest?: ShopPayEventPaymentRequest;
+  /** Present on `windowclosed` when a payment was in progress. */
+  processingStatus?: { status?: string; reason?: string };
+}
+
+export interface ShopPaySdkEvent extends ShopPayEventPayload {
+  detail?: ShopPayEventPayload;
 }
 
 export interface ShopPaySessionInstance {
@@ -126,6 +133,24 @@ let isCapturing = false;
 let boundSessionRequestedHandler: ((event: ShopPaySdkEvent) => void) | null = null;
 let boundConfirmationRequestedHandler: ((event: ShopPaySdkEvent) => void) | null = null;
 let boundWindowClosedHandler: ((event: ShopPaySdkEvent) => void) | null = null;
+let boundPaymentCompleteHandler: ((event: ShopPaySdkEvent) => void) | null = null;
+let boundPaymentAttemptFailedHandler: ((event: ShopPaySdkEvent) => void) | null = null;
+let isWindowClosed = false;
+let submittedPayment: SubmittedPayment | null = null;
+let submittedPaymentTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Only reached when Shop Pay never reports an outcome. Long enough for 3D Secure inside the Shop Pay window. */
+const SHOP_PAY_OUTCOME_TIMEOUT_MS = 180_000;
+const UNCONFIRMED_MESSAGE =
+  "We couldn't confirm your payment and you may have been charged. Please check your bank or email before trying again.";
+const NOT_COMPLETED_MESSAGE = "Your Shop Pay payment wasn't completed. Please try again.";
+
+/** A payment the server has sent to Shopify. Its outcome arrives through Shop Pay's own events. */
+interface SubmittedPayment {
+  result: ShopPayCaptureOrderResultDto;
+  invoiceId: string;
+  providerAlias: string;
+}
 
 function generateIdempotencyKey(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -291,12 +316,74 @@ async function resolveSessionRequestPayload(
   };
 }
 
+function takeSubmittedPayment(): SubmittedPayment | null {
+  clearTimeout(submittedPaymentTimer);
+  submittedPaymentTimer = undefined;
+  const submitted = submittedPayment;
+  submittedPayment = null;
+  return submitted;
+}
+
+/** Leaves checkout, or explains an outcome the server couldn't confirm. */
+function finishSubmittedPayment(isConfirmedByShopPay: boolean): void {
+  const submitted = takeSubmittedPayment();
+  if (!submitted) {
+    return;
+  }
+
+  const { result, invoiceId, providerAlias } = submitted;
+  const isAccepted = result.success === true || result.isPending === true;
+  if (!isAccepted && !isConfirmedByShopPay) {
+    const message = result.errorMessage || UNCONFIRMED_MESSAGE;
+    window.MerchelloPayment?.endExternalSubmit?.();
+    showInlineError(message);
+    currentHostCallbacks?.onPaymentError?.(message);
+    return;
+  }
+
+  if (isAccepted && typeof currentHostCallbacks?.onPaymentSuccess === "function") {
+    currentHostCallbacks.onPaymentSuccess(result);
+    return;
+  }
+
+  const isSettled = result.success === true && result.isPending !== true && result.status !== "pending";
+  const fallbackUrl = isSettled
+    ? resolveAdapterCheckoutPath(`confirmation/${invoiceId}`)
+    : resolveAdapterCheckoutPath(
+        `return?invoiceId=${encodeURIComponent(invoiceId)}&provider=${encodeURIComponent(providerAlias)}`,
+      );
+  safeAdapterRedirect(result.redirectUrl || fallbackUrl);
+}
+
+/** Shop Pay reported that a submitted payment failed. The shopper can try again, in the same window or a new one. */
+function releaseFailedPayment(): void {
+  if (!takeSubmittedPayment()) {
+    return;
+  }
+  currentIdempotencyKey = null;
+  window.MerchelloPayment?.endExternalSubmit?.();
+}
+
+function handleWindowClosed(event: ShopPaySdkEvent): void {
+  isWindowClosed = true;
+  const status = (event.processingStatus ?? event.detail?.processingStatus)?.status;
+  if (status === "failed" || status === "abandoned") {
+    releaseFailedPayment();
+    showInlineError(NOT_COMPLETED_MESSAGE);
+    currentHostCallbacks?.onPaymentError?.(NOT_COMPLETED_MESSAGE);
+    return;
+  }
+  // Closing the window doesn't cancel a submitted payment
+  finishSubmittedPayment(status === "completed");
+}
+
 async function handleSessionRequested(
   shopPaySession: ShopPaySessionInstance,
   session: PaymentSessionResultDto,
   config: ShopPaySdkConfig,
 ): Promise<void> {
   clearInlineError();
+  isWindowClosed = false;
   try {
     const payload = await resolveSessionRequestPayload(session, config);
     activeOrderId = payload.token;
@@ -342,7 +429,7 @@ async function handlePaymentConfirmationRequested(
   }
 
   isCapturing = true;
-  let didCompleteOrRedirect = false;
+  let isHoldingSubmit = false;
   clearInlineError();
 
   try {
@@ -356,12 +443,13 @@ async function handlePaymentConfirmationRequested(
       config.orderId ||
       session.sessionId ||
       "";
-    const paymentMethodData =
-      event.paymentMethodData ??
-      event.detail?.paymentMethodData ??
-      event.paymentRequest ??
-      event.detail?.paymentRequest ??
-      null;
+    const paymentMethodData = event.paymentMethodData ?? event.detail?.paymentMethodData ?? null;
+    const paymentMethodToken =
+      readNonEmptyString(event.paymentRequest?.paymentMethod) ||
+      readNonEmptyString(event.detail?.paymentRequest?.paymentMethod) ||
+      readNonEmptyString(event.paymentMethod) ||
+      readNonEmptyString(event.detail?.paymentMethod) ||
+      undefined;
 
     if (!token) {
       throw new Error("Shop Pay session token is missing.");
@@ -372,83 +460,55 @@ async function handlePaymentConfirmationRequested(
     }
 
     const consentCtx = getCustomerContext();
-    const response = await fetchWithTimeout(`/api/merchello/checkout/${providerAlias}/capture-order`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        orderId: token,
-        sessionId: session.sessionId ?? token,
-        invoiceId: session.invoiceId,
-        methodAlias: session.methodAlias || "shoppay",
-        idempotencyKey: currentIdempotencyKey,
-        paymentMethodData,
-        formData: {
-          locale: resolvePaymentLocale(config),
-        },
-        savePaymentMethod: vault.savePaymentMethod,
-        setAsDefaultMethod: vault.setAsDefaultMethod,
-        acceptedTerms: consentCtx?.acceptedTerms,
-        acceptedRecurringBilling: consentCtx?.acceptedRecurringBilling,
-      }),
+    const result = await captureOrder(providerAlias, {
+      orderId: token,
+      sessionId: session.sessionId ?? token,
+      invoiceId: session.invoiceId,
+      methodAlias: session.methodAlias || "shoppay",
+      idempotencyKey: currentIdempotencyKey,
+      paymentMethodToken,
+      paymentMethodData,
+      formData: {
+        locale: resolvePaymentLocale(config),
+      },
+      savePaymentMethod: vault.savePaymentMethod,
+      setAsDefaultMethod: vault.setAsDefaultMethod,
+      acceptedTerms: consentCtx?.acceptedTerms,
+      acceptedRecurringBilling: consentCtx?.acceptedRecurringBilling,
     });
 
-    const result = (await response.json().catch(() => ({
-      success: false,
-      errorMessage: `Shop Pay payment confirmation failed (HTTP ${response.status}).`,
-    }))) as ShopPayCaptureOrderResultDto;
+    const isSubmitted =
+      result.success === true ||
+      result.isPending === true ||
+      result.status === "pending" ||
+      result.status === "unconfirmed";
+    if (!isSubmitted) {
+      throw new Error(result.errorMessage || result.error || "Shop Pay payment confirmation failed.");
+    }
 
-    const isPending = result.isPending === true || result.status === "pending";
-    const requiresAction = result.requiresAction === true || result.status === "requires_action";
-
-    if (response.ok && (result.success || isPending)) {
-      try {
-        await shopPaySession.completePaymentConfirmationRequest?.({});
-      } catch {
-        // Ignore SDK confirmation callback errors after successful capture
-      }
-
-      didCompleteOrRedirect = true;
-      if (typeof currentHostCallbacks?.onPaymentSuccess === "function") {
-        currentHostCallbacks.onPaymentSuccess(result);
-      } else {
-        const resolvedInvoiceId = result.invoiceId || session.invoiceId || "";
-        const fallbackUrl = isPending
-          ? resolveAdapterCheckoutPath(
-              `return?invoiceId=${encodeURIComponent(resolvedInvoiceId)}&provider=${encodeURIComponent(providerAlias)}`,
-            )
-          : resolveAdapterCheckoutPath(`confirmation/${resolvedInvoiceId}`);
-        safeAdapterRedirect(result.redirectUrl || fallbackUrl);
-      }
+    // Shopify may have taken the payment, so Shop Pay is never told about an error from here on. It reports the
+    // outcome through paymentcomplete, paymentattemptfailed or windowclosed.
+    isHoldingSubmit = true;
+    submittedPayment = {
+      result,
+      invoiceId: result.invoiceId || session.invoiceId || "",
+      providerAlias,
+    };
+    if (isWindowClosed) {
+      finishSubmittedPayment(false);
       return;
     }
 
-    if (requiresAction) {
-      const actionUrl =
-        readNonEmptyString(result.actionUrl) || readNonEmptyString(result.actionRequired?.redirectUrl);
-      if (actionUrl) {
-        didCompleteOrRedirect = true;
-        try {
-          await shopPaySession.completePaymentConfirmationRequest?.({});
-        } catch {
-          // Ignore SDK confirmation callback errors before action redirect
-        }
-        safeAdapterRedirect(actionUrl);
-        return;
-      }
-    }
-
-    const errorMessage = result.errorMessage || result.error || "Shop Pay payment confirmation failed.";
-    showInlineError(errorMessage);
+    submittedPaymentTimer = setTimeout(() => finishSubmittedPayment(false), SHOP_PAY_OUTCOME_TIMEOUT_MS);
     try {
-      await shopPaySession.completePaymentConfirmationRequest?.({
-        errors: [{ type: "generalError", message: errorMessage }],
-      });
+      await shopPaySession.completePaymentConfirmationRequest?.({});
     } catch {
-      // Ignore SDK error notification failures
+      // Ignore SDK confirmation callback errors after a submitted payment
     }
-    currentHostCallbacks?.onPaymentError?.(errorMessage);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Shop Pay payment confirmation failed.";
+    // A rejected attempt used up its key
+    currentIdempotencyKey = null;
     showInlineError(message);
     try {
       await shopPaySession.completePaymentConfirmationRequest?.({
@@ -460,13 +520,45 @@ async function handlePaymentConfirmationRequested(
     currentHostCallbacks?.onPaymentError?.(message);
   } finally {
     isCapturing = false;
-    if (!didCompleteOrRedirect) {
+    if (!isHoldingSubmit) {
       window.MerchelloPayment?.endExternalSubmit?.();
     }
   }
 }
 
+/** Reports a lost or broken response as unconfirmed, because the server may already have submitted the payment. */
+async function captureOrder(
+  providerAlias: string,
+  body: Record<string, unknown>,
+): Promise<ShopPayCaptureOrderResultDto> {
+  try {
+    const response = await fetchWithTimeout(`/api/merchello/checkout/${providerAlias}/capture-order`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (response.ok) {
+      return (await response.json()) as ShopPayCaptureOrderResultDto;
+    }
+    if (response.status < 500) {
+      const rejection = (await response.json().catch(() => ({}))) as Partial<ShopPayCaptureOrderResultDto>;
+      return {
+        ...rejection,
+        success: false,
+        isPending: false,
+        status: "failed",
+        errorMessage:
+          rejection.errorMessage || `Shop Pay payment confirmation failed (HTTP ${response.status}).`,
+      };
+    }
+  } catch {
+    // Fall through: no readable response
+  }
+  return { success: false, status: "unconfirmed", errorMessage: UNCONFIRMED_MESSAGE };
+}
+
 async function teardownAdapter(): Promise<void> {
+  takeSubmittedPayment();
   if (currentSessionInstance) {
     if (boundSessionRequestedHandler) {
       currentSessionInstance.removeEventListener("sessionrequested", boundSessionRequestedHandler);
@@ -476,6 +568,12 @@ async function teardownAdapter(): Promise<void> {
     }
     if (boundWindowClosedHandler) {
       currentSessionInstance.removeEventListener("windowclosed", boundWindowClosedHandler);
+    }
+    if (boundPaymentCompleteHandler) {
+      currentSessionInstance.removeEventListener("paymentcomplete", boundPaymentCompleteHandler);
+    }
+    if (boundPaymentAttemptFailedHandler) {
+      currentSessionInstance.removeEventListener("paymentattemptfailed", boundPaymentAttemptFailedHandler);
     }
 
     try {
@@ -505,6 +603,9 @@ async function teardownAdapter(): Promise<void> {
   boundSessionRequestedHandler = null;
   boundConfirmationRequestedHandler = null;
   boundWindowClosedHandler = null;
+  boundPaymentCompleteHandler = null;
+  boundPaymentAttemptFailedHandler = null;
+  isWindowClosed = false;
 }
 
 const shopPayPaymentAdapter: IMerchelloPaymentAdapter = {
@@ -574,8 +675,10 @@ const shopPayPaymentAdapter: IMerchelloPaymentAdapter = {
       boundConfirmationRequestedHandler = (event: ShopPaySdkEvent): void => {
         void handlePaymentConfirmationRequested(event, shopPaySession, session, config);
       };
-      boundWindowClosedHandler = (): void => {
-        isCapturing = false;
+      boundPaymentCompleteHandler = (): void => finishSubmittedPayment(true);
+      boundPaymentAttemptFailedHandler = (): void => releaseFailedPayment();
+      boundWindowClosedHandler = (event: ShopPaySdkEvent): void => {
+        handleWindowClosed(event);
         activeOrderId = null;
         currentIdempotencyKey = null;
         config.token = undefined;
@@ -586,6 +689,8 @@ const shopPayPaymentAdapter: IMerchelloPaymentAdapter = {
       shopPaySession.addEventListener("sessionrequested", boundSessionRequestedHandler);
       shopPaySession.addEventListener("paymentconfirmationrequested", boundConfirmationRequestedHandler);
       shopPaySession.addEventListener("windowclosed", boundWindowClosedHandler);
+      shopPaySession.addEventListener("paymentcomplete", boundPaymentCompleteHandler);
+      shopPaySession.addEventListener("paymentattemptfailed", boundPaymentAttemptFailedHandler);
       currentSessionInstance = shopPaySession;
 
       const button = shopPaySdk.createButton();

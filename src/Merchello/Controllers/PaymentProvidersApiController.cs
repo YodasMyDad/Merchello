@@ -1392,7 +1392,8 @@ public class PaymentProvidersApiController(
 
         // 5. Map to DTOs, merging definition with settings
         List<PaymentMethodSettingDto> result = [];
-        foreach (var def in methodDefinitions)
+        // Hidden express methods have no checkout button to switch on, so listing them would only mislead
+        foreach (var def in methodDefinitions.Where(d => d.ShowInCheckoutByDefault || !d.IsExpressCheckout))
         {
             var persisted = methodSettings.FirstOrDefault(ms =>
                 string.Equals(ms.MethodAlias, def.Alias, StringComparison.OrdinalIgnoreCase));
@@ -1432,7 +1433,9 @@ public class PaymentProvidersApiController(
                     }
                     : null,
                 Description = def.Description,
-                IsEnabled = persisted?.IsEnabled ?? true, // Default enabled if no setting
+                // Enabled by default, except opt-in methods, which shoppers don't see until switched on
+                IsEnabled = (persisted?.IsEnabled ?? true) &&
+                            (!def.IsCheckoutOptIn || persisted?.ShowInCheckout == true),
                 SortOrder = persisted?.SortOrder ?? def.DefaultSortOrder,
                 IsExpressCheckout = def.IsExpressCheckout,
                 MethodType = def.MethodType,

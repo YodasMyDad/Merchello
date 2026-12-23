@@ -18,7 +18,7 @@ Generate shareable hosted pay URLs from **Merchello → Sales → Orders → [Or
 !!! warning "Webhooks are required for reconciliation"
     Customers pay on the provider's hosted page without returning to your storefront. Ensure `https://your-site.com/umbraco/merchello/webhooks/payments/{providerAlias}` is live over HTTPS with a valid signing secret, or paid links stay **Unpaid** until reconciled manually. Test safely in **Merchello → Configuration → Providers → Payments → [Provider] → Test → Payment Links / Webhooks**.
 
-### Supported Providers (All 17 Providers)
+### Supported Providers (All 18 Providers)
 
 | Provider | Payment Links | Mechanism |
 |----------|---------------|-----------|
@@ -27,7 +27,7 @@ Generate shareable hosted pay URLs from **Merchello → Sales → Orders → [Or
 | **Mollie** | Yes | Mollie Payment Links API v2 |
 | **Quickpay** | Yes | Quickpay Payment Window (`POST /payments` + `PUT /payments/{id}/link`) |
 | **Revolut** | Yes | Revolut Hosted Checkout order link |
-| **Braintree, WorldPay, Amazon Pay, Shop Pay, Buckaroo, Nets Easy, Opayo, Kustom, Klarna, Gift Card, Zero-Value, Manual** | **No** | Not supported *(for B2B quotes without gateway links, use [Draft Order Checkout Links](../orders/draft-orders-and-quotes.md))* |
+| **Braintree, WorldPay, Amazon Pay, Shop Pay, Buckaroo, Nets Easy, Opayo, Kustom, Klarna, TrueLayer, Gift Card, Zero-Value, Manual** | **No** | Not supported *(for B2B quotes without gateway links, use [Draft Order Checkout Links](../orders/draft-orders-and-quotes.md))* |
 
 ### Backoffice API (`/umbraco/api/v1`)
 
