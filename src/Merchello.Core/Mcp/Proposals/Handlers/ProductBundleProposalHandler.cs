@@ -1,5 +1,6 @@
+using System.Globalization;
 using System.Text.Json;
-using System.Text.Json.Serialization;
+using System.Text.Json.Nodes;
 using Merchello.Core.Authorization;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
@@ -8,7 +9,6 @@ using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
-using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 
 namespace Merchello.Core.Mcp.Proposals.Handlers;
@@ -21,13 +21,6 @@ public class ProductBundleProposalHandler(
 {
     private const int MaxComponentsPerBundle = 100;
     private const int MaxComponentQuantity = 100_000;
-
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        Converters = { new JsonStringEnumConverter() }
-    };
 
     public McpActionKind ActionKind => McpActionKind.ProductBundle;
 
@@ -44,129 +37,178 @@ public class ProductBundleProposalHandler(
         JsonElement arguments,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<McpStagedProposalData>();
-        BundlePayload? payload;
-        try
+        if (!McpProposalArguments<BundlePayload>.TryRead(arguments, out var args, out var error))
         {
-            payload = arguments.ValueKind == JsonValueKind.Object
-                ? JsonSerializer.Deserialize<BundlePayload>(arguments.GetRawText(), JsonOptions)
-                : null;
-        }
-        catch (JsonException ex)
-        {
-            result.AddErrorMessage($"Invalid product bundle arguments: {ex.Message}");
-            return result;
+            return McpProposalResult.Rejected(error);
         }
 
-        if (payload == null || payload.ProductId == Guid.Empty)
+        var payload = args.Value;
+        if (payload.ProductId == Guid.Empty)
         {
-            result.AddErrorMessage("A valid productId UUID is required.");
-            return result;
+            return McpProposalResult.Rejected("A valid productId UUID is required.");
+        }
+
+        if (args.FirstNull("isBundle", "fulfilmentMode") is { } field)
+        {
+            return McpProposalResult.Rejected($"{field} cannot be cleared. Leave it out to keep its value.");
         }
 
         var components = payload.Components ?? [];
         if (components.Count > MaxComponentsPerBundle)
         {
-            result.AddErrorMessage($"At most {MaxComponentsPerBundle} bundle components may be staged.");
-            return result;
-        }
-
-        if (payload.IsBundle && components.Count == 0)
-        {
-            result.AddErrorMessage("At least one bundle component is required when isBundle is true.");
-            return result;
+            return McpProposalResult.Rejected($"At most {MaxComponentsPerBundle} bundle components may be staged.");
         }
 
         if (components.Any(c => c == null || c.ComponentProductId == Guid.Empty || c.Quantity <= 0 || c.Quantity > MaxComponentQuantity))
         {
-            result.AddErrorMessage($"Every bundle component requires a valid componentProductId UUID and quantity between 1 and {MaxComponentQuantity}.");
-            return result;
+            return McpProposalResult.Rejected($"Every bundle component requires a valid componentProductId UUID and quantity between 1 and {MaxComponentQuantity}.");
         }
 
         if (components.Any(c => c.ComponentProductId == payload.ProductId))
         {
-            result.AddErrorMessage("A product bundle cannot include itself as a component.");
-            return result;
+            return McpProposalResult.Rejected("A product bundle cannot include itself as a component.");
         }
 
-        // Prevent integer overflow when duplicate component product IDs are summed
-        foreach (var group in components.GroupBy(c => c.ComponentProductId))
+        // The service adds up components that are listed twice. Do it here, so the reviewer sees the result.
+        var merged = components
+            .GroupBy(c => c.ComponentProductId)
+            .Select((group, index) => (Component: group.First(), Quantity: group.Sum(c => (long)c.Quantity), Index: index))
+            .ToList();
+        foreach (var (component, quantity, index) in merged)
         {
-            long totalQty = 0;
-            foreach (var item in group)
+            if (quantity > MaxComponentQuantity)
             {
-                totalQty += item.Quantity;
-                if (totalQty > MaxComponentQuantity)
-                {
-                    result.AddErrorMessage($"Combined quantity for component '{group.Key:D}' exceeds maximum allowed ({MaxComponentQuantity}).");
-                    return result;
-                }
+                return McpProposalResult.Rejected($"Combined quantity for component '{component.ComponentProductId:D}' exceeds maximum allowed ({MaxComponentQuantity}).");
             }
+
+            component.Quantity = (int)quantity;
+            component.SortOrder = component.SortOrder != 0 ? component.SortOrder : index;
         }
 
         var storeError = await ValidateStoreCatalogScopeAsync(payload.ProductId, components, ct);
         if (storeError != null)
         {
-            result.AddErrorMessage(storeError);
-            return result;
+            return McpProposalResult.Rejected(storeError);
         }
 
         var existing = await bundleService.GetBundleConfigAsync(payload.ProductId, ct: ct);
         if (existing == null)
         {
-            result.AddErrorMessage($"Product '{payload.ProductId}' was not found.");
-            return result;
+            return McpProposalResult.Rejected($"Product '{payload.ProductId}' was not found.");
         }
 
-        payload.Components = components;
-
-        var targetIds = new List<string> { $"product-bundle:{payload.ProductId:D}" };
-        var changes = new List<McpProposalChangeItem>
+        var isBundle = payload.IsBundle ?? existing.IsBundle;
+        if (!isBundle && components.Count > 0 && payload.IsBundle == null)
         {
-            new()
+            return McpProposalResult.Rejected("This product is not a bundle yet. Send isBundle true together with the components.");
+        }
+
+        if (isBundle && (args.Has("components") ? components.Count : existing.Components.Count) == 0)
+        {
+            return McpProposalResult.Rejected("At least one bundle component is required when isBundle is true.");
+        }
+
+        payload.Components = merged.Select(m => m.Component).OrderBy(c => c.SortOrder).ToList();
+        IReadOnlyList<string> targetIds = [$"product-bundle:{payload.ProductId:D}"];
+        var payloadJson = McpProposalJson.Serialize(args.ToChangePayload());
+        using var payloadDoc = JsonDocument.Parse(payloadJson);
+
+        return new CrudResult<McpStagedProposalData>
+        {
+            ResultObject = new McpStagedProposalData
             {
-                Entity = "ProductBundle",
-                Field = "Configuration",
-                Operation = "update",
-                OldValue = $"IsBundle={existing.IsBundle}, Mode={existing.FulfilmentMode}, Components={existing.Components.Count}",
-                NewValue = $"IsBundle={payload.IsBundle}, Mode={payload.FulfilmentMode}, Components={components.Count}"
+                ActionKind = ActionKind,
+                Mode = Mode,
+                Title = $"Configure Product Bundle: {payload.ProductId:D}",
+                Summary = isBundle
+                    ? $"Configure product as {payload.FulfilmentMode ?? existing.FulfilmentMode} bundle."
+                    : "Disable bundle configuration on product.",
+                PayloadJson = payloadJson,
+                Preview = new McpProposalPreview { Skipped = args.Ignored, AffectedCount = 1 },
+                TargetIds = targetIds,
+                SnapshotHash = await ComputeSnapshotHashAsync(payloadDoc.RootElement, targetIds, ct),
+                RequiresTypedConfirm = false,
+                RequiredPermissions = RequiredPermissions
             }
         };
+    }
 
-        foreach (var component in components.Take(25))
+    public async Task<McpProposalState?> ReadCurrentStateAsync(JsonElement payload, CancellationToken ct = default)
+    {
+        var change = payload.Deserialize<BundlePayload>(McpProposalJson.Options)!;
+        var existing = await bundleService.GetBundleConfigAsync(change.ProductId, ct: ct);
+        if (existing == null)
         {
-            changes.Add(new McpProposalChangeItem
-            {
-                Entity = "ProductBundleComponent",
-                Field = component.ComponentProductId.ToString("D"),
-                Operation = "set",
-                NewValue = $"Qty={component.Quantity}, Optional={component.IsOptional}" +
-                           (component.PriceAdjustment.HasValue ? $", PriceAdjustment={component.PriceAdjustment.Value:0.00}" : string.Empty)
-            });
+            return null;
         }
 
-        var payloadJson = JsonSerializer.Serialize(payload, JsonOptions);
-        using var payloadDoc = JsonDocument.Parse(payloadJson);
-        var snapshotHash = await ComputeSnapshotHashAsync(payloadDoc.RootElement, targetIds, ct);
+        var label = $"ProductBundle: {change.ProductId:D}";
+        var current = ToPayload(existing);
+        var hasCalculatedCost = (change.IsBundle ?? existing.IsBundle) &&
+            (change.FulfilmentMode ?? existing.FulfilmentMode) == BundleFulfilmentMode.ExplodeComponents;
+        var costChange = hasCalculatedCost
+            ? await ReadCostChangeAsync(label, change.ProductId, change.Components ?? current.Components ?? [], ct)
+            : null;
 
-        result.ResultObject = new McpStagedProposalData
-        {
-            ActionKind = ActionKind,
-            Mode = Mode,
-            Title = $"Configure Product Bundle: {payload.ProductId:D}",
-            Summary = payload.IsBundle
-                ? $"Configure product as {payload.FulfilmentMode} bundle with {components.Count} component(s)."
-                : "Disable bundle configuration on product.",
-            PayloadJson = payloadJson,
-            Preview = new McpProposalPreview { Changes = changes, AffectedCount = 1 },
-            TargetIds = targetIds,
-            SnapshotHash = snapshotHash,
-            RequiresTypedConfirm = false,
-            RequiredPermissions = RequiredPermissions
-        };
-
-        return result;
+        return McpProposalState.ForExisting(
+            label,
+            McpProposalJson.ToObject(current),
+            costChange != null ? [costChange] : null);
     }
+
+    /// <summary>
+    /// The service always calculates the cost of a bundle that is sold as separate components.
+    /// </summary>
+    private async Task<McpProposalChangeItem?> ReadCostChangeAsync(
+        string label,
+        Guid productId,
+        IReadOnlyCollection<ProductBundleComponentInputDto> components,
+        CancellationToken ct)
+    {
+        const string note = "The cost of this kind of bundle is always calculated from its components.";
+        if (productService == null)
+        {
+            return new McpProposalChangeItem
+            {
+                Entity = label,
+                Field = "CostOfGoods",
+                NewValue = "sum of the component costs",
+                Note = note
+            };
+        }
+
+        var products = (await productService.GetVariantsByIds(
+                components.Select(c => c.ComponentProductId).Append(productId).Distinct().ToList(), ct))
+            .ToDictionary(p => p.Id);
+
+        var newCost = 0m;
+        foreach (var component in components.Where(c => !c.IsOptional))
+        {
+            if (!products.TryGetValue(component.ComponentProductId, out var product))
+            {
+                continue;
+            }
+
+            var unitCost = product is { IsBundle: true, BundleFulfilmentMode: BundleFulfilmentMode.ExplodeComponents }
+                ? await bundleService.CalculateBundleCogsAsync(product.Id, ct)
+                : product.CostOfGoods;
+            newCost += unitCost * component.Quantity;
+        }
+
+        var oldCost = products.GetValueOrDefault(productId)?.CostOfGoods ?? 0m;
+        return newCost == oldCost
+            ? null
+            : new McpProposalChangeItem
+            {
+                Entity = label,
+                Field = "CostOfGoods",
+                OldValue = FormatCost(oldCost),
+                NewValue = FormatCost(newCost),
+                Note = note
+            };
+    }
+
+    private static string FormatCost(decimal cost) => cost.ToString("0.############################", CultureInfo.InvariantCulture);
 
     public async Task<string> ComputeSnapshotHashAsync(
         JsonElement payload,
@@ -177,7 +219,7 @@ public class ProductBundleProposalHandler(
             ? parsed
             : Guid.Empty;
         var existing = productId != Guid.Empty ? await bundleService.GetBundleConfigAsync(productId, ct: ct) : null;
-        return McpCryptoHelper.ComputeSha256Hex(JsonSerializer.Serialize(existing, JsonOptions));
+        return McpCryptoHelper.ComputeSha256Hex(JsonSerializer.Serialize(existing));
     }
 
     public async Task<CrudResult<object>> ExecuteAsync(
@@ -185,45 +227,58 @@ public class ProductBundleProposalHandler(
         McpProposalExecuteContext context,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<object>();
-        var payload = JsonSerializer.Deserialize<BundlePayload>(proposal.PayloadJson ?? "{}", JsonOptions);
-        if (payload == null || payload.ProductId == Guid.Empty)
+        var change = JsonNode.Parse(proposal.PayloadJson ?? "{}")!.AsObject();
+        var productId = McpProposalJson.Read<BundlePayload>(change).ProductId;
+        var existing = await bundleService.GetBundleConfigAsync(productId, ct: ct);
+        if (existing == null)
         {
-            result.AddErrorMessage("Invalid product bundle payload.");
-            return result;
+            return McpProposalResult.NotApplied($"Product '{productId}' was not found.");
         }
 
-        var components = (payload.Components ?? []).Where(c => c != null).ToList();
-        var storeError = await ValidateStoreCatalogScopeAsync(payload.ProductId, components, ct);
+        // The service replaces the whole configuration, so everything the payload does not name goes back unchanged.
+        var payload = McpProposalJson.Overlay(ToPayload(existing), change);
+        var components = payload.Components ?? [];
+        var storeError = await ValidateStoreCatalogScopeAsync(productId, components, ct);
         if (storeError != null)
         {
-            result.AddErrorMessage(storeError);
-            return result;
+            return McpProposalResult.NotApplied(storeError);
         }
 
-        var saved = await bundleService.SaveBundleConfigAsync(payload.ProductId, new SaveProductBundleConfigDto
+        var saved = await bundleService.SaveBundleConfigAsync(productId, new SaveProductBundleConfigDto
         {
-            IsBundle = payload.IsBundle,
-            FulfilmentMode = payload.FulfilmentMode,
+            IsBundle = payload.IsBundle ?? false,
+            FulfilmentMode = payload.FulfilmentMode ?? BundleFulfilmentMode.PrePacked,
             Components = components
         }, ct);
 
-        if (!saved.Success || saved.ResultObject == null)
-        {
-            foreach (var msg in saved.Messages) result.Messages.Add(msg);
-            if (result.Success) result.AddErrorMessage("Failed to save product bundle configuration.");
-            return result;
-        }
-
-        result.ResultObject = new
-        {
-            productId = payload.ProductId,
-            isBundle = saved.ResultObject.IsBundle,
-            fulfilmentMode = saved.ResultObject.FulfilmentMode.ToString(),
-            componentCount = saved.ResultObject.Components.Count
-        };
-        return result;
+        return saved.Success && saved.ResultObject != null
+            ? McpProposalResult.Applied(new
+            {
+                productId,
+                isBundle = saved.ResultObject.IsBundle,
+                fulfilmentMode = saved.ResultObject.FulfilmentMode.ToString(),
+                componentCount = saved.ResultObject.Components.Count
+            })
+            : McpProposalResult.NotApplied(saved, "Failed to save product bundle configuration.");
     }
+
+    private static BundlePayload ToPayload(ProductBundleConfigDto bundle) => new()
+    {
+        ProductId = bundle.ProductId,
+        IsBundle = bundle.IsBundle,
+        FulfilmentMode = bundle.FulfilmentMode,
+        Components = bundle.Components
+            .OrderBy(c => c.SortOrder)
+            .Select(c => new ProductBundleComponentInputDto
+            {
+                ComponentProductId = c.ComponentProductId,
+                Quantity = c.Quantity,
+                IsOptional = c.IsOptional,
+                PriceAdjustment = c.PriceAdjustment,
+                SortOrder = c.SortOrder
+            })
+            .ToList()
+    };
 
     private async Task<string?> ValidateStoreCatalogScopeAsync(
         Guid bundleProductId,
@@ -272,8 +327,8 @@ public class ProductBundleProposalHandler(
     private sealed class BundlePayload
     {
         public Guid ProductId { get; set; }
-        public bool IsBundle { get; set; } = true;
-        public BundleFulfilmentMode FulfilmentMode { get; set; } = BundleFulfilmentMode.PrePacked;
+        public bool? IsBundle { get; set; }
+        public BundleFulfilmentMode? FulfilmentMode { get; set; }
         public List<ProductBundleComponentInputDto>? Components { get; set; }
     }
 }

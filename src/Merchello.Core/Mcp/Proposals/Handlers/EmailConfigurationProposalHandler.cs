@@ -1,11 +1,11 @@
 using System.Text.Json;
 using Merchello.Core.Authorization;
 using Merchello.Core.Email.Interfaces;
+using Merchello.Core.Email.Models;
 using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Email.Services.Parameters;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
-using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 
 namespace Merchello.Core.Mcp.Proposals.Handlers;
@@ -16,12 +16,6 @@ public class EmailConfigurationProposalHandler(
     IEmailTemplateDiscoveryService templateDiscovery,
     IEmailAttachmentResolver? attachmentResolver = null) : IMcpProposalHandler
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true
-    };
-
     public McpActionKind ActionKind => McpActionKind.EmailConfiguration;
 
     public McpProposalMode Mode => McpProposalMode.DirectExecute;
@@ -37,176 +31,146 @@ public class EmailConfigurationProposalHandler(
         JsonElement arguments,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<McpStagedProposalData>();
-        EmailConfigPayload? payload;
-        try
+        if (!McpProposalArguments<EmailConfigPayload>.TryRead(arguments, out var args, out var error))
         {
-            payload = arguments.ValueKind == JsonValueKind.Object
-                ? JsonSerializer.Deserialize<EmailConfigPayload>(arguments.GetRawText(), JsonOptions)
-                : null;
-        }
-        catch (JsonException ex)
-        {
-            result.AddErrorMessage($"Invalid email configuration arguments: {ex.Message}");
-            return result;
+            return McpProposalResult.Rejected(error);
         }
 
-        if (payload == null)
+        EmailConfiguration? existing = null;
+        if (args.Value.Id.HasValue)
         {
-            result.AddErrorMessage("Email configuration arguments are required.");
-            return result;
+            existing = await emailConfigurationService.GetByIdAsync(args.Value.Id.Value, ct);
+            if (existing == null)
+            {
+                return McpProposalResult.Rejected($"Email configuration '{args.Value.Id}' was not found.");
+            }
+
+            if (args.FirstNull("name", "topic", "templatePath", "toExpression", "subjectExpression") is { } field)
+            {
+                return McpProposalResult.Rejected($"{field} cannot be cleared. Leave it out to keep its value.");
+            }
         }
 
+        var payload = existing == null ? args.Value : McpProposalJson.Overlay(ToPayload(existing), args.ToChangePayload());
+        var usesCustomCopy = existing?.UseCustomCopy == true;
         if (string.IsNullOrWhiteSpace(payload.Name) ||
             string.IsNullOrWhiteSpace(payload.Topic) ||
-            string.IsNullOrWhiteSpace(payload.TemplatePath) ||
+            (string.IsNullOrWhiteSpace(payload.TemplatePath) && !usesCustomCopy) ||
             string.IsNullOrWhiteSpace(payload.ToExpression) ||
             string.IsNullOrWhiteSpace(payload.SubjectExpression))
         {
-            result.AddErrorMessage("name, topic, templatePath, toExpression, and subjectExpression are required.");
-            return result;
-        }
-
-        payload.Name = payload.Name.Trim();
-        payload.Topic = payload.Topic.Trim();
-        payload.TemplatePath = payload.TemplatePath.Trim();
-        payload.ToExpression = payload.ToExpression.Trim();
-        payload.SubjectExpression = payload.SubjectExpression.Trim();
-
-        if (!IsSafeTemplatePathSyntax(payload.TemplatePath))
-        {
-            result.AddErrorMessage($"Email template path '{payload.TemplatePath}' contains invalid path characters or traversal segments.");
-            return result;
+            return McpProposalResult.Rejected("name, topic, templatePath, toExpression, and subjectExpression are required.");
         }
 
         if (!topicRegistry.TopicExists(payload.Topic))
         {
-            result.AddErrorMessage($"Unknown email topic '{payload.Topic}'. Call list_email_topics_and_templates to inspect valid topics.");
-            return result;
+            return McpProposalResult.Rejected($"Unknown email topic {McpProposalText.Quote(payload.Topic)}. Call list_email_topics_and_templates to inspect valid topics.");
         }
 
         var warnings = new List<string>();
-        if (!templateDiscovery.TemplateExists(payload.TemplatePath))
+        if (usesCustomCopy)
         {
-            var availableTemplates = templateDiscovery.GetAvailableTemplates();
-            if (availableTemplates.Count > 0)
-            {
-                result.AddErrorMessage($"Email template '{payload.TemplatePath}' was not found. Call list_email_topics_and_templates to inspect valid templates.");
-                return result;
-            }
-
-            warnings.Add($"Template '{payload.TemplatePath}' could not be verified on disk in this environment.");
+            warnings.Add("This email uses its own text instead of the template, so the template is not used.");
         }
-        else
+
+        if (existing == null || args.Has("templatePath") || args.Has("topic"))
         {
-            var templateInfo = templateDiscovery.GetTemplate(payload.TemplatePath);
-            if (templateInfo?.CompatibleTopics is { Count: > 0 } &&
-                !templateInfo.CompatibleTopics.Contains(payload.Topic, StringComparer.OrdinalIgnoreCase))
+            var templateError = CheckTemplate(payload, usesCustomCopy, warnings);
+            if (templateError != null)
             {
-                warnings.Add($"Template '{payload.TemplatePath}' expects model '{templateInfo.ModelTypeName}', which may not match topic '{payload.Topic}'.");
+                return McpProposalResult.Rejected(templateError);
             }
         }
 
-        var targetIds = new List<string>();
-        var changes = new List<McpProposalChangeItem>();
-
-        if (payload.Id.HasValue)
-        {
-            var existing = await emailConfigurationService.GetByIdAsync(payload.Id.Value, ct);
-            if (existing == null)
-            {
-                result.AddErrorMessage($"Email configuration '{payload.Id}' was not found.");
-                return result;
-            }
-
-            // Preserve existing optional fields when omitted from the update payload
-            if (!HasJsonProperty(arguments, "enabled"))
-            {
-                payload.Enabled = existing.Enabled;
-            }
-            if (!HasJsonProperty(arguments, "ccExpression"))
-            {
-                payload.CcExpression = existing.CcExpression;
-            }
-            if (!HasJsonProperty(arguments, "bccExpression"))
-            {
-                payload.BccExpression = existing.BccExpression;
-            }
-            if (!HasJsonProperty(arguments, "fromExpression"))
-            {
-                payload.FromExpression = existing.FromExpression;
-            }
-            if (!HasJsonProperty(arguments, "replyToExpression"))
-            {
-                payload.ReplyToExpression = existing.ReplyToExpression;
-            }
-            if (!HasJsonProperty(arguments, "description"))
-            {
-                payload.Description = existing.Description;
-            }
-            if (!HasJsonProperty(arguments, "attachmentAliases"))
-            {
-                payload.AttachmentAliases = existing.AttachmentAliases.ToList();
-            }
-
-            targetIds.Add($"emailConfig:{existing.Id:D}");
-            changes.Add(new McpProposalChangeItem
-            {
-                Entity = "EmailConfiguration",
-                Field = payload.Name,
-                Operation = "update",
-                OldValue = $"{existing.Name} ({existing.Topic}, {existing.TemplatePath}, Enabled={existing.Enabled})",
-                NewValue = $"{payload.Name} ({payload.Topic}, {payload.TemplatePath}, Enabled={payload.Enabled})"
-            });
-        }
-        else
-        {
-            changes.Add(new McpProposalChangeItem
-            {
-                Entity = "EmailConfiguration",
-                Field = payload.Name,
-                Operation = "create",
-                NewValue = $"{payload.Name} on '{payload.Topic}' -> {payload.ToExpression} ({payload.TemplatePath}, Enabled={payload.Enabled})"
-            });
-        }
-
-        // Validate attachment aliases after preserving existing values on update
+        // Validate attachment aliases together with the topic they will be used with
         if (attachmentResolver != null && payload.AttachmentAliases is { Count: > 0 })
         {
             var invalidAliases = attachmentResolver.ValidateAliases(payload.AttachmentAliases, payload.Topic);
             if (invalidAliases.Count > 0)
             {
-                result.AddErrorMessage($"Invalid or incompatible attachment aliases for topic '{payload.Topic}': {string.Join(", ", invalidAliases)}");
-                return result;
+                return McpProposalResult.Rejected($"Invalid or incompatible attachment aliases for topic {McpProposalText.Quote(payload.Topic)}: {McpProposalText.QuoteAll(invalidAliases, 10)}");
             }
         }
 
-        var payloadJson = JsonSerializer.Serialize(payload, JsonOptions);
+        var name = existing?.Name ?? payload.Name;
+        IReadOnlyList<string> targetIds = existing != null ? [$"emailConfig:{existing.Id:D}"] : [];
+        var payloadJson = McpProposalJson.Serialize(existing != null ? args.ToChangePayload() : args.ToCreatePayload());
         using var payloadDoc = JsonDocument.Parse(payloadJson);
-        var snapshotHash = await ComputeSnapshotHashAsync(payloadDoc.RootElement, targetIds, ct);
 
-        var preview = new McpProposalPreview
+        return new CrudResult<McpStagedProposalData>
         {
-            Changes = changes,
-            Warnings = warnings,
-            AffectedCount = 1
+            ResultObject = new McpStagedProposalData
+            {
+                ActionKind = ActionKind,
+                Mode = Mode,
+                Title = existing != null ? $"Update Email: {McpProposalText.Quote(name)}" : $"Create Email: {McpProposalText.Quote(name)}",
+                Summary = $"{(existing != null ? "Update" : "Create")} automated email {McpProposalText.Quote(name)} for topic {McpProposalText.Quote(payload.Topic)}.",
+                PayloadJson = payloadJson,
+                Preview = new McpProposalPreview
+                {
+                    Warnings = warnings,
+                    Skipped = args.Ignored,
+                    AffectedCount = 1
+                },
+                TargetIds = targetIds,
+                SnapshotHash = await ComputeSnapshotHashAsync(payloadDoc.RootElement, targetIds, ct),
+                RequiresTypedConfirm = false,
+                RequiredPermissions = RequiredPermissions
+            }
         };
+    }
 
-        result.ResultObject = new McpStagedProposalData
+    public async Task<McpProposalState?> ReadCurrentStateAsync(JsonElement payload, CancellationToken ct = default)
+    {
+        if (!McpProposalArguments<EmailConfigPayload>.TryRead(payload, out var args, out _))
         {
-            ActionKind = ActionKind,
-            Mode = Mode,
-            Title = payload.Id.HasValue ? $"Update Email: {payload.Name}" : $"Create Email: {payload.Name}",
-            Summary = $"{(payload.Id.HasValue ? "Update" : "Create")} automated email '{payload.Name}' for topic '{payload.Topic}'.",
-            PayloadJson = payloadJson,
-            Preview = preview,
-            TargetIds = targetIds,
-            SnapshotHash = snapshotHash,
-            RequiresTypedConfirm = false,
-            RequiredPermissions = RequiredPermissions
-        };
+            return null;
+        }
 
-        return result;
+        if (!args.Value.Id.HasValue)
+        {
+            return McpProposalState.ForNew($"EmailConfiguration: {args.Value.Name}");
+        }
+
+        var existing = await emailConfigurationService.GetByIdAsync(args.Value.Id.Value, ct);
+        return existing == null
+            ? null
+            : McpProposalState.ForExisting(
+                $"EmailConfiguration: {existing.Name}",
+                McpProposalJson.ToObject(ToPayload(existing)));
+    }
+
+    private string? CheckTemplate(EmailConfigPayload payload, bool usesCustomCopy, List<string> warnings)
+    {
+        if (usesCustomCopy && string.IsNullOrWhiteSpace(payload.TemplatePath))
+        {
+            return null;
+        }
+
+        if (!IsSafeTemplatePathSyntax(payload.TemplatePath))
+        {
+            return $"Email template path {McpProposalText.Quote(payload.TemplatePath)} contains invalid path characters or traversal segments.";
+        }
+
+        if (!templateDiscovery.TemplateExists(payload.TemplatePath))
+        {
+            if (templateDiscovery.GetAvailableTemplates().Count > 0)
+            {
+                return $"Email template {McpProposalText.Quote(payload.TemplatePath)} was not found. Call list_email_topics_and_templates to inspect valid templates.";
+            }
+
+            warnings.Add($"Template {McpProposalText.Quote(payload.TemplatePath)} could not be verified on disk in this environment.");
+            return null;
+        }
+
+        var templateInfo = templateDiscovery.GetTemplate(payload.TemplatePath);
+        if (templateInfo?.CompatibleTopics is { Count: > 0 } &&
+            !templateInfo.CompatibleTopics.Contains(payload.Topic, StringComparer.OrdinalIgnoreCase))
+        {
+            warnings.Add($"Template {McpProposalText.Quote(payload.TemplatePath)} expects model {McpProposalText.Quote(templateInfo.ModelTypeName)}, which may not match topic {McpProposalText.Quote(payload.Topic)}.");
+        }
+
+        return null;
     }
 
     public async Task<string> ComputeSnapshotHashAsync(
@@ -239,7 +203,7 @@ public class EmailConfigurationProposalHandler(
                     existing.Enabled,
                     existing.DateModified
                 };
-            var canonical = JsonSerializer.Serialize(snapshotObj, JsonOptions);
+            var canonical = JsonSerializer.Serialize(snapshotObj);
             return McpCryptoHelper.ComputeSha256Hex(canonical);
         }
 
@@ -249,7 +213,7 @@ public class EmailConfigurationProposalHandler(
         {
             topic,
             ids = forTopic.OrderBy(x => x.Id).Select(x => x.Id).ToList()
-        }, JsonOptions));
+        }));
     }
 
     public async Task<CrudResult<object>> ExecuteAsync(
@@ -257,50 +221,32 @@ public class EmailConfigurationProposalHandler(
         McpProposalExecuteContext context,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<object>();
-        var payload = JsonSerializer.Deserialize<EmailConfigPayload>(proposal.PayloadJson ?? "{}", JsonOptions);
-        if (payload == null)
+        using var payloadDoc = JsonDocument.Parse(proposal.PayloadJson ?? "{}");
+        if (!McpProposalArguments<EmailConfigPayload>.TryRead(payloadDoc.RootElement, out var args, out var error))
         {
-            result.AddErrorMessage("Invalid email configuration payload.");
-            return result;
+            return McpProposalResult.NotApplied(error);
         }
 
+        var payload = args.Value;
         if (payload.Id.HasValue)
         {
-            var upd = await emailConfigurationService.UpdateAsync(new UpdateEmailConfigurationParameters
+            var existing = await emailConfigurationService.GetByIdAsync(payload.Id.Value, ct);
+            if (existing == null)
             {
-                Id = payload.Id.Value,
-                Name = payload.Name,
-                Topic = payload.Topic,
-                TemplatePath = payload.TemplatePath,
-                ToExpression = payload.ToExpression,
-                SubjectExpression = payload.SubjectExpression,
-                Enabled = payload.Enabled,
-                CcExpression = payload.CcExpression,
-                BccExpression = payload.BccExpression,
-                FromExpression = payload.FromExpression,
-                ReplyToExpression = payload.ReplyToExpression,
-                Description = payload.Description,
-                AttachmentAliases = payload.AttachmentAliases
-            }, ct);
-
-            if (!upd.Success || upd.ResultObject == null)
-            {
-                foreach (var msg in upd.Messages)
-                {
-                    result.Messages.Add(msg);
-                }
-
-                if (result.Success)
-                {
-                    result.AddErrorMessage("Failed to update email configuration.");
-                }
-
-                return result;
+                return McpProposalResult.NotApplied($"Email configuration '{payload.Id}' was not found.");
             }
 
-            result.ResultObject = new { id = upd.ResultObject.Id, name = upd.ResultObject.Name, topic = upd.ResultObject.Topic, enabled = upd.ResultObject.Enabled };
-            return result;
+            // The service replaces the whole record, so everything the payload does not name goes back unchanged.
+            var update = McpProposalJson.Overlay(ToUpdate(existing), args.ToChangePayload());
+            var checkedValues = context.CheckedState?.Current;
+            var before = McpProposalJson.ToObject(ToUpdate(existing));
+            update.CheckBeforeSave = now =>
+                McpProposalSaveGuard.FindChange(checkedValues, McpProposalJson.ToObject(ToPayload(now))) ??
+                McpProposalSaveGuard.FindChange(before, McpProposalJson.ToObject(ToUpdate(now)));
+            var upd = await emailConfigurationService.UpdateAsync(update, ct);
+            return upd.Success && upd.ResultObject != null
+                ? McpProposalResult.Applied(ToOutput(upd.ResultObject))
+                : McpProposalResult.NotApplied(upd, "Failed to update email configuration.");
         }
 
         var create = await emailConfigurationService.CreateAsync(new CreateEmailConfigurationParameters
@@ -319,42 +265,59 @@ public class EmailConfigurationProposalHandler(
             AttachmentAliases = payload.AttachmentAliases
         }, ct);
 
-        if (!create.Success || create.ResultObject == null)
-        {
-            foreach (var msg in create.Messages)
-            {
-                result.Messages.Add(msg);
-            }
-
-            if (result.Success)
-            {
-                result.AddErrorMessage("Failed to create email configuration.");
-            }
-
-            return result;
-        }
-
-        result.ResultObject = new { id = create.ResultObject.Id, name = create.ResultObject.Name, topic = create.ResultObject.Topic, enabled = create.ResultObject.Enabled };
-        return result;
+        return create.Success && create.ResultObject != null
+            ? McpProposalResult.Applied(ToOutput(create.ResultObject))
+            : McpProposalResult.NotApplied(create, "Failed to create email configuration.");
     }
 
-    private static bool HasJsonProperty(JsonElement obj, string name)
+    private static object ToOutput(EmailConfiguration email) => new
     {
-        if (obj.ValueKind != JsonValueKind.Object)
-        {
-            return false;
-        }
+        id = email.Id,
+        name = email.Name,
+        topic = email.Topic,
+        enabled = email.Enabled
+    };
 
-        foreach (var prop in obj.EnumerateObject())
-        {
-            if (string.Equals(prop.Name, name, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
+    private static UpdateEmailConfigurationParameters ToUpdate(EmailConfiguration email) => new()
+    {
+        Id = email.Id,
+        Name = email.Name,
+        Topic = email.Topic,
+        TemplatePath = email.TemplatePath,
+        ToExpression = email.ToExpression,
+        SubjectExpression = email.SubjectExpression,
+        Enabled = email.Enabled,
+        CcExpression = email.CcExpression,
+        BccExpression = email.BccExpression,
+        FromExpression = email.FromExpression,
+        ReplyToExpression = email.ReplyToExpression,
+        Description = email.Description,
+        AttachmentAliases = email.AttachmentAliases.ToList(),
+        UseCustomCopy = email.UseCustomCopy,
+        HeadingExpression = email.HeadingExpression,
+        BodyContent = email.BodyContent,
+        CtaLabelExpression = email.CtaLabelExpression,
+        CtaUrlExpression = email.CtaUrlExpression,
+        FooterCopyExpression = email.FooterCopyExpression,
+        IncludeOrderSummary = email.IncludeOrderSummary
+    };
 
-        return false;
-    }
+    private static EmailConfigPayload ToPayload(EmailConfiguration email) => new()
+    {
+        Id = email.Id,
+        Name = email.Name,
+        Topic = email.Topic,
+        TemplatePath = email.TemplatePath,
+        ToExpression = email.ToExpression,
+        SubjectExpression = email.SubjectExpression,
+        Enabled = email.Enabled,
+        CcExpression = email.CcExpression,
+        BccExpression = email.BccExpression,
+        FromExpression = email.FromExpression,
+        ReplyToExpression = email.ReplyToExpression,
+        Description = email.Description,
+        AttachmentAliases = email.AttachmentAliases.ToList()
+    };
 
     private static bool IsSafeTemplatePathSyntax(string templatePath)
     {

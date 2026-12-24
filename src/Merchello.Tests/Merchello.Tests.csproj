@@ -24,6 +24,8 @@
     <PackageReference Include="Shouldly" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
     <PackageReference Include="Umbraco.Cms.Persistence.EFCore.Sqlite" />
+    <!-- Only the test site on SQL Server needs it, so it is not in Directory.Packages.props -->
+    <PackageReference Include="Umbraco.Cms.Persistence.EFCore.SqlServer" VersionOverride="$(UmbracoCmsPackageVersion)" />
     <PackageReference Include="Umbraco.Cms.Persistence.Sqlite" />
     <PackageReference Include="Umbraco.Cms.Persistence.SqlServer" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />

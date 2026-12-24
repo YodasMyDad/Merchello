@@ -166,6 +166,9 @@ public class McpOnboardingWorkflowTests : IClassFixture<ServiceTestFixture>
             .Setup(x => x.GetActiveProviderAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync((RegisteredTaxProvider?)null);
         _taxProviderManagerMock
+            .Setup(x => x.GetProvidersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+        _taxProviderManagerMock
             .Setup(x => x.SetActiveProviderAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
         _taxProviderManagerMock

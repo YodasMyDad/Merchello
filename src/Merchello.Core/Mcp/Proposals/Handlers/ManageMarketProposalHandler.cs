@@ -1,25 +1,17 @@
 using System.Text.Json;
-using System.Text.Json.Serialization;
+using System.Text.Json.Nodes;
 using Merchello.Core.Authorization;
 using Merchello.Core.Markets.Dtos;
 using Merchello.Core.Markets.Models;
 using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
-using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 
 namespace Merchello.Core.Mcp.Proposals.Handlers;
 
 public class ManageMarketProposalHandler(IMarketService marketService) : IMcpProposalHandler
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        Converters = { new JsonStringEnumConverter() }
-    };
-
     public McpActionKind ActionKind => McpActionKind.ManageMarket;
 
     public McpProposalMode Mode => McpProposalMode.DirectExecute;
@@ -35,234 +27,134 @@ public class ManageMarketProposalHandler(IMarketService marketService) : IMcpPro
         JsonElement arguments,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<McpStagedProposalData>();
-        MarketPayload? payload;
-        try
+        if (!McpProposalArguments<MarketPayload>.TryRead(arguments, out var args, out var error))
         {
-            payload = arguments.ValueKind == JsonValueKind.Object
-                ? JsonSerializer.Deserialize<MarketPayload>(arguments.GetRawText(), JsonOptions)
-                : null;
-        }
-        catch (JsonException ex)
-        {
-            result.AddErrorMessage($"Invalid market arguments: {ex.Message}");
-            return result;
+            return McpProposalResult.Rejected(error);
         }
 
-        if (payload == null)
+        var payload = args.Value;
+        if (payload.Id == Guid.Empty)
         {
-            result.AddErrorMessage("Market arguments are required.");
-            return result;
+            return McpProposalResult.Rejected("id must be a valid non-empty market UUID.");
         }
 
-        if (payload.Id.HasValue && payload.Id.Value == Guid.Empty)
-        {
-            result.AddErrorMessage("id must be a valid non-empty market UUID.");
-            return result;
-        }
-
-        var hasCurrencyProp = HasJsonProperty(arguments, "currencyCode", out var currencyEl);
-        var hasDefaultCultureProp = HasJsonProperty(arguments, "defaultCulture", out _);
-        var hasPricesIncludeTaxProp = HasJsonProperty(arguments, "pricesIncludeTax", out _);
-        var hasShippingPricesIncludeTaxProp = HasJsonProperty(arguments, "shippingPricesIncludeTax", out _);
-        var hasCountryCodesProp = HasJsonProperty(arguments, "countryCodes", out var countryCodesEl);
-
-        List<string>? normalizedRequestedCountries = null;
-        if (hasCountryCodesProp && countryCodesEl.ValueKind != JsonValueKind.Null)
-        {
-            var rawCodes = payload.CountryCodes ?? [];
-            normalizedRequestedCountries = [];
-            foreach (var rawCode in rawCodes)
-            {
-                if (!TryNormalizeIsoCountryCode(rawCode, out var normalizedCountry))
-                {
-                    result.AddErrorMessage($"Invalid country code '{rawCode}'. Country codes must be 2-letter ISO 3166-1 alpha-2 codes (e.g. US, GB, DE).");
-                    return result;
-                }
-
-                normalizedRequestedCountries.Add(normalizedCountry);
-            }
-
-            normalizedRequestedCountries = normalizedRequestedCountries
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(c => c, StringComparer.Ordinal)
-                .ToList();
-        }
-
-        string resolvedName;
-        string resolvedCurrencyCode;
-        string? resolvedDefaultCulture;
-        bool? resolvedPricesIncludeTax;
-        bool? resolvedShippingPricesIncludeTax;
-        decimal resolvedPercentageAdjustment;
-        MarketRoundingRule resolvedRoundingRule;
-        bool resolvedIsDefault;
-        bool resolvedIsActive;
-        int resolvedSortOrder;
-        List<string> resolvedCountryCodes;
-
-        var targetIds = new List<string>();
-        var changes = new List<McpProposalChangeItem>();
         Market? existing = null;
-
         if (payload.Id.HasValue)
         {
             existing = await marketService.GetMarketByIdAsync(payload.Id.Value, ct);
             if (existing == null)
             {
-                result.AddErrorMessage($"Market '{payload.Id}' was not found.");
-                return result;
+                return McpProposalResult.Rejected($"Market '{payload.Id}' was not found.");
             }
 
-            resolvedName = string.IsNullOrWhiteSpace(payload.Name)
-                ? existing.Name
-                : payload.Name.Trim();
-
-            if (hasCurrencyProp && currencyEl.ValueKind != JsonValueKind.Null)
+            var cannotBeCleared = args.FirstNull(
+                "name", "currencyCode", "percentageAdjustment", "roundingRule", "isDefault", "isActive", "sortOrder");
+            if (cannotBeCleared != null)
             {
-                if (!TryNormalizeIsoCurrencyCode(payload.CurrencyCode, out var normalizedCurrency))
-                {
-                    result.AddErrorMessage("A valid 3-letter ISO currencyCode is required (e.g. USD, EUR, GBP).");
-                    return result;
-                }
-                resolvedCurrencyCode = normalizedCurrency;
-            }
-            else
-            {
-                resolvedCurrencyCode = existing.CurrencyCode;
+                return McpProposalResult.Rejected($"{cannotBeCleared} cannot be cleared. Leave it out to keep its value.");
             }
 
-            resolvedDefaultCulture = hasDefaultCultureProp
-                ? (string.IsNullOrWhiteSpace(payload.DefaultCulture) ? null : payload.DefaultCulture.Trim())
-                : existing.DefaultCulture;
-            resolvedPricesIncludeTax = hasPricesIncludeTaxProp ? payload.PricesIncludeTax : existing.PricesIncludeTax;
-            resolvedShippingPricesIncludeTax = hasShippingPricesIncludeTaxProp ? payload.ShippingPricesIncludeTax : existing.ShippingPricesIncludeTax;
-            resolvedPercentageAdjustment = payload.PercentageAdjustment ?? existing.PercentageAdjustment;
-            resolvedRoundingRule = payload.RoundingRule ?? existing.RoundingRule;
-            resolvedIsDefault = payload.IsDefault ?? existing.IsDefault;
-            resolvedIsActive = payload.IsActive ?? existing.IsActive;
-            resolvedSortOrder = payload.SortOrder ?? existing.SortOrder;
-            resolvedCountryCodes = normalizedRequestedCountries
-                ?? (existing.Countries ?? [])
-                    .Select(c => c.CountryCode.Trim().ToUpperInvariant())
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .OrderBy(c => c, StringComparer.Ordinal)
-                    .ToList();
-
-            targetIds.Add($"market:{existing.Id:D}");
-
-            void AddUpdateDiff(string field, string? oldVal, string? newVal)
+            if (args.Has("alias") && payload.Alias != existing.Alias)
             {
-                if (string.Equals(oldVal, newVal, StringComparison.Ordinal))
-                {
-                    return;
-                }
-
-                changes.Add(new McpProposalChangeItem
-                {
-                    Entity = "Market",
-                    Field = field,
-                    Operation = "update",
-                    OldValue = oldVal,
-                    NewValue = newVal
-                });
-            }
-
-            var existingCountries = string.Join(",", (existing.Countries ?? [])
-                .Select(c => c.CountryCode.Trim().ToUpperInvariant())
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(c => c, StringComparer.Ordinal));
-            var newCountries = string.Join(",", resolvedCountryCodes);
-
-            AddUpdateDiff("Name", existing.Name, resolvedName);
-            AddUpdateDiff("CurrencyCode", existing.CurrencyCode, resolvedCurrencyCode);
-            AddUpdateDiff("DefaultCulture", existing.DefaultCulture ?? "(none)", resolvedDefaultCulture ?? "(none)");
-            AddUpdateDiff("PricesIncludeTax", FormatNullableBool(existing.PricesIncludeTax), FormatNullableBool(resolvedPricesIncludeTax));
-            AddUpdateDiff("ShippingPricesIncludeTax", FormatNullableBool(existing.ShippingPricesIncludeTax), FormatNullableBool(resolvedShippingPricesIncludeTax));
-            AddUpdateDiff("PercentageAdjustment", $"{existing.PercentageAdjustment}%", $"{resolvedPercentageAdjustment}%");
-            AddUpdateDiff("RoundingRule", existing.RoundingRule.ToString(), resolvedRoundingRule.ToString());
-            AddUpdateDiff("IsDefault", existing.IsDefault.ToString(), resolvedIsDefault.ToString());
-            AddUpdateDiff("IsActive", existing.IsActive.ToString(), resolvedIsActive.ToString());
-            AddUpdateDiff("SortOrder", existing.SortOrder.ToString(), resolvedSortOrder.ToString());
-            AddUpdateDiff("CountryCodes", $"[{existingCountries}]", $"[{newCountries}]");
-
-            if (changes.Count == 0)
-            {
-                result.AddErrorMessage("No market changes were detected compared to the current saved values.");
-                return result;
+                return McpProposalResult.Rejected("The alias of an existing market cannot be changed.");
             }
         }
         else
         {
             if (string.IsNullOrWhiteSpace(payload.Name))
             {
-                result.AddErrorMessage("name is required.");
-                return result;
+                return McpProposalResult.Rejected("name is required.");
             }
 
-            if (!TryNormalizeIsoCurrencyCode(payload.CurrencyCode, out var normalizedCurrency))
-            {
-                result.AddErrorMessage("A valid 3-letter ISO currencyCode is required (e.g. USD, EUR, GBP).");
-                return result;
-            }
-
-            resolvedName = payload.Name.Trim();
-            resolvedCurrencyCode = normalizedCurrency;
-            resolvedDefaultCulture = string.IsNullOrWhiteSpace(payload.DefaultCulture) ? null : payload.DefaultCulture.Trim();
-            resolvedPricesIncludeTax = payload.PricesIncludeTax;
-            resolvedShippingPricesIncludeTax = payload.ShippingPricesIncludeTax;
-            resolvedPercentageAdjustment = payload.PercentageAdjustment ?? 0m;
-            resolvedRoundingRule = payload.RoundingRule ?? MarketRoundingRule.None;
-            resolvedIsDefault = payload.IsDefault ?? false;
-            resolvedIsActive = payload.IsActive ?? true;
-            resolvedSortOrder = payload.SortOrder ?? 0;
-            resolvedCountryCodes = normalizedRequestedCountries ?? [];
-
-            changes.Add(new McpProposalChangeItem
-            {
-                Entity = "Market",
-                Field = resolvedName,
-                Operation = "create",
-                NewValue = $"{resolvedName} ({resolvedCurrencyCode}, Countries=[{string.Join(",", resolvedCountryCodes)}], Culture={resolvedDefaultCulture ?? "(inherit)"}, PricesIncTax={FormatNullableBool(resolvedPricesIncludeTax)}, ShipIncTax={FormatNullableBool(resolvedShippingPricesIncludeTax)}, Adj={resolvedPercentageAdjustment}%, Rounding={resolvedRoundingRule}, Default={resolvedIsDefault}, Active={resolvedIsActive}, SortOrder={resolvedSortOrder})"
-            });
+            payload.PercentageAdjustment ??= 0m;
+            payload.RoundingRule ??= MarketRoundingRule.None;
+            payload.IsDefault ??= false;
+            payload.IsActive ??= true;
+            payload.SortOrder ??= 0;
         }
 
-        var mergedPayload = new MarketPayload
+        if (existing == null || args.Has("currencyCode"))
         {
-            Id = payload.Id,
-            Name = resolvedName,
-            Alias = payload.Alias?.Trim(),
-            CurrencyCode = resolvedCurrencyCode,
-            DefaultCulture = resolvedDefaultCulture,
-            PricesIncludeTax = resolvedPricesIncludeTax,
-            ShippingPricesIncludeTax = resolvedShippingPricesIncludeTax,
-            PercentageAdjustment = resolvedPercentageAdjustment,
-            RoundingRule = resolvedRoundingRule,
-            IsDefault = resolvedIsDefault,
-            IsActive = resolvedIsActive,
-            SortOrder = resolvedSortOrder,
-            CountryCodes = resolvedCountryCodes
-        };
+            if (!TryNormalizeIsoCurrencyCode(payload.CurrencyCode, out var currencyCode))
+            {
+                return McpProposalResult.Rejected("A valid 3-letter ISO currencyCode is required (e.g. USD, EUR, GBP).");
+            }
 
-        var payloadJson = JsonSerializer.Serialize(mergedPayload, JsonOptions);
+            payload.CurrencyCode = currencyCode;
+        }
+
+        if (payload.CountryCodes != null)
+        {
+            var countryCodes = new List<string>();
+            foreach (var rawCode in payload.CountryCodes)
+            {
+                if (!TryNormalizeIsoCountryCode(rawCode, out var countryCode))
+                {
+                    return McpProposalResult.Rejected($"Invalid country code {McpProposalText.Quote(rawCode)}. Country codes must be 2-letter ISO 3166-1 alpha-2 codes (e.g. US, GB, DE).");
+                }
+
+                countryCodes.Add(countryCode);
+            }
+
+            payload.CountryCodes = SortCountryCodes(countryCodes);
+        }
+
+        var name = existing?.Name ?? payload.Name;
+        IReadOnlyList<string> targetIds = existing != null ? [$"market:{existing.Id:D}"] : [];
+        var payloadJson = McpProposalJson.Serialize(existing != null ? args.ToChangePayload() : args.ToCreatePayload());
         using var payloadDoc = JsonDocument.Parse(payloadJson);
-        var snapshotHash = await ComputeSnapshotHashAsync(payloadDoc.RootElement, targetIds, ct);
 
-        result.ResultObject = new McpStagedProposalData
+        return new CrudResult<McpStagedProposalData>
         {
-            ActionKind = ActionKind,
-            Mode = Mode,
-            Title = existing != null ? $"Update Market: {resolvedName}" : $"Create Market: {resolvedName}",
-            Summary = $"{(existing != null ? "Update" : "Create")} market '{resolvedName}' ({resolvedCurrencyCode}, {resolvedCountryCodes.Count} country code(s)).",
-            PayloadJson = payloadJson,
-            Preview = new McpProposalPreview { Changes = changes, AffectedCount = 1 },
-            TargetIds = targetIds,
-            SnapshotHash = snapshotHash,
-            RequiresTypedConfirm = false,
-            RequiredPermissions = RequiredPermissions
+            ResultObject = new McpStagedProposalData
+            {
+                ActionKind = ActionKind,
+                Mode = Mode,
+                Title = existing != null ? $"Update Market: {McpProposalText.Quote(name)}" : $"Create Market: {McpProposalText.Quote(name)}",
+                Summary = $"{(existing != null ? "Update" : "Create")} market {McpProposalText.Quote(name)}.",
+                PayloadJson = payloadJson,
+                Preview = new McpProposalPreview { Skipped = args.Ignored, AffectedCount = 1 },
+                TargetIds = targetIds,
+                SnapshotHash = await ComputeSnapshotHashAsync(payloadDoc.RootElement, targetIds, ct),
+                RequiresTypedConfirm = false,
+                RequiredPermissions = RequiredPermissions
+            }
         };
+    }
 
-        return result;
+    public async Task<McpProposalState?> ReadCurrentStateAsync(JsonElement payload, CancellationToken ct = default)
+    {
+        var change = payload.Deserialize<MarketPayload>(McpProposalJson.Options)!;
+        Market? existing = null;
+        if (change.Id.HasValue)
+        {
+            existing = await marketService.GetMarketByIdAsync(change.Id.Value, ct);
+            if (existing == null)
+            {
+                return null;
+            }
+        }
+
+        var effects = new List<McpProposalChangeItem>();
+        if (change.IsDefault == true && existing?.IsDefault != true)
+        {
+            var markets = await marketService.GetMarketsAsync(includeInactive: true, ct);
+            effects.AddRange(markets
+                .Where(m => m.IsDefault && m.Id != change.Id && (existing == null || m.StoreId == existing.StoreId))
+                .OrderBy(m => m.Id)
+                .Select(m => new McpProposalChangeItem
+                {
+                    Entity = $"Market: {m.Name}",
+                    Field = "IsDefault",
+                    OldValue = "true",
+                    NewValue = "false",
+                    Note = "Only one market can be the default."
+                }));
+        }
+
+        return existing == null
+            ? McpProposalState.ForNew($"Market: {change.Name}", effects)
+            : McpProposalState.ForExisting($"Market: {existing.Name}", McpProposalJson.ToObject(ToPayload(existing)), effects);
     }
 
     public async Task<string> ComputeSnapshotHashAsync(
@@ -292,13 +184,12 @@ public class ManageMarketProposalHandler(IMarketService marketService) : IMcpPro
                     countries = (existing.Countries ?? []).Select(c => c.CountryCode).OrderBy(c => c, StringComparer.Ordinal).ToList(),
                     existing.DateUpdatedUtc
                 };
-            return McpCryptoHelper.ComputeSha256Hex(JsonSerializer.Serialize(snap, JsonOptions));
+            return McpCryptoHelper.ComputeSha256Hex(JsonSerializer.Serialize(snap));
         }
 
         var all = await marketService.GetMarketsAsync(includeInactive: true, ct);
         return McpCryptoHelper.ComputeSha256Hex(JsonSerializer.Serialize(
-            all.OrderBy(m => m.Id).Select(m => new { m.Id, m.Alias, m.Name }).ToList(),
-            JsonOptions));
+            all.OrderBy(m => m.Id).Select(m => new { m.Id, m.Alias, m.Name }).ToList()));
     }
 
     public async Task<CrudResult<object>> ExecuteAsync(
@@ -306,33 +197,37 @@ public class ManageMarketProposalHandler(IMarketService marketService) : IMcpPro
         McpProposalExecuteContext context,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<object>();
-        var payload = JsonSerializer.Deserialize<MarketPayload>(proposal.PayloadJson ?? "{}", JsonOptions);
-        if (payload == null)
-        {
-            result.AddErrorMessage("Invalid market payload.");
-            return result;
-        }
-
-        var countryCodes = (payload.CountryCodes ?? []).Where(c => !string.IsNullOrWhiteSpace(c)).ToList();
+        var change = JsonNode.Parse(proposal.PayloadJson ?? "{}")!.AsObject();
+        var payload = McpProposalJson.Read<MarketPayload>(change);
 
         CrudResult<Market> op;
         if (payload.Id.HasValue)
         {
-            op = await marketService.UpdateMarketAsync(payload.Id.Value, new UpdateMarketDto
+            var existing = await marketService.GetMarketByIdAsync(payload.Id.Value, ct);
+            if (existing == null)
             {
-                Name = payload.Name ?? string.Empty,
-                CurrencyCode = payload.CurrencyCode ?? string.Empty,
-                DefaultCulture = payload.DefaultCulture,
-                PricesIncludeTax = payload.PricesIncludeTax,
-                ShippingPricesIncludeTax = payload.ShippingPricesIncludeTax,
-                PercentageAdjustment = payload.PercentageAdjustment ?? 0m,
-                RoundingRule = payload.RoundingRule ?? MarketRoundingRule.None,
-                IsDefault = payload.IsDefault ?? false,
-                IsActive = payload.IsActive ?? true,
-                SortOrder = payload.SortOrder ?? 0,
-                CountryCodes = countryCodes
-            }, ct);
+                return McpProposalResult.NotApplied($"Market '{payload.Id}' was not found.");
+            }
+
+            // The service replaces the whole market, so everything the payload does not name goes back unchanged.
+            var update = McpProposalJson.Overlay(
+                new UpdateMarketDto
+                {
+                    Name = existing.Name,
+                    CurrencyCode = existing.CurrencyCode,
+                    DefaultCulture = existing.DefaultCulture,
+                    PricesIncludeTax = existing.PricesIncludeTax,
+                    ShippingPricesIncludeTax = existing.ShippingPricesIncludeTax,
+                    PercentageAdjustment = existing.PercentageAdjustment,
+                    RoundingRule = existing.RoundingRule,
+                    IsDefault = existing.IsDefault,
+                    IsActive = existing.IsActive,
+                    SortOrder = existing.SortOrder,
+                    CountryCodes = existing.Countries.Select(c => c.CountryCode).ToList()
+                },
+                change);
+            update.CountryCodes ??= [];
+            op = await marketService.UpdateMarketAsync(payload.Id.Value, update, ct);
         }
         else
         {
@@ -349,44 +244,44 @@ public class ManageMarketProposalHandler(IMarketService marketService) : IMcpPro
                 IsDefault = payload.IsDefault ?? false,
                 IsActive = payload.IsActive ?? true,
                 SortOrder = payload.SortOrder ?? 0,
-                CountryCodes = countryCodes
+                CountryCodes = payload.CountryCodes ?? []
             }, ct);
         }
 
-        if (!op.Success || op.ResultObject == null)
-        {
-            foreach (var msg in op.Messages) result.Messages.Add(msg);
-            if (result.Success) result.AddErrorMessage("Market operation failed.");
-            return result;
-        }
-
-        result.ResultObject = new
-        {
-            id = op.ResultObject.Id,
-            name = op.ResultObject.Name,
-            alias = op.ResultObject.Alias,
-            currencyCode = op.ResultObject.CurrencyCode
-        };
-        return result;
-    }
-
-    private static bool HasJsonProperty(JsonElement element, string propertyName, out JsonElement value)
-    {
-        if (element.ValueKind == JsonValueKind.Object)
-        {
-            foreach (var prop in element.EnumerateObject())
+        return op.Success && op.ResultObject != null
+            ? McpProposalResult.Applied(new
             {
-                if (string.Equals(prop.Name, propertyName, StringComparison.OrdinalIgnoreCase))
-                {
-                    value = prop.Value;
-                    return true;
-                }
-            }
-        }
-
-        value = default;
-        return false;
+                id = op.ResultObject.Id,
+                name = op.ResultObject.Name,
+                alias = op.ResultObject.Alias,
+                currencyCode = op.ResultObject.CurrencyCode
+            })
+            : McpProposalResult.NotApplied(op, "Market operation failed.");
     }
+
+    private static MarketPayload ToPayload(Market market) => new()
+    {
+        Id = market.Id,
+        Name = market.Name,
+        Alias = market.Alias,
+        CurrencyCode = market.CurrencyCode,
+        DefaultCulture = market.DefaultCulture,
+        PricesIncludeTax = market.PricesIncludeTax,
+        ShippingPricesIncludeTax = market.ShippingPricesIncludeTax,
+        PercentageAdjustment = market.PercentageAdjustment,
+        RoundingRule = market.RoundingRule,
+        IsDefault = market.IsDefault,
+        IsActive = market.IsActive,
+        SortOrder = market.SortOrder,
+        CountryCodes = SortCountryCodes(market.Countries.Select(c => c.CountryCode))
+    };
+
+    private static List<string> SortCountryCodes(IEnumerable<string> countryCodes) =>
+        countryCodes
+            .Select(c => c.Trim().ToUpperInvariant())
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .ToList();
 
     private static bool TryNormalizeIsoCurrencyCode(string? raw, out string normalized)
     {
@@ -423,9 +318,6 @@ public class ManageMarketProposalHandler(IMarketService marketService) : IMcpPro
         normalized = trimmed.ToUpperInvariant();
         return true;
     }
-
-    private static string FormatNullableBool(bool? value) =>
-        value.HasValue ? value.Value.ToString() : "(inherit)";
 
     private sealed class MarketPayload
     {

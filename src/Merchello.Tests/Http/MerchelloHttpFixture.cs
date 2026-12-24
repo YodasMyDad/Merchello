@@ -33,8 +33,11 @@ namespace Merchello.Tests.Http;
 
 /// <summary>
 /// A real Umbraco site with Merchello, running inside the test process: same start-up as <c>Merchello.Site</c>, a new
-/// SQLite database, real migrations, routing, authentication, CSRF checks and JSON. Requests go through
+/// database, real migrations, routing, authentication, CSRF checks and JSON. Requests go through
 /// <see cref="TestServer"/>, so no port is opened. Starting it takes a few seconds, once per test run.
+/// <para>
+/// The database is SQLite, or SQL Server when <see cref="ServiceTestFixture.DatabaseVariable"/> says so.
+/// </para>
 /// <para>
 /// The background jobs of Umbraco and Merchello do not run here: they would write to the database at moments no test
 /// can predict (see <see cref="OneAtATime"/>).
@@ -50,6 +53,7 @@ public sealed class MerchelloHttpFixture : IAsyncLifetime
         Path.GetTempPath(),
         FolderPrefix + TestDatabaseName.Create(Process.GetCurrentProcess())[TestDatabaseName.Prefix.Length..]);
     private WebApplication? _app;
+    private string? _sqlServerConnectionString;
 
     public IServiceProvider Services => (_app ?? throw new InvalidOperationException("The site has not started.")).Services;
 
@@ -62,8 +66,15 @@ public sealed class MerchelloHttpFixture : IAsyncLifetime
         Directory.CreateDirectory(Path.GetDirectoryName(databasePath)!);
         Directory.CreateDirectory(Path.Combine(_contentRoot, "wwwroot"));
         Directory.CreateDirectory(Path.Combine(_contentRoot, "Views"));
-        // Umbraco waits five seconds for a database file that does not exist yet. An empty file is a valid empty database.
-        await File.WriteAllBytesAsync(databasePath, []);
+        if (ServiceTestFixture.UsesSqlServer)
+        {
+            _sqlServerConnectionString = SqlServerTestServer.CreateDatabase();
+        }
+        else
+        {
+            // Umbraco waits five seconds for a database file that does not exist yet. An empty file is a valid empty database.
+            await File.WriteAllBytesAsync(databasePath, []);
+        }
 
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -76,8 +87,9 @@ public sealed class MerchelloHttpFixture : IAsyncLifetime
         builder.Configuration.Sources.Clear();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["ConnectionStrings:umbracoDbDSN"] = $"Data Source={databasePath};Cache=Private;Foreign Keys=True;Pooling=True",
-            ["ConnectionStrings:umbracoDbDSN_ProviderName"] = "Microsoft.Data.Sqlite",
+            ["ConnectionStrings:umbracoDbDSN"] =
+                _sqlServerConnectionString ?? $"Data Source={databasePath};Cache=Private;Foreign Keys=True;Pooling=True",
+            ["ConnectionStrings:umbracoDbDSN_ProviderName"] = _sqlServerConnectionString != null ? "Microsoft.Data.SqlClient" : "Microsoft.Data.Sqlite",
             ["Umbraco:CMS:Global:Id"] = Guid.NewGuid().ToString(),
             ["Umbraco:CMS:Global:UseHttps"] = "true",
             ["Umbraco:CMS:ModelsBuilder:ModelsMode"] = "Nothing",
@@ -91,7 +103,8 @@ public sealed class MerchelloHttpFixture : IAsyncLifetime
             ["Umbraco:CMS:TypeFinder:AdditionalEntryAssemblies:0"] = "Merchello",
             ["Umbraco:CMS:TypeFinder:AdditionalEntryAssemblies:1"] = "Umbraco.Cms.Persistence.Sqlite",
             ["Umbraco:CMS:TypeFinder:AdditionalEntryAssemblies:2"] = "Umbraco.Cms.Persistence.EFCore.Sqlite",
-            ["Umbraco:CMS:TypeFinder:AdditionalEntryAssemblies:3"] = "Umbraco.Cms.Persistence.SqlServer"
+            ["Umbraco:CMS:TypeFinder:AdditionalEntryAssemblies:3"] = "Umbraco.Cms.Persistence.SqlServer",
+            ["Umbraco:CMS:TypeFinder:AdditionalEntryAssemblies:4"] = "Umbraco.Cms.Persistence.EFCore.SqlServer"
         });
         builder.WebHost.UseTestServer();
         builder.CreateUmbracoBuilder().AddBackOffice().AddWebsite().AddComposers().AddMerchello().Build();
@@ -196,6 +209,10 @@ public sealed class MerchelloHttpFixture : IAsyncLifetime
             await Log.CloseAndFlushAsync();
             SqliteConnection.ClearAllPools();
             DeleteFolder(_contentRoot);
+            if (_sqlServerConnectionString != null)
+            {
+                SqlServerTestServer.DropDatabase(_sqlServerConnectionString);
+            }
         }
     }
 

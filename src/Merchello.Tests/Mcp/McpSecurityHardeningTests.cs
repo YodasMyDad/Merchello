@@ -1690,6 +1690,11 @@ public class McpSecurityHardeningTests : IClassFixture<ServiceTestFixture>
         public bool RequiresTypedConfirm => requiresTypedConfirm;
         public string? BuildConfirmationPhrase(McpProposalPreview preview) => phrase;
 
+        public Task<McpProposalState?> ReadCurrentStateAsync(JsonElement payload, CancellationToken ct = default) =>
+            Task.FromResult<McpProposalState?>(McpProposalState.ForNew(
+                "Test",
+                [new McpProposalChangeItem { Entity = "Test", Field = "Value", OldValue = "A", NewValue = "B" }]));
+
         public Task<CrudResult<McpStagedProposalData>> StageAsync(
             McpProposalStageContext context,
             JsonElement arguments,
@@ -1706,8 +1711,7 @@ public class McpSecurityHardeningTests : IClassFixture<ServiceTestFixture>
                     PayloadJson = arguments.GetRawText(),
                     Preview = new McpProposalPreview
                     {
-                        AffectedCount = affectedCount,
-                        Changes = [new McpProposalChangeItem { Entity = "Test", Field = "Value", OldValue = "A", NewValue = "B" }]
+                        AffectedCount = affectedCount
                     },
                     TargetIds = ["target-1"],
                     SnapshotHash = CurrentSnapshotHash,

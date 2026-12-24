@@ -885,19 +885,17 @@ public class ProductService(
             }
 
             // Check if current default is available
-            if (IsVariantAvailable(currentDefault, currentDefault.ProductRoot.ProductRootWarehouses))
+            var warehouseIds = currentDefault.ProductRoot.ProductRootWarehouses.Select(w => w.WarehouseId).ToHashSet();
+            var nowUtc = DateTime.UtcNow;
+            var candidates = variants.Select(v => DefaultVariantCandidate.From(v, nowUtc)).ToList();
+            if (candidates.First(c => c.Id == currentDefault.Id).CanBeBought(warehouseIds))
             {
                 result.ResultObject = true;
                 return false;
             }
 
-            // Find cheapest available variant using active effective sale price
-            var nowUtc = DateTime.UtcNow;
-            var newDefault = variants
-                .Where(v => v.Id != currentDefault.Id && IsVariantAvailable(v, v.ProductRoot.ProductRootWarehouses))
-                .OrderBy(v => v.GetEffectiveSalePricing(nowUtc).EffectivePrice)
-                .FirstOrDefault();
-
+            var replacement = DefaultVariantCandidate.FindReplacement(candidates, warehouseIds);
+            var newDefault = variants.FirstOrDefault(v => v.Id == replacement?.Id);
             if (newDefault == null)
             {
                 // No available variants - keep current default
@@ -926,29 +924,16 @@ public class ProductService(
     }
 
     /// <summary>
-    /// Checks if a variant can be bought, based on its availability flags and the stock checkout would find: one of the
-    /// product's warehouses must be untracked, or have stock or backorder capacity.
+    /// Checks if a variant can be bought (see <see cref="DefaultVariantCandidate.CanBeBought"/>).
     /// </summary>
-    private static bool IsVariantAvailable(Product variant, ICollection<ProductRootWarehouse> rootWarehouses)
-    {
-        if (!variant.AvailableForPurchase || !variant.CanPurchase)
-            return false;
-
-        if (SellsWithoutOwnStock(variant) || (rootWarehouses.Count == 0 && variant.ProductWarehouses is not { Count: > 0 }))
-            return true;
-
-        return (variant.ProductWarehouses ?? []).Any(pw =>
-            (rootWarehouses.Count == 0 || rootWarehouses.Any(rw => rw.WarehouseId == pw.WarehouseId)) &&
-            (!pw.TrackStock ||
-             pw.Stock - pw.ReservedStock > 0 ||
-             (pw.AllowBackorder && (!pw.BackorderLimit.HasValue || (long)pw.Stock + pw.BackorderLimit.Value - pw.ReservedStock > 0))));
-    }
+    private static bool IsVariantAvailable(Product variant, ICollection<ProductRootWarehouse> rootWarehouses) =>
+        DefaultVariantCandidate.From(variant, DateTime.UtcNow).CanBeBought(rootWarehouses.Select(w => w.WarehouseId).ToHashSet());
 
     /// <summary>
     /// Digital products need no stock, and a bundle that is exploded into its components sells from their stock.
     /// Keep in line with the stock filter in <see cref="BuildBaseProductQuery"/>.
     /// </summary>
-    private static bool SellsWithoutOwnStock(Product variant) =>
+    internal static bool SellsWithoutOwnStock(Product variant) =>
         variant.ProductRoot?.IsDigitalProduct == true ||
         (variant.IsBundle && variant.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents);
 
@@ -2678,6 +2663,11 @@ public class ProductService(
                 {
                     saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
+                        if (request.CheckBeforeSave != null)
+                        {
+                            await SqlServerRowLock.AcquireAsync<ProductRoot>(db, productRootId, cancellationToken);
+                        }
+
                         productRoot = await db.RootProducts
                         .Include(pr => pr.Collections)
                 .Include(pr => pr.ProductRootTags)
@@ -2691,6 +2681,12 @@ public class ProductService(
             if (productRoot == null)
             {
                 result.AddErrorMessage("Product root not found");
+                return false;
+            }
+
+            if (request.CheckBeforeSave?.Invoke(productRoot) is { } rootProblem)
+            {
+                result.AddErrorMessage(rootProblem);
                 return false;
             }
 
@@ -3254,12 +3250,23 @@ public class ProductService(
                     {
                         saveCompleted = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                         {
+                            if (request.CheckBeforeSave != null)
+                            {
+                                await SqlServerRowLock.AcquireAsync<Product>(db, variantId, cancellationToken);
+                            }
+
                             variant = await db.Products
                                 .FirstOrDefaultAsync(p => p.ProductRootId == productRootId && p.Id == variantId, cancellationToken);
 
                     if (variant == null)
                     {
                         result.AddErrorMessage("Variant not found");
+                        return false;
+                    }
+
+                    if (request.CheckBeforeSave?.Invoke(variant) is { } variantProblem)
+                    {
+                        result.AddErrorMessage(variantProblem);
                         return false;
                     }
 

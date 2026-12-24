@@ -50,6 +50,7 @@ public static class McpCryptoHelper
         return Convert.ToHexStringLower(hash);
     }
 
+    [Obsolete("This hash has no key, so every IPv4 address can be tried against it. Use IMcpIpHasher.")]
     public static string? HashIpAddress(string? ipAddress)
     {
         if (string.IsNullOrWhiteSpace(ipAddress))

@@ -409,13 +409,25 @@ public class EmailConfigurationService(
             }
         }
 
+        string? problem = null;
         using var scope = efCoreScopeProvider.CreateScope();
         var configuration = await scope.ExecuteWriteWithContextAsync(async db =>
         {
+            if (parameters.CheckBeforeSave != null)
+            {
+                await SqlServerRowLock.AcquireAsync<EmailConfiguration>(db, parameters.Id, ct);
+            }
+
             var existing = await db.EmailConfigurations
                 .ApplyStoreScope(storeContext, x => x.StoreId)
                 .FirstOrDefaultAsync(x => x.Id == parameters.Id, ct);
             if (existing == null)
+            {
+                return null;
+            }
+
+            problem = parameters.CheckBeforeSave?.Invoke(existing);
+            if (problem != null)
             {
                 return null;
             }
@@ -445,6 +457,12 @@ public class EmailConfigurationService(
             return existing;
         });
         scope.Complete();
+
+        if (problem != null)
+        {
+            result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Error, Message = problem });
+            return result;
+        }
 
         if (configuration == null)
         {

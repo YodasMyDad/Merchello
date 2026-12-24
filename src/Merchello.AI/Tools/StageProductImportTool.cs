@@ -59,6 +59,11 @@ public sealed class StageProductImportTool(
             scope.ServiceProvider,
             resolvedStore);
 
+        if (!await MerchelloAIStagingHelper.IsStagingAllowedAsync(scope.ServiceProvider, cancellationToken))
+        {
+            return MerchelloAIToolResults.InvalidArgument("AI write proposals and import staging are currently disabled.");
+        }
+
         if (!Enum.TryParse<DataSyncEntityType>(args.EntityType, ignoreCase: true, out var entityType) ||
             (entityType != DataSyncEntityType.Products && entityType != DataSyncEntityType.Inventory))
         {

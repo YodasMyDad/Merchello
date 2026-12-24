@@ -409,7 +409,7 @@ public class McpUmbracoParityTests : IClassFixture<ServiceTestFixture>
             new ManagePriceListProposalHandler(priceListService),
             new ProductTranslationProposalHandler(localizationService, _fixture.GetService<IProductService>()),
             new ProductBundleProposalHandler(bundleService),
-            new CreateDraftOrderProposalHandler(draftOrderService),
+            new CreateDraftOrderProposalHandler(draftOrderService, _fixture.GetService<IProductService>()),
             new IssueGiftCardProposalHandler(giftCardService)
         };
 
@@ -755,7 +755,7 @@ public class McpUmbracoParityTests : IClassFixture<ServiceTestFixture>
         var partialFr = await proposalService.StageAsync(
             McpActionKind.ProductTranslation,
             stageCtx,
-            JsonDocument.Parse($$"""{"productRootId":"{{root.Id}}","culture":"fr-FR","rootName":"Moulin Modifie","optionTranslations":null,"optionValueTranslations":null}""").RootElement);
+            JsonDocument.Parse($$"""{"productRootId":"{{root.Id}}","culture":"fr-FR","rootName":"Moulin Modifie"}""").RootElement);
         partialFr.Success.ShouldBeTrue();
         partialFr.ResultObject!.Preview!.Changes.ShouldHaveSingleItem().Operation.ShouldBe("update");
 
@@ -778,8 +778,8 @@ public class McpUmbracoParityTests : IClassFixture<ServiceTestFixture>
             stageCtx,
             JsonDocument.Parse($$"""{"productRootId":"{{root.Id}}","culture":"fr-CA","rootName":"Moulin Quebec"}""").RootElement);
         createFrCa.Success.ShouldBeTrue();
-        createFrCa.ResultObject!.Preview!.Changes.ShouldHaveSingleItem().Operation.ShouldBe("create");
-        createFrCa.ResultObject.Preview.Changes[0].OldValue.ShouldBeNull();
+        createFrCa.ResultObject!.Preview!.Changes.ShouldAllBe(c => c.Operation == "create" && c.OldValue == null);
+        createFrCa.ResultObject.Preview.Changes.ShouldContain(c => c.Field == "RootName" && c.NewValue == "Moulin Quebec");
 
         var execFrCa = await proposalService.ExecuteAsync(createFrCa.ResultObject.Id, null, admin, "https://shop.example.com");
         execFrCa.Succeeded.ShouldBeTrue();
@@ -869,6 +869,7 @@ public class McpUmbracoParityTests : IClassFixture<ServiceTestFixture>
         var root = builder.CreateProductRoot("Bundle Base", taxGroup, productType);
         var bundleVariant = builder.CreateProduct("Bundle SKU", root, price: 50m);
         var compVariant = builder.CreateProduct("Component SKU", root, price: 20m);
+        var custId = builder.CreateCustomer("alex@example.com").Id;
         await builder.SaveChangesAsync();
 
         var admin = CreateUser(Guid.NewGuid(), "val-admin", MerchelloPermissions.All.ToArray());
@@ -906,12 +907,12 @@ public class McpUmbracoParityTests : IClassFixture<ServiceTestFixture>
             JsonDocument.Parse("""{"customerEmail":"quote@b2b.example","purchaseOrder":"PO-777","currencyCode":"GBP","taxExempt":true,"shippingName":"Courier","shippingAmount":15,"discountAmount":25,"discountDescription":"B2B","lineItems":[{"name":"Widget","quantity":2,"unitPrice":100}]}""").RootElement);
         draftStaged.Success.ShouldBeTrue();
         var draftFields = draftStaged.ResultObject!.Preview!.Changes.Select(c => c.Field).ToList();
-        draftFields.ShouldContain("Customer");
+        draftFields.ShouldContain("CustomerEmail");
         draftFields.ShouldContain("PurchaseOrder");
         draftFields.ShouldContain("TaxExempt");
-        draftFields.ShouldContain("Shipping");
-        draftFields.ShouldContain("Discount");
-        draftFields.ShouldContain("Widget");
+        draftFields.ShouldContain("ShippingAmount");
+        draftFields.ShouldContain("DiscountAmount");
+        draftStaged.ResultObject.Preview.Changes.ShouldContain(c => c.Field == "UnitPrice" && c.Entity.Contains("Widget") && c.NewValue == "100");
 
         // GiftCard validation guards & rich preview changes
         (await proposalService.StageAsync(McpActionKind.IssueGiftCard, stageCtx,
@@ -920,14 +921,16 @@ public class McpUmbracoParityTests : IClassFixture<ServiceTestFixture>
             JsonDocument.Parse("""{"initialBalance":25,"expirationDate":"2020-01-01T00:00:00Z"}""").RootElement)).Success.ShouldBeFalse();
 
         var futureExpiry = DateTime.UtcNow.AddMonths(6).ToString("O");
-        var custId = Guid.NewGuid();
+        (await proposalService.StageAsync(McpActionKind.IssueGiftCard, stageCtx,
+            JsonDocument.Parse($$"""{"initialBalance":25,"issuedToCustomerId":"{{Guid.NewGuid()}}"}""").RootElement)).Success.ShouldBeFalse("There is no such customer.");
         var gcStaged = await proposalService.StageAsync(
             McpActionKind.IssueGiftCard,
             stageCtx,
             JsonDocument.Parse($$"""{"initialBalance":75,"currencyCode":"USD","generatePin":true,"issuedToCustomerId":"{{custId}}","recipientName":"Alex","recipientEmail":"alex@example.com","expirationDate":"{{futureExpiry}}"}""").RootElement);
         gcStaged.Success.ShouldBeTrue();
         var gcFields = gcStaged.ResultObject!.Preview!.Changes.Select(c => c.Field).ToList();
-        gcFields.ShouldContain("Recipient");
+        gcFields.ShouldContain("RecipientName");
+        gcFields.ShouldContain("RecipientEmail");
         gcFields.ShouldContain("IssuedToCustomerId");
         gcFields.ShouldContain("ExpirationDate");
         gcFields.ShouldContain("GeneratePin");
@@ -936,7 +939,7 @@ public class McpUmbracoParityTests : IClassFixture<ServiceTestFixture>
         (await proposalService.StageAsync(McpActionKind.ProductBundle, stageCtx,
             JsonDocument.Parse($$"""{"productId":"{{bundleVariant.Id}}","isBundle":true,"components":null}""").RootElement)).Success.ShouldBeFalse();
         (await proposalService.StageAsync(McpActionKind.ProductBundle, stageCtx,
-            JsonDocument.Parse($$"""{"productId":"{{bundleVariant.Id}}","isBundle":false,"components":null}""").RootElement)).Success.ShouldBeTrue();
+            JsonDocument.Parse($$"""{"productId":"{{bundleVariant.Id}}","isBundle":false,"components":null}""").RootElement)).Success.ShouldBeFalse("The product is no bundle already, so nothing would change.");
         (await proposalService.StageAsync(McpActionKind.ProductBundle, stageCtx,
             JsonDocument.Parse($$"""{"productId":"{{bundleVariant.Id}}","isBundle":true,"components":[{"componentProductId":"{{compVariant.Id}}","quantity":200000}]}""").RootElement)).Success.ShouldBeFalse();
 
@@ -945,7 +948,8 @@ public class McpUmbracoParityTests : IClassFixture<ServiceTestFixture>
             stageCtx,
             JsonDocument.Parse($$"""{"productId":"{{bundleVariant.Id}}","isBundle":true,"components":[{"componentProductId":"{{compVariant.Id}}","quantity":2}]}""").RootElement);
         bundleStaged.Success.ShouldBeTrue();
-        bundleStaged.ResultObject!.Preview!.Changes.ShouldContain(c => c.Entity == "ProductBundleComponent" && c.Field == compVariant.Id.ToString("D"));
+        bundleStaged.ResultObject!.Preview!.Changes.ShouldContain(c =>
+            c.Field == "Components" && c.NewValue!.Contains(compVariant.Id.ToString("D")) && c.NewValue.Contains("quantity: 2"));
     }
 
     [Fact]

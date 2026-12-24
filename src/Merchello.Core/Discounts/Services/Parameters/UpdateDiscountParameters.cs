@@ -8,6 +8,11 @@ namespace Merchello.Core.Discounts.Services.Parameters;
 /// </summary>
 public class UpdateDiscountParameters
 {
+    /// <summary>
+    /// Looks at the record as it is inside the save, while the write lock is held. A text stops the save with that error.
+    /// </summary>
+    internal Func<Discount, string?>? CheckBeforeSave { get; set; }
+
     // =====================================================
     // Basic Info
     // =====================================================

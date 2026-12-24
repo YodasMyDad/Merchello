@@ -1,26 +1,23 @@
 using System.Text.Json;
-using System.Text.Json.Serialization;
+using System.Text.Json.Nodes;
 using Merchello.Core.Authorization;
 using Merchello.Core.GiftCards.Models;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Parameters;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
-using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Services.Interfaces;
 
 namespace Merchello.Core.Mcp.Proposals.Handlers;
 
-public class IssueGiftCardProposalHandler(IGiftCardService giftCardService) : IMcpProposalHandler
+public class IssueGiftCardProposalHandler(
+    IGiftCardService giftCardService,
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    ICurrencyService? currencyService = null) : IMcpProposalHandler
 {
     private const decimal MaxGiftCardBalance = 10_000m;
-
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        Converters = { new JsonStringEnumConverter() }
-    };
 
     public McpActionKind ActionKind => McpActionKind.IssueGiftCard;
 
@@ -32,50 +29,44 @@ public class IssueGiftCardProposalHandler(IGiftCardService giftCardService) : IM
 
     public string? BuildConfirmationPhrase(McpProposalPreview preview) => "ISSUE GIFT CARD";
 
-    public Task<CrudResult<McpStagedProposalData>> StageAsync(
+    public async Task<CrudResult<McpStagedProposalData>> StageAsync(
         McpProposalStageContext context,
         JsonElement arguments,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<McpStagedProposalData>();
-        IssueGiftCardPayload? payload;
-        try
+        if (!McpProposalArguments<IssueGiftCardPayload>.TryRead(arguments, out var args, out var error))
         {
-            payload = arguments.ValueKind == JsonValueKind.Object
-                ? JsonSerializer.Deserialize<IssueGiftCardPayload>(arguments.GetRawText(), JsonOptions)
-                : null;
-        }
-        catch (JsonException ex)
-        {
-            result.AddErrorMessage($"Invalid gift card arguments: {ex.Message}");
-            return Task.FromResult(result);
+            return McpProposalResult.Rejected(error);
         }
 
-        if (payload == null || payload.InitialBalance <= 0m || payload.InitialBalance > MaxGiftCardBalance)
+        var payload = args.Value;
+        if (payload.InitialBalance <= 0m || payload.InitialBalance > MaxGiftCardBalance)
         {
-            result.AddErrorMessage($"initialBalance must be greater than 0 and at most {MaxGiftCardBalance:0.00}.");
-            return Task.FromResult(result);
+            return McpProposalResult.Rejected($"initialBalance must be greater than 0 and at most {MaxGiftCardBalance:0.00}.");
         }
 
-        if (!string.IsNullOrWhiteSpace(payload.CurrencyCode))
+        if (payload.CurrencyCode != null)
         {
-            var trimmedCurrency = payload.CurrencyCode.Trim();
-            if (trimmedCurrency.Length != 3 || !trimmedCurrency.All(char.IsAsciiLetter))
+            payload.CurrencyCode = payload.CurrencyCode.ToUpperInvariant();
+            if (payload.CurrencyCode.Length != 3 || !payload.CurrencyCode.All(char.IsAsciiLetter))
             {
-                result.AddErrorMessage("currencyCode must be a valid 3-letter ISO currency code (e.g. USD, EUR, GBP).");
-                return Task.FromResult(result);
+                return McpProposalResult.Rejected("currencyCode must be a valid 3-letter ISO currency code (e.g. USD, EUR, GBP).");
             }
-            payload.CurrencyCode = trimmedCurrency.ToUpperInvariant();
         }
-        else
+
+        // The reviewer sees the currency also when it is left out
+        payload.CurrencyCode ??= storeSettingsService == null
+            ? null
+            : (await storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.StoreCurrencyCode;
+        if (payload.CurrencyCode != null && currencyService != null &&
+            McpProposalValueChecker.FindCurrencyProblem("initialBalance", payload.InitialBalance, payload.CurrencyCode, currencyService) is { } amountError)
         {
-            payload.CurrencyCode = null;
+            return McpProposalResult.Rejected(amountError);
         }
 
         if (payload.IssuedToCustomerId.HasValue && payload.IssuedToCustomerId.Value == Guid.Empty)
         {
-            result.AddErrorMessage("issuedToCustomerId must be a valid non-empty UUID when provided.");
-            return Task.FromResult(result);
+            return McpProposalResult.Rejected("issuedToCustomerId must be a valid non-empty UUID when provided.");
         }
 
         if (payload.ExpirationDate.HasValue)
@@ -85,102 +76,49 @@ public class IssueGiftCardProposalHandler(IGiftCardService giftCardService) : IM
                 : payload.ExpirationDate.Value.ToUniversalTime();
             if (normalizedExpiry <= DateTime.UtcNow)
             {
-                result.AddErrorMessage("expirationDate must be in the future.");
-                return Task.FromResult(result);
+                return McpProposalResult.Rejected("expirationDate must be in the future.");
             }
             payload.ExpirationDate = normalizedExpiry;
         }
 
-        var currencyLabel = string.IsNullOrWhiteSpace(payload.CurrencyCode) ? "store currency" : payload.CurrencyCode;
-        var changes = new List<McpProposalChangeItem>
+        var currencyLabel = payload.CurrencyCode ?? "store currency";
+        var payloadJson = McpProposalJson.Serialize(args.ToCreatePayload());
+        using var payloadDoc = JsonDocument.Parse(payloadJson);
+
+        return new CrudResult<McpStagedProposalData>
         {
-            new()
+            ResultObject = new McpStagedProposalData
             {
-                Entity = "GiftCard",
-                Field = "Issuance",
-                Operation = "create",
-                NewValue = $"{currencyLabel} {payload.InitialBalance:0.00} ({payload.CardType}, reloadable={payload.IsReloadable}, activateImmediately={payload.ActivateImmediately}, generatePin={payload.GeneratePin})"
-            },
-            new()
-            {
-                Entity = "GiftCard",
-                Field = "GeneratePin",
-                Operation = "create",
-                NewValue = payload.GeneratePin.ToString()
+                ActionKind = ActionKind,
+                Mode = Mode,
+                Title = $"Issue Gift Card: {currencyLabel} {payload.InitialBalance:0.00}",
+                Summary = $"Issue a {payload.CardType} gift card for {currencyLabel} {payload.InitialBalance:0.00}. Full code and PIN remain inside Backoffice.",
+                PayloadJson = payloadJson,
+                Preview = new McpProposalPreview
+                {
+                    AffectedCount = 1,
+                    Skipped = args.Ignored,
+                    Warnings = ["Gift cards represent store credit liability. Review balance, expiry, and recipient carefully before confirming."]
+                },
+                TargetIds = [],
+                SnapshotHash = await ComputeSnapshotHashAsync(payloadDoc.RootElement, [], ct),
+                RequiresTypedConfirm = true,
+                ConfirmationPhrase = "ISSUE GIFT CARD",
+                RequiredPermissions = RequiredPermissions
             }
         };
+    }
 
-        if (!string.IsNullOrWhiteSpace(payload.RecipientName) || !string.IsNullOrWhiteSpace(payload.RecipientEmail))
+    public Task<McpProposalState?> ReadCurrentStateAsync(JsonElement payload, CancellationToken ct = default)
+    {
+        var hasCurrency = payload.TryGetProperty("currencyCode", out _);
+        return Task.FromResult<McpProposalState?>(new McpProposalState
         {
-            var recipientParts = new List<string>();
-            if (!string.IsNullOrWhiteSpace(payload.RecipientName)) recipientParts.Add($"Name={payload.RecipientName.Trim()}");
-            if (!string.IsNullOrWhiteSpace(payload.RecipientEmail)) recipientParts.Add($"Email={payload.RecipientEmail.Trim()}");
-            changes.Add(new McpProposalChangeItem
-            {
-                Entity = "GiftCard",
-                Field = "Recipient",
-                Operation = "create",
-                NewValue = string.Join(", ", recipientParts)
-            });
-        }
-
-        if (payload.IssuedToCustomerId.HasValue)
-        {
-            changes.Add(new McpProposalChangeItem
-            {
-                Entity = "GiftCard",
-                Field = "IssuedToCustomerId",
-                Operation = "create",
-                NewValue = payload.IssuedToCustomerId.Value.ToString("D")
-            });
-        }
-
-        if (payload.ExpirationDate.HasValue)
-        {
-            changes.Add(new McpProposalChangeItem
-            {
-                Entity = "GiftCard",
-                Field = "ExpirationDate",
-                Operation = "create",
-                NewValue = payload.ExpirationDate.Value.ToString("O")
-            });
-        }
-
-        if (!string.IsNullOrWhiteSpace(payload.BatchNumber))
-        {
-            changes.Add(new McpProposalChangeItem
-            {
-                Entity = "GiftCard",
-                Field = "BatchNumber",
-                Operation = "create",
-                NewValue = payload.BatchNumber.Trim()
-            });
-        }
-
-        var payloadJson = JsonSerializer.Serialize(payload, JsonOptions);
-        var snapshotHash = McpCryptoHelper.ComputeSha256Hex(payloadJson);
-
-        result.ResultObject = new McpStagedProposalData
-        {
-            ActionKind = ActionKind,
-            Mode = Mode,
-            Title = $"Issue Gift Card: {currencyLabel} {payload.InitialBalance:0.00}",
-            Summary = $"Issue a {payload.CardType} gift card for {currencyLabel} {payload.InitialBalance:0.00}. Full code and PIN remain inside Backoffice.",
-            PayloadJson = payloadJson,
-            Preview = new McpProposalPreview
-            {
-                Changes = changes,
-                AffectedCount = 1,
-                Warnings = ["Gift cards represent store credit liability. Review balance, expiry, and recipient carefully before confirming."]
-            },
-            TargetIds = [],
-            SnapshotHash = snapshotHash,
-            RequiresTypedConfirm = true,
-            ConfirmationPhrase = "ISSUE GIFT CARD",
-            RequiredPermissions = RequiredPermissions
-        };
-
-        return Task.FromResult(result);
+            EntityLabels = new Dictionary<string, string> { [string.Empty] = "GiftCard" },
+            Notes = hasCurrency
+                ? new Dictionary<string, string>()
+                : new Dictionary<string, string> { ["initialBalance"] = "In the currency of the store." }
+        });
     }
 
     public Task<string> ComputeSnapshotHashAsync(
@@ -194,14 +132,7 @@ public class IssueGiftCardProposalHandler(IGiftCardService giftCardService) : IM
         McpProposalExecuteContext context,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<object>();
-        var payload = JsonSerializer.Deserialize<IssueGiftCardPayload>(proposal.PayloadJson ?? "{}", JsonOptions);
-        if (payload == null)
-        {
-            result.AddErrorMessage("Invalid gift card payload.");
-            return result;
-        }
-
+        var payload = McpProposalJson.Read<IssueGiftCardPayload>(JsonNode.Parse(proposal.PayloadJson ?? "{}")!);
         var created = await giftCardService.CreateGiftCardAsync(new CreateGiftCardParameters
         {
             InitialBalance = payload.InitialBalance,
@@ -221,22 +152,19 @@ public class IssueGiftCardProposalHandler(IGiftCardService giftCardService) : IM
 
         if (!created.Success || created.ResultObject == null)
         {
-            foreach (var msg in created.Messages) result.Messages.Add(msg);
-            if (result.Success) result.AddErrorMessage("Failed to create gift card.");
-            return result;
+            return McpProposalResult.NotApplied(created, "Failed to create gift card.");
         }
 
         // Security invariant: never persist or expose full gift card code or PIN in MCP proposal results
         var gc = created.ResultObject;
-        result.ResultObject = new
+        return McpProposalResult.Applied(new
         {
             giftCardId = gc.Id,
             maskedCode = giftCardService.MaskCode(gc.Code),
             initialBalance = gc.InitialBalance,
             currencyCode = gc.CurrencyCode,
             status = gc.Status.ToString()
-        };
-        return result;
+        });
     }
 
     private sealed class IssueGiftCardPayload

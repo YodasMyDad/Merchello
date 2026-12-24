@@ -35,6 +35,7 @@ using Merchello.Core.Settings.Services.Parameters;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Warehouses.Services.Interfaces;
+using Merchello.Tests.AI;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -124,6 +125,8 @@ public class AuditBatchB10AiAndAutomateSecurityTests : IClassFixture<ServiceTest
         var dataSyncMock = new Mock<IDataSyncService>(MockBehavior.Strict);
 
         var services = new ServiceCollection();
+        // AddMerchello always registers these options. The settings below take the place of the ones added here.
+        services.AddCopilotStagingPolicy(allowCopilotWriteProposals: true);
         services.AddScoped(_ => authorizer.Object);
         services.AddScoped(_ => storeContext);
         services.AddScoped(_ => multiStoreService);

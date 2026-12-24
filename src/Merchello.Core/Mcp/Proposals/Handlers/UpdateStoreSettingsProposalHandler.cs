@@ -1,10 +1,11 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Merchello.Core.Authorization;
+using Merchello.Core.Checkout.Models;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
 using Merchello.Core.Settings.Dtos;
 using Merchello.Core.Settings.Services.Interfaces;
-using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 
 namespace Merchello.Core.Mcp.Proposals.Handlers;
@@ -12,10 +13,27 @@ namespace Merchello.Core.Mcp.Proposals.Handlers;
 public class UpdateStoreSettingsProposalHandler(
     IMerchelloStoreSettingsService storeSettingsService) : IMcpProposalHandler
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
+    // Sections of the payload, with the name the reviewer sees
+    private static readonly Dictionary<string, string> SectionLabels = new()
     {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true
+        [string.Empty] = "Store",
+        ["store"] = "Store",
+        ["policies"] = "Policies",
+        ["checkout"] = "Checkout",
+        ["checkout.orderTerms"] = "Checkout.OrderTerms",
+        ["email"] = "Email",
+        ["email.theme"] = "Email.Theme",
+        ["invoiceReminders"] = "InvoiceReminders",
+        ["abandonedCheckout"] = "AbandonedCheckout"
+    };
+
+    // Settings without a value when they are cleared; every other setting must have one
+    private static readonly HashSet<string> CanBeCleared = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "store.email", "store.phone", "store.websiteUrl", "store.address",
+        "policies.termsUrl", "policies.privacyUrl",
+        "checkout.headerBackgroundColor",
+        "email.defaultFromAddress", "email.defaultFromName"
     };
 
     public McpActionKind ActionKind => McpActionKind.UpdateStoreSettings;
@@ -33,63 +51,72 @@ public class UpdateStoreSettingsProposalHandler(
         JsonElement arguments,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<McpStagedProposalData>();
-        if (arguments.ValueKind != JsonValueKind.Object)
+        if (!McpProposalArguments<StoreSettingsPatch>.TryRead(arguments, out var args, out var error))
         {
-            result.AddErrorMessage("Settings patch object is required.");
-            return result;
+            return McpProposalResult.Rejected(error);
         }
 
-        if (arguments.TryGetProperty("mcp", out _))
+        if (args.Has("mcp"))
         {
-            result.AddErrorMessage("MCP server settings cannot be modified through MCP proposals.");
-            return result;
+            return McpProposalResult.Rejected("MCP server settings cannot be modified through MCP proposals.");
+        }
+
+        foreach (var url in (string[])["customScriptUrl", "confirmationRedirectUrl"])
+        {
+            if (McpProposalJson.GetProperty(args.Sent("checkout") as JsonObject, url) != null)
+            {
+                return McpProposalResult.Rejected($"checkout.{url} cannot be modified through MCP proposals.");
+            }
+        }
+
+        var payload = args.Value;
+        if (FindCleared(args.ToChangePayload(), string.Empty) is { } field)
+        {
+            return McpProposalResult.Rejected($"{field} cannot be cleared. Leave it out to keep its value.");
         }
 
         var current = await storeSettingsService.GetStoreConfigurationAsync(ct);
-        var working = CloneConfiguration(current);
-        var changes = new List<McpProposalChangeItem>();
         var warnings = new List<string>();
-
-        ApplyPatch(arguments, working, current, changes, warnings, result);
-        if (!result.Success)
+        var invalid = Normalize(payload, current, warnings);
+        if (invalid != null)
         {
-            return result;
+            return McpProposalResult.Rejected(invalid);
         }
 
-        if (changes.Count == 0)
-        {
-            result.AddErrorMessage("No store setting changes were detected compared to the current configuration.");
-            return result;
-        }
-
-        var payloadJson = arguments.GetRawText();
+        var change = args.ToChangePayload();
+        var count = CountValues(change);
+        var payloadJson = McpProposalJson.Serialize(change);
         using var payloadDoc = JsonDocument.Parse(payloadJson);
-        var snapshotHash = await ComputeSnapshotHashAsync(payloadDoc.RootElement, ["store:default"], ct);
-
         var preview = new McpProposalPreview
         {
-            Changes = changes,
             Warnings = warnings,
-            AffectedCount = changes.Count
+            Skipped = args.Ignored,
+            AffectedCount = Math.Max(1, count)
         };
 
-        result.ResultObject = new McpStagedProposalData
+        return new CrudResult<McpStagedProposalData>
         {
-            ActionKind = ActionKind,
-            Mode = Mode,
-            Title = $"Update Store Settings ({changes.Count} change{(changes.Count == 1 ? "" : "s")})",
-            Summary = $"Update {changes.Count} store configuration field{(changes.Count == 1 ? "" : "s")}.",
-            PayloadJson = payloadJson,
-            Preview = preview,
-            TargetIds = ["store:default"],
-            SnapshotHash = snapshotHash,
-            RequiresTypedConfirm = RequiresTypedConfirm,
-            ConfirmationPhrase = BuildConfirmationPhrase(preview),
-            RequiredPermissions = RequiredPermissions
+            ResultObject = new McpStagedProposalData
+            {
+                ActionKind = ActionKind,
+                Mode = Mode,
+                Title = $"Update Store Settings ({count} setting{(count == 1 ? "" : "s")})",
+                Summary = $"Update {count} store configuration field{(count == 1 ? "" : "s")}.",
+                PayloadJson = payloadJson,
+                Preview = preview,
+                TargetIds = ["store:default"],
+                SnapshotHash = await ComputeSnapshotHashAsync(payloadDoc.RootElement, ["store:default"], ct),
+                RequiresTypedConfirm = RequiresTypedConfirm,
+                ConfirmationPhrase = BuildConfirmationPhrase(preview),
+                RequiredPermissions = RequiredPermissions
+            }
         };
+    }
 
-        return result;
+    public async Task<McpProposalState?> ReadCurrentStateAsync(JsonElement payload, CancellationToken ct = default)
+    {
+        var current = await storeSettingsService.GetStoreConfigurationAsync(ct);
+        return new McpProposalState { Current = McpProposalJson.ToObject(current), EntityLabels = SectionLabels };
     }
 
     public async Task<string> ComputeSnapshotHashAsync(
@@ -106,7 +133,7 @@ public class UpdateStoreSettingsProposalHandler(
             current.Email,
             current.InvoiceReminders,
             current.AbandonedCheckout
-        }, JsonOptions);
+        });
         return McpCryptoHelper.ComputeSha256Hex(canonical);
     }
 
@@ -115,374 +142,223 @@ public class UpdateStoreSettingsProposalHandler(
         McpProposalExecuteContext context,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<object>();
+        var change = JsonNode.Parse(proposal.PayloadJson ?? "{}")!.AsObject();
         var current = await storeSettingsService.GetStoreConfigurationAsync(ct);
-        var working = CloneConfiguration(current);
-        var changes = new List<McpProposalChangeItem>();
-        var warnings = new List<string>();
-        var validation = new CrudResult<McpStagedProposalData>();
-
-        using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(proposal.PayloadJson) ? "{}" : proposal.PayloadJson);
-        ApplyPatch(doc.RootElement, working, current, changes, warnings, validation);
-        if (!validation.Success)
+        var invalid = Normalize(McpProposalJson.Read<StoreSettingsPatch>(change), current, []);
+        if (invalid != null)
         {
-            foreach (var msg in validation.Messages)
-            {
-                result.Messages.Add(msg);
-            }
-
-            return result;
+            return McpProposalResult.NotApplied(invalid);
         }
 
-        var saveResult = await storeSettingsService.SaveStoreConfigurationAsync(working, ct);
-        if (!saveResult.Success || saveResult.ResultObject == null)
+        var saved = await storeSettingsService.SaveStoreConfigurationAsync(McpProposalJson.Overlay(current, change), ct);
+        return saved.Success && saved.ResultObject != null
+            ? McpProposalResult.Applied(new { saved = true, updatedFields = ListValues(change, string.Empty).ToList() })
+            : McpProposalResult.NotApplied(saved, "Failed to save store configuration.");
+    }
+
+    private static string? FindCleared(JsonObject values, string path)
+    {
+        foreach (var (name, value) in values)
         {
-            foreach (var msg in saveResult.Messages)
+            var childPath = path.Length == 0 ? name : $"{path}.{name}";
+            var found = value switch
             {
-                result.Messages.Add(msg);
-            }
-
-            if (result.Success)
+                null => CanBeCleared.Contains(childPath) ? null : childPath,
+                JsonObject child => FindCleared(child, childPath),
+                _ => null
+            };
+            if (found != null)
             {
-                result.AddErrorMessage("Failed to save store configuration.");
+                return found;
             }
-
-            return result;
         }
 
-        result.ResultObject = new
-        {
-            saved = true,
-            updatedFields = changes.Select(c => $"{c.Entity}.{c.Field}").ToList()
-        };
-        return result;
+        return null;
     }
 
-    private static StoreConfigurationDto CloneConfiguration(StoreConfigurationDto source)
-    {
-        var json = JsonSerializer.Serialize(source, JsonOptions);
-        return JsonSerializer.Deserialize<StoreConfigurationDto>(json, JsonOptions) ?? new StoreConfigurationDto();
-    }
+    private static int CountValues(JsonObject values) => ListValues(values, string.Empty).Count();
 
-    private static void ApplyPatch(
-        JsonElement patch,
-        StoreConfigurationDto target,
-        StoreConfigurationDto current,
-        List<McpProposalChangeItem> changes,
-        List<string> warnings,
-        CrudResult<McpStagedProposalData> errors)
-    {
-        if (patch.TryGetProperty("store", out var storeEl) && storeEl.ValueKind == JsonValueKind.Object)
+    private static IEnumerable<string> ListValues(JsonObject values, string path) =>
+        values.SelectMany(p =>
         {
-            PatchString(storeEl, "name", "Store", target.Store.Name, v => target.Store.Name = v, changes);
-            PatchNullableString(storeEl, "email", "Store", target.Store.Email, v => target.Store.Email = v, changes);
-            PatchNullableString(storeEl, "phone", "Store", target.Store.Phone, v => target.Store.Phone = v, changes);
-            PatchNullableString(storeEl, "websiteUrl", "Store", target.Store.WebsiteUrl, v => target.Store.WebsiteUrl = v, changes);
-            PatchString(storeEl, "address", "Store", target.Store.Address, v => target.Store.Address = v, changes);
-            PatchString(storeEl, "invoiceNumberPrefix", "Store", target.Store.InvoiceNumberPrefix, v => target.Store.InvoiceNumberPrefix = v, changes);
-            PatchBool(storeEl, "displayPricesIncTax", "Store", target.Store.DisplayPricesIncTax, v => target.Store.DisplayPricesIncTax = v, changes);
-            PatchBool(storeEl, "showStockLevels", "Store", target.Store.ShowStockLevels, v => target.Store.ShowStockLevels = v, changes);
+            var childPath = path.Length == 0 ? p.Key : $"{path}.{p.Key}";
+            return p.Value is JsonObject child ? ListValues(child, childPath) : [childPath];
+        });
 
-            if (TryGetInt(storeEl, "lowStockThreshold", out var threshold))
+    /// <summary>
+    /// Puts codes in their stored form and checks the values. Returns the first problem.
+    /// </summary>
+    private static string? Normalize(StoreSettingsPatch patch, StoreConfigurationDto current, List<string> warnings)
+    {
+        if (patch.Store is { } store)
+        {
+            if (store.StoreCurrencyCode != null)
             {
-                if (threshold < 0 || threshold > 100000)
+                store.StoreCurrencyCode = store.StoreCurrencyCode.ToUpperInvariant();
+                if (store.StoreCurrencyCode.Length != 3 || !store.StoreCurrencyCode.All(char.IsAsciiLetter))
                 {
-                    errors.AddErrorMessage("store.lowStockThreshold must be between 0 and 100000.");
+                    return "store.storeCurrencyCode must be a 3-letter ISO currency code.";
                 }
-                else if (threshold != target.Store.LowStockThreshold)
-                {
-                    AddChange(changes, "Store", "lowStockThreshold", target.Store.LowStockThreshold.ToString(), threshold.ToString());
-                    target.Store.LowStockThreshold = threshold;
-                }
-            }
 
-            if (TryGetString(storeEl, "storeCurrencyCode", out var currency))
-            {
-                var normalized = currency.Trim().ToUpperInvariant();
-                if (normalized.Length != 3 || !normalized.All(char.IsAsciiLetter))
-                {
-                    errors.AddErrorMessage("store.storeCurrencyCode must be a 3-letter ISO currency code.");
-                }
-                else if (!string.Equals(normalized, target.Store.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase))
+                if (store.StoreCurrencyCode != current.Store.StoreCurrencyCode)
                 {
                     if (current.Store.IsCurrencyLocked)
                     {
-                        errors.AddErrorMessage(
-                            $"Store currency is locked to '{current.Store.StoreCurrencyCode}' because invoices already exist.");
+                        return $"Store currency is locked to {McpProposalText.Quote(current.Store.StoreCurrencyCode)} because invoices already exist.";
                     }
-                    else
-                    {
-                        AddChange(changes, "Store", "storeCurrencyCode", target.Store.StoreCurrencyCode, normalized);
-                        target.Store.StoreCurrencyCode = normalized;
-                        warnings.Add("Changing store currency affects all store pricing and reporting.");
-                    }
+
+                    warnings.Add("Changing store currency affects all store pricing and reporting.");
                 }
             }
 
-            if (TryGetString(storeEl, "defaultShippingCountry", out var country))
+            if (store.DefaultShippingCountry != null)
             {
-                var normalized = country.Trim().ToUpperInvariant();
-                if (normalized.Length != 2 || !normalized.All(char.IsAsciiLetter))
+                store.DefaultShippingCountry = store.DefaultShippingCountry.ToUpperInvariant();
+                if (store.DefaultShippingCountry.Length != 2 || !store.DefaultShippingCountry.All(char.IsAsciiLetter))
                 {
-                    errors.AddErrorMessage("store.defaultShippingCountry must be a 2-letter ISO country code.");
-                }
-                else if (!string.Equals(normalized, target.Store.DefaultShippingCountry, StringComparison.OrdinalIgnoreCase))
-                {
-                    AddChange(changes, "Store", "defaultShippingCountry", target.Store.DefaultShippingCountry, normalized);
-                    target.Store.DefaultShippingCountry = normalized;
+                    return "store.defaultShippingCountry must be a 2-letter ISO country code.";
                 }
             }
         }
 
-        if (patch.TryGetProperty("policies", out var policiesEl) && policiesEl.ValueKind == JsonValueKind.Object)
+        if (patch.Checkout?.LogoPosition is { } position && !Enum.IsDefined(position))
         {
-            PatchNullableString(policiesEl, "termsUrl", "Policies", target.Policies.TermsUrl, v => target.Policies.TermsUrl = v, changes);
-            PatchNullableString(policiesEl, "privacyUrl", "Policies", target.Policies.PrivacyUrl, v => target.Policies.PrivacyUrl = v, changes);
+            return $"checkout.logoPosition must be one of: {string.Join(", ", Enum.GetNames<LogoPosition>())}.";
         }
 
-        if (patch.TryGetProperty("checkout", out var checkoutEl) && checkoutEl.ValueKind == JsonValueKind.Object)
+        if (patch.Checkout?.ExpressCheckoutLayout is { } layout && !Enum.IsDefined(layout))
         {
-            PatchNullableString(checkoutEl, "headerBackgroundColor", "Checkout", target.Checkout.HeaderBackgroundColor, v => target.Checkout.HeaderBackgroundColor = v, changes);
-            PatchString(checkoutEl, "logoPosition", "Checkout", target.Checkout.LogoPosition, v => target.Checkout.LogoPosition = v, changes);
-            PatchInt(checkoutEl, "logoMaxWidth", "Checkout", target.Checkout.LogoMaxWidth, 40, 1000, v => target.Checkout.LogoMaxWidth = v, changes, errors);
-            PatchString(checkoutEl, "expressCheckoutLayout", "Checkout", target.Checkout.ExpressCheckoutLayout, v => target.Checkout.ExpressCheckoutLayout = v, changes);
-            PatchString(checkoutEl, "primaryColor", "Checkout", target.Checkout.PrimaryColor, v => target.Checkout.PrimaryColor = v, changes);
-            PatchString(checkoutEl, "accentColor", "Checkout", target.Checkout.AccentColor, v => target.Checkout.AccentColor = v, changes);
-            PatchString(checkoutEl, "backgroundColor", "Checkout", target.Checkout.BackgroundColor, v => target.Checkout.BackgroundColor = v, changes);
-            PatchString(checkoutEl, "textColor", "Checkout", target.Checkout.TextColor, v => target.Checkout.TextColor = v, changes);
-            PatchString(checkoutEl, "errorColor", "Checkout", target.Checkout.ErrorColor, v => target.Checkout.ErrorColor = v, changes);
-            PatchString(checkoutEl, "headingFontFamily", "Checkout", target.Checkout.HeadingFontFamily, v => target.Checkout.HeadingFontFamily = v, changes);
-            PatchString(checkoutEl, "bodyFontFamily", "Checkout", target.Checkout.BodyFontFamily, v => target.Checkout.BodyFontFamily = v, changes);
-            PatchBool(checkoutEl, "billingPhoneRequired", "Checkout", target.Checkout.BillingPhoneRequired, v => target.Checkout.BillingPhoneRequired = v, changes);
-
-            if (HasPropertyCaseInsensitive(checkoutEl, "customScriptUrl"))
-            {
-                errors.AddErrorMessage("checkout.customScriptUrl cannot be modified through MCP proposals.");
-            }
-
-            if (HasPropertyCaseInsensitive(checkoutEl, "confirmationRedirectUrl"))
-            {
-                errors.AddErrorMessage("checkout.confirmationRedirectUrl cannot be modified through MCP proposals.");
-            }
-
-            if (checkoutEl.TryGetProperty("orderTerms", out var termsEl) && termsEl.ValueKind == JsonValueKind.Object)
-            {
-                PatchBool(termsEl, "showCheckbox", "Checkout.OrderTerms", target.Checkout.OrderTerms.ShowCheckbox, v => target.Checkout.OrderTerms.ShowCheckbox = v, changes);
-                PatchString(termsEl, "checkboxText", "Checkout.OrderTerms", target.Checkout.OrderTerms.CheckboxText, v => target.Checkout.OrderTerms.CheckboxText = v, changes);
-                PatchBool(termsEl, "checkboxRequired", "Checkout.OrderTerms", target.Checkout.OrderTerms.CheckboxRequired, v => target.Checkout.OrderTerms.CheckboxRequired = v, changes);
-            }
+            return $"checkout.expressCheckoutLayout must be one of: {string.Join(", ", Enum.GetNames<ExpressCheckoutLayout>())}.";
         }
 
-        if (patch.TryGetProperty("email", out var emailEl) && emailEl.ValueKind == JsonValueKind.Object)
+        if (patch.AbandonedCheckout?.AbandonmentThresholdHours is < 0.5 or > 720)
         {
-            PatchNullableString(emailEl, "defaultFromAddress", "Email", target.Email.DefaultFromAddress, v => target.Email.DefaultFromAddress = v, changes);
-            PatchNullableString(emailEl, "defaultFromName", "Email", target.Email.DefaultFromName, v => target.Email.DefaultFromName = v, changes);
-
-            if (emailEl.TryGetProperty("theme", out var themeEl) && themeEl.ValueKind == JsonValueKind.Object)
-            {
-                PatchString(themeEl, "primaryColor", "Email.Theme", target.Email.Theme.PrimaryColor, v => target.Email.Theme.PrimaryColor = v, changes);
-                PatchString(themeEl, "textColor", "Email.Theme", target.Email.Theme.TextColor, v => target.Email.Theme.TextColor = v, changes);
-                PatchString(themeEl, "backgroundColor", "Email.Theme", target.Email.Theme.BackgroundColor, v => target.Email.Theme.BackgroundColor = v, changes);
-                PatchString(themeEl, "fontFamily", "Email.Theme", target.Email.Theme.FontFamily, v => target.Email.Theme.FontFamily = v, changes);
-                PatchString(themeEl, "secondaryTextColor", "Email.Theme", target.Email.Theme.SecondaryTextColor, v => target.Email.Theme.SecondaryTextColor = v, changes);
-                PatchString(themeEl, "contentBackgroundColor", "Email.Theme", target.Email.Theme.ContentBackgroundColor, v => target.Email.Theme.ContentBackgroundColor = v, changes);
-            }
+            return "abandonedCheckout.abandonmentThresholdHours must be between 0.5 and 720.";
         }
 
-        if (patch.TryGetProperty("invoiceReminders", out var remEl) && remEl.ValueKind == JsonValueKind.Object)
-        {
-            PatchInt(remEl, "reminderDaysBeforeDue", "InvoiceReminders", target.InvoiceReminders.ReminderDaysBeforeDue, 0, 90, v => target.InvoiceReminders.ReminderDaysBeforeDue = v, changes, errors);
-            PatchInt(remEl, "overdueReminderIntervalDays", "InvoiceReminders", target.InvoiceReminders.OverdueReminderIntervalDays, 1, 90, v => target.InvoiceReminders.OverdueReminderIntervalDays = v, changes, errors);
-            PatchInt(remEl, "maxOverdueReminders", "InvoiceReminders", target.InvoiceReminders.MaxOverdueReminders, 0, 20, v => target.InvoiceReminders.MaxOverdueReminders = v, changes, errors);
-            PatchInt(remEl, "checkIntervalHours", "InvoiceReminders", target.InvoiceReminders.CheckIntervalHours, 1, 168, v => target.InvoiceReminders.CheckIntervalHours = v, changes, errors);
-        }
-
-        if (patch.TryGetProperty("abandonedCheckout", out var acEl) && acEl.ValueKind == JsonValueKind.Object)
-        {
-            if (acEl.TryGetProperty("abandonmentThresholdHours", out var thProp) && thProp.TryGetDouble(out var th))
-            {
-                if (th <= 0 || th > 720)
-                {
-                    errors.AddErrorMessage("abandonedCheckout.abandonmentThresholdHours must be between 0.1 and 720.");
-                }
-                else if (Math.Abs(th - target.AbandonedCheckout.AbandonmentThresholdHours) > 0.0001)
-                {
-                    AddChange(changes, "AbandonedCheckout", "abandonmentThresholdHours", target.AbandonedCheckout.AbandonmentThresholdHours.ToString("0.##"), th.ToString("0.##"));
-                    target.AbandonedCheckout.AbandonmentThresholdHours = th;
-                }
-            }
-
-            PatchInt(acEl, "recoveryExpiryDays", "AbandonedCheckout", target.AbandonedCheckout.RecoveryExpiryDays, 1, 365, v => target.AbandonedCheckout.RecoveryExpiryDays = v, changes, errors);
-            PatchInt(acEl, "checkIntervalMinutes", "AbandonedCheckout", target.AbandonedCheckout.CheckIntervalMinutes, 5, 1440, v => target.AbandonedCheckout.CheckIntervalMinutes = v, changes, errors);
-            PatchInt(acEl, "firstEmailDelayHours", "AbandonedCheckout", target.AbandonedCheckout.FirstEmailDelayHours, 0, 720, v => target.AbandonedCheckout.FirstEmailDelayHours = v, changes, errors);
-            PatchInt(acEl, "reminderEmailDelayHours", "AbandonedCheckout", target.AbandonedCheckout.ReminderEmailDelayHours, 0, 720, v => target.AbandonedCheckout.ReminderEmailDelayHours = v, changes, errors);
-            PatchInt(acEl, "finalEmailDelayHours", "AbandonedCheckout", target.AbandonedCheckout.FinalEmailDelayHours, 0, 720, v => target.AbandonedCheckout.FinalEmailDelayHours = v, changes, errors);
-            PatchInt(acEl, "maxRecoveryEmails", "AbandonedCheckout", target.AbandonedCheckout.MaxRecoveryEmails, 0, 10, v => target.AbandonedCheckout.MaxRecoveryEmails = v, changes, errors);
-        }
+        return FindInvalidText(patch)
+            ?? OutOfRange("store.lowStockThreshold", patch.Store?.LowStockThreshold, 0, 100000)
+            ?? OutOfRange("checkout.logoMaxWidth", patch.Checkout?.LogoMaxWidth, 40, 1000)
+            ?? OutOfRange("invoiceReminders.reminderDaysBeforeDue", patch.InvoiceReminders?.ReminderDaysBeforeDue, 0, 90)
+            ?? OutOfRange("invoiceReminders.overdueReminderIntervalDays", patch.InvoiceReminders?.OverdueReminderIntervalDays, 1, 90)
+            ?? OutOfRange("invoiceReminders.maxOverdueReminders", patch.InvoiceReminders?.MaxOverdueReminders, 0, 20)
+            ?? OutOfRange("invoiceReminders.checkIntervalHours", patch.InvoiceReminders?.CheckIntervalHours, 1, 168)
+            ?? OutOfRange("abandonedCheckout.recoveryExpiryDays", patch.AbandonedCheckout?.RecoveryExpiryDays, 1, 365)
+            ?? OutOfRange("abandonedCheckout.checkIntervalMinutes", patch.AbandonedCheckout?.CheckIntervalMinutes, 5, 1440)
+            ?? OutOfRange("abandonedCheckout.firstEmailDelayHours", patch.AbandonedCheckout?.FirstEmailDelayHours, 0, 720)
+            ?? OutOfRange("abandonedCheckout.reminderEmailDelayHours", patch.AbandonedCheckout?.ReminderEmailDelayHours, 0, 720)
+            ?? OutOfRange("abandonedCheckout.finalEmailDelayHours", patch.AbandonedCheckout?.FinalEmailDelayHours, 0, 720)
+            ?? OutOfRange("abandonedCheckout.maxRecoveryEmails", patch.AbandonedCheckout?.MaxRecoveryEmails, 0, 3);
     }
 
-    private static bool TryGetString(JsonElement parent, string prop, out string value)
+    private static string? FindInvalidText(StoreSettingsPatch patch)
     {
-        if (parent.TryGetProperty(prop, out var el) && el.ValueKind == JsonValueKind.String)
-        {
-            value = el.GetString() ?? string.Empty;
-            return true;
-        }
-
-        value = string.Empty;
-        return false;
+        var theme = patch.Email?.Theme;
+        return McpStoreTextChecker.FindEmailProblem("store.email", patch.Store?.Email)
+            ?? McpStoreTextChecker.FindUrlProblem("store.websiteUrl", patch.Store?.WebsiteUrl)
+            ?? McpStoreTextChecker.FindUrlProblem("policies.termsUrl", patch.Policies?.TermsUrl, allowPath: true)
+            ?? McpStoreTextChecker.FindUrlProblem("policies.privacyUrl", patch.Policies?.PrivacyUrl, allowPath: true)
+            ?? McpStoreTextChecker.FindEmailProblem("email.defaultFromAddress", patch.Email?.DefaultFromAddress)
+            ?? McpStoreTextChecker.FindLineProblem("email.defaultFromName", patch.Email?.DefaultFromName)
+            ?? McpStoreTextChecker.FindFontProblem("email.theme.fontFamily", theme?.FontFamily)
+            ?? McpStoreTextChecker.FindColorProblem("email.theme.primaryColor", theme?.PrimaryColor)
+            ?? McpStoreTextChecker.FindColorProblem("email.theme.textColor", theme?.TextColor)
+            ?? McpStoreTextChecker.FindColorProblem("email.theme.backgroundColor", theme?.BackgroundColor)
+            ?? McpStoreTextChecker.FindColorProblem("email.theme.secondaryTextColor", theme?.SecondaryTextColor)
+            ?? McpStoreTextChecker.FindColorProblem("email.theme.contentBackgroundColor", theme?.ContentBackgroundColor);
     }
 
-    private static bool TryGetInt(JsonElement parent, string prop, out int value)
-    {
-        if (parent.TryGetProperty(prop, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out value))
-        {
-            return true;
-        }
+    private static string? OutOfRange(string name, int? value, int min, int max) =>
+        value < min || value > max ? $"{name} must be between {min} and {max}." : null;
 
-        value = 0;
-        return false;
+    private sealed class StoreSettingsPatch
+    {
+        public StorePatch? Store { get; set; }
+        public PoliciesPatch? Policies { get; set; }
+        public CheckoutPatch? Checkout { get; set; }
+        public EmailPatch? Email { get; set; }
+        public InvoiceRemindersPatch? InvoiceReminders { get; set; }
+        public AbandonedCheckoutPatch? AbandonedCheckout { get; set; }
     }
 
-    private static void PatchString(
-        JsonElement parent,
-        string prop,
-        string entity,
-        string existing,
-        Action<string> apply,
-        List<McpProposalChangeItem> changes)
+    private sealed class StorePatch
     {
-        if (!TryGetString(parent, prop, out var next))
-        {
-            return;
-        }
-
-        var trimmed = next.Trim();
-        if (!string.Equals(existing, trimmed, StringComparison.Ordinal))
-        {
-            AddChange(changes, entity, prop, existing, trimmed);
-            apply(trimmed);
-        }
+        public string? Name { get; set; }
+        public string? Email { get; set; }
+        public string? Phone { get; set; }
+        public string? WebsiteUrl { get; set; }
+        public string? Address { get; set; }
+        public string? InvoiceNumberPrefix { get; set; }
+        public bool? DisplayPricesIncTax { get; set; }
+        public bool? ShowStockLevels { get; set; }
+        public int? LowStockThreshold { get; set; }
+        public string? StoreCurrencyCode { get; set; }
+        public string? DefaultShippingCountry { get; set; }
     }
 
-    private static void PatchNullableString(
-        JsonElement parent,
-        string prop,
-        string entity,
-        string? existing,
-        Action<string?> apply,
-        List<McpProposalChangeItem> changes)
+    private sealed class PoliciesPatch
     {
-        if (!parent.TryGetProperty(prop, out var el))
-        {
-            return;
-        }
-
-        string? next = el.ValueKind switch
-        {
-            JsonValueKind.Null => null,
-            JsonValueKind.String => string.IsNullOrWhiteSpace(el.GetString()) ? null : el.GetString()!.Trim(),
-            _ => null
-        };
-
-        if (!string.Equals(existing, next, StringComparison.Ordinal))
-        {
-            AddChange(changes, entity, prop, existing, next);
-            apply(next);
-        }
+        public string? TermsUrl { get; set; }
+        public string? PrivacyUrl { get; set; }
     }
 
-    private static void PatchBool(
-        JsonElement parent,
-        string prop,
-        string entity,
-        bool existing,
-        Action<bool> apply,
-        List<McpProposalChangeItem> changes)
+    private sealed class CheckoutPatch
     {
-        if (!parent.TryGetProperty(prop, out var el))
-        {
-            return;
-        }
-
-        bool next;
-        if (el.ValueKind == JsonValueKind.True)
-        {
-            next = true;
-        }
-        else if (el.ValueKind == JsonValueKind.False)
-        {
-            next = false;
-        }
-        else
-        {
-            return;
-        }
-
-        if (existing != next)
-        {
-            AddChange(changes, entity, prop, existing.ToString(), next.ToString());
-            apply(next);
-        }
+        public string? HeaderBackgroundColor { get; set; }
+        public LogoPosition? LogoPosition { get; set; }
+        public int? LogoMaxWidth { get; set; }
+        public ExpressCheckoutLayout? ExpressCheckoutLayout { get; set; }
+        public string? PrimaryColor { get; set; }
+        public string? AccentColor { get; set; }
+        public string? BackgroundColor { get; set; }
+        public string? TextColor { get; set; }
+        public string? ErrorColor { get; set; }
+        public string? HeadingFontFamily { get; set; }
+        public string? BodyFontFamily { get; set; }
+        public bool? BillingPhoneRequired { get; set; }
+        public OrderTermsPatch? OrderTerms { get; set; }
     }
 
-    private static void PatchInt(
-        JsonElement parent,
-        string prop,
-        string entity,
-        int existing,
-        int min,
-        int max,
-        Action<int> apply,
-        List<McpProposalChangeItem> changes,
-        CrudResult<McpStagedProposalData> errors)
+    private sealed class OrderTermsPatch
     {
-        if (!TryGetInt(parent, prop, out var next))
-        {
-            return;
-        }
-
-        if (next < min || next > max)
-        {
-            errors.AddErrorMessage($"{entity}.{prop} must be between {min} and {max}.");
-            return;
-        }
-
-        if (existing != next)
-        {
-            AddChange(changes, entity, prop, existing.ToString(), next.ToString());
-            apply(next);
-        }
+        public bool? ShowCheckbox { get; set; }
+        public string? CheckboxText { get; set; }
+        public bool? CheckboxRequired { get; set; }
     }
 
-    private static bool HasPropertyCaseInsensitive(JsonElement parent, string propertyName)
+    private sealed class EmailPatch
     {
-        if (parent.ValueKind != JsonValueKind.Object)
-        {
-            return false;
-        }
-
-        foreach (var prop in parent.EnumerateObject())
-        {
-            if (string.Equals(prop.Name, propertyName, StringComparison.OrdinalIgnoreCase) &&
-                prop.Value.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        public string? DefaultFromAddress { get; set; }
+        public string? DefaultFromName { get; set; }
+        public EmailThemePatch? Theme { get; set; }
     }
 
-    private static void AddChange(List<McpProposalChangeItem> changes, string entity, string field, string? before, string? after)
+    private sealed class EmailThemePatch
     {
-        changes.Add(new McpProposalChangeItem
-        {
-            Entity = entity,
-            Field = field,
-            Operation = "update",
-            OldValue = before,
-            NewValue = after
-        });
+        public string? PrimaryColor { get; set; }
+        public string? TextColor { get; set; }
+        public string? BackgroundColor { get; set; }
+        public string? FontFamily { get; set; }
+        public string? SecondaryTextColor { get; set; }
+        public string? ContentBackgroundColor { get; set; }
+    }
+
+    private sealed class InvoiceRemindersPatch
+    {
+        public int? ReminderDaysBeforeDue { get; set; }
+        public int? OverdueReminderIntervalDays { get; set; }
+        public int? MaxOverdueReminders { get; set; }
+        public int? CheckIntervalHours { get; set; }
+    }
+
+    private sealed class AbandonedCheckoutPatch
+    {
+        public double? AbandonmentThresholdHours { get; set; }
+        public int? RecoveryExpiryDays { get; set; }
+        public int? CheckIntervalMinutes { get; set; }
+        public int? FirstEmailDelayHours { get; set; }
+        public int? ReminderEmailDelayHours { get; set; }
+        public int? FinalEmailDelayHours { get; set; }
+        public int? MaxRecoveryEmails { get; set; }
     }
 }

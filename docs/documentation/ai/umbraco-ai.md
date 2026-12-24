@@ -128,7 +128,7 @@ All **28 tools** (25 read-only + 3 guarded staging) across **7 scopes** work fro
 Separated from read scopes so admins explicitly control which agents can propose changes. Delegates to `IMcpProposalService` / `IDataSyncService` with `CredentialKind = "copilot"`, inheriting all **[10 MCP write guardrails](mcp-server.md#security-architecture-10-write-guardrails)**:
 
 !!! important "Host Opt-In Required When External MCP HTTP Is Disabled (`AllowCopilotWriteProposals`)"
-    By default, `Merchello:Mcp:AllowCopilotWriteProposals` is **`false`**, so Copilot staging tools follow the store's **Store Settings → Integrations → AI & MCP** `Enabled` and `AllowWriteProposals` policy. If you want Backoffice Copilot to stage setup proposals or provider handoffs **while keeping external `/merchello/mcp` HTTP endpoints turned off**, explicitly opt in via `appsettings.json` (provided the master kill switch `Merchello:Mcp:AllowEnable` remains `true`):
+    By default, `Merchello:Mcp:AllowCopilotWriteProposals` is **`false`**, so Copilot staging tools follow the store's **Store Settings → Integrations → AI & MCP** `Enabled` and `AllowWriteProposals` policy. If you want Backoffice Copilot to stage setup proposals, provider handoffs and product imports **while keeping external `/merchello/mcp` HTTP endpoints turned off**, explicitly opt in via `appsettings.json` (provided the master kill switch `Merchello:Mcp:AllowEnable` remains `true`):
 
     ```json
     {

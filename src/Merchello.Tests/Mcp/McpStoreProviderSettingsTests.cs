@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Merchello.Core.Authorization;
 using Merchello.Core.Authorization.Models;
 using Merchello.Core.Authorization.Services;
@@ -231,6 +232,264 @@ public class McpStoreProviderSettingsTests : IClassFixture<ServiceTestFixture>
                 }));
     }
 
+    // All seven kinds of provider with store settings: these six, and reviews, which cannot be handed over.
+    [Theory]
+    [InlineData(StoreProviderHarness.Payment, "braintree", "merchantAccountId", true)]
+    [InlineData(StoreProviderHarness.Payment, "braintree", "merchantAccountId", false)]
+    [InlineData(StoreProviderHarness.Shipping, null, "environment", true)]
+    [InlineData(StoreProviderHarness.Shipping, null, "environment", false)]
+    [InlineData(StoreProviderHarness.Fulfilment, null, null, true)]
+    [InlineData(StoreProviderHarness.Fulfilment, null, null, false)]
+    [InlineData(StoreProviderHarness.Tax, "avalara", "companyCode", true)]
+    [InlineData(StoreProviderHarness.Tax, "avalara", "companyCode", false)]
+    [InlineData(StoreProviderHarness.AddressLookup, null, "allowedCountries", true)]
+    [InlineData(StoreProviderHarness.AddressLookup, null, "allowedCountries", false)]
+    public async Task HandoffInAStoreWithTheGlobalSettings_SaysWhatTheStoreLoses_AndShowsNoGlobalValue(
+        string kind,
+        string? alias,
+        string? optionalKey,
+        bool hasRow)
+    {
+        var harness = new StoreProviderHarness(_fixture, kind, alias);
+        var store = await harness.CreateStoreAsync("uk");
+        var fields = await harness.GetFieldsAsync();
+        var secretKey = await harness.GetSecretKeyAsync();
+        var global = await harness.CreateValuesAsync("GLOBAL");
+        optionalKey ??= fields.First(f => !f.IsRequired && !f.IsSensitive && !global.ContainsKey(f.Key)).Key;
+        fields.ShouldContain(f => f.Key == optionalKey && !f.IsSensitive);
+        global[optionalKey] = $"GLOBAL-{optionalKey}";
+        var globalRowId = await harness.SeedRowAsync(null, global);
+        var globalText = harness.Protect(global);
+        if (hasRow)
+        {
+            await harness.SeedRowAsync(store.Id, values: null);
+        }
+
+        using var scope = harness.Enter(store);
+        var (staged, changes) = await StageAsync(harness, new { category = kind, alias = harness.Alias });
+
+        // The answer to the assistant and the window have the names of the global settings, and no value
+        JsonSerializer.Serialize(new { staged, changes }).ShouldNotContain("GLOBAL-");
+        staged.Preview.Warnings[0].ShouldBe("This store uses the global settings of this provider now. After you save, it uses only its own settings. The two are never mixed.");
+        var switched = changes.Single(c => c.Field == "SettingsInUse");
+        foreach (var key in global.Keys)
+        {
+            switched.OldValue!.ShouldContain(key);
+        }
+
+        switched.NewValue.ShouldBe("only this store's own settings");
+        switched.Note!.ShouldContain($"this store gets none: {optionalKey}.");
+
+        // The window asks for everything that a complete set needs
+        var asked = JsonSerializer.SerializeToElement(staged.Preview.Metadata!["sensitiveFields"]).EnumerateArray()
+            .Select(f => f.GetProperty("key").GetString()!)
+            .ToList();
+        var own = await harness.CreateValuesAsync("UK");
+        own.Keys.ShouldBeSubsetOf(asked);
+        (await CompleteAsync(harness, staged, [])).Success.ShouldBeFalse();
+        (await CompleteAsync(harness, staged, own)).Success.ShouldBeTrue();
+
+        (await harness.GetRowAsync())!.UsesGlobalConfiguration.ShouldBeFalse();
+        (await harness.GetInstanceValueAsync(secretKey)).ShouldBe($"UK-{secretKey}");
+        var saved = (await harness.ReadStoredSettingsAsync(store.Id))!;
+        saved.ShouldNotContain("GLOBAL-", Case.Sensitive);
+        saved.ShouldNotContain(optionalKey, Case.Sensitive);
+        await using var db = _fixture.CreateDbContext();
+        (await db.ProviderConfigurations.FindAsync(globalRowId))!.SettingsJson.ShouldBe(globalText);
+
+        // From now on it is the store's own set: only what is sent changes, and what the store has is shown
+        var (again, ownChanges) = await StageAsync(harness, new
+        {
+            category = kind,
+            alias = harness.Alias,
+            configuration = new Dictionary<string, string> { [optionalKey] = "UK2" }
+        });
+        again.Preview.Warnings[0].ShouldContain("keeps using them");
+        ownChanges.Single().Field.ShouldBe(optionalKey);
+        (await CompleteAsync(harness, again, [])).Success.ShouldBeTrue();
+        (await harness.GetInstanceValueAsync(secretKey)).ShouldBe($"UK-{secretKey}");
+        (await harness.GetInstanceValueAsync(optionalKey)).ShouldBe("UK2");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task HandoffOfAnExchangeRateProviderInAStore_SaysWhichSettingsItUses(bool hasRow)
+    {
+        const string globalAddress = "https://rates.global.example";
+        var harness = new StoreProviderHarness(_fixture, StoreProviderHarness.ExchangeRate);
+        var store = await harness.CreateStoreAsync("uk");
+        var addressKey = (await harness.GetFieldsAsync()).Single().Key;
+        await harness.SeedRowAsync(null, new Dictionary<string, string> { [addressKey] = globalAddress }, isEnabled: false);
+        if (hasRow)
+        {
+            var row = await harness.SeedRowAsync(store.Id, values: null, isEnabled: false);
+            await harness.ChangeRowAsync(row, r => r.SettingsJson = harness.Protector.Protect("""{"$use":"global"}"""));
+        }
+
+        using var scope = harness.Enter(store);
+
+        // Nothing sent: the store keeps the global settings, and its row says so
+        var (keeps, changes) = await StageAsync(harness, new { category = "exchange-rate", alias = harness.Alias, enableAfterSave = true });
+        keeps.Preview.Warnings[0].ShouldBe("This store uses the global settings of this provider, and keeps using them.");
+        changes.ShouldNotContain(c => c.Field == "SettingsInUse");
+        (await CompleteAsync(harness, keeps, [])).Success.ShouldBeTrue();
+        (await harness.GetRowAsync())!.UsesGlobalConfiguration.ShouldBeTrue();
+        (await harness.ReadStoredTextAsync(store.Id))!.ShouldContain("\"global\"");
+        (await harness.IsOnAsync()).ShouldBeTrue();
+
+        // An empty address is a choice of the store's own: the public service
+        var (own, ownChanges) = await StageAsync(harness, new
+        {
+            category = "exchange-rate",
+            alias = harness.Alias,
+            configuration = new Dictionary<string, string> { [addressKey] = "" }
+        });
+        JsonSerializer.Serialize(new { own, ownChanges }).ShouldNotContain(globalAddress);
+        ownChanges.Single().Note!.ShouldContain($"this store gets none: {addressKey}.");
+        (await CompleteAsync(harness, own, [])).Success.ShouldBeTrue();
+        (await harness.GetRowAsync())!.UsesGlobalConfiguration.ShouldBeFalse();
+        (await harness.ReadStoredTextAsync(store.Id)).ShouldBe("""{"baseUrl":""}""");
+    }
+
+    /// <summary>A name does not make a store leave the global settings, and the global test mode cannot be changed there.</summary>
+    [Fact]
+    public async Task HandoffOfAPaymentProviderWithoutCredentials_KeepsTheGlobalSettings()
+    {
+        var harness = new StoreProviderHarness(_fixture, StoreProviderHarness.Payment, "manual");
+        var store = await harness.CreateStoreAsync("uk");
+        await harness.SeedRowAsync(null, new Dictionary<string, string>(), isTestMode: true);
+        using var scope = harness.Enter(store);
+
+        var (staged, changes) = await StageAsync(harness, new { category = "payment", alias = "manual", displayName = "Bank transfer" });
+        changes.Single().Field.ShouldBe("DisplayName");
+        (await CompleteAsync(harness, staged, [], isTestMode: false)).Messages.ShouldContain(m => m.Message!.Contains("Test mode belongs to the credentials"));
+        (await CompleteAsync(harness, staged, [], isTestMode: true)).Success.ShouldBeTrue();
+
+        var row = (await harness.GetRowAsync())!;
+        row.DisplayName.ShouldBe("Bank transfer");
+        row.StoreId.ShouldBe(store.Id);
+        (await harness.ReadStoredTextAsync(store.Id))!.ShouldContain("\"global\"");
+    }
+
+    /// <summary>In test mode shoppers see the same payment methods, but no real card is charged. That has to be said in words.</summary>
+    [Theory]
+    [InlineData("braintree", "global", false, true, true)]
+    [InlineData("braintree", "own", false, true, true)]
+    [InlineData("braintree", "default store", false, true, true)]
+    [InlineData("braintree", "global", true, true, false)]
+    [InlineData("braintree", "own", true, true, false)]
+    [InlineData("braintree", "global", false, false, false)]
+    [InlineData("braintree", "none", false, true, false)]
+    [InlineData("braintree", "unreadable", false, true, false)]
+    [InlineData("manual", "default store", false, true, false)]
+    public async Task HandoffThatPutsLivePaymentsInTestMode_SaysThatRealPaymentsStop(
+        string alias,
+        string inUse,
+        bool isTestMode,
+        bool isEnabled,
+        bool isTold)
+    {
+        var harness = new StoreProviderHarness(_fixture, StoreProviderHarness.Payment, alias);
+        var store = await harness.CreateStoreAsync("uk");
+        var values = alias == "manual" ? [] : await harness.CreateValuesAsync("GLOBAL");
+        if (inUse != "none")
+        {
+            await harness.SeedRowAsync(null, values, isEnabled, isTestMode);
+        }
+
+        if (inUse is "own" or "unreadable")
+        {
+            var row = await harness.SeedRowAsync(store.Id, await harness.CreateValuesAsync("UK"), isEnabled, isTestMode);
+            if (inUse == "unreadable")
+            {
+                await harness.ChangeRowAsync(row, r => r.SettingsJson = "not JSON");
+            }
+        }
+
+        using var scope = inUse == "default store" ? null : harness.Enter(store);
+        var (staged, changes) = await StageAsync(harness, new { category = "payment", alias, isTestMode = true });
+
+        // The assistant and the list of changes get the note, the window gets the fact and follows its own switch
+        var note = changes.SingleOrDefault(c => c.Field == "IsTestMode")?.Note ?? string.Empty;
+        note.Contains("takes real payments with this provider now").ShouldBe(isTold);
+        staged.Preview.Metadata!["takesRealPayments"].ShouldBe(isTold);
+        JsonSerializer.Serialize(new { staged, note }).ShouldNotContain("GLOBAL-");
+    }
+
+    [Fact]
+    public async Task HandoffOfALiveStore_StaysLive_WhenThePersonSwitchesToLiveMode()
+    {
+        var harness = new StoreProviderHarness(_fixture, StoreProviderHarness.Payment, "braintree");
+        var store = await harness.CreateStoreAsync("uk");
+        await harness.SeedRowAsync(null, await harness.CreateValuesAsync("GLOBAL"));
+        using var scope = harness.Enter(store);
+
+        var (staged, _) = await StageAsync(harness, new { category = "payment", alias = harness.Alias });
+        (await CompleteAsync(harness, staged, await harness.CreateValuesAsync("UK"), isTestMode: false)).Success.ShouldBeTrue();
+
+        ((PaymentProviderSetting)(await harness.GetRowAsync())!).IsTestMode.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(StoreProviderHarness.Shipping)]
+    [InlineData(StoreProviderHarness.Fulfilment)]
+    public async Task HandoffOfAProviderWithoutTestMode_SaysNothingAboutRealPayments(string kind)
+    {
+        var harness = new StoreProviderHarness(_fixture, kind);
+        var store = await harness.CreateStoreAsync("uk");
+        await harness.SeedRowAsync(null, await harness.CreateValuesAsync("GLOBAL"));
+        using var scope = harness.Enter(store);
+
+        var (staged, changes) = await StageAsync(harness, new { category = kind, alias = harness.Alias });
+
+        staged.Preview.Metadata!["takesRealPayments"].ShouldBe(false);
+        JsonSerializer.Serialize(new { staged, changes }).ShouldNotContain("real payments");
+    }
+
+    [Fact]
+    public async Task HandoffInAStore_OverSettingsThatCannotBeRead_SaysThatTheyAreReplaced()
+    {
+        var harness = new StoreProviderHarness(_fixture, StoreProviderHarness.Payment);
+        var store = await harness.CreateStoreAsync("uk");
+        await harness.SeedRowAsync(null, await harness.CreateValuesAsync("GLOBAL"));
+        var row = await harness.SeedRowAsync(store.Id, values: null);
+        await harness.ChangeRowAsync(row, r => r.SettingsJson = "not JSON");
+        using var scope = harness.Enter(store);
+
+        var (staged, changes) = await StageAsync(harness, new { category = "payment", alias = harness.Alias });
+
+        staged.Preview.Warnings[0].ShouldContain("cannot be read");
+        changes.Single(c => c.Field == "SettingsInUse").OldValue.ShouldBe("this store's own settings (they cannot be read)");
+        (await CompleteAsync(harness, staged, await harness.CreateValuesAsync("UK"))).Success.ShouldBeTrue();
+        (await harness.ReadStoredSettingsAsync(store.Id))!.ShouldNotContain("GLOBAL-", Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task HandoffOfTheGlobalSettings_SaysThatOtherStoresUseThem()
+    {
+        var harness = new StoreProviderHarness(_fixture, StoreProviderHarness.Payment);
+        (await StageAsync(harness, Arguments())).Staged.Preview.Warnings.ShouldNotContain(w => w.Contains("Every store"));
+        await harness.CreateStoreAsync("uk");
+        (await StageAsync(harness, Arguments())).Staged.Preview.Warnings[0].ShouldContain("Every store without its own settings uses them too.");
+
+        object Arguments() => new { category = "payment", alias = harness.Alias };
+    }
+
+    [Fact]
+    public async Task AReviewProvider_CannotBeHandedOver()
+    {
+        var harness = new StoreProviderHarness(_fixture, StoreProviderHarness.Review);
+        foreach (var category in new[] { "review", "reviews" })
+        {
+            var refused = await harness.UseServicesAsync(services => CreateHandler(services).StageAsync(
+                CreateStageContext(),
+                JsonSerializer.SerializeToElement(new { category, alias = harness.Alias })));
+            refused.Success.ShouldBeFalse();
+            refused.Messages.Single().Message!.ShouldContain("category must be one of");
+        }
+    }
+
     [Fact]
     public async Task SearchProviders_ShowNoValueInAStore()
     {
@@ -262,6 +521,53 @@ public class McpStoreProviderSettingsTests : IClassFixture<ServiceTestFixture>
 
         JsonSerializer.Serialize(await inspector.ListConfiguredProvidersAsync("search")).ShouldContain("GLOBAL-endpoint");
     }
+
+    private Task<(McpStagedProposalData Staged, List<McpProposalChangeItem> Changes)> StageAsync(StoreProviderHarness harness, object arguments) =>
+        harness.UseServicesAsync(
+            async services =>
+            {
+                var handler = CreateHandler(services);
+                var result = await handler.StageAsync(CreateStageContext(), JsonSerializer.SerializeToElement(arguments));
+                result.Success.ShouldBeTrue(result.Messages.FirstOrDefault()?.Message);
+                using var payload = JsonDocument.Parse(result.ResultObject!.PayloadJson);
+                var state = await handler.ReadCurrentStateAsync(payload.RootElement);
+                return (result.ResultObject, McpProposalChangeListBuilder.Build(
+                    JsonObject.Create(payload.RootElement)!,
+                    state.ShouldNotBeNull(),
+                    new Dictionary<string, string>()));
+            },
+            services => services.AddSingleton(_fixture.GetService<IMerchelloMultiStoreService>()));
+
+    private static Task<CrudResult<object>> CompleteAsync(
+        StoreProviderHarness harness,
+        McpStagedProposalData staged,
+        Dictionary<string, string> entered,
+        bool? isTestMode = null) =>
+        harness.UseServicesAsync(services => CreateHandler(services).CompleteHandoffAsync(
+            new McpActionProposal { PayloadJson = staged.PayloadJson },
+            entered,
+            enableAfterSave: null,
+            isTestMode,
+            new McpProposalExecuteContext
+            {
+                UserKey = Guid.NewGuid(),
+                UserName = "editor",
+                CurrentUser = Mock.Of<IUser>(),
+                BaseUrl = "https://shop.example"
+            }));
+
+    private static ProviderHandoffProposalHandler CreateHandler(IServiceProvider services) =>
+        new(new McpProviderInspectorService(services), services);
+
+    private static McpProposalStageContext CreateStageContext() => new()
+    {
+        CredentialKind = "oauth",
+        CredentialId = "made-up",
+        UserKey = Guid.NewGuid(),
+        UserName = "editor",
+        CurrentUser = Mock.Of<IUser>(),
+        BaseUrl = "https://shop.example"
+    };
 
     private static async Task AssertHidesGlobalValuesAsync(StoreProviderHarness harness, string secretKey)
     {

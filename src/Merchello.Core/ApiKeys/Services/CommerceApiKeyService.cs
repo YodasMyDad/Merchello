@@ -12,6 +12,7 @@ using Merchello.Core.Authorization;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
+using Merchello.Core.Mcp.Security;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -34,8 +35,11 @@ public class CommerceApiKeyService(
     IMerchelloPermissionEvaluator permissionEvaluator,
     ILogger<CommerceApiKeyService> logger,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : ICommerceApiKeyService
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IMcpIpHasher? ipHasher = null) : ICommerceApiKeyService
 {
+    private readonly IMcpIpHasher _ipHasher = ipHasher ?? new McpIpHasher();
+
     private const int MaxKeyNameLength = 200;
     private const int MaxDescriptionLength = 500;
     private const int MinRateLimitPerMinute = 1;
@@ -887,7 +891,7 @@ public class CommerceApiKeyService(
         {
             try
             {
-                var ipHash = CommerceApiKeyCryptoHelper.HashIpAddress(remoteIpAddress);
+                var ipHash = _ipHasher.Hash(remoteIpAddress);
                 using var writeScope = efCoreScopeProvider.CreateScope();
                 await writeScope.ExecuteWriteWithContextAsync(async db =>
                     await db.CommerceApiKeys

@@ -810,13 +810,33 @@ public class DiscountService(
         {
             using (var writeScope = efCoreScopeProvider.CreateScope())
             {
-                await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
+                var problem = await writeScope.ExecuteWriteWithContextAsync(async db =>
                 {
+                    if (parameters.CheckBeforeSave != null)
+                    {
+                        await SqlServerRowLock.AcquireAsync<Discount>(db, discountId, ct);
+                        var current = await db.Discounts.AsNoTracking().FirstOrDefaultAsync(d => d.Id == discountId, ct);
+                        if (current == null)
+                        {
+                            return "Discount not found.";
+                        }
+
+                        if (parameters.CheckBeforeSave(current) is { } changed)
+                        {
+                            return changed;
+                        }
+                    }
+
                     db.Discounts.Update(discount);
                     await db.SaveChangesAsync(ct);
-                    return true;
+                    return null;
                 });
                 writeScope.Complete();
+                if (problem != null)
+                {
+                    result.AddErrorMessage(problem);
+                    return result;
+                }
             }
         }
         catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))

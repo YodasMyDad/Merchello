@@ -11,8 +11,12 @@ import type {
   McpProviderHandoffModalData,
   McpProviderHandoffModalValue,
 } from "@mcp/modals/mcp-provider-handoff-modal.token.js";
+import "@mcp/components/mcp-long-text.element.js";
+import "@mcp/components/mcp-proposal-changes.element.js";
+import { readProposalFailure } from "@mcp/utils/proposal-failure.js";
+import { renderVisibleText } from "@mcp/utils/visible-text.js";
+import { visibleTextStyles } from "@mcp/utils/visible-text.styles.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
-import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import "@shared/components/load-error.element.js";
 import { localizeTerm, lookupLocalizedTerm } from "@localization/utils/localize.js";
 
@@ -22,10 +26,11 @@ interface ParsedHandoffMetadata {
   displayName: string;
   isNew: boolean;
   isTestMode: boolean | null;
+  /** Whether shoppers are really charged with the settings in use now. */
+  takesRealPayments: boolean;
   enableAfterSave: boolean;
   webhookUrl: string | null;
   sensitiveFields: McpProviderHandoffSensitiveFieldDto[];
-  nonSensitiveConfiguration: Record<string, string>;
 }
 
 function parseHandoffMetadata(proposal: McpProposalDetailDto | null): ParsedHandoffMetadata {
@@ -38,18 +43,10 @@ function parseHandoffMetadata(proposal: McpProposalDetailDto | null): ParsedHand
       label: typeof entry.label === "string" ? entry.label : String(entry.key ?? ""),
       description: typeof entry.description === "string" ? entry.description : null,
       isRequired: Boolean(entry.isRequired),
+      isSensitive: entry.isSensitive !== false,
       fieldType: typeof entry.fieldType === "string" ? entry.fieldType : "Password",
     }))
     .filter((entry) => entry.key.length > 0);
-
-  const nonSensitiveConfiguration: Record<string, string> = {};
-  if (meta.nonSensitiveConfiguration && typeof meta.nonSensitiveConfiguration === "object" && !Array.isArray(meta.nonSensitiveConfiguration)) {
-    for (const [key, value] of Object.entries(meta.nonSensitiveConfiguration as Record<string, unknown>)) {
-      if (value !== null && value !== undefined) {
-        nonSensitiveConfiguration[key] = String(value);
-      }
-    }
-  }
 
   return {
     category: typeof meta.category === "string" ? meta.category : "",
@@ -60,10 +57,10 @@ function parseHandoffMetadata(proposal: McpProposalDetailDto | null): ParsedHand
         : proposal?.title ?? (lookupLocalizedTerm("merchelloMcp_providerFallback") ?? "Provider"),
     isNew: Boolean(meta.isNew),
     isTestMode: typeof meta.isTestMode === "boolean" ? meta.isTestMode : null,
+    takesRealPayments: meta.takesRealPayments === true,
     enableAfterSave: typeof meta.enableAfterSave === "boolean" ? meta.enableAfterSave : true,
     webhookUrl: typeof meta.webhookUrl === "string" && meta.webhookUrl.trim() ? meta.webhookUrl.trim() : null,
     sensitiveFields,
-    nonSensitiveConfiguration,
   };
 }
 
@@ -160,6 +157,7 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
     }
 
     this._proposal = data;
+    this._errorMessage = readProposalFailure(data);
     const meta = parseHandoffMetadata(data);
     this._enableAfterSave = meta.enableAfterSave;
     this._isTestMode = meta.isTestMode ?? true;
@@ -178,6 +176,10 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
   private get _isPending(): boolean {
     const proposal = this._proposal;
     return Boolean(proposal && proposal.status === "Pending" && !proposal.isExpired);
+  }
+
+  private get _isOutdatedState(): boolean {
+    return this._errorCode === "proposal_outdated" || (this._isPending && this._proposal?.requiresRestaging === true);
   }
 
   private get _areRequiredSecretsEntered(): boolean {
@@ -209,6 +211,7 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
       !this._isSaving &&
       this._errorCode !== "proposal_stale" &&
       this._errorCode !== "proposal_expired" &&
+      !this._isOutdatedState &&
       this._areRequiredSecretsEntered &&
       this._isTypedConfirmationSatisfied
     );
@@ -326,7 +329,7 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
   override render() {
     const proposal = this._proposal;
     const meta = parseHandoffMetadata(proposal);
-    const nonSensitiveEntries = Object.entries(meta.nonSensitiveConfiguration);
+    const notices = [...(proposal?.preview?.warnings ?? []), ...(proposal?.preview?.skipped ?? [])];
 
     const runTestPaymentLabel = localizeTerm(
       this,
@@ -355,17 +358,35 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
             ? html`<div class="loading-center"><uui-loader></uui-loader></div>`
             : nothing}
 
+          ${this._isOutdatedState
+            ? html`
+                <div class="warning-callout" role="alert" data-testid="outdated-proposal-banner">
+                  <uui-icon name="icon-alert"></uui-icon>
+                  <div>
+                    <strong>${localizeTerm(this, "merchelloMcp_proposalOutdatedTitle", "Proposal must be staged again")}</strong>
+                    <p>
+                      ${localizeTerm(
+                        this,
+                        "merchelloMcp_proposalOutdatedBody",
+                        "This proposal was staged by an earlier Merchello version and may not list every change, so it cannot be applied. Cancel it and ask your AI assistant to stage it again.",
+                      )}
+                    </p>
+                  </div>
+                </div>
+              `
+            : nothing}
+
           ${this._errorMessage && !this._isLoading && !proposal
             ? html`
                 <merchello-load-error .message=${this._errorMessage} @retry=${this._loadProposal}></merchello-load-error>
               `
             : nothing}
 
-          ${this._errorMessage && proposal
+          ${this._errorMessage && proposal && !this._isOutdatedState
             ? html`
                 <div class="error-banner" role="alert">
                   <uui-icon name="icon-alert"></uui-icon>
-                  <span>${this._errorMessage}</span>
+                  <span>${renderVisibleText(this, this._errorMessage)}</span>
                 </div>
               `
             : nothing}
@@ -472,7 +493,7 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
 
                 <uui-box headline=${localizeTerm(this, "merchelloMcp_aiPreparedConfigHeadline", "AI-Prepared Configuration")}>
                   <div class="provider-badges">
-                    <strong>${meta.displayName}</strong>
+                    <strong>${renderVisibleText(this, meta.displayName)}</strong>
                     <span class="meta-pill">${meta.category} · <code>${meta.alias}</code></span>
                     ${meta.isTestMode !== null
                       ? html`
@@ -485,30 +506,36 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
                       : nothing}
                   </div>
 
-                  ${nonSensitiveEntries.length > 0
-                    ? html`
-                        <div class="table-container">
-                          <uui-table>
-                            <uui-table-head>
-                              <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colSetting", "Setting")}</uui-table-head-cell>
-                              <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_value", "Value")}</uui-table-head-cell>
-                            </uui-table-head>
-                            ${nonSensitiveEntries.map(
-                              ([key, value]) => html`
-                                <uui-table-row>
-                                  <uui-table-cell><code>${key}</code></uui-table-cell>
-                                  <uui-table-cell>${value}</uui-table-cell>
-                                </uui-table-row>
-                              `,
-                            )}
-                          </uui-table>
-                        </div>
-                      `
-                    : html`<p class="hint">${localizeTerm(
-                        this,
-                        "merchelloMcp_noNonSensitiveSettings",
-                        "No additional non-sensitive settings were pre-filled.",
-                      )}</p>`}
+                  ${proposal.summary ? html`<div class="hint"><merchello-mcp-long-text .value=${proposal.summary}></merchello-mcp-long-text></div>` : nothing}
+                </uui-box>
+
+                ${meta.takesRealPayments && this._isTestMode && this._enableAfterSave
+                  ? html`
+                      <div class="warning-callout" role="alert" data-testid="real-payments-stop-warning">
+                        <uui-icon name="icon-alert"></uui-icon>
+                        <strong>${localizeTerm(
+                          this,
+                          "merchelloMcp_realPaymentsStop",
+                          "This store takes real payments with %0% now. After you save, it takes only test payments with it until you switch to Live Mode. Shoppers still see the payment methods, but no real card is charged.",
+                          meta.displayName,
+                        )}</strong>
+                      </div>
+                    `
+                  : nothing}
+
+                ${notices.length > 0
+                  ? html`
+                      <div class="warning-callout" role="status">
+                        <uui-icon name="icon-alert"></uui-icon>
+                        <ul class="bullet-list">
+                          ${notices.map((notice) => html`<li><merchello-mcp-long-text .value=${notice}></merchello-mcp-long-text></li>`)}
+                        </ul>
+                      </div>
+                    `
+                  : nothing}
+
+                <uui-box headline=${localizeTerm(this, "merchelloMcp_proposedChangesHeadline", "Proposed Changes")}>
+                  <merchello-mcp-proposal-changes .changes=${proposal.preview?.changes ?? []}></merchello-mcp-proposal-changes>
                 </uui-box>
 
                 ${meta.webhookUrl
@@ -554,8 +581,8 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
                                 <uui-input
                                   id="secret-${field.key}"
                                   data-secret-field=${field.key}
-                                  type="password"
-                                  autocomplete="new-password"
+                                  type=${field.isSensitive ? "password" : "text"}
+                                  autocomplete=${field.isSensitive ? "new-password" : "off"}
                                   label=${field.label}
                                   placeholder=${localizeTerm(
                                     this,
@@ -677,7 +704,7 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
 
   static override readonly styles = [
     modalLayoutStyles,
-    merchelloTableStyles,
+    visibleTextStyles,
     css`
       .loading-center {
         display: flex;
@@ -693,6 +720,11 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
         background: var(--uui-color-danger-standalone);
         color: var(--uui-color-danger-contrast);
         border-radius: var(--uui-border-radius);
+      }
+
+      .error-banner span {
+        white-space: pre-line;
+        overflow-wrap: anywhere;
       }
 
       .success-banner {
@@ -718,6 +750,27 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
       .security-callout p {
         margin: var(--uui-size-space-1) 0 0;
         font-size: var(--uui-type-small-size);
+      }
+
+      .warning-callout {
+        display: flex;
+        align-items: flex-start;
+        gap: var(--uui-size-space-3);
+        padding: var(--uui-size-space-3) var(--uui-size-space-4);
+        border-radius: var(--uui-border-radius);
+        border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
+        background: color-mix(in srgb, var(--merchello-color-warning-status-background, #8a6500) 10%, transparent);
+      }
+
+      .warning-callout p {
+        margin: var(--uui-size-space-1) 0 0;
+        font-size: var(--uui-type-small-size);
+      }
+
+      .bullet-list {
+        margin: 0;
+        padding-inline-start: var(--uui-size-space-5);
+        overflow-wrap: anywhere;
       }
 
       .provider-badges {

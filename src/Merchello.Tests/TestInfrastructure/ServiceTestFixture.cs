@@ -1360,12 +1360,15 @@ public class ServiceTestFixture : IDisposable
         GC.SuppressFinalize(this);
     }
 
-    private static TestDatabase CreateDefaultDatabase() => Environment.GetEnvironmentVariable(DatabaseVariable)?.ToLowerInvariant() switch
+    /// <summary>Whether <see cref="DatabaseVariable"/> asks for SQL Server.</summary>
+    internal static bool UsesSqlServer => Environment.GetEnvironmentVariable(DatabaseVariable)?.ToLowerInvariant() switch
     {
-        null or "" or "sqlite" => new SqliteTestDatabase(),
-        "sqlserver" => new SqlServerTestDatabase(),
+        null or "" or "sqlite" => false,
+        "sqlserver" => true,
         var other => throw new InvalidOperationException($"{DatabaseVariable} must be 'sqlite' or 'sqlserver', not '{other}'.")
     };
+
+    private static TestDatabase CreateDefaultDatabase() => UsesSqlServer ? new SqlServerTestDatabase() : new SqliteTestDatabase();
 
     private sealed class FixtureOrderGroupingStrategyResolver(IServiceScopeFactory scopeFactory)
         : IOrderGroupingStrategyResolver, IDisposable

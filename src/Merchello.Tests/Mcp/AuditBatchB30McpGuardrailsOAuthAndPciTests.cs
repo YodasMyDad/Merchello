@@ -553,6 +553,9 @@ public class AuditBatchB30McpGuardrailsOAuthAndPciTests : IClassFixture<ServiceT
             MaxAffectedRecordsPerDay = 100
         });
 
+        var auditService = new Mock<IMcpAuditService>();
+        auditService.Setup(a => a.TryRecordAsync(It.IsAny<RecordMcpAuditParameters>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+
         using var cts = new CancellationTokenSource();
         var cancellingHandler = new Mock<IMcpProposalHandler>();
         cancellingHandler.SetupGet(h => h.ActionKind).Returns(McpActionKind.UpdateProduct);
@@ -574,6 +577,8 @@ public class AuditBatchB30McpGuardrailsOAuthAndPciTests : IClassFixture<ServiceT
                     RequiredPermissions = [MerchelloPermissions.Catalog.Write]
                 }
             });
+        cancellingHandler.Setup(h => h.ReadCurrentStateAsync(It.IsAny<JsonElement>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(McpProposalState.ForNew("Test", [new McpProposalChangeItem { Entity = "Test", Field = "Name", NewValue = "New" }]));
         cancellingHandler.Setup(h => h.ComputeSnapshotHashAsync(It.IsAny<JsonElement>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync("hash-1");
         cancellingHandler.Setup(h => h.ExecuteAsync(It.IsAny<McpActionProposal>(), It.IsAny<McpProposalExecuteContext>(), It.IsAny<CancellationToken>()))
@@ -590,7 +595,7 @@ public class AuditBatchB30McpGuardrailsOAuthAndPciTests : IClassFixture<ServiceT
             [cancellingHandler.Object],
             storeSettingsMock.Object,
             CreatePermissionEvaluator(),
-            Mock.Of<IMcpAuditService>(),
+            auditService.Object,
             optsMonitor.Object,
             NullLogger<McpProposalService>.Instance,
             storeContext: storeContext);
