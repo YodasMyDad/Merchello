@@ -9,6 +9,7 @@ using Merchello.Core.DataSync.Services.Interfaces;
 using Merchello.Core.DataSync.Services.Parameters;
 using Merchello.Core.Mcp.Security;
 using Merchello.Core.Mcp.Services;
+using Merchello.Core.Mcp.Tools.Stage;
 using Merchello.Core.Shared.Models.Enums;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -28,7 +29,7 @@ public sealed class StageProductImportTool(
     IServiceScopeFactory serviceScopeFactory) : AIToolBase<StageProductImportArgs>
 {
     public override string Description =>
-        "Stages products or inventory into a validated, UNCOMMITTED DataSyncSession (max 500 rows / 5 MB) and returns the Backoffice Import & Export review URL where the merchant inspects rows and clicks Commit. Never commits live catalog data directly.";
+        "Stages products or inventory into a validated, UNCOMMITTED DataSyncSession (max 500 rows / 5 MB) and returns the Backoffice Import & Export review URL where the merchant inspects rows and starts the import. Never commits live catalog data directly. For existing products, only send the fields to change: a field that is left out of ProductsJson stays as it is. Null or \"\" asks to clear the value, and leaving out a variant or picture of a product asks to remove it. The merchant must confirm both. If the reply has a clearNotice, tell the merchant.";
 
     protected override string? DescribeInvocation(StageProductImportArgs args) =>
         $"Staging Merchello {args.EntityType} import into DataSync";
@@ -178,6 +179,8 @@ public sealed class StageProductImportTool(
         var reviewPath = $"/umbraco/section/merchello/workspace/merchello-product-import-export/edit/import-export/view/workbench?sessionId={session.Id:D}";
         var reviewUrl = string.IsNullOrWhiteSpace(baseUrl) ? reviewPath : $"{baseUrl}{reviewPath}";
 
+        var losses = new DataSyncLossSummary(session.DryRunPreview?.ValuesToClear ?? [], session.DryRunPreview?.RecordsToRemove ?? []);
+
         return new
         {
             sessionId = session.Id,
@@ -195,6 +198,12 @@ public sealed class StageProductImportTool(
                 field = MerchelloAIOutputSanitizer.WrapText(i.Field),
                 message = MerchelloAIOutputSanitizer.WrapText(i.Message)
             }).ToList(),
+            valuesToClear = losses.Values.Select(v => new { column = MerchelloAIOutputSanitizer.WrapText(v.Column), count = v.Count }).ToList(),
+            recordsToRemove = losses.Removals.Select(r => new { kind = r.Kind.ToString(), count = r.Count }).ToList(),
+            clearNotice = losses.IsEmpty
+                ? null
+                : MerchelloAIOutputSanitizer.WrapText(StageProductImportMcpTool.DescribeLosses(losses)),
+            previewWarnings = (session.DryRunPreview?.Warnings ?? []).Select(w => MerchelloAIOutputSanitizer.WrapText(w)).ToList(),
             autoFixCodes = (session.Validation?.Groups ?? [])
                 .Where(g => !string.IsNullOrWhiteSpace(g.AutoFixCode))
                 .Select(g => g.AutoFixCode!)

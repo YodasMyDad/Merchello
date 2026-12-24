@@ -231,7 +231,37 @@ export interface DataSyncDryRunPreviewDto {
   openUnfulfilledPaidOrders: string[];
   orderNumberRange: string | null;
   warnings: string[];
+  valuesToClear: DataSyncValuesToClearDto[];
+  recordsToRemove: DataSyncRecordsToRemoveDto[];
+  /** Identifies exactly what this preview shows as cleared or removed. */
+  clearFingerprint: string;
   historicalSafetyGuarantees: string[];
+}
+
+/** Existing values in one column that blank cells would clear. */
+export interface DataSyncValuesToClearDto {
+  column: string;
+  count: number;
+}
+
+export enum DataSyncRemovalKind {
+  Variant = 0,
+  Picture = 1,
+  Rate = 2,
+  ExcludedRegion = 3,
+}
+
+/** Existing records of one kind that the file does not list. */
+export interface DataSyncRecordsToRemoveDto {
+  kind: DataSyncRemovalKind;
+  count: number;
+}
+
+export interface CommitDataSyncSessionDto {
+  /** The import only clears existing values and removes existing records when this is true. */
+  clearBlankValues: boolean;
+  /** The fingerprint of the preview that was on the screen when the person confirmed it. */
+  clearFingerprint: string | null;
 }
 
 export interface DataSyncSessionDto {

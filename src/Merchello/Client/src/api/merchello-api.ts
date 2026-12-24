@@ -849,6 +849,7 @@ import type {
   DataSyncSourceAdapterDto,
   DataSyncSessionDto,
   DataSyncGridPageDto,
+  CommitDataSyncSessionDto,
   DataSyncRunDto,
   DataSyncRunPageDto,
   DataSyncIssuePageDto,
@@ -2851,8 +2852,8 @@ export const MerchelloApi = {
     return apiGet<DataSyncGridPageDto>(`data-sync/sessions/${sessionId}/grid${queryString ? `?${queryString}` : ''}`);
   },
 
-  commitDataSyncSession: (sessionId: string) =>
-    apiPost<DataSyncRunDto>(`data-sync/sessions/${sessionId}/commit`),
+  commitDataSyncSession: (sessionId: string, request: CommitDataSyncSessionDto) =>
+    apiPost<DataSyncRunDto>(`data-sync/sessions/${sessionId}/commit`, request),
 
   startDataSyncExport: (request: StartDataSyncExportDto) =>
     apiPost<DataSyncRunDto>('data-sync/exports/start', request),

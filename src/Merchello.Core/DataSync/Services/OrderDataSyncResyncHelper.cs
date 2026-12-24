@@ -70,6 +70,13 @@ internal static class OrderDataSyncResyncHelper
         return (int)target > (int)current;
     }
 
+    /// <summary>
+    /// The balance that is still open on an order that exists. A partially paid order without a balance in the file, such as
+    /// one of our own export, keeps the payments it has: the file does not say that the rest was paid.
+    /// </summary>
+    internal static decimal ReadOutstandingBalance(DataSyncMappedRow row, string financialStatus, decimal invoiceTotal, decimal existingPaid) =>
+        row.GetDecimal("OutstandingBalance") ?? (financialStatus == "partially_paid" ? invoiceTotal - existingPaid : 0m);
+
     internal static (decimal DesiredPaid, decimal DesiredRefund, bool IsPartialRefund) CalculateDesiredPaymentAmounts(
         string financialStatus,
         decimal invoiceTotal,
@@ -394,7 +401,7 @@ internal static class OrderDataSyncResyncHelper
         var financialStatus = (primary.Get("FinancialStatus") ?? "pending").Trim().ToLowerInvariant();
         var fulfillmentStatus = (primary.Get("FulfillmentStatus") ?? "unfulfilled").Trim().ToLowerInvariant();
         var refundedAmount = Math.Max(0m, primary.GetDecimal("RefundedAmount") ?? 0m);
-        var outstandingBalance = primary.GetDecimal("OutstandingBalance") ?? 0m;
+        var outstandingBalance = ReadOutstandingBalance(primary, financialStatus, existing.Total, existing.ExistingPaidTotal);
         var isCancelled = primary.GetDateTimeUtc("CancelledAt").HasValue;
 
         // 1. Cancellation change

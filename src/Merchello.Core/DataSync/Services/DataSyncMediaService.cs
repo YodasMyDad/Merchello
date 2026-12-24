@@ -339,7 +339,24 @@ public partial class DataSyncMediaService(
         return null;
     }
 
-    private static string BuildDeterministicMediaName(Uri uri)
+    /// <summary>
+    /// True when an earlier import downloaded this media file from the given address. The stored file name ends with a hash
+    /// of the address, so a file that is imported again does not look like it has new pictures.
+    /// </summary>
+    internal static bool IsImportedFrom(string? mediaUrl, string? sourceUrl)
+    {
+        if (string.IsNullOrWhiteSpace(mediaUrl) ||
+            !Uri.TryCreate(sourceUrl?.Trim(), UriKind.Absolute, out var uri) ||
+            !uri.Scheme.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var name = BuildDeterministicMediaName(uri);
+        return Path.GetFileNameWithoutExtension(mediaUrl.Split('?')[0]).EndsWith(name[name.LastIndexOf('-')..], StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static string BuildDeterministicMediaName(Uri uri)
     {
         var rawFileName = Path.GetFileNameWithoutExtension(Uri.UnescapeDataString(uri.AbsolutePath));
         var safeStem = UnsafeFileNameCharsRegex().Replace(rawFileName ?? string.Empty, "-").Trim('-', '.');

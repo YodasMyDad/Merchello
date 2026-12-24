@@ -40,7 +40,7 @@ public class ReviewDataSyncProcessor(
     ICacheService cacheService,
     ILogger<ReviewDataSyncProcessor> logger,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : IDataSyncEntityProcessor
+    IMerchelloMultiStoreService? multiStoreService = null) : IDataSyncEntityProcessor, IDataSyncImportPlanner
 {
     private const int BatchSize = 50;
     internal int ExportBatchSize { get; set; } = 500;
@@ -63,20 +63,453 @@ public class ReviewDataSyncProcessor(
         }
 
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
-        var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
+        var plan = context.Plan;
+        var lookups = await LoadLookupsAsync(mappedRows, ct);
+        bool runPersistedInDb;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            runPersistedInDb = await readScope.ExecuteWithContextAsync(async db =>
+                await db.DataSyncRuns.AsNoTracking().AnyAsync(r => r.Id == run.Id, ct));
+            readScope.Complete();
+        }
 
-        // 1. Preload product catalog lookups, existing customers/invoices for verified-buyer matching, and existing reviews
+        // Media localization caches (strictly outside any EFCoreScope!)
+        Dictionary<string, int> folderCache = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, Guid?> imageSessionCache = new(StringComparer.OrdinalIgnoreCase);
+        var photosLocalized = 0;
+        var verifiedMatched = 0;
+        var spamQuarantined = 0;
+
+        // 2. Process rows in batches (download media outside scope, then commit batch inside short write scope)
+        var totalRows = mappedRows.Count;
+        var processed = 0;
+
+        foreach (var batch in mappedRows.Chunk(BatchSize))
+        {
+            ct.ThrowIfCancellationRequested();
+            List<PreparedReviewRow> preparedBatch = new(batch.Length);
+            List<ReviewRowUpdate> updates = [];
+            var existingReviews = await LoadExportItemsAsync(
+                batch.Select(r => FindExistingReviewId(r, lookups)).OfType<Guid>().Distinct().ToList(), ct);
+
+            foreach (var row in batch)
+            {
+                processed++;
+                var rowNumber = row.RowNumber;
+
+                if (FindExistingReviewId(row, lookups) is { } existingReviewId &&
+                    existingReviews.TryGetValue(existingReviewId, out var existingReview))
+                {
+                    if (options.UpdateMode == DataSyncUpdateMode.CreateOnly || existingReview.Review.IsAnonymized)
+                    {
+                        result.ItemsSkipped++;
+                        continue;
+                    }
+
+                    var update = ReadUpdate(row, existingReview, lookups, plan);
+                    if (update.UnknownProduct != null)
+                    {
+                        result.Issues.Add(issueFactory.Create(run.Id, DataSyncIssueSeverity.Warning, DataSyncStage.Import,
+                            "unmatched_review_product",
+                            $"No matching product found for '{update.UnknownProduct}'. The review stays with its current product.",
+                            rowNumber: rowNumber, entityKey: update.UnknownProduct, field: "ProductHandle"));
+                    }
+
+                    if (update.PictureUrls is { Count: > 0 } newUrls)
+                    {
+                        // Photos the review already has keep their stored file. Only new addresses are downloaded.
+                        var known = photoService.ParsePhotosJson(existingReview.Review.PhotosJson);
+                        List<ReviewPhotoDescriptor> photos = [.. known.Where(p => string.IsNullOrWhiteSpace(p.Url))];
+                        var hasFailedDownload = false;
+                        foreach (var url in newUrls)
+                        {
+                            if (known.FirstOrDefault(p => string.Equals(p.Url, url, StringComparison.Ordinal)) is { } kept)
+                            {
+                                photos.Add(kept);
+                            }
+                            else
+                            {
+                                var imported = await ImportPhotosAsync(
+                                    [url], existingReview.Review.AuthorName, existingReview.ProductHandle, existingReview.Review.ProductRootId, row);
+                                hasFailedDownload |= imported.Count == 0;
+                                photos.AddRange(imported);
+                            }
+                        }
+
+                        if (hasFailedDownload)
+                        {
+                            photos.AddRange(known.Except(photos));
+                        }
+
+                        var photosJson = photoService.SerializePhotos(photos);
+                        update = update with { PhotosJson = photosJson == photoService.SerializePhotos(known) ? null : photosJson };
+                    }
+
+                    updates.Add(update);
+                    continue;
+                }
+
+                var ratingVal = row.GetInt("Rating");
+                if (!ratingVal.HasValue || ratingVal.Value is < 1 or > 5)
+                {
+                    result.Issues.Add(issueFactory.Create(
+                        run.Id,
+                        DataSyncIssueSeverity.Error,
+                        DataSyncStage.Import,
+                        "invalid_review_rating",
+                        "Review rating must be an integer between 1 and 5.",
+                        rowNumber: rowNumber,
+                        field: "Rating",
+                        rawValue: row.Get("Rating")));
+                    result.ItemsSkipped++;
+                    continue;
+                }
+
+                var rawBody = ReviewPhotoService.SanitizePlainText(row.Get("Body"), 5000);
+                var rawTitle = ReviewPhotoService.SanitizePlainText(row.Get("Title"), 200);
+                if (string.IsNullOrWhiteSpace(rawBody))
+                {
+                    rawBody = rawTitle;
+                }
+
+                if (string.IsNullOrWhiteSpace(rawBody))
+                {
+                    result.Issues.Add(issueFactory.Create(
+                        run.Id,
+                        DataSyncIssueSeverity.Warning,
+                        DataSyncStage.Import,
+                        "empty_review_body",
+                        "Review has no body or title text and was skipped.",
+                        rowNumber: rowNumber,
+                        field: "Body"));
+                    result.ItemsSkipped++;
+                    continue;
+                }
+
+                var authorName = ReviewPhotoService.SanitizePlainText(row.Get("AuthorName"), 200);
+                if (string.IsNullOrWhiteSpace(authorName))
+                {
+                    authorName = "Verified Customer";
+                }
+
+                var variantSummary = ReviewPhotoService.SanitizePlainText(row.Get("VariantSummary"), 300);
+                var (productRootId, productId, variantName) = ResolveProduct(row, lookups);
+                if (string.IsNullOrWhiteSpace(variantSummary) && !string.IsNullOrWhiteSpace(variantName))
+                {
+                    variantSummary = variantName;
+                }
+
+                if (!productRootId.HasValue)
+                {
+                    result.Issues.Add(issueFactory.Create(
+                        run.Id,
+                        DataSyncIssueSeverity.Warning,
+                        DataSyncStage.Import,
+                        "unmatched_review_product",
+                        $"No matching product found for handle '{row.Get("ProductHandle")}', SKU '{row.Get("ProductSku")}', or product ID '{row.Get("ExternalProductId")}'.",
+                        rowNumber: rowNumber,
+                        entityKey: row.Get("ProductHandle") ?? row.Get("ProductSku") ?? row.Get("ExternalProductId"),
+                        field: "ProductHandle"));
+                    result.ItemsSkipped++;
+                    continue;
+                }
+
+                var authorEmail = row.Get("AuthorEmail")?.Trim();
+                var normalizedEmail = string.IsNullOrWhiteSpace(authorEmail) ? null : authorEmail.ToLowerInvariant();
+                var location = ReviewPhotoService.SanitizePlainText(row.Get("ReviewerLocation"), 150);
+                var reviewedAtUtc = row.GetDateTimeUtc("DateReviewedUtc");
+                var rawReply = ReviewPhotoService.SanitizePlainText(row.Get("MerchantReply"), 4000);
+                var replyDateUtc = row.GetDateTimeUtc("MerchantReplyDateUtc");
+                var source = row.Get("Source")?.Trim();
+                var curated = row.Get("Curated")?.Trim();
+                var rawStatus = row.Get("Status")?.Trim();
+                var status = ResolveReviewStatus(curated, rawStatus);
+                if (status is ReviewStatus.Spam or ReviewStatus.Rejected)
+                {
+                    spamQuarantined++;
+                }
+
+                // Verified-buyer cross-match against Customers & Invoices + source signal
+                Guid? customerId = null;
+                Guid? invoiceId = null;
+                Guid? orderId = null;
+                var isVerifiedBuyer = IsVerifiedSignal(row.Get("IsVerifiedBuyer"), source);
+
+                if (normalizedEmail != null)
+                {
+                    if (lookups.EmailToCustomerId.TryGetValue(normalizedEmail, out var cid))
+                    {
+                        customerId = cid;
+                    }
+
+                    if (lookups.PurchaseLookup.TryGetValue((normalizedEmail, productRootId.Value), out var purchase))
+                    {
+                        isVerifiedBuyer = true;
+                        invoiceId = purchase.InvoiceId;
+                        orderId = purchase.OrderId;
+                        customerId ??= purchase.CustomerId;
+                    }
+                }
+
+                if (isVerifiedBuyer)
+                {
+                    verifiedMatched++;
+                }
+
+                var externalReviewId = GetExternalReviewId(row) ?? BuildReviewKey(row, productRootId.Value, rawBody, authorName, ratingVal.Value);
+
+                // Localize review photos outside DB scope (SSRF-safe via IDataSyncMediaService)
+                var photoDescriptors = await ImportPhotosAsync(
+                    SplitPictureUrls(row.Get("PictureUrls")).Take(10).ToList(), authorName, row.Get("ProductHandle"), productRootId.Value, row);
+
+                preparedBatch.Add(new PreparedReviewRow(
+                    RowNumber: rowNumber,
+                    ProductRootId: productRootId.Value,
+                    ProductId: productId,
+                    CustomerId: customerId,
+                    InvoiceId: invoiceId,
+                    OrderId: orderId,
+                    AuthorName: authorName,
+                    AuthorEmail: authorEmail,
+                    ReviewerLocation: location,
+                    VariantSummary: variantSummary,
+                    Rating: ratingVal.Value,
+                    Title: rawTitle,
+                    Body: rawBody,
+                    Status: status,
+                    IsVerifiedBuyer: isVerifiedBuyer,
+                    MerchantReply: rawReply,
+                    MerchantReplyDateUtc: replyDateUtc,
+                    PhotosJson: photoService.SerializePhotos(photoDescriptors),
+                    SourceProvider: Constants.ReviewProviders.Aliases.Merchello,
+                    ExternalReviewId: externalReviewId,
+                    DateReviewedUtc: reviewedAtUtc ?? DateTime.UtcNow));
+            }
+
+            if (preparedBatch.Count > 0 || updates.Any(u => u.HasChanges))
+            {
+                using var writeScope = efCoreScopeProvider.CreateScope();
+                await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
+                {
+                    var changedIds = updates.Where(u => u.HasChanges).Select(u => u.ReviewId).Distinct().ToList();
+                    var tracked = await db.ProductReviews
+                        .ApplyStoreScope(storeContext, r => r.StoreId)
+                        .Where(r => changedIds.Contains(r.Id) && !r.IsAnonymized)
+                        .ToDictionaryAsync(r => r.Id, ct);
+
+                    foreach (var update in updates.Where(u => u.HasChanges))
+                    {
+                        if (!tracked.TryGetValue(update.ReviewId, out var review))
+                        {
+                            continue;
+                        }
+
+                        update.ApplyTo(review);
+                        review.DateUpdatedUtc = DateTime.UtcNow;
+
+                        var updateRec = runRecordFactory.Create(run.Id, "ProductReview", review.Id, DataSyncRecordAction.Updated, review.ExternalReviewId);
+                        if (runPersistedInDb)
+                        {
+                            db.DataSyncRunRecords.Add(updateRec);
+                        }
+
+                        result.Records.Add(updateRec);
+                        context.SharedRecords.Add(updateRec);
+                    }
+
+                    foreach (var item in preparedBatch)
+                    {
+                        try
+                        {
+                            // The same review twice in one file
+                            if (!lookups.ExistingByExternalId.TryAdd(item.ExternalReviewId, Guid.Empty))
+                            {
+                                result.ItemsSkipped++;
+                                continue;
+                            }
+
+                            var created = reviewFactory.CreateReview(
+                                productRootId: item.ProductRootId,
+                                authorName: item.AuthorName,
+                                rating: item.Rating,
+                                body: item.Body,
+                                storeId: targetStoreId,
+                                productId: item.ProductId,
+                                customerId: item.CustomerId,
+                                invoiceId: item.InvoiceId,
+                                orderId: item.OrderId,
+                                authorEmail: item.AuthorEmail,
+                                reviewerLocation: item.ReviewerLocation,
+                                variantSummary: item.VariantSummary,
+                                title: item.Title,
+                                status: item.Status,
+                                isVerifiedBuyer: item.IsVerifiedBuyer,
+                                photosJson: item.PhotosJson,
+                                sourceProvider: item.SourceProvider,
+                                externalReviewId: item.ExternalReviewId,
+                                dateReviewedUtc: item.DateReviewedUtc,
+                                merchantReply: item.MerchantReply,
+                                merchantReplyDateUtc: item.MerchantReplyDateUtc);
+
+                            db.ProductReviews.Add(created);
+                            lookups.ExistingByExternalId[item.ExternalReviewId] = created.Id;
+                            lookups.ExistingIds.Add(created.Id);
+                            result.ItemsCreated++;
+
+                            var createRec = runRecordFactory.Create(run.Id, "ProductReview", created.Id, DataSyncRecordAction.Created, item.ExternalReviewId);
+                            if (runPersistedInDb)
+                            {
+                                db.DataSyncRunRecords.Add(createRec);
+                            }
+
+                            result.Records.Add(createRec);
+                            context.SharedRecords.Add(createRec);
+                        }
+                        catch (Exception ex)
+                        {
+                            result.Issues.Add(issueFactory.Create(
+                                run.Id,
+                                DataSyncIssueSeverity.Error,
+                                DataSyncStage.Import,
+                                "review_import_exception",
+                                $"Failed importing review on row {item.RowNumber}: {ex.Message}",
+                                rowNumber: item.RowNumber,
+                                entityKey: item.ExternalReviewId));
+                            result.ItemsSkipped++;
+                        }
+                    }
+
+                    await db.SaveChangesAsync(ct);
+                    return true;
+                });
+                writeScope.Complete();
+            }
+
+            result.ItemsUpdated += updates.Count;
+            result.ItemsProcessed = processed;
+            if (context.ReportProgressAsync != null)
+            {
+                await context.ReportProgressAsync(new DataSyncProgressUpdate
+                {
+                    RunId = run.Id,
+                    EntityType = DataSyncEntityType.Reviews,
+                    Direction = DataSyncDirection.Import,
+                    Status = DataSyncRunStatus.Running,
+                    StatusLabel = DataSyncHelpers.GetRunStatusLabel(DataSyncRunStatus.Running),
+                    StatusCssClass = DataSyncHelpers.GetRunStatusCssClass(DataSyncRunStatus.Running),
+                    Stage = $"Importing reviews ({processed}/{totalRows})...",
+                    ProcessedItems = processed,
+                    TotalItems = totalRows,
+                    CreatedCount = result.ItemsCreated,
+                    UpdatedCount = result.ItemsUpdated,
+                    SkippedCount = result.ItemsSkipped,
+                    WarningCount = result.Issues.Count(i => i.Severity == DataSyncIssueSeverity.Warning),
+                    ErrorCount = result.Issues.Count(i => i.Severity == DataSyncIssueSeverity.Error)
+                }, ct);
+            }
+        }
+
+        await cacheService.RemoveByTagAsync(Constants.CacheTags.Reviews, ct);
+
+        result.SummaryMetrics["photosLocalized"] = photosLocalized;
+        result.SummaryMetrics["verifiedBuyersMatched"] = verifiedMatched;
+        result.SummaryMetrics["quarantinedSpamOrHidden"] = spamQuarantined;
+        return result;
+
+        // Downloads photos outside any database scope (SSRF-safe via IDataSyncMediaService)
+        async Task<List<ReviewPhotoDescriptor>> ImportPhotosAsync(
+            List<string> pictureUrls, string authorName, string? handle, Guid productRootId, DataSyncMappedRow row)
+        {
+            List<ReviewPhotoDescriptor> photoDescriptors = [];
+            if (pictureUrls.Count > 0)
+            {
+                var folderSlug = !string.IsNullOrWhiteSpace(handle)
+                    ? NormalizeHandle(handle)
+                    : productRootId.ToString("N")[..12];
+
+                foreach (var picUrl in pictureUrls)
+                {
+                    if (options.LocalizeReviewPhotos)
+                    {
+                        try
+                        {
+                            var parentFolderId = mediaService.EnsureProductFolder($"reviews-{folderSlug}", folderCache);
+                            var mediaKey = await mediaService.ImportImageAsync(new DataSyncImportImageParameters
+                            {
+                                RunId = run.Id,
+                                Handle = folderSlug,
+                                Field = "PictureUrls",
+                                ImageUrl = picUrl,
+                                ParentMediaId = parentFolderId,
+                                AltText = $"{authorName} review photo",
+                                RowNumber = row.RowNumber,
+                                ContinueOnFailure = options.ContinueOnImageFailure,
+                                SessionCache = imageSessionCache,
+                                Issues = result.Issues
+                            }, ct);
+
+                            if (mediaKey.HasValue)
+                            {
+                                var resolvedUrl = mediaUrlResolver.ResolveMediaUrl(mediaKey)
+                                    ?? mediaService.ResolveMediaPublicUrl(mediaKey.Value.ToString(), null)
+                                    ?? string.Empty;
+                                photoDescriptors.Add(new ReviewPhotoDescriptor
+                                {
+                                    Id = mediaKey.Value.ToString("N"),
+                                    MediaKey = mediaKey.Value,
+                                    Url = resolvedUrl,
+                                    AltText = $"{authorName} review photo"
+                                });
+                                photosLocalized++;
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            logger.LogWarning(ex, "Failed localizing review photo '{Url}' on row {Row}.", picUrl, row.RowNumber);
+                            result.Issues.Add(issueFactory.Create(
+                                run.Id,
+                                DataSyncIssueSeverity.Warning,
+                                DataSyncStage.Import,
+                                "review_photo_download_failed",
+                                $"Could not localize review photo '{picUrl}': {ex.Message}",
+                                rowNumber: row.RowNumber,
+                                entityKey: row.Get("ExternalReviewId"),
+                                field: "PictureUrls"));
+                        }
+                    }
+                    else if (UrlSecurityValidator.TryValidatePublicHttpUrl(picUrl, requireHttps: true, out var safeUri, out _))
+                    {
+                        photoDescriptors.Add(new ReviewPhotoDescriptor
+                        {
+                            Id = Guid.NewGuid().ToString("N"),
+                            Url = safeUri!.ToString(),
+                            AltText = $"{authorName} review photo"
+                        });
+                    }
+                }
+            }
+
+            return photoDescriptors;
+        }
+    }
+
+    /// <summary>
+    /// Preloads the product catalog, the customers and invoices used for verified-buyer matching, and the IDs of existing reviews.
+    /// </summary>
+    private async Task<ReviewLookups> LoadLookupsAsync(List<DataSyncMappedRow> mappedRows, CancellationToken ct)
+    {
+        var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
         Dictionary<string, Guid> handleToRootId = new(StringComparer.OrdinalIgnoreCase);
         Dictionary<string, (Guid ProductRootId, Guid ProductId, string? VariantName)> skuToProduct = new(StringComparer.OrdinalIgnoreCase);
         Dictionary<string, Guid> externalProductIdToRootId = new(StringComparer.OrdinalIgnoreCase);
         Dictionary<string, Guid> emailToCustomerId = new(StringComparer.OrdinalIgnoreCase);
         Dictionary<(string Email, Guid ProductRootId), (Guid InvoiceId, Guid OrderId, Guid? CustomerId)> purchaseLookup = new();
         Dictionary<string, Guid> existingByExternalId = new(StringComparer.OrdinalIgnoreCase);
-        bool runPersistedInDb;
+        HashSet<Guid> existingIds = [];
 
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
-            runPersistedInDb = await readScope.ExecuteWithContextAsync(async db =>
+            await readScope.ExecuteWithContextAsync<bool>(async db =>
             {
                 var rootQuery = db.RootProducts.AsNoTracking();
                 if (allowedProductRootIds != null)
@@ -222,461 +655,391 @@ public class ReviewDataSyncProcessor(
                     }
                 }
 
-                // Preload existing external review IDs for store scope
                 var existingReviews = await db.ProductReviews
                     .AsNoTracking()
                     .ApplyStoreScope(storeContext, r => r.StoreId)
-                    .Where(r => r.ExternalReviewId != null)
                     .Select(r => new { r.Id, r.ExternalReviewId })
                     .ToListAsync(ct);
 
                 foreach (var er in existingReviews)
                 {
+                    existingIds.Add(er.Id);
                     if (!string.IsNullOrWhiteSpace(er.ExternalReviewId))
                     {
                         existingByExternalId.TryAdd(er.ExternalReviewId.Trim(), er.Id);
                     }
                 }
 
-                return await db.DataSyncRuns.AsNoTracking().AnyAsync(r => r.Id == run.Id, ct);
+                return true;
             });
             readScope.Complete();
         }
 
-        // Media localization caches (strictly outside any EFCoreScope!)
-        Dictionary<string, int> folderCache = new(StringComparer.OrdinalIgnoreCase);
-        Dictionary<string, Guid?> imageSessionCache = new(StringComparer.OrdinalIgnoreCase);
-        var photosLocalized = 0;
-        var verifiedMatched = 0;
-        var spamQuarantined = 0;
+        var lookups = new ReviewLookups(handleToRootId, skuToProduct, externalProductIdToRootId, emailToCustomerId, purchaseLookup, existingByExternalId, existingIds);
+        return lookups with { ExistingByContent = await FindReviewsWithoutIdAsync(mappedRows, lookups, ct) };
+    }
 
-        // 2. Process rows in batches (download media outside scope, then commit batch inside short write scope)
-        var totalRows = mappedRows.Count;
-        var processed = 0;
-
-        foreach (var batch in mappedRows.Chunk(BatchSize))
+    /// <summary>
+    /// Finds the review of every row whose ID is blank by its product, author, date and text. Without this, a row of our own
+    /// export would add the review a second time. Blank cells are not compared, but the text, or the author and the date, must be there.
+    /// </summary>
+    private async Task<Dictionary<int, Guid>> FindReviewsWithoutIdAsync(List<DataSyncMappedRow> rows, ReviewLookups lookups, CancellationToken ct)
+    {
+        Dictionary<int, List<(Guid Id, int Rating, string? Title)>> found = [];
+        var rowsByProduct = rows
+            .Where(r => GetExternalReviewId(r) == null)
+            .Select(r => (
+                Row: r,
+                ResolveProduct(r, lookups).ProductRootId,
+                Email: r.Get("AuthorEmail"),
+                Name: r.Get("AuthorName") == null ? null : ReadAuthorName(r),
+                Date: r.GetDateTimeUtc("DateReviewedUtc"),
+                Rating: r.GetInt("Rating"),
+                Body: ReviewPhotoService.SanitizePlainText(r.Get("Body"), 5000)))
+            .Where(r => r.ProductRootId.HasValue && (r.Body.Length > 0 || (r.Date.HasValue && (r.Email ?? r.Name) != null)))
+            .ToLookup(r => r.ProductRootId!.Value);
+        if (rowsByProduct.Count == 0)
         {
-            ct.ThrowIfCancellationRequested();
-            List<PreparedReviewRow> preparedBatch = new(batch.Length);
+            return [];
+        }
 
+        using var scope = efCoreScopeProvider.CreateScope();
+        await scope.ExecuteWithContextAsync<bool>(async db =>
+        {
+            // Read one by one, because a store can have more reviews than fit in memory
+            var reviews = db.ProductReviews.AsNoTracking()
+                .ApplyStoreScope(storeContext, r => r.StoreId)
+                .Where(r => !r.IsAnonymized)
+                .OrderBy(r => r.Id)
+                .Select(r => new { r.Id, r.ProductRootId, r.AuthorName, r.AuthorEmail, r.DateReviewedUtc, r.Rating, r.Title, r.Body })
+                .AsAsyncEnumerable();
+            await foreach (var review in reviews.WithCancellation(ct))
+            {
+                foreach (var (row, _, email, name, date, rating, body) in rowsByProduct[review.ProductRootId])
+                {
+                    var isSameAuthor = email != null && !string.IsNullOrWhiteSpace(review.AuthorEmail)
+                        ? string.Equals(email, review.AuthorEmail.Trim(), StringComparison.OrdinalIgnoreCase)
+                        : name == null || string.Equals(name, review.AuthorName, StringComparison.OrdinalIgnoreCase);
+                    if (isSameAuthor &&
+                        (date is not { } reviewed || Math.Abs((reviewed - review.DateReviewedUtc).TotalSeconds) < 1) &&
+                        (body.Length == 0 || DataSyncCellComparer.SameText(body, review.Body)) &&
+                        ((email ?? name) != null || date.HasValue || rating == review.Rating))
+                    {
+                        found.TryAdd(row.RowNumber, []);
+                        found[row.RowNumber].Add((review.Id, review.Rating, review.Title));
+                    }
+                }
+            }
+
+            return true;
+        });
+        scope.Complete();
+
+        // One person can write the same text twice, so a review that another row names is the last choice
+        var taken = rows.Where(r => GetExternalReviewId(r) != null).Select(r => FindExistingReviewId(r, lookups)).OfType<Guid>().ToHashSet();
+        Dictionary<int, Guid> result = [];
+        foreach (var row in rows.Where(r => found.ContainsKey(r.RowNumber)))
+        {
+            var id = found[row.RowNumber]
+                .OrderBy(r => taken.Contains(r.Id))
+                .ThenBy(r => row.HasColumn("Title") && !DataSyncCellComparer.SameText(row.Get("Title"), r.Title))
+                .ThenBy(r => r.Rating != row.GetInt("Rating"))
+                .First().Id;
+            taken.Add(id);
+            result[row.RowNumber] = id;
+        }
+
+        return result;
+    }
+
+    public async Task<DataSyncImportPlan> PlanImportAsync(
+        PlanDataSyncImportParameters parameters,
+        CancellationToken cancellationToken = default)
+    {
+        var plan = new DataSyncImportPlan { UpdateMode = parameters.Options.UpdateMode, WillCreateCount = 0, WillUpdateCount = 0, WillSkipCount = 0, NewImageCount = 0 };
+        var rows = parameters.Document.Rows.Select(r => new DataSyncMappedRow(r, parameters.TargetToSourceMap)).ToList();
+        if (rows.Count == 0)
+        {
+            return plan;
+        }
+
+        var lookups = await LoadLookupsAsync(rows, cancellationToken);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var batch in rows.Chunk(BatchSize))
+        {
+            var existingReviews = await LoadExportItemsAsync(
+                batch.Select(r => FindExistingReviewId(r, lookups)).OfType<Guid>().Distinct().ToList(), cancellationToken);
             foreach (var row in batch)
             {
-                processed++;
-                var rowNumber = row.RowNumber;
-
-                var ratingVal = row.GetInt("Rating");
-                if (!ratingVal.HasValue || ratingVal.Value is < 1 or > 5)
+                if (FindExistingReviewId(row, lookups) is { } id && existingReviews.TryGetValue(id, out var existing))
                 {
-                    result.Issues.Add(issueFactory.Create(
-                        run.Id,
-                        DataSyncIssueSeverity.Error,
-                        DataSyncStage.Import,
-                        "invalid_review_rating",
-                        "Review rating must be an integer between 1 and 5.",
-                        rowNumber: rowNumber,
-                        field: "Rating",
-                        rawValue: row.Get("Rating")));
-                    result.ItemsSkipped++;
+                    if (parameters.Options.UpdateMode == DataSyncUpdateMode.CreateOnly || existing.Review.IsAnonymized)
+                    {
+                        plan.WillSkipCount++;
+                        continue;
+                    }
+
+                    var update = ReadUpdate(row, existing, lookups, plan);
+                    var knownUrls = photoService.ParsePhotosJson(existing.Review.PhotosJson).Select(p => p.Url).ToHashSet(StringComparer.Ordinal);
+                    plan.NewImageCount += update.PictureUrls?.Count(u => !knownUrls.Contains(u)) ?? 0;
+                    plan.WillUpdateCount++;
                     continue;
                 }
 
-                var rawBody = ReviewPhotoService.SanitizePlainText(row.Get("Body"), 5000);
-                var rawTitle = ReviewPhotoService.SanitizePlainText(row.Get("Title"), 200);
-                if (string.IsNullOrWhiteSpace(rawBody))
+                var body = ReviewPhotoService.SanitizePlainText(row.Get("Body") ?? row.Get("Title"), 5000);
+                if (row.GetInt("Rating") is not (>= 1 and <= 5) || body.Length == 0 ||
+                    ResolveProduct(row, lookups).ProductRootId is not { } rootId ||
+                    !seen.Add(GetExternalReviewId(row) ?? BuildReviewKey(row, rootId, body, ReadAuthorName(row), row.GetInt("Rating")!.Value)))
                 {
-                    rawBody = rawTitle;
-                }
-
-                if (string.IsNullOrWhiteSpace(rawBody))
-                {
-                    result.Issues.Add(issueFactory.Create(
-                        run.Id,
-                        DataSyncIssueSeverity.Warning,
-                        DataSyncStage.Import,
-                        "empty_review_body",
-                        "Review has no body or title text and was skipped.",
-                        rowNumber: rowNumber,
-                        field: "Body"));
-                    result.ItemsSkipped++;
+                    plan.WillSkipCount++;
                     continue;
                 }
 
-                var authorName = ReviewPhotoService.SanitizePlainText(row.Get("AuthorName"), 200);
-                if (string.IsNullOrWhiteSpace(authorName))
-                {
-                    authorName = "Verified Customer";
-                }
-
-                // Match ProductRoot via handle -> SKU -> ExternalProductId
-                var rawHandle = row.Get("ProductHandle");
-                var rawSku = row.Get("ProductSku");
-                var rawExternalProdId = row.Get("ExternalProductId");
-
-                Guid? productRootId = null;
-                Guid? productId = null;
-                var variantSummary = ReviewPhotoService.SanitizePlainText(row.Get("VariantSummary"), 300);
-
-                if (!string.IsNullOrWhiteSpace(rawHandle) &&
-                    handleToRootId.TryGetValue(NormalizeHandle(rawHandle), out var rootByHandle))
-                {
-                    productRootId = rootByHandle;
-                }
-
-                if (!string.IsNullOrWhiteSpace(rawSku) &&
-                    skuToProduct.TryGetValue(rawSku.Trim(), out var skuMatch))
-                {
-                    productRootId ??= skuMatch.ProductRootId;
-                    productId = skuMatch.ProductId;
-                    if (string.IsNullOrWhiteSpace(variantSummary) && !string.IsNullOrWhiteSpace(skuMatch.VariantName))
-                    {
-                        variantSummary = skuMatch.VariantName;
-                    }
-                }
-
-                if (!productRootId.HasValue &&
-                    !string.IsNullOrWhiteSpace(rawExternalProdId) &&
-                    externalProductIdToRootId.TryGetValue(rawExternalProdId.Trim(), out var rootByExtId))
-                {
-                    productRootId = rootByExtId;
-                }
-
-                if (!productRootId.HasValue)
-                {
-                    result.Issues.Add(issueFactory.Create(
-                        run.Id,
-                        DataSyncIssueSeverity.Warning,
-                        DataSyncStage.Import,
-                        "unmatched_review_product",
-                        $"No matching product found for handle '{rawHandle}', SKU '{rawSku}', or product ID '{rawExternalProdId}'.",
-                        rowNumber: rowNumber,
-                        entityKey: rawHandle ?? rawSku ?? rawExternalProdId,
-                        field: "ProductHandle"));
-                    result.ItemsSkipped++;
-                    continue;
-                }
-
-                var authorEmail = row.Get("AuthorEmail")?.Trim();
-                var normalizedEmail = string.IsNullOrWhiteSpace(authorEmail) ? null : authorEmail.ToLowerInvariant();
-                var location = ReviewPhotoService.SanitizePlainText(row.Get("ReviewerLocation"), 150);
-                var reviewedAtUtc = ParseReviewDateUtc(row.Get("DateReviewedUtc")) ?? DateTime.UtcNow;
-                var rawReply = ReviewPhotoService.SanitizePlainText(row.Get("MerchantReply"), 4000);
-                var replyDateUtc = ParseReviewDateUtc(row.Get("MerchantReplyDateUtc"));
-                var source = row.Get("Source")?.Trim();
-                var curated = row.Get("Curated")?.Trim();
-                var rawStatus = row.Get("Status")?.Trim();
-                var status = ResolveReviewStatus(curated, rawStatus);
-                if (status is ReviewStatus.Spam or ReviewStatus.Rejected)
-                {
-                    spamQuarantined++;
-                }
-
-                // Verified-buyer cross-match against Customers & Invoices + source signal
-                Guid? customerId = null;
-                Guid? invoiceId = null;
-                Guid? orderId = null;
-                var isVerifiedBuyer = IsVerifiedSignal(row.Get("IsVerifiedBuyer"), source);
-
-                if (normalizedEmail != null)
-                {
-                    if (emailToCustomerId.TryGetValue(normalizedEmail, out var cid))
-                    {
-                        customerId = cid;
-                    }
-
-                    if (purchaseLookup.TryGetValue((normalizedEmail, productRootId.Value), out var purchase))
-                    {
-                        isVerifiedBuyer = true;
-                        invoiceId = purchase.InvoiceId;
-                        orderId = purchase.OrderId;
-                        customerId ??= purchase.CustomerId;
-                    }
-                }
-
-                if (isVerifiedBuyer)
-                {
-                    verifiedMatched++;
-                }
-
-                // Build deterministic ExternalReviewId for idempotent re-imports
-                var externalReviewId = row.Get("ExternalReviewId")?.Trim();
-                if (string.IsNullOrWhiteSpace(externalReviewId))
-                {
-                    externalReviewId = ComputeDeterministicReviewKey(
-                        productRootId.Value,
-                        normalizedEmail ?? authorName.ToLowerInvariant(),
-                        reviewedAtUtc,
-                        ratingVal.Value,
-                        rawBody);
-                }
-                else if (externalReviewId.Length > 200)
-                {
-                    externalReviewId = externalReviewId[..200];
-                }
-
-                // Localize review photos outside DB scope (SSRF-safe via IDataSyncMediaService)
-                List<ReviewPhotoDescriptor> photoDescriptors = [];
-                var pictureUrls = SplitPictureUrls(row.Get("PictureUrls"));
-                if (pictureUrls.Count > 0)
-                {
-                    var folderSlug = !string.IsNullOrWhiteSpace(rawHandle)
-                        ? NormalizeHandle(rawHandle)
-                        : productRootId.Value.ToString("N")[..12];
-
-                    foreach (var picUrl in pictureUrls.Take(10))
-                    {
-                        if (options.LocalizeReviewPhotos)
-                        {
-                            try
-                            {
-                                var parentFolderId = mediaService.EnsureProductFolder($"reviews-{folderSlug}", folderCache);
-                                var mediaKey = await mediaService.ImportImageAsync(new DataSyncImportImageParameters
-                                {
-                                    RunId = run.Id,
-                                    Handle = folderSlug,
-                                    Field = "PictureUrls",
-                                    ImageUrl = picUrl,
-                                    ParentMediaId = parentFolderId,
-                                    AltText = $"{authorName} review photo",
-                                    RowNumber = rowNumber,
-                                    ContinueOnFailure = options.ContinueOnImageFailure,
-                                    SessionCache = imageSessionCache,
-                                    Issues = result.Issues
-                                }, ct);
-
-                                if (mediaKey.HasValue)
-                                {
-                                    var resolvedUrl = mediaUrlResolver.ResolveMediaUrl(mediaKey)
-                                        ?? mediaService.ResolveMediaPublicUrl(mediaKey.Value.ToString(), null)
-                                        ?? string.Empty;
-                                    photoDescriptors.Add(new ReviewPhotoDescriptor
-                                    {
-                                        Id = mediaKey.Value.ToString("N"),
-                                        MediaKey = mediaKey.Value,
-                                        Url = resolvedUrl,
-                                        AltText = $"{authorName} review photo"
-                                    });
-                                    photosLocalized++;
-                                }
-                            }
-                            catch (Exception ex)
-                            {
-                                logger.LogWarning(ex, "Failed localizing review photo '{Url}' on row {Row}.", picUrl, rowNumber);
-                                result.Issues.Add(issueFactory.Create(
-                                    run.Id,
-                                    DataSyncIssueSeverity.Warning,
-                                    DataSyncStage.Import,
-                                    "review_photo_download_failed",
-                                    $"Could not localize review photo '{picUrl}': {ex.Message}",
-                                    rowNumber: rowNumber,
-                                    entityKey: externalReviewId,
-                                    field: "PictureUrls"));
-                            }
-                        }
-                        else if (UrlSecurityValidator.TryValidatePublicHttpUrl(picUrl, requireHttps: true, out var safeUri, out _))
-                        {
-                            photoDescriptors.Add(new ReviewPhotoDescriptor
-                            {
-                                Id = Guid.NewGuid().ToString("N"),
-                                Url = safeUri!.ToString(),
-                                AltText = $"{authorName} review photo"
-                            });
-                        }
-                    }
-                }
-
-                preparedBatch.Add(new PreparedReviewRow(
-                    RowNumber: rowNumber,
-                    ProductRootId: productRootId.Value,
-                    ProductId: productId,
-                    CustomerId: customerId,
-                    InvoiceId: invoiceId,
-                    OrderId: orderId,
-                    AuthorName: authorName,
-                    AuthorEmail: authorEmail,
-                    ReviewerLocation: location,
-                    VariantSummary: variantSummary,
-                    Rating: ratingVal.Value,
-                    Title: rawTitle,
-                    Body: rawBody,
-                    Status: status,
-                    IsVerifiedBuyer: isVerifiedBuyer,
-                    MerchantReply: rawReply,
-                    MerchantReplyDateUtc: replyDateUtc,
-                    PhotosJson: photoService.SerializePhotos(photoDescriptors),
-                    SourceProvider: Constants.ReviewProviders.Aliases.Merchello,
-                    ExternalReviewId: externalReviewId,
-                    DateReviewedUtc: reviewedAtUtc));
-            }
-
-            if (preparedBatch.Count > 0)
-            {
-                using var writeScope = efCoreScopeProvider.CreateScope();
-                await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
-                {
-                    foreach (var item in preparedBatch)
-                    {
-                        try
-                        {
-                            var exists = existingByExternalId.TryGetValue(item.ExternalReviewId, out var existingId);
-                            if (exists)
-                            {
-                                if (options.UpdateMode == DataSyncUpdateMode.CreateOnly)
-                                {
-                                    result.ItemsSkipped++;
-                                    continue;
-                                }
-
-                                var existing = await db.ProductReviews.FirstOrDefaultAsync(r => r.Id == existingId, ct);
-                                if (existing == null)
-                                {
-                                    result.ItemsSkipped++;
-                                    continue;
-                                }
-
-                                if (options.UpdateMode == DataSyncUpdateMode.CreateAndUpdate)
-                                {
-                                    existing.Rating = item.Rating;
-                                    existing.Title = string.IsNullOrWhiteSpace(item.Title) ? null : item.Title;
-                                    existing.Body = item.Body;
-                                    existing.Status = item.Status;
-                                    existing.IsVerifiedBuyer = existing.IsVerifiedBuyer || item.IsVerifiedBuyer;
-                                    existing.ReviewerLocation = string.IsNullOrWhiteSpace(item.ReviewerLocation) ? existing.ReviewerLocation : item.ReviewerLocation;
-                                    existing.VariantSummary = string.IsNullOrWhiteSpace(item.VariantSummary) ? existing.VariantSummary : item.VariantSummary;
-                                    existing.MerchantReply = string.IsNullOrWhiteSpace(item.MerchantReply) ? existing.MerchantReply : item.MerchantReply;
-                                    existing.MerchantReplyDateUtc = item.MerchantReplyDateUtc ?? existing.MerchantReplyDateUtc;
-                                    if (!string.IsNullOrWhiteSpace(item.PhotosJson))
-                                    {
-                                        existing.PhotosJson = item.PhotosJson;
-                                    }
-                                }
-                                else // PatchNonEmpty
-                                {
-                                    if (string.IsNullOrWhiteSpace(existing.Title) && !string.IsNullOrWhiteSpace(item.Title))
-                                    {
-                                        existing.Title = item.Title;
-                                    }
-
-                                    if (string.IsNullOrWhiteSpace(existing.MerchantReply) && !string.IsNullOrWhiteSpace(item.MerchantReply))
-                                    {
-                                        existing.MerchantReply = item.MerchantReply;
-                                        existing.MerchantReplyDateUtc = item.MerchantReplyDateUtc ?? DateTime.UtcNow;
-                                    }
-
-                                    if (string.IsNullOrWhiteSpace(existing.PhotosJson) && !string.IsNullOrWhiteSpace(item.PhotosJson))
-                                    {
-                                        existing.PhotosJson = item.PhotosJson;
-                                    }
-
-                                    if (!existing.IsVerifiedBuyer && item.IsVerifiedBuyer)
-                                    {
-                                        existing.IsVerifiedBuyer = true;
-                                        existing.InvoiceId ??= item.InvoiceId;
-                                        existing.OrderId ??= item.OrderId;
-                                        existing.CustomerId ??= item.CustomerId;
-                                    }
-                                }
-
-                                existing.DateUpdatedUtc = DateTime.UtcNow;
-                                result.ItemsUpdated++;
-
-                                var updateRec = runRecordFactory.Create(run.Id, "ProductReview", existing.Id, DataSyncRecordAction.Updated, item.ExternalReviewId);
-                                if (runPersistedInDb)
-                                {
-                                    db.DataSyncRunRecords.Add(updateRec);
-                                }
-
-                                result.Records.Add(updateRec);
-                                context.SharedRecords.Add(updateRec);
-                            }
-                            else
-                            {
-                                var created = reviewFactory.CreateReview(
-                                    productRootId: item.ProductRootId,
-                                    authorName: item.AuthorName,
-                                    rating: item.Rating,
-                                    body: item.Body,
-                                    storeId: targetStoreId,
-                                    productId: item.ProductId,
-                                    customerId: item.CustomerId,
-                                    invoiceId: item.InvoiceId,
-                                    orderId: item.OrderId,
-                                    authorEmail: item.AuthorEmail,
-                                    reviewerLocation: item.ReviewerLocation,
-                                    variantSummary: item.VariantSummary,
-                                    title: item.Title,
-                                    status: item.Status,
-                                    isVerifiedBuyer: item.IsVerifiedBuyer,
-                                    photosJson: item.PhotosJson,
-                                    sourceProvider: item.SourceProvider,
-                                    externalReviewId: item.ExternalReviewId,
-                                    dateReviewedUtc: item.DateReviewedUtc,
-                                    merchantReply: item.MerchantReply,
-                                    merchantReplyDateUtc: item.MerchantReplyDateUtc);
-
-                                db.ProductReviews.Add(created);
-                                existingByExternalId[item.ExternalReviewId] = created.Id;
-                                result.ItemsCreated++;
-
-                                var createRec = runRecordFactory.Create(run.Id, "ProductReview", created.Id, DataSyncRecordAction.Created, item.ExternalReviewId);
-                                if (runPersistedInDb)
-                                {
-                                    db.DataSyncRunRecords.Add(createRec);
-                                }
-
-                                result.Records.Add(createRec);
-                                context.SharedRecords.Add(createRec);
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            result.Issues.Add(issueFactory.Create(
-                                run.Id,
-                                DataSyncIssueSeverity.Error,
-                                DataSyncStage.Import,
-                                "review_import_exception",
-                                $"Failed importing review on row {item.RowNumber}: {ex.Message}",
-                                rowNumber: item.RowNumber,
-                                entityKey: item.ExternalReviewId));
-                            result.ItemsSkipped++;
-                        }
-                    }
-
-                    await db.SaveChangesAsync(ct);
-                    return true;
-                });
-                writeScope.Complete();
-            }
-
-            result.ItemsProcessed = processed;
-            if (context.ReportProgressAsync != null)
-            {
-                await context.ReportProgressAsync(new DataSyncProgressUpdate
-                {
-                    RunId = run.Id,
-                    EntityType = DataSyncEntityType.Reviews,
-                    Direction = DataSyncDirection.Import,
-                    Status = DataSyncRunStatus.Running,
-                    StatusLabel = DataSyncHelpers.GetRunStatusLabel(DataSyncRunStatus.Running),
-                    StatusCssClass = DataSyncHelpers.GetRunStatusCssClass(DataSyncRunStatus.Running),
-                    Stage = $"Importing reviews ({processed}/{totalRows})...",
-                    ProcessedItems = processed,
-                    TotalItems = totalRows,
-                    CreatedCount = result.ItemsCreated,
-                    UpdatedCount = result.ItemsUpdated,
-                    SkippedCount = result.ItemsSkipped,
-                    WarningCount = result.Issues.Count(i => i.Severity == DataSyncIssueSeverity.Warning),
-                    ErrorCount = result.Issues.Count(i => i.Severity == DataSyncIssueSeverity.Error)
-                }, ct);
+                plan.NewImageCount += Math.Min(10, SplitPictureUrls(row.Get("PictureUrls")).Count);
+                plan.WillCreateCount++;
             }
         }
 
-        await cacheService.RemoveByTagAsync(Constants.CacheTags.Reviews, ct);
-
-        result.SummaryMetrics["photosLocalized"] = photosLocalized;
-        result.SummaryMetrics["verifiedBuyersMatched"] = verifiedMatched;
-        result.SummaryMetrics["quarantinedSpamOrHidden"] = spamQuarantined;
-        return result;
+        return plan;
     }
+
+    private static string? GetExternalReviewId(DataSyncMappedRow row) =>
+        DataSyncHelpers.Truncate(row.Get("ExternalReviewId"), 200);
+
+    /// <summary>
+    /// Exports write the review's own ID for reviews that were written in Merchello, so that ID finds the review again.
+    /// </summary>
+    private static Guid? FindExistingReviewId(DataSyncMappedRow row, ReviewLookups lookups)
+    {
+        if (GetExternalReviewId(row) is { } externalId)
+        {
+            return lookups.ExistingByExternalId.TryGetValue(externalId, out var id)
+                ? id
+                : Guid.TryParse(externalId, out var ownId) && lookups.ExistingIds.Contains(ownId)
+                    ? ownId
+                    : null;
+        }
+
+        if (lookups.ExistingByContent.TryGetValue(row.RowNumber, out var sameReviewId))
+        {
+            return sameReviewId;
+        }
+
+        var body = ReviewPhotoService.SanitizePlainText(row.Get("Body") ?? row.Get("Title"), 5000);
+        return row.GetInt("Rating") is { } rating &&
+               ResolveProduct(row, lookups).ProductRootId is { } rootId &&
+               lookups.ExistingByExternalId.TryGetValue(BuildReviewKey(row, rootId, body, ReadAuthorName(row), rating), out var knownId)
+            ? knownId
+            : null;
+    }
+
+    private static string ReadAuthorName(DataSyncMappedRow row) =>
+        ReviewPhotoService.SanitizePlainText(row.Get("AuthorName"), 200) is { Length: > 0 } name ? name : "Verified Customer";
+
+    /// <summary>
+    /// A stable key for reviews from platforms that do not export an ID.
+    /// </summary>
+    private static string BuildReviewKey(DataSyncMappedRow row, Guid productRootId, string body, string authorName, int rating) =>
+        ComputeDeterministicReviewKey(
+            productRootId,
+            row.Get("AuthorEmail")?.ToLowerInvariant() ?? authorName.ToLowerInvariant(),
+            // Without a date the key must not depend on the moment of the import
+            row.GetDateTimeUtc("DateReviewedUtc") ?? DateTime.UnixEpoch,
+            rating,
+            body);
+
+    private static (Guid? ProductRootId, Guid? ProductId, string? VariantName) ResolveProduct(DataSyncMappedRow row, ReviewLookups lookups)
+    {
+        Guid? productRootId = null;
+        Guid? productId = null;
+        string? variantName = null;
+
+        if (row.Get("ProductHandle") is { } handle && lookups.HandleToRootId.TryGetValue(NormalizeHandle(handle), out var rootByHandle))
+        {
+            productRootId = rootByHandle;
+        }
+
+        if (row.Get("ProductSku") is { } sku && lookups.SkuToProduct.TryGetValue(sku, out var skuMatch))
+        {
+            productRootId ??= skuMatch.ProductRootId;
+            productId = skuMatch.ProductId;
+            variantName = skuMatch.VariantName;
+        }
+
+        if (!productRootId.HasValue && row.Get("ExternalProductId") is { } externalId &&
+            lookups.ExternalProductIdToRootId.TryGetValue(externalId, out var rootByExternalId))
+        {
+            productRootId = rootByExternalId;
+        }
+
+        return (productRootId, productId, variantName);
+    }
+
+    /// <summary>
+    /// Works out what one row changes on a review that already exists. The preview and the import both use this.
+    /// </summary>
+    private ReviewRowUpdate ReadUpdate(
+        DataSyncMappedRow row,
+        ReviewExportItem current,
+        ReviewLookups lookups,
+        DataSyncImportPlan plan)
+    {
+        var review = current.Review;
+        var exported = BuildExportRow(current);
+        var changes = new DataSyncRowChanges(row, plan, review.Id);
+
+        var update = new ReviewRowUpdate
+        {
+            ReviewId = review.Id,
+            Rating = row.GetInt("Rating") is { } rating && rating is >= 1 and <= 5 && rating != review.Rating ? rating : null,
+            AuthorName = Required("AuthorName", review.AuthorName, 200),
+            Body = Required("Body", review.Body, 5000),
+            Title = Text("Title", review.Title, 200),
+            AuthorEmail = changes.Text("AuthorEmail", review.AuthorEmail, 320),
+            ReviewerLocation = Text("ReviewerLocation", review.ReviewerLocation, 150),
+            VariantSummary = Text("VariantSummary", review.VariantSummary, 300),
+            MerchantReply = Text("MerchantReply", review.MerchantReply, 4000),
+            MerchantReplyDateUtc = changes.Date("MerchantReplyDateUtc", review.MerchantReplyDateUtc),
+            DateReviewedUtc = row.Get("DateReviewedUtc") == null ? null : changes.Date("DateReviewedUtc", review.DateReviewedUtc).Value,
+            Status = ReadStatus(),
+            // A purchase match or an earlier import may have verified the buyer. An import never takes that away.
+            IsVerifiedBuyer = !review.IsVerifiedBuyer && IsVerifiedSignal(row.Get("IsVerifiedBuyer"), null) ? true : null
+        };
+
+        // A review imported before its order gets its verified badge when it is imported again, unless the file says "false"
+        var canVerifyLater = !review.IsVerifiedBuyer && review.InvoiceId == null && review.ExternalReviewId != null &&
+                             row.Get("IsVerifiedBuyer") == null;
+        var email = update.AuthorEmail.IsSet ? update.AuthorEmail.Value : canVerifyLater ? review.AuthorEmail : null;
+        if (email != null)
+        {
+            var normalizedEmail = email.ToLowerInvariant();
+            update = update with
+            {
+                CustomerId = lookups.EmailToCustomerId.TryGetValue(normalizedEmail, out var customerId) ? customerId : null
+            };
+            if (lookups.PurchaseLookup.TryGetValue((normalizedEmail, review.ProductRootId), out var purchase))
+            {
+                update = update with
+                {
+                    IsVerifiedBuyer = true,
+                    InvoiceId = purchase.InvoiceId,
+                    OrderId = purchase.OrderId,
+                    CustomerId = update.CustomerId ?? purchase.CustomerId
+                };
+            }
+        }
+
+        return ReadPhotos(ReadProduct(update));
+
+        // Reviews are stored as plain text, so a cell that only differs in markup is not a change
+        DataSyncCellChange<string> Text(string field, string? value, int maxLength)
+        {
+            var change = changes.Text(field, value);
+            var clean = change.IsSet ? ReviewPhotoService.SanitizePlainText(change.Value, maxLength) : null;
+            return change.IsSet && (clean!.Length == 0 || DataSyncCellComparer.SameText(clean, value)) ? default : change with { Value = clean };
+        }
+
+        string? Required(string field, string value, int maxLength) =>
+            row.Get(field) == null ? null : Text(field, value, maxLength).Value;
+
+        ReviewStatus? ReadStatus()
+        {
+            // Only a cell that no longer says what the export wrote is an instruction to change the status
+            var curated = ChangedCell("Curated", "curated");
+            var status = ChangedCell("Status", "status");
+            return (curated ?? status) == null || ResolveReviewStatus(curated, status) is var resolved && resolved == review.Status
+                ? null
+                : ResolveReviewStatus(curated, status);
+        }
+
+        string? ChangedCell(string field, string exportHeader) =>
+            row.Get(field) is { } cell && !string.Equals(cell, exported[exportHeader], StringComparison.OrdinalIgnoreCase) ? cell : null;
+
+        ReviewRowUpdate ReadProduct(ReviewRowUpdate result)
+        {
+            var handle = row.Get("ProductHandle");
+            var sku = row.Get("ProductSku");
+            var isSameHandle = handle == null || NormalizeHandle(handle) == NormalizeHandle(current.ProductHandle);
+            var isSameSku = sku == null ||
+                            DataSyncCellComparer.SameText(sku, current.ProductSku) ||
+                            DataSyncCellComparer.SameText(sku, current.DefaultSku);
+            if (isSameHandle && isSameSku)
+            {
+                return result;
+            }
+
+            var (rootId, productId, _) = ResolveProduct(row, lookups);
+            return rootId == null
+                ? result with { UnknownProduct = handle ?? sku }
+                : rootId != review.ProductRootId
+                    ? result with { ProductRootId = rootId, ProductId = productId }
+                    : isSameSku || productId == review.ProductId
+                        ? result
+                        : result with { ProductId = productId };
+        }
+
+        ReviewRowUpdate ReadPhotos(ReviewRowUpdate result)
+        {
+            var change = changes.Text("PictureUrls", exported["picture_urls"]);
+            return change.Kind switch
+            {
+                DataSyncCellChangeKind.Clear => result with { ClearPhotos = true },
+                DataSyncCellChangeKind.Set => result with
+                {
+                    PictureUrls = WithUnlistedPhotos(change.Value!
+                        .Split([',', ';', ' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                        .Distinct(StringComparer.Ordinal)
+                        .Where(u => IsKnownPhoto(u) || SplitPictureUrls(u).Count > 0)
+                        .Take(10)
+                        .ToList())
+                },
+                _ => result
+            };
+        }
+
+        // A picture that the cell does not list any more stays until a person confirmed that it goes
+        List<string> WithUnlistedPhotos(List<string> urls) =>
+        [
+            .. photoService.ParsePhotosJson(review.PhotosJson)
+                .Select(p => p.Url)
+                .OfType<string>()
+                .Where(u => u.Length > 0 && !urls.Contains(u, StringComparer.Ordinal) && !plan.TryRemove(DataSyncRemovalKind.Picture, review.Id, u, u)),
+            .. urls
+        ];
+
+        bool IsKnownPhoto(string url) =>
+            photoService.ParsePhotosJson(review.PhotosJson).Any(p => string.Equals(p.Url, url, StringComparison.Ordinal));
+    }
+
+    private async Task<Dictionary<Guid, ReviewExportItem>> LoadExportItemsAsync(List<Guid> ids, CancellationToken ct)
+    {
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var items = await scope.ExecuteWithContextAsync(async db =>
+            await SelectExportItems(db.ProductReviews
+                    .AsNoTracking()
+                    .ApplyStoreScope(storeContext, r => r.StoreId)
+                    .Where(r => ids.Contains(r.Id)))
+                .ToListAsync(ct));
+        scope.Complete();
+        return items.ToDictionary(i => i.Review.Id);
+    }
+
+    private static IQueryable<ReviewExportItem> SelectExportItems(IQueryable<ProductReview> query) =>
+        query.Select(r => new ReviewExportItem(
+            r,
+            r.ProductRoot != null ? r.ProductRoot.RootUrl : null,
+            r.ProductRoot != null
+                ? r.ProductRoot.Products.OrderByDescending(p => p.Default).Select(p => p.Sku).FirstOrDefault()
+                : null,
+            r.ProductRoot != null && r.ProductId != null
+                ? r.ProductRoot.Products.Where(p => p.Id == r.ProductId).Select(p => p.Sku).FirstOrDefault()
+                : null));
+
 
     public async Task<(int ItemCount, IReadOnlyList<string> Headers, List<Dictionary<string, string?>> Rows)> ExportAsync(
         StartDataSyncExportDto request,
@@ -747,17 +1110,7 @@ public class ReviewDataSyncProcessor(
                     query = query.Where(r => r.Id.CompareTo(cursor) > 0);
                 }
 
-                return await query
-                    .Take(ExportBatchSize)
-                    .Select(r => new
-                    {
-                        Review = r,
-                        ProductHandle = r.ProductRoot != null ? r.ProductRoot.RootUrl : null,
-                        DefaultSku = r.ProductRoot != null
-                            ? r.ProductRoot.Products.OrderByDescending(p => p.Default).Select(p => p.Sku).FirstOrDefault()
-                            : null
-                    })
-                    .ToListAsync(ct);
+                return await SelectExportItems(query.Take(ExportBatchSize)).ToListAsync(ct);
             });
             scope.Complete();
 
@@ -768,40 +1121,8 @@ public class ReviewDataSyncProcessor(
 
             foreach (var item in page)
             {
-                var r = item.Review;
-                var photoUrls = photoService.ParsePhotosJson(r.PhotosJson)
-                    .Select(p => p.Url)
-                    .Where(u => !string.IsNullOrWhiteSpace(u))
-                    .ToList();
-
-                yield return new Dictionary<string, string?>
-                {
-                    ["product_handle"] = NormalizeHandle(item.ProductHandle),
-                    ["sku"] = item.DefaultSku,
-                    ["rating"] = r.Rating.ToString(CultureInfo.InvariantCulture),
-                    ["title"] = r.Title,
-                    ["body"] = r.Body,
-                    ["reviewer_name"] = r.AuthorName,
-                    ["reviewer_email"] = r.IsAnonymized ? null : r.AuthorEmail,
-                    ["location"] = r.ReviewerLocation,
-                    ["variant_summary"] = r.VariantSummary,
-                    ["review_date"] = r.DateReviewedUtc.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture),
-                    ["status"] = r.Status switch
-                    {
-                        ReviewStatus.Approved => "Published",
-                        ReviewStatus.Spam => "Spam",
-                        ReviewStatus.Rejected => "Hidden",
-                        _ => "Pending"
-                    },
-                    ["curated"] = r.Status == ReviewStatus.Spam ? "spam" : "ok",
-                    ["verified_buyer"] = r.IsVerifiedBuyer ? "true" : "false",
-                    ["reply"] = r.MerchantReply,
-                    ["reply_date"] = r.MerchantReplyDateUtc?.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture),
-                    ["picture_urls"] = photoUrls.Count > 0 ? string.Join(", ", photoUrls) : null,
-                    ["external_review_id"] = r.ExternalReviewId ?? r.Id.ToString("N")
-                };
-
-                lastId = r.Id;
+                yield return BuildExportRow(item);
+                lastId = item.Review.Id;
             }
 
             if (page.Count < ExportBatchSize)
@@ -809,6 +1130,42 @@ public class ReviewDataSyncProcessor(
                 break;
             }
         }
+    }
+
+    private Dictionary<string, string?> BuildExportRow(ReviewExportItem item)
+    {
+        var r = item.Review;
+        var photoUrls = photoService.ParsePhotosJson(r.PhotosJson)
+            .Select(p => p.Url)
+            .Where(u => !string.IsNullOrWhiteSpace(u))
+            .ToList();
+
+        return new Dictionary<string, string?>
+        {
+            ["product_handle"] = NormalizeHandle(item.ProductHandle),
+            ["sku"] = item.ProductSku ?? item.DefaultSku,
+            ["rating"] = r.Rating.ToString(CultureInfo.InvariantCulture),
+            ["title"] = r.Title,
+            ["body"] = r.Body,
+            ["reviewer_name"] = r.AuthorName,
+            ["reviewer_email"] = r.IsAnonymized ? null : r.AuthorEmail,
+            ["location"] = r.ReviewerLocation,
+            ["variant_summary"] = r.VariantSummary,
+            ["review_date"] = r.DateReviewedUtc.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture),
+            ["status"] = r.Status switch
+            {
+                ReviewStatus.Approved => "Published",
+                ReviewStatus.Spam => "Spam",
+                ReviewStatus.Rejected => "Hidden",
+                _ => "Pending"
+            },
+            ["curated"] = r.Status == ReviewStatus.Spam ? "spam" : "ok",
+            ["verified_buyer"] = r.IsVerifiedBuyer ? "true" : "false",
+            ["reply"] = r.MerchantReply,
+            ["reply_date"] = r.MerchantReplyDateUtc?.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture),
+            ["picture_urls"] = photoUrls.Count > 0 ? string.Join(", ", photoUrls) : null,
+            ["external_review_id"] = r.ExternalReviewId ?? r.Id.ToString("N")
+        };
     }
 
     public static IReadOnlyList<string> BuildExportHeaders() =>
@@ -848,34 +1205,7 @@ public class ReviewDataSyncProcessor(
         return trimmed.Trim('/').ToLowerInvariant();
     }
 
-    public static DateTime? ParseReviewDateUtc(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            return null;
-        }
-
-        var cleaned = raw.Trim();
-        if (cleaned.EndsWith(" UTC", StringComparison.OrdinalIgnoreCase))
-        {
-            cleaned = cleaned[..^4].Trim();
-        }
-        else if (cleaned.EndsWith(" GMT", StringComparison.OrdinalIgnoreCase))
-        {
-            cleaned = cleaned[..^4].Trim();
-        }
-
-        if (DateTime.TryParse(
-                cleaned,
-                CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
-                out var dt))
-        {
-            return DateTime.SpecifyKind(dt, DateTimeKind.Utc);
-        }
-
-        return null;
-    }
+    public static DateTime? ParseReviewDateUtc(string? raw) => DataSyncMappedRow.ParseDateTimeUtc(raw);
 
     public static ReviewStatus ResolveReviewStatus(string? curated, string? status)
     {
@@ -956,6 +1286,84 @@ public class ReviewDataSyncProcessor(
         var payload = $"{productRootId:N}|{reviewerIdentity}|{dateReviewedUtc:O}|{rating}|{bodyPrefix}";
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(payload));
         return "hash:" + Convert.ToHexString(hash).ToLowerInvariant()[..32];
+    }
+
+    private sealed record ReviewExportItem(ProductReview Review, string? ProductHandle, string? DefaultSku, string? ProductSku);
+
+    private sealed record ReviewLookups(
+        Dictionary<string, Guid> HandleToRootId,
+        Dictionary<string, (Guid ProductRootId, Guid ProductId, string? VariantName)> SkuToProduct,
+        Dictionary<string, Guid> ExternalProductIdToRootId,
+        Dictionary<string, Guid> EmailToCustomerId,
+        Dictionary<(string Email, Guid ProductRootId), (Guid InvoiceId, Guid OrderId, Guid? CustomerId)> PurchaseLookup,
+        Dictionary<string, Guid> ExistingByExternalId,
+        HashSet<Guid> ExistingIds)
+    {
+        /// <summary>
+        /// The reviews of rows without a review ID, by row number.
+        /// </summary>
+        public IReadOnlyDictionary<int, Guid> ExistingByContent { get; init; } = new Dictionary<int, Guid>();
+    }
+
+    private sealed record ReviewRowUpdate
+    {
+        public required Guid ReviewId { get; init; }
+        public Guid? ProductRootId { get; init; }
+        public Guid? ProductId { get; init; }
+        public string? UnknownProduct { get; init; }
+        public int? Rating { get; init; }
+        public string? AuthorName { get; init; }
+        public string? Body { get; init; }
+        public DataSyncCellChange<string> Title { get; init; }
+        public DataSyncCellChange<string> AuthorEmail { get; init; }
+        public DataSyncCellChange<string> ReviewerLocation { get; init; }
+        public DataSyncCellChange<string> VariantSummary { get; init; }
+        public DataSyncCellChange<string> MerchantReply { get; init; }
+        public DataSyncCellChange<DateTime?> MerchantReplyDateUtc { get; init; }
+        public DateTime? DateReviewedUtc { get; init; }
+        public ReviewStatus? Status { get; init; }
+        public bool? IsVerifiedBuyer { get; init; }
+        public Guid? CustomerId { get; init; }
+        public Guid? InvoiceId { get; init; }
+        public Guid? OrderId { get; init; }
+        public List<string>? PictureUrls { get; init; }
+        public string? PhotosJson { get; init; }
+        public bool ClearPhotos { get; init; }
+
+        public bool HasChanges =>
+            ProductRootId.HasValue || ProductId.HasValue || Rating.HasValue || AuthorName != null || Body != null ||
+            Title.IsChange || AuthorEmail.IsChange || ReviewerLocation.IsChange || VariantSummary.IsChange ||
+            MerchantReply.IsChange || MerchantReplyDateUtc.IsChange || DateReviewedUtc.HasValue || Status.HasValue ||
+            IsVerifiedBuyer.HasValue || PhotosJson != null || ClearPhotos;
+
+        public void ApplyTo(ProductReview review)
+        {
+            if (ProductRootId.HasValue)
+            {
+                review.ProductRootId = ProductRootId.Value;
+                review.ProductId = ProductId;
+            }
+
+            review.ProductId = ProductId ?? review.ProductId;
+            review.Rating = Rating ?? review.Rating;
+            review.AuthorName = AuthorName ?? review.AuthorName;
+            review.Body = Body ?? review.Body;
+            review.Title = Title.Or(review.Title);
+            review.AuthorEmail = AuthorEmail.Or(review.AuthorEmail);
+            review.ReviewerLocation = ReviewerLocation.Or(review.ReviewerLocation);
+            review.VariantSummary = VariantSummary.Or(review.VariantSummary);
+            review.MerchantReply = MerchantReply.Or(review.MerchantReply);
+            review.MerchantReplyDateUtc = MerchantReply.IsClear
+                ? null
+                : MerchantReplyDateUtc.Or(review.MerchantReplyDateUtc ?? (MerchantReply.IsSet ? DateTime.UtcNow : null));
+            review.DateReviewedUtc = DateReviewedUtc ?? review.DateReviewedUtc;
+            review.Status = Status ?? review.Status;
+            review.IsVerifiedBuyer = IsVerifiedBuyer ?? review.IsVerifiedBuyer;
+            review.CustomerId = CustomerId ?? review.CustomerId;
+            review.InvoiceId = InvoiceId ?? review.InvoiceId;
+            review.OrderId = OrderId ?? review.OrderId;
+            review.PhotosJson = ClearPhotos ? null : PhotosJson ?? review.PhotosJson;
+        }
     }
 
     private sealed record PreparedReviewRow(

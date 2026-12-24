@@ -1,0 +1,188 @@
+using System.Globalization;
+using Merchello.Core.DataSync.Models;
+
+namespace Merchello.Core.DataSync.Services.Processors;
+
+/// <summary>
+/// Works out what the price columns of a row change.
+/// <para>
+/// "Variant Price" and "Variant Compare At Price" are the prices in force, in our exports of every release and in
+/// Shopify files: the sale price and the regular price during a sale, and only the regular price before and after a
+/// timed sale. "Sale Price", "Sale Start (UTC)" and "Sale End (UTC)" describe a timed sale at any moment.
+/// </para>
+/// </summary>
+internal static class ProductPriceReader
+{
+    // Releases without the sale columns write prices with two decimals
+    private const int ExportedDecimals = 2;
+
+    /// <param name="toNet">Converts a price that includes tax, or null when the file has the same kind of prices as the shop.</param>
+    /// <param name="round">Rounds to the currency of the shop.</param>
+    /// <returns>The new price, or null when it stays as it is.</returns>
+    public static ProductPrice? Read(
+        DataSyncRowChanges changes,
+        ProductPrice current,
+        DateTime utcNow,
+        Func<decimal, decimal>? toNet,
+        Func<decimal, decimal> round,
+        out ProductImportProblem? problem)
+    {
+        problem = null;
+        var row = changes.Row;
+        var updated = ReadPricesInForce(changes, current, utcNow, toNet, round, ref problem);
+
+        // Untimed sales are exported without these columns, so a blank cell only clears a timed one
+        var salePrice = changes.Number("SalePrice", current.IsTimed ? current.Sale : null, ExportedDecimals, toNet);
+        var start = changes.Date("SaleStartUtc", current.SaleStartUtc);
+        var end = changes.Date("SaleEndUtc", current.SaleEndUtc);
+        if (salePrice.IsClear)
+        {
+            updated = new ProductPrice(updated.Regular);
+        }
+        else if (salePrice.IsSet || start.IsChange || end.IsChange)
+        {
+            var sale = salePrice is { IsSet: true, Value: { } value } ? round(value) : updated.Sale;
+            if (sale == null)
+            {
+                problem ??= new ProductImportProblem("sale_dates_without_price",
+                    "The row has sale dates but no sale price, so the dates were not saved.", row.RowNumber, "SalePrice");
+            }
+            else
+            {
+                updated = updated with
+                {
+                    Sale = sale,
+                    SaleStartUtc = start.Or(updated.SaleStartUtc),
+                    SaleEndUtc = end.Or(updated.SaleEndUtc)
+                };
+            }
+        }
+
+        if (updated.Sale >= updated.Regular)
+        {
+            problem = NotLower(updated.Sale.Value, updated.Regular, row.RowNumber);
+            return null;
+        }
+
+        if (updated.SaleStartUtc >= updated.SaleEndUtc)
+        {
+            problem = new ProductImportProblem("sale_dates_reversed",
+                $"The sale would end ({ProductExportCells.Date(updated.SaleEndUtc)}) before it starts ({ProductExportCells.Date(updated.SaleStartUtc)}), so the price and the dates were not changed.",
+                row.RowNumber, "SaleEndUtc");
+            return null;
+        }
+
+        return updated == current ? null : updated;
+    }
+
+    private static ProductPrice ReadPricesInForce(
+        DataSyncRowChanges changes,
+        ProductPrice current,
+        DateTime utcNow,
+        Func<decimal, decimal>? toNet,
+        Func<decimal, decimal> round,
+        ref ProductImportProblem? problem)
+    {
+        var row = changes.Row;
+        var price = row.GetDecimal("VariantPrice");
+        var compareAt = row.GetDecimal("VariantCompareAtPrice");
+        if (price == null && row.Get("VariantPrice") != null)
+        {
+            return current;
+        }
+
+        // Shops write 0 or the price itself when there is no compare-at price
+        var saysNoSale = compareAt.HasValue && compareAt.Value <= (price ?? 0m);
+        compareAt = saysNoSale ? null : compareAt;
+
+        if (compareAt.HasValue)
+        {
+            var isUnchanged = current.Sale.HasValue && Same(compareAt.Value, current.Regular) && (price == null || Same(price.Value, current.Sale.Value));
+            if (isUnchanged)
+            {
+                return current;
+            }
+
+            var sale = price.HasValue ? Convert(price.Value, current.Sale) : current.Sale ?? current.Regular;
+            var regular = Convert(compareAt.Value, current.Regular);
+            return regular > sale
+                ? HasEnded() ? new ProductPrice(regular, sale) : current with { Regular = regular, Sale = sale }
+                : new ProductPrice(sale);
+        }
+
+        if (current.Sale is not { } currentSale)
+        {
+            return price.HasValue ? new ProductPrice(Convert(price.Value, current.Regular)) : current;
+        }
+
+        // A timed sale is exported like this before it starts and after it ended
+        if (current.IsTimed && (price == null || Same(price.Value, current.Regular)))
+        {
+            return current;
+        }
+
+        // Before and after the sale, only its own price in the row means that the file was made while the sale ran
+        var endsSale = saysNoSale ||
+                       ((IsInForce() || (price != null && Same(price.Value, currentSale))) && changes.TryClearBlank("VariantCompareAtPrice", Text(current.Regular)));
+        if (IsInForce())
+        {
+            if (endsSale)
+            {
+                return new ProductPrice(price.HasValue ? Convert(price.Value, currentSale) : currentSale);
+            }
+
+            if (price == null || Same(price.Value, currentSale))
+            {
+                return current;
+            }
+
+            var sale = Convert(price.Value, null);
+            if (sale < current.Regular)
+            {
+                return current with { Sale = sale };
+            }
+
+            problem = NotLower(sale, current.Regular, row.RowNumber);
+            return current;
+        }
+
+        // Exported while the sale was running, without the compare-at price
+        if (price == null || (!endsSale && Same(price.Value, currentSale)))
+        {
+            return current;
+        }
+
+        var newRegular = Convert(price.Value, null);
+        if (newRegular > currentSale)
+        {
+            return current with { Regular = newRegular };
+        }
+
+        if (HasEnded() || endsSale)
+        {
+            return new ProductPrice(newRegular);
+        }
+
+        problem = NotLower(currentSale, newRegular, row.RowNumber);
+        return current;
+
+        bool HasEnded() => current.SaleEndUtc <= utcNow;
+        bool IsInForce() => !HasEnded() && !(current.SaleStartUtc > utcNow);
+
+        bool Same(decimal cell, decimal stored) => toNet == null
+            ? DataSyncCellComparer.SameNumber(cell, stored, ExportedDecimals)
+            : DataSyncCellComparer.SameNumber(toNet(cell), stored) || toNet(cell) == round(stored);
+
+        // Keeps the exact stored price when the file only has a rounded copy of it
+        decimal Convert(decimal cell, decimal? stored) =>
+            stored.HasValue && Same(cell, stored.Value) ? stored.Value : round(toNet?.Invoke(cell) ?? cell);
+    }
+
+    private static ProductImportProblem NotLower(decimal sale, decimal regular, int rowNumber) =>
+        new("sale_price_not_lower",
+            $"The sale price {Text(sale)} is not lower than the regular price {Text(regular)}, so the price was not changed. " +
+            "Fill in \"Variant Compare At Price\" with the new regular price, or with 0 to end the sale.",
+            rowNumber, "VariantPrice");
+
+    private static string Text(decimal value) => value.ToString("0.00##", CultureInfo.InvariantCulture);
+}

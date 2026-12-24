@@ -143,7 +143,7 @@ Separated from read scopes so admins explicitly control which agents can propose
 | Tool ID | Required Permission | Guarded Workflow |
 | --- | --- | --- |
 | `merchello_stage_store_setup` | `Merchello.Settings.Write` | Stages settings, tax groups, warehouses, or flat-rate shipping as a `Pending` Backoffice Proposal with diff preview and typed confirmation (`APPLY SETUP`). |
-| `merchello_stage_product_import` | `Merchello.Catalog.Write` | Stages structured products or CSV rows into an uncommitted `DataSyncSession` for review and Commit/Revert in **Merchello > Import & Export**. |
+| `merchello_stage_product_import` | `Merchello.Catalog.Write` | Stages structured products or CSV rows into an uncommitted `DataSyncSession` for review and import in **Merchello > Import & Export**. |
 | `merchello_stage_provider_handoff` | `Merchello.Providers.Manage` | Hard-rejects any secret/API key in tool input; stages non-sensitive provider fields and returns a Backoffice Handoff link where the merchant enters secrets into encrypted storage. |
 
 !!! warning "Secrets are hard-rejected in Copilot chat"

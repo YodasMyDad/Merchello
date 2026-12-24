@@ -341,6 +341,12 @@ public class OrderDataSyncProcessor(
                             continue;
                         }
 
+                        if (OrderExportComparer.IsUnchanged(existingInvoice, rows))
+                        {
+                            result.ItemsSkipped++;
+                            continue;
+                        }
+
                         resyncedOrders.AddRange((existingInvoice.Orders ?? []).Select(o => (o, o.Status)));
 
                         try
@@ -955,7 +961,7 @@ public class OrderDataSyncProcessor(
         return (itemCounter[0], rowCount);
     }
 
-    private static string[] BuildExportHeaders() =>
+    internal static string[] BuildExportHeaders() =>
     [
         "Name", "Email", "Created at", "Financial Status", "Fulfillment Status", "Cancelled at",
         "Currency", "Exchange Rate", "Shop Currency", "Shop Total",
@@ -1039,7 +1045,7 @@ public class OrderDataSyncProcessor(
         }
     }
 
-    private static IEnumerable<Dictionary<string, string?>> MapInvoiceExportRows(Invoice inv)
+    internal static IEnumerable<Dictionary<string, string?>> MapInvoiceExportRows(Invoice inv)
     {
         var primaryOrder = inv.Orders?.FirstOrDefault();
         var productLines = inv.Orders?
@@ -1236,7 +1242,6 @@ public class OrderDataSyncProcessor(
         var fulfilledAtUtc = primary.GetDateTimeUtc("FulfilledAt");
         var cancelledAtUtc = primary.GetDateTimeUtc("CancelledAt");
         var refundedAmount = Math.Max(0m, primary.GetDecimal("RefundedAmount") ?? 0m);
-        var outstandingBalance = primary.GetDecimal("OutstandingBalance") ?? 0m;
         var isCancelled = cancelledAtUtc.HasValue;
 
         var orders = existingInvoice.Orders?.ToList() ?? [];
@@ -1567,17 +1572,16 @@ public class OrderDataSyncProcessor(
         }
 
         // 4. Payment capture & refund delta reconciliation (reuses invoice's locked currency & FX rate)
-        var (desiredPaid, desiredRefund, _) = OrderDataSyncResyncHelper.CalculateDesiredPaymentAmounts(
-            financialStatus,
-            existingInvoice.Total,
-            refundedAmount,
-            outstandingBalance,
-            opts.PaymentReconciliationMode);
-
         existingInvoice.Payments ??= [];
         var existingPaid = existingInvoice.Payments
             .Where(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment)
             .Sum(p => p.Amount);
+        var (desiredPaid, desiredRefund, _) = OrderDataSyncResyncHelper.CalculateDesiredPaymentAmounts(
+            financialStatus,
+            existingInvoice.Total,
+            refundedAmount,
+            OrderDataSyncResyncHelper.ReadOutstandingBalance(primary, financialStatus, existingInvoice.Total, existingPaid),
+            opts.PaymentReconciliationMode);
 
         if (desiredPaid > existingPaid + OrderDataSyncResyncHelper.ReconciliationEpsilon)
         {

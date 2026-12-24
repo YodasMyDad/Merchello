@@ -9,6 +9,7 @@ using Merchello.Core.DataSync.Services.Parameters;
 using Merchello.Core.Shared.Models;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Umbraco.Cms.Core.Security;
 
 namespace Merchello.Controllers;
@@ -304,13 +305,19 @@ public class DataSyncApiController(
         return grid == null ? NotFound() : Ok(grid);
     }
 
+    /// <summary>
+    /// Starts the import. The body is optional: without it, the import never clears values or removes records.
+    /// </summary>
     [HttpPost("data-sync/sessions/{sessionId:guid}/commit")]
     [ProducesResponseType<DataSyncRunDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> CommitSession(Guid sessionId, CancellationToken cancellationToken = default)
+    public async Task<IActionResult> CommitSession(
+        Guid sessionId,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] CommitDataSyncSessionDto? request = null,
+        CancellationToken cancellationToken = default)
     {
         var session = await dataSyncService.GetSessionAsync(sessionId, cancellationToken);
         if (session == null)
@@ -324,7 +331,16 @@ public class DataSyncApiController(
         }
 
         var (userId, userName) = GetCurrentUser();
-        var result = await dataSyncService.CommitSessionAsync(sessionId, userId, userName, cancellationToken);
+        var result = await dataSyncService.CommitSessionAsync(
+            new CommitDataSyncSessionParameters
+            {
+                SessionId = sessionId,
+                RequestedByUserId = userId,
+                RequestedByUserName = userName,
+                ClearBlankValues = request?.ClearBlankValues == true,
+                ClearFingerprint = request?.ClearFingerprint
+            },
+            cancellationToken);
         if (!result.Success &&
             result.Messages.Any(m => m.Message?.Contains("already been committed", StringComparison.OrdinalIgnoreCase) == true))
         {

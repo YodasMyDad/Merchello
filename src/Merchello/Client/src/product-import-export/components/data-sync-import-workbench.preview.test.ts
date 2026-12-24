@@ -1,0 +1,368 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@umbraco-cms/backoffice/external/lit", () => {
+  class TestLitElement extends HTMLElement {
+    connectedCallback(): void {}
+    disconnectedCallback(): void {}
+    requestUpdate(): void {}
+  }
+
+  return {
+    LitElement: TestLitElement,
+    html: (strings: TemplateStringsArray, ...values: unknown[]) => ({ strings: [...strings], values }),
+    css: (..._args: unknown[]) => "",
+    nothing: null,
+    customElement: (tagName: string) => (target: CustomElementConstructor) => {
+      if (!customElements.get(tagName)) customElements.define(tagName, target);
+      return target;
+    },
+    property: () => (_proto: unknown, _key: string) => {},
+    state: () => (_proto: unknown, _key: string) => {},
+    query: () => (_proto: unknown, _key: string) => {},
+  };
+});
+
+vi.mock("@umbraco-cms/backoffice/element-api", () => ({
+  UmbElementMixin: (base: typeof HTMLElement) =>
+    class extends base {
+      consumeContext(): void {}
+      observe(): void {}
+    },
+}));
+
+vi.mock("@umbraco-cms/backoffice/modal", () => ({
+  UMB_CONFIRM_MODAL: Symbol("UMB_CONFIRM_MODAL"),
+  UMB_MODAL_MANAGER_CONTEXT: Symbol("UMB_MODAL_MANAGER_CONTEXT"),
+  UmbModalToken: class {},
+}));
+
+vi.mock("@umbraco-cms/backoffice/notification", () => ({
+  UMB_NOTIFICATION_CONTEXT: Symbol("UMB_NOTIFICATION_CONTEXT"),
+}));
+
+const apiMocks = vi.hoisted(() => ({
+  commitDataSyncSession: vi.fn(),
+  getDataSyncSession: vi.fn(),
+  getDataSyncRun: vi.fn().mockResolvedValue({}),
+  getWarehousesList: vi.fn().mockResolvedValue({ data: [] }),
+  getTaxGroups: vi.fn().mockResolvedValue({ data: [] }),
+  getDataSyncPresets: vi.fn().mockResolvedValue({ data: [] }),
+}));
+
+vi.mock("@api/merchello-api.js", () => ({ MerchelloApi: apiMocks }));
+
+vi.mock("@api/store-settings.js", () => ({
+  getStoreSettings: vi.fn().mockResolvedValue({}),
+  refreshStoreSettings: vi.fn().mockResolvedValue({}),
+}));
+
+vi.mock("@permissions/controllers/permissions.controller.js", () => ({
+  MerchelloPermissionsController: class {
+    has(): boolean {
+      return true;
+    }
+    hasAny(): boolean {
+      return true;
+    }
+    hasAll(): boolean {
+      return true;
+    }
+  },
+}));
+
+vi.mock("@product-import-export/contexts/product-import-export-workspace.context.js", () => ({
+  MERCHELLO_DATA_SYNC_STUDIO_CONTEXT: "MerchelloDataSyncStudioContext",
+}));
+
+import { MerchelloDataSyncImportWorkbenchElement } from "@product-import-export/components/data-sync-import-workbench.element.js";
+import {
+  DataSyncEntityType,
+  DataSyncRemovalKind,
+  DataSyncTaxPriceMode,
+  DataSyncUpdateMode,
+  type DataSyncDryRunPreviewDto,
+  type DataSyncRecordsToRemoveDto,
+  type DataSyncValuesToClearDto,
+} from "@product-import-export/types/data-sync.types.js";
+
+interface WorkbenchRenderAccess {
+  _session: unknown;
+  _errorMessage: string | null;
+  connectedCallback(): void;
+  disconnectedCallback(): void;
+  _commitImport(): Promise<void>;
+  _renderStep4DryRun(): unknown;
+  _renderEntityOptionsBox(session: unknown): unknown;
+}
+
+const FULL_HINT = "A blank cell clears the value, but only after you confirm it in step 4.";
+const PATCH_HINT = "Blank cells and columns that are not in the file change nothing.";
+const WARNINGS_HEADING = "Check before you import";
+
+function textOf(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) return value.map(textOf).join(" ");
+  if (typeof value === "object" && "strings" in value && "values" in value) {
+    const template = value as { strings: string[]; values: unknown[] };
+    return template.strings.map((part, index) => part + textOf(template.values[index])).join("");
+  }
+  return "";
+}
+
+function createPreview(entityType: DataSyncEntityType, warnings: string[]): DataSyncDryRunPreviewDto {
+  return {
+    entityType,
+    willCreateCount: 0,
+    willUpdateCount: 2,
+    willSkipCount: 0,
+    variantCount: 2,
+    imagesToDownloadCount: 0,
+    bodyHtmlImagesToLocalizeCount: 0,
+    newProductTypes: [],
+    newCollections: [],
+    newTaxGroups: [],
+    detectedLocations: [],
+    sampleUrlPreviews: [],
+    samplePricePreviews: [],
+    customerLinkRatePercent: null,
+    autoCreateCustomerCount: 0,
+    blankEmailCustomerCount: 0,
+    productLineItemLinkRatePercent: null,
+    skuMatchedLineItemCount: 0,
+    legacyTitleMatchedLineItemCount: 0,
+    unmatchedHistoricalLineItemCount: 0,
+    detectedOrderTaxMode: null,
+    fxDriftOrderCount: 0,
+    openUnfulfilledPaidOrders: [],
+    orderNumberRange: null,
+    warnings,
+    valuesToClear: [],
+    recordsToRemove: [],
+    clearFingerprint: "nothing",
+    historicalSafetyGuarantees: [],
+  };
+}
+
+function createSession(entityType: DataSyncEntityType, updateMode: DataSyncUpdateMode, warnings: string[]): unknown {
+  return {
+    id: "session-1",
+    entityType,
+    columnMappings: [],
+    options: { updateMode },
+    validation: { errorCount: 0, warningCount: 0, issues: [] },
+    dryRunPreview: createPreview(entityType, warnings),
+  };
+}
+
+function render(session: unknown, method: "preview" | "options"): string {
+  const element = new MerchelloDataSyncImportWorkbenchElement() as unknown as WorkbenchRenderAccess;
+  element._session = session;
+  return textOf(method === "preview" ? element._renderStep4DryRun() : element._renderEntityOptionsBox(session));
+}
+
+describe("import preview", () => {
+  it("lists every warning before the import is confirmed", () => {
+    const text = render(
+      createSession(DataSyncEntityType.Products, DataSyncUpdateMode.CreateAndUpdate, [
+        "Images are replaced by the list in the file.",
+        "Rates for France will not be used.",
+      ]),
+      "preview",
+    );
+
+    expect(text).toContain(WARNINGS_HEADING);
+    expect(text).toContain("Images are replaced by the list in the file.");
+    expect(text).toContain("Rates for France will not be used.");
+    expect(text.indexOf(WARNINGS_HEADING)).toBeLessThan(text.indexOf("Commit & Import"));
+  });
+
+  it("shows no warning box when there is nothing to warn about", () => {
+    const text = render(createSession(DataSyncEntityType.Products, DataSyncUpdateMode.CreateAndUpdate, []), "preview");
+
+    expect(text).not.toContain(WARNINGS_HEADING);
+  });
+});
+
+describe("blank cell hint", () => {
+  it.each([
+    DataSyncEntityType.Products,
+    DataSyncEntityType.Customers,
+    DataSyncEntityType.Inventory,
+    DataSyncEntityType.Reviews,
+    DataSyncEntityType.Shipping,
+  ])("says what a blank cell does for entity %s in both update modes", (entityType) => {
+    const full = render(createSession(entityType, DataSyncUpdateMode.CreateAndUpdate, []), "options");
+    const patch = render(createSession(entityType, DataSyncUpdateMode.PatchNonEmpty, []), "options");
+
+    expect(full).toContain(FULL_HINT);
+    expect(full).not.toContain(PATCH_HINT);
+    expect(patch).toContain(PATCH_HINT);
+    expect(patch).not.toContain(FULL_HINT);
+  });
+
+  it("is left out when existing records are not updated, and for orders", () => {
+    const createOnly = render(createSession(DataSyncEntityType.Products, DataSyncUpdateMode.CreateOnly, []), "options");
+    const orders = render(createSession(DataSyncEntityType.Orders, DataSyncUpdateMode.CreateAndUpdate, []), "options");
+
+    for (const text of [createOnly, orders]) {
+      expect(text).not.toContain(FULL_HINT);
+      expect(text).not.toContain(PATCH_HINT);
+    }
+  });
+});
+
+describe("option lists", () => {
+  // A select takes its value before its options exist, so the option itself has to say that it is the chosen one
+  it.each([DataSyncUpdateMode.CreateAndUpdate, DataSyncUpdateMode.CreateOnly, DataSyncUpdateMode.PatchNonEmpty])(
+    "marks update mode %s as selected on the first render",
+    (updateMode) => {
+      const text = render(createSession(DataSyncEntityType.Customers, updateMode, []), "options");
+
+      for (const option of [DataSyncUpdateMode.CreateAndUpdate, DataSyncUpdateMode.CreateOnly, DataSyncUpdateMode.PatchNonEmpty]) {
+        expect(text).toContain(`<option value=${option} ?selected=${option === updateMode}>`);
+      }
+    },
+  );
+
+  it("shows that prices are stored as they are when no price mode was chosen", () => {
+    const session = createSession(DataSyncEntityType.Products, DataSyncUpdateMode.CreateAndUpdate, []) as {
+      options: Record<string, unknown>;
+    };
+    session.options.taxPriceMode = DataSyncTaxPriceMode.AutoDetect;
+
+    expect(render(session, "options")).toContain(`<option value=${DataSyncTaxPriceMode.NetExcludingTax} ?selected=true>`);
+  });
+});
+
+describe("confirmation to clear existing values", () => {
+  const VALUES: DataSyncValuesToClearDto[] = [{ column: "Vendor", count: 1200 }, { column: "SEO Title", count: 3 }];
+  let element: WorkbenchRenderAccess | null = null;
+
+  afterEach(() => {
+    element?.disconnectedCallback();
+    vi.clearAllMocks();
+  });
+
+  function sessionWith(
+    values: DataSyncValuesToClearDto[],
+    removals: DataSyncRecordsToRemoveDto[] = [],
+    fingerprint = "seen",
+  ): unknown {
+    const session = createSession(DataSyncEntityType.Products, DataSyncUpdateMode.CreateAndUpdate, []) as {
+      dryRunPreview: DataSyncDryRunPreviewDto;
+    };
+    session.dryRunPreview.valuesToClear = values;
+    session.dryRunPreview.recordsToRemove = removals;
+    session.dryRunPreview.clearFingerprint = fingerprint;
+    return session;
+  }
+
+  function open(values: DataSyncValuesToClearDto[], removals: DataSyncRecordsToRemoveDto[] = []): WorkbenchRenderAccess {
+    const workbench = new MerchelloDataSyncImportWorkbenchElement() as unknown as WorkbenchRenderAccess;
+    workbench.connectedCallback();
+    workbench._session = sessionWith(values, removals);
+    element = workbench;
+    return workbench;
+  }
+
+  function checkbox(workbench: WorkbenchRenderAccess): { checked: boolean; toggle(checked: boolean): void } {
+    const find = (value: unknown): { strings: string[]; values: unknown[] } | null => {
+      if (Array.isArray(value)) return value.map(find).find((found) => found !== null) ?? null;
+      if (value === null || typeof value !== "object" || !("strings" in value) || !("values" in value)) return null;
+      const template = value as { strings: string[]; values: unknown[] };
+      return find(template.values) ?? (template.strings.join("").includes("<uui-checkbox") ? template : null);
+    };
+    const template = find(workbench._renderStep4DryRun());
+    if (!template) throw new Error("There is no checkbox");
+    const valueAfter = (text: string): unknown => template.values[template.strings.findIndex((part) => part.endsWith(text))];
+    return {
+      checked: valueAfter(".checked=") as boolean,
+      toggle: (checked) => (valueAfter("@change=") as (event: unknown) => void)({ target: { checked } }),
+    };
+  }
+
+  it("shows the total and every column, says that Revert cannot restore them, and is not ticked", () => {
+    const workbench = open(VALUES);
+    const text = textOf(workbench._renderStep4DryRun());
+
+    expect(text).toContain("Clear 1,203 values");
+    expect(text).toContain("Vendor: 1,200");
+    expect(text).toContain("SEO Title: 3");
+    expect(text).toContain("Revert cannot restore what was cleared or removed");
+    expect(text.indexOf("Clear 1,203")).toBeLessThan(text.indexOf("Commit & Import"));
+    expect(checkbox(workbench).checked).toBe(false);
+  });
+
+  it.each<[string, DataSyncValuesToClearDto[], DataSyncRecordsToRemoveDto[]]>([
+    ["Clear 12 values and remove 3 variants", [{ column: "Vendor", count: 12 }], [{ kind: DataSyncRemovalKind.Variant, count: 3 }]],
+    ["Clear 1 value and remove 1 variant", [{ column: "Vendor", count: 1 }], [{ kind: DataSyncRemovalKind.Variant, count: 1 }]],
+    ["Remove 2 pictures", [], [{ kind: DataSyncRemovalKind.Picture, count: 2 }]],
+    ["Remove 4 rates, 1 excluded region", [], [
+      { kind: DataSyncRemovalKind.Rate, count: 4 },
+      { kind: DataSyncRemovalKind.ExcludedRegion, count: 1 },
+    ]],
+  ])("counts values and records separately: %s", (label, values, removals) => {
+    const workbench = open(values, removals);
+
+    expect(textOf(workbench._renderStep4DryRun())).toContain(label);
+    expect(checkbox(workbench).checked).toBe(false);
+  });
+
+  it("asks nothing when nothing would be cleared, also for a preview of an older version", () => {
+    const workbench = open([]);
+    expect(textOf(workbench._renderStep4DryRun())).not.toContain("uui-checkbox");
+
+    const old = (workbench._session as { dryRunPreview: Partial<DataSyncDryRunPreviewDto> }).dryRunPreview;
+    delete old.valuesToClear;
+    delete old.recordsToRemove;
+    delete old.clearFingerprint;
+    expect(textOf(workbench._renderStep4DryRun())).not.toContain("uui-checkbox");
+  });
+
+  it("only sends the confirmation, with the fingerprint of the list on the screen, when the box is ticked", async () => {
+    apiMocks.commitDataSyncSession.mockResolvedValue({ data: { id: "run-1" } });
+
+    await open(VALUES)._commitImport();
+    expect(apiMocks.commitDataSyncSession).toHaveBeenLastCalledWith("session-1", { clearBlankValues: false, clearFingerprint: null });
+    element?.disconnectedCallback();
+
+    const workbench = open(VALUES);
+    checkbox(workbench).toggle(true);
+    expect(checkbox(workbench).checked).toBe(true);
+    await workbench._commitImport();
+    expect(apiMocks.commitDataSyncSession).toHaveBeenLastCalledWith("session-1", { clearBlankValues: true, clearFingerprint: "seen" });
+  });
+
+  it("has to be ticked again when the preview changes", () => {
+    const workbench = open(VALUES);
+    checkbox(workbench).toggle(true);
+
+    workbench._session = sessionWith([{ column: "Vendor", count: 1300 }]);
+
+    expect(checkbox(workbench).checked).toBe(false);
+  });
+
+  it("shows the new preview when the server refuses the confirmation, and sends its fingerprint after a new tick", async () => {
+    apiMocks.commitDataSyncSession.mockResolvedValue({ error: new Error("More values would be cleared") });
+    apiMocks.getDataSyncSession.mockResolvedValue({ data: sessionWith([{ column: "Tags", count: 9 }], [], "renewed") });
+    const workbench = open(VALUES);
+    const alert = document.createElement("div");
+    alert.className = "alert-danger";
+    alert.scrollIntoView = vi.fn();
+    (workbench as unknown as HTMLElement).attachShadow({ mode: "open" }).append(alert);
+    checkbox(workbench).toggle(true);
+
+    await workbench._commitImport();
+
+    expect(workbench._errorMessage).toBe("More values would be cleared");
+    // The button is at the end of a long page, and the message at its start
+    expect(alert.scrollIntoView).toHaveBeenCalledOnce();
+    expect(textOf(workbench._renderStep4DryRun())).toContain("Tags: 9");
+    expect(checkbox(workbench).checked).toBe(false);
+
+    checkbox(workbench).toggle(true);
+    await workbench._commitImport();
+    expect(apiMocks.commitDataSyncSession).toHaveBeenLastCalledWith("session-1", { clearBlankValues: true, clearFingerprint: "renewed" });
+  });
+});

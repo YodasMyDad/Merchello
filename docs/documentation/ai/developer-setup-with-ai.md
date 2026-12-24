@@ -114,7 +114,7 @@ Swap `?modes=...` to match your current task (`onboarding`, `catalog`, `operatio
 
 1. Enable MCP in Umbraco Backoffice (**Merchello → Store Settings → Integrations → AI & MCP**), optionally enable **Allow AI Write Proposals**, and mint a scoped API key (or sign in via OAuth 2.1).
 2. Ask your AI assistant to run the `setup_new_store` prompt — it interviews you for currency, country, tax, and shipping, then returns a Backoffice review link where you inspect the diff and type `APPLY SETUP`.
-3. Paste or attach a supplier CSV, Shopify export, or plain-English product list and run `import_catalog` — Merchello stages a validated `DataSyncSession`, iterates any validation issues down to zero, and gives you a direct link to review the DataSync grid and click **Commit** (with 1-click **Revert**).
+3. Paste or attach a supplier CSV, Shopify export, or plain-English product list and run `import_catalog` — Merchello stages a validated `DataSyncSession`, iterates any validation issues down to zero, and gives you a direct link to review the DataSync grid and start the import. For existing products, fields that the assistant does not send stay as they are, and clearing values needs your confirmation in step 4.
 4. Ask to configure Stripe/PayPal/Braintree via `setup_payment_provider` — Merchello stages non-sensitive settings and opens a Backoffice **Secure Provider Handoff** modal where you paste secret keys directly into Umbraco without ever sharing them with the LLM.
 
 <div class="merch-gallery" markdown="1">
@@ -127,7 +127,7 @@ Swap `?modes=...` to match your current task (`onboarding`, `catalog`, `operatio
 
 ![AI-Staged Product Import in DataSync Workbench](../assets/screenshots/backoffice-mcp-datasync-workbench.png){ loading=lazy }
 
-<figcaption><strong>AI-Staged DataSync Imports:</strong> <code>stage_product_import</code> converts structured catalog drafts or messy CSVs into a validated Backoffice session ready for dry-run diff, Commit, and 1-click Revert.</figcaption>
+<figcaption><strong>AI-Staged DataSync Imports:</strong> <code>stage_product_import</code> converts structured catalog drafts or messy CSVs into a validated Backoffice session ready for the dry-run preview and import.</figcaption>
 </figure>
 
 <figure class="merch-shot" markdown="1">

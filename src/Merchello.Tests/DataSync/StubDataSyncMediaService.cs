@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Ganss.Xss;
+using Merchello.Core.DataSync.Services;
 using Merchello.Core.DataSync.Services.Interfaces;
 using Merchello.Core.DataSync.Services.Parameters;
 
@@ -9,6 +10,9 @@ public partial class StubDataSyncMediaService : IDataSyncMediaService
 {
     [GeneratedRegex(@"https?://cdn\.shopify\.com/[^\s""'<>]+", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex ShopifyCdnUrlRegex();
+
+    // The real service finds a picture that it downloaded before by its name
+    private readonly Dictionary<string, Guid> _imported = [];
 
     public int ImportedImageCount { get; private set; }
     public int LocalizedBodyImageCount { get; private set; }
@@ -32,13 +36,18 @@ public partial class StubDataSyncMediaService : IDataSyncMediaService
             return Task.FromResult<Guid?>(null);
         }
 
-        if (parameters.SessionCache.TryGetValue(parameters.ImageUrl, out var cached))
+        if (parameters.ImageUrl.Contains("not-found", StringComparison.OrdinalIgnoreCase))
         {
-            return Task.FromResult(cached);
+            return Task.FromResult<Guid?>(null);
+        }
+
+        if (_imported.TryGetValue(parameters.ImageUrl, out var known))
+        {
+            return Task.FromResult<Guid?>(known);
         }
 
         var key = Guid.NewGuid();
-        parameters.SessionCache[parameters.ImageUrl] = key;
+        _imported[parameters.ImageUrl] = key;
         ImportedImageCount++;
         return Task.FromResult<Guid?>(key);
     }
@@ -79,5 +88,8 @@ public partial class StubDataSyncMediaService : IDataSyncMediaService
         return Task.FromResult((sanitizer.Sanitize(html), localized));
     }
 
-    public string? ResolveMediaPublicUrl(string? imageReference, string? websiteBaseUrl) => imageReference;
+    public string? ResolveMediaPublicUrl(string? imageReference, string? websiteBaseUrl) =>
+        Guid.TryParse(imageReference, out var key) && _imported.FirstOrDefault(i => i.Value == key).Key is { } url
+            ? $"{websiteBaseUrl?.TrimEnd('/')}/media/{key:N}/{DataSyncMediaService.BuildDeterministicMediaName(new Uri(url))}.jpg"
+            : imageReference;
 }

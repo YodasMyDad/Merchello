@@ -29,5 +29,28 @@ public class DataSyncDryRunPreviewDto
     public List<string> OpenUnfulfilledPaidOrders { get; set; } = [];
     public string? OrderNumberRange { get; set; }
     public List<string> Warnings { get; set; } = [];
+
+    /// <summary>
+    /// Existing values that are cleared by blank cells, by column. This only happens when the import is started with
+    /// <see cref="CommitDataSyncSessionDto.ClearBlankValues"/> and <see cref="ClearFingerprint"/>.
+    /// </summary>
+    public List<DataSyncValuesToClearDto> ValuesToClear { get; set; } = [];
+
+    /// <summary>
+    /// Existing rates, pictures and variants that the file does not list, by kind. They are removed under the same
+    /// condition as <see cref="ValuesToClear"/>.
+    /// </summary>
+    public List<DataSyncRecordsToRemoveDto> RecordsToRemove { get; set; } = [];
+
+    /// <summary>
+    /// Identifies exactly the records, fields and old values behind the two lists above. Send it back when a person
+    /// confirms them.
+    /// </summary>
+    public string ClearFingerprint { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The entries behind <see cref="ClearFingerprint"/>. Internal, so they are not stored with the session or sent out.
+    /// </summary>
+    internal IReadOnlyCollection<string> LossKeys { get; set; } = [];
     public List<string> HistoricalSafetyGuarantees { get; set; } = [];
 }

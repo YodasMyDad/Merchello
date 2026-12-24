@@ -1,11 +1,11 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
-using System.Text.Json;
 using Merchello.Core.Data;
 using Merchello.Core.DataSync.Dtos;
 using Merchello.Core.DataSync.Factories;
 using Merchello.Core.DataSync.Models;
 using Merchello.Core.DataSync.Services.Interfaces;
+using Merchello.Core.DataSync.Services.Parameters;
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
@@ -27,219 +27,139 @@ public class InventoryDataSyncProcessor(
     DataSyncRunRecordFactory recordFactory,
     ILogger<InventoryDataSyncProcessor> logger,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : IDataSyncEntityProcessor
+    IMerchelloMultiStoreService? multiStoreService = null) : IDataSyncEntityProcessor, IDataSyncImportPlanner
 {
     public DataSyncEntityType EntityType => DataSyncEntityType.Inventory;
+
+    /// <summary>
+    /// The stock figure at the time of the export. An unedited figure is recognised by it, however much was sold since.
+    /// </summary>
+    internal const string ExportedOnHandHeader = "Merchello On Hand At Export";
+    internal const string VariantIdHeader = "Merchello Variant ID";
+    internal const string WarehouseIdHeader = "Merchello Warehouse ID";
+
+    private const string FiguresDisagreeCode = "inventory_figures_disagree";
+    private const string FigureOutOfRangeCode = "inventory_figure_out_of_range";
+    private const string UnknownWarehouseCode = "inventory_warehouse_not_identified";
+    private const int MaxStockWriteAttempts = 5;
+
+    public async Task<DataSyncImportPlan> PlanImportAsync(
+        PlanDataSyncImportParameters parameters,
+        CancellationToken cancellationToken = default)
+    {
+        var plan = new DataSyncImportPlan { UpdateMode = parameters.Options.UpdateMode, WillUpdateCount = 0, WillSkipCount = 0 };
+        var catalog = await LoadCatalogAsync(cancellationToken);
+        if (catalog == null)
+        {
+            return plan;
+        }
+
+        var ambiguous = 0;
+        var warehouseProblems = new List<InventoryRowProblem>();
+        var figureProblems = new List<InventoryRowProblem>();
+        var rows = FindVariants(parameters.Document.Rows.Select(r => new DataSyncMappedRow(r, parameters.TargetToSourceMap)), catalog);
+        foreach (var row in rows)
+        {
+            var change = ReadRow(row, catalog, parameters.Options, plan);
+            if (change.Problem == null && change.HasContent)
+            {
+                plan.WillUpdateCount++;
+            }
+            else
+            {
+                plan.WillSkipCount++;
+            }
+
+            ambiguous += change.Problem is { Code: "inventory_sku_ambiguous" or "inventory_location_ambiguous" } ? 1 : 0;
+            if (change.Problem is { Code: FiguresDisagreeCode or FigureOutOfRangeCode } problem)
+            {
+                figureProblems.Add(problem);
+            }
+            else if (change.Problem is { Code: UnknownWarehouseCode } warehouseProblem)
+            {
+                warehouseProblems.Add(warehouseProblem);
+            }
+        }
+
+        if (warehouseProblems.Count > 0)
+        {
+            plan.AddWarning($"{warehouseProblems.Count} row(s) do not say which warehouse they are for and will be skipped. {warehouseProblems[0].Message}");
+        }
+
+        if (ambiguous > 0)
+        {
+            plan.AddWarning($"{ambiguous} row(s) fit more than one variant or warehouse and will be skipped. Use the \"{VariantIdHeader}\" and \"{WarehouseIdHeader}\" columns of a new export to tell them apart.");
+        }
+
+        const int shown = 5;
+        foreach (var problem in figureProblems.Take(shown))
+        {
+            plan.AddWarning(problem.Message);
+        }
+
+        if (figureProblems.Count > shown)
+        {
+            plan.AddWarning($"{figureProblems.Count - shown} more row(s) have stock figures that cannot be used.");
+        }
+
+        return plan;
+    }
 
     public async Task<DataSyncProcessingResult> ImportAsync(DataSyncProcessingContext context)
     {
         var result = new DataSyncProcessingResult();
         var ct = context.CancellationToken;
-        var opts = context.Options;
+        var plan = context.Plan;
 
-        var mappedRows = context.Document.Rows
-            .Select(r => new DataSyncMappedRow(r, context.TargetToSourceMap))
-            .ToList();
-
-        var warehouses = await warehouseService.GetWarehouses(ct);
-        var allowedWarehouseIds = warehouses.Select(w => w.Id).ToHashSet();
-        var warehousesByName = warehouses
-            .Where(w => !string.IsNullOrWhiteSpace(w.Name))
-            .GroupBy(w => w.Name!, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.First().Id, StringComparer.OrdinalIgnoreCase);
-
-        var defaultWarehouseId = opts.DefaultWarehouseId.HasValue && allowedWarehouseIds.Contains(opts.DefaultWarehouseId.Value)
-            ? opts.DefaultWarehouseId.Value
-            : warehouses.FirstOrDefault()?.Id;
-        if (!defaultWarehouseId.HasValue)
+        var catalog = await LoadCatalogAsync(ct);
+        if (catalog == null)
         {
             result.Issues.Add(issueFactory.Create(context.Run.Id, DataSyncIssueSeverity.Error, DataSyncStage.Import,
                 "no_warehouse_configured", "No warehouse is configured in Merchello. Create a warehouse before importing inventory."));
             return result;
         }
 
-        var allowedProductRootIds = await ResolveAllowedProductRootIdsAsync(ct);
-
-        // Preload SKU -> (ProductId, ProductRootId, ExistingWarehouseStockSnapshots, ExistingPackages)
-        Dictionary<string, InventorySkuSnapshot> skuLookup;
-        using (var scope = efCoreScopeProvider.CreateScope())
-        {
-            skuLookup = await scope.ExecuteWithContextAsync(async db =>
-            {
-                var query = db.Products.AsNoTracking()
-                    .Include(p => p.ProductWarehouses)
-                    .Include(p => p.ProductRoot)
-                    .Where(p => p.Sku != null && p.Sku != "");
-
-                if (allowedProductRootIds != null)
-                {
-                    query = allowedProductRootIds.Count == 0
-                        ? query.Where(_ => false)
-                        : query.Where(p => allowedProductRootIds.Contains(p.ProductRootId));
-                }
-
-                var products = await query
-                    .Select(p => new
-                    {
-                        p.Id,
-                        p.ProductRootId,
-                        Sku = p.Sku!,
-                        VariantPackages = p.PackageConfigurations,
-                        RootDefaultPackages = p.ProductRoot.DefaultPackageConfigurations,
-                        Stocks = p.ProductWarehouses.Select(pw => new
-                        {
-                            pw.WarehouseId,
-                            pw.Stock,
-                            pw.TrackStock,
-                            pw.ReorderPoint,
-                            pw.ReorderQuantity
-                        }).ToList()
-                    })
-                    .ToListAsync(ct);
-
-                var dict = new Dictionary<string, InventorySkuSnapshot>(StringComparer.OrdinalIgnoreCase);
-                foreach (var p in products)
-                {
-                    dict.TryAdd(p.Sku, new InventorySkuSnapshot(
-                        p.Id,
-                        p.ProductRootId,
-                        p.Stocks.ToDictionary(s => s.WarehouseId, s => (s.Stock, s.TrackStock, s.ReorderPoint, s.ReorderQuantity)),
-                        p.VariantPackages?.Select(ClonePackageDto).ToList() ?? [],
-                        p.RootDefaultPackages?.Select(ClonePackageDto).ToList() ?? []));
-                }
-
-                return dict;
-            });
-            scope.Complete();
-        }
-
-        var ensuredRootWarehouses = new HashSet<(Guid RootId, Guid WarehouseId)>();
-
+        var mappedRows = FindVariants(context.Document.Rows.Select(r => new DataSyncMappedRow(r, context.TargetToSourceMap)), catalog);
         for (var i = 0; i < mappedRows.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
-            var row = mappedRows[i];
-            var sku = row.Get("Sku");
+            var row = mappedRows[i].Row;
+            var change = ReadRow(mappedRows[i], catalog, context.Options, plan);
+            var label = row.Get("Sku") ?? change.Variant?.ProductId.ToString() ?? $"row {row.RowNumber}";
 
-            if (string.IsNullOrWhiteSpace(sku))
+            if (change.Problem is { } problem)
             {
                 result.ItemsSkipped++;
-                result.ItemsProcessed = i + 1;
-                continue;
+                result.Issues.Add(issueFactory.Create(context.Run.Id, problem.IsError ? DataSyncIssueSeverity.Error : DataSyncIssueSeverity.Warning, DataSyncStage.Import,
+                    problem.Code, problem.Message, row.RowNumber, label, field: problem.Field, rawValue: row.Get(problem.Field)));
             }
-
-            if (!skuLookup.TryGetValue(sku, out var productInfo))
+            else if (!change.HasContent)
             {
                 result.ItemsSkipped++;
-                result.Issues.Add(issueFactory.Create(context.Run.Id, DataSyncIssueSeverity.Warning, DataSyncStage.Import,
-                    "inventory_sku_not_found",
-                    $"SKU '{sku}' was not found in the Merchello catalog and was skipped.",
-                    row.RowNumber, sku, field: "Sku", rawValue: sku));
-                result.ItemsProcessed = i + 1;
-                continue;
             }
-
-            var locationName = row.Get("Location");
-            var warehouseId = ResolveWarehouseId(locationName, opts, warehousesByName, allowedWarehouseIds, defaultWarehouseId.Value);
-
-            var stockQty = opts.InventoryStockSource == DataSyncInventoryStockSource.OnHand
-                ? (row.GetInt("OnHand") ?? row.GetInt("Available"))
-                : (row.GetInt("Available") ?? row.GetInt("OnHand"));
-
-            if (!stockQty.HasValue)
+            else
             {
-                result.ItemsSkipped++;
-                result.ItemsProcessed = i + 1;
-                continue;
-            }
-
-            try
-            {
-                if (ensuredRootWarehouses.Add((productInfo.ProductRootId, warehouseId)))
+                try
                 {
-                    await warehouseService.AddWarehouseToProductRoot(new AddWarehouseToProductRootParameters
+                    if (await ApplyChangeAsync(change, context, result, row.RowNumber, label, ct))
                     {
-                        ProductRootId = productInfo.ProductRootId,
-                        WarehouseId = warehouseId,
-                        PriorityOrder = 1
-                    }, ct);
-                }
-
-                var hasPrev = productInfo.WarehouseStocks.TryGetValue(warehouseId, out var prevSnapshot);
-                var previousStock = hasPrev ? prevSnapshot.Stock : 0;
-                var previousTrackStock = hasPrev ? prevSnapshot.TrackStock : true;
-                int? previousReorderPoint = hasPrev ? prevSnapshot.ReorderPoint : null;
-                int? previousReorderQuantity = hasPrev ? prevSnapshot.ReorderQuantity : null;
-                var clampedStock = Math.Max(0, stockQty.Value);
-
-                var dimUnit = row.Get("PackedDimensionUnit");
-                var len = DataSyncHelpers.ConvertDimensionToCm(row.GetDecimal("PackedLength"), dimUnit);
-                var wid = DataSyncHelpers.ConvertDimensionToCm(row.GetDecimal("PackedWidth"), dimUnit);
-                var hgt = DataSyncHelpers.ConvertDimensionToCm(row.GetDecimal("PackedHeight"), dimUnit);
-                var packages = MergePackageDimensionsPreservingWeight(
-                    productInfo.VariantPackages,
-                    productInfo.RootDefaultPackages,
-                    len,
-                    wid,
-                    hgt);
-
-                var hsCode = DataSyncHelpers.Truncate(row.Get("HsCode"), 10);
-
-                // Update stock strictly via IProductService.UpdateVariant (never direct ProductWarehouse.Stock mutation)
-                // preserving existing ReorderPoint, ReorderQuantity, and existing package weights/extra packages.
-                var updateRes = await productService.UpdateVariant(productInfo.ProductRootId, productInfo.ProductId, new UpdateVariantDto
-                {
-                    HsCode = !string.IsNullOrWhiteSpace(hsCode) ? hsCode : null,
-                    PackageConfigurations = packages,
-                    WarehouseStock =
-                    [
-                        new UpdateWarehouseStockDto
-                        {
-                            WarehouseId = warehouseId,
-                            Stock = clampedStock,
-                            TrackStock = true,
-                            ReorderPoint = previousReorderPoint,
-                            ReorderQuantity = previousReorderQuantity
-                        }
-                    ]
-                }, ct);
-
-                if (updateRes.Success)
-                {
-                    if (packages != null)
-                    {
-                        productInfo.VariantPackages = packages;
+                        result.ItemsUpdated++;
                     }
-                    productInfo.WarehouseStocks[warehouseId] = (clampedStock, true, previousReorderPoint, previousReorderQuantity);
-                    result.ItemsUpdated++;
-                    // The trailing segment is the level this run imported: a revert only restores the before-image
-                    // while the row still holds that value (see DataSyncService.RevertRunAsync).
-                    var record = recordFactory.Create(
-                        context.Run.Id,
-                        "InventoryStock",
-                        productInfo.ProductId,
-                        DataSyncRecordAction.Updated,
-                        $"stock:{productInfo.ProductRootId:N}:{warehouseId:N}:{previousStock}:{(previousTrackStock ? 1 : 0)}:{previousReorderPoint?.ToString(CultureInfo.InvariantCulture) ?? string.Empty}:{previousReorderQuantity?.ToString(CultureInfo.InvariantCulture) ?? string.Empty}:{clampedStock.ToString(CultureInfo.InvariantCulture)}");
-                    result.Records.Add(record);
-                    context.SharedRecords.Add(record);
+                    else
+                    {
+                        result.ItemsSkipped++;
+                    }
                 }
-                else
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
-                    result.Issues.Add(issueFactory.Create(context.Run.Id, DataSyncIssueSeverity.Warning, DataSyncStage.Import,
-                        "inventory_update_failed",
-                        $"Failed updating inventory for SKU '{sku}': {string.Join("; ", updateRes.Messages.Select(m => m.Message))}",
-                        row.RowNumber, sku));
+                    throw;
                 }
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                logger.LogError(ex, "Inventory import failed for SKU '{Sku}'", sku);
-                result.Issues.Add(issueFactory.Create(context.Run.Id, DataSyncIssueSeverity.Error, DataSyncStage.Import,
-                    "inventory_import_exception", $"Failed to import inventory for SKU '{sku}': {ex.Message}", row.RowNumber, sku));
+                catch (Exception ex)
+                {
+                    logger.LogError(ex, "Inventory import failed for '{Sku}'", label);
+                    result.Issues.Add(issueFactory.Create(context.Run.Id, DataSyncIssueSeverity.Error, DataSyncStage.Import,
+                        "inventory_import_exception", $"Failed to import inventory for SKU '{label}': {ex.Message}", row.RowNumber, label));
+                }
             }
 
             result.ItemsProcessed = i + 1;
@@ -267,6 +187,478 @@ public class InventoryDataSyncProcessor(
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Writes one row. Returns false when nothing could be saved.
+    /// </summary>
+    private async Task<bool> ApplyChangeAsync(
+        InventoryRowChange change,
+        DataSyncProcessingContext context,
+        DataSyncProcessingResult result,
+        int rowNumber,
+        string label,
+        CancellationToken ct)
+    {
+        var variant = change.Variant!;
+        var known = variant.Stocks.GetValueOrDefault(change.WarehouseId);
+        var writesStockRow = change.NewOnHand.HasValue || change.TrackStock.HasValue;
+
+        if (writesStockRow && variant.LinkedWarehouseIds.Add(change.WarehouseId))
+        {
+            await warehouseService.AddWarehouseToProductRoot(new AddWarehouseToProductRootParameters
+            {
+                ProductRootId = variant.ProductRootId,
+                WarehouseId = change.WarehouseId,
+                PriorityOrder = 1
+            }, ct);
+        }
+
+        var stockBefore = known?.Stock ?? 0;
+        var stockAfter = change.NewOnHand is { } figure
+            ? change.ExportedOnHand.HasValue || known == null ? figure : DataSyncHelpers.AddStockDifference(known.Stock, known.ImportedStock, figure)
+            : stockBefore;
+        var expected = change.ExportedOnHand ?? known?.Stock;
+        var wasStockMoved = false;
+
+        if (writesStockRow || change.HasProductChange)
+        {
+            // Strictly via IProductService.UpdateVariant, which logs the movement and never touches reserved stock,
+            // reorder settings or anything else that is left out here
+            for (var attempt = 1; ; attempt++)
+            {
+                var updateRes = await productService.UpdateVariant(variant.ProductRootId, variant.ProductId, new UpdateVariantDto
+                {
+                    HsCode = change.HsCode,
+                    PackageConfigurations = change.Packages,
+                    WarehouseStock = writesStockRow
+                        ?
+                        [
+                            new UpdateWarehouseStockDto
+                            {
+                                WarehouseId = change.WarehouseId,
+                                Stock = change.NewOnHand.HasValue ? stockAfter : null,
+                                ExpectedStock = change.NewOnHand.HasValue ? expected : null,
+                                TrackStock = change.TrackStock
+                            }
+                        ]
+                        : null
+                }, ct);
+
+                if (updateRes.Success)
+                {
+                    break;
+                }
+
+                if (updateRes.Messages.OfType<StockConflictMessage>().FirstOrDefault()?.Conflict is not { } conflict ||
+                    attempt >= MaxStockWriteAttempts)
+                {
+                    context.Plan.SetNotSaved(variant.ProductId);
+                    result.Issues.Add(issueFactory.Create(context.Run.Id, DataSyncIssueSeverity.Warning, DataSyncStage.Import,
+                        "inventory_update_failed",
+                        $"Failed updating inventory for SKU '{label}': {string.Join("; ", updateRes.Messages.Select(m => m.Message))}",
+                        rowNumber, label));
+                    return false;
+                }
+
+                if (change.ExportedOnHand.HasValue)
+                {
+                    wasStockMoved = true;
+                    result.Issues.Add(issueFactory.Create(context.Run.Id, DataSyncIssueSeverity.Warning, DataSyncStage.Import,
+                        "inventory_stock_moved",
+                        $"Stock for SKU '{label}' changed from {change.ExportedOnHand} to {conflict.LiveStock} since the file was exported, so {change.NewOnHand} was not saved. " +
+                        $"Export again. To set the figure anyway, clear the \"{ExportedOnHandHeader}\" cell" +
+                        (change.UneditedFigure == null ? "." : $" and the \"{change.UneditedFigure}\" cell, which you did not change."),
+                        rowNumber, label));
+                    if (!change.TrackStock.HasValue && !change.HasProductChange)
+                    {
+                        return false;
+                    }
+
+                    change = change with { NewOnHand = null };
+                    stockBefore = stockAfter = conflict.LiveStock;
+                    writesStockRow = change.TrackStock.HasValue;
+                    continue;
+                }
+
+                // Units sold or received while the import runs stay counted: apply the same difference to the live figure
+                stockBefore = conflict.LiveStock;
+                stockAfter = DataSyncHelpers.AddStockDifference(conflict.LiveStock, known?.ImportedStock ?? 0, change.NewOnHand!.Value);
+                expected = conflict.LiveStock;
+            }
+        }
+
+        if (change.NewOnHand.HasValue || change.TrackStock.HasValue)
+        {
+            variant.Stocks[change.WarehouseId] = new InventoryStockSnapshot(
+                stockAfter, change.NewOnHand ?? known?.ImportedStock ?? 0, known?.ReservedStock ?? 0,
+                change.TrackStock ?? known?.TrackStock ?? true, known?.ReorderPoint, known?.ReorderQuantity);
+        }
+
+        if (change.TrackStock.HasValue || (change.HasQuantity && !wasStockMoved))
+        {
+            // The trailing segments are the level and the tracking after this run: a revert only restores the before-image
+            // while the row still holds them (see DataSyncService.RevertRunAsync).
+            var wasTracked = known?.TrackStock ?? true;
+            var record = recordFactory.Create(
+                context.Run.Id,
+                "InventoryStock",
+                variant.ProductId,
+                DataSyncRecordAction.Updated,
+                $"stock:{variant.ProductRootId:N}:{change.WarehouseId:N}:{stockBefore}:{(wasTracked ? 1 : 0)}:{known?.ReorderPoint?.ToString(CultureInfo.InvariantCulture) ?? string.Empty}:{known?.ReorderQuantity?.ToString(CultureInfo.InvariantCulture) ?? string.Empty}:{stockAfter.ToString(CultureInfo.InvariantCulture)}:{(change.TrackStock ?? wasTracked ? 1 : 0)}");
+            result.Records.Add(record);
+            context.SharedRecords.Add(record);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Finds the variant of each row. The ID of our own export decides, unless the row has the SKU of another variant.
+    /// </summary>
+    private static List<InventoryRow> FindVariants(IEnumerable<DataSyncMappedRow> rows, InventoryCatalog catalog)
+    {
+        var found = rows.Select(r => FindVariant(r, catalog)).ToList();
+        var rowsByVariant = found.Where(r => r.Variant != null)
+            .GroupBy(r => r.Variant!.ProductId)
+            .ToDictionary(g => g.Key, g => g.Select(r => r.Row).ToList());
+        return found.Select(r => r.Variant == null ? r : r with { RowsOfVariant = rowsByVariant[r.Variant.ProductId] }).ToList();
+    }
+
+    private static InventoryRow FindVariant(DataSyncMappedRow row, InventoryCatalog catalog)
+    {
+        var sku = row.Get("Sku");
+        if (Guid.TryParse(row.Get("VariantId") ?? row.GetFromColumn(VariantIdHeader), out var variantId) &&
+            catalog.VariantsById.TryGetValue(variantId, out var exported) &&
+            (sku == null || DataSyncCellComparer.SameText(sku, exported.Sku)))
+        {
+            return new InventoryRow(row, exported, IsExportedVariant: true);
+        }
+
+        if (sku == null)
+        {
+            var hasFigures = row.Get("Available") != null || row.Get("OnHand") != null;
+            return new InventoryRow(row, Problem: hasFigures
+                ? new InventoryRowProblem("inventory_sku_missing", "Sku", $"Row {row.RowNumber} has no SKU and no \"{VariantIdHeader}\" that exists, so it was skipped.")
+                : null);
+        }
+
+        var candidates = catalog.VariantsBySku.GetValueOrDefault(sku) ?? [];
+        if (candidates.Count > 1)
+        {
+            var handle = row.Get("Handle");
+            candidates = candidates.Where(c => DataSyncCellComparer.SameText(handle, c.Handle)).ToList() is { Count: 1 } byHandle
+                ? byHandle
+                : candidates;
+        }
+
+        return candidates.Count switch
+        {
+            0 => new InventoryRow(row, Problem: new InventoryRowProblem("inventory_sku_not_found", "Sku",
+                $"SKU '{sku}' was not found in the Merchello catalog and was skipped.")),
+            1 => new InventoryRow(row, candidates[0]),
+            _ => new InventoryRow(row, Problem: new InventoryRowProblem("inventory_sku_ambiguous", "Sku",
+                $"{candidates.Count} variants have SKU '{sku}', so the row was skipped. Export the inventory again and use the \"{VariantIdHeader}\" column."))
+        };
+    }
+
+    /// <summary>
+    /// Finds the warehouse of a row. A row that does not say it is an error: stock must not end up in another warehouse.
+    /// </summary>
+    private static (Guid WarehouseId, bool IsExportedWarehouse, InventoryRowProblem? Problem) FindWarehouse(
+        DataSyncMappedRow row,
+        InventoryCatalog catalog,
+        DataSyncImportOptionsDto options)
+    {
+        var location = row.Get("Location");
+        var exportedId = Guid.TryParse(row.Get("WarehouseId") ?? row.GetFromColumn(WarehouseIdHeader), out var parsedId) && catalog.WarehouseNames.ContainsKey(parsedId)
+            ? parsedId
+            : (Guid?)null;
+        if (location != null && options.LocationWarehouseMap.TryGetValue(location, out var mappedId) && catalog.WarehouseNames.ContainsKey(mappedId))
+        {
+            return (mappedId, mappedId == exportedId, null);
+        }
+
+        var matches = location == null
+            ? []
+            : catalog.WarehouseNames.Where(w => DataSyncCellComparer.SameText(location, w.Value) || string.Equals(w.Value?.Trim(), location, StringComparison.OrdinalIgnoreCase))
+                .Select(w => w.Key)
+                .ToList();
+        if (exportedId is { } id)
+        {
+            // No other warehouse has the name, so the location is blank or the warehouse was renamed after the export
+            return matches.Count == 0 || matches.Contains(id)
+                ? (id, true, null)
+                : (default, false, new InventoryRowProblem(UnknownWarehouseCode, "Location",
+                    $"Row {row.RowNumber}: the location is '{location}', but \"{WarehouseIdHeader}\" is the ID of '{catalog.WarehouseNames[id]}', so the row was skipped. Correct one of the two, or clear the ID.",
+                    IsError: true));
+        }
+
+        if (matches.Count == 1)
+        {
+            return (matches[0], false, null);
+        }
+
+        if (matches.Count > 1)
+        {
+            return (default, false, new InventoryRowProblem("inventory_location_ambiguous", "Location",
+                $"{matches.Count} warehouses are named '{location}', so the row was skipped. Match the location to a warehouse in the import options."));
+        }
+
+        var hasWarehouseColumn = row.HasColumn("Location") || row.HasColumn("WarehouseId") || row.HasRawColumn(WarehouseIdHeader);
+        var defaultId = options.DefaultWarehouseId is { } chosen && catalog.WarehouseNames.ContainsKey(chosen)
+            ? chosen
+            : !hasWarehouseColumn && catalog.WarehouseNames.Count == 1 ? catalog.WarehouseNames.Keys.Single() : (Guid?)null;
+        return defaultId.HasValue
+            ? (defaultId.Value, false, null)
+            : (default, false, new InventoryRowProblem(UnknownWarehouseCode, "Location",
+                $"Row {row.RowNumber}: " +
+                (location == null ? "the row does not say which warehouse the stock is in" : $"there is no warehouse named '{location}'") +
+                ", so it was skipped. Fill in the location, match it to a warehouse, or choose a default warehouse in the import options.",
+                IsError: true));
+    }
+
+    /// <summary>
+    /// Works out what one row changes. The preview and the import both use this.
+    /// </summary>
+    private static InventoryRowChange ReadRow(
+        InventoryRow inventoryRow,
+        InventoryCatalog catalog,
+        DataSyncImportOptionsDto options,
+        DataSyncImportPlan plan)
+    {
+        var row = inventoryRow.Row;
+        if (inventoryRow.Variant is not { } variant)
+        {
+            return new InventoryRowChange { Problem = inventoryRow.Problem };
+        }
+
+        // A variant has a row for each warehouse, and all of them repeat its HS code and sizes
+        var changes = new DataSyncRowChanges(row, plan, variant.ProductId, inventoryRow.RowsOfVariant);
+        var hasQuantity = row.GetInt("Available").HasValue || row.GetInt("OnHand").HasValue;
+        var (warehouseId, isExportedWarehouse, warehouseProblem) = FindWarehouse(row, catalog, options);
+        if (warehouseProblem != null && (hasQuantity || row.GetBool("Tracked").HasValue))
+        {
+            return new InventoryRowChange { Variant = variant, Problem = warehouseProblem };
+        }
+
+        var stock = variant.Stocks.GetValueOrDefault(warehouseId);
+        var exportedOnHand = inventoryRow.IsExportedVariant && isExportedWarehouse
+            ? row.GetInt("ExportedOnHand") ?? DataSyncMappedRow.ToInt(row.GetFromColumn(ExportedOnHandHeader))
+            : null;
+        var (newOnHand, uneditedFigure, figureProblem) = ReadOnHand(row, stock, exportedOnHand, options.InventoryStockSource);
+        if (figureProblem != null)
+        {
+            return new InventoryRowChange { Variant = variant, Problem = figureProblem };
+        }
+
+        var trackStock = stock == null ? row.GetBool("Tracked") : changes.Flag("Tracked", stock.TrackStock).Value;
+        if (stock == null && !hasQuantity)
+        {
+            // A new stock row needs a figure. "Tracked" alone must not create one with stock 0.
+            trackStock = null;
+        }
+
+        var hsCode = changes.Text("HsCode", variant.HsCode, 10);
+        var packages = ReadPackages(row, changes, variant);
+        variant.HsCode = hsCode.Or(variant.HsCode);
+        variant.Packages = packages ?? variant.Packages;
+
+        return new InventoryRowChange
+        {
+            Variant = variant,
+            WarehouseId = warehouseId,
+            HasQuantity = hasQuantity,
+            NewOnHand = newOnHand,
+            ExportedOnHand = newOnHand.HasValue ? exportedOnHand : null,
+            TrackStock = trackStock,
+            HsCode = hsCode.IsClear ? string.Empty : hsCode.Value,
+            Packages = packages,
+            UneditedFigure = uneditedFigure
+        };
+    }
+
+    /// <summary>
+    /// "On hand" is the physical stock. "Available" is on hand minus reserved, so the reserved units are added back.
+    /// A row that has both figures changes the one that was edited. NewOnHand is null when the row does not change the stock.
+    /// </summary>
+    private static (int? NewOnHand, string? UneditedFigure, InventoryRowProblem? Problem) ReadOnHand(
+        DataSyncMappedRow row,
+        InventoryStockSnapshot? stock,
+        int? exportedOnHand,
+        DataSyncInventoryStockSource source)
+    {
+        var onHand = row.GetInt("OnHand");
+        var available = row.GetInt("Available");
+        var committed = row.GetInt("Committed");
+        var current = stock?.ImportedStock ?? 0;
+        var reserved = stock?.ReservedStock ?? 0;
+        var isOnHandChosen = source == DataSyncInventoryStockSource.OnHand;
+
+        if (exportedOnHand is { } exported)
+        {
+            committed ??= reserved;
+            var isOnHandEdited = onHand.HasValue && onHand != exported;
+            var isAvailableEdited = available.HasValue && available != Free(exported, committed.Value);
+            if (isOnHandEdited && isAvailableEdited)
+            {
+                return isOnHandChosen || available == Free(onHand!.Value, committed.Value) ? UseOnHand() : Disagree();
+            }
+
+            return isOnHandEdited ? UseOnHand() : isAvailableEdited ? UseAvailable(committed.Value) : default;
+        }
+
+        if (onHand == null || available == null)
+        {
+            return onHand.HasValue ? UseOnHand() : available.HasValue ? UseAvailable(reserved) : default;
+        }
+
+        // Only compared with the other figure when nothing else is held back, as Shopify's "Unavailable" does
+        if (committed.HasValue && !row.RawRow.Values.Keys.Any(h => h.Contains("Unavailable", StringComparison.OrdinalIgnoreCase)))
+        {
+            var isCurrentOnHand = stock != null && onHand == current;
+            if (available == Free(onHand.Value, committed.Value))
+            {
+                if (isCurrentOnHand || row.HasRawColumn(VariantIdHeader))
+                {
+                    return UseOnHand();
+                }
+            }
+            else
+            {
+                // The figure that the shop does not have is the edited one
+                var isCurrentAvailable = stock != null && available == Free(current, reserved);
+                return isCurrentAvailable || (isOnHandChosen && !isCurrentOnHand)
+                    ? UseOnHand()
+                    : isCurrentOnHand ? UseAvailable(reserved) : Disagree();
+            }
+        }
+
+        return isOnHandChosen ? UseOnHand() : UseAvailable(reserved);
+
+        static long Free(int onHand, int reserved) => Math.Max(0, (long)onHand - reserved);
+
+        (int?, string?, InventoryRowProblem?) UseOnHand() =>
+            (exportedOnHand == null && stock != null && onHand == current ? null : Math.Max(0, onHand!.Value), available.HasValue ? "Available" : null, null);
+
+        (int?, string?, InventoryRowProblem?) UseAvailable(int reservedUnits)
+        {
+            if (exportedOnHand == null && stock != null && available == Free(current, reserved))
+            {
+                return default;
+            }
+
+            var total = Math.Max(0L, available!.Value) + Math.Max(0, reservedUnits);
+            return total > int.MaxValue
+                ? (null, null, new InventoryRowProblem(FigureOutOfRangeCode, "Available",
+                    $"Row {row.RowNumber}: \"Available\" is {available} and {reservedUnits} are reserved, which is more stock than can be stored. The row was skipped."))
+                : ((int)total, onHand.HasValue ? "On hand" : null, null);
+        }
+
+        (int?, string?, InventoryRowProblem?) Disagree() =>
+            (null, null, new InventoryRowProblem(FiguresDisagreeCode, "OnHand",
+                $"Row {row.RowNumber}: \"On hand\" is {onHand}, but \"Available\" is {available} with {committed} reserved. It is not clear which figure is right, so the row was skipped. " +
+                "Clear the wrong cell, or choose On Hand as the stock source."));
+    }
+
+    private static List<ProductPackageDto>? ReadPackages(DataSyncMappedRow row, DataSyncRowChanges changes, InventoryVariantSnapshot variant)
+    {
+        var unit = row.Get("PackedDimensionUnit");
+        var current = DataSyncPackageChanges.Effective(variant.Packages, variant.RootPackages);
+        return DataSyncPackageChanges.Apply(
+            variant.Packages,
+            variant.RootPackages,
+            default,
+            Dimension("PackedLength", current?.LengthCm),
+            Dimension("PackedWidth", current?.WidthCm),
+            Dimension("PackedHeight", current?.HeightCm));
+
+        DataSyncCellChange<decimal?> Dimension(string field, decimal? currentCm)
+        {
+            var change = changes.Number(field, currentCm, 2, cm => DataSyncHelpers.ConvertDimensionToCm(cm, unit) ?? 0m);
+            // Zero is not a size
+            return change is { IsSet: true, Value: not > 0m } ? default : change;
+        }
+    }
+
+    private async Task<InventoryCatalog?> LoadCatalogAsync(CancellationToken ct)
+    {
+        var warehouses = await warehouseService.GetWarehouses(ct);
+        if (warehouses.Count == 0)
+        {
+            return null;
+        }
+
+        var warehouseNames = warehouses.ToDictionary(w => w.Id, w => w.Name);
+        var allowedProductRootIds = await ResolveAllowedProductRootIdsAsync(ct);
+        using var scope = efCoreScopeProvider.CreateScope();
+        var variants = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var query = db.Products.AsNoTracking();
+            if (allowedProductRootIds != null)
+            {
+                query = allowedProductRootIds.Count == 0
+                    ? query.Where(_ => false)
+                    : query.Where(p => allowedProductRootIds.Contains(p.ProductRootId));
+            }
+
+            var products = await query
+                .AsSplitQuery()
+                .OrderBy(p => p.Id)
+                .Select(p => new
+                {
+                    p.Id,
+                    p.ProductRootId,
+                    p.Sku,
+                    p.HsCode,
+                    Handle = p.ProductRoot.RootUrl ?? p.ProductRoot.RootName,
+                    VariantPackages = p.PackageConfigurations,
+                    RootDefaultPackages = p.ProductRoot.DefaultPackageConfigurations,
+                    LinkedWarehouseIds = p.ProductRoot.ProductRootWarehouses.Select(l => l.WarehouseId).ToList(),
+                    Stocks = p.ProductWarehouses.Select(pw => new
+                    {
+                        pw.WarehouseId,
+                        pw.Stock,
+                        pw.ReservedStock,
+                        pw.TrackStock,
+                        pw.ReorderPoint,
+                        pw.ReorderQuantity
+                    }).ToList()
+                })
+                .ToListAsync(ct);
+
+            var linkedWarehousesByRoot = new Dictionary<Guid, HashSet<Guid>>();
+            return products.Select(p =>
+            {
+                if (!linkedWarehousesByRoot.TryGetValue(p.ProductRootId, out var linked))
+                {
+                    linked = linkedWarehousesByRoot[p.ProductRootId] = [.. p.LinkedWarehouseIds];
+                }
+
+                return new InventoryVariantSnapshot
+                {
+                    ProductId = p.Id,
+                    ProductRootId = p.ProductRootId,
+                    Sku = p.Sku,
+                    Handle = p.Handle,
+                    HsCode = p.HsCode,
+                    LinkedWarehouseIds = linked,
+                    Stocks = p.Stocks.ToDictionary(
+                        s => s.WarehouseId,
+                        s => new InventoryStockSnapshot(s.Stock, s.Stock, s.ReservedStock, s.TrackStock, s.ReorderPoint, s.ReorderQuantity)),
+                    Packages = p.VariantPackages?.Select(ClonePackageDto).ToList() ?? [],
+                    RootPackages = p.RootDefaultPackages?.Select(ClonePackageDto).ToList() ?? []
+                };
+            }).ToList();
+        });
+        scope.Complete();
+
+        return new InventoryCatalog(
+            variants.ToDictionary(v => v.ProductId),
+            variants.Where(v => !string.IsNullOrWhiteSpace(v.Sku))
+                .GroupBy(v => v.Sku!.Trim(), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase),
+            warehouseNames);
     }
 
     internal int ExportBatchSize { get; set; } = 500;
@@ -307,7 +699,10 @@ public class InventoryDataSyncProcessor(
     }
 
     private static string[] BuildExportHeaders() =>
-        ["Handle", "Title", "SKU", "HS Code", "Location", "Available", "On hand", "Committed"];
+        [
+            "Handle", "Title", "SKU", "HS Code", "Location", "Available", "On hand", "Committed", "Tracked",
+            ExportedOnHandHeader, VariantIdHeader, WarehouseIdHeader
+        ];
 
     private async IAsyncEnumerable<IReadOnlyDictionary<string, string?>> StreamExportRowsAsync(
         int[] itemCounter,
@@ -366,7 +761,8 @@ public class InventoryDataSyncProcessor(
                             pw.Product.HsCode,
                             pw.Warehouse.Name,
                             pw.Stock,
-                            pw.ReservedStock))
+                            pw.ReservedStock,
+                            pw.TrackStock))
                         .ToListAsync(cancellationToken);
                 });
                 scope.Complete();
@@ -389,7 +785,11 @@ public class InventoryDataSyncProcessor(
                     ["Location"] = item.WarehouseName,
                     ["Available"] = Math.Max(0, item.Stock - item.ReservedStock).ToString(CultureInfo.InvariantCulture),
                     ["On hand"] = item.Stock.ToString(CultureInfo.InvariantCulture),
-                    ["Committed"] = item.ReservedStock.ToString(CultureInfo.InvariantCulture)
+                    ["Committed"] = item.ReservedStock.ToString(CultureInfo.InvariantCulture),
+                    ["Tracked"] = item.TrackStock ? "TRUE" : "FALSE",
+                    [ExportedOnHandHeader] = item.Stock.ToString(CultureInfo.InvariantCulture),
+                    [VariantIdHeader] = item.ProductId.ToString(),
+                    [WarehouseIdHeader] = item.WarehouseId.ToString()
                 };
             }
 
@@ -411,31 +811,8 @@ public class InventoryDataSyncProcessor(
         string? HsCode,
         string? WarehouseName,
         int Stock,
-        int ReservedStock);
-
-    private static Guid ResolveWarehouseId(
-        string? locationName,
-        DataSyncImportOptionsDto opts,
-        Dictionary<string, Guid> warehousesByName,
-        HashSet<Guid> allowedWarehouseIds,
-        Guid fallbackWarehouseId)
-    {
-        if (!string.IsNullOrWhiteSpace(locationName))
-        {
-            if (opts.LocationWarehouseMap.TryGetValue(locationName, out var mappedId) &&
-                allowedWarehouseIds.Contains(mappedId))
-            {
-                return mappedId;
-            }
-
-            if (warehousesByName.TryGetValue(locationName, out var exactId))
-            {
-                return exactId;
-            }
-        }
-
-        return fallbackWarehouseId;
-    }
+        int ReservedStock,
+        bool TrackStock);
 
     private static ProductPackageDto ClonePackageDto(ProductPackage package) =>
         new()
@@ -446,88 +823,68 @@ public class InventoryDataSyncProcessor(
             HeightCm = package.HeightCm
         };
 
-    private static List<ProductPackageDto>? MergePackageDimensionsPreservingWeight(
-        List<ProductPackageDto> existingVariantPackages,
-        List<ProductPackageDto> rootDefaultPackages,
-        decimal? lengthCm,
-        decimal? widthCm,
-        decimal? heightCm)
+    private sealed record InventoryCatalog(
+        Dictionary<Guid, InventoryVariantSnapshot> VariantsById,
+        Dictionary<string, List<InventoryVariantSnapshot>> VariantsBySku,
+        Dictionary<Guid, string?> WarehouseNames);
+
+    /// <param name="Variant">Null when the row does not belong to a variant.</param>
+    private sealed record InventoryRow(
+        DataSyncMappedRow Row,
+        InventoryVariantSnapshot? Variant = null,
+        bool IsExportedVariant = false,
+        InventoryRowProblem? Problem = null)
     {
-        if (!lengthCm.HasValue && !widthCm.HasValue && !heightCm.HasValue)
-        {
-            return null;
-        }
-
-        if (existingVariantPackages.Count > 0)
-        {
-            var merged = existingVariantPackages
-                .Select(p => new ProductPackageDto
-                {
-                    Weight = p.Weight,
-                    LengthCm = p.LengthCm,
-                    WidthCm = p.WidthCm,
-                    HeightCm = p.HeightCm
-                })
-                .ToList();
-
-            var first = merged[0];
-            merged[0] = new ProductPackageDto
-            {
-                Weight = first.Weight > 0m ? first.Weight : (rootDefaultPackages.FirstOrDefault()?.Weight ?? first.Weight),
-                LengthCm = lengthCm ?? first.LengthCm,
-                WidthCm = widthCm ?? first.WidthCm,
-                HeightCm = heightCm ?? first.HeightCm
-            };
-            return merged;
-        }
-
-        if (rootDefaultPackages.Count > 0)
-        {
-            var merged = rootDefaultPackages
-                .Select(p => new ProductPackageDto
-                {
-                    Weight = p.Weight,
-                    LengthCm = p.LengthCm,
-                    WidthCm = p.WidthCm,
-                    HeightCm = p.HeightCm
-                })
-                .ToList();
-
-            var firstRoot = merged[0];
-            merged[0] = new ProductPackageDto
-            {
-                Weight = firstRoot.Weight,
-                LengthCm = lengthCm ?? firstRoot.LengthCm,
-                WidthCm = widthCm ?? firstRoot.WidthCm,
-                HeightCm = heightCm ?? firstRoot.HeightCm
-            };
-            return merged;
-        }
-
-        return
-        [
-            new ProductPackageDto
-            {
-                Weight = 0m,
-                LengthCm = lengthCm,
-                WidthCm = widthCm,
-                HeightCm = heightCm
-            }
-        ];
+        /// <summary>
+        /// All rows of the file for the same variant.
+        /// </summary>
+        public IReadOnlyList<DataSyncMappedRow> RowsOfVariant { get; init; } = [];
     }
 
-    private sealed class InventorySkuSnapshot(
-        Guid productId,
-        Guid productRootId,
-        Dictionary<Guid, (int Stock, bool TrackStock, int? ReorderPoint, int? ReorderQuantity)> warehouseStocks,
-        List<ProductPackageDto> variantPackages,
-        List<ProductPackageDto> rootDefaultPackages)
+    /// <param name="Stock">The figure in the database when this run last read or wrote it.</param>
+    /// <param name="ImportedStock">The same figure as the file sees it, without sales made while the run was busy.</param>
+    private sealed record InventoryStockSnapshot(
+        int Stock,
+        int ImportedStock,
+        int ReservedStock,
+        bool TrackStock,
+        int? ReorderPoint,
+        int? ReorderQuantity);
+
+    private sealed class InventoryVariantSnapshot
     {
-        public Guid ProductId { get; } = productId;
-        public Guid ProductRootId { get; } = productRootId;
-        public Dictionary<Guid, (int Stock, bool TrackStock, int? ReorderPoint, int? ReorderQuantity)> WarehouseStocks { get; } = warehouseStocks;
-        public List<ProductPackageDto> VariantPackages { get; set; } = variantPackages;
-        public List<ProductPackageDto> RootDefaultPackages { get; } = rootDefaultPackages;
+        public required Guid ProductId { get; init; }
+        public required Guid ProductRootId { get; init; }
+        public required string? Sku { get; init; }
+        public required string? Handle { get; init; }
+        public required string? HsCode { get; set; }
+        public required HashSet<Guid> LinkedWarehouseIds { get; init; }
+        public required Dictionary<Guid, InventoryStockSnapshot> Stocks { get; init; }
+        public required List<ProductPackageDto> Packages { get; set; }
+        public required List<ProductPackageDto> RootPackages { get; init; }
+    }
+
+    private sealed record InventoryRowProblem(string Code, string Field, string Message, bool IsError = false);
+
+    private sealed record InventoryRowChange
+    {
+        public InventoryRowProblem? Problem { get; init; }
+        public InventoryVariantSnapshot? Variant { get; init; }
+        public Guid WarehouseId { get; init; }
+        public bool HasQuantity { get; init; }
+        public int? NewOnHand { get; init; }
+        public int? ExportedOnHand { get; init; }
+        public bool? TrackStock { get; init; }
+        public string? HsCode { get; init; }
+        public List<ProductPackageDto>? Packages { get; init; }
+
+        /// <summary>
+        /// The column of the other stock figure in the row, when only one of them was edited.
+        /// </summary>
+        public string? UneditedFigure { get; init; }
+
+        public bool HasProductChange => HsCode != null || Packages != null;
+        public bool HasContent => HasQuantity || TrackStock.HasValue || HasProductChange;
     }
 
     private Task<HashSet<Guid>?> ResolveAllowedProductRootIdsAsync(CancellationToken ct) =>

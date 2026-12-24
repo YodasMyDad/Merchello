@@ -7,6 +7,7 @@ using Merchello.Core.DataSync.Dtos;
 using Merchello.Core.DataSync.Factories;
 using Merchello.Core.DataSync.Models;
 using Merchello.Core.DataSync.Services.Interfaces;
+using Merchello.Core.DataSync.Services.Parameters;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Settings.Services.Parameters;
@@ -34,7 +35,7 @@ public class ShippingDataSyncProcessor(
     ILogger<ShippingDataSyncProcessor> logger,
     ICacheService? cacheService = null,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : IDataSyncEntityProcessor
+    IMerchelloMultiStoreService? multiStoreService = null) : IDataSyncEntityProcessor, IDataSyncImportPlanner
 {
     public DataSyncEntityType EntityType => DataSyncEntityType.Shipping;
 
@@ -148,51 +149,37 @@ public class ShippingDataSyncProcessor(
             }
         }
 
-        // Resolve target warehouse per row and group cleanly (respecting explicit OptionKey and distinct transit windows)
-        var resolvedRows = new List<(Guid WarehouseId, string OptionName, string? OptionKey, DataSyncMappedRow Row)>();
-        var skippedMissingWarehouse = 0;
-
-        foreach (var row in mappedRows)
+        // Resolve the warehouse and the option of each row, then group cleanly (respecting OptionKey and distinct transit windows)
+        var importRows = new ShippingRowResolver(
+            await LoadOptionsAsync(allowedWarehouseIdSet, ct), opts, warehousesByName, allowedWarehouseIdSet, defaultWarehouseId,
+            ShippingRowResolver.FindSharedNames(warehouses)).Resolve(mappedRows);
+        var resolvedRows = importRows
+            .Where(r => r.WarehouseId != Guid.Empty)
+            .Select(r => (r.WarehouseId, r.OptionName, r.OptionKey, r.Row))
+            .ToList();
+        var skippedRows = importRows.Where(r => r.WarehouseId == Guid.Empty).ToList();
+        foreach (var skipped in skippedRows)
         {
-            var optionName = DataSyncHelpers.Truncate(row.Get("OptionName")!.Trim(), 200)!;
-            var optionKey = DataSyncHelpers.Truncate(row.Get("OptionKey")?.Trim(), 100);
-            if (string.IsNullOrWhiteSpace(optionKey))
-            {
-                optionKey = null;
-            }
-
-            var locationName = row.Get("Location")?.Trim();
-            var warehouseId = ResolveWarehouseId(locationName, opts, warehousesByName, allowedWarehouseIdSet, defaultWarehouseId);
-
-            if (warehouseId == Guid.Empty)
-            {
-                skippedMissingWarehouse++;
-                result.Issues.Add(issueFactory.Create(
-                    context.Run.Id,
-                    DataSyncIssueSeverity.Error,
-                    DataSyncStage.Import,
-                    "missing_warehouse",
-                    $"Shipping option '{optionName}' skipped: no warehouse is configured in this store. Create a warehouse first or enable 'Auto-create missing warehouses'.",
-                    row.RowNumber,
-                    optionName,
-                    field: "Location",
-                    rawValue: locationName));
-                continue;
-            }
-
-            resolvedRows.Add((warehouseId, optionName, optionKey, row));
+            result.Issues.Add(issueFactory.Create(
+                context.Run.Id,
+                DataSyncIssueSeverity.Error,
+                DataSyncStage.Import,
+                skipped.ProblemCode ?? "missing_warehouse",
+                skipped.Problem ?? $"Shipping option '{skipped.OptionName}' skipped: no warehouse is configured in this store. Create a warehouse first or enable 'Auto-create missing warehouses'.",
+                skipped.Row.RowNumber,
+                skipped.OptionName,
+                field: skipped.ProblemField ?? "Location",
+                rawValue: skipped.Row.Get("Location")));
         }
 
         var optionGroups = BuildOptionGroups(resolvedRows);
 
-        if (skippedMissingWarehouse > 0)
-        {
-            result.ItemsSkipped += skippedMissingWarehouse;
-        }
+        result.ItemsSkipped += skippedRows.Count;
 
         var carrierSkippedTotal = 0;
         var regionsSyncedTotal = 0;
         var anyPersistedChanges = newlyCreatedWarehouseIds.Count > 0;
+        var reader = new ShippingOptionImportReader(currencyService, storeCurrency, context.Plan);
         var targetWarehouseIds = optionGroups.Select(g => g.WarehouseId).Distinct().ToList();
         var incomingCountByWarehouseAndName = optionGroups
             .GroupBy(g => (g.WarehouseId, g.OptionName.ToUpperInvariant()))
@@ -214,23 +201,7 @@ public class ShippingDataSyncProcessor(
                         .ThenBy(o => o.Id)
                         .ToListAsync(ct);
 
-                    var existingById = existingOptions.ToDictionary(o => (o.WarehouseId, o.Id));
-                    var existingByName = new Dictionary<(Guid WarehouseId, string Name), List<ShippingOption>>();
-                    foreach (var existing in existingOptions)
-                    {
-                        if (!string.IsNullOrWhiteSpace(existing.Name))
-                        {
-                            var nameKey = (existing.WarehouseId, existing.Name.Trim().ToUpperInvariant());
-                            if (!existingByName.TryGetValue(nameKey, out var list))
-                            {
-                                list = [];
-                                existingByName[nameKey] = list;
-                            }
-                            list.Add(existing);
-                        }
-                    }
-
-                    var matchedOptionIds = new HashSet<Guid>();
+                    var existingLookup = new ShippingOptionLookup(existingOptions, incomingCountByWarehouseAndName);
                     var destinationsByWarehouse = new Dictionary<Guid, HashSet<(string CountryCode, string? RegionCode)>>();
                     var runRecords = new List<DataSyncRunRecord>();
                     var warnedCurrencies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -279,60 +250,17 @@ public class ShippingDataSyncProcessor(
                                 continue;
                             }
 
-                            // Prefer a non-exclude row for option-level delivery metadata so leading exclude rows don't reset transit days
-                            var firstActionable = actionableRows.FirstOrDefault(r => NormalizeRateType(r.Get("RateType")) != "exclude")
-                                ?? actionableRows[0];
-                            var isNextDay = firstActionable.GetBool("IsNextDay") ?? false;
-                            var rawDaysFrom = firstActionable.GetInt("DaysFrom");
-                            var rawDaysTo = firstActionable.GetInt("DaysTo");
-                            var daysFrom = isNextDay ? 1 : (rawDaysFrom is > 0 ? rawDaysFrom.Value : 3);
-                            var daysTo = isNextDay ? 1 : (rawDaysTo is > 0 ? Math.Max(daysFrom, rawDaysTo.Value) : Math.Max(daysFrom, 5));
-                            var isEnabled = firstActionable.GetBool("IsEnabled") ?? true;
-                            var providerKey = DataSyncHelpers.Truncate(firstActionable.Get("ProviderKey")?.Trim(), 50);
-                            if (string.IsNullOrWhiteSpace(providerKey))
-                            {
-                                providerKey = "flat-rate";
-                            }
-
-                            var serviceType = DataSyncHelpers.Truncate(firstActionable.Get("ServiceType")?.Trim(), 50);
-
-                            // Parse optional explicit FixedCost fallback (blank = null, i.e. destination-only)
-                            decimal? explicitFixedCost = null;
-                            var hasExplicitFixedCostColumn = false;
-                            foreach (var row in actionableRows)
-                            {
-                                var rawFixed = row.Get("FixedCost");
-                                if (!string.IsNullOrWhiteSpace(rawFixed))
-                                {
-                                    var parsedFixed = row.GetDecimal("FixedCost");
-                                    if (parsedFixed.HasValue && parsedFixed.Value >= 0m)
-                                    {
-                                        explicitFixedCost = currencyService.Round(parsedFixed.Value, storeCurrency);
-                                        hasExplicitFixedCostColumn = true;
-                                        break;
-                                    }
-                                }
-                            }
-
                             // Resolve existing option: OptionKey GUID -> exact (Name, DaysFrom, DaysTo, IsNextDay) -> sole same-named option
-                            var existingOption = ResolveExistingOption(
-                                warehouseId,
-                                optionName,
-                                group.OptionKey,
-                                daysFrom,
-                                daysTo,
-                                isNextDay,
-                                incomingCountByWarehouseAndName.GetValueOrDefault((warehouseId, optionName.ToUpperInvariant()), 1),
-                                existingById,
-                                existingByName,
-                                matchedOptionIds);
-                            var hasExisting = existingOption != null;
-                            if (hasExisting)
+                            var existingOption = existingLookup.Take(group, actionableRows, out var isAmbiguous);
+                            if (isAmbiguous)
                             {
-                                matchedOptionIds.Add(existingOption!.Id);
+                                result.Issues.Add(issueFactory.Create(context.Run.Id, DataSyncIssueSeverity.Error, DataSyncStage.Import,
+                                    "shipping_option_not_identified", DescribeAmbiguousOption(optionName), actionableRows[0].RowNumber, optionName, field: "OptionName"));
+                                result.ItemsSkipped++;
+                                continue;
                             }
 
-                            if (hasExisting && opts.UpdateMode == DataSyncUpdateMode.CreateOnly)
+                            if (existingOption != null && opts.UpdateMode == DataSyncUpdateMode.CreateOnly)
                             {
                                 result.ItemsSkipped++;
                                 continue;
@@ -385,287 +313,78 @@ public class ShippingDataSyncProcessor(
                                 }
                             }
 
-                            var option = hasExisting
-                                ? existingOption!
-                                : shippingOptionFactory.Create(
+                            var update = reader.Read(optionName, actionableRows, existingOption);
+                            foreach (var rowNumber in update.RowsWithoutRate)
+                            {
+                                result.Issues.Add(issueFactory.Create(
+                                    context.Run.Id,
+                                    DataSyncIssueSeverity.Warning,
+                                    DataSyncStage.Import,
+                                    "shipping_rate_missing",
+                                    $"Row {rowNumber}: '{optionName}' has no rate for this destination, so the row was left out. Enter 0 for free shipping.",
+                                    rowNumber,
+                                    optionName,
+                                    field: "Cost"));
+                            }
+
+                            foreach (var problem in update.RowProblems)
+                            {
+                                result.Issues.Add(issueFactory.Create(
+                                    context.Run.Id,
+                                    DataSyncIssueSeverity.Error,
+                                    DataSyncStage.Import,
+                                    problem.Code,
+                                    problem.Message,
+                                    problem.RowNumber,
+                                    optionName,
+                                    field: problem.Field));
+                            }
+
+                            if (existingOption == null && update.RowsWithoutRate.Count > 0 && !update.HasPrice)
+                            {
+                                result.ItemsSkipped++;
+                                continue;
+                            }
+
+                            foreach (var (countryCode, regionCode) in update.Destinations)
+                            {
+                                TrackWarehouseDestination(destinationsByWarehouse, warehouseId, countryCode, regionCode);
+                            }
+
+                            var option = existingOption;
+                            if (option == null)
+                            {
+                                option = shippingOptionFactory.Create(
                                     name: optionName,
                                     warehouseId: warehouseId,
-                                    providerKey: providerKey,
-                                    serviceType: serviceType,
-                                    isEnabled: isEnabled,
-                                    fixedCost: explicitFixedCost,
-                                    daysFrom: daysFrom,
-                                    daysTo: daysTo,
-                                    isNextDay: isNextDay);
-
-                            var flatCosts = new Dictionary<(string Country, string? Region), ShippingCost>();
-                            var priceTiers = new Dictionary<(string Country, string? Region, decimal Min, decimal? Max), ShippingPriceTier>();
-                            var weightTiers = new Dictionary<(string Country, string? Region, decimal Min, decimal? Max), ShippingWeightTier>();
-                            var quantityTiers = new Dictionary<(string Country, string? Region, int Min, int? Max), ShippingQuantityTier>();
-                            var exclusions = new Dictionary<(string Country, string? Region), ShippingOptionExcludedRegion>();
-
-                            // In PatchNonEmpty mode, preserve existing entries and merge incoming rows on top
-                            if (hasExisting && opts.UpdateMode == DataSyncUpdateMode.PatchNonEmpty)
-                            {
-                                foreach (var c in option.ShippingCosts)
-                                {
-                                    flatCosts[(NormalizeCountry(c.CountryCode), NormalizeRegion(c.RegionCode))] = c;
-                                }
-
-                                foreach (var t in option.PriceTiers)
-                                {
-                                    priceTiers[(NormalizeCountry(t.CountryCode), NormalizeRegion(t.RegionCode), t.MinOrderTotal, t.MaxOrderTotal)] = t;
-                                }
-
-                                foreach (var t in option.WeightTiers)
-                                {
-                                    weightTiers[(NormalizeCountry(t.CountryCode), NormalizeRegion(t.RegionCode), t.MinWeightKg, t.MaxWeightKg)] = t;
-                                }
-
-                                foreach (var t in option.QuantityTiers)
-                                {
-                                    quantityTiers[(NormalizeCountry(t.CountryCode), NormalizeRegion(t.RegionCode), t.MinQuantity, t.MaxQuantity)] = t;
-                                }
-
-                                foreach (var e in option.ExcludedRegions)
-                                {
-                                    exclusions[(NormalizeCountry(e.CountryCode), NormalizeRegion(e.RegionCode))] = e;
-                                }
-                            }
-
-                            foreach (var row in actionableRows)
-                            {
-                                var countryCode = NormalizeCountry(row.Get("CountryCode"));
-                                if (string.IsNullOrEmpty(countryCode))
-                                {
-                                    continue;
-                                }
-
-                                var regionCode = NormalizeRegion(row.Get("RegionCode"));
-                                var rateType = NormalizeRateType(row.Get("RateType"));
-                                var rawCost = row.GetDecimal("Cost") ?? 0m;
-                                if (rawCost < 0m)
-                                {
-                                    rawCost = 0m;
-                                }
-
-                                var rateModeRaw = (row.Get("RateMode") ?? "fixed").Trim().ToLowerInvariant();
-
-                                switch (rateType)
-                                {
-                                    case "exclude":
-                                        exclusions[(countryCode, regionCode)] = new ShippingOptionExcludedRegion
-                                        {
-                                            CountryCode = countryCode,
-                                            RegionCode = regionCode
-                                        };
-                                        break;
-
-                                    case "price_tier":
-                                    {
-                                        var minTotal = Math.Max(0m, row.GetDecimal("MinOrderTotal") ?? 0m);
-                                        var maxTotal = row.GetDecimal("MaxOrderTotal");
-                                        if (maxTotal.HasValue && maxTotal.Value <= minTotal)
-                                        {
-                                            maxTotal = null;
-                                        }
-
-                                        var priceRateMode = rateModeRaw is "percent" or "percentage" or "percentageofsubtotal"
-                                            ? ShippingPriceTierRateMode.PercentageOfSubtotal
-                                            : ShippingPriceTierRateMode.FixedPerOrder;
-                                        var rateVal = priceRateMode == ShippingPriceTierRateMode.PercentageOfSubtotal
-                                            ? Math.Round(rawCost, 4, MidpointRounding.AwayFromZero)
-                                            : currencyService.Round(rawCost, storeCurrency);
-
-                                        priceTiers[(countryCode, regionCode, minTotal, maxTotal)] = new ShippingPriceTier
-                                        {
-                                            ShippingOptionId = option.Id,
-                                            CountryCode = countryCode,
-                                            RegionCode = regionCode,
-                                            MinOrderTotal = minTotal,
-                                            MaxOrderTotal = maxTotal,
-                                            RateMode = priceRateMode,
-                                            Rate = rateVal,
-                                            IncludeTaxInThreshold = row.GetBool("IncludeTaxInThreshold") ?? false,
-                                            CreateDate = DateTime.UtcNow,
-                                            UpdateDate = DateTime.UtcNow
-                                        };
-                                        TrackWarehouseDestination(destinationsByWarehouse, warehouseId, countryCode, regionCode);
-                                        break;
-                                    }
-
-                                    case "weight_tier":
-                                    {
-                                        var minKg = Math.Max(0m, row.GetDecimal("MinWeightKg") ?? 0m);
-                                        var maxKg = row.GetDecimal("MaxWeightKg");
-                                        if (maxKg.HasValue && maxKg.Value <= minKg)
-                                        {
-                                            maxKg = null;
-                                        }
-
-                                        weightTiers[(countryCode, regionCode, minKg, maxKg)] = new ShippingWeightTier
-                                        {
-                                            ShippingOptionId = option.Id,
-                                            CountryCode = countryCode,
-                                            RegionCode = regionCode,
-                                            MinWeightKg = minKg,
-                                            MaxWeightKg = maxKg,
-                                            Surcharge = currencyService.Round(rawCost, storeCurrency),
-                                            CreateDate = DateTime.UtcNow,
-                                            UpdateDate = DateTime.UtcNow
-                                        };
-                                        TrackWarehouseDestination(destinationsByWarehouse, warehouseId, countryCode, regionCode);
-                                        break;
-                                    }
-
-                                    case "quantity_tier":
-                                    {
-                                        var minQty = Math.Max(1, row.GetInt("MinQuantity") ?? 1);
-                                        var maxQty = row.GetInt("MaxQuantity");
-                                        if (maxQty.HasValue && maxQty.Value <= minQty)
-                                        {
-                                            maxQty = null;
-                                        }
-
-                                        var qtyRateMode = rateModeRaw is "per_item" or "peritem" or "fixedperitem"
-                                            ? ShippingQuantityTierRateMode.FixedPerItem
-                                            : ShippingQuantityTierRateMode.FixedPerOrder;
-
-                                        quantityTiers[(countryCode, regionCode, minQty, maxQty)] = new ShippingQuantityTier
-                                        {
-                                            ShippingOptionId = option.Id,
-                                            CountryCode = countryCode,
-                                            RegionCode = regionCode,
-                                            MinQuantity = minQty,
-                                            MaxQuantity = maxQty,
-                                            RateMode = qtyRateMode,
-                                            Rate = currencyService.Round(rawCost, storeCurrency),
-                                            CreateDate = DateTime.UtcNow,
-                                            UpdateDate = DateTime.UtcNow
-                                        };
-                                        TrackWarehouseDestination(destinationsByWarehouse, warehouseId, countryCode, regionCode);
-                                        break;
-                                    }
-
-                                    default:
-                                    {
-                                        flatCosts[(countryCode, regionCode)] = new ShippingCost
-                                        {
-                                            ShippingOptionId = option.Id,
-                                            CountryCode = countryCode,
-                                            RegionCode = regionCode,
-                                            Cost = currencyService.Round(rawCost, storeCurrency)
-                                        };
-                                        TrackWarehouseDestination(destinationsByWarehouse, warehouseId, countryCode, regionCode);
-                                        break;
-                                    }
-                                }
-                            }
-
-                            // WeightTiers in Merchello are surcharges added to base ShippingCost, and ShippingOptionEligibilityService
-                            // requires a resolved base cost for weight-only options. Ensure a 0.00 base cost exists per weight-tier destination
-                            // ONLY when no explicit flat cost (exact, country-level, wildcard '*'), FixedCost fallback, or price/qty tier already covers it.
-                            var effectiveFixedCost = hasExisting && opts.UpdateMode == DataSyncUpdateMode.PatchNonEmpty
-                                ? (hasExplicitFixedCostColumn ? explicitFixedCost : option.FixedCost)
-                                : explicitFixedCost;
-                            foreach (var wt in weightTiers.Values)
-                            {
-                                var destKey = (NormalizeCountry(wt.CountryCode), NormalizeRegion(wt.RegionCode));
-                                var hasCoveringFlatCost = flatCosts.ContainsKey(destKey) ||
-                                                          (destKey.Item2 != null && flatCosts.ContainsKey((destKey.Item1, null))) ||
-                                                          flatCosts.ContainsKey(("*", null)) ||
-                                                          effectiveFixedCost.HasValue;
-                                var hasPriceOrQtyTier = priceTiers.Keys.Any(k => k.Country == destKey.Item1 && k.Region == destKey.Item2) ||
-                                                        quantityTiers.Keys.Any(k => k.Country == destKey.Item1 && k.Region == destKey.Item2);
-                                if (!hasCoveringFlatCost && !hasPriceOrQtyTier)
-                                {
-                                    flatCosts[destKey] = new ShippingCost
-                                    {
-                                        ShippingOptionId = option.Id,
-                                        CountryCode = destKey.Item1,
-                                        RegionCode = destKey.Item2,
-                                        Cost = 0m
-                                    };
-                                }
-                            }
-
-                            if (hasExisting)
-                            {
-                                if (opts.UpdateMode == DataSyncUpdateMode.CreateAndUpdate)
-                                {
-                                    option.Name = optionName;
-                                    option.IsEnabled = isEnabled;
-                                    option.DaysFrom = daysFrom;
-                                    option.DaysTo = daysTo;
-                                    option.IsNextDay = isNextDay;
-                                    option.ProviderKey = providerKey;
-                                    option.ServiceType = serviceType;
-                                    option.FixedCost = explicitFixedCost;
-                                }
-                                else
-                                {
-                                    if (firstActionable.GetBool("IsEnabled").HasValue) option.IsEnabled = isEnabled;
-                                    var patchedNextDay = firstActionable.GetBool("IsNextDay");
-                                    if (patchedNextDay.HasValue)
-                                    {
-                                        option.IsNextDay = patchedNextDay.Value;
-                                        if (patchedNextDay.Value)
-                                        {
-                                            option.DaysFrom = 1;
-                                            option.DaysTo = 1;
-                                        }
-                                    }
-
-                                    if (!option.IsNextDay)
-                                    {
-                                        if (rawDaysFrom is > 0) option.DaysFrom = daysFrom;
-                                        if (rawDaysTo is > 0) option.DaysTo = Math.Max(option.DaysFrom, daysTo);
-                                        if (option.DaysTo < option.DaysFrom) option.DaysTo = option.DaysFrom;
-                                    }
-
-                                    if (hasExplicitFixedCostColumn) option.FixedCost = explicitFixedCost;
-                                    if (!string.IsNullOrWhiteSpace(firstActionable.Get("ProviderKey"))) option.ProviderKey = providerKey;
-                                    if (!string.IsNullOrWhiteSpace(serviceType)) option.ServiceType = serviceType;
-                                }
-
-                                option.UpdateDate = DateTime.UtcNow;
-                            }
-
-                            option.SetShippingCosts(flatCosts.Values.OrderBy(c => c.CountryCode, StringComparer.OrdinalIgnoreCase).ThenBy(c => c.RegionCode, StringComparer.OrdinalIgnoreCase).ToList());
-                            option.SetPriceTiers(priceTiers.Values.OrderBy(t => t.CountryCode, StringComparer.OrdinalIgnoreCase).ThenBy(t => t.RegionCode, StringComparer.OrdinalIgnoreCase).ThenBy(t => t.MinOrderTotal).ToList());
-                            option.SetShippingWeightTiers(weightTiers.Values.OrderBy(t => t.CountryCode, StringComparer.OrdinalIgnoreCase).ThenBy(t => t.RegionCode, StringComparer.OrdinalIgnoreCase).ThenBy(t => t.MinWeightKg).ToList());
-                            option.SetQuantityTiers(quantityTiers.Values.OrderBy(t => t.CountryCode, StringComparer.OrdinalIgnoreCase).ThenBy(t => t.RegionCode, StringComparer.OrdinalIgnoreCase).ThenBy(t => t.MinQuantity).ToList());
-                            option.SetExcludedRegions(exclusions.Values.OrderBy(e => e.CountryCode, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.RegionCode, StringComparer.OrdinalIgnoreCase).ToList());
-
-                            if (!hasExisting)
-                            {
+                                    providerKey: update.ProviderKey,
+                                    serviceType: update.ServiceType,
+                                    isEnabled: update.IsEnabled,
+                                    fixedCost: update.FixedCost,
+                                    daysFrom: update.DaysFrom,
+                                    daysTo: update.DaysTo,
+                                    isNextDay: update.IsNextDay);
+                                update.ApplyTo(option);
                                 db.ShippingOptions.Add(option);
-                                existingById[(warehouseId, option.Id)] = option;
-                                var nameKey = (warehouseId, optionName.ToUpperInvariant());
-                                if (!existingByName.TryGetValue(nameKey, out var list))
-                                {
-                                    list = [];
-                                    existingByName[nameKey] = list;
-                                }
-                                list.Add(option);
-                                matchedOptionIds.Add(option.Id);
+                                existingLookup.AddTaken(option);
                                 result.ItemsCreated++;
-
-                                var rec = recordFactory.Create(context.Run.Id, "ShippingOption", option.Id, DataSyncRecordAction.Created, $"{warehouseName}:{optionName}");
-                                runRecords.Add(rec);
-                                result.Records.Add(rec);
-                                context.SharedRecords.Add(rec);
                             }
                             else
                             {
                                 result.ItemsUpdated++;
+                                if (!update.HasChanges(option))
+                                {
+                                    continue;
+                                }
 
-                                var rec = recordFactory.Create(context.Run.Id, "ShippingOption", option.Id, DataSyncRecordAction.Updated, $"{warehouseName}:{optionName}");
-                                runRecords.Add(rec);
-                                result.Records.Add(rec);
-                                context.SharedRecords.Add(rec);
+                                update.ApplyTo(option);
                             }
 
+                            var rec = recordFactory.Create(context.Run.Id, "ShippingOption", option.Id,
+                                existingOption == null ? DataSyncRecordAction.Created : DataSyncRecordAction.Updated, $"{warehouseName}:{optionName}");
+                            runRecords.Add(rec);
+                            result.Records.Add(rec);
+                            context.SharedRecords.Add(rec);
                             anyPersistedChanges = true;
                         }
                         catch (Exception ex)
@@ -682,68 +401,34 @@ public class ShippingDataSyncProcessor(
                         }
                     }
 
-                    // Sync Warehouse.ServiceRegions so checkout accepts the exact destinations configured in imported rates
-                    if (opts.SyncWarehouseServiceRegions && destinationsByWarehouse.Count > 0)
+                    foreach (var (whId, importedDestinations) in destinationsByWarehouse)
                     {
-                        foreach (var (whId, importedDestinations) in destinationsByWarehouse)
+                        if (!trackedWarehouses.TryGetValue(whId, out var wh))
                         {
-                            if (!trackedWarehouses.TryGetValue(whId, out var wh) || importedDestinations.Count == 0)
+                            continue;
+                        }
+
+                        if (opts.SyncWarehouseServiceRegions)
+                        {
+                            var added = AddServiceRegions(wh, importedDestinations, newlyCreatedWarehouseIds.Contains(whId));
+                            if (added > 0)
                             {
-                                continue;
-                            }
-
-                            var currentRegions = wh.ServiceRegions;
-                            var hasWildcardInclude = currentRegions.Any(r =>
-                                !r.IsExcluded &&
-                                string.Equals(r.CountryCode?.Trim(), "*", StringComparison.Ordinal) &&
-                                string.IsNullOrWhiteSpace(r.RegionCode));
-
-                            // When a warehouse already has an explicit Worldwide '*' rule, skip duplicating individual countries
-                            // (which would be redundant under '*') and inform the merchant if the import had no '*' rule.
-                            if (hasWildcardInclude)
-                            {
-                                var importIncludesWildcard = importedDestinations.Any(d => d.CountryCode == "*");
-                                if (!importIncludesWildcard)
-                                {
-                                    result.Issues.Add(issueFactory.Create(
-                                        context.Run.Id,
-                                        DataSyncIssueSeverity.Warning,
-                                        DataSyncStage.Import,
-                                        "warehouse_has_wildcard_service_region",
-                                        $"Warehouse '{wh.Name}' currently has a Worldwide ('*') service region rule, so all destinations remain enabled. Remove the '*' service region in Warehouse settings if you want to restrict checkout strictly to the imported destinations.",
-                                        null,
-                                        wh.Name));
-                                }
-
-                                continue;
-                            }
-
-                            // Track ALL existing (Country, Region) entries (both included AND excluded) so we never create contradictory duplicates
-                            var existingRegionKeys = currentRegions
-                                .Select(r => (NormalizeCountry(r.CountryCode), NormalizeRegion(r.RegionCode)))
-                                .ToHashSet();
-
-                            var addedAny = false;
-                            foreach (var (destCountry, destRegion) in importedDestinations.OrderBy(d => d.CountryCode, StringComparer.OrdinalIgnoreCase).ThenBy(d => d.RegionCode, StringComparer.OrdinalIgnoreCase))
-                            {
-                                if (existingRegionKeys.Add((destCountry, destRegion)))
-                                {
-                                    currentRegions.Add(new WarehouseServiceRegion
-                                    {
-                                        CountryCode = destCountry,
-                                        RegionCode = destRegion,
-                                        IsExcluded = false
-                                    });
-                                    regionsSyncedTotal++;
-                                    addedAny = true;
-                                }
-                            }
-
-                            if (addedAny)
-                            {
-                                wh.SetServiceRegions(currentRegions);
+                                regionsSyncedTotal += added;
                                 wh.DateUpdated = DateTime.UtcNow;
+                                anyPersistedChanges = true;
                             }
+                        }
+
+                        if (DescribeUnservedDestinations(wh, importedDestinations) is { } unserved)
+                        {
+                            result.Issues.Add(issueFactory.Create(
+                                context.Run.Id,
+                                DataSyncIssueSeverity.Warning,
+                                DataSyncStage.Import,
+                                "shipping_destination_not_served",
+                                unserved,
+                                null,
+                                wh.Name));
                         }
                     }
 
@@ -765,7 +450,7 @@ public class ShippingDataSyncProcessor(
             await cacheService.RemoveByTagAsync(Constants.CacheTags.Locations, ct);
         }
 
-        result.ItemsProcessed = optionGroups.Count + skippedMissingWarehouse;
+        result.ItemsProcessed = optionGroups.Count + skippedRows.Count;
         result.SummaryMetrics["CarrierCalculatedRatesSkipped"] = carrierSkippedTotal;
         result.SummaryMetrics["WarehouseServiceRegionsSynced"] = regionsSyncedTotal;
         result.SummaryMetrics["WarehousesAutoCreated"] = newlyCreatedWarehouseIds.Count;
@@ -839,7 +524,7 @@ public class ShippingDataSyncProcessor(
         "Rate Type", "Rate", "Fixed Cost", "Currency", "Rate Mode",
         "Min Order Value", "Max Order Value", "Include Tax In Threshold", "Min Weight (kg)", "Max Weight (kg)",
         "Min Quantity", "Max Quantity", "Min Delivery Days", "Max Delivery Days",
-        "Next Day", "Enabled", "Provider", "Service Code", "Description"
+        "Next Day", "Enabled", "Provider", "Service Code", "Description", ShippingRateMatcher.RateIdHeader
     ];
 
     private async IAsyncEnumerable<IReadOnlyDictionary<string, string?>> StreamExportRowsAsync(
@@ -887,7 +572,7 @@ public class ShippingDataSyncProcessor(
             foreach (var cost in opt.ShippingCosts)
             {
                 emittedAny = true;
-                yield return BuildExportRow(opt, warehouseName, storeCurrency, cost.CountryCode, cost.RegionCode, "flat", FormatExportDecimal(cost.Cost));
+                yield return BuildExportRow(opt, warehouseName, storeCurrency, cost.CountryCode, cost.RegionCode, "flat", FormatExportDecimal(cost.Cost), rateId: cost.Id);
             }
 
             foreach (var tier in opt.PriceTiers)
@@ -900,7 +585,8 @@ public class ShippingDataSyncProcessor(
                     rateMode: rateMode,
                     minOrder: FormatExportDecimal(tier.MinOrderTotal),
                     maxOrder: tier.MaxOrderTotal.HasValue ? FormatExportDecimal(tier.MaxOrderTotal.Value) : null,
-                    includeTaxInThreshold: tier.IncludeTaxInThreshold);
+                    includeTaxInThreshold: tier.IncludeTaxInThreshold,
+                    rateId: tier.Id);
             }
 
             foreach (var tier in opt.WeightTiers)
@@ -909,8 +595,9 @@ public class ShippingDataSyncProcessor(
                 yield return BuildExportRow(
                     opt, warehouseName, storeCurrency, tier.CountryCode, tier.RegionCode, "weight_tier",
                     FormatExportDecimal(tier.Surcharge),
-                    minWeight: tier.MinWeightKg.ToString("0.###", CultureInfo.InvariantCulture),
-                    maxWeight: tier.MaxWeightKg?.ToString("0.###", CultureInfo.InvariantCulture));
+                    minWeight: tier.MinWeightKg.ToString("0.##########", CultureInfo.InvariantCulture),
+                    maxWeight: tier.MaxWeightKg?.ToString("0.##########", CultureInfo.InvariantCulture),
+                    rateId: tier.Id);
             }
 
             foreach (var tier in opt.QuantityTiers)
@@ -922,20 +609,20 @@ public class ShippingDataSyncProcessor(
                     FormatExportDecimal(tier.Rate),
                     rateMode: rateMode,
                     minQty: tier.MinQuantity.ToString(CultureInfo.InvariantCulture),
-                    maxQty: tier.MaxQuantity?.ToString(CultureInfo.InvariantCulture));
+                    maxQty: tier.MaxQuantity?.ToString(CultureInfo.InvariantCulture),
+                    rateId: tier.Id);
             }
 
             foreach (var excl in opt.ExcludedRegions)
             {
                 emittedAny = true;
-                yield return BuildExportRow(opt, warehouseName, storeCurrency, excl.CountryCode, excl.RegionCode, "exclude", string.Empty);
+                yield return BuildExportRow(opt, warehouseName, storeCurrency, excl.CountryCode, excl.RegionCode, "exclude", string.Empty, rateId: excl.Id);
             }
 
             if (!emittedAny)
             {
-                yield return BuildExportRow(
-                    opt, warehouseName, storeCurrency, "*", null, "flat",
-                    FormatExportDecimal(opt.FixedCost ?? 0m));
+                // The option has no rate for any destination. "*" would say that it has one for the whole world.
+                yield return BuildExportRow(opt, warehouseName, storeCurrency, string.Empty, null, "flat", string.Empty);
             }
         }
     }
@@ -958,7 +645,8 @@ public class ShippingDataSyncProcessor(
         string? maxWeight = null,
         string? minQty = null,
         string? maxQty = null,
-        bool? includeTaxInThreshold = null) =>
+        bool? includeTaxInThreshold = null,
+        Guid? rateId = null) =>
         new(StringComparer.OrdinalIgnoreCase)
         {
             ["Option Key"] = opt.Id.ToString("D"),
@@ -986,7 +674,8 @@ public class ShippingDataSyncProcessor(
             ["Enabled"] = opt.IsEnabled ? "true" : "false",
             ["Provider"] = opt.ProviderKey,
             ["Service Code"] = opt.ServiceType ?? string.Empty,
-            ["Description"] = string.Empty
+            ["Description"] = string.Empty,
+            [ShippingRateMatcher.RateIdHeader] = rateId is { } id && id != Guid.Empty ? id.ToString("D") : string.Empty
         };
 
     internal static string NormalizeRateType(string? raw)
@@ -1027,29 +716,225 @@ public class ShippingDataSyncProcessor(
     internal static string? NormalizeRegion(string? raw) =>
         string.IsNullOrWhiteSpace(raw) ? null : DataSyncHelpers.Truncate(raw.Trim().ToUpperInvariant(), 20);
 
-    private static Guid ResolveWarehouseId(
-        string? locationName,
-        DataSyncImportOptionsDto opts,
-        Dictionary<string, Guid> warehousesByName,
-        HashSet<Guid> allowedWarehouseIds,
-        Guid fallbackWarehouseId)
+    private async Task<List<ShippingOption>> LoadOptionsAsync(HashSet<Guid> allowedWarehouseIds, CancellationToken ct)
     {
-        if (!string.IsNullOrWhiteSpace(locationName))
-        {
-            if (opts.LocationWarehouseMap.TryGetValue(locationName, out var mappedId) &&
-                allowedWarehouseIds.Contains(mappedId))
-            {
-                return mappedId;
-            }
+        using var scope = efCoreScopeProvider.CreateScope();
+        var options = await scope.ExecuteWithContextAsync(async db =>
+            await db.ShippingOptions.AsNoTracking()
+                .Include(o => o.Warehouse)
+                .OrderBy(o => o.CreateDate)
+                .ThenBy(o => o.Id)
+                .ToListAsync(ct));
+        scope.Complete();
+        return options.Where(o => allowedWarehouseIds.Contains(o.WarehouseId)).ToList();
+    }
 
-            if (warehousesByName.TryGetValue(locationName, out var exactId))
+    /// <summary>
+    /// Adds the imported destinations to a warehouse that only ships to a list of places. A warehouse without a list ships
+    /// everywhere, so a list would stop it from shipping elsewhere. The exception is a warehouse this import created.
+    /// "*" is never added: a rate for the rest of the world does not say that the warehouse ships there.
+    /// </summary>
+    private static int AddServiceRegions(
+        Warehouse warehouse,
+        HashSet<(string CountryCode, string? RegionCode)> destinations,
+        bool isCreatedByThisImport)
+    {
+        var regions = warehouse.ServiceRegions;
+        var shipsEverywhere = regions.Count == 0
+            ? !isCreatedByThisImport || destinations.Any(d => d.CountryCode == "*")
+            : regions.Any(r => !r.IsExcluded && NormalizeCountry(r.CountryCode) == "*");
+        if (shipsEverywhere)
+        {
+            return 0;
+        }
+
+        // Excluded places count as listed: the merchant chose not to ship there
+        var listed = regions.Select(r => (NormalizeCountry(r.CountryCode), NormalizeRegion(r.RegionCode))).ToHashSet();
+        var added = destinations
+            .Where(d => d.CountryCode != "*" && listed.Add((d.CountryCode, d.RegionCode)))
+            .OrderBy(d => d.CountryCode, StringComparer.Ordinal)
+            .ThenBy(d => d.RegionCode, StringComparer.Ordinal)
+            .Select(d => new WarehouseServiceRegion { CountryCode = d.CountryCode, RegionCode = d.RegionCode })
+            .ToList();
+        if (added.Count > 0)
+        {
+            warehouse.SetServiceRegions([.. regions, .. added]);
+        }
+
+        return added.Count;
+    }
+
+    private static string? DescribeUnservedDestinations(Warehouse warehouse, HashSet<(string CountryCode, string? RegionCode)> destinations)
+    {
+        const int maxListed = 10;
+        var unserved = destinations
+            .Where(d => d.CountryCode != "*" &&
+                        !(d.RegionCode == null ? warehouse.CanServeCountry(d.CountryCode) : warehouse.CanServeRegion(d.CountryCode, d.RegionCode)))
+            .Select(d => d.RegionCode == null ? d.CountryCode : $"{d.CountryCode}-{d.RegionCode}")
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        if (unserved.Count == 0)
+        {
+            return null;
+        }
+
+        var names = string.Join(", ", unserved.Take(maxListed)) + (unserved.Count > maxListed ? $" and {unserved.Count - maxListed} more" : string.Empty);
+        return $"Warehouse '{warehouse.Name}' does not ship to {names}, so the rates for these destinations will not be used. " +
+               "Add the destinations to the service regions of the warehouse to use them.";
+    }
+
+    public async Task<DataSyncImportPlan> PlanImportAsync(
+        PlanDataSyncImportParameters parameters,
+        CancellationToken cancellationToken = default)
+    {
+        var plan = new DataSyncImportPlan { UpdateMode = parameters.Options.UpdateMode, WillCreateCount = 0, WillUpdateCount = 0, WillSkipCount = 0 };
+        var opts = parameters.Options;
+        var rows = parameters.Document.Rows
+            .Select(r => new DataSyncMappedRow(r, parameters.TargetToSourceMap))
+            .Where(r => r.Get("OptionName") != null)
+            .ToList();
+        var storeCurrency = (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello.StoreCurrencyCode;
+        var allowedIds = await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, cancellationToken);
+        var warehouses = (await warehouseService.GetWarehouses(cancellationToken))
+            .Where(w => allowedIds == null || allowedIds.Contains(w.Id))
+            .ToDictionary(w => w.Id);
+        var warehousesByName = warehouses.Values
+            .Where(w => !string.IsNullOrWhiteSpace(w.Name))
+            .GroupBy(w => w.Name!.Trim(), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().Id, StringComparer.OrdinalIgnoreCase);
+        var defaultWarehouseId = opts.DefaultWarehouseId is { } chosen && warehouses.ContainsKey(chosen)
+            ? chosen
+            : warehouses.Keys.FirstOrDefault();
+        var allowedIdSet = warehouses.Keys.ToHashSet();
+
+        var createdIds = new HashSet<Guid>();
+        if (opts.CreateMissingWarehouses)
+        {
+            foreach (var name in rows.Select(r => r.Get("Location")).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                return exactId;
+                if (warehousesByName.ContainsKey(name) || (opts.LocationWarehouseMap.TryGetValue(name, out var mapped) && allowedIdSet.Contains(mapped)))
+                {
+                    continue;
+                }
+
+                var warehouse = warehouseFactory.Create(DataSyncHelpers.Truncate(name, 200)!);
+                warehouses[warehouse.Id] = warehouse;
+                warehousesByName[name] = warehouse.Id;
+                allowedIdSet.Add(warehouse.Id);
+                createdIds.Add(warehouse.Id);
+                defaultWarehouseId = defaultWarehouseId == Guid.Empty ? warehouse.Id : defaultWarehouseId;
             }
         }
 
-        return fallbackWarehouseId;
+        var importRows = new ShippingRowResolver(
+            await LoadOptionsAsync(allowedIdSet, cancellationToken), opts, warehousesByName, allowedIdSet, defaultWarehouseId,
+            ShippingRowResolver.FindSharedNames(warehouses.Values)).Resolve(rows);
+        plan.WillSkipCount += importRows.Count(r => r.WarehouseId == Guid.Empty);
+        AddProblemWarnings(importRows.Select(r => r.Problem));
+        var groups = BuildOptionGroups(importRows
+            .Where(r => r.WarehouseId != Guid.Empty)
+            .Select(r => (r.WarehouseId, r.OptionName, r.OptionKey, r.Row))
+            .ToList());
+        var warehouseIds = groups.Select(g => g.WarehouseId).Distinct().ToList();
+        List<ShippingOption> existingOptions;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            existingOptions = await scope.ExecuteWithContextAsync(async db =>
+                await db.ShippingOptions.AsNoTracking()
+                    .Where(o => warehouseIds.Contains(o.WarehouseId))
+                    .OrderBy(o => o.CreateDate)
+                    .ThenBy(o => o.Id)
+                    .ToListAsync(cancellationToken));
+            scope.Complete();
+        }
+
+        var lookup = new ShippingOptionLookup(existingOptions, groups
+            .GroupBy(g => (g.WarehouseId, g.OptionName.ToUpperInvariant()))
+            .ToDictionary(g => g.Key, g => g.Count()));
+        var reader = new ShippingOptionImportReader(currencyService, storeCurrency, plan);
+        var destinations = new Dictionary<Guid, HashSet<(string CountryCode, string? RegionCode)>>();
+        var rowsWithoutRate = new List<int>();
+        var rowProblems = new List<string>();
+
+        foreach (var group in groups)
+        {
+            var actionableRows = group.Rows.Where(r => NormalizeRateType(r.Get("RateType")) != "carrier_calculated").ToList();
+            var isAmbiguous = false;
+            var existing = actionableRows.Count == 0 ? null : lookup.Take(group, actionableRows, out isAmbiguous);
+            if (isAmbiguous)
+            {
+                rowProblems.Add(DescribeAmbiguousOption(group.OptionName));
+            }
+
+            if (actionableRows.Count == 0 || isAmbiguous || (existing != null && opts.UpdateMode == DataSyncUpdateMode.CreateOnly))
+            {
+                plan.WillSkipCount++;
+                continue;
+            }
+
+            var update = reader.Read(group.OptionName, actionableRows, existing);
+            rowsWithoutRate.AddRange(update.RowsWithoutRate);
+            rowProblems.AddRange(update.RowProblems.Select(p => p.Message));
+            foreach (var (countryCode, regionCode) in update.Destinations)
+            {
+                TrackWarehouseDestination(destinations, group.WarehouseId, countryCode, regionCode);
+            }
+
+            if (existing != null)
+            {
+                plan.WillUpdateCount++;
+            }
+            else if (update.RowsWithoutRate.Count > 0 && !update.HasPrice)
+            {
+                plan.WillSkipCount++;
+            }
+            else
+            {
+                plan.WillCreateCount++;
+            }
+        }
+
+        AddProblemWarnings(rowProblems);
+        if (rowsWithoutRate.Count > 0)
+        {
+            plan.AddWarning($"{rowsWithoutRate.Count} row(s) have no rate and will be left out (row {string.Join(", ", rowsWithoutRate.Take(10))}). Enter 0 for free shipping.");
+        }
+
+        foreach (var (warehouseId, places) in destinations)
+        {
+            var warehouse = warehouses[warehouseId];
+            if (opts.SyncWarehouseServiceRegions)
+            {
+                AddServiceRegions(warehouse, places, createdIds.Contains(warehouseId));
+            }
+
+            if (DescribeUnservedDestinations(warehouse, places) is { } unserved)
+            {
+                plan.AddWarning(unserved);
+            }
+        }
+
+        return plan;
+
+        void AddProblemWarnings(IEnumerable<string?> problems)
+        {
+            const int maxListed = 10;
+            var messages = problems.OfType<string>().ToList();
+            foreach (var message in messages.Take(maxListed))
+            {
+                plan.AddWarning(message);
+            }
+
+            if (messages.Count > maxListed)
+            {
+                plan.AddWarning($"{messages.Count - maxListed} more row(s) have a problem of the same kind.");
+            }
+        }
     }
+
+    private static string DescribeAmbiguousOption(string optionName) =>
+        $"Several shipping options of the warehouse are named '{optionName}' and have the same delivery time, so its rows were skipped. " +
+        "Export the shipping options and keep the Option Key column.";
 
     private static void TrackWarehouseDestination(
         Dictionary<Guid, HashSet<(string CountryCode, string? RegionCode)>> map,
@@ -1196,51 +1081,74 @@ public class ShippingDataSyncProcessor(
         return groups;
     }
 
-    private static ShippingOption? ResolveExistingOption(
-        Guid warehouseId,
-        string optionName,
-        string? optionKey,
-        int daysFrom,
-        int daysTo,
-        bool isNextDay,
-        int incomingCountForName,
-        Dictionary<(Guid WarehouseId, Guid OptionId), ShippingOption> existingById,
-        Dictionary<(Guid WarehouseId, string Name), List<ShippingOption>> existingByName,
-        HashSet<Guid> matchedOptionIds)
+    /// <summary>
+    /// Finds the existing option a group of rows belongs to. Every option is taken once.
+    /// </summary>
+    private sealed class ShippingOptionLookup
     {
-        if (!string.IsNullOrWhiteSpace(optionKey) &&
-            Guid.TryParse(optionKey, out var parsedId) &&
-            existingById.TryGetValue((warehouseId, parsedId), out var byId) &&
-            !matchedOptionIds.Contains(byId.Id))
+        private readonly Dictionary<(Guid WarehouseId, Guid OptionId), ShippingOption> _byId;
+        private readonly ILookup<(Guid WarehouseId, string Name), ShippingOption> _byName;
+        private readonly Dictionary<(Guid WarehouseId, string Name), int> _incomingCounts;
+        private readonly HashSet<Guid> _taken = [];
+
+        public ShippingOptionLookup(List<ShippingOption> options, Dictionary<(Guid WarehouseId, string Name), int> incomingCounts)
         {
-            return byId;
+            _byId = options.ToDictionary(o => (o.WarehouseId, o.Id));
+            _byName = options
+                .Where(o => !string.IsNullOrWhiteSpace(o.Name))
+                .ToLookup(o => (o.WarehouseId, o.Name!.Trim().ToUpperInvariant()));
+            _incomingCounts = incomingCounts;
         }
 
-        if (!existingByName.TryGetValue((warehouseId, optionName.ToUpperInvariant()), out var candidates))
+        public void AddTaken(ShippingOption option) => _taken.Add(option.Id);
+
+        /// <param name="isAmbiguous">True when several options fit equally well, so that none of them may be changed.</param>
+        public ShippingOption? Take(ShippingOptionImportGroup group, List<DataSyncMappedRow> rows, out bool isAmbiguous)
         {
-            return null;
+            var option = Find(group, rows, out isAmbiguous);
+            if (option != null)
+            {
+                _taken.Add(option.Id);
+            }
+
+            return option;
         }
 
-        var available = candidates.Where(c => !matchedOptionIds.Contains(c.Id)).ToList();
-        if (available.Count == 0)
+        private ShippingOption? Find(ShippingOptionImportGroup group, List<DataSyncMappedRow> rows, out bool isAmbiguous)
         {
-            return null;
-        }
+            isAmbiguous = false;
+            if (Guid.TryParse(group.OptionKey, out var optionId) &&
+                _byId.TryGetValue((group.WarehouseId, optionId), out var byId) &&
+                !_taken.Contains(byId.Id))
+            {
+                return byId;
+            }
 
-        var exactTransit = available.FirstOrDefault(c =>
-            c.IsNextDay == isNextDay &&
-            (isNextDay || (c.DaysFrom == daysFrom && c.DaysTo == daysTo)));
-        if (exactTransit != null)
-        {
-            return exactTransit;
-        }
+            var nameKey = (group.WarehouseId, group.OptionName.Trim().ToUpperInvariant());
+            var available = _byName[nameKey].Where(c => !_taken.Contains(c.Id)).ToList();
+            if (available.Count == 0)
+            {
+                return null;
+            }
 
-        // Only fall back to name-only match when unambiguous (single incoming option and single existing option with this name)
-        if (incomingCountForName == 1 && available.Count == 1)
-        {
-            return available[0];
-        }
+            // Leading exclude rows of other systems have no delivery times
+            var row = rows.FirstOrDefault(r => NormalizeRateType(r.Get("RateType")) != "exclude") ?? rows[0];
+            var isNextDay = row.GetBool("IsNextDay") ?? false;
+            var daysFrom = row.GetInt("DaysFrom") is { } from and > 0 ? from : 3;
+            var daysTo = Math.Max(daysFrom, row.GetInt("DaysTo") is { } to and > 0 ? to : 5);
+            var exactTransit = available
+                .Where(c => c.IsNextDay == isNextDay && (isNextDay || (c.DaysFrom == daysFrom && c.DaysTo == daysTo)))
+                .ToList();
+            if (exactTransit.Count > 1)
+            {
+                isAmbiguous = true;
+                return null;
+            }
 
-        return null;
+            // Only fall back to a name-only match when unambiguous (single incoming option and single existing option with this name)
+            return exactTransit.SingleOrDefault() ?? (_incomingCounts.GetValueOrDefault((group.WarehouseId, group.OptionName.ToUpperInvariant()), 1) == 1 && available.Count == 1
+                ? available[0]
+                : null);
+        }
     }
 }

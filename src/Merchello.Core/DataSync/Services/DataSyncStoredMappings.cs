@@ -12,6 +12,7 @@ internal static class DataSyncStoredMappings
     private const string SampleValuesProperty = "sampleValues";
     private const string ColumnMappingsProperty = "columnMappings";
     private const string CellOverridesProperty = "cellOverrides";
+    private const string ConfirmedLossesProperty = "confirmedLosses";
 
     /// <summary>
     /// Text that appears only in JSON that holds at least one sample value.
@@ -38,7 +39,8 @@ internal static class DataSyncStoredMappings
         Edit(json, node => ClearSampleValues(node as JsonArray));
 
     /// <summary>
-    /// Empties the sample values and the cells that staff edited in the stored options of a run that has ended.
+    /// Empties the sample values, the cells that staff edited and the confirmed losses in the stored options of a run that
+    /// has ended. A confirmed loss is a hash, but it is made of an old value, which can be a phone number.
     /// </summary>
     public static string? StripRunOptions(string? json) =>
         Edit(json, node =>
@@ -52,6 +54,11 @@ internal static class DataSyncStoredMappings
             if (options[CellOverridesProperty] is JsonArray { Count: > 0 })
             {
                 options[CellOverridesProperty] = new JsonArray();
+            }
+
+            if (options[ConfirmedLossesProperty] is JsonArray { Count: > 0 })
+            {
+                options[ConfirmedLossesProperty] = new JsonArray();
             }
         });
 

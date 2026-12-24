@@ -61,6 +61,7 @@ public class DataSyncService(
         WriteIndented = false
     };
 
+    private static readonly DataSyncIssueFactory IssueFactory = new();
     private static readonly ConcurrentDictionary<Guid, byte> ActiveReverts = new();
 
     /// <summary>
@@ -734,12 +735,25 @@ public class DataSyncService(
         };
     }
 
-    public async Task<CrudResult<DataSyncRunDto>> CommitSessionAsync(
+    public Task<CrudResult<DataSyncRunDto>> CommitSessionAsync(
         Guid sessionId,
         string? requestedByUserId,
         string? requestedByUserName,
+        CancellationToken cancellationToken = default) =>
+        CommitSessionAsync(
+            new CommitDataSyncSessionParameters
+            {
+                SessionId = sessionId,
+                RequestedByUserId = requestedByUserId,
+                RequestedByUserName = requestedByUserName
+            },
+            cancellationToken);
+
+    public async Task<CrudResult<DataSyncRunDto>> CommitSessionAsync(
+        CommitDataSyncSessionParameters parameters,
         CancellationToken cancellationToken = default)
     {
+        var sessionId = parameters.SessionId;
         var result = new CrudResult<DataSyncRunDto>();
         if (!EnsureConcreteStoreScopeForWrite(result))
         {
@@ -787,15 +801,31 @@ public class DataSyncService(
             return result;
         }
 
+        List<string> confirmedLosses = [];
+        if (parameters.ClearBlankValues)
+        {
+            // Compared with the shop as it is now, not with the stored preview: another person may have renewed that one
+            var preview = await RevalidateAndPersistSessionAsync(session, document, mappings, options, overrides, cancellationToken);
+            if (preview.ClearFingerprint != parameters.ClearFingerprint)
+            {
+                await TryPersistMutableSessionUpdateAsync(session.Id, session, cancellationToken);
+                result.AddErrorMessage(DescribeRefusedConfirmation(preview, parameters.ClearFingerprint));
+                return result;
+            }
+
+            confirmedLosses = [.. preview.LossKeys];
+        }
+
         var committedSnapshotJson = JsonSerializer.Serialize(
             new DataSyncCommittedRunSnapshot(
+                ConfirmedLosses: confirmedLosses,
                 IsSnapshot: true,
                 Options: options,
                 ColumnMappings: DataSyncStoredMappings.WithoutSampleValues(mappings),
                 CellOverrides: overrides),
             JsonOptions);
 
-        var run = runFactory.CreateImportRun(session, committedSnapshotJson, requestedByUserId, requestedByUserName);
+        var run = runFactory.CreateImportRun(session, committedSnapshotJson, parameters.RequestedByUserId, parameters.RequestedByUserName);
         run.StoreId ??= storeContext?.GetStampStoreId();
         var nowUtc = DateTime.UtcNow;
 
@@ -1573,14 +1603,17 @@ public class DataSyncService(
                             continue;
                         }
 
-                        if (live.Stock == beforeImage.PreviousStock && live.TrackStock == beforeImage.PreviousTrackStock)
+                        // An import that only switched the tracking leaves the level to the sales since then
+                        var isTrackingOnly = importedStock == beforeImage.PreviousStock;
+                        if ((isTrackingOnly || live.Stock == beforeImage.PreviousStock) && live.TrackStock == beforeImage.PreviousTrackStock)
                         {
                             // Already at its pre-import level (for example restored by an earlier interrupted revert)
                             tally.Reverted += entries.Count;
                             continue;
                         }
 
-                        if (importedStock.HasValue && (live.Stock != importedStock.Value || !live.TrackStock))
+                        if (importedStock.HasValue &&
+                            ((!isTrackingOnly && live.Stock != importedStock.Value) || live.TrackStock != lastImport.Key.ImportedTrackStock))
                         {
                             changedSinceImport += entries.Count;
                             continue;
@@ -1593,7 +1626,7 @@ public class DataSyncService(
                                 new UpdateWarehouseStockDto
                                 {
                                     WarehouseId = rowKey.WarehouseId,
-                                    Stock = beforeImage.PreviousStock,
+                                    Stock = isTrackingOnly ? null : beforeImage.PreviousStock,
                                     TrackStock = beforeImage.PreviousTrackStock,
                                     ReorderPoint = live.ReorderPoint,
                                     ReorderQuantity = live.ReorderQuantity
@@ -2979,7 +3012,21 @@ public class DataSyncService(
         return result;
     }
 
-    private async Task RevalidateAndPersistSessionAsync(
+    /// <summary>
+    /// Nobody can confirm what they did not see, so the list has to be the same as on their screen.
+    /// </summary>
+    private static string DescribeRefusedConfirmation(DataSyncDryRunPreviewDto preview, string? fingerprint)
+    {
+        var losses = new DataSyncLossSummary(preview.ValuesToClear, preview.RecordsToRemove);
+        var now = losses.IsEmpty
+            ? "The import does not clear or remove anything now."
+            : $"The import would now clear or remove {losses.Describe()}.";
+        return string.IsNullOrWhiteSpace(fingerprint)
+            ? $"Nothing was imported: \"clearBlankValues\" needs the \"clearFingerprint\" of the preview that a person confirmed. {now}"
+            : $"Nothing was imported: what this import clears or removes is not the same any more as in the preview you confirmed. {now} The preview is up to date now, so check it and confirm again.";
+    }
+
+    private async Task<DataSyncDryRunPreviewDto> RevalidateAndPersistSessionAsync(
         DataSyncSession session,
         DataSyncTableDocument document,
         List<DataSyncColumnMappingDto> mappings,
@@ -3008,6 +3055,7 @@ public class DataSyncService(
         }
 
         session.DateUpdatedUtc = DateTime.UtcNow;
+        return preview;
     }
 
     private async Task<DataSyncSession?> TryPersistMutableSessionUpdateAsync(
@@ -3058,6 +3106,7 @@ public class DataSyncService(
     }
 
     private sealed record DataSyncCommittedRunSnapshot(
+        List<string>? ConfirmedLosses,
         bool IsSnapshot,
         DataSyncImportOptionsDto? Options,
         List<DataSyncColumnMappingDto>? ColumnMappings,
@@ -3123,6 +3172,11 @@ public class DataSyncService(
             Run = run,
             Document = document,
             TargetToSourceMap = DataSyncMappedRow.BuildTargetMap(mappings),
+            Plan = new DataSyncImportPlan
+            {
+                UpdateMode = options.UpdateMode,
+                ConfirmedKeys = (committedSnapshot?.ConfirmedLosses ?? []).ToHashSet(StringComparer.Ordinal)
+            },
             Options = options,
             CancellationToken = ct,
             ReportProgressAsync = async (progress, token) =>
@@ -3160,7 +3214,21 @@ public class DataSyncService(
         {
             // Persist any rollback records accumulated before cancellation or failure so RevertRunAsync works (S09-08)
             await PersistMissingRunRecordsAsync(run.Id, context.SharedRecords, guard, CancellationToken.None);
+            await PersistLossesOfStoppedImportAsync(run.Id, context.Plan.CarriedOut);
             throw;
+        }
+
+        var (cleared, left) = (context.Plan.CarriedOut, context.Plan.Left);
+        if (!cleared.IsEmpty)
+        {
+            processingResult.Issues.Add(IssueFactory.Create(run.Id, DataSyncIssueSeverity.Info, DataSyncStage.Import, "values_cleared",
+                $"As confirmed, this import cleared or removed {cleared.Describe()}. Revert cannot restore them."));
+        }
+
+        if (!left.IsEmpty)
+        {
+            processingResult.Issues.Add(IssueFactory.Create(run.Id, DataSyncIssueSeverity.Info, DataSyncStage.Import, "blank_values_left",
+                $"The file would clear or remove {left.Describe()}. They were left as they are because this was not confirmed."));
         }
 
         (DataSyncRunStatus Status, DataSyncRunSummaryDto Summary)? saved;
@@ -3171,11 +3239,13 @@ public class DataSyncService(
         catch
         {
             await PersistMissingRunRecordsAsync(run.Id, [.. processingResult.Records, .. context.SharedRecords], guard, CancellationToken.None);
+            await PersistLossesOfStoppedImportAsync(run.Id, cleared);
             throw;
         }
 
         if (saved == null)
         {
+            await PersistLossesOfStoppedImportAsync(run.Id, cleared);
             return;
         }
 
@@ -3220,6 +3290,7 @@ public class DataSyncService(
         DataSyncRunningImportGuard guard)
     {
         List<DataSyncRunRecord> records = [.. processingResult.Records, .. context.SharedRecords];
+        var (cleared, left) = (context.Plan.CarriedOut, context.Plan.Left);
         string? errorReportPath = null;
         string? redirectMapPath = null;
         try
@@ -3288,7 +3359,9 @@ public class DataSyncService(
                 LineItemsLinkedByTitleCount = GetMetricInt(processingResult.SummaryMetrics, "LineItemsLinkedByTitle"),
                 LineItemsHistoricalSnapshotCount = GetMetricInt(processingResult.SummaryMetrics, "LineItemsHistoricalUnlinked"),
                 RedirectEntriesCount = processingResult.RedirectRows.Count,
-                VerificationMessage = $"Processed {processingResult.ItemsProcessed} {run.EntityType.ToString().ToLowerInvariant()}: {processingResult.ItemsCreated} created, {processingResult.ItemsUpdated} updated, {processingResult.ItemsSkipped} skipped."
+                VerificationMessage = $"Processed {processingResult.ItemsProcessed} {run.EntityType.ToString().ToLowerInvariant()}: {processingResult.ItemsCreated} created, {processingResult.ItemsUpdated} updated, {processingResult.ItemsSkipped} skipped." +
+                                      (cleared.IsEmpty ? string.Empty : $" Cleared or removed as confirmed: {cleared.Describe()}.") +
+                                      (left.IsEmpty ? string.Empty : $" Left as they are, because clearing or removing them was not confirmed: {left.Describe()}.")
             };
 
             var isErrorReportKept = true;
@@ -3330,6 +3403,7 @@ public class DataSyncService(
 
                     tracked.OptionsJson = DataSyncStoredMappings.StripRunOptions(tracked.OptionsJson);
                     tracked.CurrentStage = DataSyncStage.Verification;
+                    // The columns of a wide file can make it longer than the history stores. The issue and the summary have all of it.
                     tracked.StageMessage = DataSyncHelpers.Truncate(summary.VerificationMessage, StageMessageMaxLength);
                     tracked.TotalItems = Math.Max(tracked.TotalItems, processingResult.ItemsProcessed);
                     tracked.ItemsProcessed = processingResult.ItemsProcessed;
@@ -3849,7 +3923,8 @@ public class DataSyncService(
 
     /// <summary>
     /// Parses an InventoryStock rollback key: <c>stock:{root}:{warehouse}:{prevStock}</c> (legacy),
-    /// <c>…:{prevTrack}:{prevReorderPoint}:{prevReorderQty}</c> (legacy) or the same followed by <c>:{importedStock}</c>.
+    /// <c>…:{prevTrack}:{prevReorderPoint}:{prevReorderQty}</c> (legacy), the same followed by <c>:{importedStock}</c>
+    /// (legacy, always tracked after the import) or by <c>:{importedStock}:{importedTrack}</c>.
     /// </summary>
     private static StockRecordKey? ParseStockRecordKey(string? externalKey)
     {
@@ -3859,7 +3934,7 @@ public class DataSyncService(
         }
 
         var parts = externalKey.Split(':');
-        if (parts.Length is not (4 or 7 or 8) ||
+        if (parts.Length is not (4 or 7 or 8 or 9) ||
             !Guid.TryParse(parts[1], out var productRootId) ||
             !Guid.TryParse(parts[2], out var warehouseId) ||
             !int.TryParse(parts[3], CultureInfo.InvariantCulture, out var previousStock))
@@ -3867,10 +3942,11 @@ public class DataSyncService(
             return null;
         }
 
-        int? importedStock = parts.Length == 8 && int.TryParse(parts[7], CultureInfo.InvariantCulture, out var imported)
+        int? importedStock = parts.Length >= 8 && int.TryParse(parts[7], CultureInfo.InvariantCulture, out var imported)
             ? imported
             : null;
-        return new StockRecordKey(productRootId, warehouseId, previousStock, parts.Length == 4 || parts[4] == "1", importedStock);
+        return new StockRecordKey(
+            productRootId, warehouseId, previousStock, parts.Length == 4 || parts[4] == "1", importedStock, parts.Length < 9 || parts[8] == "1");
     }
 
     private sealed record StockRecordKey(
@@ -3878,7 +3954,8 @@ public class DataSyncService(
         Guid WarehouseId,
         int PreviousStock,
         bool PreviousTrackStock,
-        int? ImportedStock);
+        int? ImportedStock,
+        bool ImportedTrackStock);
 
     /// <summary>
     /// Counts what a revert rolled back and what it could not (with reasons), and renders the run's stage message.
@@ -4030,6 +4107,34 @@ public class DataSyncService(
         var allowedRoots = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, cancellationToken);
         var allowedWarehouses = await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, cancellationToken);
         return (allowedRoots, allowedWarehouses);
+    }
+
+    /// <summary>
+    /// An import that stops halfway has no result, but the history still has to say what is gone.
+    /// </summary>
+    private async Task PersistLossesOfStoppedImportAsync(Guid runId, DataSyncLossSummary losses)
+    {
+        if (losses.IsEmpty)
+        {
+            return;
+        }
+
+        try
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            await scope.ExecuteWriteWithContextAsync(async db =>
+            {
+                db.DataSyncIssues.Add(IssueFactory.Create(runId, DataSyncIssueSeverity.Warning, DataSyncStage.Import, "values_cleared",
+                    $"The import stopped before it was finished. Until then it cleared or removed at most {losses.Describe()}, as confirmed. Revert cannot restore them."));
+                await db.SaveChangesAsync(CancellationToken.None);
+                return true;
+            });
+            scope.Complete();
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to record what the stopped DataSync run {RunId} cleared.", runId);
+        }
     }
 
     private async Task PersistMissingRunRecordsAsync(

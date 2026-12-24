@@ -48,6 +48,14 @@ public interface IDataSyncService
         string? requestedByUserName,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Starts the import. An implementation without this method never clears values.
+    /// </summary>
+    Task<CrudResult<DataSyncRunDto>> CommitSessionAsync(
+        CommitDataSyncSessionParameters parameters,
+        CancellationToken cancellationToken = default) =>
+        CommitSessionAsync(parameters.SessionId, parameters.RequestedByUserId, parameters.RequestedByUserName, cancellationToken);
+
     Task<CrudResult<DataSyncRunDto>> StartExportAsync(
         StartDataSyncExportDto request,
         string? requestedByUserId,

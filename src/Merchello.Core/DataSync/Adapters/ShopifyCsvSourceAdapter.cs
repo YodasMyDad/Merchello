@@ -1,6 +1,7 @@
 using Merchello.Core.DataSync.Adapters.Interfaces;
 using Merchello.Core.DataSync.Dtos;
 using Merchello.Core.DataSync.Models;
+using Merchello.Core.DataSync.Services.Processors;
 
 namespace Merchello.Core.DataSync.Adapters;
 
@@ -51,7 +52,13 @@ public class ShopifyCsvSourceAdapter : IImportSourceAdapter
         ["SEO Title"] = "SeoTitle",
         ["SEO Description"] = "SeoDescription",
         ["Google Shopping / Google Product Category"] = "GoogleProductCategory",
-        ["Google Shopping / Condition"] = "GoogleCondition"
+        ["Google Shopping / Condition"] = "GoogleCondition",
+        [ProductExportCells.SalePriceHeader] = "SalePrice",
+        [ProductExportCells.SaleStartHeader] = "SaleStartUtc",
+        [ProductExportCells.SaleEndHeader] = "SaleEndUtc",
+        [ProductExportCells.ProductIdHeader] = "ProductId",
+        [ProductExportCells.VariantIdHeader] = "VariantId",
+        [ProductExportCells.OnHandHeader] = "ExportedOnHand"
     };
 
     private static readonly Dictionary<string, string> InventoryHeaderMap = new(StringComparer.OrdinalIgnoreCase)
@@ -71,6 +78,10 @@ public class ShopifyCsvSourceAdapter : IImportSourceAdapter
         ["On hand"] = "OnHand",
         ["Committed (not editable)"] = "Committed",
         ["Committed"] = "Committed",
+        ["Tracked"] = "Tracked",
+        [InventoryDataSyncProcessor.ExportedOnHandHeader] = "ExportedOnHand",
+        [InventoryDataSyncProcessor.VariantIdHeader] = "VariantId",
+        [InventoryDataSyncProcessor.WarehouseIdHeader] = "WarehouseId",
         ["HS Code"] = "HsCode",
         ["COO"] = "CountryOfOrigin",
         ["Packed Length"] = "PackedLength",

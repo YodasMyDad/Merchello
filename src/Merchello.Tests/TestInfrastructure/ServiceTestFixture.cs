@@ -611,7 +611,7 @@ public class ServiceTestFixture : IDisposable
         services.AddSingleton<IDataSyncCsvEngine, DataSyncCsvEngine>();
         services.AddSingleton<IDataSyncProgressNotifier, NoOpDataSyncProgressNotifier>();
         services.AddScoped<IDataSyncArtifactService, DataSyncArtifactService>();
-        services.AddScoped<IDataSyncMediaService, StubDataSyncMediaService>();
+        services.AddSingleton<IDataSyncMediaService, StubDataSyncMediaService>();
         services.AddScoped<IDataSyncValidator, DataSyncValidator>();
         services.AddScoped<IImportSourceAdapter, ShopifyCsvSourceAdapter>();
         services.AddScoped<IImportSourceAdapter, MerchelloExtendedCsvSourceAdapter>();

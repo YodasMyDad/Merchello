@@ -1,0 +1,246 @@
+using Merchello.Core.DataSync.Dtos;
+using Merchello.Core.DataSync.Models;
+using Merchello.Core.Products.Models;
+using Merchello.Core.Reviews.Factories;
+using Merchello.Core.Reviews.Models;
+using Merchello.Tests.TestInfrastructure;
+using Microsoft.EntityFrameworkCore;
+using Shouldly;
+using Xunit;
+
+namespace Merchello.Tests.DataSync;
+
+[Collection("Integration Tests")]
+public class ReviewImportSafetyTests : IClassFixture<ServiceTestFixture>
+{
+    private readonly ServiceTestFixture _fixture;
+    private readonly DataSyncTestRunner _runner;
+
+    public ReviewImportSafetyTests(ServiceTestFixture fixture)
+    {
+        _fixture = fixture;
+        _fixture.ResetDatabase();
+        _fixture.ResetMocks();
+        _runner = new DataSyncTestRunner(fixture);
+    }
+
+    [Theory]
+    [InlineData(DataSyncUpdateMode.CreateAndUpdate)]
+    [InlineData(DataSyncUpdateMode.PatchNonEmpty)]
+    public async Task ExportThenImport_ChangesNothing(DataSyncUpdateMode mode)
+    {
+        await SeedReviewsAsync();
+        var before = await DatabaseSnapshot.CaptureAsync(_fixture);
+
+        var csv = await _runner.ExportAsync(DataSyncEntityType.Reviews);
+        var preview = await _runner.PreviewAsync(DataSyncEntityType.Reviews, csv, o => o.UpdateMode = mode);
+        var run = await _runner.ImportAsync(DataSyncEntityType.Reviews, csv, o => o.UpdateMode = mode);
+
+        preview.DryRunPreview!.WillCreateCount.ShouldBe(0);
+        preview.DryRunPreview.WillUpdateCount.ShouldBe(6);
+        preview.Validation!.Issues.ShouldBeEmpty();
+        run.ItemsCreated.ShouldBe(0);
+        run.ItemsUpdated.ShouldBe(6);
+        before.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
+    }
+
+    [Fact]
+    public async Task EditingOneCellOfOurExport_ChangesOnlyThatField()
+    {
+        var reviews = await SeedReviewsAsync();
+        var target = reviews[1];
+        var csv = (await _runner.ExportAsync(DataSyncEntityType.Reviews)).Replace("Pending body", "Edited body");
+        var before = await DatabaseSnapshot.CaptureAsync(_fixture);
+
+        await _runner.ImportAsync(DataSyncEntityType.Reviews, csv);
+
+        var differences = before.DifferencesTo(await DatabaseSnapshot.CaptureAsync(_fixture));
+        differences.Count.ShouldBe(2, string.Join("\n", differences));
+        differences.ShouldContain(d => d.Contains(".Body: Pending body -> Edited body"));
+        differences.ShouldContain(d => d.Contains(".DateUpdatedUtc:"));
+        (await ReviewAsync(target.Id)).Status.ShouldBe(ReviewStatus.Pending);
+    }
+
+    [Fact]
+    public async Task AMissingColumn_NeverPublishesOrClearsAnything()
+    {
+        var reviews = await SeedReviewsAsync();
+        var hidden = reviews[2];
+
+        foreach (var mode in new[] { DataSyncUpdateMode.CreateAndUpdate, DataSyncUpdateMode.PatchNonEmpty })
+        {
+            await _runner.ImportAsync(DataSyncEntityType.Reviews,
+                $"product_handle,rating,body,reviewer_name,external_review_id\n,5,New words,,{hidden.Id:N}\n", o => o.UpdateMode = mode);
+
+            var after = await ReviewAsync(hidden.Id);
+            after.ShouldSatisfyAllConditions(
+                r => r.Body.ShouldBe("New words"),
+                r => r.Rating.ShouldBe(5),
+                r => r.Status.ShouldBe(ReviewStatus.Rejected),
+                r => r.Title.ShouldBe("Hidden title"),
+                r => r.AuthorName.ShouldBe("Hidden author"),
+                r => r.MerchantReply.ShouldBe("Sorry"),
+                r => r.PhotosJson.ShouldBe(hidden.PhotosJson),
+                r => r.DateReviewedUtc.ShouldBe(hidden.DateReviewedUtc));
+        }
+    }
+
+    [Theory]
+    [InlineData(DataSyncUpdateMode.CreateAndUpdate, true, null)]
+    [InlineData(DataSyncUpdateMode.CreateAndUpdate, false, "Hidden title")]
+    [InlineData(DataSyncUpdateMode.PatchNonEmpty, true, "Hidden title")]
+    public async Task ABlankCell_ClearsOnlyInFullMode_AfterConfirmation(DataSyncUpdateMode mode, bool isConfirmed, string? expectedTitle)
+    {
+        var hidden = (await SeedReviewsAsync())[2];
+        var csv = $"product_handle,rating,title,body,reviewer_name,external_review_id\n,4,,,,{hidden.Id:N}\n";
+
+        var preview = await _runner.PreviewAsync(DataSyncEntityType.Reviews, csv, o => o.UpdateMode = mode);
+        DataSyncTestRunner.ValuesToClear(preview).ShouldBe(mode == DataSyncUpdateMode.PatchNonEmpty ? "" : "title (1)");
+        await _runner.ImportAsync(DataSyncEntityType.Reviews, csv, o => o.UpdateMode = mode, clearBlankValues: isConfirmed);
+
+        var after = await ReviewAsync(hidden.Id);
+        after.Title.ShouldBe(expectedTitle);
+        after.Body.ShouldBe("Hidden body");
+        after.AuthorName.ShouldBe("Hidden author");
+        after.Rating.ShouldBe(4);
+    }
+
+    [Fact]
+    public async Task PatchMode_UpdatesFilledCells()
+    {
+        var pending = (await SeedReviewsAsync())[1];
+
+        await _runner.ImportAsync(DataSyncEntityType.Reviews,
+            $"product_handle,rating,title,body,reviewer_name,status,external_review_id\n,3,New title,New body,New author,Published,{pending.Id:N}\n",
+            o => o.UpdateMode = DataSyncUpdateMode.PatchNonEmpty);
+
+        var after = await ReviewAsync(pending.Id);
+        (after.Title, after.Body, after.AuthorName, after.Status).ShouldBe(("New title", "New body", "New author", ReviewStatus.Approved));
+    }
+
+    [Fact]
+    public async Task TheReviewOfAnErasedCustomer_IsNotFilledInAgain()
+    {
+        var review = (await SeedReviewsAsync())[0];
+        var csv = await _runner.ExportAsync(DataSyncEntityType.Reviews);
+        await using (var db = _fixture.CreateDbContext())
+        {
+            var tracked = await db.ProductReviews.SingleAsync(r => r.Id == review.Id);
+            tracked.IsAnonymized = true;
+            tracked.AuthorName = "Anonymous";
+            tracked.AuthorEmail = null;
+            tracked.Body = "[removed]";
+            await db.SaveChangesAsync();
+        }
+
+        var before = await DatabaseSnapshot.CaptureAsync(_fixture);
+        await _runner.ImportAsync(DataSyncEntityType.Reviews, csv);
+        before.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
+    }
+
+    [Fact]
+    public async Task ThirdPartyReviewsWithoutDateOrId_AreNotDuplicatedByASecondImport()
+    {
+        await SeedReviewsAsync();
+        const string csv = "product_handle,rating,body,reviewer_name\nshop/red-boot,5,Love it,Kim\n";
+
+        (await _runner.ImportAsync(DataSyncEntityType.Reviews, csv)).ItemsCreated.ShouldBe(1);
+        (await _runner.ImportAsync(DataSyncEntityType.Reviews, csv)).ShouldSatisfyAllConditions(
+            r => r.ItemsCreated.ShouldBe(0),
+            r => r.ItemsUpdated.ShouldBe(1));
+    }
+
+    /// <summary>
+    /// One person wrote the same text twice, so only the title tells the reviews apart.
+    /// </summary>
+    [Fact]
+    public async Task TheSameTextTwice_TheTitleTellsWhichReviewIsMeant()
+    {
+        var product = (await SeedReviewsAsync())[0].ProductRootId;
+        var factory = new ReviewFactory();
+        var when = new DateTime(2025, 5, 1, 0, 0, 0, DateTimeKind.Utc);
+        List<ProductReview> twins = [.. new[] { "First", "Second", "Third" }.Select(t =>
+            factory.CreateReview(product, "Kim", 5, "Love it", title: t, status: ReviewStatus.Approved, dateReviewedUtc: when))];
+        await using (var db = _fixture.CreateDbContext())
+        {
+            db.ProductReviews.AddRange(twins);
+            await db.SaveChangesAsync();
+        }
+
+        foreach (var twin in twins)
+        {
+            await _runner.ImportAsync(DataSyncEntityType.Reviews,
+                $"product_handle,rating,title,body,reviewer_name,location\nshop/red-boot,5,{twin.Title},Love it,Kim,In {twin.Title}\n");
+        }
+
+        foreach (var twin in twins)
+        {
+            var after = await ReviewAsync(twin.Id);
+            (after.Title, after.ReviewerLocation).ShouldBe((twin.Title, $"In {twin.Title}"));
+        }
+    }
+
+    private async Task<ProductReview> ReviewAsync(Guid id)
+    {
+        await using var db = _fixture.CreateDbContext();
+        return await db.ProductReviews.AsNoTracking().SingleAsync(r => r.Id == id);
+    }
+
+    [Theory]
+    [InlineData(DataSyncUpdateMode.CreateAndUpdate)]
+    [InlineData(DataSyncUpdateMode.PatchNonEmpty)]
+    public async Task OurExportWithoutReviewIds_UpdatesTheReviews_InsteadOfAddingThemAgain(DataSyncUpdateMode mode)
+    {
+        var reviews = await SeedReviewsAsync();
+        var csv = CsvTestEditor.WithoutColumns(await _runner.ExportAsync(DataSyncEntityType.Reviews), "external_review_id")
+            .Replace("Hidden title", "New title");
+
+        var run = await _runner.ImportAsync(DataSyncEntityType.Reviews, csv, o => o.UpdateMode = mode);
+
+        run.ItemsCreated.ShouldBe(0);
+        await using var db = _fixture.CreateDbContext();
+        (await db.ProductReviews.CountAsync()).ShouldBe(reviews.Count);
+        (await db.ProductReviews.AsNoTracking().SingleAsync(r => r.Id == reviews[2].Id)).Title.ShouldBe("New title");
+    }
+
+    internal async Task<List<ProductReview>> SeedReviewsAsync()
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var customer = builder.CreateCustomer("buyer@example.com");
+        var root = builder.CreateProductRoot("Red Boot");
+        root.RootUrl = "shop/red-boot";
+        var first = builder.CreateProduct("Red Boot 40", root, 10m);
+        var second = builder.CreateProduct("Red Boot 41", root, 10m, isDefault: false);
+        var unnamed = builder.CreateProductRoot("No URL");
+        unnamed.RootUrl = null;
+        builder.CreateProduct("No URL", unnamed, 5m).Sku = null;
+
+        // The buyer did buy the product, but this review was never marked as verified
+        var warehouse = builder.CreateWarehouse("Main");
+        var invoice = builder.CreateInvoice("buyer@example.com", 10m, customer);
+        var order = builder.CreateOrder(invoice, warehouse, builder.CreateShippingOption("Standard", warehouse));
+        builder.CreateLineItem(order, first, name: "Red Boot 40", quantity: 1, amount: 10m);
+        await builder.SaveChangesAsync();
+
+        var factory = new ReviewFactory();
+        var when = new DateTime(2025, 3, 30, 1, 30, 15, 987, DateTimeKind.Utc);
+        List<ProductReview> reviews =
+        [
+            factory.CreateReview(root.Id, "=Anna, \"the\" buyer", 5, "Great,\nreally \"great\".\n\n+1", productId: second.Id,
+                customerId: customer.Id, authorEmail: "Buyer@Example.com", reviewerLocation: "Zürich, CH", variantSummary: "41 / Red",
+                title: "'90s look", status: ReviewStatus.Approved, dateReviewedUtc: when, merchantReply: "@Anna thanks", merchantReplyDateUtc: when.AddDays(1),
+                photosJson: """[{"id":"a","url":"/media/reviews/one two.jpg","storageToken":"t1"},{"id":"b","url":"https://cdn.example.com/x,y.jpg"}]"""),
+            factory.CreateReview(root.Id, "Pending author", 1, "Pending body", status: ReviewStatus.Pending, dateReviewedUtc: when),
+            factory.CreateReview(root.Id, "Hidden author", 2, "Hidden body", title: "Hidden title", status: ReviewStatus.Rejected,
+                dateReviewedUtc: when, merchantReply: "Sorry", photosJson: """[{"id":"c","url":"/api/reviews/photo/c","storageToken":"t2"}]"""),
+            factory.CreateReview(root.Id, "Spam author", 3, "Spam body", status: ReviewStatus.Spam, dateReviewedUtc: when),
+            factory.CreateReview(unnamed.Id, "Orphan author", 4, "Orphan body", status: ReviewStatus.Approved, isVerifiedBuyer: true, dateReviewedUtc: when),
+            factory.CreateReview(root.Id, "Imported author", 4, "Imported body", status: ReviewStatus.Approved, externalReviewId: "judgeme-1", dateReviewedUtc: when)
+        ];
+
+        await using var db = _fixture.CreateDbContext();
+        db.ProductReviews.AddRange(reviews);
+        await db.SaveChangesAsync();
+        return reviews;
+    }
+}
