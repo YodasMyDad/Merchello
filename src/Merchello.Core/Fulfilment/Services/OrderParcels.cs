@@ -20,6 +20,8 @@ internal static class OrderParcels
 
     private const string GoodsKey = "Fulfilment:ParcelGoods";
 
+    private const string CancelledByProviderKey = "Fulfilment:CancelledByProvider";
+
     private sealed class ParcelGoods
     {
         /// <summary>
@@ -146,6 +148,20 @@ internal static class OrderParcels
         notTaken.UnionWith(lineIds);
         parcel.ExtendedData[ShipmentService.UnallocatedLineItemIdsExtendedDataKey] = JsonSerializer.Serialize(notTaken);
     }
+
+    /// <summary>
+    /// Records that the provider itself cancelled the parcel. One that was only cancelled in Merchello may still be there.
+    /// </summary>
+    public static void MarkCancelledByProvider(Shipment parcel)
+    {
+        if (!IsCancelledByProvider(parcel.ExtendedData))
+        {
+            parcel.ExtendedData[CancelledByProviderKey] = true;
+        }
+    }
+
+    public static bool IsCancelledByProvider(IReadOnlyDictionary<string, object> parcelData) =>
+        parcelData.GetValueOrDefault(CancelledByProviderKey)?.UnwrapJsonElement() is true;
 
     /// <summary>
     /// Whether goods of the order have left, even when no line, such as a bundle in several parcels, is complete.

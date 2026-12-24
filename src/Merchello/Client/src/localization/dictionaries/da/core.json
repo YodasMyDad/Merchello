@@ -288,6 +288,7 @@
     "resend": "Send igen",
     "reset": "Nulstil",
     "resume": "Genoptag",
+    "loadFailedCannotSave": "Dette kunne ikke indlæses, så der kan ikke gemmes noget endnu.",
     "retry": "Prøv igen",
     "run": "Kør",
     "running": "Kører...",

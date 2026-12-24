@@ -283,9 +283,9 @@ internal static class GdprDataManifest
         ("PostPurchaseEarlyChargeFailures PostPurchaseEligible PostPurchaseNeedsReview PostPurchaseOriginalOrderStatus PostPurchasePendingCharge " +
          "PostPurchasePendingVaultProvider PostPurchaseProviderAlias PostPurchaseSavedMethodId PostPurchaseWindowEndsUtc PostPurchaseWindowStartUtc",
             "Post-purchase offer progress. The saved method it points at is deleted. A pending charge is needed to settle the payment."),
-        ("DeliveryMethod FileName RemotePath ShipBobCreatedAt ShipBobOrderNumber ShipBobReferenceId ShipBobStatus Fulfilment:ErrorCode " +
+        ("DeliveryMethod FileName RemotePath ShipBobCreatedAt ShipBobOrderNumber ShipBobReferenceId ShipBobStatus Fulfilment:ErrorCode Fulfilment:EveryAttemptRefused " +
          "Fulfilment:ExplodedBundleComponents Fulfilment:ProviderShipmentId Fulfilment:ProviderStatus Fulfilment:StatusAllocatedQuantities " +
-         "Fulfilment:StatusUpdatedAt Fulfilment:BundleContents Fulfilment:ParcelGoods Fulfilment:ReleasedQuantities Fulfilment:SeenBeforeSent Merchello:UnallocatedLineItemIds",
+         "Fulfilment:StatusUpdatedAt Fulfilment:BundleContents Fulfilment:CancelledByProvider Fulfilment:ParcelGoods Fulfilment:ReleasedQuantities Fulfilment:SeenBeforeSent Merchello:UnallocatedLineItemIds",
             "Delivery progress and the warehouse's references."),
         ("DataSync:ExternalFulfillmentId DataSync:HistoricalExchangeRate DataSync:LastSyncRunId DataSync:RunId DataSync:SourceShopCurrency",
             "Where an imported order came from. The import's own records are cleared."),

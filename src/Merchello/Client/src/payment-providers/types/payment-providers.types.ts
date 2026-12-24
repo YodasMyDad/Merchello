@@ -6,6 +6,7 @@ import type {
   ConfigurationFieldType,
   ProviderFieldDto,
 } from "@shared/types/provider-fields.types.js";
+import type { ProviderSettingsScopeDto } from "@shared/types/provider-settings-scope.types.js";
 
 // Re-export shared types for backward compatibility
 export type { SelectOptionDto, ConfigurationFieldType };
@@ -51,7 +52,7 @@ export interface PaymentProviderDto {
 export type PaymentProviderFieldDto = ProviderFieldDto;
 
 /** Persisted provider configuration */
-export interface PaymentProviderSettingDto {
+export interface PaymentProviderSettingDto extends ProviderSettingsScopeDto {
   id: string;
   providerAlias: string;
   displayName: string;
@@ -60,10 +61,6 @@ export interface PaymentProviderSettingDto {
   isTestMode: boolean;
   /** Whether vaulting is enabled for this provider */
   isVaultingEnabled: boolean;
-  /** Whether this setting is a store-specific override */
-  isStoreOverride?: boolean;
-  /** Whether this store inherits the global provider setting */
-  inheritsGlobal?: boolean;
   configuration?: Record<string, string>;
   sortOrder: number;
   dateCreated: string;
@@ -100,6 +97,8 @@ export interface UpdatePaymentProviderDto {
   isVaultingEnabled?: boolean;
   /** Configuration values (key-value pairs) */
   configuration?: Record<string, string>;
+  /** In a store: true to use the global settings, false to use the values sent with this request */
+  useGlobalConfiguration?: boolean;
 }
 
 // ============================================

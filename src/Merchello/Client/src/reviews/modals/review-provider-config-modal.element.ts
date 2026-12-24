@@ -8,7 +8,12 @@ import {
   hasProviderConnectionTargetChanged,
   isCreatingProviderStoreOverride,
   isMaskedProviderSecret,
+  isUsingGlobalProviderSettings,
+  toProviderSettingsPayload,
 } from "@shared/utils/provider-secret.js";
+import type { ProviderSettingsSourceChangeDetail } from "@shared/components/provider-settings-source.element.js";
+import "@shared/components/provider-settings-source.element.js";
+import "@shared/components/load-error.element.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 import type { ReviewProviderFieldDto } from "@reviews/types/review.types.js";
 import type {
@@ -27,6 +32,8 @@ export class MerchelloReviewProviderConfigModalElement extends UmbModalBaseEleme
   @state() private _isLoading = true;
   @state() private _isSaving = false;
   @state() private _errorMessage: string | null = null;
+  @state() private _hasLoadFailed = false;
+  @state() private _useGlobalSettings = false;
 
   #notificationContext?: UmbNotificationContext;
   #initialValues: Record<string, string> = {};
@@ -48,12 +55,15 @@ export class MerchelloReviewProviderConfigModalElement extends UmbModalBaseEleme
     if (!provider) return;
 
     this._isLoading = true;
+    this._errorMessage = null;
+    this._hasLoadFailed = false;
     const { data, error } = await MerchelloApi.getReviewProviderFields(provider.alias);
     if (!this.isConnected) return;
     this._isLoading = false;
 
     if (error) {
       this._errorMessage = error.message;
+      this._hasLoadFailed = true;
       return;
     }
 
@@ -75,6 +85,7 @@ export class MerchelloReviewProviderConfigModalElement extends UmbModalBaseEleme
     }
     this.#initialValues = { ...initial };
     this._savedSecretKeys = savedSecrets;
+    this._useGlobalSettings = isUsingGlobalProviderSettings(provider, this._fields);
     this._values = initial;
   }
 
@@ -93,9 +104,9 @@ export class MerchelloReviewProviderConfigModalElement extends UmbModalBaseEleme
   private async _handleSubmit(e: Event): Promise<void> {
     e.preventDefault();
     const provider = this.data?.provider;
-    if (!provider || this._isSaving) return;
+    if (!provider || this._isSaving || this._isLoading || this._hasLoadFailed) return;
 
-    for (const field of this._fields) {
+    for (const field of this._useGlobalSettings ? [] : this._fields) {
       if (field.isRequired && !this._values[field.key]?.trim() && !this._hasEffectiveSavedSecret(field.key)) {
         this._errorMessage = localizeTerm(
           this,
@@ -109,9 +120,10 @@ export class MerchelloReviewProviderConfigModalElement extends UmbModalBaseEleme
 
     this._isSaving = true;
     this._errorMessage = null;
-    const { error } = await MerchelloApi.saveReviewProviderSettings(provider.alias, {
-      configuration: this._values,
-    });
+    const { error } = await MerchelloApi.saveReviewProviderSettings(
+      provider.alias,
+      toProviderSettingsPayload(provider, this._fields, this._useGlobalSettings, this._values),
+    );
     if (!this.isConnected) return;
     this._isSaving = false;
 
@@ -137,37 +149,28 @@ export class MerchelloReviewProviderConfigModalElement extends UmbModalBaseEleme
           ${provider.setupInstructions
             ? html`<uui-box><p class="instructions">${provider.setupInstructions}</p></uui-box>`
             : nothing}
-          ${this._errorMessage ? html`<div class="error-banner">${this._errorMessage}</div>` : nothing}
-          ${isCreatingProviderStoreOverride(provider)
-            ? html`
-                <div class="info-banner" role="note">
-                  <uui-icon name="icon-info"></uui-icon>
-                  <div>
-                    <strong>
-                      ${localizeTerm(
-                        this,
-                        "merchelloProviders_storeOverrideSecretsHeadline",
-                        "Creating a store override",
-                      )}
-                    </strong>
-                    <p>
-                      ${localizeTerm(
-                        this,
-                        "merchelloProviders_storeOverrideSecretsMessage",
-                        "Inherited global secrets are never copied into store overrides. Enter credentials for this store before saving.",
-                      )}
-                    </p>
-                  </div>
-                </div>
-              `
-            : nothing}
+          ${this._errorMessage && !this._hasLoadFailed ? html`<div class="error-banner">${this._errorMessage}</div>` : nothing}
           ${this._isLoading
             ? html`<div class="loading"><uui-loader></uui-loader></div>`
-            : html`
+            : this._hasLoadFailed
+              ? html`
+                  <merchello-load-error
+                    .message=${this._errorMessage ?? ""}
+                    @retry=${this._loadFields}
+                  ></merchello-load-error>
+                `
+              : html`
                 <uui-box>
                   <uui-form>
                     <form id="review-provider-config-form" @submit=${this._handleSubmit}>
-                      ${this._fields.map((field) => this._renderField(field))}
+                      <merchello-provider-settings-source
+                        .scope=${provider}
+                        .fields=${this._fields}
+                        ?use-global-settings=${this._useGlobalSettings}
+                        @settings-source-change=${(e: CustomEvent<ProviderSettingsSourceChangeDetail>) =>
+                          (this._useGlobalSettings = e.detail.useGlobalSettings)}
+                      ></merchello-provider-settings-source>
+                      ${this._useGlobalSettings ? nothing : this._fields.map((field) => this._renderField(field))}
                     </form>
                   </uui-form>
                 </uui-box>
@@ -187,7 +190,7 @@ export class MerchelloReviewProviderConfigModalElement extends UmbModalBaseEleme
             look="primary"
             color="positive"
             label=${localizeTerm(this, "merchelloReviews_save", "Save")}
-            ?disabled=${this._isSaving || this._isLoading}>
+            ?disabled=${this._isSaving || this._isLoading || this._hasLoadFailed}>
             ${localizeTerm(this, "merchelloReviews_save", "Save")}
           </uui-button>
         </div>
@@ -277,27 +280,6 @@ export class MerchelloReviewProviderConfigModalElement extends UmbModalBaseEleme
         background: color-mix(in srgb, var(--uui-color-danger) 12%, transparent);
         color: var(--uui-color-danger);
         border-radius: var(--uui-border-radius);
-      }
-
-      .info-banner {
-        display: flex;
-        gap: var(--uui-size-space-3);
-        padding: var(--uui-size-space-3);
-        background: var(--uui-color-surface-alt);
-        border-radius: var(--uui-border-radius);
-        margin-bottom: var(--uui-size-space-4);
-        color: var(--uui-color-text);
-      }
-
-      .info-banner uui-icon {
-        font-size: 1.2rem;
-        color: var(--uui-color-interactive);
-      }
-
-      .info-banner p {
-        margin: 4px 0 0 0;
-        color: var(--uui-color-text-alt);
-        font-size: 0.875rem;
       }
     `,
   ];

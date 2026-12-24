@@ -288,6 +288,7 @@
     "resend": "다시 보내기",
     "reset": "초기화",
     "resume": "재개",
+    "loadFailedCannotSave": "불러오지 못했으므로 아직 저장할 수 없습니다.",
     "retry": "다시 시도",
     "run": "실행",
     "running": "실행 중...",

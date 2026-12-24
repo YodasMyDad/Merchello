@@ -198,54 +198,32 @@ public class ExchangeRateProvidersApiController(
             return NotFound($"Provider '{alias}' not found.");
         }
 
-        var fields = (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken)).ToList();
-        var filteredSubmitted = ProviderSettingsMaskingHelper.FilterToDeclaredKeys(request.Configuration, fields);
-        var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
-        var existingValues = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(provider.Setting?.SettingsJson);
-
-        var crossingGlobalToStore = ProviderSettingsMaskingHelper.IsCrossingGlobalToStoreOverride(
-            provider.Setting?.StoreId,
-            storeContext);
-        var targetChanged = ProviderSettingsMaskingHelper.HasConnectionTargetChanged(
-            filteredSubmitted,
-            existingValues,
-            fields);
-
-        if (crossingGlobalToStore &&
-            (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
-             ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingValues, sensitiveKeys)))
+        var change = ProviderConfigurationChange.Resolve(new ProviderConfigurationChangeRequest
         {
-            return BadRequest("Cannot inherit global provider credentials into a store override. Please enter credentials for this store.");
+            Submitted = request.Configuration,
+            UseGlobalConfiguration = request.UseGlobalConfiguration ?? false,
+            Setting = provider.Setting,
+            Stored = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(provider.Setting?.SettingsJson),
+            Fields = (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken))?.ToList() ?? [],
+            StoreContext = storeContext
+        });
+        if (change.Error != null || change.KeepsStored)
+        {
+            return BadRequest(change.Error ?? "No settings were sent, so nothing was saved.");
         }
 
-        if (crossingGlobalToStore)
+        if (change.UsesGlobal)
         {
-            var missingRequiredSensitive = fields
-                .Where(f => f.IsRequired && f.IsSensitive && !string.IsNullOrWhiteSpace(f.Key))
-                .Where(f => !filteredSubmitted.TryGetValue(f.Key, out var submittedVal) ||
-                            string.IsNullOrWhiteSpace(submittedVal) ||
-                            ProviderSettingsMaskingHelper.IsMaskedValue(submittedVal))
-                .Select(f => f.Label)
-                .ToList();
-
-            if (missingRequiredSensitive.Count > 0)
+            if (!await providerManager.UseGlobalSettingsAsync(alias, cancellationToken))
             {
-                return BadRequest(
-                    $"Cannot create a store override without entering store-specific credentials. Required field(s) missing: {string.Join(", ", missingRequiredSensitive)}.");
+                return BadRequest("Failed to save provider settings.");
             }
+
+            await exchangeRateCache.InvalidateAsync(cancellationToken);
+            return Ok(new { message = "This store now uses the global settings." });
         }
 
-        if (targetChanged &&
-            (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
-             ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingValues, sensitiveKeys)))
-        {
-            return BadRequest("Credentials must be re-entered when changing the provider target host or endpoint URL.");
-        }
-
-        var mergedConfiguration = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
-            filteredSubmitted,
-            (crossingGlobalToStore || targetChanged) ? null : existingValues,
-            sensitiveKeys);
+        var mergedConfiguration = change.Values;
 
         if (string.Equals(provider.Metadata.Alias, "frankfurter", StringComparison.OrdinalIgnoreCase) &&
             mergedConfiguration.TryGetValue(FrankfurterExchangeRateProvider.BaseUrlKey, out var baseUrlRaw))
@@ -262,6 +240,11 @@ public class ExchangeRateProvidersApiController(
                 }
 
                 mergedConfiguration[FrankfurterExchangeRateProvider.BaseUrlKey] = normalizedBaseUrl;
+            }
+            else if (ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext).HasValue)
+            {
+                // Blank means the public service. Kept for a store, so that it can choose that over the global address.
+                mergedConfiguration[FrankfurterExchangeRateProvider.BaseUrlKey] = string.Empty;
             }
         }
 
@@ -296,7 +279,7 @@ public class ExchangeRateProvidersApiController(
             return NotFound($"Provider '{alias}' not found.");
         }
 
-        if (await EnsureProviderScopeAllowedAsync(provider.Setting?.StoreId, cancellationToken) is { } forbidden)
+        if (await EnsureProviderScopeAllowedAsync(provider.Setting?.CredentialsStoreId, cancellationToken) is { } forbidden)
         {
             return forbidden;
         }
@@ -361,7 +344,7 @@ public class ExchangeRateProvidersApiController(
     {
         var activeProvider = await providerManager.GetActiveProviderAsync(cancellationToken);
         if (activeProvider != null &&
-            await EnsureProviderScopeAllowedAsync(activeProvider.Setting?.StoreId, cancellationToken) is { } forbidden)
+            await EnsureProviderScopeAllowedAsync(activeProvider.Setting?.CredentialsStoreId, cancellationToken) is { } forbidden)
         {
             return forbidden;
         }
@@ -414,19 +397,11 @@ public class ExchangeRateProvidersApiController(
         CancellationToken cancellationToken)
     {
         var meta = registered.Metadata;
-        Dictionary<string, string>? config = null;
-
-        if (registered.Setting != null && !string.IsNullOrEmpty(registered.Setting.SettingsJson))
-        {
-            var parsed = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(registered.Setting.SettingsJson);
-            var fields = await registered.Provider.GetConfigurationFieldsAsync(cancellationToken);
-            var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
-            config = ProviderSettingsMaskingHelper.MaskSensitiveValues(parsed, sensitiveKeys);
-        }
-
-        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
-        var isStoreOverride = targetStoreId.HasValue && registered.Setting?.StoreId == targetStoreId.Value;
-        var inheritsGlobal = targetStoreId.HasValue && registered.Setting != null && !registered.Setting.StoreId.HasValue;
+        var view = ProviderConfigurationView.Create(
+            registered.Setting,
+            ProviderSettingsMaskingHelper.ParseSettingsAsStrings(registered.Setting?.SettingsJson),
+            await registered.Provider.GetConfigurationFieldsAsync(cancellationToken),
+            storeContext);
 
         return new ExchangeRateProviderDto
         {
@@ -437,10 +412,16 @@ public class ExchangeRateProvidersApiController(
             SupportsHistoricalRates = meta.SupportsHistoricalRates,
             SupportedCurrencies = meta.SupportedCurrencies,
             IsActive = registered.IsActive,
-            IsStoreOverride = isStoreOverride,
-            InheritsGlobal = inheritsGlobal,
+            IsStoreOverride = view.IsStoreOverride,
+            InheritsGlobal = view.InheritsGlobal,
+            UsesGlobalConfiguration = view.UsesGlobalConfiguration,
+            HasUnreadableConfiguration = view.HasUnreadableConfiguration,
+            NeedsSettingsChoice = view.NeedsSettingsChoice,
+            HasGlobalConfiguration = view.HasGlobalConfiguration,
+            GlobalConfigurationKeys = view.GlobalConfigurationKeys,
+            MissingConfigurationFields = view.MissingConfigurationFields,
             LastFetchedAt = registered.Setting?.LastFetchedAt,
-            Configuration = config
+            Configuration = view.Configuration
         };
     }
 

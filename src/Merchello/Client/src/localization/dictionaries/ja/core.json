@@ -288,6 +288,7 @@
     "resend": "再送信",
     "reset": "リセット",
     "resume": "再開",
+    "loadFailedCannotSave": "読み込めなかったため、まだ保存できません。",
     "retry": "再試行",
     "run": "実行",
     "running": "実行中...",

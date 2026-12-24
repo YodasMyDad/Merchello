@@ -4,6 +4,7 @@ using Merchello.Core.Authorization;
 using Merchello.Core.ExchangeRates.Providers;
 using Merchello.Core.ExchangeRates.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Models;
+using Merchello.Core.Fulfilment.Providers;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
@@ -387,7 +388,7 @@ public class ProviderHandoffProposalHandler(
 
         var existingValues = ApplyCredentialCarryOverGuards(
             ProviderSettingsMaskingHelper.ParseSettingsAsStrings(existing?.Configuration),
-            existing?.StoreId,
+            existing,
             combinedInput,
             fields,
             sensitiveKeys,
@@ -478,7 +479,7 @@ public class ProviderHandoffProposalHandler(
         var existing = provider.Configuration;
         var existingValues = ApplyCredentialCarryOverGuards(
             ProviderSettingsMaskingHelper.ParseSettingsAsStrings(existing?.SettingsJson),
-            existing?.StoreId,
+            existing,
             combinedInput,
             fields,
             sensitiveKeys,
@@ -548,7 +549,7 @@ public class ProviderHandoffProposalHandler(
         var existing = provider.Configuration;
         var existingValues = ApplyCredentialCarryOverGuards(
             ProviderSettingsMaskingHelper.ParseSettingsAsStrings(existing?.SettingsJson),
-            existing?.StoreId,
+            existing,
             combinedInput,
             fields,
             sensitiveKeys,
@@ -578,7 +579,17 @@ public class ProviderHandoffProposalHandler(
             UpdateDate = DateTime.UtcNow
         };
 
-        var saved = await mgr.SaveConfigurationAsync(config, ct);
+        FulfilmentProviderConfiguration saved;
+        try
+        {
+            saved = await mgr.SaveConfigurationAsync(config, ct);
+        }
+        catch (FulfilmentAccountInUseException ex)
+        {
+            result.AddErrorMessage(ex.Message);
+            return result;
+        }
+
         result.ResultObject = new
         {
             saved = true,
@@ -627,7 +638,7 @@ public class ProviderHandoffProposalHandler(
 
         var existingValues = ApplyCredentialCarryOverGuards(
             storedValues,
-            provider.Setting?.StoreId,
+            provider.Setting,
             combinedInput,
             fields,
             sensitiveKeys,
@@ -694,7 +705,7 @@ public class ProviderHandoffProposalHandler(
 
         var existingValues = ApplyCredentialCarryOverGuards(
             ProviderSettingsMaskingHelper.ParseSettingsAsStrings(provider.Setting?.SettingsJson),
-            provider.Setting?.StoreId,
+            provider.Setting,
             combinedInput,
             fields,
             sensitiveKeys,
@@ -780,7 +791,7 @@ public class ProviderHandoffProposalHandler(
 
         var existingValues = ApplyCredentialCarryOverGuards(
             ProviderSettingsMaskingHelper.ParseSettingsAsStrings(provider.Setting?.SettingsJson),
-            provider.Setting?.StoreId,
+            provider.Setting,
             combinedInput,
             fields,
             sensitiveKeys,
@@ -841,24 +852,40 @@ public class ProviderHandoffProposalHandler(
     }
 
     /// <summary>
-    /// Applies the backoffice provider controllers' secret-redirection guards: stored credentials are never carried
-    /// into a store override created from a Global row, nor to a changed connection target. When either applies, every
-    /// stored credential must be re-entered and the merge starts from the stored non-credential values only.
-    /// Returns null (with an error on <paramref name="result"/>) when a stored credential was not re-entered.
+    /// Applies the backoffice provider controllers' secret-redirection guards: global settings are never carried into a
+    /// store's own set, nor stored credentials to a changed connection target. In the second case every stored credential
+    /// must be re-entered and the merge starts from the stored non-credential values only.
+    /// Returns null (with an error on <paramref name="result"/>) when something required was not entered.
     /// </summary>
     private Dictionary<string, string>? ApplyCredentialCarryOverGuards(
         Dictionary<string, string> existingValues,
-        Guid? existingStoreId,
+        ProviderConfiguration? existing,
         Dictionary<string, string> incomingValues,
         IReadOnlyList<ProviderConfigurationField> fields,
         HashSet<string> sensitiveKeys,
         CrudResult<object> result)
     {
-        var crossingGlobalToStore = ProviderSettingsMaskingHelper.IsCrossingGlobalToStoreOverride(
-            existingStoreId,
-            serviceProvider.GetService<IStoreContext>());
+        // A store has a complete set of its own or uses the global one. Same rule and same refusal as the provider pages.
+        if (ProviderStoreScopeHelper.ResolveTargetStoreId(serviceProvider.GetService<IStoreContext>()).HasValue)
+        {
+            var hasOwnSet = existing is { StoreId: not null, UsesGlobalConfiguration: false, HasUnreadableConfiguration: false };
+            Dictionary<string, string> ownValues = hasOwnSet ? existingValues : new(StringComparer.OrdinalIgnoreCase);
+            var missing = ProviderCredentialResolver.GetMissingRequiredFields(
+                MergeNonSecretAndSecretValues(ownValues, incomingValues, sensitiveKeys), fields);
+            if (missing.Count > 0)
+            {
+                result.AddErrorMessage(ProviderConfigurationChange.IncompleteMessage(missing));
+                return null;
+            }
+
+            if (!hasOwnSet)
+            {
+                return ownValues;
+            }
+        }
+
         var targetChanged = ProviderSettingsMaskingHelper.HasConnectionTargetChanged(incomingValues, existingValues, fields);
-        if (!crossingGlobalToStore && !targetChanged)
+        if (!targetChanged)
         {
             return existingValues;
         }
@@ -877,10 +904,9 @@ public class ProviderHandoffProposalHandler(
 
         if (notReEntered.Count > 0)
         {
-            var reason = crossingGlobalToStore
-                ? "Cannot inherit global provider credentials into a store override. Please enter credentials for this store."
-                : "Credentials must be re-entered when changing the provider target host or endpoint URL.";
-            result.AddErrorMessage($"{reason} Re-enter: {string.Join(", ", notReEntered)}.");
+            result.AddErrorMessage(
+                "Credentials must be re-entered when changing the provider target host or endpoint URL. " +
+                $"Re-enter: {string.Join(", ", notReEntered)}.");
             return null;
         }
 

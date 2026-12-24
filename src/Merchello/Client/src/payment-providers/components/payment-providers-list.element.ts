@@ -166,6 +166,12 @@ export class MerchelloPaymentProvidersListElement extends UmbElementMixin(LitEle
           break;
         }
 
+        // The first change in a store gives it rows of its own, with new ids. Loading also refreshes the preview.
+        if (!this.#pendingReorderIds && this._configuredProviders.some((p) => p.inheritsGlobal)) {
+          await this._loadProviders();
+          continue;
+        }
+
         // Refresh checkout preview to reflect new order.
         await this._previewElement?.loadPreview();
       }

@@ -306,8 +306,9 @@ public class AuditBatchB24ShippingPricingCarriersAndManagersTests : IClassFixtur
         var scopeProvider = _fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>();
         var multiStoreService = _fixture.GetService<IMerchelloMultiStoreService>();
         var storeContext = _fixture.GetService<IStoreContext>();
-        var serviceScopeFactory = _fixture.GetService<IServiceScopeFactory>();
-        var extensionManager = _fixture.GetService<ExtensionManager>();
+        // Changing the order in a store reads the providers' fields, so every provider must be able to start.
+        var serviceScopeFactory = new StoreProviderHarness(_fixture, StoreProviderHarness.Shipping).ScopeFactory;
+        var extensionManager = new ExtensionManager(serviceScopeFactory);
 
         await multiStoreService.EnsureDefaultStoreExistsAsync();
         var storeB = (await multiStoreService.CreateStoreAsync(new CreateStoreParameters

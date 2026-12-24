@@ -305,7 +305,7 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
     {
         if (_apiClient == null || _settings == null || !_settings.IsValid)
         {
-            return FulfilmentOrderResult.Failed("ShipBob provider not configured");
+            return FulfilmentOrderResult.Refused("ShipBob provider not configured");
         }
 
         try
@@ -315,6 +315,7 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
             _logger.LogDebug("Submitting order {OrderNumber} to ShipBob", request.OrderNumber);
 
             var result = await _apiClient.CreateOrderAsync(shipBobRequest, cancellationToken);
+            var isRefused = result.Error is { StatusCode: 400 or 401 or 403 or 404 or 429 } or { Type: "InvalidBaseUrl" };
 
             if (result.Error?.StatusCode == 422)
             {
@@ -324,7 +325,7 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
                     string.Equals(o.ReferenceId, shipBobRequest.ReferenceId, StringComparison.OrdinalIgnoreCase));
                 if (existingOrder != null && ShipBobOrderMapper.MapStatus(existingOrder, "").MappedStatus == OrderStatus.Cancelled)
                 {
-                    return FulfilmentOrderResult.Failed(
+                    return FulfilmentOrderResult.Refused(
                         "ShipBob already has this order and it was cancelled there. ShipBob does not accept the same order twice.",
                         "OrderCancelledAtProvider");
                 }
@@ -333,6 +334,8 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
                 {
                     result = new ShipBobApiResult<ShipBobOrderResponse> { Success = true, Data = existingOrder };
                 }
+
+                isRefused = existing.Success && existingOrder == null;
             }
 
             if (!result.Success || result.Data == null)
@@ -342,7 +345,7 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
 
                 return FulfilmentOrderResult.Failed(
                     result.Error?.GetDisplayMessage() ?? "Failed to create order",
-                    result.Error?.Type);
+                    result.Error?.Type) with { IsRefused = isRefused };
             }
 
             var response = result.Data;

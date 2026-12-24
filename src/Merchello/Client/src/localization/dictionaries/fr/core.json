@@ -288,6 +288,7 @@
     "resend": "Renvoyer",
     "reset": "Réinitialiser",
     "resume": "Reprendre",
+    "loadFailedCannotSave": "Le chargement a échoué : rien ne peut encore être enregistré.",
     "retry": "Réessayer",
     "run": "Exécuter",
     "running": "Exécution...",

@@ -26,6 +26,7 @@ import { MERCHELLO_SHIPPING_DESTINATION_EXCLUSION_MODAL } from "@shipping/modals
 import { MERCHELLO_SHIPPING_POSTCODE_RULE_MODAL } from "@shipping/modals/shipping-postcode-rule-modal.token.js";
 import { formatCurrency, getCurrencyStep } from "@shared/utils/formatting.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import "@shared/components/load-error.element.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 import "@localization/components/simple-translation-panel.element.js";
 
@@ -49,6 +50,8 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
   @state() private _isLoading = false;
   @state() private _isSaving = false;
   @state() private _errorMessage: string | null = null;
+  @state() private _hasLoadFailed = false;
+  @state() private _warehousesLoadError: string | null = null;
   @state() private _detail: ShippingOptionDetailDto | null = null;
   @state() private _warehouses: WarehouseDto[] = [];
   @state() private _excludedRegions: ShippingDestinationExclusionDto[] = [];
@@ -159,7 +162,8 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
   }
 
   private async _loadWarehouses(): Promise<void> {
-    const { data } = await MerchelloApi.getWarehouses();
+    const { data, error } = await MerchelloApi.getWarehouses();
+    this._warehousesLoadError = error?.message ?? null;
     if (data) {
       this._warehouses = data;
     }
@@ -212,17 +216,17 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
   private async _loadDetailById(optionId: string): Promise<void> {
     this._isLoading = true;
     this._errorMessage = null;
+    this._hasLoadFailed = false;
 
     try {
       const { data, error } = await MerchelloApi.getShippingOption(optionId);
 
-      if (error) {
-        this._errorMessage = error.message;
-        this._isLoading = false;
-        return;
-      }
-
-      if (data) {
+      if (error || !data) {
+        this._errorMessage =
+          error?.message ??
+          localizeTerm(this, "merchelloShipping_failedToLoadOption", "Failed to load shipping option");
+        this._hasLoadFailed = true;
+      } else {
         this._detail = data;
         this._name = data.name ?? "";
         // Only override warehouseId if not pre-set
@@ -252,12 +256,16 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
         err instanceof Error
           ? err.message
           : localizeTerm(this, "merchelloShipping_failedToLoadOption", "Failed to load shipping option");
+      this._hasLoadFailed = true;
     }
 
     this._isLoading = false;
   }
 
   private async _save(): Promise<void> {
+    // Saving a form that never loaded would replace the stored option with defaults.
+    if (this._isLoading || this._hasLoadFailed || this._warehousesLoadError !== null) return;
+
     if (!this._name || !this._warehouseId) {
       this.#notificationContext?.peek("warning", {
         data: {
@@ -1971,11 +1979,20 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
     return html`
       <umb-body-layout headline=${modalHeadline}>
         <div class="form-content">
-          ${this._errorMessage
+          ${this._hasLoadFailed
             ? html`
-                <uui-box>
-                  <div class="error">${this._errorMessage}</div>
-                </uui-box>
+                <merchello-load-error
+                  .message=${this._errorMessage ?? ""}
+                  @retry=${this._loadDetail}
+                ></merchello-load-error>
+              `
+            : nothing}
+          ${this._warehousesLoadError !== null
+            ? html`
+                <merchello-load-error
+                  .message=${this._warehousesLoadError}
+                  @retry=${this._loadWarehouses}
+                ></merchello-load-error>
               `
             : nothing}
 
@@ -1995,8 +2012,12 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
             </div>
           </div>
 
-          ${this._renderTabs()}
-          <div class="tab-content">${this._renderActiveTabContent()}</div>
+          ${this._hasLoadFailed
+            ? nothing
+            : html`
+                ${this._renderTabs()}
+                <div class="tab-content">${this._renderActiveTabContent()}</div>
+              `}
         </div>
 
         <uui-button slot="actions" label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")} look="secondary" @click=${this._close}>
@@ -2007,7 +2028,7 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
           look="primary"
           color="positive"
           label=${submitLabel}
-          ?disabled=${this._isSaving}
+          ?disabled=${this._isSaving || this._hasLoadFailed || this._warehousesLoadError !== null}
           @click=${this._save}>
           ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
           ${submitLabel}

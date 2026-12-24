@@ -288,6 +288,7 @@
     "resend": "Retrimite",
     "reset": "Resetează",
     "resume": "Reia",
+    "loadFailedCannotSave": "Datele nu au putut fi încărcate, așa că încă nu se poate salva nimic.",
     "retry": "Reîncearcă",
     "run": "Rulează",
     "running": "Se rulează...",

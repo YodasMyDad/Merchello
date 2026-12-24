@@ -114,7 +114,8 @@ public class FulfilmentService(
             return result;
         }
 
-        if (IsStaleSubmissionClaim(order, staleCutoffUtc))
+        var wasInterrupted = IsStaleSubmissionClaim(order, staleCutoffUtc);
+        if (wasInterrupted)
         {
             logger.LogWarning(
                 "Recovering stale fulfilment submission claim for order {OrderId} (last updated {DateUpdated:O}, lease {LeaseMinutes}m).",
@@ -336,6 +337,7 @@ public class FulfilmentService(
                         if (providerException != null)
                         {
                             trackedOrder.FulfilmentErrorMessage = providerException.Message;
+                            FulfilmentRefusal.Record(trackedOrder, order, wasInterrupted, isRefused: false);
                             trackedOrder.FulfilmentRetryCount++;
                             trackedOrder.DateUpdated = DateTime.UtcNow;
 
@@ -348,6 +350,7 @@ public class FulfilmentService(
                         {
                             trackedOrder.FulfilmentProviderReference = providerResult.ProviderReference;
                             trackedOrder.FulfilmentSubmittedAt = DateTime.UtcNow;
+                            trackedOrder.ExtendedData.Remove(FulfilmentRefusal.ExtendedDataKey);
                             await RememberOrderAsync(db, trackedOrder, CancellationToken.None);
                             trackedOrder.FulfilmentErrorMessage = isCancelled
                                 ? "Order was cancelled while fulfilment submission was in flight; compensating 3PL cancellation triggered."
@@ -365,6 +368,7 @@ public class FulfilmentService(
                         else
                         {
                             trackedOrder.FulfilmentErrorMessage = providerResult.ErrorMessage ?? "Failed to submit order to fulfilment provider.";
+                            FulfilmentRefusal.Record(trackedOrder, order, wasInterrupted, providerResult.IsRefused);
                             if (!string.IsNullOrWhiteSpace(providerResult.ErrorCode))
                             {
                                 trackedOrder.ExtendedData["Fulfilment:ErrorCode"] = providerResult.ErrorCode;
@@ -1215,6 +1219,7 @@ public class FulfilmentService(
                         {
                             // Never recorded here, already cancelled, or delivered: nothing to undo.
                             changes = [];
+                            await db.SaveChangesAsync(cancellationToken);
                             return foundOrder;
                         }
 
@@ -1369,8 +1374,13 @@ public class FulfilmentService(
         List<Shipment> cancelled = [];
         foreach (var update in updates.Where(update => update.IsCancelled))
         {
-            if (FindProviderShipment(order, update.ProviderShipmentId) is not
-                { Status: ShipmentStatus.Preparing or ShipmentStatus.Shipped } parcel)
+            var parcel = FindProviderShipment(order, update.ProviderShipmentId);
+            if (parcel is { Status: ShipmentStatus.Cancelled })
+            {
+                OrderParcels.MarkCancelledByProvider(parcel);
+            }
+
+            if (parcel is not { Status: ShipmentStatus.Preparing or ShipmentStatus.Shipped })
             {
                 continue;
             }
@@ -1395,6 +1405,7 @@ public class FulfilmentService(
             entry.Property(x => x.Status).IsModified = false;
             entry.Property(x => x.RowVersion).OriginalValue = newVersion;
             entry.Property(x => x.RowVersion).IsModified = false;
+            OrderParcels.MarkCancelledByProvider(parcel);
             cancelled.Add(parcel);
         }
 
@@ -1658,11 +1669,26 @@ public class FulfilmentService(
     /// <inheritdoc />
     public async Task<IReadOnlyList<Order>> GetOrdersForPollingAsync(Guid providerConfigId, CancellationToken cancellationToken = default)
     {
+        // Orders that a store sent before it had its own row point at the global row. A store row that uses the global
+        // settings is the same 3PL account, so it polls those orders too.
+        var globalAccountRow = (await providerManager.GetProvidersAsync(cancellationToken) ?? [])
+            .Select(p => p.Configuration)
+            .FirstOrDefault(c => c is { StoreId: not null, UsesGlobalConfiguration: true } && c.Id == providerConfigId);
+        var globalStoreId = globalAccountRow?.StoreId;
+        var globalKey = globalAccountRow?.ProviderKey.ToLowerInvariant();
+
         using var scope = efCoreScopeProvider.CreateScope();
         var orders = await scope.ExecuteWithContextAsync(async db =>
             await db.Orders
                 .ApplyStoreScope(storeContext, o => o.StoreId)
-                .Where(o => o.FulfilmentProviderConfigurationId == providerConfigId)
+                .Where(o => o.FulfilmentProviderConfigurationId == providerConfigId ||
+                            (globalStoreId != null &&
+                             o.StoreId == globalStoreId &&
+                             db.ProviderConfigurations
+                                 .OfType<FulfilmentProviderConfiguration>()
+                                 .Any(c => c.Id == o.FulfilmentProviderConfigurationId &&
+                                           c.StoreId == null &&
+                                           c.ProviderKey.ToLower() == globalKey)))
                 .Where(o => o.Status == OrderStatus.Processing ||
                             o.Status == OrderStatus.OnHold ||
                             o.Status == OrderStatus.PartiallyShipped ||
@@ -1876,7 +1902,9 @@ public class FulfilmentService(
         var shippingAddress = MapToFulfilmentAddress(invoice?.ShippingAddress);
 
         // Resolve 3PL shipping method via fallback chain
-        var shippingServiceCode = ResolveShippingServiceCode(order, providerConfig.SettingsJson);
+        var shippingServiceCode = ResolveShippingServiceCode(
+            order,
+            providerConfig.SettingsJson ?? providerConfig.GlobalSettingsWithoutSecretsJson);
 
         var isSupplierDirect = string.Equals(
             providerConfig.ProviderKey,

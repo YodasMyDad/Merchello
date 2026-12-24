@@ -335,7 +335,9 @@ public class AuditBatchB33UpgradeHealthAndPermissionsTests : IClassFixture<Servi
                 ProviderKey = "stripe",
                 DisplayName = "Store B Stripe Live",
                 IsEnabled = true,
-                IsTestMode = false
+                IsTestMode = false,
+                // Without credentials of its own, the store would use the global test credentials.
+                SettingsJson = """{"secretKey":"made-up-live-key"}"""
             });
         await _fixture.DbContext.SaveChangesAsync();
 

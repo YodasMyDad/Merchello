@@ -110,17 +110,21 @@ public class PaymentProviderManager(
                         continue;
                     }
 
-                    // Store override wins over global default
-                    var setting = ProviderStoreScopeHelper.SelectEffectiveSetting(settings, metadata.Alias, cacheKey);
+                    var (setting, settingsSource) = await ResolveSettingAsync(
+                        settings, provider, metadata.Alias, cacheKey, cancellationToken);
 
                     try
                     {
                         PaymentProviderConfiguration? configuration = null;
-                        if (setting != null)
+                        if (settingsSource != null)
                         {
-                            var unprotectedJson = UnprotectSettingsJson(setting.Configuration, metadata.Alias);
-                            setting.Configuration = unprotectedJson;
-                            configuration = new PaymentProviderConfiguration(unprotectedJson, setting.IsTestMode);
+                            var unprotectedJson = UnprotectSettingsJson(settingsSource.Configuration, metadata.Alias);
+                            if (setting == settingsSource)
+                            {
+                                setting.Configuration = unprotectedJson;
+                            }
+
+                            configuration = new PaymentProviderConfiguration(unprotectedJson, settingsSource.IsTestMode);
                         }
 
                         await provider.ConfigureAsync(configuration, cancellationToken);
@@ -223,23 +227,29 @@ public class PaymentProviderManager(
     {
         var cacheKey = ProviderStoreScopeHelper.ResolveCacheKey(storeContext);
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var rawSettings = await scope.ExecuteWithContextAsync(async db =>
-            await db.ProviderConfigurations
-                .OfType<PaymentProviderSetting>()
-                .AsNoTracking()
-                .Where(s => s.StoreId == null || (cacheKey != Guid.Empty && s.StoreId == cacheKey))
-                .OrderBy(s => s.SortOrder)
-                .ToListAsync(cancellationToken));
-        scope.Complete();
+        List<PaymentProviderSetting> rawSettings;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            rawSettings = await scope.ExecuteWithContextAsync(async db =>
+                await db.ProviderConfigurations
+                    .OfType<PaymentProviderSetting>()
+                    .AsNoTracking()
+                    .Where(s => s.StoreId == null || (cacheKey != Guid.Empty && s.StoreId == cacheKey))
+                    .OrderBy(s => s.SortOrder)
+                    .ToListAsync(cancellationToken));
+            scope.Complete();
+        }
 
-        var effectiveSettings = rawSettings
-            .GroupBy(s => s.ProviderKey, StringComparer.OrdinalIgnoreCase)
-            .Select(g => ProviderStoreScopeHelper.SelectEffectiveSetting(g.ToList(), g.Key, cacheKey))
-            .Where(s => s != null)
-            .Cast<PaymentProviderSetting>()
-            .OrderBy(s => s.SortOrder)
-            .ToList();
+        List<PaymentProviderSetting> effectiveSettings = [];
+        foreach (var group in rawSettings.GroupBy(s => s.ProviderKey, StringComparer.OrdinalIgnoreCase))
+        {
+            if (await ResolveSettingAsync(group.ToList(), group.Key, cacheKey, cancellationToken) is { } effective)
+            {
+                effectiveSettings.Add(effective);
+            }
+        }
+
+        effectiveSettings = effectiveSettings.OrderBy(s => s.SortOrder).ToList();
 
         foreach (var setting in effectiveSettings)
         {
@@ -247,7 +257,7 @@ public class PaymentProviderManager(
                 setting.Configuration,
                 setting.ProviderAlias,
                 out var decryptionFailed);
-            setting.HasUnreadableConfiguration = decryptionFailed;
+            setting.HasUnreadableConfiguration |= decryptionFailed;
         }
 
         return effectiveSettings;
@@ -260,13 +270,27 @@ public class PaymentProviderManager(
     {
         var cacheKey = ProviderStoreScopeHelper.ResolveCacheKey(storeContext);
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var setting = await scope.ExecuteWithContextAsync(async db =>
-            await db.ProviderConfigurations
-                .OfType<PaymentProviderSetting>()
-                .AsNoTracking()
-                .FirstOrDefaultAsync(s => s.Id == id, cancellationToken));
-        scope.Complete();
+        PaymentProviderSetting? setting;
+        List<PaymentProviderSetting> rows;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            (setting, rows) = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var row = await db.ProviderConfigurations
+                    .OfType<PaymentProviderSetting>()
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
+                List<PaymentProviderSetting> globalRows = row?.StoreId != null
+                    ? await db.ProviderConfigurations
+                        .OfType<PaymentProviderSetting>()
+                        .AsNoTracking()
+                        .Where(s => s.StoreId == null && s.ProviderKey == row.ProviderKey)
+                        .ToListAsync(cancellationToken)
+                    : [];
+                return (row, globalRows);
+            });
+            scope.Complete();
+        }
 
         if (setting == null)
         {
@@ -279,11 +303,13 @@ public class PaymentProviderManager(
             return null;
         }
 
+        await ResolveSettingAsync([setting, .. rows], setting.ProviderKey, cacheKey, cancellationToken);
+
         setting.Configuration = TryUnprotectSettingsJson(
             setting.Configuration,
             setting.ProviderAlias,
             out var decryptionFailed);
-        setting.HasUnreadableConfiguration = decryptionFailed;
+        setting.HasUnreadableConfiguration |= decryptionFailed;
         return setting;
     }
 
@@ -296,10 +322,10 @@ public class PaymentProviderManager(
 
         // Validate the provider alias exists
         var providers = await GetAvailableProvidersAsync(cancellationToken);
-        var providerExists = providers.Any(p =>
+        var provider = providers.FirstOrDefault(p =>
             string.Equals(p.Metadata.Alias, setting.ProviderAlias, StringComparison.OrdinalIgnoreCase));
 
-        if (!providerExists)
+        if (provider == null)
         {
             result.Messages.Add(new ResultMessage
             {
@@ -324,25 +350,55 @@ public class PaymentProviderManager(
             return result;
         }
 
+        var requestedId = setting.Id;
         var preserveExistingConfiguration = setting.PreserveExistingConfiguration ||
                                             (setting.HasUnreadableConfiguration && plaintextConfiguration == null);
-        var protectedConfiguration = preserveExistingConfiguration
-            ? null
-            : ProtectSettingsJson(plaintextConfiguration);
+        var usesGlobalConfiguration = setting.UsesGlobalConfiguration && string.IsNullOrWhiteSpace(plaintextConfiguration);
         var ambientTargetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
         var targetStoreId = ambientTargetStoreId ?? setting.StoreId;
+        var rowWriter = await CreateRowWriterAsync(targetStoreId, cancellationToken);
+
+        if (targetStoreId.HasValue && !preserveExistingConfiguration)
+        {
+            var values = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(plaintextConfiguration);
+            var fields = (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken)).ToList();
+            var missing = ProviderCredentialResolver.HasOwnValues(values, fields)
+                ? ProviderCredentialResolver.GetMissingRequiredFields(values, fields)
+                : [];
+            if (missing.Count > 0)
+            {
+                result.Messages.Add(new ResultMessage
+                {
+                    Message = ProviderConfigurationChange.IncompleteMessage(missing),
+                    ResultMessageType = ResultMessageType.Error
+                });
+                return result;
+            }
+        }
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+            await ProviderRowWriter.WriteAsync<bool>(scope, async db =>
             {
+                var isGlobalEnabled = await ProviderRowWriter.GetGlobalSwitchAsync<PaymentProviderSetting>(
+                    db, targetStoreId, setting.ProviderKey, cancellationToken);
                 var existing = await db.ProviderConfigurations
                     .OfType<PaymentProviderSetting>()
-                    .FirstOrDefaultAsync(s => s.Id == setting.Id, cancellationToken);
+                    .FirstOrDefaultAsync(s => s.Id == requestedId, cancellationToken);
 
                 if (existing != null && existing.StoreId != targetStoreId)
                 {
                     var inheritedMethodSettingsJson = existing.MethodSettingsJson;
+                    if (!existing.StoreId.HasValue &&
+                        !string.IsNullOrWhiteSpace(plaintextConfiguration) &&
+                        plaintextConfiguration == TryUnprotectSettingsJson(existing.Configuration, existing.ProviderAlias, out _))
+                    {
+                        // The caller sent back the global settings it had loaded. The store keeps using them; it never
+                        // gets a copy.
+                        plaintextConfiguration = null;
+                        usesGlobalConfiguration = true;
+                    }
+
                     existing = await db.ProviderConfigurations
                         .OfType<PaymentProviderSetting>()
                         .FirstOrDefaultAsync(
@@ -363,14 +419,23 @@ public class PaymentProviderManager(
                 {
                     existing.DisplayName = setting.DisplayName;
                     existing.IsEnabled = setting.IsEnabled;
-                    existing.IsTestMode = setting.IsTestMode;
                     existing.IsVaultingEnabled = setting.IsVaultingEnabled;
-                    if (!preserveExistingConfiguration)
+                    if (!setting.KeepsSettingsInUse)
                     {
-                        existing.Configuration = protectedConfiguration;
+                        existing.IsTestMode = setting.IsTestMode;
+                        if (usesGlobalConfiguration)
+                        {
+                            rowWriter.UseGlobal(existing);
+                        }
+                        else if (!preserveExistingConfiguration)
+                        {
+                            rowWriter.SetSettings(existing, plaintextConfiguration, isNewRow: false);
+                        }
                     }
+
                     existing.SortOrder = setting.SortOrder;
                     existing.DateUpdated = DateTime.UtcNow;
+                    rowWriter.SetEnabled(existing, setting.IsEnabled, isGlobalEnabled);
                     result.ResultObject = existing;
                 }
                 else
@@ -390,16 +455,15 @@ public class PaymentProviderManager(
                     }
 
                     setting.StoreId = targetStoreId;
-                    setting.Configuration = preserveExistingConfiguration
-                        ? ProtectSettingsJson(plaintextConfiguration)
-                        : protectedConfiguration;
+                    rowWriter.SetSettings(setting, plaintextConfiguration, isNewRow: true);
                     setting.DateCreated = DateTime.UtcNow;
                     setting.DateUpdated = DateTime.UtcNow;
+                    rowWriter.SetEnabled(setting, setting.IsEnabled, isGlobalEnabled);
                     db.ProviderConfigurations.Add(setting);
                     result.ResultObject = setting;
                 }
 
-                await db.SaveChangesAsync(cancellationToken);
+                await ProviderRowWriter.SaveAsync(db, cancellationToken);
                 return true;
             });
             scope.Complete();
@@ -477,10 +541,11 @@ public class PaymentProviderManager(
     {
         var result = new CrudResult<bool>();
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        var rowWriter = await CreateRowWriterAsync(targetStoreId, cancellationToken);
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+            await ProviderRowWriter.WriteAsync<bool>(scope, async db =>
             {
                 var setting = await db.ProviderConfigurations
                     .OfType<PaymentProviderSetting>()
@@ -507,38 +572,24 @@ public class PaymentProviderManager(
                             s => s.StoreId == targetStoreId && s.ProviderKey == setting.ProviderKey,
                             cancellationToken);
 
-                    if (existingOverride != null)
+                    if (existingOverride == null)
                     {
-                        existingOverride.IsEnabled = enabled;
-                        existingOverride.DateUpdated = DateTime.UtcNow;
+                        existingOverride = CreateStoreRow(setting, targetStoreId.Value, rowWriter);
+                        db.ProviderConfigurations.Add(existingOverride);
                     }
-                    else
-                    {
-                        db.ProviderConfigurations.Add(new PaymentProviderSetting
-                        {
-                            Id = GuidExtensions.NewSequentialGuid,
-                            StoreId = targetStoreId,
-                            ProviderKey = setting.ProviderKey,
-                            DisplayName = setting.DisplayName,
-                            IsEnabled = enabled,
-                            IsTestMode = setting.IsTestMode,
-                            IsVaultingEnabled = setting.IsVaultingEnabled,
-                            // Never clone global credentials into a store shadow or override row.
-                            Configuration = null,
-                            MethodSettingsJson = setting.MethodSettingsJson,
-                            SortOrder = setting.SortOrder,
-                            DateCreated = DateTime.UtcNow,
-                            DateUpdated = DateTime.UtcNow
-                        });
-                    }
+
+                    rowWriter.SetEnabled(existingOverride, enabled, setting.IsEnabled);
+                    existingOverride.DateUpdated = DateTime.UtcNow;
                 }
                 else
                 {
-                    setting.IsEnabled = enabled;
+                    var isGlobalEnabled = await ProviderRowWriter.GetGlobalSwitchAsync<PaymentProviderSetting>(
+                        db, setting.StoreId, setting.ProviderKey, cancellationToken);
+                    rowWriter.SetEnabled(setting, enabled, isGlobalEnabled);
                     setting.DateUpdated = DateTime.UtcNow;
                 }
 
-                await db.SaveChangesAsync(cancellationToken);
+                await ProviderRowWriter.SaveAsync(db, cancellationToken);
                 result.ResultObject = true;
 
                 logger.LogInformation(
@@ -563,6 +614,7 @@ public class PaymentProviderManager(
     {
         var result = new CrudResult<bool>();
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        var rowWriter = await CreateRowWriterAsync(targetStoreId, cancellationToken);
         var idList = orderedIds
             .Where(id => id != Guid.Empty)
             .Distinct()
@@ -582,11 +634,12 @@ public class PaymentProviderManager(
         {
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+                await ProviderRowWriter.WriteAsync<bool>(scope, async db =>
                 {
                     var settings = await db.ProviderConfigurations
                         .OfType<PaymentProviderSetting>()
-                        .Where(s => idList.Contains(s.Id) && s.StoreId == targetStoreId)
+                        .Where(s => idList.Contains(s.Id) &&
+                                    (s.StoreId == targetStoreId || (targetStoreId.HasValue && s.StoreId == null)))
                         .ToListAsync(cancellationToken);
 
                     if (settings.Count == 0)
@@ -599,6 +652,15 @@ public class PaymentProviderManager(
                         return false;
                     }
 
+                    // A store keeps its own order. Never change the order of the rows it shares with other stores.
+                    var storeRowsByKey = targetStoreId.HasValue
+                        ? (await db.ProviderConfigurations
+                            .OfType<PaymentProviderSetting>()
+                            .Where(s => s.StoreId == targetStoreId)
+                            .ToListAsync(cancellationToken))
+                            .ToDictionary(s => s.ProviderKey, StringComparer.OrdinalIgnoreCase)
+                        : [];
+
                     var settingsById = settings.ToDictionary(s => s.Id);
                     var now = DateTime.UtcNow;
 
@@ -609,11 +671,23 @@ public class PaymentProviderManager(
                             continue;
                         }
 
+                        if (targetStoreId.HasValue && !setting.StoreId.HasValue)
+                        {
+                            if (!storeRowsByKey.TryGetValue(setting.ProviderKey, out var storeRow))
+                            {
+                                storeRow = CreateStoreRow(setting, targetStoreId.Value, rowWriter);
+                                db.ProviderConfigurations.Add(storeRow);
+                                storeRowsByKey[setting.ProviderKey] = storeRow;
+                            }
+
+                            setting = storeRow;
+                        }
+
                         setting.SortOrder = i;
                         setting.DateUpdated = now;
                     }
 
-                    await db.SaveChangesAsync(cancellationToken);
+                    await ProviderRowWriter.SaveAsync(db, cancellationToken);
                     result.ResultObject = true;
                     return true;
                 });
@@ -740,6 +814,15 @@ public class PaymentProviderManager(
         }
     }
 
+    private Task<ProviderRowWriter> CreateRowWriterAsync(Guid? targetStoreId, CancellationToken cancellationToken) =>
+        ProviderRowWriter.CreateAsync(
+            targetStoreId,
+            async () => (await GetAvailableProvidersAsync(cancellationToken)).Select(p =>
+                (p.Metadata.Alias, ProviderCredentialResolver.IsBuiltIn(p.Provider), (Func<CancellationToken, ValueTask<IEnumerable<ProviderConfigurationField>>>)p.Provider.GetConfigurationFieldsAsync)),
+            ProtectSettingsJson,
+            json => UnprotectSettingsJson(json, "store row")!,
+            cancellationToken);
+
     private string? ProtectSettingsJson(string? settingsJson)
     {
         if (string.IsNullOrWhiteSpace(settingsJson) || providerSettingsProtector == null)
@@ -750,6 +833,46 @@ public class PaymentProviderManager(
         return providerSettingsProtector.IsProtected(settingsJson)
             ? settingsJson
             : providerSettingsProtector.Protect(settingsJson);
+    }
+
+    private async Task<PaymentProviderSetting?> ResolveSettingAsync(
+        IReadOnlyCollection<PaymentProviderSetting> rows,
+        string providerAlias,
+        Guid cacheKey,
+        CancellationToken cancellationToken)
+    {
+        var provider = cacheKey == Guid.Empty
+            ? null
+            : (await GetAvailableProvidersAsync(cancellationToken)).FirstOrDefault(p =>
+                string.Equals(p.Metadata.Alias, providerAlias, StringComparison.OrdinalIgnoreCase));
+        var (setting, _) = await ResolveSettingAsync(rows, provider?.Provider, providerAlias, cacheKey, cancellationToken);
+        return setting;
+    }
+
+    private async Task<(PaymentProviderSetting? Setting, PaymentProviderSetting? SettingsSource)> ResolveSettingAsync(
+        IReadOnlyCollection<PaymentProviderSetting> rows,
+        IPaymentProvider? provider,
+        string providerAlias,
+        Guid cacheKey,
+        CancellationToken cancellationToken)
+    {
+        var (setting, settingsSource) = await ProviderCredentialResolver.ResolveAsync(
+            rows,
+            providerAlias,
+            cacheKey,
+            ct => provider?.GetConfigurationFieldsAsync(ct) ?? new ValueTask<IEnumerable<ProviderConfigurationField>>([]),
+            json => UnprotectSettingsJson(json, providerAlias)!,
+            followsGlobalSwitch: true,
+            cancellationToken,
+            runsWithoutReadableSettings: true,
+            isBuiltIn: ProviderCredentialResolver.IsBuiltIn(provider));
+        if (setting != null && settingsSource != null)
+        {
+            // Test mode belongs to the credentials: test keys never run in live mode, or live keys in test mode.
+            setting.IsTestMode = settingsSource.IsTestMode;
+        }
+
+        return (setting, settingsSource);
     }
 
     internal static string? ValidateTestModeKeyConsistency(
@@ -1383,12 +1506,13 @@ public class PaymentProviderManager(
         }
 
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        var rowWriter = await CreateRowWriterAsync(targetStoreId, cancellationToken);
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+            await ProviderRowWriter.WriteAsync<bool>(scope, async db =>
             {
                 var setting = await ResolveWritableProviderSettingForMethodMutationAsync(
-                    db, providerSettingId, targetStoreId, cancellationToken);
+                    db, providerSettingId, targetStoreId, rowWriter, cancellationToken);
 
                 if (setting == null)
                 {
@@ -1423,7 +1547,7 @@ public class PaymentProviderManager(
 
                 setting.SetMethodSettings(methodSettings);
                 setting.DateUpdated = DateTime.UtcNow;
-                await db.SaveChangesAsync(cancellationToken);
+                await ProviderRowWriter.SaveAsync(db, cancellationToken);
                 return true;
             });
             scope.Complete();
@@ -1479,12 +1603,13 @@ public class PaymentProviderManager(
         }
 
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        var rowWriter = await CreateRowWriterAsync(targetStoreId, cancellationToken);
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+            await ProviderRowWriter.WriteAsync<bool>(scope, async db =>
             {
                 var setting = await ResolveWritableProviderSettingForMethodMutationAsync(
-                    db, providerSettingId, targetStoreId, cancellationToken);
+                    db, providerSettingId, targetStoreId, rowWriter, cancellationToken);
 
                 if (setting == null)
                 {
@@ -1615,7 +1740,7 @@ public class PaymentProviderManager(
 
                 setting.SetMethodSettings(methodSettings);
                 setting.DateUpdated = DateTime.UtcNow;
-                await db.SaveChangesAsync(cancellationToken);
+                await ProviderRowWriter.SaveAsync(db, cancellationToken);
                 return true;
             });
             scope.Complete();
@@ -1690,14 +1815,15 @@ public class PaymentProviderManager(
         }
 
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        var rowWriter = await CreateRowWriterAsync(targetStoreId, cancellationToken);
         try
         {
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+                await ProviderRowWriter.WriteAsync<bool>(scope, async db =>
                 {
                     var trackedSetting = await ResolveWritableProviderSettingForMethodMutationAsync(
-                        db, providerSettingId, targetStoreId, cancellationToken);
+                        db, providerSettingId, targetStoreId, rowWriter, cancellationToken);
 
                     if (trackedSetting == null)
                     {
@@ -1749,7 +1875,7 @@ public class PaymentProviderManager(
 
                     trackedSetting.SetMethodSettings(methodSettings);
                     trackedSetting.DateUpdated = now;
-                    await db.SaveChangesAsync(cancellationToken);
+                    await ProviderRowWriter.SaveAsync(db, cancellationToken);
                     result.ResultObject = true;
                     return true;
                 });
@@ -1784,6 +1910,7 @@ public class PaymentProviderManager(
         MerchelloDbContext db,
         Guid providerSettingId,
         Guid? targetStoreId,
+        ProviderRowWriter rowWriter,
         CancellationToken cancellationToken)
     {
         var setting = await db.ProviderConfigurations
@@ -1813,31 +1940,42 @@ public class PaymentProviderManager(
 
             if (existingOverride != null)
             {
+                rowWriter.RecordSettingsInUse(existingOverride);
                 return existingOverride;
             }
 
-            var now = DateTime.UtcNow;
-            var clonedOverride = new PaymentProviderSetting
-            {
-                Id = GuidExtensions.NewSequentialGuid,
-                StoreId = targetStoreId,
-                ProviderKey = setting.ProviderKey,
-                DisplayName = setting.DisplayName,
-                IsEnabled = setting.IsEnabled,
-                IsTestMode = setting.IsTestMode,
-                IsVaultingEnabled = setting.IsVaultingEnabled,
-                // Never clone global credentials into a store shadow or override row.
-                SettingsJson = null,
-                MethodSettingsJson = setting.MethodSettingsJson,
-                SortOrder = setting.SortOrder,
-                CreateDate = now,
-                UpdateDate = now
-            };
+            var clonedOverride = CreateStoreRow(setting, targetStoreId.Value, rowWriter);
             db.ProviderConfigurations.Add(clonedOverride);
             return clonedOverride;
         }
 
+        rowWriter.RecordSettingsInUse(setting);
         return setting;
+    }
+
+    /// <summary>
+    /// A store row for a provider the store shares. It has no credentials and no on/off choice of its own: the store keeps
+    /// using the global credentials, and stays on or off as it is.
+    /// </summary>
+    private static PaymentProviderSetting CreateStoreRow(PaymentProviderSetting global, Guid storeId, ProviderRowWriter rowWriter)
+    {
+        var now = DateTime.UtcNow;
+        var row = new PaymentProviderSetting
+        {
+            Id = GuidExtensions.NewSequentialGuid,
+            StoreId = storeId,
+            ProviderKey = global.ProviderKey,
+            DisplayName = global.DisplayName,
+            IsEnabled = rowWriter.IsNewRowEnabled(global),
+            IsTestMode = global.IsTestMode,
+            IsVaultingEnabled = global.IsVaultingEnabled,
+            MethodSettingsJson = global.MethodSettingsJson,
+            SortOrder = global.SortOrder,
+            CreateDate = now,
+            UpdateDate = now
+        };
+        rowWriter.UseGlobal(row);
+        return row;
     }
 
     /// <inheritdoc />

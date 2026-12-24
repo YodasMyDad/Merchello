@@ -13,6 +13,7 @@ import type {
 } from "@mcp/modals/mcp-provider-handoff-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
+import "@shared/components/load-error.element.js";
 import { localizeTerm, lookupLocalizedTerm } from "@localization/utils/localize.js";
 
 interface ParsedHandoffMetadata {
@@ -354,7 +355,13 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
             ? html`<div class="loading-center"><uui-loader></uui-loader></div>`
             : nothing}
 
-          ${this._errorMessage
+          ${this._errorMessage && !this._isLoading && !proposal
+            ? html`
+                <merchello-load-error .message=${this._errorMessage} @retry=${this._loadProposal}></merchello-load-error>
+              `
+            : nothing}
+
+          ${this._errorMessage && proposal
             ? html`
                 <div class="error-banner" role="alert">
                   <uui-icon name="icon-alert"></uui-icon>

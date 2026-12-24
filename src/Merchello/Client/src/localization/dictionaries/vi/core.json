@@ -288,6 +288,7 @@
     "resend": "Gửi lại",
     "reset": "Đặt lại",
     "resume": "Tiếp tục",
+    "loadFailedCannotSave": "Không thể tải dữ liệu nên chưa thể lưu.",
     "retry": "Thử lại",
     "run": "Chạy",
     "running": "Đang chạy...",

@@ -1890,7 +1890,7 @@ export const MerchelloApi = {
     apiPut<{ message: string }>(`review-providers/${alias}/activate`),
 
   /** Save encrypted settings for a review provider */
-  saveReviewProviderSettings: (alias: string, settings: { configuration: Record<string, string> }) =>
+  saveReviewProviderSettings: (alias: string, settings: { configuration?: Record<string, string>; useGlobalConfiguration?: boolean }) =>
     apiPut<{ message: string }>(`review-providers/${alias}/settings`, settings),
 
   /** Test review provider connectivity */

@@ -288,6 +288,7 @@
     "resend": "Opnieuw verzenden",
     "reset": "Herstellen",
     "resume": "Hervatten",
+    "loadFailedCannotSave": "Dit kon niet worden geladen, dus er kan nog niets worden opgeslagen.",
     "retry": "Opnieuw proberen",
     "run": "Uitvoeren",
     "running": "Uitvoeren...",

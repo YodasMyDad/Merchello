@@ -288,6 +288,7 @@
     "resend": "Send på nytt",
     "reset": "Tilbakestill",
     "resume": "Gjenoppta",
+    "loadFailedCannotSave": "Dette kunne ikke lastes inn, så ingenting kan lagres ennå.",
     "retry": "Prøv på nytt",
     "run": "Kjør",
     "running": "Kjører...",

@@ -288,6 +288,7 @@
     "resend": "Ailanfon",
     "reset": "Ailosod",
     "resume": "Ailddechrau",
+    "loadFailedCannotSave": "Nid oedd modd llwytho hwn, felly ni ellir cadw dim eto.",
     "retry": "Rhoi cynnig arall arni",
     "run": "Rhedeg",
     "running": "Wrthi'n rhedeg...",

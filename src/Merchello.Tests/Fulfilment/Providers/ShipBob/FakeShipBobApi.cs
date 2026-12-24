@@ -107,6 +107,10 @@ internal sealed class FakeShipBobApi : HttpMessageHandler, IHttpClientFactory
     public void Respond(HttpMethod method, string path, object? json, HttpStatusCode status = HttpStatusCode.OK) =>
         _responses.Add((method, BasePath + path, () => Json(json, status)));
 
+    /// <summary>The call is received, but no answer comes back.</summary>
+    public void LoseAnswer(HttpMethod method, string path, Exception exception) =>
+        _responses.Add((method, BasePath + path, () => throw exception));
+
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var path = request.RequestUri!.PathAndQuery;

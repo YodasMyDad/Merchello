@@ -288,6 +288,7 @@
     "resend": "Wyślij ponownie",
     "reset": "Resetuj",
     "resume": "Wznów",
+    "loadFailedCannotSave": "Nie udało się wczytać danych, więc nie można jeszcze niczego zapisać.",
     "retry": "Ponów",
     "run": "Uruchom",
     "running": "Uruchamianie...",

@@ -305,7 +305,7 @@ public class SavedPaymentMethodService(
                 requireEnabled: false,
                 cancellationToken);
             effectiveStoreIdByProvider[providerAlias] = registeredProvider?.Setting != null
-                ? (true, registeredProvider.Setting.StoreId)
+                ? (true, registeredProvider.Setting.CredentialsStoreId)
                 : (false, null);
         }
 
@@ -483,7 +483,7 @@ public class SavedPaymentMethodService(
             confirmResult,
             parameters.IpAddress,
             parameters.SetAsDefault);
-        StampStoreScope(savedMethod, registeredProvider.Setting?.StoreId);
+        StampStoreScope(savedMethod, registeredProvider.Setting?.CredentialsStoreId);
 
         // Save to database
         return await SavePaymentMethodAsync(savedMethod, parameters.SetAsDefault, cancellationToken);
@@ -501,7 +501,7 @@ public class SavedPaymentMethodService(
         var registeredProvider = await providerManager.GetProviderAsync(
             parameters.ProviderAlias, requireEnabled: false, cancellationToken);
         var savedMethod = factory.CreateFromCheckout(parameters);
-        StampStoreScope(savedMethod, registeredProvider?.Setting?.StoreId);
+        StampStoreScope(savedMethod, registeredProvider?.Setting?.CredentialsStoreId);
         return await SavePaymentMethodAsync(savedMethod, parameters.SetAsDefault, cancellationToken);
     }
 
@@ -818,13 +818,13 @@ public class SavedPaymentMethodService(
             }
             else if (!isLegacyStoreScope &&
                      registeredProvider.Setting != null &&
-                     registeredProvider.Setting.StoreId != savedMethod.StoreId)
+                     registeredProvider.Setting.CredentialsStoreId != savedMethod.StoreId)
             {
                 logger.LogWarning(
                     "Skipping remote revocation for vaulted method {MethodId} ({Provider}): active provider setting scope {ProviderStoreId} does not match method scope {MethodStoreId}. Removing local record.",
                     savedMethod.Id,
                     savedMethod.ProviderAlias,
-                    registeredProvider.Setting.StoreId,
+                    registeredProvider.Setting.CredentialsStoreId,
                     savedMethod.StoreId);
                 result.AddWarningMessage(
                     $"Vaulted payment method store configuration no longer matches active provider '{savedMethod.ProviderAlias}'; remote token could not be revoked.");
@@ -1019,7 +1019,7 @@ public class SavedPaymentMethodService(
 
         // Stamped rows are strictly bound to their provider store scope. A legacy row (scope unknown) is let through to
         // the gateway under the invoice store's effective setting and adopted into that scope only if the charge succeeds.
-        var providerSettingStoreId = registeredProvider.Setting.StoreId;
+        var providerSettingStoreId = registeredProvider.Setting.CredentialsStoreId;
         var isLegacyStoreScope = IsLegacyStoreScope(savedMethod);
         if (!isLegacyStoreScope && savedMethod.StoreId != providerSettingStoreId)
         {

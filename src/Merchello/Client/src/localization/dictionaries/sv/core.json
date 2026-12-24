@@ -288,6 +288,7 @@
     "resend": "Skicka igen",
     "reset": "Återställ",
     "resume": "Återuppta",
+    "loadFailedCannotSave": "Detta kunde inte läsas in, så inget kan sparas ännu.",
     "retry": "Försök igen",
     "run": "Kör",
     "running": "Kör...",

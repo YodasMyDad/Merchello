@@ -5,6 +5,7 @@ using Merchello.Core.Mcp.Security;
 using Merchello.Core.Mcp.Services.Interfaces;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Search.Providers.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shipping.Providers.Interfaces;
 using Merchello.Core.Tax.Providers.Interfaces;
@@ -136,6 +137,7 @@ public class McpProviderInspectorService(IServiceProvider serviceProvider) : IMc
     {
         var cat = NormalizeCategory(category);
         var protector = serviceProvider.GetService<IProviderSettingsProtector>();
+        var storeContext = serviceProvider.GetService<IStoreContext>();
         var result = new Dictionary<string, object>(StringComparer.Ordinal);
 
         if (cat is "all" or "payment")
@@ -146,16 +148,18 @@ public class McpProviderInspectorService(IServiceProvider serviceProvider) : IMc
             foreach (var p in list.Where(x => x.Setting != null))
             {
                 var fields = (await p.Provider.GetConfigurationFieldsAsync(ct)).ToList();
-                var masked = ParseAndMaskSettings(p.Setting!.SettingsJson, fields, protector);
+                var settings = CreateSettingsView(p.Setting!, fields, protector, storeContext);
                 items.Add(new
                 {
-                    id = p.Setting.Id,
+                    id = p.Setting!.Id,
                     alias = p.Metadata.Alias,
                     displayName = p.DisplayName,
                     isEnabled = p.IsEnabled,
                     isTestMode = p.Setting.IsTestMode,
                     sortOrder = p.SortOrder,
-                    configuration = masked
+                    usesGlobalSettings = settings.UsesGlobal,
+                    globalSettingKeys = settings.GlobalKeys,
+                    configuration = settings.Values
                 });
             }
             result["payment"] = items;
@@ -169,15 +173,17 @@ public class McpProviderInspectorService(IServiceProvider serviceProvider) : IMc
             foreach (var p in list.Where(x => x.Configuration != null))
             {
                 var fields = (await p.Provider.GetConfigurationFieldsAsync(ct)).ToList();
-                var masked = ParseAndMaskSettings(p.Configuration!.SettingsJson, fields, protector);
+                var settings = CreateSettingsView(p.Configuration!, fields, protector, storeContext);
                 items.Add(new
                 {
-                    id = p.Configuration.Id,
+                    id = p.Configuration!.Id,
                     alias = p.Metadata.Key,
                     displayName = p.DisplayName,
                     isEnabled = p.IsEnabled,
                     sortOrder = p.SortOrder,
-                    configuration = masked
+                    usesGlobalSettings = settings.UsesGlobal,
+                    globalSettingKeys = settings.GlobalKeys,
+                    configuration = settings.Values
                 });
             }
             result["shipping"] = items;
@@ -191,14 +197,16 @@ public class McpProviderInspectorService(IServiceProvider serviceProvider) : IMc
             foreach (var p in list.Where(x => x.Setting != null))
             {
                 var fields = (await p.Provider.GetConfigurationFieldsAsync(ct)).ToList();
-                var masked = ParseAndMaskSettings(p.Setting!.SettingsJson, fields, protector);
+                var settings = CreateSettingsView(p.Setting!, fields, protector, storeContext);
                 items.Add(new
                 {
-                    id = p.Setting.Id,
+                    id = p.Setting!.Id,
                     alias = p.Metadata.Alias,
                     displayName = p.Metadata.DisplayName,
                     isActive = p.IsActive,
-                    configuration = masked
+                    usesGlobalSettings = settings.UsesGlobal,
+                    globalSettingKeys = settings.GlobalKeys,
+                    configuration = settings.Values
                 });
             }
             result["tax"] = items;
@@ -212,14 +220,16 @@ public class McpProviderInspectorService(IServiceProvider serviceProvider) : IMc
             foreach (var p in list.Where(x => x.Configuration != null))
             {
                 var fields = (await p.Provider.GetConfigurationFieldsAsync(ct)).ToList();
-                var masked = ParseAndMaskSettings(p.Configuration!.SettingsJson, fields, protector);
+                var settings = CreateSettingsView(p.Configuration!, fields, protector, storeContext);
                 items.Add(new
                 {
-                    id = p.Configuration.Id,
+                    id = p.Configuration!.Id,
                     alias = p.Metadata.Key,
                     displayName = p.DisplayName,
                     isEnabled = p.IsEnabled,
-                    configuration = masked
+                    usesGlobalSettings = settings.UsesGlobal,
+                    globalSettingKeys = settings.GlobalKeys,
+                    configuration = settings.Values
                 });
             }
             result["fulfilment"] = items;
@@ -233,14 +243,16 @@ public class McpProviderInspectorService(IServiceProvider serviceProvider) : IMc
             foreach (var p in list.Where(x => x.Setting != null))
             {
                 var fields = (await p.Provider.GetConfigurationFieldsAsync(ct)).ToList();
-                var masked = ParseAndMaskSettings(p.Setting!.SettingsJson, fields, protector);
+                var settings = CreateSettingsView(p.Setting!, fields, protector, storeContext);
                 items.Add(new
                 {
-                    id = p.Setting.Id,
+                    id = p.Setting!.Id,
                     alias = p.Metadata.Alias,
                     displayName = p.Metadata.DisplayName,
                     isActive = p.IsActive,
-                    configuration = masked
+                    usesGlobalSettings = settings.UsesGlobal,
+                    globalSettingKeys = settings.GlobalKeys,
+                    configuration = settings.Values
                 });
             }
             result["exchangeRate"] = items;
@@ -254,14 +266,16 @@ public class McpProviderInspectorService(IServiceProvider serviceProvider) : IMc
             foreach (var p in list.Where(x => x.Setting != null))
             {
                 var fields = (await p.Provider.GetConfigurationFieldsAsync(ct)).ToList();
-                var masked = ParseAndMaskSettings(p.Setting!.SettingsJson, fields, protector);
+                var settings = CreateSettingsView(p.Setting!, fields, protector, storeContext);
                 items.Add(new
                 {
-                    id = p.Setting.Id,
+                    id = p.Setting!.Id,
                     alias = p.Metadata.Alias,
                     displayName = p.Metadata.DisplayName,
                     isActive = p.IsActive,
-                    configuration = masked
+                    usesGlobalSettings = settings.UsesGlobal,
+                    globalSettingKeys = settings.GlobalKeys,
+                    configuration = settings.Values
                 });
             }
             result["addressLookup"] = items;
@@ -291,6 +305,8 @@ public class McpProviderInspectorService(IServiceProvider serviceProvider) : IMc
                         : val;
                 }
 
+                // Search has no store settings: every store shares these values.
+                var isGlobalHidden = ProviderConfigurationView.HidesGlobalValues(storeContext);
                 items.Add(new
                 {
                     alias = p.Key,
@@ -298,7 +314,11 @@ public class McpProviderInspectorService(IServiceProvider serviceProvider) : IMc
                     isActive = p.IsActive,
                     supportsFacets = p.SupportsFacets,
                     supportsSuggestions = p.SupportsSuggestions,
-                    configuration = masked
+                    usesGlobalSettings = isGlobalHidden,
+                    globalSettingKeys = isGlobalHidden
+                        ? masked.Where(kvp => !string.IsNullOrWhiteSpace(kvp.Value)).Select(kvp => kvp.Key).ToList()
+                        : [],
+                    configuration = isGlobalHidden ? [] : masked
                 });
             }
             result["search"] = items;
@@ -467,35 +487,24 @@ public class McpProviderInspectorService(IServiceProvider serviceProvider) : IMc
         return (true, details, fieldList, null);
     }
 
-    private static Dictionary<string, string> ParseAndMaskSettings(
-        string? rawSettingsJson,
+    /// <summary>
+    /// The settings a tool may show, by the same rule as the backoffice: in a store that uses the global settings, only
+    /// the names of the filled-in fields.
+    /// </summary>
+    private static (bool UsesGlobal, List<string> GlobalKeys, Dictionary<string, string> Values) CreateSettingsView(
+        ProviderConfiguration setting,
         IReadOnlyList<ProviderConfigurationField> fields,
-        IProviderSettingsProtector? protector)
+        IProviderSettingsProtector? protector,
+        IStoreContext? storeContext)
     {
-        if (string.IsNullOrWhiteSpace(rawSettingsJson))
-        {
-            return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        }
-
-        var json = rawSettingsJson;
-        if (protector != null && protector.IsProtected(json))
-        {
-            try
-            {
-                json = protector.Unprotect(json);
-            }
-            catch
-            {
-                // If decryption fails in a test/migrated context, return empty rather than leaking raw ciphertext
-                return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            }
-        }
-
-        var parsed = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(json);
-        var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
+        var view = ProviderConfigurationView.Create(
+            setting,
+            ReadSettings(setting.SettingsJson, protector),
+            fields,
+            storeContext);
+        var masked = view.Configuration ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         // Defense-in-depth: also mask any key whose name looks sensitive OR whose value matches a secret pattern
-        var masked = ProviderSettingsMaskingHelper.MaskSensitiveValues(parsed, sensitiveKeys);
         foreach (var key in masked.Keys.ToList())
         {
             var val = masked[key];
@@ -510,7 +519,30 @@ public class McpProviderInspectorService(IServiceProvider serviceProvider) : IMc
             }
         }
 
-        return masked;
+        return (view.UsesGlobalConfiguration, view.UsesGlobalConfiguration ? view.GlobalConfigurationKeys : [], masked);
+    }
+
+    private static Dictionary<string, string> ReadSettings(string? settingsJson, IProviderSettingsProtector? protector)
+    {
+        if (string.IsNullOrWhiteSpace(settingsJson))
+        {
+            return [];
+        }
+
+        if (protector != null && protector.IsProtected(settingsJson))
+        {
+            try
+            {
+                settingsJson = protector.Unprotect(settingsJson);
+            }
+            catch
+            {
+                // If decryption fails in a test/migrated context, return empty rather than leaking raw ciphertext
+                return [];
+            }
+        }
+
+        return ProviderSettingsMaskingHelper.ParseSettingsAsStrings(settingsJson);
     }
 
     internal static bool LooksLikeSensitiveKeyName(string key) =>

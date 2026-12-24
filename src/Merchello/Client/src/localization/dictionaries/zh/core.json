@@ -288,6 +288,7 @@
     "resend": "重新发送",
     "reset": "重置",
     "resume": "恢复",
+    "loadFailedCannotSave": "无法加载数据，因此暂时无法保存。",
     "retry": "重试",
     "run": "运行",
     "running": "正在运行...",

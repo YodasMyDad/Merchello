@@ -30,6 +30,7 @@ Fulfilment providers connect Merchello to 3PLs and WMS platforms for post-order 
 Always create `HttpClient` per operation via `IHttpClientFactory` and attach auth headers on `HttpRequestMessage` — **never** cache `httpClientFactory.CreateClient()` in a field on a cached provider instance (defeats DNS rotation/pooling and races on `DefaultRequestHeaders`).
 
 ```csharp
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -74,6 +75,8 @@ public class AcmeFulfilmentProvider(IHttpClientFactory httpClientFactory) : Fulf
             using var req = CreateRequest(HttpMethod.Post, "https://api.acme-wms.com/orders");
             req.Content = JsonContent.Create(MapToApiOrder(request));
             using var res = await client.SendAsync(req, ct);
+            if (res.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                return FulfilmentOrderResult.Refused($"3PL refused order: {(int)res.StatusCode}"); // certainly not received
             if (!res.IsSuccessStatusCode)
                 return FulfilmentOrderResult.Failed($"3PL rejected order: {await res.Content.ReadAsStringAsync(ct)}");
             var created = await res.Content.ReadFromJsonAsync<ApiOrderResponse>(ct);
@@ -160,6 +163,7 @@ public override async Task<FulfilmentWebhookResult> ProcessWebhookAsync(HttpRequ
 - **Forgetting to override `ValidateWebhookAsync()` when `SupportsWebhooks = true`:** The base default returns `false`, rejecting all webhooks with `401`/`400`.
 - **Not resetting `request.Body.Position = 0` (or omitting `leaveOpen: true`)** in `ValidateWebhookAsync()`: leaves an empty stream for `ProcessWebhookAsync()`.
 - **Throwing from `SubmitOrderAsync()`:** Catch errors and return `FulfilmentOrderResult.Failed(msg)` so `FulfilmentRetryJob` schedules retries.
+- **Using `Failed` for everything:** Return `FulfilmentOrderResult.Refused(msg)` when the 3PL certainly does not have the order (wrong credentials, invalid request). Use `Failed(msg)` after a timeout, a lost connection or a 5xx, and when a later call was refused (for example for the label), because the order may have arrived. Merchello does not read the error text. A store cannot change its 3PL account while an order may still be at the old one.
 - **Caching `HttpClient` in a field:** Call `httpClientFactory.CreateClient(...)` per request.
 - **Forgetting Advanced Mode or Warehouse assignment:** Provider won't receive orders until both are configured.
 

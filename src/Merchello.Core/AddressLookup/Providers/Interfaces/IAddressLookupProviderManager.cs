@@ -39,6 +39,11 @@ public interface IAddressLookupProviderManager
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Removes the current store's own settings for a provider, so that the store uses the global ones.
+    /// </summary>
+    Task<bool> UseGlobalSettingsAsync(string alias, CancellationToken cancellationToken = default) => Task.FromResult(false);
+
+    /// <summary>
     /// Clears cached provider instances so subsequent reads reload settings from the database.
     /// </summary>
     void RefreshCache() { }

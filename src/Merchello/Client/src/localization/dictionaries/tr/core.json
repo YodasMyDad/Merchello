@@ -288,6 +288,7 @@
     "resend": "Tekrar gönder",
     "reset": "Sıfırla",
     "resume": "Devam ettir",
+    "loadFailedCannotSave": "Veriler yüklenemediği için henüz hiçbir şey kaydedilemez.",
     "retry": "Tekrar dene",
     "run": "Çalıştır",
     "running": "Çalıştırılıyor...",

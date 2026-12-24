@@ -288,6 +288,7 @@
     "resend": "Resend",
     "reset": "Reset",
     "resume": "Resume",
+    "loadFailedCannotSave": "This could not be loaded, so nothing can be saved yet.",
     "retry": "Retry",
     "run": "Run",
     "running": "Running...",

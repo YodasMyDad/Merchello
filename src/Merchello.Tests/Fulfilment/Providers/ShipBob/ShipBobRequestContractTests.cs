@@ -77,6 +77,41 @@ public class ShipBobRequestContractTests
         result.ErrorMessage.ShouldNotBeNull().ShouldContain("Postal code is invalid");
     }
 
+    // A store may only leave the account when ShipBob certainly does not have its failed orders.
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest, true)]
+    [InlineData(HttpStatusCode.Unauthorized, true)]
+    [InlineData(HttpStatusCode.Forbidden, true)]
+    [InlineData(HttpStatusCode.TooManyRequests, true)]
+    [InlineData(HttpStatusCode.RequestTimeout, false)]
+    [InlineData(HttpStatusCode.Conflict, false)]
+    [InlineData(HttpStatusCode.InternalServerError, false)]
+    [InlineData(HttpStatusCode.GatewayTimeout, false)]
+    public async Task SubmitOrder_Failed_SaysWhetherShipBobCanHaveTheOrder(HttpStatusCode status, bool isRefused)
+    {
+        _api.Respond(HttpMethod.Post, "/order", new { message = "No" }, status);
+        using var provider = await _api.CreateProviderAsync();
+
+        var result = await provider.SubmitOrderAsync(CreateOrder());
+
+        result.Success.ShouldBeFalse();
+        result.IsRefused.ShouldBe(isRefused);
+    }
+
+    [Theory]
+    [InlineData(typeof(HttpRequestException))]
+    [InlineData(typeof(TaskCanceledException))]
+    public async Task SubmitOrder_WithoutAnAnswer_MayHaveArrived(Type exception)
+    {
+        _api.LoseAnswer(HttpMethod.Post, "/order", (Exception)Activator.CreateInstance(exception)!);
+        using var provider = await _api.CreateProviderAsync();
+
+        var result = await provider.SubmitOrderAsync(CreateOrder());
+
+        result.Success.ShouldBeFalse();
+        result.IsRefused.ShouldBeFalse();
+    }
+
     [Fact]
     public async Task CancelOrder_SkipsParcelsThatAreAlreadyCancelled()
     {

@@ -288,6 +288,7 @@
     "resend": "重新傳送",
     "reset": "重設",
     "resume": "恢復",
+    "loadFailedCannotSave": "無法載入資料，因此目前無法儲存。",
     "retry": "重試",
     "run": "執行",
     "running": "執行中...",

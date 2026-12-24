@@ -288,6 +288,7 @@
     "resend": "Znovu odeslat",
     "reset": "Resetovat",
     "resume": "Obnovit",
+    "loadFailedCannotSave": "Údaje se nepodařilo načíst, proto zatím nelze nic uložit.",
     "retry": "Opakovat",
     "run": "Spustit",
     "running": "Probíhá...",

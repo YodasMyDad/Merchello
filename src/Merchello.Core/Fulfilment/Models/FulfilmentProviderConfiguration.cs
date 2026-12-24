@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations.Schema;
 using Merchello.Core.Shared.Providers;
 
 namespace Merchello.Core.Fulfilment.Models;
@@ -12,4 +13,10 @@ public class FulfilmentProviderConfiguration : ProviderConfiguration
     /// </summary>
     public InventorySyncMode InventorySyncMode { get; set; } = InventorySyncMode.Full;
 
+    /// <summary>
+    /// The global settings without their secrets, on a store row that uses them. The shipping method mapping of an order
+    /// needs them. Set by the provider manager; not stored.
+    /// </summary>
+    [NotMapped]
+    internal string? GlobalSettingsWithoutSecretsJson { get; set; }
 }

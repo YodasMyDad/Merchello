@@ -1,4 +1,6 @@
-export interface ExchangeRateProviderDto {
+import type { ProviderSettingsScopeDto } from "@shared/types/provider-settings-scope.types.js";
+
+export interface ExchangeRateProviderDto extends ProviderSettingsScopeDto {
   alias: string;
   displayName: string;
   icon?: string;
@@ -6,8 +8,6 @@ export interface ExchangeRateProviderDto {
   supportsHistoricalRates: boolean;
   supportedCurrencies: string[];
   isActive: boolean;
-  isStoreOverride?: boolean;
-  inheritsGlobal?: boolean;
   lastFetchedAt?: string;
   configuration?: Record<string, string>;
 }
@@ -42,5 +42,7 @@ export interface ExchangeRateSnapshotDto {
 }
 
 export interface SaveExchangeRateProviderSettingsDto {
-  configuration: Record<string, string>;
+  configuration?: Record<string, string>;
+  /** In a store: true to use the global settings, false to use the values sent with this request */
+  useGlobalConfiguration?: boolean;
 }

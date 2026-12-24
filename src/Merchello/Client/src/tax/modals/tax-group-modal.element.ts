@@ -12,6 +12,7 @@ import { MerchelloApi } from "@api/merchello-api.js";
 import type { TaxGroupRateDto } from "@tax/types/tax.types.js";
 import { formatNumber } from "@shared/utils/formatting.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import "@shared/components/load-error.element.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-tax-group-modal")
@@ -25,6 +26,7 @@ export class MerchelloTaxGroupModalElement extends UmbModalBaseElement<
   @state() private _errors: Record<string, string> = {};
   @state() private _rates: TaxGroupRateDto[] = [];
   @state() private _isLoadingRates: boolean = false;
+  @state() private _hasRatesLoadFailed = false;
   @state() private _isDeletingRate: string | null = null;
 
   #modalManager?: UmbModalManagerContext;
@@ -59,16 +61,12 @@ export class MerchelloTaxGroupModalElement extends UmbModalBaseElement<
     if (!taxGroupId) return;
 
     this._isLoadingRates = true;
+    this._hasRatesLoadFailed = false;
     const { data, error } = await MerchelloApi.getTaxGroupRates(taxGroupId);
     this._isLoadingRates = false;
 
     if (error) {
-      this.#notificationContext?.peek("danger", {
-        data: {
-          headline: localizeTerm(this, "merchelloStatus_error", "Error"),
-          message: localizeTerm(this, "merchelloTax_failedToLoadTaxRates", "Failed to load tax rates"),
-        },
-      });
+      this._hasRatesLoadFailed = true;
       return;
     }
 
@@ -106,6 +104,8 @@ export class MerchelloTaxGroupModalElement extends UmbModalBaseElement<
   }
 
   private async _handleSave(): Promise<void> {
+    if (this._hasRatesLoadFailed) return;
+
     if (!this._validate()) return;
 
     this._isSaving = true;
@@ -265,6 +265,13 @@ export class MerchelloTaxGroupModalElement extends UmbModalBaseElement<
 
         ${this._isLoadingRates
           ? html`<uui-loader-bar></uui-loader-bar>`
+          : this._hasRatesLoadFailed
+          ? html`
+              <merchello-load-error
+                .message=${localizeTerm(this, "merchelloTax_failedToLoadTaxRates", "Failed to load tax rates")}
+                @retry=${this._loadRates}
+              ></merchello-load-error>
+            `
           : this._rates.length === 0
             ? html`
                 <div class="empty-rates">
@@ -422,7 +429,7 @@ export class MerchelloTaxGroupModalElement extends UmbModalBaseElement<
             label=${saveLabel}
             look="primary"
             color="positive"
-            ?disabled=${this._isSaving}
+            ?disabled=${this._isSaving || this._hasRatesLoadFailed}
             @click=${this._handleSave}>
             ${this._isSaving ? savingLabel : saveLabel}
           </uui-button>

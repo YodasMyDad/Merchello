@@ -48,7 +48,7 @@ public class SimulatePaymentWebhookMcpTool(
         }
 
         if (await McpGlobalProviderScopeGuard.EnsureAllowedAsync(
-                provider.Setting.StoreId,
+                provider.Setting.CredentialsStoreId,
                 context,
                 storeContext,
                 multiStoreService,

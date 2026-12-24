@@ -288,6 +288,7 @@
     "resend": "Reenviar",
     "reset": "Restablecer",
     "resume": "Reanudar",
+    "loadFailedCannotSave": "No se han podido cargar los datos, así que todavía no se puede guardar nada.",
     "retry": "Reintentar",
     "run": "Ejecutar",
     "running": "Ejecutando...",

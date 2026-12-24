@@ -9,6 +9,7 @@ import type {
   ShippingDestinationExclusionModalData,
   ShippingDestinationExclusionModalValue,
 } from "@shipping/modals/shipping-destination-exclusion-modal.token.js";
+import "@shared/components/load-error.element.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 interface CountryOption {
@@ -28,6 +29,8 @@ export class MerchelloShippingDestinationExclusionModalElement extends UmbModalB
 > {
   @state() private _isSaving = false;
   @state() private _isLoadingCountries = true;
+  @state() private _countriesLoadError: string | null = null;
+  @state() private _regionsLoadError: string | null = null;
   @state() private _isLoadingRegions = false;
   @state() private _countryCode = "";
   @state() private _regionCode = "";
@@ -61,12 +64,14 @@ export class MerchelloShippingDestinationExclusionModalElement extends UmbModalB
     this._isLoadingCountries = true;
 
     if (this.data?.warehouseId) {
-      const { data } = await MerchelloApi.getAvailableDestinationsForWarehouse(this.data.warehouseId);
+      const { data, error } = await MerchelloApi.getAvailableDestinationsForWarehouse(this.data.warehouseId);
+      this._countriesLoadError = error?.message ?? null;
       if (data) {
         this._countries = data;
       }
     } else {
-      const { data } = await MerchelloApi.getCountries();
+      const { data, error } = await MerchelloApi.getCountries();
+      this._countriesLoadError = error?.message ?? null;
       if (data) {
         this._countries = data;
       }
@@ -78,14 +83,17 @@ export class MerchelloShippingDestinationExclusionModalElement extends UmbModalB
   private async _loadRegions(countryCode: string): Promise<void> {
     this._isLoadingRegions = true;
     this._regions = [];
+    this._regionsLoadError = null;
 
     if (this.data?.warehouseId) {
-      const { data } = await MerchelloApi.getAvailableRegionsForWarehouse(this.data.warehouseId, countryCode);
+      const { data, error } = await MerchelloApi.getAvailableRegionsForWarehouse(this.data.warehouseId, countryCode);
+      this._regionsLoadError = error?.message ?? null;
       if (data) {
         this._regions = data;
       }
     } else {
-      const { data } = await MerchelloApi.getLocalityRegions(countryCode);
+      const { data, error } = await MerchelloApi.getLocalityRegions(countryCode);
+      this._regionsLoadError = error?.message ?? null;
       if (data) {
         this._regions = data;
       }
@@ -99,6 +107,7 @@ export class MerchelloShippingDestinationExclusionModalElement extends UmbModalB
     this._countryCode = value;
     this._regionCode = "";
     this._regions = [];
+    this._regionsLoadError = null;
 
     if (value) {
       this._loadRegions(value);
@@ -156,7 +165,20 @@ export class MerchelloShippingDestinationExclusionModalElement extends UmbModalB
     return options;
   }
 
+  private get _loadError(): string | null {
+    return this._countriesLoadError ?? this._regionsLoadError;
+  }
+
+  private async _retryLoad(): Promise<void> {
+    await Promise.all([
+      this._countriesLoadError !== null ? this._loadCountries() : undefined,
+      this._regionsLoadError !== null ? this._loadRegions(this._countryCode) : undefined,
+    ]);
+  }
+
   private async _save(): Promise<void> {
+    if (this._loadError !== null) return;
+
     if (!this._countryCode) {
       this.#notificationContext?.peek("warning", {
         data: {
@@ -196,6 +218,10 @@ export class MerchelloShippingDestinationExclusionModalElement extends UmbModalB
     return html`
       <umb-body-layout headline=${modalHeadline}>
         <div class="form-content">
+          ${this._loadError !== null
+            ? html`<merchello-load-error .message=${this._loadError} @retry=${this._retryLoad}></merchello-load-error>`
+            : nothing}
+
           <div class="info-box">
             <uui-icon name="icon-alert"></uui-icon>
             <span>${localizeTerm(this, "merchelloShipping_destinationExclusionInfo", "Excluded destinations will not see this shipping option during basket estimate or checkout.")}</span>
@@ -255,7 +281,7 @@ export class MerchelloShippingDestinationExclusionModalElement extends UmbModalB
             look="primary"
             color="positive"
             label=${submitLabel}
-            ?disabled=${this._isSaving || !this._countryCode}
+            ?disabled=${this._isSaving || this._loadError !== null || !this._countryCode}
             @click=${this._save}
           >
             ${submitLabel}

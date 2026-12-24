@@ -3,6 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const getReviewProviderFieldsMock = vi.fn();
 const saveReviewProviderSettingsMock = vi.fn();
 
+vi.mock("@umbraco-cms/backoffice/element-api", () => ({
+  UmbElementMixin: (base: new (...args: never[]) => HTMLElement) => base,
+}));
+
 vi.mock("@umbraco-cms/backoffice/modal", async () => {
   const { LitElement } = await import("@umbraco-cms/backoffice/external/lit");
   return {

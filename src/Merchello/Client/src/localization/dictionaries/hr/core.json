@@ -288,6 +288,7 @@
     "resend": "Ponovno pošalji",
     "reset": "Ponovno postavi",
     "resume": "Nastavi",
+    "loadFailedCannotSave": "Podaci se nisu mogli učitati, pa se još ništa ne može spremiti.",
     "retry": "Pokušaj ponovno",
     "run": "Pokreni",
     "running": "Pokretanje...",

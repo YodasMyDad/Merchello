@@ -7,6 +7,8 @@ using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Email.Models;
 using Merchello.Core.ExchangeRates.Providers.Interfaces;
+using Merchello.Core.Fulfilment.Models;
+using Merchello.Core.Fulfilment.Providers;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Reviews.Providers.Interfaces;
@@ -987,6 +989,7 @@ public class MerchelloMultiStoreService(
     {
         var store = await GetStoreByIdAsync(storeId, ct);
         var storeKey = store?.StoreKey ?? Constants.MultiStore.DefaultStoreKey;
+        var storeRowSwitches = await GetStoreRowSwitchesAsync(storeId, ct);
 
         using var scope = efCoreScopeProvider.CreateScope();
         var overrides = await scope.ExecuteWithContextAsync(async db =>
@@ -1031,7 +1034,8 @@ public class MerchelloMultiStoreService(
                         HasStoreOverride = overrideRow != null,
                         GlobalConfigurationId = globalRow?.Id,
                         StoreOverrideConfigurationId = overrideRow?.Id,
-                        EffectiveIsEnabled = effective?.IsEnabled ?? false,
+                        EffectiveIsEnabled = effective != null &&
+                            storeRowSwitches.GetValueOrDefault(effective.Id, effective.IsEnabled),
                         StoreWebhookPath = webhookPath
                     };
                 })
@@ -1057,6 +1061,13 @@ public class MerchelloMultiStoreService(
             return result;
         }
 
+        if (string.Equals(providerType, ProviderConfigurationTypes.Fulfilment, StringComparison.OrdinalIgnoreCase) &&
+            serviceProvider?.GetService<IFulfilmentProviderManager>() is { } fulfilmentProviders &&
+            serviceProvider.GetService<IStoreContext>() is { } storeContext)
+        {
+            return await RevertFulfilmentOverrideAsync(fulfilmentProviders, storeContext, storeId, providerKey, ct);
+        }
+
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             var removed = await scope.ExecuteWriteWithContextAsync(async db =>
@@ -1069,6 +1080,7 @@ public class MerchelloMultiStoreService(
 
                 if (matches.Count == 0)
                 {
+                    result.AddErrorMessage("No store-specific override found for this provider.");
                     return false;
                 }
 
@@ -1079,7 +1091,6 @@ public class MerchelloMultiStoreService(
 
             if (!removed)
             {
-                result.AddErrorMessage("No store-specific override found for this provider.");
                 return result;
             }
 
@@ -1090,6 +1101,90 @@ public class MerchelloMultiStoreService(
         await InvalidateStoreCachesAsync(storeId, ct);
         result.ResultObject = true;
         return result;
+    }
+
+    /// <summary>
+    /// Removes a fulfilment override through its manager, which keeps the store's orders at the account that holds them.
+    /// </summary>
+    private async Task<CrudResult<bool>> RevertFulfilmentOverrideAsync(
+        IFulfilmentProviderManager fulfilmentProviders,
+        IStoreContext storeContext,
+        Guid storeId,
+        string providerKey,
+        CancellationToken ct)
+    {
+        var result = new CrudResult<bool>();
+        Guid? overrideId;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            overrideId = await scope.ExecuteWithContextAsync(async db =>
+                await db.ProviderConfigurations
+                    .OfType<FulfilmentProviderConfiguration>()
+                    .Where(c => c.StoreId == storeId && c.ProviderKey == providerKey)
+                    .Select(c => (Guid?)c.Id)
+                    .FirstOrDefaultAsync(ct));
+            scope.Complete();
+        }
+
+        var isRemoved = false;
+        if (overrideId.HasValue)
+        {
+            using var storeScope = storeContext.BeginScope(storeId, storeKey: null, isDefaultStore: false, isMultiStoreActive: true);
+            try
+            {
+                isRemoved = await fulfilmentProviders.DeleteConfigurationAsync(overrideId.Value, ct);
+            }
+            catch (FulfilmentAccountInUseException ex)
+            {
+                result.AddErrorMessage(ex.Message);
+                return result;
+            }
+        }
+
+        if (!isRemoved)
+        {
+            result.AddErrorMessage("No store-specific override found for this provider.");
+            return result;
+        }
+
+        await InvalidateStoreCachesAsync(storeId, ct);
+        result.ResultObject = true;
+        return result;
+    }
+
+    /// <summary>
+    /// Whether the store's own rows are really on, as the provider managers see it: a row can follow the switch of the
+    /// global one. Rows of kinds with one active provider are not listed.
+    /// </summary>
+    private async Task<Dictionary<Guid, bool>> GetStoreRowSwitchesAsync(Guid storeId, CancellationToken ct)
+    {
+        if (serviceProvider?.GetService<IStoreContext>() is not { } storeContext)
+        {
+            return [];
+        }
+
+        using var storeScope = storeContext.BeginScope(storeId, storeKey: null, isDefaultStore: false, isMultiStoreActive: true);
+        List<ProviderConfiguration?> rows = [];
+        if (serviceProvider.GetService<IPaymentProviderManager>() is { } payments)
+        {
+            rows.AddRange((await payments.GetAvailableProvidersAsync(ct) ?? []).Select(p => p.Setting));
+        }
+
+        if (serviceProvider.GetService<IShippingProviderManager>() is { } shipping)
+        {
+            rows.AddRange((await shipping.GetProvidersAsync(ct) ?? []).Select(p => p.Configuration));
+        }
+
+        if (serviceProvider.GetService<IFulfilmentProviderManager>() is { } fulfilment)
+        {
+            rows.AddRange((await fulfilment.GetProvidersAsync(ct) ?? []).Select(p => p.Configuration));
+        }
+
+        return rows
+            .OfType<ProviderConfiguration>()
+            .Where(r => r.StoreId == storeId)
+            .DistinctBy(r => r.Id)
+            .ToDictionary(r => r.Id, r => r.IsEnabled);
     }
 
     private async Task RefreshProviderManagerCacheAsync(string providerType, CancellationToken ct)
