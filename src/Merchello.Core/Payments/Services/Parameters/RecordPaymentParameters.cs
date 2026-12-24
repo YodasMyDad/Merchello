@@ -31,6 +31,12 @@ public class RecordPaymentParameters
     public string? OriginalTransactionId { get; init; }
 
     /// <summary>
+    /// Optional reference the gateway's webhooks use for this payment, when that is not <see cref="TransactionId"/>.
+    /// Two charges with different references are always recorded as two payments.
+    /// </summary>
+    public string? GatewayReference { get; init; }
+
+    /// <summary>
     /// Optional idempotency key to deduplicate payment records.
     /// </summary>
     public string? IdempotencyKey { get; init; }
@@ -113,6 +119,11 @@ public class RecordPaymentParameters
     /// before notifications fire (e.g., so subscription provisioning can read first-time vaulted payment tokens).
     /// </summary>
     public PaymentResult? PaymentResult { get; init; }
+
+    /// <summary>
+    /// Refunds of this payment that already exist at the gateway. They are recorded right after it.
+    /// </summary>
+    public IReadOnlyList<WebhookRefundEntry>? Refunds { get; init; }
 
     /// <summary>
     /// Money a gateway took is always recorded, even when the invoice was cancelled in the meantime, so most callers

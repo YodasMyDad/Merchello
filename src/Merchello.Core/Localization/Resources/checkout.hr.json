@@ -380,6 +380,7 @@
   "checkout.paymentInFlight": "Vaše prethodno plaćanje još se obrađuje, stoga nemojte platiti ponovno. Poslat ćemo vam e-poštu čim bude potvrđeno. Ako to potraje dulje od 15 minuta, možete se vratiti ovamo i platiti na drugi način.",
   "checkout.paymentUnconfirmed": "Vaše prethodno plaćanje još se obrađuje i još nije potvrđeno. Poslat ćemo vam e-poštu čim bude. Ako ste sigurni da nije prošlo, možete platiti na drugi način.",
   "checkout.paymentAlreadyReceived": "Već smo primili uplatu za ovu narudžbu, stoga nemojte platiti ponovno. Obratite nam se i riješit ćemo to za vas.",
+  "checkout.paymentNeedsCheck": "Ne možemo utvrditi je li vaša ranija uplata prošla, stoga nemojte platiti ponovno. Obratite nam se i provjerit ćemo to za vas.",
   "checkout.tooManyPaymentAttempts": "Previše pokušaja plaćanja. Pričekajte trenutak i pokušajte ponovno.",
   "checkout.basketEmptyOrCompleted": "Vaša je košarica prazna ili je ova narudžba već dovršena.",
   "checkout.paymentTakingLong": "Vaše plaćanje traje dulje nego inače. Ako se prozor za plaćanje zatvorio ili se ništa ne događa, možete se vratiti na narudžbu.",

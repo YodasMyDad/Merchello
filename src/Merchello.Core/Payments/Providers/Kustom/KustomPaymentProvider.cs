@@ -357,11 +357,15 @@ public class KustomPaymentProvider(
             if (request.InvoiceId != Guid.Empty)
             {
                 var returnedRef = order.MerchantReference1;
-                if (string.IsNullOrWhiteSpace(returnedRef) ||
-                    (!string.Equals(returnedRef, request.InvoiceId.ToString("N"), StringComparison.OrdinalIgnoreCase) &&
-                     !string.Equals(returnedRef, request.InvoiceId.ToString("D"), StringComparison.OrdinalIgnoreCase)))
+                if (string.IsNullOrWhiteSpace(returnedRef))
                 {
-                    return PaymentResult.Failed("Kustom order merchant_reference1 is missing or does not match the requested invoice.", "invoice_mismatch");
+                    return PaymentMismatch.CreateWithoutReference(order.Status?.Trim().ToUpperInvariant() is "CANCELLED" or "EXPIRED" or "CHECKOUT_INCOMPLETE", orderId);
+                }
+
+                if (!string.Equals(returnedRef, request.InvoiceId.ToString("N"), StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(returnedRef, request.InvoiceId.ToString("D"), StringComparison.OrdinalIgnoreCase))
+                {
+                    return PaymentResult.Failed("Kustom order merchant_reference1 does not match the requested invoice.", "invoice_mismatch");
                 }
             }
 
@@ -371,7 +375,11 @@ public class KustomPaymentProvider(
                 if (string.IsNullOrWhiteSpace(currency) ||
                     !string.Equals(currency, request.CurrencyCode.Trim(), StringComparison.OrdinalIgnoreCase))
                 {
-                    return PaymentResult.Failed($"Kustom order currency ({currency ?? "missing"}) does not match expected currency ({request.CurrencyCode}).", "currency_mismatch");
+                    return PaymentMismatch.Create(
+                        order.Status?.Trim().ToUpperInvariant() is "AUTHORIZED" or "CHECKOUT_COMPLETE" or "PART_CAPTURED" or "CAPTURED",
+                        $"Kustom order currency ({currency ?? "missing"}) does not match expected currency ({request.CurrencyCode}).",
+                        "currency_mismatch",
+                        orderId);
                 }
             }
 
@@ -397,7 +405,7 @@ public class KustomPaymentProvider(
             {
                 if (string.Equals(order.FraudStatus, "REJECTED", StringComparison.OrdinalIgnoreCase))
                 {
-                    return PaymentResult.Failed("Kustom rejected the order.", "fraud_rejected");
+                    return PaymentResult.Declined("Kustom rejected the order.", "fraud_rejected");
                 }
 
                 if (string.Equals(order.FraudStatus, "PENDING", StringComparison.OrdinalIgnoreCase))

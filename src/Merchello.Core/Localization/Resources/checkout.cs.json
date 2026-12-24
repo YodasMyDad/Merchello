@@ -380,6 +380,7 @@
   "checkout.paymentInFlight": "Vaše předchozí platba se stále zpracovává, proto prosím neplaťte znovu. Jakmile bude potvrzena, pošleme vám e-mail. Pokud to potrvá déle než 15 minut, můžete se sem vrátit a zaplatit jiným způsobem.",
   "checkout.paymentUnconfirmed": "Vaše předchozí platba se stále zpracovává a zatím nebyla potvrzena. Jakmile bude, pošleme vám e-mail. Pokud víte jistě, že neproběhla, můžete zaplatit jiným způsobem.",
   "checkout.paymentAlreadyReceived": "Platbu za tuto objednávku jsme již přijali, proto prosím neplaťte znovu. Kontaktujte nás a vyřešíme to za vás.",
+  "checkout.paymentNeedsCheck": "Nemůžeme zjistit, zda vaše předchozí platba proběhla, proto prosím neplaťte znovu. Kontaktujte nás a ověříme to za vás.",
   "checkout.tooManyPaymentAttempts": "Příliš mnoho pokusů o platbu. Chvíli počkejte a zkuste to znovu.",
   "checkout.basketEmptyOrCompleted": "Váš košík je prázdný nebo už byla tato objednávka dokončena.",
   "checkout.paymentTakingLong": "Vaše platba trvá déle než obvykle. Pokud se platební okno zavřelo nebo se nic neděje, můžete se vrátit k objednávce.",

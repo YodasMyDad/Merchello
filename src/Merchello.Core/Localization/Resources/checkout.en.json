@@ -380,6 +380,7 @@
   "checkout.paymentInFlight": "Your earlier payment is still being processed, so please don't pay again. We'll email you as soon as it's confirmed. If that takes longer than 15 minutes, you can come back here and pay another way.",
   "checkout.paymentUnconfirmed": "Your earlier payment is still being processed and hasn't been confirmed yet. We'll email you as soon as it is. If you're sure it didn't go through, you can pay another way.",
   "checkout.paymentAlreadyReceived": "We've already received a payment for this order, so please don't pay again. Contact us and we'll sort it out for you.",
+  "checkout.paymentNeedsCheck": "We can't tell whether your earlier payment went through, so please don't pay again. Contact us and we'll check it for you.",
   "checkout.tooManyPaymentAttempts": "Too many payment attempts. Please wait a moment and try again.",
   "checkout.basketEmptyOrCompleted": "Your basket is empty, or this order has already been completed.",
   "checkout.paymentTakingLong": "Your payment is taking longer than usual. If the payment window has closed or nothing is happening, you can go back to your order.",

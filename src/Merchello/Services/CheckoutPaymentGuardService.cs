@@ -10,6 +10,7 @@ using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers;
+using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Products.Services.Interfaces;
@@ -258,7 +259,8 @@ public class CheckoutPaymentGuardService(
             return "This invoice has been charged back and cannot accept new payments.";
         }
 
-        if (statusDetails.Status == InvoicePaymentStatus.Paid &&
+        if (PaymentService.WasPaidInFull(statusDetails, invoice.Total) ||
+            statusDetails.Status == InvoicePaymentStatus.Paid &&
             (invoice.Total > 0m || (invoice.Payments?.Any(p => p.PaymentSuccess) == true)))
         {
             return "This invoice has already been paid.";

@@ -7,7 +7,7 @@ import type {
   PaymentHostApi,
 } from "../types/payment-adapter.types.js";
 import {
-  fetchWithTimeout,
+  postCharge,
   formatFixedSdkAmount,
   getCurrencyDecimalPlaces,
   getCustomerContext,
@@ -367,33 +367,24 @@ async function submitLocalPaymentNonce(
   try {
     const vault = getVaultSettings();
     const consentCtx = getCustomerContext();
-    const response = await fetchWithTimeout("/api/merchello/checkout/process-payment", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        invoiceId: resolvedInvoiceId,
-        providerAlias: session.providerAlias || "braintree",
-        methodAlias: session.methodAlias || "ideal",
-        paymentMethodToken: payload.nonce,
-        idempotencyKey: generateIdempotencyKey(),
-        formData: {
-          deviceData: dataCollector?.deviceData ?? "",
-          type: payload.type ?? "",
-          details: payload.details ? JSON.stringify(payload.details) : "",
-        },
-        savePaymentMethod: vault.savePaymentMethod,
-        setAsDefaultMethod: vault.setAsDefaultMethod,
-        acceptedTerms: consentCtx?.acceptedTerms,
-        acceptedRecurringBilling: consentCtx?.acceptedRecurringBilling,
-      }),
+    const result = await postCharge({
+      invoiceId: resolvedInvoiceId,
+      providerAlias: session.providerAlias || "braintree",
+      methodAlias: session.methodAlias || "ideal",
+      paymentMethodToken: payload.nonce,
+      idempotencyKey: generateIdempotencyKey(), // The bank approved this one payment, so its key is never used again
+      formData: {
+        deviceData: dataCollector?.deviceData ?? "",
+        type: payload.type ?? "",
+        details: payload.details ? JSON.stringify(payload.details) : "",
+      },
+      savePaymentMethod: vault.savePaymentMethod,
+      setAsDefaultMethod: vault.setAsDefaultMethod,
+      acceptedTerms: consentCtx?.acceptedTerms,
+      acceptedRecurringBilling: consentCtx?.acceptedRecurringBilling,
     });
 
-    const result = (await response.json().catch(() => ({
-      success: false,
-      errorMessage: "Payment processing failed.",
-    }))) as ProcessPaymentResultDto;
-
-    if (!response.ok || !result.success) {
+    if (!result.success) {
       throw new Error(result.errorMessage || "Payment processing failed.");
     }
 

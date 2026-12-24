@@ -59,6 +59,7 @@ using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -3949,6 +3950,19 @@ public class InvoiceService(
     }
 
     /// <inheritdoc />
+    public async Task<List<string>> GetOpenPaymentKeysAsync(Guid? basketId, Guid? invoiceId, CancellationToken cancellationToken = default)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var invoices = await scope.ExecuteWithContextAsync(async db =>
+            await LatePaymentHandler.LoadEachAsync(
+                db.Invoices.AsNoTracking().Where(i => !i.IsDeleted),
+                await LatePaymentHandler.GetInvoiceIdsAsync(db, basketId, invoiceId, cancellationToken),
+                cancellationToken));
+        scope.Complete();
+        return PaymentAttempts.GetKeysInUse(invoices);
+    }
+
+    /// <inheritdoc />
     public Task<PaymentHold?> ReleasePaymentHoldAsync(Guid basketId, CancellationToken cancellationToken = default) =>
         basketId == Guid.Empty
             ? Task.FromResult<PaymentHold?>(null)
@@ -4066,6 +4080,7 @@ public class InvoiceService(
             invoice =>
             {
                 InFlightPayment.Clear(invoice);
+                PaymentAttempts.Release(invoice);
                 return true;
             },
             cancellationToken);
@@ -7342,6 +7357,7 @@ public class InvoiceService(
             // Phase 1: Short read-only scope to load invoice, validate rules, and build discount context
             // without holding a write EFCoreScope or DiscountUsageLocks across external tax HTTP I/O.
             Invoice? previewInvoice = null;
+            Dictionary<string, object> extendedDataBefore = [];
             List<Order> previewOrders = [];
             List<LineItem> existingDiscountLineItems = [];
             DiscountContext? baseDiscountContext = null;
@@ -7466,6 +7482,7 @@ public class InvoiceService(
                     }
 
                     previewInvoice = invoice;
+                    extendedDataBefore = new Dictionary<string, object>(invoice.ExtendedData);
                     previewOrders = orders;
                     originalStateSignature = BuildInvoiceLineStateSignature(invoice, orders);
                     return true;
@@ -7787,7 +7804,8 @@ public class InvoiceService(
                 invoice.TaxInStoreCurrency = previewInvoice.TaxInStoreCurrency;
                 invoice.PaymentFeeInStoreCurrency = previewInvoice.PaymentFeeInStoreCurrency;
                 invoice.TotalInStoreCurrency = previewInvoice.TotalInStoreCurrency;
-                invoice.ExtendedData = new Dictionary<string, object>(previewInvoice.ExtendedData);
+                // A payment can have started since the preview was made
+                invoice.ExtendedData = ExtendedDataMerger.Merge(invoice.ExtendedData, extendedDataBefore, previewInvoice.ExtendedData);
 
                 foreach (var trackedOrder in orders)
                 {

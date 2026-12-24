@@ -351,7 +351,7 @@ public class RevolutPaymentProvider(
                 logger.LogWarning("Revolut order lookup failed for {OrderId}: {StatusCode} ({ErrorCode}) - {Error}",
                     orderId, response.StatusCode, errorCode, errorMessage);
                 return response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.BadRequest
-                    ? PaymentResult.Failed(errorMessage, errorCode)
+                    ? PaymentResult.Failed(errorMessage, "payment_not_found")
                     : PaymentResult.TransientFailure(errorMessage, errorCode);
             }
 
@@ -371,7 +371,11 @@ public class RevolutPaymentProvider(
                     logger.LogWarning(
                         "Revolut order {OrderId} merchant reference '{MerchantReference}' is missing or does not match requested invoice {InvoiceId}.",
                         orderId, merchantReference, request.InvoiceId);
-                    return PaymentResult.Failed("Order does not match the requested invoice.");
+                    return string.IsNullOrWhiteSpace(merchantReference)
+                        ? PaymentMismatch.CreateWithoutReference(
+                            order.State?.Trim().ToLowerInvariant() is "cancelled" or "canceled" or "failed",
+                            order.Id ?? orderId)
+                        : PaymentResult.Failed("Order does not match the requested invoice.", "invoice_mismatch");
                 }
             }
 
@@ -385,7 +389,11 @@ public class RevolutPaymentProvider(
                 logger.LogWarning(
                     "Revolut order {OrderId} currency '{OrderCurrency}' does not match requested invoice currency '{RequestedCurrency}'.",
                     orderId, resolvedCurrency, request.CurrencyCode);
-                return PaymentResult.Failed("Order currency does not match the requested invoice currency.");
+                return PaymentMismatch.Create(
+                    order.State?.Trim().ToLowerInvariant() is "completed" or "authorised" or "authorized" or "processing",
+                    "Order currency does not match the requested invoice currency.",
+                    "currency_mismatch",
+                    transactionId);
             }
 
             var resolvedAmount = ResolveOrderAmount(order, resolvedCurrency, request.Amount ?? 0m);
@@ -397,7 +405,7 @@ public class RevolutPaymentProvider(
                 "authorised" or "authorized" => PaymentResult.Authorized(transactionId, resolvedAmount),
                 "pending" or "processing" => PaymentResult.Pending(transactionId, resolvedAmount),
                 "cancelled" or "canceled" => PaymentResult.Cancelled("Revolut payment was cancelled."),
-                "failed" => PaymentResult.Failed("Revolut payment failed.", "payment_failed"),
+                "failed" => PaymentResult.Declined("Revolut payment failed.", "payment_failed"),
                 _ => PaymentResult.TransientFailure($"Unexpected Revolut order state: {order.State ?? "unknown"}")
             };
         }

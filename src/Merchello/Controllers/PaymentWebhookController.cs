@@ -279,6 +279,14 @@ public class PaymentWebhookController(
         (string? Error, bool CrossStoreRejected) handlingOutcome;
         try
         {
+            // The order may have a newer invoice than the one the gateway knows
+            if (result.InvoiceId is { } gatewayInvoiceId &&
+                ResolveGatewayReference(providerAlias, result) is { } gatewayReference &&
+                await paymentService.FindCurrentInvoiceAsync(gatewayInvoiceId, gatewayReference, cancellationToken) is { } currentInvoiceId)
+            {
+                result = result.ForInvoice(currentInvoiceId);
+            }
+
             // Handle the event based on type
             handlingOutcome = await HandleWebhookEventAsync(providerAlias, result, webhookEventId, cancellationToken);
         }
@@ -354,27 +362,6 @@ public class PaymentWebhookController(
                             existingPayment = candidate;
                             matchedViaOriginalTransactionId = true;
                         }
-                    }
-
-                    // WorldPay checkout stores HAL linkData in Payment.TransactionId while webhooks carry paymentId.
-                    // Shop Pay synchronous submit stores paymentRequestReceipt.token in Payment.TransactionId while
-                    // orders/paid webhooks carry checkout_token / Shopify Order ID.
-                    // Reconcile against the existing payment on the invoice instead of inserting a duplicate row.
-                    if (existingPayment == null &&
-                        result.InvoiceId.HasValue &&
-                        (string.Equals(providerAlias, "worldpay", StringComparison.OrdinalIgnoreCase) ||
-                         string.Equals(providerAlias, "shoppay", StringComparison.OrdinalIgnoreCase)))
-                    {
-                        var providerPayments = (await paymentService.GetPaymentsForInvoiceAsync(
-                            result.InvoiceId.Value,
-                            cancellationToken))
-                            .Where(p => p.PaymentType == PaymentType.Payment &&
-                                        p.PaymentSuccess &&
-                                        string.Equals(p.PaymentProviderAlias, providerAlias, StringComparison.OrdinalIgnoreCase))
-                            .ToList();
-
-                        existingPayment = providerPayments.FirstOrDefault(p => p.CaptureStatus == PaymentCaptureStatus.Authorized)
-                            ?? providerPayments.FirstOrDefault();
                     }
 
                     // Verify store isolation on store-scoped webhooks across both new and existing payments
@@ -472,6 +459,8 @@ public class PaymentWebhookController(
                                 ProviderAlias = providerAlias,
                                 TransactionId = result.TransactionId,
                                 OriginalTransactionId = result.OriginalTransactionId,
+                                GatewayReference = ResolveGatewayReference(providerAlias, result),
+                                IdempotencyKey = result.IdempotencyKey,
                                 WebhookEventId = webhookEventId,
                                 Amount = result.Amount.Value,
                                 CurrencyCode = result.CurrencyCode,
@@ -487,6 +476,7 @@ public class PaymentWebhookController(
                                 CaptureStatus = captureStatus,
                                 AllowRecordOnExpiredInvoice = true,
                                 PaymentResult = webhookPaymentResult,
+                                Refunds = result.RefundEntries,
                                 DeferCreatedNotification = deferNotificationForVaultSave
                             },
                             postSettlementCt);
@@ -713,6 +703,8 @@ public class PaymentWebhookController(
                             ProviderAlias = providerAlias,
                             TransactionId = targetTransactionId,
                             OriginalTransactionId = result.OriginalTransactionId,
+                            GatewayReference = result.GatewayReference,
+                            IdempotencyKey = result.IdempotencyKey,
                             InvoiceId = result.InvoiceId,
                             IsCancelled = isCancelled,
                             Amount = result.Amount,
@@ -1170,6 +1162,19 @@ public class PaymentWebhookController(
 
         return true;
     }
+
+    /// <summary>
+    /// WorldPay and Shop Pay identify a payment in their webhooks by another ID than the one checkout stored to capture
+    /// and refund it. <see cref="IPaymentService.RecordPaymentAsync"/> then matches it by this reference, inside the
+    /// invoice lock.
+    /// </summary>
+    private static string? ResolveGatewayReference(string providerAlias, WebhookProcessingResult result) =>
+        !string.IsNullOrWhiteSpace(result.GatewayReference)
+            ? result.GatewayReference
+            : string.Equals(providerAlias, "worldpay", StringComparison.OrdinalIgnoreCase) ||
+              string.Equals(providerAlias, "shoppay", StringComparison.OrdinalIgnoreCase)
+                ? result.TransactionId
+                : null;
 
     /// <summary>
     /// Takes the gift card share of a split-tender order whose shopper paid the gateway share but never came back.

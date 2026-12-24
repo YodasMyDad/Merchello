@@ -58,10 +58,23 @@ flowchart TB
 Sometimes a gateway takes a payment but the reply never arrives (a timeout, a dropped connection, or a server error). Merchello treats this as **unknown**, not as a decline:
 
 - The customer is told they may have been charged and to check with their bank before trying again. The API returns `status: "unconfirmed"`.
+- The Pay button stays locked until the customer chooses **Pay another way**. A retry for the same order uses the same idempotency key, so a payment that did go through is found and not repeated. It stays unknown until the gateway says what became of it: an error about the retry does not count as a decline.
+- Meanwhile the order can't be paid a second time, not from another tab or device, and not when you cancel the invoice. After 15 minutes the customer can pay another way, after a warning that both payments could go through.
 - Gift cards used in the order stay redeemed, and the unpaid invoice is kept so the webhook can still complete it.
-- The invoice gets an internal note naming the gateway.
+- The invoice gets an internal note naming the gateway and, when known, the reference to look up there.
 
 The gateway's webhook normally settles the order within minutes. If the invoice still shows the note and no payment, look it up in the gateway's dashboard. Opayo, and Braintree cards, send no webhook for a new payment, so always check those by hand.
+
+The same applies when the gateway took the money but the order could not be saved, for example during a database outage. A retry then saves that payment and does not charge again. If the server restarted in between, the payment is in the log as a critical error with its transaction ID.
+
+### When staff must settle a payment
+
+With a saved card at Stripe, a customer can retry after changing their details, for example the postcode. Merchello then asks Stripe about the first payment and uses it if it went through. If Stripe can't show that payment, checkout takes no other payment for the order, and the customer is asked to contact you. The invoice note names what to look for in Stripe:
+
+- **It was paid:** record the payment on the invoice.
+- **It was not paid:** cancel the invoice. The customer can then pay again.
+
+If a gateway reports a second payment for one order, both are recorded and the invoice gets a note to refund one.
 
 ## Payment Method Fees & Fee Waivers
 

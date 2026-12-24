@@ -269,6 +269,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
     });
     const savedShippingAddressId = findMatchingSavedAddressId(shippableSavedAddresses, s.shippingAddress);
     if (s.basket.isEmpty || s.basket.lineItems.length === 0) {
+      const isPaymentUnclear = this.engine.isPaymentGivenUp || s.phase === "redirecting";
       return html`
         <div role="status" class="w-full max-w-md mx-auto my-16 px-4 text-center">
           <div class="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-full bg-gray-100 text-gray-500">
@@ -277,10 +278,14 @@ export class MerchelloCheckoutElement extends LightDomElement {
             </svg>
           </div>
           <h2 class="font-heading text-2xl font-semibold text-gray-900">
-            ${this.engine.t("checkout.emptyBasketTitle", "Your basket is empty")}
+            ${isPaymentUnclear
+              ? this.engine.t("checkout.paymentProcessing", "Payment Processing")
+              : this.engine.t("checkout.emptyBasketTitle", "Your basket is empty")}
           </h2>
           <p class="mt-2 text-[0.9375rem] text-gray-600">
-            ${this.engine.t("checkout.emptyBasketMessage", "Add items to your basket before checking out.")}
+            ${isPaymentUnclear
+              ? s.paymentError || this.engine.t("checkout.waitConfirmPayment", "Please wait while we confirm your payment...")
+              : this.engine.t("checkout.emptyBasketMessage", "Add items to your basket before checking out.")}
           </p>
           <a href=${storeHomeUrl} class="mt-6 inline-flex checkout-button-primary px-6 py-3 text-[0.9375rem]">
             ${this.engine.t("checkout.returnToStore", "Return to store")}

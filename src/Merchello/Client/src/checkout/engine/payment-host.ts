@@ -3,9 +3,9 @@ import type {
   PaymentFormFieldDto,
   PaymentMethodDto,
   PaymentSessionResultDto,
-  ProcessPaymentResultDto,
 } from "../types/checkout.types.js";
 import type {
+  ChargeResult,
   IMerchelloPaymentAdapter,
   PaymentCustomerContext,
   PaymentFlowOptions,
@@ -13,6 +13,7 @@ import type {
   PaymentSubmitOptions,
   VaultSettings,
 } from "../types/payment-adapter.types.js";
+import { runCharge } from "../utils/charge-result.js";
 import { loadScript } from "../utils/script-loader.js";
 import { escapeHtml, isValidRedirectUrl, safeRedirect, sanitizeCssColor, sanitizeIconHtml } from "../utils/security.js";
 import { isValidEmail } from "../utils/validation.js";
@@ -221,7 +222,7 @@ export class PaymentHost implements PaymentHostApi {
   public async submitPayment(
     invoiceId: string,
     options: PaymentSubmitOptions = {},
-  ): Promise<ProcessPaymentResultDto> {
+  ): Promise<ChargeResult> {
     if (!this.currentAdapter) {
       throw new Error("No payment adapter is active. Select a payment method first.");
     }
@@ -245,6 +246,8 @@ export class PaymentHost implements PaymentHostApi {
       setAsDefaultMethod: options.setAsDefaultMethod ?? vaultSettings.setAsDefaultMethod,
       returnUrl: options.returnUrl,
       idempotencyKey: options.idempotencyKey,
+      onChargeSent: options.onChargeSent,
+      onChargeAnswered: options.onChargeAnswered,
       acceptedTerms: options.acceptedTerms ?? customerContext.acceptedTerms,
       acceptedRecurringBilling: options.acceptedRecurringBilling ?? customerContext.acceptedRecurringBilling,
     };
@@ -675,15 +678,19 @@ export class PaymentHost implements PaymentHostApi {
           this.clearErrors();
           const formData = this.collectFormData(fields);
           const ctx = this.getCustomerContext();
-          return checkoutApi.processDirectPayment({
-            invoiceId: invoiceId || session.invoiceId || null,
-            providerAlias: session.providerAlias ?? "",
-            methodAlias: session.methodAlias ?? null,
-            formData,
-            idempotencyKey: submitOptions?.idempotencyKey,
-            acceptedTerms: submitOptions?.acceptedTerms ?? ctx.acceptedTerms,
-            acceptedRecurringBilling: submitOptions?.acceptedRecurringBilling ?? ctx.acceptedRecurringBilling,
-          });
+          return runCharge(
+            () =>
+              checkoutApi.processDirectPayment({
+                invoiceId: invoiceId || session.invoiceId || null,
+                providerAlias: session.providerAlias ?? "",
+                methodAlias: session.methodAlias ?? null,
+                formData,
+                idempotencyKey: submitOptions?.idempotencyKey,
+                acceptedTerms: submitOptions?.acceptedTerms ?? ctx.acceptedTerms,
+                acceptedRecurringBilling: submitOptions?.acceptedRecurringBilling ?? ctx.acceptedRecurringBilling,
+              }),
+            submitOptions,
+          );
         },
         teardown: () => {
           container.replaceChildren();

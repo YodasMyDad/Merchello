@@ -102,17 +102,29 @@ Return `PaymentSessionResult.HostedFields(providerAlias, methodAlias, adapterUrl
     async submit(invoiceId, options) {
       const { token, error } = await el.tokenize();
       if (error) return { success: false, errorMessage: error.message };
-      const res = await fetch("/api/merchello/checkout/process-payment", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ invoiceId, providerAlias: "acme", methodAlias: "card", paymentMethodToken: token,
-          savePaymentMethod: options.savePaymentMethod, setAsDefaultMethod: options.setAsDefaultMethod, idempotencyKey: options.idempotencyKey })
-      });
-      return res.json();
+      let result;
+      options.onChargeSent?.();
+      try {
+        const res = await fetch("/api/merchello/checkout/process-payment", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ invoiceId, providerAlias: "acme", methodAlias: "card", paymentMethodToken: token,
+            savePaymentMethod: options.savePaymentMethod, setAsDefaultMethod: options.setAsDefaultMethod, idempotencyKey: options.idempotencyKey })
+        });
+        result = res.status >= 500 ? { success: false, status: "unconfirmed", httpStatus: res.status }
+          : { ...(await res.json()), ...(res.ok ? {} : { httpStatus: res.status }) };
+      } catch {
+        // No answer: the customer may have been charged, so never report a decline
+        result = { success: false, status: "unconfirmed", httpStatus: 0 };
+      }
+      options.onChargeAnswered?.(result);
+      return result;
     },
     async teardown() { el?.unmount(); el = null; }
   };
 })();
 ```
+
+`onChargeSent` and `onChargeAnswered` tell the checkout whether a retry must use the same `idempotencyKey`. A result with `status: "unconfirmed"` shows the "you may have been charged" warning instead of a decline.
 
 ### Adapters with their own pay button
 
@@ -158,7 +170,18 @@ Inbound webhooks hit `POST /umbraco/merchello/webhooks/payments/{providerAlias}`
 
 !!! warning "Idempotency & Multi-Currency (Critical)"
     - **`Payment.IdempotencyKey`:** `PaymentIdempotencyService` enforces DB-backed dedup + 5-min in-flight markers. Always forward `ProcessPaymentRequest.IdempotencyKey` and `RefundRequest.IdempotencyKey` to your gateway unmodified.
-    - **Unknown outcomes:** Return `PaymentResult.TransientFailure(message)` whenever you can't tell whether the customer was charged (timeouts, lost connections, 5xx, unreadable responses). Checkout then keeps gift card holds and tells the customer not to pay again. Use `PaymentResult.Failed(...)` only for a definite decline or a request the gateway rejected.
+    - **Unknown outcomes:** Return `PaymentResult.TransientFailure(message)` whenever you can't tell whether the customer was charged (timeouts, lost connections, 5xx, unreadable responses). Checkout then keeps gift card holds and tells the customer not to pay again. A "duplicate reference" error is unknown too: the first request may have been paid.
+    - **Declines and other failures:** Return `PaymentResult.Declined(...)` when the gateway says that this payment was declined, cancelled or completely refunded (it sets `IsDefinitive`). Return `PaymentResult.Failed(...)` when only the request failed, for example with a wrong API key or too many requests. After an unknown outcome, checkout keeps the payment unconfirmed until a result is definitive, so a throttled retry can never lead to a second charge.
+    - **Repeated answers:** Many gateways repeat their first answer for a known key. Read the payment's current state before you return it as paid. If part of the money was already refunded, put those refunds in `PaymentResult.Refunds`: Merchello records them with the payment.
+    - **Hidden repeats:** Many gateway SDKs send a request again by themselves when the answer is lost, and then report only the repeat's error. Turn that off for charges, or return `TransientFailure` for any error after a repeat. `HttpClient` also repeats a `POST` without content when a kept-alive connection closes, so always send content, even if it is empty.
+    - **Calls after the charge:** When a look-up or saving the card fails after the charge, the charge still stands. Return `TransientFailure`, or the paid result if you have it. The same goes for a payment that was taken for another amount than the order has now.
+    - **Unknown payments:** When a look-up says that the payment does not exist, return `PaymentResult.Failed(message, "payment_not_found")`. Merchello then knows whether it opened that payment itself, and in that case keeps the order waiting instead of asking for a second payment.
+    - **Whose payment is it?** Return `PaymentResult.Failed(message, "invoice_mismatch")` only when the payment names another order. If it names no order, that proves nothing: some gateways leave the reference out of a finished payment. Look it up elsewhere, for example on the charge. If you still can't tell, return a result with `IsTransientFailure = true` and the gateway's ID in `TransactionId`, and never treat the payment as paid.
+    - **Time limit:** The `CancellationToken` of `ProcessPaymentAsync`, `ChargeVaultedMethodAsync` and `ProcessExpressCheckoutAsync` ends after 70 seconds. Pass it to every call, including retries and look-ups. It does not end when the shopper leaves.
+    - **`IsConfirmation`:** `ProcessPaymentRequest.IsConfirmation` is `true` when the shopper already paid at the gateway and Merchello only asks how that ended.
+    - **`WebhookProcessingResult.IdempotencyKey`:** Set it when the event contains the key you were given. It names the payment even when its answer was lost.
+    - **`GatewayReference`:** Set it on `PaymentResult` and `WebhookProcessingResult` when your webhooks name a payment by another ID than the `TransactionId` you need for captures and refunds. Use a value that is the same in every webhook of one payment and different for each charge. Merchello then matches the webhook to the right payment and records a second charge instead of hiding it. Set it on an unclear result (`IsTransientFailure = true`) too: if checkout has made a new invoice before the customer retries, your provider then gets the `InvoiceId` of the first attempt again, so a reference made from it stays the same.
+    - **`NeedsSettlement`:** Set it on an unclear `ChargeVaultedMethodAsync` result (`IsTransientFailure = true`) when the gateway refuses the idempotency key because it was first used with other details, and you can't find that first payment. Checkout then takes no other payment for the order until staff settle it. Look the payment up first, for example by the key in its metadata, and return its real result if you find it.
     - **`Payment.WebhookEventId`:** Controller derives `webhookEventId` from `WebhookProcessingResult.EventId` (fallback `{EventType}:{TransactionId}`) and deduplicates via `GetPaymentByTransactionIdAsync()` and `PaymentService`. Always return a stable `EventId` / `TransactionId`.
     - **Locked invoice currency:** Never charge from display amounts. Charge `PaymentRequest.Amount` in `PaymentRequest.Currency` (using `ICurrencyService.ToMinorUnits()`). If the gateway settles in another currency, set `SettlementCurrency`, `SettlementExchangeRate`, and `SettlementAmount` on `PaymentResult` / `WebhookProcessingResult`.
 

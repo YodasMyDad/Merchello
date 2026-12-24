@@ -740,6 +740,7 @@ public class PostPurchaseUpsellService(
             Amount = chargeAmount,
             Description = "Post-purchase upsell",
             IdempotencyKey = idempotencyKey,
+            IsServerKey = true,
             AllowAlreadyPaidInvoice = true
         }, ct);
 

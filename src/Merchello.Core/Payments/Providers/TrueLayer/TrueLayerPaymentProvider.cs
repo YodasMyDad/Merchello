@@ -564,10 +564,16 @@ public partial class TrueLayerPaymentProvider(
 
             if (request.InvoiceId != Guid.Empty)
             {
-                if (payment.Metadata is null ||
-                    !payment.Metadata.TryGetValue("invoiceId", out var metaInvoiceId) ||
-                    !Guid.TryParse(metaInvoiceId, out var parsedInvoiceId) ||
-                    parsedInvoiceId != request.InvoiceId)
+                var metaInvoiceId = payment.Metadata?.GetValueOrDefault("invoiceId");
+                if (string.IsNullOrWhiteSpace(metaInvoiceId))
+                {
+                    logger.LogWarning("TrueLayer payment {PaymentId} does not say which invoice it is for.", payment.Id);
+                    return PaymentMismatch.CreateWithoutReference(
+                        payment.Status?.Trim().ToLowerInvariant() is "authorization_required" or "failed" or "attempt_failed",
+                        payment.Id ?? paymentId.Trim());
+                }
+
+                if (!Guid.TryParse(metaInvoiceId, out var parsedInvoiceId) || parsedInvoiceId != request.InvoiceId)
                 {
                     logger.LogWarning(
                         "TrueLayer payment {PaymentId} metadata invoiceId does not match requested invoice {InvoiceId}.",
@@ -580,6 +586,7 @@ public partial class TrueLayerPaymentProvider(
             var resolvedCurrency = !string.IsNullOrWhiteSpace(payment.Currency)
                 ? payment.Currency.Trim().ToUpperInvariant()
                 : request.CurrencyCode?.Trim().ToUpperInvariant();
+            var isMoneyTaken = payment.Status?.Trim().ToLowerInvariant() is "settled" or "executed" or "authorized" or "authorizing";
 
             if (!string.IsNullOrWhiteSpace(request.CurrencyCode) &&
                 !string.IsNullOrWhiteSpace(resolvedCurrency) &&
@@ -590,7 +597,7 @@ public partial class TrueLayerPaymentProvider(
                     payment.Id,
                     resolvedCurrency,
                     request.CurrencyCode);
-                return PaymentResult.Failed("TrueLayer payment currency does not match the invoice currency.", "currency_mismatch");
+                return PaymentMismatch.Create(isMoneyTaken, "TrueLayer payment currency does not match the invoice currency.", "currency_mismatch", payment.Id);
             }
 
             if (request.Amount.HasValue && payment.AmountInMinor.HasValue && !string.IsNullOrWhiteSpace(resolvedCurrency))
@@ -603,7 +610,7 @@ public partial class TrueLayerPaymentProvider(
                         payment.Id,
                         payment.AmountInMinor.Value,
                         expectedMinor);
-                    return PaymentResult.Failed("TrueLayer payment amount does not match the invoice amount.", "amount_mismatch");
+                    return PaymentMismatch.Create(isMoneyTaken, "TrueLayer payment amount does not match the invoice amount.", "amount_mismatch", payment.Id);
                 }
             }
 
@@ -634,7 +641,7 @@ public partial class TrueLayerPaymentProvider(
                     ErrorCode = status,
                     ErrorMessage = "Payment was not authorised at your bank."
                 },
-                "failed" or "attempt_failed" => PaymentResult.Failed(
+                "failed" or "attempt_failed" => PaymentResult.Declined(
                     !string.IsNullOrWhiteSpace(payment.FailureReason)
                         ? $"TrueLayer payment failed: {payment.FailureReason}"
                         : "TrueLayer payment failed.",

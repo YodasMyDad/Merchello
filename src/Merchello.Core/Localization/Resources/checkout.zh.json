@@ -380,6 +380,7 @@
   "checkout.paymentInFlight": "您之前的付款仍在处理中，请勿重复付款。确认后我们会立即通过电子邮件通知您。如果超过 15 分钟，您可以回到这里使用其他方式付款。",
   "checkout.paymentUnconfirmed": "您之前的付款仍在处理中，尚未确认。确认后我们会立即通过电子邮件通知您。如果您确定付款没有成功，可以使用其他方式付款。",
   "checkout.paymentAlreadyReceived": "我们已收到此订单的付款，请勿重复付款。请联系我们，我们会为您处理。",
+  "checkout.paymentNeedsCheck": "我们无法确认您之前的付款是否成功，请勿重复付款。请联系我们，我们会为您核实。",
   "checkout.tooManyPaymentAttempts": "付款尝试次数过多。请稍候再试。",
   "checkout.basketEmptyOrCompleted": "您的购物车是空的，或者此订单已完成。",
   "checkout.paymentTakingLong": "付款时间比平常久。如果付款窗口已关闭或没有任何反应，您可以返回订单。",

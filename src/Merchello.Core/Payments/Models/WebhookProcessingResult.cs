@@ -7,6 +7,8 @@ namespace Merchello.Core.Payments.Models;
 /// </summary>
 public class WebhookProcessingResult
 {
+    private Guid? _invoiceId;
+
     /// <summary>
     /// Whether the webhook was processed successfully.
     /// </summary>
@@ -29,9 +31,25 @@ public class WebhookProcessingResult
     public string? TransactionId { get; init; }
 
     /// <summary>
+    /// The reference that is the same in every webhook about one payment, when <see cref="TransactionId"/> is not the ID
+    /// the payment was stored with. A webhook with another reference is about another payment.
+    /// </summary>
+    public string? GatewayReference { get; init; }
+
+    /// <summary>
+    /// The idempotency key the payment was made with, when the provider stored it with the payment and the event has it.
+    /// It names a payment exactly, also when its answer was lost and nothing else about it is known.
+    /// </summary>
+    public string? IdempotencyKey { get; set; }
+
+    /// <summary>
     /// Invoice ID if this webhook is related to an invoice.
     /// </summary>
-    public Guid? InvoiceId { get; init; }
+    public Guid? InvoiceId
+    {
+        get => _invoiceId;
+        init => _invoiceId = value;
+    }
 
     /// <summary>
     /// Amount involved in the event (e.g., payment amount, refund amount).
@@ -209,6 +227,16 @@ public class WebhookProcessingResult
         IsCumulativeRefundAmount = isCumulativeRefundAmount,
         SubscriptionData = subscriptionData
     };
+
+    /// <summary>
+    /// The same event, about another invoice than the one the gateway named.
+    /// </summary>
+    internal WebhookProcessingResult ForInvoice(Guid invoiceId)
+    {
+        var copy = (WebhookProcessingResult)MemberwiseClone();
+        copy._invoiceId = invoiceId;
+        return copy;
+    }
 
     /// <summary>
     /// Creates a result indicating the event was already processed.

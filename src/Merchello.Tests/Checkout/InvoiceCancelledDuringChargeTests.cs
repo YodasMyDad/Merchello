@@ -282,6 +282,16 @@ public class InvoiceCancelledDuringChargeTests : IClassFixture<ServiceTestFixtur
         }
         else
         {
+            // Checkout keeps an invoice while it is being paid, until the wait for that payment is over
+            (await ((ICheckoutInvoiceService)_invoices).CancelUnpaidInvoiceAsync(invoiceId, AbandonedReason)).ResultObject.ShouldBeFalse();
+            await using (var db = _fixture.CreateDbContext())
+            {
+                var invoice = await db.Invoices.SingleAsync(i => i.Id == invoiceId);
+                invoice.ExtendedData.Remove(Constants.ExtendedDataKeys.PendingPaymentInitiatedUtc).ShouldBeTrue();
+                await db.SaveChangesAsync();
+            }
+
+            _fixture.DbContext.ChangeTracker.Clear();
             var cancelled = await ((ICheckoutInvoiceService)_invoices).CancelUnpaidInvoiceAsync(invoiceId, AbandonedReason);
             cancelled.ResultObject.ShouldBeTrue(Messages(cancelled.Messages));
         }

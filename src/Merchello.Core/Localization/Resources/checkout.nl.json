@@ -380,6 +380,7 @@
   "checkout.paymentInFlight": "Je eerdere betaling wordt nog verwerkt, dus betaal niet opnieuw. We mailen je zodra deze is bevestigd. Duurt dat langer dan 15 minuten, dan kun je hier terugkomen en op een andere manier betalen.",
   "checkout.paymentUnconfirmed": "Je eerdere betaling wordt nog verwerkt en is nog niet bevestigd. We mailen je zodra dat is gebeurd. Weet je zeker dat de betaling niet is gelukt, dan kun je op een andere manier betalen.",
   "checkout.paymentAlreadyReceived": "We hebben al een betaling voor deze bestelling ontvangen, dus betaal niet opnieuw. Neem contact met ons op, dan lossen we het voor je op.",
+  "checkout.paymentNeedsCheck": "We kunnen niet zien of je eerdere betaling is gelukt, dus betaal niet opnieuw. Neem contact met ons op, dan controleren we het voor je.",
   "checkout.tooManyPaymentAttempts": "Te veel betaalpogingen. Wacht even en probeer het opnieuw.",
   "checkout.basketEmptyOrCompleted": "Je winkelmand is leeg of deze bestelling is al afgerond.",
   "checkout.paymentTakingLong": "Je betaling duurt langer dan normaal. Als het betaalvenster is gesloten of er niets gebeurt, kun je teruggaan naar je bestelling.",

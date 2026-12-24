@@ -557,7 +557,8 @@ public class PayPalPaymentProvider(
                 request.CurrencyCode);
             if (preCaptureValidationError != null)
             {
-                return PaymentResult.Failed(preCaptureValidationError, "ORDER_MISMATCH");
+                var takenId = FindTakenPayment(existingOrder, request.InvoiceId);
+                return PaymentMismatch.Create(takenId != null, preCaptureValidationError, "ORDER_MISMATCH", takenId);
             }
 
             var isAlreadyFinalised = IsAlreadyFinalisedForInvoice(existingOrder, request.InvoiceId);
@@ -591,7 +592,7 @@ public class PayPalPaymentProvider(
                     var authorization = purchaseUnit?.Payments?.Authorizations?.FirstOrDefault();
                     if (authorization?.Status is AuthorizationStatus.Denied or AuthorizationStatus.Voided)
                     {
-                        return PaymentResult.Failed($"PayPal authorization status was {authorization.Status}.");
+                        return PaymentResult.Declined($"PayPal authorization status was {authorization.Status}.");
                     }
 
                     if (authorization?.Status is not (null or AuthorizationStatus.Created or AuthorizationStatus.Pending))
@@ -616,7 +617,7 @@ public class PayPalPaymentProvider(
                         request.CurrencyCode);
                     if (postAuthError != null)
                     {
-                        return PaymentResult.Failed(postAuthError, "AMOUNT_MISMATCH");
+                        return PaymentMismatch.Create(isMoneyTaken: true, postAuthError, "AMOUNT_MISMATCH", transactionId);
                     }
 
                     if (authorization?.Status == AuthorizationStatus.Pending)
@@ -643,7 +644,7 @@ public class PayPalPaymentProvider(
                     OrderStatus.Approved => PaymentResult.Failed(
                         "PayPal order was approved but authorization did not complete.",
                         "ORDER_NOT_AUTHORIZED"),
-                    OrderStatus.Voided => PaymentResult.Failed("Payment was cancelled."),
+                    OrderStatus.Voided => PaymentResult.Declined("Payment was cancelled."),
                     null or OrderStatus._Unknown => PaymentResult.TransientFailure("PayPal returned an unrecognised order status."),
                     _ => PaymentResult.Failed($"Unexpected order status: {authOrder.Status}")
                 };
@@ -679,7 +680,7 @@ public class PayPalPaymentProvider(
                     {
                         CaptureStatus.Pending => PaymentResult.Pending(capture.Id ?? order.Id ?? orderId, request.Amount ?? 0m),
                         CaptureStatus.Declined or CaptureStatus.Failed or CaptureStatus.Refunded =>
-                            PaymentResult.Failed($"PayPal capture status was {capture.Status}."),
+                            PaymentResult.Declined($"PayPal capture status was {capture.Status}."),
                         _ => PaymentResult.TransientFailure($"Unexpected PayPal capture status: {capture.Status}.")
                     };
                 }
@@ -701,7 +702,7 @@ public class PayPalPaymentProvider(
                     request.CurrencyCode);
                 if (postCaptureValidationError != null)
                 {
-                    return PaymentResult.Failed(postCaptureValidationError, "AMOUNT_MISMATCH");
+                    return PaymentMismatch.Create(isMoneyTaken: true, postCaptureValidationError, "AMOUNT_MISMATCH", transactionId);
                 }
 
                 var vaultDetails = ExtractVaultDetailsFromWallet(
@@ -730,7 +731,7 @@ public class PayPalPaymentProvider(
                     "PayPal order was approved but capture did not complete.",
                     "ORDER_NOT_CAPTURED"),
 
-                OrderStatus.Voided => PaymentResult.Failed(
+                OrderStatus.Voided => PaymentResult.Declined(
                     "Payment was cancelled."),
 
                 null or OrderStatus._Unknown => PaymentResult.TransientFailure(
@@ -886,6 +887,10 @@ public class PayPalPaymentProvider(
                 return ExpressCheckoutResult.Failed("PayPal order not found.");
             }
 
+            var invoiceId = request.ProviderData?.TryGetValue("invoiceId", out var rawInvoiceId) == true
+                ? TryParseGuid(rawInvoiceId)
+                : null;
+            var takenId = FindTakenPayment(existingOrder, invoiceId ?? Guid.Empty);
             var preCaptureError = ValidatePayPalOrderAgainstExpected(
                 existingOrder,
                 expectedInvoiceId: Guid.Empty, // Express orders may be created before the invoice exists
@@ -893,7 +898,9 @@ public class PayPalPaymentProvider(
                 expectedCurrency: request.Currency);
             if (preCaptureError != null)
             {
-                return ExpressCheckoutResult.Failed(preCaptureError, "AMOUNT_MISMATCH");
+                return takenId != null
+                    ? PaymentMismatch.CreateExpress(preCaptureError, "AMOUNT_MISMATCH", takenId)
+                    : ExpressCheckoutResult.Failed(preCaptureError, "AMOUNT_MISMATCH");
             }
 
             string? expressRequestId = null;
@@ -903,10 +910,13 @@ public class PayPalPaymentProvider(
                 expressRequestId = TruncateRequestId(idemKey.Trim());
             }
 
-            var invoiceId = request.ProviderData?.TryGetValue("invoiceId", out var rawInvoiceId) == true
-                ? TryParseGuid(rawInvoiceId)
-                : null;
             var isAlreadyFinalised = IsAlreadyFinalisedForInvoice(existingOrder, invoiceId ?? Guid.Empty);
+            if (takenId != null && !isAlreadyFinalised)
+            {
+                // Paid earlier, but linking the order to the invoice failed. PayPal would refuse a second capture.
+                return PaymentMismatch.CreateExpress("PayPal does not say which order this payment is for.", "ORDER_MISMATCH", takenId);
+            }
+
             if (invoiceId.HasValue && !isAlreadyFinalised)
             {
                 await BindExpressOrderToInvoiceAsync(request.PaymentToken, existingOrder, invoiceId.Value, cancellationToken);
@@ -963,7 +973,7 @@ public class PayPalPaymentProvider(
                         request.Currency);
                     if (postAuthError != null)
                     {
-                        return ExpressCheckoutResult.Failed(postAuthError, "AMOUNT_MISMATCH");
+                        return PaymentMismatch.CreateExpress(postAuthError, "AMOUNT_MISMATCH", transactionId);
                     }
 
                     if (authorization?.Status == AuthorizationStatus.Pending)
@@ -1044,7 +1054,7 @@ public class PayPalPaymentProvider(
                     request.Currency);
                 if (postCaptureError != null)
                 {
-                    return ExpressCheckoutResult.Failed(postCaptureError, "AMOUNT_MISMATCH");
+                    return PaymentMismatch.CreateExpress(postCaptureError, "AMOUNT_MISMATCH", transactionId);
                 }
 
                 if (capture?.Status == CaptureStatus.Pending)
@@ -1154,6 +1164,33 @@ public class PayPalPaymentProvider(
                order.Status == OrderStatus.Completed &&
                TryParseGuid(purchaseUnit?.CustomId) == invoiceId &&
                (purchaseUnit?.Payments?.Captures?.Count > 0 || purchaseUnit?.Payments?.Authorizations?.Count > 0);
+    }
+
+    /// <summary>
+    /// The payment that an earlier request already made with this PayPal order, unless the order names another invoice.
+    /// </summary>
+    private static string? FindTakenPayment(PaypalServerSdk.Standard.Models.Order order, Guid invoiceId)
+    {
+        var purchaseUnit = order.PurchaseUnits?.FirstOrDefault();
+        var namedInvoice = purchaseUnit?.CustomId ?? purchaseUnit?.ReferenceId;
+        if (order.Status != OrderStatus.Completed ||
+            (!string.IsNullOrWhiteSpace(namedInvoice) &&
+             !string.Equals(namedInvoice, "default", StringComparison.OrdinalIgnoreCase) && // PayPal's own value for "not given"
+             TryParseGuid(namedInvoice) != invoiceId))
+        {
+            return null;
+        }
+
+        var capture = purchaseUnit?.Payments?.Captures?.FirstOrDefault();
+        if (capture != null)
+        {
+            return capture.Status is CaptureStatus.Declined or CaptureStatus.Failed or CaptureStatus.Refunded ? null : capture.Id ?? order.Id;
+        }
+
+        var authorization = purchaseUnit?.Payments?.Authorizations?.FirstOrDefault();
+        return authorization == null || authorization.Status is AuthorizationStatus.Denied or AuthorizationStatus.Voided
+            ? null
+            : authorization.Id ?? order.Id;
     }
 
     private static OrderAuthorizeResponse ToAuthorizeResponse(PaypalServerSdk.Standard.Models.Order order) => new()
@@ -4338,7 +4375,7 @@ public class PayPalPaymentProvider(
                 !(isAuthorizeMode && string.Equals(status, "COMPLETED", StringComparison.OrdinalIgnoreCase)))
             {
                 return status.ToUpperInvariant() is "DECLINED" or "DENIED" or "FAILED" or "VOIDED" or "REFUNDED"
-                    ? PaymentResult.Failed($"PayPal vaulted payment status was {status}.", status)
+                    ? PaymentResult.Declined($"PayPal vaulted payment status was {status}.", status)
                     : PaymentResult.TransientFailure($"Unexpected PayPal vaulted payment status: {status}.", status);
             }
         }
@@ -4362,7 +4399,7 @@ public class PayPalPaymentProvider(
         var validationError = ValidatePayPalCapturedAmountAndCurrency(actualAmount, actualCurrency, expectedAmount, expectedCurrency);
         if (validationError != null)
         {
-            return PaymentResult.Failed(validationError, "AMOUNT_MISMATCH");
+            return PaymentMismatch.Create(isMoneyTaken: true, validationError, "AMOUNT_MISMATCH", transactionId);
         }
 
         string? settlementCurrency = null;

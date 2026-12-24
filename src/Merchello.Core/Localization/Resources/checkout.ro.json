@@ -380,6 +380,7 @@
   "checkout.paymentInFlight": "Plata ta anterioară este încă în curs de procesare, așa că te rugăm să nu plătești din nou. Îți trimitem un e-mail imediat ce este confirmată. Dacă durează mai mult de 15 minute, poți reveni aici și plăti în alt mod.",
   "checkout.paymentUnconfirmed": "Plata ta anterioară este încă în curs de procesare și nu a fost confirmată. Îți trimitem un e-mail imediat ce este. Dacă ești sigur că nu s-a efectuat, poți plăti în alt mod.",
   "checkout.paymentAlreadyReceived": "Am primit deja o plată pentru această comandă, așa că te rugăm să nu plătești din nou. Contactează-ne și rezolvăm situația.",
+  "checkout.paymentNeedsCheck": "Nu putem stabili dacă plata ta anterioară a fost efectuată, așa că te rugăm să nu plătești din nou. Contactează-ne și o verificăm pentru tine.",
   "checkout.tooManyPaymentAttempts": "Prea multe încercări de plată. Așteaptă un moment și încearcă din nou.",
   "checkout.basketEmptyOrCompleted": "Coșul tău este gol sau această comandă a fost deja finalizată.",
   "checkout.paymentTakingLong": "Plata durează mai mult decât de obicei. Dacă fereastra de plată s-a închis sau nu se întâmplă nimic, poți reveni la comandă.",

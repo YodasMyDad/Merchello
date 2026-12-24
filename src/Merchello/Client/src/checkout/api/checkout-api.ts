@@ -20,6 +20,7 @@ import type {
   UpsellSuggestionDto,
 } from "../types/checkout.types.js";
 import type { ExpressCustomerData } from "../types/payment-adapter.types.js";
+import { CHARGE_TIMEOUT_MS } from "../utils/charge-result.js";
 
 const CHECKOUT_BASE_URL = "/api/merchello/checkout";
 const STOREFRONT_BASE_URL = "/api/merchello/storefront";
@@ -782,11 +783,15 @@ export class CheckoutApiClient {
     },
     signal?: AbortSignal,
   ): Promise<ProcessPaymentResultDto & ApiFailureInfo> {
-    return fetchJson<ProcessPaymentResultDto & ApiFailureInfo>(`${CHECKOUT_BASE_URL}/process-saved-payment`, {
-      method: "POST",
-      body: JSON.stringify(payload),
-      signal,
-    });
+    return fetchJson<ProcessPaymentResultDto & ApiFailureInfo>(
+      `${CHECKOUT_BASE_URL}/process-saved-payment`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+        signal,
+      },
+      CHARGE_TIMEOUT_MS,
+    );
   }
 
   public async processDirectPayment(
@@ -801,11 +806,15 @@ export class CheckoutApiClient {
     },
     signal?: AbortSignal,
   ): Promise<ProcessPaymentResultDto> {
-    return fetchJson<ProcessPaymentResultDto>(`${CHECKOUT_BASE_URL}/process-direct-payment`, {
-      method: "POST",
-      body: JSON.stringify(payload),
-      signal,
-    });
+    return fetchJson<ProcessPaymentResultDto>(
+      `${CHECKOUT_BASE_URL}/process-direct-payment`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+        signal,
+      },
+      CHARGE_TIMEOUT_MS,
+    );
   }
 
   public async checkPaymentReturn(search: string, signal?: AbortSignal): Promise<PaymentReturnResponse> {

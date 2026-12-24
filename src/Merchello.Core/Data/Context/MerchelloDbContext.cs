@@ -1,5 +1,6 @@
 using System.Reflection;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
 using Merchello.Core.Fulfilment.Services;
 using Merchello.Core.ApiKeys.Models;
 using Merchello.Core.BackInStock.Models;
@@ -17,6 +18,7 @@ using Merchello.Core.ProductSync.Models;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Protocols.Models;
 using Merchello.Core.Protocols.Webhooks.Models;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Suppliers.Models;
@@ -233,11 +235,48 @@ public class MerchelloDbContext : DbContext
         return base.SaveChanges(acceptAllChangesOnSuccess);
     }
 
-    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
         MarkOrdersSeenBeforeSent();
         UpdateConcurrencyTokens();
-        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        await KeepInvoiceDataOfOthersAsync(cancellationToken);
+        return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    /// <summary>
+    /// An invoice remembers in its extended data that a payment was sent to the gateway. On SQL Server another server can save
+    /// that after this one read the invoice, and writing the old value back would let the shopper be charged twice. On SQLite
+    /// a write scope keeps every other writer out.
+    /// </summary>
+    private async Task KeepInvoiceDataOfOthersAsync(CancellationToken cancellationToken)
+    {
+        if (!OrderRowLock.IsSqlServer(this))
+        {
+            return;
+        }
+
+        // Everybody locks invoices in this order
+        foreach (var entry in ChangeTracker.Entries<Invoice>().Where(entry => entry.State == EntityState.Modified).OrderBy(entry => entry.Entity.Id).ToList())
+        {
+            var before = entry.Property(i => i.ExtendedData).OriginalValue;
+            if (before == null || entry.Entity.ExtendedData == null || entry.Property(i => i.ExtendedData).Metadata.GetValueComparer().Equals(before, entry.Entity.ExtendedData))
+            {
+                continue;
+            }
+
+            await OrderRowLock.AcquireInvoiceAsync(this, entry.Entity.Id, cancellationToken);
+            var saved = await Invoices
+                .AsNoTracking()
+                .Where(i => i.Id == entry.Entity.Id)
+                .Select(i => i.ExtendedData)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (saved != null)
+            {
+                entry.Entity.ExtendedData = ExtendedDataMerger.Merge(saved, before, entry.Entity.ExtendedData);
+                // When this save is repeated, the entries of others must not look like changes made here
+                entry.Property(i => i.ExtendedData).OriginalValue = saved;
+            }
+        }
     }
 
     /// <summary>

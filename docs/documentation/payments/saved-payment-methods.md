@@ -47,6 +47,7 @@ Browser (My Account)                 Merchello API                         Payme
 2. `POST /api/merchello/checkout/process-saved-payment` (`ProcessSavedPaymentMethodDto`: `{ "invoiceId": null, "savedPaymentMethodId": "...", "idempotencyKey": "order-123-retry-1" }`):
    - `invoiceId` is **optional** (omitting it validates basket/session/stock and creates/reuses an unpaid invoice in one call).
    - Verifies member auth (`401`), method & invoice ownership (`403`), and expiry (`400`), charges off-session, records `Payment` with `IdempotencyKey`, and returns `ProcessPaymentResultDto` (including `hasPostPurchaseOffers`).
+   - Send the same `idempotencyKey` when you retry after `status: "unconfirmed"`, a `500` or a lost connection. See [Unconfirmed payments](payment-system-overview.md#unconfirmed-payments).
 
 ## API Endpoints & `ISavedPaymentMethodService`
 

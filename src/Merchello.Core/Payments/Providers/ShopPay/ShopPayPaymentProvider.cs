@@ -639,7 +639,7 @@ public partial class ShopPayPaymentProvider(
                     // the Shop Pay window runs 3D Secure itself once the submission has been accepted.
                     "READY" or "PENDING" or "PROCESSING" or "ACTION_REQUIRED" =>
                         PaymentResult.Pending(receiptToken, amount),
-                    "FAILED" => PaymentResult.Failed("Shop Pay payment failed.", "PAYMENT_FAILED"),
+                    "FAILED" => PaymentResult.Declined("Shop Pay payment failed.", "PAYMENT_FAILED"),
                     _ => PaymentResult.TransientFailure(
                         $"Unexpected Shop Pay receipt status: {processingStatusState ?? "unknown"}")
                 };

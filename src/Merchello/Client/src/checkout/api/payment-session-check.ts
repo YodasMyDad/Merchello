@@ -52,6 +52,8 @@ export interface PaymentHoldDto {
   messageKey?: string | null;
   /** True when the shopper may choose to pay again, after a warning that both payments could go through. */
   canPayAnotherWay: boolean;
+  /** Idempotency keys that paying again must use. Null when the server does not know the order. */
+  openPaymentKeys?: string[] | null;
 }
 
 const NO_HOLD: PaymentHoldDto = { isHeld: false, canPayAnotherWay: false };

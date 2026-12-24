@@ -34,6 +34,7 @@ using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Markets.Models;
@@ -1842,6 +1843,7 @@ public class InvoiceEditService(
             var plannedStockDeltas = new Dictionary<(Guid ProductId, Guid WarehouseId), (int Delta, string ProductName)>();
             var actualStockDeltas = new Dictionary<(Guid ProductId, Guid WarehouseId), (int Delta, string ProductName)>();
             Invoice? planInvoice = null;
+            Dictionary<string, object> extendedDataBefore = [];
             List<Order> planOrders = [];
             string? planStateSignature = null;
             HashSet<Guid> initialOrderIds = [];
@@ -1927,6 +1929,7 @@ public class InvoiceEditService(
                     }
 
                     planInvoice = loadedInvoice;
+                    extendedDataBefore = new Dictionary<string, object>(loadedInvoice.ExtendedData);
                     planOrders = loadedOrders;
                     planStateSignature = BuildInvoiceLineStateSignature(loadedInvoice, loadedOrders);
                     initialOrderIds = loadedOrders.Select(o => o.Id).ToHashSet();
@@ -3104,7 +3107,8 @@ public class InvoiceEditService(
                             invoice.TaxInStoreCurrency = planInvoice.TaxInStoreCurrency;
                             invoice.PaymentFeeInStoreCurrency = planInvoice.PaymentFeeInStoreCurrency;
                             invoice.TotalInStoreCurrency = planInvoice.TotalInStoreCurrency;
-                            invoice.ExtendedData = new Dictionary<string, object>(planInvoice.ExtendedData);
+                            // A payment can have started since the plan was made
+                            invoice.ExtendedData = ExtendedDataMerger.Merge(invoice.ExtendedData, extendedDataBefore, planInvoice.ExtendedData);
 
                             var noteText = BuildEditNote(changes, request.EditReason);
                             invoice.Notes.Add(new InvoiceNote

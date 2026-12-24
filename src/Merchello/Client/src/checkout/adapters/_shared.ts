@@ -7,6 +7,8 @@ import type {
   ExpressCustomerAddress,
   ExpressCustomerData,
   ExpressHostApi,
+  ChargeResult,
+  ChargeTracking,
   PaymentCustomerContext,
   VaultSettings,
 } from "../types/payment-adapter.types.js";
@@ -17,6 +19,7 @@ import {
   toMinorUnits,
   toStripeMinorUnits,
 } from "../utils/formatting.js";
+import { CHARGE_TIMEOUT_MS, createUnconfirmedChargeResult, runCharge } from "../utils/charge-result.js";
 import { loadScript, waitForGlobal } from "../utils/script-loader.js";
 import { safeRedirect } from "../utils/security.js";
 
@@ -462,6 +465,37 @@ export async function fetchWithTimeout(
   } finally {
     window.clearTimeout(id);
   }
+}
+
+/**
+ * Sends a charge to the server. Always resolves: an answer that never came, or that says nothing about the money, has
+ * the status `unconfirmed`. Pass the options of `submit()`, so a retry of the same payment keeps its idempotency key.
+ */
+export async function postCharge(
+  body: Record<string, unknown>,
+  tracking: ChargeTracking = {},
+): Promise<ChargeResult> {
+  return runCharge(async () => {
+    const response = await fetchWithTimeout(
+      "/api/merchello/checkout/process-payment",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      },
+      CHARGE_TIMEOUT_MS,
+    );
+    const fallbackError = `Payment failed (${response.status}).`;
+    const parsed = await parseJsonResponse<ChargeResult>(response, fallbackError);
+    if (parsed.ok && parsed.data) {
+      return parsed.data;
+    }
+    if (parsed.ok || response.ok) {
+      return createUnconfirmedChargeResult(response.status);
+    }
+    const msg = parsed.errorMessage || fallbackError;
+    return { ...parsed.data, success: false, error: msg, errorMessage: msg, httpStatus: response.status };
+  }, tracking);
 }
 
 export function renderAdapterError(container: HTMLElement, message: string): void {

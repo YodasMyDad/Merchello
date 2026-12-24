@@ -1,13 +1,15 @@
 using System.Globalization;
 using System.Text.Json;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
 using Merchello.Core.Shared.Extensions;
 
 namespace Merchello.Core.Payments.Services;
 
 /// <summary>
-/// The only place that sets or clears the "a payment is still being confirmed" state on an invoice. The state is
-/// several values in <see cref="Invoice.ExtendedData"/> that belong together, so they are always written as a whole.
+/// The only place that sets or clears the "a payment is still being confirmed" state on an invoice, which stops other
+/// payments. The state is several values in <see cref="Invoice.ExtendedData"/> that belong together, so they are always
+/// written as a whole. What is known about each payment is in <see cref="PaymentAttempts"/>.
 /// See "Payments in flight" in docs/internal/subsystems/checkout-and-payments.md.
 /// </summary>
 internal static class InFlightPayment
@@ -33,6 +35,13 @@ internal static class InFlightPayment
         sessions.Add(session);
         invoice.ExtendedData[SessionsKey] = JsonSerializer.Serialize(sessions.TakeLast(MaxSessions));
     }
+
+    /// <summary>
+    /// Whether this order opened the session itself, so that it is no reference from somewhere else.
+    /// </summary>
+    internal static bool IsOwnSession(Invoice invoice, string? providerAlias, string? sessionId) =>
+        !string.IsNullOrWhiteSpace(sessionId) &&
+        ReadSessions(invoice).Contains(SessionReference(providerAlias, sessionId), StringComparer.Ordinal);
 
     /// <summary>
     /// Forgets an earlier failure, because the shopper is about to pay again with the session they have.
@@ -73,6 +82,11 @@ internal static class InFlightPayment
     /// </summary>
     private static void MarkOrContinue(Invoice invoice, string? providerAlias, string? transactionId, DateTime nowUtc)
     {
+        if (IsMarked(invoice) && PaymentAttempts.IsUnsettled(invoice))
+        {
+            return; // News about another payment must not end this
+        }
+
         var knownTransactionId = Read(invoice, Constants.ExtendedDataKeys.PendingPaymentTransactionId);
         var initiatedUtc = IsAbout(invoice, providerAlias, transactionId)
             ? Read(invoice, Constants.ExtendedDataKeys.PendingPaymentInitiatedUtc)
@@ -110,20 +124,42 @@ internal static class InFlightPayment
 
     /// <summary>
     /// Records a final failure from the gateway and clears the in-flight state it settles. A failure of a session the
-    /// shopper has since replaced says nothing about their newer payment.
+    /// shopper has since replaced says nothing about their newer payment, and neither does one that can be about another
+    /// payment than the one nobody has a reference for.
     /// </summary>
+    /// <param name="invoice">The invoice of the payment.</param>
+    /// <param name="providerAlias">The gateway.</param>
+    /// <param name="transactionId">The gateway's reference of the payment that failed.</param>
+    /// <param name="nowUtc">The current time.</param>
+    /// <param name="attemptKey">The key of the payment that failed, when the gateway sent it back.</param>
     /// <returns>True when the invoice changed.</returns>
-    internal static bool RecordFailure(Invoice invoice, string? providerAlias, string? transactionId, DateTime nowUtc)
+    internal static bool RecordFailure(
+        Invoice invoice,
+        string? providerAlias,
+        string? transactionId,
+        DateTime nowUtc,
+        string? attemptKey = null)
     {
+        var isKnown = PaymentAttempts.MarkFailed(invoice, attemptKey, transactionId);
+        if (!isKnown && !string.IsNullOrWhiteSpace(transactionId) && PaymentAttempts.HasUnnamed(invoice, providerAlias))
+        {
+            return false;
+        }
+
         if (!string.IsNullOrWhiteSpace(transactionId) &&
             ReadSessions(invoice).SkipLast(1).Contains(SessionReference(providerAlias, transactionId), StringComparer.Ordinal))
         {
-            return Read(invoice, Constants.ExtendedDataKeys.PendingPaymentTransactionId) == transactionId &&
-                   ClearIfAbout(invoice, providerAlias, transactionId);
+            return (Read(invoice, Constants.ExtendedDataKeys.PendingPaymentTransactionId) == transactionId &&
+                    ClearIfAbout(invoice, providerAlias, transactionId)) || isKnown;
         }
 
         invoice.ExtendedData[FailureKey] = JsonSerializer.Serialize(new Failure(nowUtc, providerAlias, transactionId));
-        ClearIfAbout(invoice, providerAlias, transactionId);
+        if (!isKnown || !PaymentAttempts.HasOpen(invoice) ||
+            (!string.IsNullOrWhiteSpace(transactionId) && Read(invoice, Constants.ExtendedDataKeys.PendingPaymentTransactionId) == transactionId))
+        {
+            ClearIfAbout(invoice, providerAlias, transactionId);
+        }
+
         return true;
     }
 
@@ -141,6 +177,9 @@ internal static class InFlightPayment
             invoice.ExtendedData[Constants.ExtendedDataKeys.PendingPaymentTransactionId] = transactionId;
         }
     }
+
+    internal static bool IsMarked(Invoice invoice) =>
+        invoice.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.PendingPaymentInitiatedUtc);
 
     internal static void Clear(Invoice invoice)
     {
@@ -163,6 +202,12 @@ internal static class InFlightPayment
     internal static string? GetProviderAlias(Invoice invoice) =>
         Read(invoice, Constants.ExtendedDataKeys.PendingPaymentProviderAlias);
 
+    /// <summary>
+    /// Ends the wait for a payment that has arrived.
+    /// </summary>
+    internal static void End(Invoice invoice, string? providerAlias, string? transactionId) =>
+        ClearIfAbout(invoice, providerAlias, transactionId);
+
     private static bool ClearIfAbout(Invoice invoice, string? providerAlias, string? transactionId)
     {
         if (!IsAbout(invoice, providerAlias, transactionId))
@@ -175,7 +220,8 @@ internal static class InFlightPayment
     }
 
     /// <summary>
-    /// Whether the payment in flight can be the one described. A missing provider or reference matches any.
+    /// Whether the payment in flight can be the one described. A missing provider or reference matches any, except for a
+    /// payment that must be settled first.
     /// </summary>
     private static bool IsAbout(Invoice invoice, string? providerAlias, string? transactionId)
     {
@@ -186,6 +232,11 @@ internal static class InFlightPayment
         }
 
         var pendingTransactionId = Read(invoice, Constants.ExtendedDataKeys.PendingPaymentTransactionId);
+        if (PaymentAttempts.IsUnsettled(invoice))
+        {
+            return !string.IsNullOrWhiteSpace(transactionId) && string.Equals(pendingTransactionId, transactionId, StringComparison.Ordinal);
+        }
+
         return string.IsNullOrWhiteSpace(pendingTransactionId) ||
                string.IsNullOrWhiteSpace(transactionId) ||
                string.Equals(pendingTransactionId, transactionId, StringComparison.Ordinal);

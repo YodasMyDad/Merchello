@@ -276,7 +276,7 @@ internal static class GdprDataManifest
             "The tax record. The fingerprint is made of amounts and the tax provider's reference only."),
         ("CancelledByExpirationJob CheckoutPaymentMethodAlias CheckoutPaymentProviderAlias DraftOrderId DraftOrderNumber InvoiceReminder:LastOverdueSent " +
          "InvoiceReminder:LastSent InvoiceReminder:OverdueCount LastPaymentFailure LatePaymentAfterExpiration LatePaymentHold LatePaymentReceivedUtc " +
-         "LatePaymentUnreservedStock Merchello:PendingCaptures Merchello:ProcessedDisputeEvents Merchello:ProcessedFailureWebhooks NotificationsPublished PaymentLink:Amount PaymentLink:CreatedAt PaymentLink:Currency " +
+         "LatePaymentUnreservedStock Merchello:PendingCaptures Merchello:ProcessedDisputeEvents Merchello:ProcessedFailureWebhooks NotificationsPublished PaymentAttempts PaymentGatewayReferences PaymentLink:Amount PaymentLink:CreatedAt PaymentLink:Currency " +
          "PaymentLink:ProviderAlias PaymentLink:ProviderDisplayName PaymentLink:ProviderId PaymentSessions PendingGiftCardCoverage PendingPaymentInitiatedUtc " +
          "PendingPaymentProviderAlias PendingPaymentTransactionId ProviderInvoiceId UcpAgentId UcpProtocol",
             "Payment progress: amounts, dates and gateway references. Needed to settle or refund a payment."),

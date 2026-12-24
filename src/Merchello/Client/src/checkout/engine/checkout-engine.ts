@@ -29,6 +29,7 @@ import type {
   UpsellSuggestionDto,
 } from "../types/checkout.types.js";
 import type {
+  ChargeResult,
   ExpressCustomerData,
   ExpressHostApi,
   ExpressProcessResult,
@@ -40,12 +41,15 @@ import type {
 import { emitCheckoutEvent, ensureCheckoutPublicApi } from "./analytics-bridge.js";
 import { IntegrationType, PaymentHost, installGlobalPaymentHost } from "./payment-host.js";
 import { PaymentRefusedError } from "./payment-refused-error.js";
+import { UnconfirmedPaymentError } from "./unconfirmed-payment-error.js";
+import { getChargeOutcome, runCharge } from "../utils/charge-result.js";
 import {
   formatCurrency,
   getCurrencyDecimalPlaces,
   toStripeMinorUnits,
   validateDeliveryDateSelection,
 } from "../utils/formatting.js";
+import { PaymentAttempts } from "../utils/payment-attempts.js";
 import { createIdempotencyKey, escapeHtml, safeRedirect, sanitizeRichHtml } from "../utils/security.js";
 import {
   hasCompleteAddress,
@@ -266,6 +270,7 @@ export class CheckoutEngine extends EventTarget {
   private _paymentFailure: { message: string; explainsReload: boolean } | null = null;
   private _canPayAnotherWay = false;
   private _hasGivenUpPayment = false;
+  private readonly _paymentAttempts = new PaymentAttempts();
   private _isReleasingHold = false;
   private _holdRequestId = 0;
   private _wasPaying = false;
@@ -285,7 +290,6 @@ export class CheckoutEngine extends EventTarget {
   private _isExpressProcessing = false;
   private _isExpressRequestInFlight = false;
   private _isDisposed = false;
-  private _savedPaymentAttempt: { fingerprint: string; key: string } | null = null;
   private readonly _defaultCountry: string;
   private readonly _defaultRegion: string;
 
@@ -691,9 +695,21 @@ export class CheckoutEngine extends EventTarget {
     this._holdRequestId++;
     this._isReleasingHold = true; // Not isPaymentLoading, which takes the payment form off the page
     this._notify();
+    await this.refreshStateFromServer();
+    if (this._state.basket.isEmpty) {
+      // The earlier payment came through while the shopper was deciding
+      this._isReleasingHold = false;
+      if (!this._goToFinishedPayment()) {
+        this._notify();
+      }
+      return;
+    }
     let message: string | null;
     try {
       const hold = await releasePaymentHold();
+      if (!hold.message) {
+        this._paymentAttempts.onPayAnotherWay(hold.openPaymentKeys);
+      }
       this._canPayAnotherWay = hold.canPayAnotherWay;
       this._hasGivenUpPayment = false; // From here the server knows best whether the first payment is still running
       message = hold.message ? this._translateReason(hold.message, hold.messageKey) : null;
@@ -719,6 +735,9 @@ export class CheckoutEngine extends EventTarget {
     const hold = await getPaymentHold().catch(() => null);
     if (this._isDisposed || !hold || requestId !== this._holdRequestId) {
       return;
+    }
+    if (hold.openPaymentKeys && !this._isPaying()) {
+      this._paymentAttempts.keepOnly(hold.openPaymentKeys);
     }
     if (hold.message) {
       this._replaceError(hold.message, this._translateReason(hold.message, hold.messageKey));
@@ -1028,6 +1047,9 @@ export class CheckoutEngine extends EventTarget {
   }
 
   public async bootstrap(): Promise<void> {
+    if (this._goToFinishedPayment()) {
+      return;
+    }
     this._emitBeginAnalytics();
 
     const regionLoads: Promise<void>[] = [];
@@ -4253,22 +4275,27 @@ export class CheckoutEngine extends EventTarget {
         return;
       }
 
-      // 3. Saved Payment Method flow (stable idempotency key across network timeouts; rotates on explicit decline or basket/method change)
+      // 3. Saved Payment Method flow
       inPaymentStage = true;
       const savedMethod = this.selectedSavedMethod;
       if (savedMethod) {
-        const attemptFingerprint = this._buildSavedPaymentAttemptFingerprint(savedMethod.id);
-        const idempotencyKey = this._getOrCreateSavedPaymentAttemptKey(attemptFingerprint);
+        const fingerprint = this._buildPaymentFingerprint(savedMethod.id);
+        const idempotencyKey = this._paymentAttempts.getKey(fingerprint);
+        const tracking = this._paymentAttempts.track(fingerprint, idempotencyKey);
         // An invoice made for details the shopper has since corrected can no longer be paid: let the server use the right one
         const isInvoiceOutOfDate = this._isPaymentDetailsKeyOutOfDate();
         const savedDetailsKey = this._buildPaymentDetailsKey();
-        let savedResult = await this._api.processSavedPayment({
-          invoiceId: isInvoiceOutOfDate ? undefined : (this._state.invoiceId ?? undefined),
-          savedPaymentMethodId: savedMethod.id,
-          idempotencyKey,
-          acceptedTerms: this._state.acceptedTerms,
-          acceptedRecurringBilling: this._state.acceptedRecurringBilling,
-        });
+        let savedResult = await runCharge(
+          () =>
+            this._api.processSavedPayment({
+              invoiceId: isInvoiceOutOfDate ? undefined : (this._state.invoiceId ?? undefined),
+              savedPaymentMethodId: savedMethod.id,
+              idempotencyKey,
+              acceptedTerms: this._state.acceptedTerms,
+              acceptedRecurringBilling: this._state.acceptedRecurringBilling,
+            }),
+          tracking,
+        );
 
         if (savedResult.invoiceId) {
           this._paymentDetailsKey = savedDetailsKey;
@@ -4292,14 +4319,19 @@ export class CheckoutEngine extends EventTarget {
               savedResult.actionRequired.publishableKey ??
                 (savedResult.actionRequired.challengeData?.publishableKey as string | undefined),
             );
-            savedResult = await this._api.processSavedPayment({
-              invoiceId: savedResult.invoiceId || this._state.invoiceId || undefined,
-              savedPaymentMethodId: savedMethod.id,
-              idempotencyKey: createIdempotencyKey("saved-3ds"),
-              confirmedPaymentIntentId: confirmedIntentId,
-              acceptedTerms: this._state.acceptedTerms,
-              acceptedRecurringBilling: this._state.acceptedRecurringBilling,
-            });
+            const confirmedInvoiceId = savedResult.invoiceId || this._state.invoiceId || undefined;
+            savedResult = await runCharge(
+              () =>
+                this._api.processSavedPayment({
+                  invoiceId: confirmedInvoiceId,
+                  savedPaymentMethodId: savedMethod.id,
+                  idempotencyKey: `${idempotencyKey}-3ds`,
+                  confirmedPaymentIntentId: confirmedIntentId,
+                  acceptedTerms: this._state.acceptedTerms,
+                  acceptedRecurringBilling: this._state.acceptedRecurringBilling,
+                }),
+              tracking,
+            );
             if (savedResult.invoiceId) {
               this._patch({ invoiceId: savedResult.invoiceId });
             }
@@ -4307,16 +4339,10 @@ export class CheckoutEngine extends EventTarget {
         }
 
         if (!savedResult.success) {
-          // Only a well-formed server rejection (e.g., card declined) is definitive: clear the attempt key so a
-          // subsequent edit/retry gets a fresh key. An ambiguous failure (5xx, 408, 429, non-JSON or unparseable
-          // body) may have charged the card before the response was lost, so the retry must reuse the same key.
-          if (!savedResult.isAmbiguousFailure) {
-            this._clearSavedPaymentAttemptKey();
-          }
+          this._throwIfUnconfirmed(savedResult);
           throw new Error(savedResult.errorMessage || savedResult.error || this.t("checkout.paymentFailedMessage", "Payment failed."));
         }
 
-        this._clearSavedPaymentAttemptKey();
         const resolvedInvoiceId = savedResult.invoiceId || this._state.invoiceId || "";
         this._patch({ phase: "redirecting" });
         safeRedirect(resolveCheckoutRedirectUrl(savedResult.redirectUrl, getConfirmationUrl(resolvedInvoiceId)));
@@ -4374,15 +4400,24 @@ export class CheckoutEngine extends EventTarget {
       }
 
       const invoiceId = session.invoiceId ?? this._state.invoiceId ?? "";
+      const fingerprint = this._buildPaymentFingerprint(`${method.providerAlias}:${method.methodAlias || ""}`);
+      const idempotencyKey = this._paymentAttempts.getKey(fingerprint);
+      const returnUrl = `${getReturnUrl()}?invoiceId=${encodeURIComponent(invoiceId)}&provider=${encodeURIComponent(method.providerAlias)}`;
+      const tracking = this._paymentAttempts.track(fingerprint, idempotencyKey, invoiceId ? returnUrl : undefined);
       const paymentResult = await this._paymentHost.submitPayment(invoiceId, {
-        returnUrl: `${getReturnUrl()}?invoiceId=${encodeURIComponent(invoiceId)}&provider=${encodeURIComponent(method.providerAlias)}`,
-        idempotencyKey: createIdempotencyKey("pay"),
+        returnUrl,
+        idempotencyKey,
+        ...tracking,
         acceptedTerms: this._state.acceptedTerms,
         acceptedRecurringBilling: this._state.acceptedRecurringBilling,
       });
+      if (getChargeOutcome(paymentResult) === "unconfirmed") {
+        tracking.onChargeSent(); // An adapter from another package may only return the result
+      }
 
       if (!paymentResult.success) {
         this._stopIfGivenUp(attempt);
+        this._throwIfUnconfirmed(paymentResult);
         const msg =
           paymentResult.errorMessage ||
           paymentResult.error ||
@@ -4409,6 +4444,11 @@ export class CheckoutEngine extends EventTarget {
         emitCheckoutEvent("checkout:error", { stage: "payment", message: error.message });
         return;
       }
+      if (error instanceof UnconfirmedPaymentError) {
+        await this._showUnconfirmedPayment(error.message);
+        emitCheckoutEvent("checkout:error", { stage: "payment", message: error.message });
+        return;
+      }
       const message =
         error instanceof Error
           ? error.message
@@ -4425,6 +4465,47 @@ export class CheckoutEngine extends EventTarget {
       });
       this.announce(message);
     }
+  }
+
+  private _throwIfUnconfirmed(result: ChargeResult): void {
+    if (getChargeOutcome(result) === "unconfirmed") {
+      throw new UnconfirmedPaymentError(
+        this.t(
+          "checkout.paymentUnconfirmed",
+          "Your earlier payment is still being processed and hasn't been confirmed yet. We'll email you as soon as it is. If you're sure it didn't go through, you can pay another way.",
+        ),
+      );
+    }
+  }
+
+  /**
+   * The payment may have gone through, so this is not a decline. As after "Go back to my order", nothing can be paid
+   * until the shopper chooses to pay another way.
+   */
+  private async _showUnconfirmedPayment(message: string): Promise<void> {
+    this._hasGivenUpPayment = true;
+    await this.recoverFromBfcache();
+    if (this._goToFinishedPayment()) {
+      return;
+    }
+    if (this.isPaymentGivenUp) {
+      this._patch({ paymentError: message });
+      this.announce(message);
+    }
+  }
+
+  /**
+   * An empty basket after a payment without an answer means that the server finished the order. The return page finds it
+   * and shows the confirmation.
+   */
+  private _goToFinishedPayment(): boolean {
+    const url = this._state.basket.isEmpty ? this._paymentAttempts.takeReturnUrl() : null;
+    if (!url) {
+      return false;
+    }
+    this._patch({ phase: "redirecting" });
+    safeRedirect(url);
+    return true;
   }
 
   private _stopIfGivenUp(attempt: number): void {
@@ -5693,7 +5774,6 @@ export class CheckoutEngine extends EventTarget {
     });
   }
 
-  private static readonly SAVED_ATTEMPT_STORAGE_KEY = "merchello_saved_payment_attempt";
   private static readonly INTERSTITIAL_DISMISSED_STORAGE_KEY = "merchello_interstitial_dismissed";
 
   /** Offers the customer already skipped stay skipped for this basket when the page reloads or they come back. */
@@ -5725,59 +5805,18 @@ export class CheckoutEngine extends EventTarget {
     }
   }
 
-  private _buildSavedPaymentAttemptFingerprint(savedPaymentMethodId: string): string {
+  /** What a payment pays for. The invoice is not part of it: the server may only create that during the first try. */
+  private _buildPaymentFingerprint(methodKey: string): string {
     const b = this._state.basket;
-    const itemSig = (b?.lineItems ?? [])
+    const items = (b?.lineItems ?? [])
       .map((li) => `${li.id}:${li.quantity}:${li.unitPrice}`)
       .sort()
       .join(",");
-    return `${savedPaymentMethodId}|${this._state.invoiceId ?? ""}|${b?.total ?? 0}|${b?.currency ?? ""}|${itemSig}`;
-  }
-
-  private _getOrCreateSavedPaymentAttemptKey(fingerprint: string): string {
-    if (this._savedPaymentAttempt && this._savedPaymentAttempt.fingerprint === fingerprint) {
-      return this._savedPaymentAttempt.key;
-    }
-
-    try {
-      if (typeof sessionStorage !== "undefined") {
-        const raw = sessionStorage.getItem(CheckoutEngine.SAVED_ATTEMPT_STORAGE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw) as { fingerprint?: string; key?: string };
-          if (parsed?.fingerprint === fingerprint && typeof parsed.key === "string" && parsed.key.length > 0) {
-            this._savedPaymentAttempt = { fingerprint, key: parsed.key };
-            return parsed.key;
-          }
-        }
-      }
-    } catch {
-      // Ignore storage access errors in restricted/private contexts
-    }
-
-    const key = createIdempotencyKey("saved");
-    this._savedPaymentAttempt = { fingerprint, key };
-    try {
-      if (typeof sessionStorage !== "undefined") {
-        sessionStorage.setItem(
-          CheckoutEngine.SAVED_ATTEMPT_STORAGE_KEY,
-          JSON.stringify(this._savedPaymentAttempt),
-        );
-      }
-    } catch {
-      // Ignore storage write errors
-    }
-    return key;
-  }
-
-  private _clearSavedPaymentAttemptKey(): void {
-    this._savedPaymentAttempt = null;
-    try {
-      if (typeof sessionStorage !== "undefined") {
-        sessionStorage.removeItem(CheckoutEngine.SAVED_ATTEMPT_STORAGE_KEY);
-      }
-    } catch {
-      // Ignore storage removal errors
-    }
+    const giftCards = this._state.appliedGiftCards
+      .map((g) => `${g.giftCardId}:${g.appliedAmount}`)
+      .sort()
+      .join(",");
+    return `${methodKey}|${b?.total ?? 0}|${b?.currency ?? ""}|${items}|${giftCards}`;
   }
 
   /**

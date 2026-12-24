@@ -380,6 +380,7 @@
   "checkout.paymentInFlight": "Ihre frühere Zahlung wird noch bearbeitet, bitte zahlen Sie nicht erneut. Wir senden Ihnen eine E-Mail, sobald sie bestätigt ist. Wenn das länger als 15 Minuten dauert, können Sie hierher zurückkehren und anders bezahlen.",
   "checkout.paymentUnconfirmed": "Ihre frühere Zahlung wird noch bearbeitet und wurde noch nicht bestätigt. Wir senden Ihnen eine E-Mail, sobald das geschehen ist. Wenn Sie sicher sind, dass sie nicht durchgeführt wurde, können Sie anders bezahlen.",
   "checkout.paymentAlreadyReceived": "Wir haben bereits eine Zahlung für diese Bestellung erhalten, bitte zahlen Sie nicht erneut. Kontaktieren Sie uns, wir klären das für Sie.",
+  "checkout.paymentNeedsCheck": "Wir können nicht feststellen, ob Ihre frühere Zahlung erfolgreich war, bitte zahlen Sie nicht erneut. Kontaktieren Sie uns, wir prüfen das für Sie.",
   "checkout.tooManyPaymentAttempts": "Zu viele Zahlungsversuche. Bitte warten Sie einen Moment und versuchen Sie es erneut.",
   "checkout.basketEmptyOrCompleted": "Ihr Warenkorb ist leer oder diese Bestellung wurde bereits abgeschlossen.",
   "checkout.paymentTakingLong": "Ihre Zahlung dauert länger als üblich. Wenn das Zahlungsfenster geschlossen wurde oder nichts passiert, können Sie zu Ihrer Bestellung zurückkehren.",

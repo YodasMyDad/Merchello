@@ -41,15 +41,6 @@ public class SavedPaymentMethodService(
         new(StringComparer.Ordinal);
 
     /// <summary>
-    /// Vaulted charges that succeeded at the provider but could not be recorded, keyed by idempotency key, so a
-    /// same-key retry on this node records the existing charge instead of charging the customer again.
-    /// </summary>
-    private static readonly ConcurrentDictionary<string, (Guid InvoiceId, PaymentResult Result, DateTime ExpiresAtUtc)> UnrecordedVaultedCharges =
-        new(StringComparer.Ordinal);
-
-    private static readonly TimeSpan UnrecordedVaultedChargeRetention = TimeSpan.FromHours(24);
-
-    /// <summary>
     /// <see cref="SavedPaymentMethod.ExtendedData"/> keys under which providers store an identifier that stays the
     /// same every time the same card is vaulted (Stripe <c>card.fingerprint</c>, Braintree
     /// <c>uniqueNumberIdentifier</c>), while the provider token itself is new on every vaulting.
@@ -63,6 +54,14 @@ public class SavedPaymentMethodService(
     private const string SupersededProviderMethodIdsKey = Constants.ExtendedDataKeys.SavedPaymentMethodSupersededProviderMethodIds;
 
     private const int MaxSupersededProviderMethodIds = 25;
+
+    private readonly PaymentAttemptLedger _attempts = new(
+        efCoreScopeProvider,
+        providerManager,
+        logger,
+        storeSettingsService,
+        storeContext,
+        multiStoreService);
 
     private static string? GetInstrumentIdentity(SavedPaymentMethod method)
     {
@@ -955,7 +954,8 @@ public class SavedPaymentMethodService(
         ChargeSavedMethodParameters parameters,
         CancellationToken cancellationToken = default)
     {
-        var idempotencyKey = PaymentIdempotencyKeyHelper.Normalize(parameters.IdempotencyKey);
+        // The same key for all 3D Secure steps of a payment. The gateway gets each step's own key.
+        var idempotencyKey = PaymentAttempts.GetKey(parameters.IdempotencyKey);
         var result = new CrudResult<PaymentResult>();
 
         // Get saved method
@@ -1043,6 +1043,7 @@ public class SavedPaymentMethodService(
         return await InvoicePaymentLocks.ExecuteLockedAsync(parameters.InvoiceId, async () =>
         {
             var hasProcessingMarker = false;
+            PaymentAttemptClaim? claim = null;
 
             try
             {
@@ -1119,63 +1120,67 @@ public class SavedPaymentMethodService(
                 Amount = amount,
                 CurrencyCode = invoice.CurrencyCode,
                 Description = parameters.Description,
-                IdempotencyKey = idempotencyKey,
+                IdempotencyKey = PaymentIdempotencyKeyHelper.Normalize(parameters.IdempotencyKey),
                 ConfirmedPaymentIntentId = parameters.ConfirmedPaymentIntentId
             };
 
-            PaymentResult? unrecordedCharge = null;
-            if (!string.IsNullOrEmpty(idempotencyKey) &&
-                UnrecordedVaultedCharges.TryGetValue(idempotencyKey, out var pendingCharge))
+            PaymentResult paymentResult;
+            if (UnrecordedGatewayCharges.Find(idempotencyKey) is { } unrecordedCharge)
             {
-                if (pendingCharge.ExpiresAtUtc <= DateTime.UtcNow)
-                {
-                    UnrecordedVaultedCharges.TryRemove(idempotencyKey, out _);
-                }
-                else if (pendingCharge.InvoiceId != parameters.InvoiceId)
+                if (unrecordedCharge.InvoiceId != parameters.InvoiceId)
                 {
                     result.AddErrorMessage("Idempotency key has already been used for a different invoice.");
                     return result;
                 }
-                else
-                {
-                    logger.LogWarning(
-                        "Vaulted charge {TransactionId} for invoice {InvoiceId} succeeded earlier but was not recorded; recording it for idempotency key {Key} instead of charging again.",
-                        pendingCharge.Result.TransactionId,
-                        parameters.InvoiceId,
-                        idempotencyKey);
-                    unrecordedCharge = pendingCharge.Result;
-                }
-            }
 
-            PaymentResult paymentResult;
-            var attemptStartedUtc = DateTime.UtcNow;
-            try
+                logger.LogWarning(
+                    "Saved card charge {TransactionId} for invoice {InvoiceId} succeeded earlier but was not recorded; recording it for idempotency key {Key} instead of charging again.",
+                    unrecordedCharge.TransactionId,
+                    parameters.InvoiceId,
+                    idempotencyKey);
+                paymentResult = unrecordedCharge.PaymentResult ?? PaymentResult.Completed(unrecordedCharge.TransactionId, unrecordedCharge.Amount);
+            }
+            else
             {
-                if (unrecordedCharge == null)
+                // Save that this payment is being made before the gateway hears about it
+                claim = await _attempts.StartAsync(
+                    new PaymentAttemptRequest
+                    {
+                        InvoiceId = parameters.InvoiceId,
+                        ProviderAlias = savedMethod.ProviderAlias,
+                        Key = idempotencyKey ?? PaymentAttempts.GetDerivedKey(savedMethod.ProviderAlias),
+                        IsClientKey = idempotencyKey != null && !parameters.IsServerKey,
+                        IsConfirmation = !string.IsNullOrWhiteSpace(parameters.ConfirmedPaymentIntentId),
+                        IsExtraCharge = parameters.AllowAlreadyPaidInvoice,
+                        References = [parameters.ConfirmedPaymentIntentId]
+                    },
+                    cancellationToken);
+                if (claim.Refusal is { } refusal)
                 {
-                    await storeSettingsService.EnsureReadableAsync(storeContext, invoice.StoreId, multiStoreService, cancellationToken);
+                    claim = null;
+                    result.ResultObject = refusal;
+                    result.AddErrorMessage(refusal.ErrorMessage ?? "Payment failed.");
+                    return result;
                 }
 
-                paymentResult = unrecordedCharge ?? await registeredProvider.Provider.ChargeVaultedMethodAsync(
-                    chargeRequest, cancellationToken);
-            }
-            catch (Exception ex)
-            {
-                // The call may have reached the gateway before it failed or the shopper disconnected
-                logger.LogError(ex, "Saved payment method charge for invoice {InvoiceId} ended without an outcome.", parameters.InvoiceId);
-                paymentResult = PaymentResult.TransientFailure($"Payment processing failed: {ex.Message}");
+                // Another server may have saved a payment since the check above
+                if (!parameters.AllowAlreadyPaidInvoice &&
+                    await CheckInvoicePayableInsideLockAsync(parameters.InvoiceId, cancellationToken) is { } paidMeanwhile)
+                {
+                    result.AddErrorMessage(paidMeanwhile);
+                    return result;
+                }
+
+                var answer = await GatewayCallBudget.RunAsync(
+                    token => registeredProvider.Provider.ChargeVaultedMethodAsync(chargeRequest, token),
+                    message => PaymentResult.TransientFailure(message),
+                    logger,
+                    $"Saved card payment for invoice {parameters.InvoiceId} via {savedMethod.ProviderAlias}");
+                paymentResult = await _attempts.FinishAsync(claim, answer);
+                claim = null;
             }
 
             result.ResultObject = paymentResult;
-
-            if (paymentResult is { Success: false, IsTransientFailure: true } && paymentService != null)
-            {
-                await paymentService.MarkInvoicePaymentUnconfirmedAsync(
-                    parameters.InvoiceId,
-                    savedMethod.ProviderAlias,
-                    attemptStartedUtc,
-                    CancellationToken.None);
-            }
 
             if (paymentResult.Success &&
                 paymentResult.Status is PaymentResultStatus.Completed or PaymentResultStatus.Authorized)
@@ -1206,28 +1211,31 @@ public class SavedPaymentMethodService(
                                             paymentResult.SettlementExchangeRate.HasValue ||
                                             paymentResult.SettlementAmount.HasValue;
 
+                    var payment = new RecordPaymentParameters
+                    {
+                        InvoiceId = parameters.InvoiceId,
+                        ProviderAlias = savedMethod.ProviderAlias,
+                        MethodDisplayName = savedMethod.DisplayLabel,
+                        TransactionId = transactionId,
+                        GatewayReference = paymentResult.GatewayReference,
+                        IdempotencyKey = idempotencyKey,
+                        Amount = recordedAmount,
+                        Description = parameters.PaymentRecordDescription ?? parameters.Description,
+                        CaptureStatus = captureStatus,
+                        SettlementCurrencyCode = paymentResult.SettlementCurrency,
+                        SettlementExchangeRate = paymentResult.SettlementExchangeRate,
+                        SettlementAmount = paymentResult.SettlementAmount,
+                        SettlementExchangeRateSource = hasSettlementData ? savedMethod.ProviderAlias : null,
+                        RiskScore = paymentResult.RiskScore,
+                        RiskScoreSource = paymentResult.RiskScoreSource,
+                        PaymentResult = paymentResult,
+                        Refunds = paymentResult.Refunds
+                    };
+
                     CrudResult<Payment> recordResult;
                     try
                     {
-                        recordResult = await paymentService.RecordPaymentAsync(
-                            new RecordPaymentParameters
-                            {
-                                InvoiceId = parameters.InvoiceId,
-                                ProviderAlias = savedMethod.ProviderAlias,
-                                MethodDisplayName = savedMethod.DisplayLabel,
-                                TransactionId = transactionId,
-                                IdempotencyKey = idempotencyKey,
-                                Amount = recordedAmount,
-                                Description = parameters.PaymentRecordDescription ?? parameters.Description,
-                                CaptureStatus = captureStatus,
-                                SettlementCurrencyCode = paymentResult.SettlementCurrency,
-                                SettlementExchangeRate = paymentResult.SettlementExchangeRate,
-                                SettlementAmount = paymentResult.SettlementAmount,
-                                SettlementExchangeRateSource = hasSettlementData ? savedMethod.ProviderAlias : null,
-                                RiskScore = paymentResult.RiskScore,
-                                RiskScoreSource = paymentResult.RiskScoreSource
-                            },
-                            postChargeCt);
+                        recordResult = await paymentService.RecordPaymentAsync(payment, postChargeCt);
                     }
                     catch (Exception recordEx)
                     {
@@ -1246,18 +1254,26 @@ public class SavedPaymentMethodService(
                     {
                         // RecordPaymentAsync durably committed and cached the idempotency result.
                         hasProcessingMarker = false;
-                        if (!string.IsNullOrEmpty(idempotencyKey))
+                        if (idempotencyKey != null)
                         {
-                            UnrecordedVaultedCharges.TryRemove(idempotencyKey, out _);
+                            UnrecordedGatewayCharges.Forget(idempotencyKey);
                         }
                     }
                     else
                     {
-                        // The provider charge stands but nothing durable references it: remember it so a same-key
-                        // retry records this charge rather than charging the customer a second time.
-                        if (!string.IsNullOrEmpty(idempotencyKey))
+                        // The charge stands. Unless the order has it already, a retry with this key must record it, not charge again.
+                        if (await _attempts.EndIfRecordedElsewhereAsync(payment))
                         {
-                            RememberUnrecordedVaultedCharge(idempotencyKey, parameters.InvoiceId, paymentResult);
+                            result.ResultObject = PaymentResult.TransientFailure("This payment was already received for an earlier version of the order.");
+                        }
+                        else
+                        {
+                            if (idempotencyKey != null)
+                            {
+                                UnrecordedGatewayCharges.Remember(idempotencyKey, payment);
+                            }
+
+                            await _attempts.MarkUnsavedAsync(parameters.InvoiceId, savedMethod.ProviderAlias, idempotencyKey, paymentResult);
                         }
 
                         // Keep hasProcessingMarker = true so finally releases the processing marker instead
@@ -1319,23 +1335,17 @@ public class SavedPaymentMethodService(
         }
             finally
             {
+                if (claim != null)
+                {
+                    await _attempts.CancelAsync(claim);
+                }
+
                 if (hasProcessingMarker && !string.IsNullOrEmpty(idempotencyKey))
                 {
                     idempotencyService.ClearProcessingMarker(idempotencyKey);
                 }
             }
         }, cancellationToken);
-    }
-
-    private static void RememberUnrecordedVaultedCharge(string idempotencyKey, Guid invoiceId, PaymentResult paymentResult)
-    {
-        var now = DateTime.UtcNow;
-        foreach (var expired in UnrecordedVaultedCharges.Where(e => e.Value.ExpiresAtUtc <= now))
-        {
-            UnrecordedVaultedCharges.TryRemove(expired);
-        }
-
-        UnrecordedVaultedCharges[idempotencyKey] = (invoiceId, paymentResult, now.Add(UnrecordedVaultedChargeRetention));
     }
 
     private async Task<Guid?> GetExistingPaymentInvoiceIdByIdempotencyKeyAsync(

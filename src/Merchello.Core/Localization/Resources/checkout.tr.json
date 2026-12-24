@@ -380,6 +380,7 @@
   "checkout.paymentInFlight": "Önceki ödemeniz hâlâ işleniyor, lütfen tekrar ödeme yapmayın. Onaylanır onaylanmaz size e-posta göndereceğiz. Bu 15 dakikadan uzun sürerse buraya dönüp başka bir yöntemle ödeyebilirsiniz.",
   "checkout.paymentUnconfirmed": "Önceki ödemeniz hâlâ işleniyor ve henüz onaylanmadı. Onaylanır onaylanmaz size e-posta göndereceğiz. Gerçekleşmediğinden eminseniz başka bir yöntemle ödeyebilirsiniz.",
   "checkout.paymentAlreadyReceived": "Bu sipariş için zaten bir ödeme aldık, lütfen tekrar ödeme yapmayın. Bizimle iletişime geçin, sorunu sizin için çözelim.",
+  "checkout.paymentNeedsCheck": "Önceki ödemenizin tamamlanıp tamamlanmadığını belirleyemiyoruz, lütfen tekrar ödeme yapmayın. Bizimle iletişime geçin, sizin için kontrol edelim.",
   "checkout.tooManyPaymentAttempts": "Çok fazla ödeme denemesi. Lütfen biraz bekleyip tekrar deneyin.",
   "checkout.basketEmptyOrCompleted": "Sepetiniz boş veya bu sipariş zaten tamamlandı.",
   "checkout.paymentTakingLong": "Ödemeniz normalden uzun sürüyor. Ödeme penceresi kapandıysa veya hiçbir şey olmuyorsa siparişinize dönebilirsiniz.",

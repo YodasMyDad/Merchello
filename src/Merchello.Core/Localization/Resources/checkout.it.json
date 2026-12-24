@@ -380,6 +380,7 @@
   "checkout.paymentInFlight": "Il tuo pagamento precedente è ancora in elaborazione, quindi non pagare di nuovo. Ti invieremo un'e-mail non appena sarà confermato. Se ci vogliono più di 15 minuti, puoi tornare qui e pagare in un altro modo.",
   "checkout.paymentUnconfirmed": "Il tuo pagamento precedente è ancora in elaborazione e non è stato ancora confermato. Ti invieremo un'e-mail non appena lo sarà. Se sei sicuro che non sia andato a buon fine, puoi pagare in un altro modo.",
   "checkout.paymentAlreadyReceived": "Abbiamo già ricevuto un pagamento per questo ordine, quindi non pagare di nuovo. Contattaci e risolveremo il problema.",
+  "checkout.paymentNeedsCheck": "Non riusciamo a sapere se il tuo pagamento precedente è andato a buon fine, quindi non pagare di nuovo. Contattaci e lo verificheremo per te.",
   "checkout.tooManyPaymentAttempts": "Troppi tentativi di pagamento. Attendi un momento e riprova.",
   "checkout.basketEmptyOrCompleted": "Il tuo carrello è vuoto o questo ordine è già stato completato.",
   "checkout.paymentTakingLong": "Il pagamento sta richiedendo più tempo del solito. Se la finestra di pagamento si è chiusa o non succede nulla, puoi tornare al tuo ordine.",

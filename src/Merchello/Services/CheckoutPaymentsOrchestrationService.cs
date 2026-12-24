@@ -588,7 +588,8 @@ public class CheckoutPaymentsOrchestrationService(
                             CustomerName = setupInvoice.BillingAddress?.Name,
                             SavePaymentMethod = true,
                             SetAsDefaultMethod = true,
-                            IdempotencyKey = $"stripe-setup-return:{setupReturnHash}"
+                            IdempotencyKey = $"stripe-setup-return:{setupReturnHash}",
+                            IsConfirmation = true
                         },
                         cancellationToken);
                 }
@@ -2160,12 +2161,13 @@ public class CheckoutPaymentsOrchestrationService(
         var hold = invoiceId == null
             ? await checkoutInvoiceService.GetPaymentHoldAsync(basket.Id, cancellationToken)
             : null;
-        if (hold == null && await FindInvoicePaidByIdAsync(basket, invoiceId, cancellationToken) is { } invoice)
+        var invoice = await FindInvoicePaidByIdAsync(basket, invoiceId, cancellationToken);
+        if (hold == null && invoice != null)
         {
             hold = await FindInvoicePaymentHoldAsync(invoice, cancellationToken);
         }
 
-        return MapPaymentHold(hold);
+        return await MapPaymentHoldAsync(checkoutInvoiceService, hold, basket, invoiceId, invoice, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -2183,7 +2185,8 @@ public class CheckoutPaymentsOrchestrationService(
                 () => checkoutInvoiceService.ReleasePaymentHoldAsync(basket.Id, cancellationToken),
                 cancellationToken)
             : null;
-        if (hold == null && await FindInvoicePaidByIdAsync(basket, invoiceId, cancellationToken) is { } invoice)
+        var invoice = await FindInvoicePaidByIdAsync(basket, invoiceId, cancellationToken);
+        if (hold == null && invoice != null)
         {
             hold = await BasketCheckoutLocks.ExecuteLockedAsync(
                 invoice.BasketId ?? Guid.Empty,
@@ -2191,7 +2194,7 @@ public class CheckoutPaymentsOrchestrationService(
                 cancellationToken);
         }
 
-        return MapPaymentHold(hold);
+        return await MapPaymentHoldAsync(checkoutInvoiceService, hold, basket, invoiceId, invoice, cancellationToken);
     }
 
     /// <summary>
@@ -2219,12 +2222,24 @@ public class CheckoutPaymentsOrchestrationService(
         return ownership.IsAuthorized ? invoice : null;
     }
 
-    private static PaymentHoldDto MapPaymentHold(PaymentHold? hold) => new()
+    private static async Task<PaymentHoldDto> MapPaymentHoldAsync(
+        ICheckoutInvoiceService checkoutInvoiceService,
+        PaymentHold? hold,
+        Basket basket,
+        Guid? requestedInvoiceId,
+        Invoice? invoice,
+        CancellationToken cancellationToken) => new()
     {
         IsHeld = hold != null,
         Message = hold?.Message,
         MessageKey = hold?.MessageKey,
-        CanPayAnotherWay = hold?.CanPayAnotherWay == true
+        CanPayAnotherWay = hold?.CanPayAnotherWay == true,
+        OpenPaymentKeys = requestedInvoiceId != null && invoice == null
+            ? null
+            : await checkoutInvoiceService.GetOpenPaymentKeysAsync(
+                requestedInvoiceId == null ? basket.Id : invoice!.BasketId,
+                invoice?.Id,
+                cancellationToken)
     };
 
     private async Task<string?> GetCurrentBasketPaymentHoldAsync(CancellationToken cancellationToken) =>
@@ -2311,6 +2326,11 @@ public class CheckoutPaymentsOrchestrationService(
             if (isAlreadyCharged)
             {
                 return CheckoutApiResult.Ok(CreateReturnPageCheck(request));
+            }
+
+            if (await FindOwnRecordedPaymentAsync(invoice, request.IdempotencyKey, cancellationToken) is { } paid)
+            {
+                return CheckoutApiResult.Ok(paid);
             }
 
             return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
@@ -2694,7 +2714,8 @@ public class CheckoutPaymentsOrchestrationService(
             CustomerEmail = invoice.BillingAddress?.Email,
             CustomerName = invoice.BillingAddress?.Name,
             SavePaymentMethod = shouldSavePaymentMethod,
-            SetAsDefaultMethod = request.SetAsDefaultMethod
+            SetAsDefaultMethod = request.SetAsDefaultMethod,
+            IsConfirmation = isAlreadyCharged
         };
 
         var preparedPendingVault = shouldSavePaymentMethod && customerId.HasValue;
@@ -2716,16 +2737,6 @@ public class CheckoutPaymentsOrchestrationService(
         if (result.ResultObject?.PaymentResult is { Status: PaymentResultStatus.RequiresAction, ActionRequired: not null } actionPaymentResult)
         {
             var action = actionPaymentResult.ActionRequired;
-            var challengeData = action.ChallengeData != null
-                ? new Dictionary<string, string?>(action.ChallengeData, StringComparer.OrdinalIgnoreCase)
-                : new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-
-            if (!string.IsNullOrWhiteSpace(action.ChallengeUrl))
-            {
-                challengeData.TryAdd("url", action.ChallengeUrl);
-                challengeData.TryAdd("challengeUrl", action.ChallengeUrl);
-            }
-
             logger.LogInformation(
                 "Payment for invoice {InvoiceId} with provider {Provider} requires additional action ({ActionType})",
                 request.InvoiceId,
@@ -2738,15 +2749,14 @@ public class CheckoutPaymentsOrchestrationService(
                 InvoiceId = request.InvoiceId,
                 Status = "requiresAction",
                 ErrorMessage = actionPaymentResult.ErrorMessage ?? "Additional authentication is required.",
-                ActionRequired = new PaymentActionRequiredDto
-                {
-                    Type = action.Type,
-                    RedirectUrl = action.RedirectUrl,
-                    ChallengeUrl = action.ChallengeUrl,
-                    ChallengeData = challengeData,
-                    ClientSecret = action.ClientSecret
-                }
+                ActionRequired = PaymentActionMapper.ToDto(action)
             });
+        }
+
+        // Another payment for this order is not finished. Its gift cards stay with it.
+        if (UnconfirmedPaymentResults.WasNotSent(result.ResultObject))
+        {
+            return CheckoutApiResult.BadRequest(UnconfirmedPaymentResults.CreateNotSent(request.InvoiceId, result.ResultObject!.PaymentResult!));
         }
 
         if (!result.Success && UnconfirmedPaymentResults.IsUnconfirmed(result.ResultObject))
@@ -2800,6 +2810,9 @@ public class CheckoutPaymentsOrchestrationService(
             {
                 Success = false,
                 InvoiceId = request.InvoiceId,
+                // Without an answer from the gateway this says nothing about an earlier attempt with the same key
+                Status = result.ResultObject == null ? UnconfirmedPaymentResults.NotChargedStatus : null,
+                IsPaymentAttemptOver = result.ResultObject != null,
                 ErrorMessage = errorMessage
             });
         }
@@ -2817,6 +2830,7 @@ public class CheckoutPaymentsOrchestrationService(
             {
                 Success = false,
                 InvoiceId = request.InvoiceId,
+                IsPaymentAttemptOver = true,
                 ErrorMessage = "A saved payment method is required to start a free trial."
             });
         }
@@ -3635,6 +3649,11 @@ public class CheckoutPaymentsOrchestrationService(
             throw;
         }
 
+        if (UnconfirmedPaymentResults.WasNotSent(result.ResultObject))
+        {
+            return CheckoutApiResult.BadRequest(UnconfirmedPaymentResults.CreateNotSent(invoice.Id, result.ResultObject!.PaymentResult!));
+        }
+
         if (!result.Success && UnconfirmedPaymentResults.IsUnconfirmed(result.ResultObject))
         {
             return CheckoutApiResult.Ok(UnconfirmedPaymentResults.Create(invoice.Id));
@@ -3668,6 +3687,8 @@ public class CheckoutPaymentsOrchestrationService(
             {
                 Success = false,
                 InvoiceId = invoice.Id,
+                Status = result.ResultObject == null ? UnconfirmedPaymentResults.NotChargedStatus : null,
+                IsPaymentAttemptOver = result.ResultObject != null,
                 ErrorMessage = errorMessage
             });
         }
@@ -5015,7 +5036,8 @@ public class CheckoutPaymentsOrchestrationService(
         CancellationToken cancellationToken)
     {
         var postPaymentStatus = await paymentService.GetInvoicePaymentStatusAsync(invoice.Id, cancellationToken);
-        if (postPaymentStatus == InvoicePaymentStatus.Paid)
+        if (postPaymentStatus == InvoicePaymentStatus.Paid ||
+            UnconfirmedPaymentResults.IsPaidWithLaterRefund(postPaymentStatus, latestPayment))
         {
             return (true, postPaymentStatus);
         }
@@ -5194,7 +5216,8 @@ public class CheckoutPaymentsOrchestrationService(
                     Description = $"Payment for Invoice {invoice.InvoiceNumber}",
                     SavePaymentMethod = isZeroBalanceSetup,
                     SetAsDefaultMethod = isZeroBalanceSetup,
-                    IdempotencyKey = boundedIdempotencyKey
+                    IdempotencyKey = boundedIdempotencyKey,
+                    IsConfirmation = true
                 },
                 cancellationToken);
 
@@ -5512,6 +5535,7 @@ public class CheckoutPaymentsOrchestrationService(
                 SettlementExchangeRateSource = outcome.SettlementAmount.HasValue ? providerAlias : null,
                 RiskScore = outcome.RiskScore,
                 RiskScoreSource = outcome.RiskScoreSource,
+                Refunds = outcome.Refunds,
                 CaptureStatus = outcome.Status == PaymentResultStatus.Authorized
                     ? PaymentCaptureStatus.Authorized
                     : PaymentCaptureStatus.Captured,
@@ -5590,6 +5614,39 @@ public class CheckoutPaymentsOrchestrationService(
             httpContextAccessor.HttpContext,
             $"return?invoiceId={request.InvoiceId}&provider={Uri.EscapeDataString(request.ProviderAlias)}&payment_intent={Uri.EscapeDataString(request.PaymentMethodToken!)}")
     };
+
+    /// <summary>
+    /// A webhook can be faster than the page. The shopper then goes on as if the page had been first.
+    /// </summary>
+    private async Task<ProcessPaymentResultDto?> FindOwnRecordedPaymentAsync(Invoice invoice, string? idempotencyKey, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(idempotencyKey) ||
+            paymentService is not PaymentService { Attempts: var attempts } ||
+            await attempts.FindPaymentAsync(invoice.Id, idempotencyKey, reference: null, cancellationToken) is not { } payment)
+        {
+            return null;
+        }
+
+        var ownership = await guardService.ValidateInvoiceCheckoutOwnershipAsync(
+            invoice,
+            invoice.Id,
+            "ProcessPayment",
+            await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken),
+            session: null,
+            cancellationToken);
+        return ownership.IsAuthorized
+            ? new ProcessPaymentResultDto
+            {
+                Success = true,
+                InvoiceId = payment.InvoiceId,
+                TransactionId = payment.TransactionId,
+                Status = "pending",
+                RedirectUrl = StoreRoutingHelper.BuildCheckoutUrl(
+                    httpContextAccessor.HttpContext,
+                    $"return?invoiceId={payment.InvoiceId}&provider={Uri.EscapeDataString(payment.PaymentProviderAlias ?? string.Empty)}&transactionId={Uri.EscapeDataString(payment.TransactionId ?? string.Empty)}")
+            }
+            : null;
+    }
 
     private static bool IsPaymentIntentToken(string? token) =>
         token?.StartsWith("pi_", StringComparison.Ordinal) == true;

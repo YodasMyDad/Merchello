@@ -840,10 +840,12 @@ public class BraintreePaymentProvider(
                     !string.IsNullOrWhiteSpace(transaction.CurrencyIsoCode) &&
                     !string.Equals(transaction.CurrencyIsoCode, request.CurrencyCode.Trim(), StringComparison.OrdinalIgnoreCase))
                 {
-                    await TryVoidMismatchedTransactionAsync(transaction.Id, request.CurrencyCode, transaction.CurrencyIsoCode);
-                    return PaymentResult.Failed(
-                        $"Braintree charged in {transaction.CurrencyIsoCode.ToUpperInvariant()} instead of expected {request.CurrencyCode.Trim().ToUpperInvariant()}. Transaction was voided. Configure Merchant Account IDs by Currency for multi-currency.",
-                        "currency_mismatch");
+                    var isVoided = await TryVoidMismatchedTransactionAsync(transaction.Id, request.CurrencyCode, transaction.CurrencyIsoCode);
+                    return PaymentMismatch.Create(
+                        isMoneyTaken: !isVoided,
+                        $"Braintree charged in {transaction.CurrencyIsoCode.ToUpperInvariant()} instead of expected {request.CurrencyCode.Trim().ToUpperInvariant()}. {(isVoided ? "Transaction was voided." : "Transaction could not be voided.")} Configure Merchant Account IDs by Currency for multi-currency.",
+                        "currency_mismatch",
+                        transaction.Id);
                 }
 
                 var riskScore = MapBraintreeRiskScore(transaction.RiskData);
@@ -939,7 +941,7 @@ public class BraintreePaymentProvider(
             // Handle transaction errors
             if (result.Transaction != null)
             {
-                return PaymentResult.Failed(
+                return PaymentResult.Declined(
                     $"Transaction {result.Transaction.Status}: {result.Message}");
             }
 
@@ -1163,10 +1165,11 @@ public class BraintreePaymentProvider(
                 !string.IsNullOrWhiteSpace(transaction.CurrencyIsoCode) &&
                 !string.Equals(transaction.CurrencyIsoCode, request.Currency.Trim(), StringComparison.OrdinalIgnoreCase))
             {
-                await TryVoidMismatchedTransactionAsync(transaction.Id, request.Currency, transaction.CurrencyIsoCode);
-                return ExpressCheckoutResult.Failed(
-                    $"Braintree charged in {transaction.CurrencyIsoCode.ToUpperInvariant()} instead of expected {request.Currency.Trim().ToUpperInvariant()}. Transaction was voided.",
-                    "currency_mismatch");
+                var isVoided = await TryVoidMismatchedTransactionAsync(transaction.Id, request.Currency, transaction.CurrencyIsoCode);
+                var message = $"Braintree charged in {transaction.CurrencyIsoCode.ToUpperInvariant()} instead of expected {request.Currency.Trim().ToUpperInvariant()}.";
+                return isVoided
+                    ? ExpressCheckoutResult.Failed($"{message} Transaction was voided.", "currency_mismatch")
+                    : ExpressCheckoutResult.TransientFailure($"{message} Transaction {transaction.Id} could not be voided.", "currency_mismatch");
             }
 
             var (settlementCurrency, settlementAmount, settlementRate) = ExtractBraintreeSettlement(transaction);
@@ -2877,10 +2880,12 @@ public class BraintreePaymentProvider(
                 if (!string.IsNullOrWhiteSpace(transaction.CurrencyIsoCode) &&
                     !string.Equals(transaction.CurrencyIsoCode, request.CurrencyCode.Trim(), StringComparison.OrdinalIgnoreCase))
                 {
-                    await TryVoidMismatchedTransactionAsync(transaction.Id, request.CurrencyCode, transaction.CurrencyIsoCode);
-                    return PaymentResult.Failed(
-                        $"Braintree charged in {transaction.CurrencyIsoCode.ToUpperInvariant()} instead of expected {request.CurrencyCode.Trim().ToUpperInvariant()}. Transaction was voided.",
-                        "currency_mismatch");
+                    var isVoided = await TryVoidMismatchedTransactionAsync(transaction.Id, request.CurrencyCode, transaction.CurrencyIsoCode);
+                    return PaymentMismatch.Create(
+                        isMoneyTaken: !isVoided,
+                        $"Braintree charged in {transaction.CurrencyIsoCode.ToUpperInvariant()} instead of expected {request.CurrencyCode.Trim().ToUpperInvariant()}. {(isVoided ? "Transaction was voided." : "Transaction could not be voided.")}",
+                        "currency_mismatch",
+                        transaction.Id);
                 }
 
                 var isAuthorized = _isManualCapture || transaction.Status == TransactionStatus.AUTHORIZED;
@@ -2907,7 +2912,7 @@ public class BraintreePaymentProvider(
                 if (status == TransactionStatus.PROCESSOR_DECLINED ||
                     status == TransactionStatus.GATEWAY_REJECTED)
                 {
-                    return PaymentResult.Failed(
+                    return PaymentResult.Declined(
                         $"Payment declined: {result.Transaction.ProcessorResponseText}",
                         result.Transaction.ProcessorResponseCode);
                 }
@@ -3145,7 +3150,8 @@ public class BraintreePaymentProvider(
         return _merchantAccountId;
     }
 
-    private async Task TryVoidMismatchedTransactionAsync(
+    /// <returns>Whether the money went back to the shopper.</returns>
+    private async Task<bool> TryVoidMismatchedTransactionAsync(
         string transactionId,
         string expectedCurrency,
         string actualCurrency)
@@ -3158,19 +3164,21 @@ public class BraintreePaymentProvider(
 
         if (_gateway is null || string.IsNullOrWhiteSpace(transactionId))
         {
-            return;
+            return false;
         }
 
         try
         {
             var voidResult = await _gateway.Transaction.VoidAsync(transactionId);
-            if (!voidResult.IsSuccess())
+            if (voidResult.IsSuccess())
             {
-                logger.LogCritical(
-                    "Failed to void mismatched-currency Braintree transaction {TransactionId}: {Message}",
-                    transactionId,
-                    voidResult.Message);
+                return true;
             }
+
+            logger.LogCritical(
+                "Failed to void mismatched-currency Braintree transaction {TransactionId}: {Message}",
+                transactionId,
+                voidResult.Message);
         }
         catch (Exception ex)
         {
@@ -3179,6 +3187,8 @@ public class BraintreePaymentProvider(
                 "Exception while voiding mismatched-currency Braintree transaction {TransactionId}. Manual void required.",
                 transactionId);
         }
+
+        return false;
     }
 
     private static (string? Currency, decimal? Amount, decimal? ExchangeRate) ExtractBraintreeSettlement(Transaction transaction)

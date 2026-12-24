@@ -485,7 +485,7 @@ public class MolliePaymentProvider(
                 errorMessage ??= "Failed to retrieve Mollie payment.";
                 return isUnconfirmed
                     ? PaymentResult.TransientFailure(errorMessage, errorCode)
-                    : PaymentResult.Failed(errorMessage, errorCode);
+                    : PaymentResult.Failed(errorMessage, "payment_not_found");
             }
 
             // Validate invoice correlation — fail closed if invoiceId metadata is missing or mismatched (S05-03)
@@ -499,7 +499,11 @@ public class MolliePaymentProvider(
                         payment.Id,
                         request.InvoiceId,
                         metadataInvoiceId);
-                    return PaymentResult.Failed("Mollie payment does not match this invoice.", "invoice_mismatch");
+                    return metadataInvoiceId.HasValue
+                        ? PaymentResult.Failed("Mollie payment does not match this invoice.", "invoice_mismatch")
+                        : PaymentMismatch.CreateWithoutReference(
+                            payment.Status?.Trim().ToLowerInvariant() is "canceled" or "failed" or "expired",
+                            payment.Id ?? paymentId);
                 }
             }
 
@@ -514,7 +518,7 @@ public class MolliePaymentProvider(
                     payment.Id,
                     request.CurrencyCode,
                     paymentCurrency);
-                return PaymentResult.Failed("Mollie payment currency does not match invoice currency.", "currency_mismatch");
+                return PaymentMismatch.Create(IsMoneyTaken(payment), "Mollie payment currency does not match invoice currency.", "currency_mismatch", payment.Id);
             }
 
             var resolvedId = string.IsNullOrWhiteSpace(payment.Id) ? paymentId : payment.Id;
@@ -539,7 +543,7 @@ public class MolliePaymentProvider(
                         expectedRounded,
                         roundingCurrency,
                         actualRounded);
-                    return PaymentResult.Failed("Mollie payment amount does not match invoice amount.", "amount_mismatch");
+                    return PaymentMismatch.Create(IsMoneyTaken(payment), "Mollie payment amount does not match invoice amount.", "amount_mismatch", payment.Id);
                 }
             }
 
@@ -552,8 +556,8 @@ public class MolliePaymentProvider(
                 "authorized" => PaymentResult.Authorized(resolvedId, amount),
                 "open" or "pending" => PaymentResult.Pending(resolvedId, amount),
                 "canceled" => PaymentResult.Cancelled("Payment was cancelled by customer."),
-                "failed" => PaymentResult.Failed("Mollie payment failed.", "failed"),
-                "expired" => PaymentResult.Failed("Mollie payment expired.", "expired"),
+                "failed" => PaymentResult.Declined("Mollie payment failed.", "failed"),
+                "expired" => PaymentResult.Declined("Mollie payment expired.", "expired"),
                 _ => PaymentResult.TransientFailure($"Unexpected Mollie payment status: {payment.Status}", payment.Status)
             };
         }
@@ -1874,6 +1878,9 @@ public class MolliePaymentProvider(
         var unrefunded = paid - (ParseMollieAmount(payment.AmountRefunded?.Value) ?? 0m);
         return remaining.HasValue ? Math.Min(remaining.Value, unrefunded) : unrefunded;
     }
+
+    private static bool IsMoneyTaken(MolliePaymentResponse payment) =>
+        payment.Status?.Trim().ToLowerInvariant() is "paid" or "authorized" or "pending";
 
     private static bool IsUnconfirmedLookupStatus(HttpStatusCode statusCode) =>
         statusCode is HttpStatusCode.Unauthorized

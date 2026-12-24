@@ -380,6 +380,7 @@
   "checkout.paymentInFlight": "이전 결제가 아직 처리 중이므로 다시 결제하지 마세요. 확인되는 대로 이메일로 알려 드리겠습니다. 15분이 넘게 걸리면 이 페이지로 돌아와 다른 방법으로 결제할 수 있습니다.",
   "checkout.paymentUnconfirmed": "이전 결제가 아직 처리 중이며 확인되지 않았습니다. 확인되는 대로 이메일로 알려 드리겠습니다. 결제가 완료되지 않은 것이 확실하면 다른 방법으로 결제할 수 있습니다.",
   "checkout.paymentAlreadyReceived": "이 주문에 대한 결제를 이미 받았으므로 다시 결제하지 마세요. 문의해 주시면 해결해 드리겠습니다.",
+  "checkout.paymentNeedsCheck": "이전 결제가 완료되었는지 확인할 수 없으므로 다시 결제하지 마세요. 문의해 주시면 확인해 드리겠습니다.",
   "checkout.tooManyPaymentAttempts": "결제 시도가 너무 많습니다. 잠시 기다린 후 다시 시도해 주세요.",
   "checkout.basketEmptyOrCompleted": "장바구니가 비어 있거나 이미 완료된 주문입니다.",
   "checkout.paymentTakingLong": "결제가 평소보다 오래 걸리고 있습니다. 결제 창이 닫혔거나 아무 반응이 없으면 주문으로 돌아갈 수 있습니다.",

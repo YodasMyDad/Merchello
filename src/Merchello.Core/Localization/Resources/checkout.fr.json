@@ -380,6 +380,7 @@
   "checkout.paymentInFlight": "Votre paiement précédent est encore en cours de traitement, veuillez ne pas payer à nouveau. Nous vous enverrons un e-mail dès qu'il sera confirmé. Si cela prend plus de 15 minutes, vous pourrez revenir ici et payer autrement.",
   "checkout.paymentUnconfirmed": "Votre paiement précédent est encore en cours de traitement et n'a pas encore été confirmé. Nous vous enverrons un e-mail dès qu'il le sera. Si vous êtes sûr qu'il n'a pas abouti, vous pouvez payer autrement.",
   "checkout.paymentAlreadyReceived": "Nous avons déjà reçu un paiement pour cette commande, veuillez ne pas payer à nouveau. Contactez-nous et nous réglerons cela pour vous.",
+  "checkout.paymentNeedsCheck": "Nous ne pouvons pas savoir si votre paiement précédent a abouti, veuillez ne pas payer à nouveau. Contactez-nous et nous le vérifierons pour vous.",
   "checkout.tooManyPaymentAttempts": "Trop de tentatives de paiement. Veuillez patienter un instant, puis réessayer.",
   "checkout.basketEmptyOrCompleted": "Votre panier est vide ou cette commande a déjà été finalisée.",
   "checkout.paymentTakingLong": "Votre paiement prend plus de temps que d'habitude. Si la fenêtre de paiement s'est fermée ou si rien ne se passe, vous pouvez revenir à votre commande.",

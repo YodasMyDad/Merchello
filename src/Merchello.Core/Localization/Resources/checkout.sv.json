@@ -380,6 +380,7 @@
   "checkout.paymentInFlight": "Din tidigare betalning behandlas fortfarande, så betala inte igen. Vi mejlar dig så snart den har bekräftats. Om det tar längre än 15 minuter kan du komma tillbaka hit och betala på ett annat sätt.",
   "checkout.paymentUnconfirmed": "Din tidigare betalning behandlas fortfarande och har inte bekräftats än. Vi mejlar dig så snart den har det. Om du är säker på att den inte gick igenom kan du betala på ett annat sätt.",
   "checkout.paymentAlreadyReceived": "Vi har redan tagit emot en betalning för den här beställningen, så betala inte igen. Kontakta oss så löser vi det åt dig.",
+  "checkout.paymentNeedsCheck": "Vi kan inte se om din tidigare betalning gick igenom, så betala inte igen. Kontakta oss så kontrollerar vi det åt dig.",
   "checkout.tooManyPaymentAttempts": "För många betalningsförsök. Vänta en stund och försök igen.",
   "checkout.basketEmptyOrCompleted": "Din varukorg är tom, eller så är beställningen redan slutförd.",
   "checkout.paymentTakingLong": "Din betalning tar längre tid än vanligt. Om betalningsfönstret har stängts eller inget händer kan du gå tillbaka till din beställning.",

@@ -1018,6 +1018,43 @@ public class BraintreePaymentProviderTests
         (await _provider.ChargeVaultedMethodAsync(CreateVaultedRequest())).IsTransientFailure.ShouldBe(expectedTransient);
     }
 
+    /// <summary>Braintree charged in another currency. Only when that is undone has the shopper paid nothing.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Sale_InAnotherCurrency_IsUnclearWhenItCannotBeVoided(bool isVoided)
+    {
+        var sale = new Mock<Transaction>();
+        sale.SetupGet(t => t.Id).Returns("bt_tx_eur");
+        sale.SetupGet(t => t.Amount).Returns(20m);
+        sale.SetupGet(t => t.Status).Returns(TransactionStatus.SUBMITTED_FOR_SETTLEMENT);
+        sale.SetupGet(t => t.CurrencyIsoCode).Returns("EUR");
+        var txGatewayMock = new Mock<ITransactionGateway>();
+        txGatewayMock.Setup(t => t.SaleAsync(It.IsAny<TransactionRequest>())).ReturnsAsync(new ResultImpl<Transaction>(sale.Object));
+        if (isVoided)
+        {
+            txGatewayMock.Setup(t => t.VoidAsync("bt_tx_eur")).ReturnsAsync(new ResultImpl<Transaction>(sale.Object));
+        }
+        else
+        {
+            txGatewayMock.Setup(t => t.VoidAsync("bt_tx_eur")).ThrowsAsync(new TaskCanceledException());
+        }
+
+        SetTransactionGateway(txGatewayMock);
+
+        var payment = await _provider.ProcessPaymentAsync(CreateProcessRequest());
+        payment.ErrorCode.ShouldBe("currency_mismatch");
+        payment.IsTransientFailure.ShouldBe(!isVoided);
+
+        var express = await _provider.ProcessExpressCheckoutAsync(CreateExpressRequest());
+        express.ErrorCode.ShouldBe("currency_mismatch");
+        express.IsTransientFailure.ShouldBe(!isVoided);
+
+        var vaulted = await _provider.ChargeVaultedMethodAsync(CreateVaultedRequest());
+        vaulted.ErrorCode.ShouldBe("currency_mismatch");
+        vaulted.IsTransientFailure.ShouldBe(!isVoided);
+    }
+
     [Fact]
     public async Task ProcessPaymentAsync_TimeoutBeforeTheSale_IsADefiniteFailure()
     {

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Merchello.Core;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Dtos;
@@ -54,6 +55,7 @@ internal sealed class CheckoutPaymentTestDriver
         _fixture.ResetMocks();
         _fixture.MockHttpContext.ClearSession();
         _fixture.MockHttpContext.HttpContext!.Request.QueryString = QueryString.Empty;
+        _fixture.MockHttpContext.HttpContext.Request.Headers.Remove("Cookie");
         _checkout = fixture.GetService<ICheckoutService>();
         Sessions = fixture.GetService<ICheckoutSessionService>();
         Invoices = fixture.GetService<IInvoiceService>();
@@ -114,6 +116,8 @@ internal sealed class CheckoutPaymentTestDriver
 
     internal ICheckoutPaymentsOrchestrationService Orchestration => _orchestration;
 
+    internal ICheckoutPaymentSessionCheckService Holds => _orchestration;
+
     internal ICheckoutSessionService Sessions { get; }
 
     internal IInvoiceService Invoices { get; }
@@ -138,6 +142,7 @@ internal sealed class CheckoutPaymentTestDriver
         await _checkout.AddToBasketAsync(basket, _checkout.CreateLineItem(product, 1), "GB");
         await _checkout.SaveBasketAsync(new SaveBasketParameters { Basket = basket });
         BasketId = basket.Id;
+        _fixture.MockHttpContext.HttpContext!.Request.Headers.Cookie = $"{Constants.Cookies.BasketId}={basket.Id}";
         await SaveAddressAsync();
         _fixture.DbContext.ChangeTracker.Clear();
     }
@@ -159,14 +164,15 @@ internal sealed class CheckoutPaymentTestDriver
             Email = email,
             Phone = "+442079460000"
         };
-        (await _checkout.SaveAddressesAsync(new SaveAddressesParameters
+        var saved = await _checkout.SaveAddressesAsync(new SaveAddressesParameters
         {
             Basket = basket,
             Email = email,
             BillingAddress = address,
             ShippingAddress = address,
             ShippingSameAsBilling = true
-        })).ResultObject.ShouldNotBeNull();
+        });
+        saved.ResultObject.ShouldNotBeNull(saved.Messages.FirstOrDefault()?.Message);
 
         var initialized = await _checkout.InitializeCheckoutAsync(new InitializeCheckoutParameters
         {
@@ -225,11 +231,11 @@ internal sealed class CheckoutPaymentTestDriver
         return result.ResultObject.ShouldNotBeNull();
     }
 
-    internal async Task<PaymentSessionResultDto> OpenPaymentFormAsync()
+    internal async Task<PaymentSessionResultDto> OpenPaymentFormAsync(string providerAlias = "stripe")
     {
         var result = await _orchestration.InitiatePaymentAsync(new InitiatePaymentDto
         {
-            ProviderAlias = "stripe",
+            ProviderAlias = providerAlias,
             MethodAlias = "cards",
             ReturnUrl = "/checkout/return",
             CancelUrl = "/checkout/cancel"
@@ -288,6 +294,13 @@ internal sealed class CheckoutPaymentTestDriver
             .Include(i => i.Payments)
             .Include(i => i.Orders)
             .SingleAsync(i => i.Id == invoiceId);
+    }
+
+    /// <summary>A webhook that completes the order removes the basket.</summary>
+    internal async Task<bool> HasBasketAsync()
+    {
+        await using var db = _fixture.CreateDbContext();
+        return await db.Baskets.AnyAsync(b => b.Id == BasketId);
     }
 
     private async Task<Basket> GetBasketAsync() =>

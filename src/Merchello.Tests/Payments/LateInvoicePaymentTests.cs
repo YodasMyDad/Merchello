@@ -386,6 +386,15 @@ public class LateInvoicePaymentTests : IClassFixture<ServiceTestFixture>
             .Setup(p => p.ProcessPaymentAsync(It.IsAny<ProcessPaymentRequest>(), It.IsAny<CancellationToken>()))
             .Returns(async () =>
             {
+                // The shopper waited long enough and chose to pay another way
+                await using (var db = _fixture.CreateDbContext())
+                {
+                    var invoice = await db.Invoices.SingleAsync(i => i.Id == first.Id);
+                    invoice.ExtendedData.Remove(Constants.ExtendedDataKeys.PendingPaymentInitiatedUtc).ShouldBeTrue();
+                    await db.SaveChangesAsync();
+                }
+
+                _fixture.DbContext.ChangeTracker.Clear();
                 await CheckOutAgainAsync(basket, session);
                 return PaymentResult.Completed("wp_1", first.Total);
             });

@@ -380,6 +380,7 @@
   "checkout.paymentInFlight": "Twoja poprzednia płatność jest nadal przetwarzana, więc nie płać ponownie. Wyślemy Ci e-mail, gdy tylko zostanie potwierdzona. Jeśli potrwa to dłużej niż 15 minut, możesz tu wrócić i zapłacić w inny sposób.",
   "checkout.paymentUnconfirmed": "Twoja poprzednia płatność jest nadal przetwarzana i nie została jeszcze potwierdzona. Wyślemy Ci e-mail, gdy tylko to nastąpi. Jeśli masz pewność, że nie została zrealizowana, możesz zapłacić w inny sposób.",
   "checkout.paymentAlreadyReceived": "Otrzymaliśmy już płatność za to zamówienie, więc nie płać ponownie. Skontaktuj się z nami, a rozwiążemy tę sprawę.",
+  "checkout.paymentNeedsCheck": "Nie możemy ustalić, czy Twoja wcześniejsza płatność doszła do skutku, więc nie płać ponownie. Skontaktuj się z nami, a sprawdzimy to dla Ciebie.",
   "checkout.tooManyPaymentAttempts": "Zbyt wiele prób płatności. Poczekaj chwilę i spróbuj ponownie.",
   "checkout.basketEmptyOrCompleted": "Twój koszyk jest pusty lub to zamówienie zostało już zrealizowane.",
   "checkout.paymentTakingLong": "Płatność trwa dłużej niż zwykle. Jeśli okno płatności się zamknęło lub nic się nie dzieje, możesz wrócić do zamówienia.",

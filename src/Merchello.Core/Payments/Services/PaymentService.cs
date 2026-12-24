@@ -52,6 +52,15 @@ public class PaymentService(
     IMerchelloMultiStoreService? multiStoreService = null,
     IInventoryService? inventoryService = null) : IPaymentService
 {
+    /// <summary>Everything that charges an invoice asks here first.</summary>
+    internal PaymentAttemptLedger Attempts { get; } = new(
+        efCoreScopeProvider,
+        providerManager,
+        logger,
+        storeSettingsService,
+        storeContext,
+        multiStoreService);
+
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly ICurrencyService _currencyService = currencyService;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -288,18 +297,40 @@ public class PaymentService(
         ProcessPaymentRequest request,
         CancellationToken cancellationToken = default)
     {
-        var idempotencyKey = PaymentIdempotencyKeyHelper.Normalize(request.IdempotencyKey);
+        // The same key for all 3D Secure steps of a payment. The gateway gets each step's own key.
+        var idempotencyKey = PaymentAttempts.GetKey(request.IdempotencyKey);
+        var gatewayKey = PaymentIdempotencyKeyHelper.Normalize(request.IdempotencyKey);
 
         return await InvoicePaymentLocks.ExecuteLockedAsync(request.InvoiceId, async () =>
         {
             var result = new CrudResult<Payment>();
             var hasProcessingMarker = false;
+            PaymentResult? takenPayment = null;
+            PaymentAttemptClaim? claim = null;
 
             try
             {
             // Check idempotency if key provided
             if (!string.IsNullOrEmpty(idempotencyKey))
             {
+                if (UnrecordedGatewayCharges.Find(idempotencyKey) is { } unrecordedCharge)
+                {
+                    takenPayment = unrecordedCharge.PaymentResult ?? PaymentResult.Completed(unrecordedCharge.TransactionId, unrecordedCharge.Amount);
+                    var savedCharge = await RecordPaymentAsync(unrecordedCharge, CancellationToken.None);
+                    if (savedCharge.ResultObject is not { } savedPayment)
+                    {
+                        return await CreateUnsavedPaymentResultAsync(request, takenPayment, idempotencyKey);
+                    }
+
+                    if (savedPayment.InvoiceId != request.InvoiceId)
+                    {
+                        return await CreateKeyUsedElsewhereResultAsync(request, savedPayment.InvoiceId, cancellationToken);
+                    }
+
+                    savedPayment.PaymentResult = takenPayment;
+                    return savedCharge;
+                }
+
                 var cachedResult = await idempotencyService.GetCachedPaymentResultAsync(idempotencyKey, cancellationToken);
                 if (cachedResult != null)
                 {
@@ -308,8 +339,7 @@ public class PaymentService(
                         logger.LogWarning(
                             "Idempotency key {Key} is already associated with invoice {ExistingInvoiceId}; rejecting payment attempt for invoice {RequestedInvoiceId}.",
                             idempotencyKey, cachedResult.InvoiceId.Value, request.InvoiceId);
-                        result.AddErrorMessage("Idempotency key has already been used for a different invoice.");
-                        return result;
+                        return await CreateKeyUsedElsewhereResultAsync(request, cachedResult.InvoiceId.Value, cancellationToken);
                     }
 
                     var existingPayment = await GetPaymentByIdempotencyKeyAsync(
@@ -322,8 +352,7 @@ public class PaymentService(
                         logger.LogWarning(
                             "Idempotency key {Key} belongs to invoice {ExistingInvoiceId}; rejecting payment attempt for invoice {RequestedInvoiceId}.",
                             idempotencyKey, existingPayment.InvoiceId, request.InvoiceId);
-                        result.AddErrorMessage("Idempotency key has already been used for a different invoice.");
-                        return result;
+                        return await CreateKeyUsedElsewhereResultAsync(request, existingPayment.InvoiceId, cancellationToken);
                     }
 
                     logger.LogInformation(
@@ -360,8 +389,7 @@ public class PaymentService(
                         logger.LogWarning(
                             "Idempotency key {Key} is already associated with invoice {ExistingInvoiceId} ({PaymentType}); rejecting payment attempt for invoice {RequestedInvoiceId}.",
                             idempotencyKey, existingAnyByKey.InvoiceId, existingAnyByKey.PaymentType, request.InvoiceId);
-                        result.AddErrorMessage("Idempotency key has already been used for a different invoice.");
-                        return result;
+                        return await CreateKeyUsedElsewhereResultAsync(request, existingAnyByKey.InvoiceId, cancellationToken);
                     }
 
                     result.ResultObject = existingAnyByKey;
@@ -372,8 +400,8 @@ public class PaymentService(
                 // Mark as processing to prevent concurrent duplicates
                 if (!await idempotencyService.TryMarkAsProcessingAsync(idempotencyKey, cancellationToken))
                 {
-                    result.AddErrorMessage("Payment is already being processed. Please wait.");
-                    return result;
+                    // The other request may be charging the shopper right now, so this is no decline
+                    return CreateUnconfirmedResult(request, PaymentResult.TransientFailure("Payment is already being processed. Please wait."));
                 }
 
                 hasProcessingMarker = true;
@@ -463,35 +491,48 @@ public class PaymentService(
                 }
             }
 
-            // Process the payment with the provider
-            var providerRequest = string.Equals(idempotencyKey, request.IdempotencyKey, StringComparison.Ordinal)
+            // Save that this payment is being made before the gateway hears about it
+            claim = await Attempts.StartAsync(
+                new PaymentAttemptRequest
+                {
+                    InvoiceId = request.InvoiceId,
+                    ProviderAlias = request.ProviderAlias,
+                    Key = idempotencyKey ?? PaymentAttempts.GetDerivedKey(request.ProviderAlias, request.SessionId, request.PaymentMethodToken, request.AuthorizationToken),
+                    IsClientKey = idempotencyKey != null,
+                    IsConfirmation = request.IsConfirmation,
+                    References = request.IsConfirmation ? [request.SessionId, request.PaymentMethodToken] : []
+                },
+                cancellationToken);
+            if (claim.Refusal is { } refusal)
+            {
+                claim = null;
+                return CreateUnconfirmedResult(request, refusal);
+            }
+
+            // Another server may have saved a payment since the check above
+            if (claim.Attempt != null &&
+                await CheckInvoicePayableInsideLockAsync(request.InvoiceId, cancellationToken) is { } paidMeanwhile)
+            {
+                result.AddErrorMessage(paidMeanwhile);
+                return result;
+            }
+
+            var providerRequest = claim.GatewayInvoiceId == request.InvoiceId &&
+                                  string.Equals(gatewayKey, request.IdempotencyKey, StringComparison.Ordinal)
                 ? request
-                : CloneWithIdempotencyKey(request, idempotencyKey);
-            var attemptStartedUtc = DateTime.UtcNow;
-            PaymentResult paymentResult;
-            try
-            {
-                // Money may have moved already when the shopper returns from a payment page, so this is no decline
-                await EnsureStoreSettingsReadableAsync([request.InvoiceId], cancellationToken);
-                paymentResult = await registeredProvider.Provider.ProcessPaymentAsync(providerRequest, cancellationToken);
-            }
-            catch (Exception ex)
-            {
-                // The call may have reached the gateway before it failed or the shopper disconnected
-                logger.LogError(ex, "Payment for invoice {InvoiceId} via {Provider} ended without an outcome.", request.InvoiceId, request.ProviderAlias);
-                paymentResult = PaymentResult.TransientFailure($"Payment processing failed: {ex.Message}");
-            }
+                : CloneForGateway(request, claim.GatewayInvoiceId, gatewayKey);
+            var answer = await GatewayCallBudget.RunAsync(
+                token => registeredProvider.Provider.ProcessPaymentAsync(providerRequest, token),
+                message => PaymentResult.TransientFailure(message),
+                logger,
+                $"Payment for invoice {request.InvoiceId} via {request.ProviderAlias}");
+            var paymentResult = await Attempts.FinishAsync(claim, answer);
+            claim = null;
 
             if (paymentResult is { Success: false, IsTransientFailure: true })
             {
                 // Never cached: the same key must be able to ask the gateway again
-                await MarkInvoicePaymentUnconfirmedAsync(request.InvoiceId, request.ProviderAlias, attemptStartedUtc, CancellationToken.None);
-                result.ResultObject = paymentFactory.CreateNonPersistedResultCarrier(
-                    request.InvoiceId,
-                    request.ProviderAlias,
-                    paymentResult);
-                result.AddErrorMessage(paymentResult.ErrorMessage ?? "Payment could not be confirmed.");
-                return result;
+                return CreateUnconfirmedResult(request, paymentResult);
             }
 
             if (!paymentResult.Success)
@@ -558,6 +599,7 @@ public class PaymentService(
                         "Rejected $0 payment confirmation for invoice {InvoiceId} via {Provider} because no verified vaulted payment method was captured.",
                         request.InvoiceId,
                         request.ProviderAlias);
+                    await Attempts.EndAsync(request.InvoiceId, idempotencyKey, request.ProviderAlias);
                     result.AddErrorMessage("A verified payment method must be vaulted to complete a $0 trial order.");
                     return result;
                 }
@@ -571,6 +613,7 @@ public class PaymentService(
 
                 // Money has been charged or authorized at the provider: never let caller disconnect abort persistence.
                 var postChargeCt = CancellationToken.None;
+                takenPayment = paymentResult;
 
                 var recordResult = await RecordPaymentAsync(
                     new RecordPaymentParameters
@@ -578,6 +621,7 @@ public class PaymentService(
                         InvoiceId = request.InvoiceId,
                         ProviderAlias = request.ProviderAlias,
                         TransactionId = paymentResult.TransactionId ?? Guid.NewGuid().ToString("N"),
+                        GatewayReference = paymentResult.GatewayReference,
                         IdempotencyKey = idempotencyKey,
                         Amount = paymentResult.Amount ?? request.Amount ?? 0,
                         SettlementCurrencyCode = paymentResult.SettlementCurrency,
@@ -589,7 +633,8 @@ public class PaymentService(
                         MethodAlias = request.MethodAlias,
                         MethodDisplayName = methodDisplayName,
                         CaptureStatus = captureStatus,
-                        PaymentResult = paymentResult
+                        PaymentResult = paymentResult,
+                        Refunds = paymentResult.Refunds
                     },
                     postChargeCt);
 
@@ -599,9 +644,10 @@ public class PaymentService(
                     hasProcessingMarker = false;
                     // Attach the PaymentResult to the Payment so controller can access VaultedMethodDetails
                     recordResult.ResultObject.PaymentResult = paymentResult;
+                    return recordResult;
                 }
 
-                return recordResult;
+                return await CreateUnsavedPaymentResultAsync(request, paymentResult, idempotencyKey);
             }
 
             if (paymentResult.Status == PaymentResultStatus.Pending)
@@ -609,15 +655,6 @@ public class PaymentService(
                 logger.LogInformation(
                     "Payment is pending external confirmation for invoice {InvoiceId} via {Provider}. Skipping payment recording until confirmed. TransactionId: {TransactionId}",
                     request.InvoiceId, request.ProviderAlias, paymentResult.TransactionId);
-
-                if (request.InvoiceId != Guid.Empty)
-                {
-                    await MarkInvoicePendingPaymentAsync(
-                        request.InvoiceId,
-                        request.ProviderAlias,
-                        paymentResult.TransactionId,
-                        CancellationToken.None);
-                }
 
                 result.ResultObject = paymentFactory.CreateNonPersistedResultCarrier(
                     request.InvoiceId,
@@ -636,11 +673,18 @@ public class PaymentService(
         {
             logger.LogError(ex, "Failed to process payment for invoice {InvoiceId} via {Provider}", request.InvoiceId, request.ProviderAlias);
 
-            result.AddErrorMessage($"Payment processing failed: {ex.Message}");
-            return result;
+            // No answer from the gateway led here, so an earlier attempt with this key may still have been charged
+            return takenPayment != null
+                ? await CreateUnsavedPaymentResultAsync(request, takenPayment, idempotencyKey)
+                : CreateUnconfirmedResult(request, PaymentResult.TransientFailure($"Payment processing failed: {ex.Message}"));
         }
             finally
             {
+                if (claim != null)
+                {
+                    await Attempts.CancelAsync(claim);
+                }
+
                 if (hasProcessingMarker && !string.IsNullOrEmpty(idempotencyKey))
                 {
                     idempotencyService.ClearProcessingMarker(idempotencyKey);
@@ -649,11 +693,90 @@ public class PaymentService(
         }, cancellationToken);
     }
 
-    private static ProcessPaymentRequest CloneWithIdempotencyKey(
+    private CrudResult<Payment> CreateUnconfirmedResult(ProcessPaymentRequest request, PaymentResult paymentResult)
+    {
+        var result = new CrudResult<Payment>
+        {
+            ResultObject = paymentFactory.CreateNonPersistedResultCarrier(request.InvoiceId, request.ProviderAlias, paymentResult)
+        };
+        result.AddErrorMessage(paymentResult.ErrorMessage ?? "Payment could not be confirmed.");
+        return result;
+    }
+
+    /// <summary>
+    /// The gateway took the money but the payment could not be saved. That is never a decline.
+    /// </summary>
+    private async Task<CrudResult<Payment>> CreateUnsavedPaymentResultAsync(
         ProcessPaymentRequest request,
+        PaymentResult takenPayment,
+        string? attemptKey)
+    {
+        await Attempts.MarkUnsavedAsync(request.InvoiceId, request.ProviderAlias, attemptKey, takenPayment);
+        return CreateUnconfirmedResult(request, PaymentResult.TransientFailure("Payment was taken but could not be saved."));
+    }
+
+    /// <summary>
+    /// The key belongs to another invoice. When that is an earlier invoice of the same basket, the shopper may have paid
+    /// already, so this is no decline.
+    /// </summary>
+    private async Task<CrudResult<Payment>> CreateKeyUsedElsewhereResultAsync(
+        ProcessPaymentRequest request,
+        Guid otherInvoiceId,
+        CancellationToken cancellationToken)
+    {
+        const string message = "Idempotency key has already been used for a different invoice.";
+        using var scope = efCoreScopeProvider.CreateScope();
+        var isSameBasket = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var basketId = await db.Invoices.Where(i => i.Id == request.InvoiceId).Select(i => i.BasketId).FirstOrDefaultAsync(cancellationToken);
+            return basketId is { } id && id != Guid.Empty &&
+                   await db.Invoices.AnyAsync(i => i.Id == otherInvoiceId && i.BasketId == id, cancellationToken);
+        });
+        scope.Complete();
+        if (isSameBasket)
+        {
+            return CreateUnconfirmedResult(request, PaymentResult.TransientFailure(message));
+        }
+
+        var result = new CrudResult<Payment>();
+        result.AddErrorMessage(message);
+        return result;
+    }
+
+    private static async Task<bool> IsReferenceKnownElsewhereAsync(
+        MerchelloDbContext db,
+        IEnumerable<Guid> basketInvoiceIds,
+        Guid invoiceId,
+        string gatewayReference,
+        CancellationToken cancellationToken) =>
+        (await LatePaymentHandler.LoadEachAsync(db.Invoices.AsNoTracking(), basketInvoiceIds.Where(id => id != invoiceId), cancellationToken))
+            .Any(i => PaymentGatewayReferences.IsKnown(i, gatewayReference));
+
+    /// <summary>
+    /// The invoice and the others of its basket: itself first, then the newest first.
+    /// </summary>
+    private async Task<List<Invoice>> GetBasketInvoicesAsync(Guid invoiceId, CancellationToken cancellationToken)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var invoices = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var basketId = await db.Invoices.Where(i => i.Id == invoiceId).Select(i => i.BasketId).FirstOrDefaultAsync(cancellationToken);
+            var ids = await LatePaymentHandler.GetInvoiceIdsAsync(db, basketId, invoiceId, cancellationToken);
+            return await LatePaymentHandler.LoadEachAsync(db.Invoices.AsNoTracking().Where(i => !i.IsDeleted), ids, cancellationToken);
+        });
+        scope.Complete();
+        return invoices
+            .OrderByDescending(i => i.Id == invoiceId)
+            .ThenByDescending(i => i.DateCreated)
+            .ToList();
+    }
+
+    private static ProcessPaymentRequest CloneForGateway(
+        ProcessPaymentRequest request,
+        Guid gatewayInvoiceId,
         string? normalizedIdempotencyKey) => new()
     {
-        InvoiceId = request.InvoiceId,
+        InvoiceId = gatewayInvoiceId,
         ProviderAlias = request.ProviderAlias,
         MethodAlias = request.MethodAlias,
         SessionId = request.SessionId,
@@ -675,6 +798,7 @@ public class PaymentService(
         SavePaymentMethod = request.SavePaymentMethod,
         SetAsDefaultMethod = request.SetAsDefaultMethod,
         SavedPaymentMethodId = request.SavedPaymentMethodId,
+        IsConfirmation = request.IsConfirmation,
         TaxAmount = request.TaxAmount,
         OrderLines = request.OrderLines
     };
@@ -684,7 +808,95 @@ public class PaymentService(
         RecordPaymentParameters parameters,
         CancellationToken cancellationToken = default)
     {
-        var idempotencyKey = PaymentIdempotencyKeyHelper.Normalize(parameters.IdempotencyKey);
+        var idempotencyKey = PaymentAttempts.GetKey(parameters.IdempotencyKey);
+        var result = string.IsNullOrEmpty(idempotencyKey) || !IsGatewayMoney(parameters)
+            ? await RecordPaymentCoreAsync(parameters, idempotencyKey, cancellationToken)
+            : await RecordOrRememberAsync(parameters, idempotencyKey, cancellationToken);
+        if (result is { Success: true, ResultObject: { } payment })
+        {
+            foreach (var refund in parameters.Refunds ?? [])
+            {
+                await RecordWebhookRefundAsync(
+                    new RecordWebhookRefundParameters
+                    {
+                        ProviderAlias = parameters.ProviderAlias,
+                        RefundTransactionId = refund.TransactionId,
+                        OriginalTransactionId = payment.TransactionId,
+                        InvoiceId = payment.InvoiceId,
+                        Amount = refund.Amount,
+                        CurrencyCode = refund.CurrencyCode ?? payment.CurrencyCode,
+                        Reason = refund.Reason
+                    },
+                    CancellationToken.None);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Remembers a charge that cannot be saved, so a retry saves it instead of charging again.
+    /// </summary>
+    private async Task<CrudResult<Payment>> RecordOrRememberAsync(
+        RecordPaymentParameters parameters,
+        string idempotencyKey,
+        CancellationToken cancellationToken)
+    {
+        var isRecorded = false;
+        try
+        {
+            var result = await RecordPaymentCoreAsync(parameters, idempotencyKey, cancellationToken);
+            isRecorded = result.Success || await Attempts.EndIfRecordedElsewhereAsync(parameters);
+            return result;
+        }
+        finally
+        {
+            if (isRecorded)
+            {
+                UnrecordedGatewayCharges.Forget(idempotencyKey);
+            }
+            else
+            {
+                UnrecordedGatewayCharges.Remember(idempotencyKey, parameters);
+                logger.LogCritical(
+                    "A {Provider} payment of {Amount} for invoice {InvoiceId} was taken but not saved. Transaction {TransactionId}, reference {GatewayReference}.",
+                    parameters.ProviderAlias,
+                    parameters.Amount,
+                    parameters.InvoiceId,
+                    parameters.TransactionId,
+                    parameters.GatewayReference);
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<CrudResult<Payment>?> RecordUnrecordedChargeAsync(
+        string? idempotencyKey,
+        CancellationToken cancellationToken = default)
+    {
+        if (UnrecordedGatewayCharges.Find(PaymentAttempts.GetKey(idempotencyKey)) is not { } charge)
+        {
+            return null;
+        }
+
+        try
+        {
+            return await RecordPaymentAsync(charge, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "The earlier payment for invoice {InvoiceId} still can't be saved.", charge.InvoiceId);
+            var result = new CrudResult<Payment>();
+            result.AddErrorMessage("The payment was taken but could not be saved.");
+            return result;
+        }
+    }
+
+    private async Task<CrudResult<Payment>> RecordPaymentCoreAsync(
+        RecordPaymentParameters parameters,
+        string? idempotencyKey,
+        CancellationToken cancellationToken)
+    {
         var result = new CrudResult<Payment>();
         Payment? createdPayment = null;
         Payment? capturedTransitionPayment = null;
@@ -714,7 +926,7 @@ public class PaymentService(
                 using var scope = efCoreScopeProvider.CreateScope();
                 await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
-                    await LatePaymentHandler.LockInvoiceAndBasketAsync(db, parameters.InvoiceId, cancellationToken);
+                    var basketInvoiceIds = await LatePaymentHandler.LockInvoiceAndBasketAsync(db, parameters.InvoiceId, cancellationToken);
                     var invoice = await db.Invoices
                         .AsNoTracking()
                         .FirstOrDefaultAsync(i => i.Id == parameters.InvoiceId, cancellationToken);
@@ -856,6 +1068,40 @@ public class PaymentService(
                         matchedViaOriginalTransactionId = existingPayment != null;
                     }
 
+                    var gatewayReference = parameters.GatewayReference?.Trim();
+                    var isWebhook = !string.IsNullOrEmpty(parameters.WebhookEventId);
+                    if (existingPayment == null && !string.IsNullOrEmpty(gatewayReference))
+                    {
+                        if (await IsReferenceKnownElsewhereAsync(db, basketInvoiceIds, parameters.InvoiceId, gatewayReference, cancellationToken))
+                        {
+                            logger.LogWarning(
+                                "Payment {GatewayReference} is already recorded on another invoice of the same basket; not recording it on invoice {InvoiceId}.",
+                                gatewayReference,
+                                parameters.InvoiceId);
+                            result.AddErrorMessage("Payment identifier is already associated with a different invoice.");
+                            return false;
+                        }
+
+                        var providerPayments = await db.Payments
+                            .Where(p => p.InvoiceId == parameters.InvoiceId &&
+                                        p.PaymentType == PaymentType.Payment &&
+                                        p.PaymentProviderAlias == parameters.ProviderAlias)
+                            .ToListAsync(cancellationToken);
+                        // Checkout knows it has just made a new charge. A webhook may be about one saved without its reference.
+                        existingPayment = PaymentGatewayReferences.Find(invoice, providerPayments, gatewayReference) ??
+                            (isWebhook ? PaymentGatewayReferences.FindWithoutReference(invoice, providerPayments, roundedPaymentAmount) : null);
+                        if (existingPayment != null)
+                        {
+                            await SaveGatewayReferenceAsync(db, parameters.InvoiceId, gatewayReference, existingPayment.Id, cancellationToken);
+                            if (!isWebhook)
+                            {
+                                // The webhook was faster than the response, which has the ID that captures and refunds need
+                                existingPayment.TransactionId = parameters.TransactionId;
+                                existingPayment.IdempotencyKey ??= idempotencyKey;
+                            }
+                        }
+                    }
+
                     if (existingPayment != null)
                     {
                         if (existingPayment.InvoiceId != parameters.InvoiceId)
@@ -866,6 +1112,11 @@ public class PaymentService(
                             result.ResultObject = null;
                             result.AddErrorMessage("Payment identifier is already associated with a different invoice.");
                             return false;
+                        }
+
+                        if (!IsAlias(parameters.ProviderAlias, Constants.PaymentProviders.Aliases.GiftCard))
+                        {
+                            await PaymentAttemptLedger.MarkPaidAsync(db, existingPayment, idempotencyKey, gatewayReference, cancellationToken);
                         }
 
                         if (existingPayment.CaptureStatus == PaymentCaptureStatus.Authorized &&
@@ -924,7 +1175,7 @@ public class PaymentService(
 
                         // Backfill missing settlement or risk data (e.g., webhook arriving after sync capture)
                         var updated = BackfillSettlementAndRisk(existingPayment, parameters);
-                        if (updated)
+                        if (updated || db.ChangeTracker.HasChanges())
                         {
                             await db.SaveChangesAsync(cancellationToken);
                             logger.LogInformation(
@@ -989,6 +1240,17 @@ public class PaymentService(
                     }
 
                     neededStock = await LatePaymentHandler.ApplyAsync(db, parameters.InvoiceId, payment, logger, cancellationToken);
+                    if (!string.IsNullOrEmpty(gatewayReference))
+                    {
+                        var trackedInvoice = await SaveGatewayReferenceAsync(db, parameters.InvoiceId, gatewayReference, payment.Id, cancellationToken);
+                        await NoteSecondPaymentAsync(db, trackedInvoice, payment, gatewayReference, cancellationToken);
+                    }
+
+                    if (!IsAlias(parameters.ProviderAlias, Constants.PaymentProviders.Aliases.GiftCard))
+                    {
+                        await PaymentAttemptLedger.MarkPaidAsync(db, payment, idempotencyKey, gatewayReference, cancellationToken);
+                    }
+
                     db.Payments.Add(payment);
 
                     try
@@ -2161,6 +2423,7 @@ public class PaymentService(
                             return false;
                         }
 
+                        await PaymentAttemptLedger.MarkSettledByStaffAsync(db, parameters.InvoiceId, cancellationToken);
                         db.Payments.Add(payment);
                         await db.SaveChangesAsync(cancellationToken);
 
@@ -2676,7 +2939,8 @@ public class PaymentService(
             return "This invoice has been refunded and cannot accept new payments.";
         }
 
-        if (details.Status == InvoicePaymentStatus.Paid &&
+        if (WasPaidInFull(details, state.Total) ||
+            details.Status == InvoicePaymentStatus.Paid &&
             (state.Total > 0m || state.Payments.Count > 0))
         {
             return "This invoice has already been paid.";
@@ -2691,6 +2955,12 @@ public class PaymentService(
 
         return null;
     }
+
+    /// <summary>
+    /// Whether the order was paid and staff gave part of the money back. Checkout must not charge that part again.
+    /// </summary>
+    internal static bool WasPaidInFull(PaymentStatusDetails details, decimal invoiceTotal) =>
+        details.Status == InvoicePaymentStatus.PartiallyRefunded && details.TotalPaid >= invoiceTotal;
 
     private async Task<Payment?> QuerySinglePaymentAsync(
         Func<IQueryable<Payment>, IQueryable<Payment>> queryBuilder,
@@ -2822,6 +3092,7 @@ public class PaymentService(
                             continue;
                         }
 
+                        PaymentAttemptLedger.MarkSettledByStaff(invoice);
                         db.Payments.Add(payment);
                         createdPayments.Add(payment);
 
@@ -4389,21 +4660,22 @@ public class PaymentService(
                         matchedViaPendingCapture = matched != null;
                     }
 
-                    // WorldPay stores checkout linkData in Payment.TransactionId while webhooks carry paymentId;
-                    // reconcile Authorized WorldPay payment on the same invoice for cancellation webhooks.
+                    // A cancellation of one charge must never void another charge on the same invoice
                     if (matched == null &&
                         parameters.IsCancelled &&
-                        resolvedInvoiceId.HasValue &&
-                        resolvedInvoiceId.Value != Guid.Empty &&
-                        string.Equals(parameters.ProviderAlias, "worldpay", StringComparison.OrdinalIgnoreCase))
+                        !string.IsNullOrWhiteSpace(parameters.GatewayReference) &&
+                        await db.Invoices.AsNoTracking().FirstOrDefaultAsync(i => i.Id == resolvedInvoiceId, cancellationToken) is { } paidInvoice)
                     {
-                        matched = await db.Payments
-                            .Where(p => p.InvoiceId == resolvedInvoiceId.Value &&
+                        var providerPayments = await db.Payments
+                            .Where(p => p.InvoiceId == paidInvoice.Id &&
                                         p.PaymentType == PaymentType.Payment &&
-                                        p.CaptureStatus == PaymentCaptureStatus.Authorized &&
                                         p.PaymentProviderAlias == parameters.ProviderAlias)
-                            .OrderByDescending(p => p.DateCreated)
-                            .FirstOrDefaultAsync(cancellationToken);
+                            .ToListAsync(cancellationToken);
+                        matched = PaymentGatewayReferences.Find(paidInvoice, providerPayments, parameters.GatewayReference) ??
+                            PaymentGatewayReferences.FindWithoutReference(
+                                paidInvoice,
+                                providerPayments.Where(p => p.CaptureStatus == PaymentCaptureStatus.Authorized),
+                                parameters.Amount ?? 0m);
                     }
 
                     if (matched != null)
@@ -4508,8 +4780,9 @@ public class PaymentService(
                             invoiceModified |= InFlightPayment.RecordFailure(
                                 pendingInvoice,
                                 parameters.ProviderAlias,
-                                parameters.TransactionId,
-                                DateTime.UtcNow);
+                                string.IsNullOrWhiteSpace(parameters.GatewayReference) ? parameters.TransactionId : parameters.GatewayReference,
+                                DateTime.UtcNow,
+                                PaymentAttempts.GetKey(parameters.IdempotencyKey));
 
                             if (invoiceModified)
                             {
@@ -4601,13 +4874,60 @@ public class PaymentService(
         string providerAlias,
         DateTime attemptStartedUtc,
         CancellationToken cancellationToken = default) =>
+        MarkInvoicePaymentUnconfirmedAsync(invoiceId, providerAlias, attemptStartedUtc, gatewayReference: null, cancellationToken);
+
+    /// <inheritdoc />
+    public Task MarkInvoicePaymentUnconfirmedAsync(
+        Guid invoiceId,
+        string providerAlias,
+        DateTime attemptStartedUtc,
+        string? gatewayReference,
+        CancellationToken cancellationToken = default) =>
         MarkInvoicePendingPaymentAsync(
             invoiceId,
             providerAlias,
-            transactionId: null,
+            transactionId: gatewayReference,
             attemptStartedUtc,
-            note: $"A payment attempt via {providerAlias} ended without a confirmed outcome. The customer may have been charged: check {providerAlias} before taking another payment.",
+            note: $"A payment attempt via {providerAlias} ended without a confirmed outcome. The customer may have been charged: check {providerAlias} " +
+                  (string.IsNullOrWhiteSpace(gatewayReference) ? string.Empty : $"for reference {gatewayReference} ") +
+                  "before taking another payment.",
             cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<Guid?> FindUnclearAttemptInvoiceAsync(
+        Guid basketId,
+        string? idempotencyKey,
+        CancellationToken cancellationToken = default)
+    {
+        var key = PaymentAttempts.GetKey(idempotencyKey);
+        if (string.IsNullOrEmpty(key) || basketId == Guid.Empty)
+        {
+            return null;
+        }
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var invoices = await scope.ExecuteWithContextAsync(async db =>
+            await db.Invoices
+                .AsNoTracking()
+                .Where(i => i.BasketId == basketId && !i.IsDeleted && !i.IsCancelled)
+                .OrderByDescending(i => i.DateCreated)
+                .ToListAsync(cancellationToken));
+        scope.Complete();
+        return invoices.FirstOrDefault(i => PaymentAttempts.Find(i, key) is { State: not (PaymentAttemptState.Failed or PaymentAttemptState.Paid) })?.Id;
+    }
+
+    /// <inheritdoc />
+    public async Task<Guid?> FindCurrentInvoiceAsync(
+        Guid gatewayInvoiceId,
+        string gatewayReference,
+        CancellationToken cancellationToken = default)
+    {
+        var reference = gatewayReference.Trim();
+        var invoices = await GetBasketInvoicesAsync(gatewayInvoiceId, cancellationToken);
+        var current = invoices.FirstOrDefault(i => PaymentGatewayReferences.IsKnown(i, reference)) ??
+                      invoices.OrderByDescending(i => i.DateCreated).FirstOrDefault(i => PaymentAttempts.HasReference(i, reference));
+        return current == null || current.Id == gatewayInvoiceId ? null : current.Id;
+    }
 
     private async Task MarkInvoicePendingPaymentAsync(
         Guid invoiceId,
@@ -4665,6 +4985,49 @@ public class PaymentService(
                 invoiceId,
                 providerAlias);
         }
+    }
+
+    private static async Task<Invoice> SaveGatewayReferenceAsync(
+        MerchelloDbContext db,
+        Guid invoiceId,
+        string gatewayReference,
+        Guid paymentId,
+        CancellationToken cancellationToken)
+    {
+        var invoice = await db.Invoices.FirstAsync(i => i.Id == invoiceId, cancellationToken);
+        PaymentGatewayReferences.Save(invoice, gatewayReference, paymentId);
+        return invoice;
+    }
+
+    /// <summary>
+    /// Tells staff when a gateway charged the same order again, so one of the payments can be refunded.
+    /// </summary>
+    private async Task NoteSecondPaymentAsync(
+        MerchelloDbContext db,
+        Invoice invoice,
+        Payment payment,
+        string gatewayReference,
+        CancellationToken cancellationToken)
+    {
+        var payments = await db.Payments.Where(p => p.InvoiceId == invoice.Id && p.PaymentSuccess).ToListAsync(cancellationToken);
+        var alreadyPaid = payments.Sum(p => p.PaymentType == PaymentType.Payment ? p.Amount : -Math.Abs(p.Amount));
+        if (LatePaymentHandler.GetHeldGatewayMoney(payments) <= 0m || alreadyPaid + payment.Amount <= invoice.Total)
+        {
+            return;
+        }
+
+        invoice.Notes.Add(new InvoiceNote
+        {
+            DateCreated = DateTime.UtcNow,
+            Author = "System",
+            VisibleToCustomer = false,
+            Description = $"{payment.PaymentProviderAlias} took another payment of {_currencyService.Round(payment.Amount, invoice.CurrencyCode)} {invoice.CurrencyCode} for this order (reference {gatewayReference}). The customer may have paid twice: check both payments and refund one."
+        });
+        logger.LogError(
+            "Invoice {InvoiceId} was paid twice via {Provider}: reference {GatewayReference} is another charge. Staff must refund one of them.",
+            invoice.Id,
+            payment.PaymentProviderAlias,
+            gatewayReference);
     }
 
     /// <summary>
@@ -5351,7 +5714,7 @@ public class PaymentService(
         return (existingRefunds, Math.Min(paymentRefundable, invoiceNetRemaining));
     }
 
-    private const string PendingCapturesExtendedDataKey = "Merchello:PendingCaptures";
+    internal const string PendingCapturesExtendedDataKey = "Merchello:PendingCaptures";
 
     private static bool MatchesRefundTransactionId(string? storedTransactionId, string candidateRefundTransactionId)
     {

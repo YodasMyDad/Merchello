@@ -380,6 +380,7 @@
   "checkout.paymentInFlight": "Khoản thanh toán trước của bạn vẫn đang được xử lý, vui lòng không thanh toán lại. Chúng tôi sẽ gửi email cho bạn ngay khi được xác nhận. Nếu mất hơn 15 phút, bạn có thể quay lại đây và thanh toán bằng cách khác.",
   "checkout.paymentUnconfirmed": "Khoản thanh toán trước của bạn vẫn đang được xử lý và chưa được xác nhận. Chúng tôi sẽ gửi email cho bạn ngay khi có xác nhận. Nếu bạn chắc chắn khoản đó chưa thành công, bạn có thể thanh toán bằng cách khác.",
   "checkout.paymentAlreadyReceived": "Chúng tôi đã nhận được khoản thanh toán cho đơn hàng này, vui lòng không thanh toán lại. Hãy liên hệ với chúng tôi để được giải quyết.",
+  "checkout.paymentNeedsCheck": "Chúng tôi không thể xác định khoản thanh toán trước của bạn đã thành công hay chưa, vui lòng không thanh toán lại. Hãy liên hệ với chúng tôi để được kiểm tra.",
   "checkout.tooManyPaymentAttempts": "Quá nhiều lần thử thanh toán. Vui lòng đợi một lát rồi thử lại.",
   "checkout.basketEmptyOrCompleted": "Giỏ hàng của bạn đang trống hoặc đơn hàng này đã hoàn tất.",
   "checkout.paymentTakingLong": "Thanh toán của bạn đang mất nhiều thời gian hơn bình thường. Nếu cửa sổ thanh toán đã đóng hoặc không có gì xảy ra, bạn có thể quay lại đơn hàng.",

@@ -1,3 +1,4 @@
+import type { ApiFailureInfo } from "../api/checkout-api.js";
 import type {
   AddressDto,
   ExpressCheckoutConfigDto,
@@ -37,7 +38,22 @@ export interface PaymentAddressContext {
   country?: string;
 }
 
-export interface PaymentSubmitOptions {
+/**
+ * The server's answer to a charge, plus what the client knows about the request. `httpStatus` is 0 when no answer
+ * came back.
+ */
+export interface ChargeResult extends ProcessPaymentResultDto, ApiFailureInfo {}
+
+/**
+ * Tells the checkout what happened to a charge, so it knows whether the same idempotency key must be used again.
+ * An adapter that sends its charge with `postCharge()` does this already.
+ */
+export interface ChargeTracking {
+  onChargeSent?: () => void;
+  onChargeAnswered?: (result: ChargeResult) => void;
+}
+
+export interface PaymentSubmitOptions extends ChargeTracking {
   invoiceId?: string;
   email?: string;
   customerEmail?: string;
@@ -96,7 +112,7 @@ export interface IMerchelloPaymentAdapter {
     session: PaymentSessionResultDto,
     hostOrContext?: PaymentHostApi | Record<string, unknown>,
   ): Promise<void> | void;
-  submit(invoiceId: string, options?: PaymentSubmitOptions): Promise<ProcessPaymentResultDto>;
+  submit(invoiceId: string, options?: PaymentSubmitOptions): Promise<ChargeResult>;
   tokenize?(): Promise<PaymentTokenizeResult>;
   tokenizeWithVerification?(options?: PaymentSubmitOptions): Promise<PaymentTokenizeResult>;
   /**
@@ -231,7 +247,7 @@ export interface PaymentHostApi {
   fetchWithTimeout(url: string, options?: RequestInit, timeoutMs?: number): Promise<Response>;
   loadScript(src: string): Promise<void>;
   handlePaymentFlow(session: PaymentSessionResultDto, options?: PaymentFlowOptions): Promise<void>;
-  submitPayment(invoiceId: string, options?: PaymentSubmitOptions): Promise<ProcessPaymentResultDto>;
+  submitPayment(invoiceId: string, options?: PaymentSubmitOptions): Promise<ChargeResult>;
   teardownCurrentAdapter(invalidateSequence?: boolean): Promise<void>;
   createFormFields(fields: PaymentFormFieldDto[]): DocumentFragment;
   collectFormData(fields: PaymentFormFieldDto[]): Record<string, string>;

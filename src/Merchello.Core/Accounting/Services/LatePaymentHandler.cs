@@ -36,6 +36,9 @@ internal static class LatePaymentHandler
     private const string PaymentUnconfirmedMessage =
         "Your earlier payment is still being processed and hasn't been confirmed yet. We'll email you as soon as it is. If you're sure it didn't go through, you can pay another way.";
 
+    private const string PaymentNeedsCheckMessage =
+        "We can't tell whether your earlier payment went through, so please don't pay again. Contact us and we'll check it for you.";
+
     private const string PaymentHeldMessage =
         "We've already received a payment for this order, so please don't pay again. Contact us and we'll sort it out for you.";
 
@@ -69,10 +72,12 @@ internal static class LatePaymentHandler
     /// Money taken by a gateway and not given back yet. Gift cards are left out: checkout returns those itself.
     /// </summary>
     internal static decimal GetHeldGatewayMoney(IEnumerable<Payment>? payments) =>
-        (payments ?? [])
+        GetHeldMoney((payments ?? [])
             .Where(p => p.PaymentSuccess &&
-                        !string.Equals(p.PaymentProviderAlias, Constants.PaymentProviders.Aliases.GiftCard, StringComparison.OrdinalIgnoreCase))
-            .Sum(p => p.PaymentType == PaymentType.Payment ? p.Amount : -Math.Abs(p.Amount));
+                        !string.Equals(p.PaymentProviderAlias, Constants.PaymentProviders.Aliases.GiftCard, StringComparison.OrdinalIgnoreCase)));
+
+    private static decimal GetHeldMoney(IEnumerable<Payment> payments) =>
+        payments.Sum(p => p.PaymentType == PaymentType.Payment ? p.Amount : -Math.Abs(p.Amount));
 
     /// <summary>
     /// Why a basket with these invoices must not be charged again, or null.
@@ -89,6 +94,11 @@ internal static class LatePaymentHandler
         if (inFlight.Count == 0)
         {
             return null;
+        }
+
+        if (inFlight.Any(PaymentAttempts.IsUnsettled))
+        {
+            return new PaymentHold(PaymentNeedsCheckMessage, "checkout.paymentNeedsCheck", CanPayAnotherWay: false);
         }
 
         return inFlight.All(i => InFlightPayment.IsOlderThan(i, PayAnotherWayDelay, nowUtc))
@@ -112,6 +122,7 @@ internal static class LatePaymentHandler
         {
             var provider = InFlightPayment.GetProviderAlias(invoice) ?? "the payment provider";
             InFlightPayment.Clear(invoice);
+            PaymentAttempts.Release(invoice);
             AddStaffNote(
                 invoice,
                 $"A payment via {provider} was never confirmed, so the customer chose to pay another way. If it still arrives, this order is paid twice: refund one of the payments.",
@@ -122,12 +133,20 @@ internal static class LatePaymentHandler
     }
 
     private static bool IsAwaitingPayment(Invoice invoice, DateTime nowUtc) =>
-        !invoice.IsCancelled &&
-        GetHeldGatewayMoney(invoice.Payments) <= 0m &&
+        (PaymentAttempts.HasUnresolved(invoice) || (!invoice.IsCancelled && CanStillBePaid(invoice))) &&
         UnpaidInvoiceExpirationService.IsWithinPendingAsyncPaymentWindow(invoice, nowUtc);
 
     /// <summary>
-    /// Loads the invoices <see cref="GetPaymentHold"/> needs for a basket: open ones, and cancelled ones that were paid.
+    /// Whether the payment in flight can be for this invoice: nothing was paid by a gateway or by hand yet, or only a part.
+    /// A capture in flight is for a payment that is already recorded.
+    /// </summary>
+    private static bool CanStillBePaid(Invoice invoice) =>
+        GetHeldGatewayMoney(invoice.Payments) <= 0m ||
+        (!invoice.ExtendedData.ContainsKey(PaymentService.PendingCapturesExtendedDataKey) &&
+         GetHeldMoney(invoice.Payments!.Where(p => p.PaymentSuccess)) < invoice.Total);
+
+    /// <summary>
+    /// Loads the invoices <see cref="GetPaymentHold"/> needs for a basket. Cancelled ones too: they can be paid.
     /// </summary>
     /// <param name="db">The database context.</param>
     /// <param name="basketId">The basket.</param>
@@ -142,9 +161,7 @@ internal static class LatePaymentHandler
             db.Invoices
                 .AsNoTracking()
                 .Include(i => i.Payments)
-                .Where(i => i.BasketId == basketId &&
-                            !i.IsDeleted &&
-                            (!i.IsCancelled || i.Payments!.Any(p => p.PaymentSuccess))),
+                .Where(i => i.BasketId == basketId && !i.IsDeleted),
             invoiceIds,
             cancellationToken);
 

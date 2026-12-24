@@ -27,6 +27,11 @@ public class ExpressCheckoutResult
     public bool IsTransientFailure { get; set; }
 
     /// <summary>
+    /// Whether the gateway said that this very payment failed. See <see cref="PaymentResult.IsDefinitive"/>.
+    /// </summary>
+    public bool IsDefinitive { get; set; }
+
+    /// <summary>
     /// The payment status after processing.
     /// </summary>
     public PaymentResultStatus Status { get; set; }

@@ -420,7 +420,7 @@ public class QuickpayPaymentProvider(
                 errorMessage ??= "Failed to retrieve Quickpay payment.";
                 return isUnconfirmed
                     ? PaymentResult.TransientFailure(errorMessage, errorCode)
-                    : PaymentResult.Failed(errorMessage, errorCode);
+                    : PaymentResult.Failed(errorMessage, "payment_not_found");
             }
 
             if (!config.IsTestMode && payment.TestMode)
@@ -444,7 +444,11 @@ public class QuickpayPaymentProvider(
                         payment.Id,
                         request.InvoiceId,
                         variableInvoiceId);
-                    return PaymentResult.Failed("Quickpay payment does not match this invoice.", "invoice_mismatch");
+                    return variableInvoiceId.HasValue
+                        ? PaymentResult.Failed("Quickpay payment does not match this invoice.", "invoice_mismatch")
+                        : PaymentMismatch.CreateWithoutReference(
+                            payment.State?.Trim().ToLowerInvariant() is "cancelled" or "rejected",
+                            paymentId);
                 }
             }
 
@@ -458,7 +462,11 @@ public class QuickpayPaymentProvider(
                     payment.Id,
                     request.CurrencyCode,
                     payment.Currency);
-                return PaymentResult.Failed("Quickpay payment currency does not match invoice currency.", "currency_mismatch");
+                return PaymentMismatch.Create(
+                    payment.Accepted && !string.Equals(payment.State, "cancelled", StringComparison.OrdinalIgnoreCase),
+                    "Quickpay payment currency does not match invoice currency.",
+                    "currency_mismatch",
+                    paymentId);
             }
 
             var transactionId = payment.Id > 0
@@ -514,7 +522,7 @@ public class QuickpayPaymentProvider(
                 var message = !string.IsNullOrWhiteSpace(statusMessage)
                     ? statusMessage
                     : "Quickpay payment was rejected.";
-                return PaymentResult.Failed(message, latestCompletedOp?.QpStatusCode ?? "rejected");
+                return PaymentResult.Declined(message, latestCompletedOp?.QpStatusCode ?? "rejected");
             }
 
             // Initial / pending state

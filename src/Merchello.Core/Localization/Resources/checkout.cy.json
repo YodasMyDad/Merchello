@@ -380,6 +380,7 @@
   "checkout.paymentInFlight": "Mae eich taliad cynharach yn dal i gael ei brosesu, felly peidiwch â thalu eto. Byddwn yn anfon e-bost atoch cyn gynted ag y bydd wedi'i gadarnhau. Os bydd hynny'n cymryd mwy na 15 munud, gallwch ddod yn ôl yma a thalu mewn ffordd arall.",
   "checkout.paymentUnconfirmed": "Mae eich taliad cynharach yn dal i gael ei brosesu ac nid yw wedi'i gadarnhau eto. Byddwn yn anfon e-bost atoch cyn gynted ag y bydd. Os ydych yn siŵr nad aeth drwodd, gallwch dalu mewn ffordd arall.",
   "checkout.paymentAlreadyReceived": "Rydym eisoes wedi derbyn taliad am yr archeb hon, felly peidiwch â thalu eto. Cysylltwch â ni a byddwn yn datrys hyn i chi.",
+  "checkout.paymentNeedsCheck": "Ni allwn ddweud a aeth eich taliad cynharach drwodd, felly peidiwch â thalu eto. Cysylltwch â ni a byddwn yn ei wirio i chi.",
   "checkout.tooManyPaymentAttempts": "Gormod o ymdrechion talu. Arhoswch eiliad a rhowch gynnig arall arni.",
   "checkout.basketEmptyOrCompleted": "Mae eich basged yn wag, neu mae'r archeb hon eisoes wedi'i chwblhau.",
   "checkout.paymentTakingLong": "Mae eich taliad yn cymryd mwy o amser nag arfer. Os yw'r ffenestr dalu wedi cau neu os nad oes dim yn digwydd, gallwch fynd yn ôl at eich archeb.",

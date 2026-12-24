@@ -490,6 +490,35 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                 () => client.CompleteCheckoutSession(checkoutSessionId, completeRequest),
                 cancellationToken);
 
+            if (!completeResponse.Success && MayBeCompleted(completeResponse))
+            {
+                // Amazon charges at the first completion, and a session tells afterwards how that went
+                var session = await Task.Run(() => client.GetCheckoutSession(checkoutSessionId), cancellationToken);
+                switch (session?.Success == true ? session.StatusDetails?.State?.Trim().ToLowerInvariant() : null)
+                {
+                    case "completed":
+                        var reference = await FindMerchantReferenceAsync(client, session!, cancellationToken);
+                        if (string.IsNullOrWhiteSpace(reference))
+                        {
+                            return PaymentMismatch.CreateWithoutReference(isKnownUnpaid: false, session!.ChargeId ?? session.ChargePermissionId);
+                        }
+
+                        if (ParseGuidOrNull(reference) != request.InvoiceId)
+                        {
+                            return PaymentResult.Failed("The Amazon Pay session belongs to another order.", "invoice_mismatch");
+                        }
+
+                        completeResponse = session!;
+                        break;
+                    case "canceled":
+                        return PaymentResult.Declined(
+                            session!.StatusDetails?.ReasonDescription ?? "Amazon Pay declined the payment.",
+                            session.StatusDetails?.ReasonCode);
+                    default:
+                        return PaymentResult.TransientFailure("Amazon Pay did not say whether the payment was made.");
+                }
+            }
+
             if (!completeResponse.Success)
             {
                 var safeReason = ExtractSafeErrorSummary(completeResponse.RawResponse);
@@ -502,7 +531,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                 var errorMessage = string.IsNullOrWhiteSpace(safeReason)
                     ? "Failed to complete Amazon Pay checkout session."
                     : $"Failed to complete Amazon Pay checkout session: {safeReason}";
-                return IsUnknownOutcome(completeResponse.Status) || completeResponse.Status is 401 or 403
+                return completeResponse.Status is 401 or 403
                     ? PaymentResult.TransientFailure(errorMessage)
                     : PaymentResult.Failed(errorMessage);
             }
@@ -541,7 +570,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
 
                 var headers = new Dictionary<string, string>
                 {
-                    ["x-amz-pay-idempotency-key"] = BuildAmazonPayIdempotencyKey(request.IdempotencyKey)
+                    ["x-amz-pay-idempotency-key"] = BuildAmazonPayIdempotencyKey(request.IdempotencyKey ?? checkoutSessionId)
                 };
 
                 chargeResponse = await Task.Run(
@@ -559,7 +588,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                     var errorMessage = string.IsNullOrWhiteSpace(safeReason)
                         ? "Amazon Pay charge failed."
                         : $"Amazon Pay charge failed: {safeReason}";
-                    return IsUnknownOutcome(chargeResponse.Status)
+                    return IsUnknownOutcome(chargeResponse)
                         ? PaymentResult.TransientFailure(errorMessage)
                         : PaymentResult.Failed(errorMessage);
                 }
@@ -572,9 +601,11 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                 ?? chargeResponse.ChargeAmount?.CurrencyCode;
             if (reportedCurrency.HasValue && reportedCurrency.Value != currency)
             {
-                return PaymentResult.Failed(
+                return PaymentMismatch.Create(
+                    status is not ("declined" or "canceled" or "cancelled" or "nonchargeable"),
                     $"Amazon Pay charge currency ({reportedCurrency.Value}) does not match expected currency ({currency}).",
-                    "currency_mismatch");
+                    "currency_mismatch",
+                    transactionId);
             }
 
             var chargedAmount = chargeResponse.CaptureAmount?.Amount
@@ -586,7 +617,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                 "captured" => PaymentResult.Completed(transactionId, chargedAmount),
                 "authorized" => PaymentResult.Authorized(transactionId, chargedAmount),
                 "pending" or "authorizationinitiated" or "captureinitiated" => PaymentResult.Pending(transactionId, chargedAmount),
-                "declined" or "canceled" or "cancelled" or "nonchargeable" => PaymentResult.Failed(
+                "declined" or "canceled" or "cancelled" or "nonchargeable" => PaymentResult.Declined(
                     chargeResponse.StatusDetails?.ReasonDescription ?? "Amazon Pay declined the charge.",
                     chargeResponse.StatusDetails?.ReasonCode),
                 _ => PaymentResult.TransientFailure($"Unexpected Amazon Pay charge state: {chargeResponse.StatusDetails?.State ?? "unknown"}")
@@ -605,10 +636,46 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
     }
 
     /// <summary>
-    /// Whether an unsuccessful SDK response leaves the charge outcome unknown. The SDK reports status 0 once its
-    /// own retries of 408, 425, 429 and 5xx responses are exhausted.
+    /// The order that a completed session was for. Amazon shows a completed session without merchantMetadata and refers to
+    /// the charge permission for it. A charge only has it for recurring payments. See:
+    /// https://developer.amazon.com/docs/amazon-pay-api-v2/checkout-session.html#complete-checkout-session
     /// </summary>
-    private static bool IsUnknownOutcome(int status) => status is 0 or 408 or 425 or 429 or >= 500;
+    /// <returns>Null when Amazon does not say it.</returns>
+    private static async Task<string?> FindMerchantReferenceAsync(
+        IWebStoreClient client,
+        CheckoutSessionResponse session,
+        CancellationToken cancellationToken)
+    {
+        var reference = session.MerchantMetadata?.MerchantReferenceId;
+        if (string.IsNullOrWhiteSpace(reference) && !string.IsNullOrWhiteSpace(session.ChargePermissionId))
+        {
+            var permission = await Task.Run(() => client.GetChargePermission(session.ChargePermissionId), cancellationToken);
+            reference = permission?.Success == true ? permission.MerchantMetadata?.MerchantReferenceId : null;
+        }
+
+        if (string.IsNullOrWhiteSpace(reference) && !string.IsNullOrWhiteSpace(session.ChargeId))
+        {
+            var charge = await Task.Run(() => client.GetCharge(session.ChargeId), cancellationToken);
+            reference = charge?.Success == true ? charge.MerchantMetadata?.MerchantReferenceId : null;
+        }
+
+        return reference;
+    }
+
+    /// <summary>
+    /// Whether an unsuccessful SDK response leaves the charge outcome unknown. The SDK reports status 0 once its
+    /// own retries of 408, 425, 429 and 5xx responses are exhausted. A refusal after such a retry can be about the retry.
+    /// </summary>
+    private static bool IsUnknownOutcome(AmazonPayResponse response) =>
+        response.Status is 0 or 408 or 425 or 429 or >= 500 || response.Retries > 0;
+
+    /// <summary>
+    /// Whether an earlier completion of the session may have gone through. See:
+    /// https://developer.amazon.com/docs/amazon-pay-api-v2/checkout-session.html#complete-checkout-session
+    /// </summary>
+    private static bool MayBeCompleted(CheckoutSessionResponse response) =>
+        IsUnknownOutcome(response) ||
+        response.RawResponse?.Contains("InvalidCheckoutSessionStatus", StringComparison.OrdinalIgnoreCase) == true;
 
     // =====================================================
     // Capture, Void & Refunds

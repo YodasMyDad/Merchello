@@ -252,7 +252,7 @@ Follow the 5-minute copy-paste walkthrough in **[Add a Store to an Existing Site
 
 You have **two headless flavors**—and can combine them:
 
-1. **Pure API Headless:** Disable Razor rendering (`EnableCheckout: false`, `EnableProductRendering: false`), generate a typed TypeScript client from the `merchello-storefront` OpenAPI spec (**15** public controllers), and consume `/api/merchello/storefront/catalog/*`, `/api/merchello/storefront/*`, `/api/merchello/account/*`, and `/api/merchello/checkout/*` alongside Umbraco's Content Delivery API.
+1. **Pure API Headless:** Disable Razor rendering (`EnableCheckout: false`, `EnableProductRendering: false`), generate a typed TypeScript client from the `merchello-storefront` OpenAPI spec (**16** public controllers), and consume `/api/merchello/storefront/catalog/*`, `/api/merchello/storefront/*`, `/api/merchello/account/*`, and `/api/merchello/checkout/*` alongside Umbraco's Content Delivery API.
 2. **Hybrid Web-Component Headless:** Load `/App_Plugins/Merchello/js/storefront/widgets.js` inside Next.js, Nuxt, Astro, or static HTML and drop in `<merchello-mini-cart credentials="include">`, `<merchello-account-portal credentials="include">`, `<merchello-product-search>`, `<merchello-product-reviews>`, and `<merchello-gift-card-balance>`—skipping months of cart/account UI engineering.
 
 **Continue here:** [Headless & SPA Guide](./headless-spa-guide.md) → [Headless Catalog & Search API](../products/product-search.md) → [Web Components Reference](../widgets/web-components.md)
@@ -335,7 +335,7 @@ flowchart TB
 
 ### Clean Layering & Single Source of Truth
 
-Dependencies flow strictly inward: `Your Site → Merchello (Web RCL) → Merchello.Core` (enforced by 47 Roslyn analyzers `MERCH001`–`MERCH047` in `Merchello.ArchitectureAnalyzers`).
+Dependencies flow strictly inward: `Your Site → Merchello (Web RCL) → Merchello.Core` (enforced by 48 Roslyn analyzers `MERCH001`–`MERCH048` in `Merchello.ArchitectureAnalyzers`).
 
 -   :material-api:{ .lg .middle .merch-icon } **Controllers**
 
@@ -788,8 +788,8 @@ Opt-in ASP.NET Core forwarded-header middleware so rate limiting, audit logging,
 | `ProductSync:MaxCsvBytes` / `MaxValidationIssuesReturned` | `15728640` (15 MB) / `1000` | Legacy CSV byte cap and max returned validation issues. |
 | `ProductSync:ImageDownloadTimeoutSeconds` / `MaxImageRedirects` / `MaxImageBytes` | `30` / `5` / `20971520` (20 MB) | Legacy remote image import limits. |
 | `ProductSync:ArtifactStoragePath` / `MediaImportRootFolderName` | `"App_Data/ProductSync"` / `"Products"` | Legacy CSV artifact path and Umbraco Media folder. |
-| `DataSync:WorkerIntervalSeconds` / `StaleRunTimeoutMinutes` | `10` / `120` | Universal `DataSyncSettings` worker fallback interval and stale timeout. |
-| `DataSync:SessionRetentionHours` / `RunRetentionDays` / `ArtifactRetentionDays` | `48` / `90` / `30` | DataSync session, run, and artifact retention. |
+| `DataSync:WorkerIntervalSeconds` / `StaleRunTimeoutMinutes` | `10` / `10` | Universal `DataSyncSettings` worker fallback interval, and minutes without a sign of life after which a running import or export counts as interrupted (minimum `5`). A running one reports every 15 seconds, so this does not limit how long it may take. |
+| `DataSync:SessionRetentionHours` / `RunRetentionDays` / `ArtifactRetentionDays` | `48` / `90` / `30` | Hours to keep sessions and uploaded files, days to keep the run history, and days to keep export, error report and redirect files. |
 | `DataSync:MaxCsvBytes` / `MaxValidationIssuesReturned` | `52428800` (50 MB) / `2000` | DataSync CSV byte cap and max validation issues returned. |
 | `DataSync:ImageDownloadTimeoutSeconds` / `MaxImageRedirects` / `MaxImageBytes` | `30` / `5` / `20971520` (20 MB) | DataSync remote image download limits. |
 | `DataSync:ArtifactStoragePath` / `MediaImportRootFolderName` | `"App_Data/DataSync"` / `"Products"` | DataSync artifact directory and Umbraco Media root folder. |
@@ -820,7 +820,8 @@ Opt-in ASP.NET Core forwarded-header middleware so rate limiting, audit logging,
 | `Merchello:Automate:Enabled` | `true` | Bridges Merchello notifications into Umbraco Automate triggers (`MerchelloAutomateOptions`). |
 | `Merchello:Automate:AllowFinancialMutations` | `false` | Host safety switch required to enable automated `capturePayment`, `voidAuthorization`, and `processRefund` actions. |
 | `Merchello:Automate:MaxSearchResults` | `50` | Max items returned by search/list actions (clamped `1`–`100`). |
-| `Merchello:uSync:Enabled` | `true` | Hooks uSync Export/Import lifecycle notifications automatically (`MerchelloUSyncOptions`). |
+| `Merchello:uSync:Enabled` | `true` | Includes Merchello's store configuration in uSync's export, report and import (`MerchelloUSyncOptions`). |
+| `Merchello:uSync:ImportAtStartup` | `false` | When `true`, uSync's own `ImportAtStartup` also imports Merchello's files. They then overwrite changes made in the Backoffice at every start. See [Config Sync](../extending/config-sync-and-devops.md). |
 | `Merchello:uSync:FolderPath` | `"uSync/v17/Merchello"` (`2.x`) / `"uSync/v18/Merchello"` (`3.x`) / `"uSync/v19/Merchello"` (`4.x`) | Relative folder under content root for exported Merchello config files. |
 | `Umbraco.Community.Merchello.Search` (`MerchelloSearchOptions` via `builder.AddMerchelloSearch(...)`) | `IndexAlias = "Merchello_Products"`, `AutoRegisterContentIndex = true` | Auto-registered via `MerchelloSearchComposer`; customize in `Program.cs` with `builder.AddMerchelloSearch(o => { ... })`. `IndexAlias` can also be overridden per deployment under **Merchello → Configuration → Providers → Search**. |
 
@@ -835,7 +836,7 @@ SOURCE: docs/documentation/getting-started/headless-spa-guide.md
 
 Merchello runs fully headless behind Next.js, Nuxt, React, Vue, Astro, or mobile webviews while Umbraco manages CMS content and Merchello powers catalog, pricing, tax, shipping, discounts, payments, fulfilment, and orders.
 
-When integrated Razor views are disabled (`EnableCheckout: false`, `EnableProductRendering: false`), **all public JSON APIs under `/api/merchello/*` stay active** and publish under the [`merchello-storefront` OpenAPI specification](../api/openapi-swagger.md) (**15** public storefront controllers).
+When integrated Razor views are disabled (`EnableCheckout: false`, `EnableProductRendering: false`), **all public JSON APIs under `/api/merchello/*` stay active** and publish under the [`merchello-storefront` OpenAPI specification](../api/openapi-swagger.md) (**16** public storefront controllers).
 
 ## 1. Choose Your Deployment Architecture
 
@@ -968,7 +969,7 @@ All five catalog property editors implement `IDeliveryApiPropertyValueConverter`
 
 ### Generate a Typed TypeScript Client
 
-`merchello-storefront` documents **all 15 public SPA controllers** (Storefront, Catalog, Reviews, Back-in-Stock Waitlist, Account, Saved Payment Methods, Upsells, Checkout, Checkout Payments, Gift Cards, Checkout Log, Post-Purchase Upsells, Draft Order Checkout, Downloads, Public Feeds):
+`merchello-storefront` documents **all 16 public SPA controllers** (Storefront, Catalog, Reviews, Back-in-Stock Waitlist, Account, Saved Payment Methods, Upsells, Checkout, Checkout Payments, Payment Session Check, Gift Cards, Checkout Log, Post-Purchase Upsells, Draft Order Checkout, Downloads, Public Feeds):
 
 ```bash
 # Umbraco 17: /umbraco/swagger/merchello-storefront/swagger.json
@@ -1002,8 +1003,8 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
 }
 ```
 
-!!! warning "CSRF header required on all 8 storefront/checkout/account/review mutation controllers"
-    `StorefrontCsrfValidator` enforces `X-Requested-With: XMLHttpRequest` (or `X-Merchello-Csrf: 1`) plus trusted `Origin`/`Referer` checks across **all 8** mutating storefront controllers (`StorefrontApiController`, `CheckoutApiController`, `CheckoutGiftCardsApiController`, `CheckoutPaymentsApiController`, `CustomerAccountApiController`, `PostPurchaseUpsellController`, `StorefrontReviewsApiController`, and `StorefrontSavedPaymentMethodsController`) — not just `/api/merchello/account/*`. On split-origin SPAs, your CORS policy must allow credentials (`AllowCredentials()`) and allow `X-Requested-With` / `X-Merchello-Csrf` in `Access-Control-Allow-Headers` (covered by `.AllowAnyHeader()`, or list them explicitly).
+!!! warning "CSRF header required on all 9 storefront/checkout/account/review mutation controllers"
+    `StorefrontCsrfValidator` enforces `X-Requested-With: XMLHttpRequest` (or `X-Merchello-Csrf: 1`) plus trusted `Origin`/`Referer` checks across **all 9** mutating storefront controllers (`StorefrontApiController`, `CheckoutApiController`, `CheckoutGiftCardsApiController`, `CheckoutPaymentsApiController`, `CheckoutPaymentSessionApiController`, `CustomerAccountApiController`, `PostPurchaseUpsellController`, `StorefrontReviewsApiController`, and `StorefrontSavedPaymentMethodsController`) — not just `/api/merchello/account/*`. On split-origin SPAs, your CORS policy must allow credentials (`AllowCredentials()`) and allow `X-Requested-With` / `X-Merchello-Csrf` in `Access-Control-Allow-Headers` (covered by `.AllowAnyHeader()`, or list them explicitly).
 
 ### Storefront, Basket & Checkout Lifecycle
 
@@ -1012,7 +1013,9 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
 3. **Checkout state:** `GET /api/merchello/checkout/state` → `POST /initialize` (recalculates on country/region/postal change) → optional `POST /fulfillment-mode` (shipping vs Click & Collect local pickup) → `POST /addresses` (pass `password` to register inline; required for digital products) → `POST /shipping` (`selections: { [groupId]: selectionKey }`, skipped when `requiresShipping === false`) → optional `POST /notes` (order notes, delivery instructions, gift options) → optional `POST /promo-code/apply` (unified discount/gift-card entry), `POST /discount/apply`, `POST /gift-cards/apply`, or `POST /gift-cards/apply-store-credit` (1-click customer store credit).
 4. **Payment (branch on `integrationType`):**
    - **Redirect (`0`):** `POST /api/merchello/checkout/pay` with your SPA's `returnUrl`/`cancelUrl` → redirect to `session.redirectUrl` → on `/checkout/return`, forward query string to `GET /api/merchello/checkout/return{search}` (poll ~3s if awaiting webhook).
-   - **HostedFields (`10`):** `POST /pay` → mount provider SDK (or Merchello's `session.adapterUrl`; for split-origin set `window.MerchelloPayment = { apiBaseUrl: API_BASE, ... }`) → submit token + `idempotencyKey` to `POST /process-payment`.
+   - **HostedFields (`10`):** `POST /pay` → mount provider SDK (or Merchello's `session.adapterUrl`; for split-origin set `window.MerchelloPayment = { apiBaseUrl: API_BASE, ... }`) → just before the SDK confirms the payment, call `POST /payment-session/check` and start again from `POST /pay` if `isCurrent` is `false` → submit token + `idempotencyKey` to `POST /process-payment`.
+   - **Refused because an earlier payment is still being confirmed:** `GET /payment-session/hold`. When `canPayAnotherWay` is `true`, warn the shopper that both payments could go through, then `POST /payment-session/hold/release` and start again from `POST /pay`.
+   - **No clear answer (`status: "unconfirmed"`, `5xx`, timeout):** say that the shopper may have been charged, and don't retry by yourself. If the shopper pays again for the same order, send the same `idempotencyKey`. Use a new one when the answer has `isPaymentAttemptOver: true`, or when the order changed.
    - **Widget (`20`; PayPal / Shop Pay):** `POST /api/merchello/checkout/{providerAlias}/create-order` → `POST .../capture-order`.
    - **DirectForm (`30`; Purchase Order):** `POST /pay` (fetches `session.formFields`, no invoice created yet) → `POST /process-direct-payment`.
    - **Saved Payment Method:** Single call `POST /process-saved-payment` with `{ savedPaymentMethodId, idempotencyKey }` (no prior `/pay` needed).
@@ -2324,6 +2327,14 @@ Every merchant setting shares a **single canonical default** across DB, backoffi
 !!! warning "Currency lock after your first order"
     All product prices and baskets are stored in `StoreCurrencyCode`. Once at least one invoice exists (`IsCurrencyLocked = true`), Merchello rejects currency changes to protect accounting and reporting integrity.
 
+### Several People Editing at the Same Time
+
+A save changes only the settings you edited. Settings a colleague saved in the meantime stay as they are, and you see them after your own save.
+
+If you both change the **same** setting, the second save is refused: Merchello names the setting and its new value, keeps your edits on the page and saves nothing. Save again to use your value. A list, such as the social links, counts as one setting.
+
+After a Merchello update, reload every Backoffice page that was open before you save. A page from before the update can still send all settings it loaded, and so undo a colleague's change.
+
 ## Simple Mode vs Advanced Mode & Setup Wizard
 
 Merchello adapts its backoffice UI via `MerchelloStore.StoreMode`:
@@ -2351,7 +2362,7 @@ Switch anytime in **Merchello → Configuration → Store Settings → General &
 ## Reading Settings in Code
 
 - **Storefront views (`IStorefrontContextService`):** Call `await storefrontContext.GetDisplayContextAsync(ct)` for `StorefrontDisplayContext` (display currency, FX rate, `StoreCurrencyCode`, `DisplayPricesIncTax`, `CatalogPricesIncludeTax`, customer tax location, `IsShippingTaxable`, `ShippingTaxRate`, `ShippingTaxMode`).
-- **Merchant runtime settings (`IMerchelloStoreSettingsService`):** Always read backoffice-managed settings asynchronously via [IMerchelloStoreSettingsService](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Settings/Services/Interfaces/IMerchelloStoreSettingsService.cs) (use `GetStoreConfigurationAsync`/`SaveStoreConfigurationAsync` to edit DTOs directly; saving invalidates `merchello:store-settings`):
+- **Merchant runtime settings (`IMerchelloStoreSettingsService`):** Always read backoffice-managed settings asynchronously via [IMerchelloStoreSettingsService](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Settings/Services/Interfaces/IMerchelloStoreSettingsService.cs) (to change settings, use `ChangeStoreConfigurationAsync` with only the settings you want to change; saving clears the caches on every server):
 
 ```csharp
 var runtime = await storeSettings.GetRuntimeSettingsAsync(ct);
@@ -2360,6 +2371,11 @@ var invoicePrefix = runtime.Merchello.InvoiceNumberPrefix;
 var primaryColor = runtime.Checkout.PrimaryColor;
 var ucpEnabled = runtime.Protocols.Ucp.Capabilities.Checkout;
 ```
+
+!!! warning "When the settings cannot be read"
+    If the database does not answer, Merchello tries again and then uses the last settings it read, so the store never continues with another currency or tax basis. If there are none, `GetRuntimeSettingsAsync` throws `StoreSettingsUnavailableException`. Let it surface: do not catch it to use `appsettings.json` values. In code that takes a payment, read the settings before you charge. In code that cannot be async, use `GetCachedOrReadRuntimeSettings()`. A new site whose settings do not exist yet uses the defaults.
+
+`SaveStoreConfigurationAsync` replaces all settings. When the DTO carries a `Version` and the settings changed since you loaded it, the save fails with a conflict message. Set `Version` to `null` to overwrite anyway.
 
 - **Infrastructure settings only (`IOptions<MerchelloSettings>`):** Use `IOptions<MerchelloSettings>` solely for startup/deployment values not persisted in `MerchelloStore` (e.g. `EnableCheckout`, `ProductViewLocations`, `DownloadTokenSecret`).
 
@@ -2414,6 +2430,9 @@ Configure permissions under **Users → User Groups → [Group] → Merchello pe
 !!! info "Composite cross-domain export policies (`OrdersExport` & `AuditExport`)"
     - **`OrdersExport` (`POST /umbraco/api/v1/orders/export`):** Requires **both** `Merchello.Orders.Read` **AND** `Merchello.Customers.Export` because order exports include customer billing names and addresses.
     - **`AuditExport` (`POST /umbraco/api/v1/audit/export`):** Requires **both** `Merchello.Settings.Read` **AND** `Merchello.Customers.Export` because compliance audit trail exports can contain customer emails and actor IP addresses.
+
+!!! info "Config Sync imports"
+    A Config Sync import needs `Merchello.Settings.Write`. When it changes markets, it needs `Merchello.Catalog.Write` as well. See [Config Sync permissions](../extending/config-sync-and-devops.md#permissions), also for uSync and Umbraco Deploy.
 
 ## Global Resource & PCI Authorization (`GlobalResourceAuthorizationHelper`)
 
@@ -2515,7 +2534,7 @@ Open **Merchello → Configuration → Developer → Audit Trail** (requires `Me
 | **Discounts & Gift Cards** | Discount created, saved, deleted, code applied/removed; gift card created, activated, redeemed, reloaded, balance adjusted, suspended, cancelled |
 | **Draft Orders & Subscriptions** | Draft order created, converted, expired; subscription created, paused, resumed, cancelled, ended |
 | **Reviews** | Review approved, status changed, deleted *(GDPR erasure scrubs customer-linked review audit rows)* |
-| **Settings, Webhooks, API Keys & MCP** | Store mode & configuration updates, webhook circuit-breaker auto-disables, M2M Admin API key create/update/rotate/revoke/delete, and MCP OAuth/API key/proposal executions |
+| **Settings, Webhooks, API Keys & MCP** | Store mode & configuration updates, configuration imports (Config Sync, uSync and Umbraco Deploy, also failed ones), webhook circuit-breaker auto-disables, M2M Admin API key create/update/rotate/revoke/delete, and MCP OAuth/API key/proposal executions |
 
 !!! note "Automatic Seed-Data & Loop Suppression"
     `AuditTrailHandler` automatically skips while `ISeedDataInstallationState.IsInstalling` is `true` or when `notification.State["MerchelloAuditSuppressed"] == true`. MCP, GDPR, Customer Merge, Marketing Consent, and Account Activation write dedicated compliance rows directly without duplication.
@@ -2958,6 +2977,16 @@ Every `ProductRoot` tracks its publishing state (`ProductRoot.Status`) and optio
 
 `ProductPublishingScheduleJob` polls every minute (`HostedServiceRuntimeGate`), transitioning scheduled products between `Draft` → `Active` and `Active` → `Archived`, detecting scheduled sale window transitions (`SaleStartUtc` / `SaleEndUtc`), invoking `IProductSearchService.IndexProductAsync` / `RemoveProductAsync`, refreshing affected Smart Collections, and invalidating `Constants.CacheTags.Catalog` and `Constants.CacheTags.Search`.
 
+A schedule date is used once. When someone puts a product back to `Draft`, or changes the end date of a draft, a publish date that has already passed is removed, and the Backoffice says so. The product stays in `Draft` until it is published or scheduled again. In the same way, setting an `Archived` product back to `Active` removes an unpublish date that has already passed.
+
+These dates are never removed:
+
+- a future date
+- a new date. A draft given a different publish date in the past goes live on the next run of the job
+- a date the job is about to act on, for example because the site was offline when it passed
+
+Sending the same save again changes nothing: a removed date is remembered, so an integration that repeats `Draft` with the old `publishAtUtc` does not publish the product, even if someone published it by hand in between. The removed date is forgotten only when a different date is set. Unpublish dates work the same way.
+
 ### Scheduled Price Sales (`SaleStartUtc` / `SaleEndUtc`)
 
 Every product variant (`Product`) supports optional UTC sale window timestamps (`SaleStartUtc` and `SaleEndUtc`) alongside `OnSale` and `PreviousPrice` (the regular / compare-at price):
@@ -3376,6 +3405,7 @@ flowchart LR
 ## Tax, Currency & Security Rules
 
 - **Non-taxable at purchase (`LineItemType.GiftCard = 5`):** Purchasing a gift card is treated as a cash-equivalent store-credit exchange (`0%` tax at purchase); standard product/shipping VAT or sales tax applies when the recipient redeems the balance toward goods.
+- **Issued when the order is paid:** Purchased gift cards are issued as soon as the invoice is fully paid. If the order is on hold because of a late or second payment, they are issued when staff release the order.
 - **Currency enforcement:** Gift cards are issued in a specific ISO 4217 currency (`CurrencyCode`) and can only be redeemed against orders in the matching currency.
 - **PIN hashing & brute-force protection:** Optional PINs are stored hashed (never plaintext). Both `/checkout/gift-cards/apply` and `/check-balance` share a per-IP rate limit (`10 req/min/IP`) plus `GiftCardPinFailureTracker`, locking out a card after **5 failed PIN attempts within 15 minutes**.
 - **Automated expiration & emails:** `GiftCardExpirationJob` runs hourly across every active store via `MultiStoreBackgroundJobHelper`, marking expired cards and dispatching the `gift_card.delivered` and `gift_card.expiring` (7-day warning) email topics.
@@ -3498,11 +3528,11 @@ Navigate to **Merchello → Configuration → Providers → Reviews** to view, c
 | Provider | Alias | Native Storage | Photos | Invitations | Configuration Fields |
 | --- | --- | :---: | :---: | :---: | --- |
 | **Merchello Built-In Reviews** *(default)* | `merchello` | Yes | Yes | Yes (MJML email) | None required—active automatically on fresh installs. |
-| **Trustpilot** | `trustpilot` | No | No | Yes (`Afs`, `Api`, or `Both`) | `businessUnitId`, `apiKey`, `apiSecret` *(encrypted)*, `afsEmail`, `invitationMode` (`Afs`), `templateId`, `locale` (`en-US`), `cacheTtlMinutes` (`30`). Supports zero-cost AFS email BCC + `<script type="application/json+trustpilot">` or Business API OAuth 2.0. |
+| **Trustpilot** | `trustpilot` | No | No | Yes (`Afs`, `Api`, or `Both`) | `businessUnitId`, `apiKey` *(encrypted)*, `apiSecret` *(encrypted)*, `afsEmail`, `invitationMode` (`Afs`), `templateId`, `locale` (`en-US`), `cacheTtlMinutes` (`30`). Supports zero-cost AFS email BCC + `<script type="application/json+trustpilot">` or Business API OAuth 2.0. |
 | **REVIEWS.io** | `reviews-io` | No | No | Yes (`POST /invitation`) | `storeId`, `apiKey` *(encrypted)*, `region` (`uk` → `api.reviews.co.uk`, `us` → `api.reviews.io`), `cacheTtlMinutes` (`30`), `enableInvitations` (`true`). |
 | **Feefo** | `feefo` | No | No | Yes (`entersaleremotely`) | `merchantIdentifier`, `apiKey` *(optional, encrypted)*, `feedbackDelayDays` (`7`), `salesTags`, `cacheTtlMinutes` (`30`). |
 
-- **Global Defaults + Store Override Isolation:** Configure a review provider once globally to share across all stores, or switch to a specific store in the sidebar **Active Store** switcher to save store-specific credentials. `ReviewProviderManager` encrypts secrets with `IProviderSettingsProtector`, partitions provider caches by `storeId`, instantiates isolated provider instances per store override, and requires re-entering sensitive credentials when creating a store override so secrets never leak across stores.
+- **Global Defaults + Store Override Isolation:** Configure a review provider once globally to share across all stores, or switch to a specific store in the sidebar **Active Store** switcher to save store-specific credentials. `ReviewProviderManager` encrypts secrets with `IProviderSettingsProtector`, partitions provider caches by `storeId`, instantiates isolated provider instances per store override, and never copies a global secret into a store. A store uses either the complete global settings or a complete set of its own ([Multi-Store](../global-commerce/multi-store.md)).
 - **Fail-Safe Provider Loading:** If a persisted active external provider fails decryption or configuration at load time, `ReviewProviderManager` logs a warning and falls back to the native `merchello` provider in memory without overwriting the persisted database setting.
 
 ### 3. Moderate Reviews & Post Merchant Replies
@@ -4406,7 +4436,10 @@ if (sessionResult.Success && sessionResult.ResultObject is { } session)
 ## Security & Configuration (`Merchello:DataSync`)
 
 - **SSRF Protection:** Both `ShopifyAdminApiSourceAdapter` and product/review media image re-hosting validate external URLs with `UrlSecurityValidator.TryValidatePublicHttpUrl` (no loopback, private RFC 1918 ranges, `.local`/`.internal`, or `3xx` redirects).
-- **Retention & Workers:** `DataSyncWorkerJob` processes queued runs with `HostedServiceRuntimeGate`, and `DataSyncCleanupJob` purges expired temporary session files automatically.
+- **Retention & Workers:** `DataSyncWorkerJob` processes queued runs with `HostedServiceRuntimeGate`, and `DataSyncCleanupJob` purges expired sessions and files automatically. Export, error report and redirect files are kept for `ArtifactRetentionDays` (30 by default); the run itself stays in **Run History** for `RunRetentionDays`.
+- **Interrupted runs:** One import runs at a time; the next one shows *Waiting for another import to finish.* If a server stops during an import, the run is marked **Failed** at once when the site stops normally, or after `StaleRunTimeoutMinutes` (10 by default) when the server crashed. The next import then starts by itself. An interrupted run is never restarted automatically. Its message says how many items were processed. Those changes are saved: import the file again to add the rest, or revert the run to remove what it created. After a crash, the last few seconds of work may be missing from the numbers and from the revert. A server that was only paused checks before each batch whether its run was ended meanwhile, and then stops.
+- **Mapping presets** keep column names only, never values from the file.
+- **Erased customers:** Erasing or deleting a customer also deletes the DataSync files that hold them. An import that starts at the same moment checks its file first. Reverting an import does not delete files. See [GDPR & Privacy](../customers/gdpr-and-privacy.md#import-and-export-files).
 
 ??? info "Legacy `ProductSync` Compatibility (`/umbraco/api/v1/product-sync/*`)"
     Merchello's v1.x product-only `ProductSyncApiController` (`/umbraco/api/v1/product-sync/*`) and `IProductSyncService` remain available for backwards compatibility with existing automation scripts, but all new integrations, UI workflows, multi-entity migrations, Shopify API pulls, and rollback support use **Universal DataSync** (`/umbraco/api/v1/data-sync/*` and `IDataSyncService`).
@@ -4546,7 +4579,8 @@ Open **Manage → Catalog & Warehouses**:
 - **Warehouses:** Leave **Restrict warehouses to assigned list** unchecked to allow all warehouses, or enable it and check the specific warehouses that fulfil orders for this store.
 - **Catalog:** Leave **Restrict catalog to assigned products** unchecked to share the full master catalog, or enable it and click **Select Products** to pick products using Merchello's built-in **Product Picker** modal (showing product name, SKU, and product type).
   - Products not assigned to a restricted store are automatically excluded from that store's catalog queries, search results, and virtual product routes (visiting `/uk/{unassigned-slug}` returns **`404 Not Found`**).
-  - You can also manage which restricted stores include a product via `GET` / `PUT /umbraco/api/v1/products/{productRootId}/stores`.
+  - You can also manage which restricted stores include a product via `GET` / `PATCH /umbraco/api/v1/products/{productRootId}/stores`.
+- **Saving:** Only the products, warehouses, domains and details you changed are saved, so products a colleague adds to the store while your page is open stay in it. If you both edit the same detail or domain, the second save is refused and shows the current value.
 
 ### 5. Configure Per-Store Settings & Checkout Branding
 
@@ -4562,15 +4596,27 @@ Open **Merchello → Configuration → Providers** (**Payments**, **Shipping**, 
 
 - **Global Defaults:** Configure a provider once globally (for example, your shared Frankfurter FX or ShipBob account) and every store inherits it automatically. (**Providers → Search** is always system-wide/Global and shared across all stores.)
 - **Store Overrides:** For Payments, Shipping, Tax, Fulfilment, Exchange Rates, Address Lookup, and Reviews, switch to a specific store (e.g. `UK Flagship`) and save store-specific provider credentials (for example, a UK Stripe merchant account with its own publishable key, secret key, and webhook signing secret). Merchello partitions provider caches by `storeId` and instantiates isolated provider instances so credentials never leak between stores.
-- **Inspect or Revert:** Under **Stores → Manage → Provider Overrides**, see every provider marked `Global` vs. `Store Override` and click **Revert to Global** anytime to drop a store override.
+- **Editing a shared provider inside one store:** You can change its name, order, on/off switch, payment methods or inventory sync mode for that store and keep the global credentials. **Use the global settings** stays on in the provider's window, and the window shows which settings come from Global without showing their values.
+- **Own settings are a complete set:** When you turn **Use the global settings** off, the store uses only the settings you enter there, including test mode for payments. Merchello never fills a gap with a global value, and it refuses to save an incomplete set. Turn it on again to remove the store's own settings.
+- **Global changes apply at once:** Stores that use the global settings follow a new key, a new test mode or a removal immediately. If you switch a payment, shipping or fulfilment provider off globally, it is also off in those stores until you switch it on in the store itself. Providers that need no credentials (such as Manual Payment, Gift Cards, Flat Rate and Supplier Direct) always follow the store's own switch.
+- **"This store does not use the global settings":** An older version saved this store's row without settings. The store keeps running on the provider's defaults, as before, although the global settings differ. You see this for built-in providers that need no credentials (for example Manual Tax) and for every provider from another package, because Merchello cannot tell whether such a provider really needs a field it calls required. Turn on **Use the global settings** and save to follow the global ones, or fill in every required field and save to keep the store's own settings. The notice then goes away. The [Store Configuration health check](../health-checks/health-checks.md) lists these stores too, and Merchello logs one warning about them when the site starts.
+- **"The saved settings cannot be read":** The settings are damaged, or were encrypted with a key this server does not have. Merchello never replaces them with the global ones. A provider that needs credentials does not run in that store until you enter its settings again or choose the global settings.
+- **Changing a 3PL account:** While a store has open orders at its current 3PL account, Merchello refuses to switch it between the global account and its own, or to delete its own. Ship, complete or cancel those orders first. You can still replace an expired token in the store's own settings.
+    - **A busy store:** Switch the provider off in that store first, so that no new orders are sent. While it is off, Merchello also gets no status updates from it, so ship, complete or cancel the open orders in Merchello yourself. After the change, switch the provider on again. Orders that were paid in the meantime are not sent by themselves: put each one on hold and release it, and Merchello sends it to the new account.
+    - **Orders the 3PL refused:** An order that failed because the 3PL refused it (for example because the account is closed) does not block the change. Retry it afterwards and it goes to the new account. An order whose sending timed out may have arrived, so it does block. An order that failed before you upgraded to this version only counts as refused after a single attempt with a refused sign-in.
+    - **Deleted invoices:** Their orders do not block the change, unless the 3PL reported a parcel that has neither left nor been cancelled there. The message then names the order at the 3PL. Cancel or finish it in the 3PL's own system, and keep the provider switched on until the next status update.
+- **Saved cards belong to the account that saved them:** Stores that use the global settings share the cards customers saved there. A store with its own payment account does not see them.
+- **Inspect or Revert:** Under **Stores → Manage → Provider Overrides**, see every provider marked `Global` vs. `Store Override` and click **Revert to Global** to drop a store override. Open orders at the store's own 3PL account block this, as described above.
 
-!!! warning "Store-Scoped Inbound Webhook URLs Are Mandatory for Store Overrides"
-    Whenever a store uses a **Store Override** for a payment or 3PL fulfilment provider, register the **store-scoped webhook URL** shown in **Stores → Manage → Provider Overrides** with your gateway:
+!!! warning "Every Store Needs Its Own Inbound Webhook URL"
+    For each additional store that takes payments or sends orders to a 3PL, **also when it uses the global settings**, register the **store-scoped webhook URL** shown in **Stores → Manage → Provider Overrides** with your gateway:
 
     - **Payment webhooks:** `POST /umbraco/merchello/webhooks/payments/{providerAlias}/{storeKey}` *(e.g. `/umbraco/merchello/webhooks/payments/stripe/uk`)*
     - **Fulfilment webhooks:** `POST /umbraco/merchello/webhooks/fulfilment/{providerKey}/{storeKey}`
 
     Sending a store-override gateway's events to the global `/webhooks/payments/{providerAlias}` endpoint will fail signature validation because Merchello would check against the global secret instead of the store's isolated secret.
+
+    A store that uses the global settings needs its store-scoped URL as well, added as a second webhook in the same gateway account. The global payment URL rejects events for another store's order. If your gateway gives every webhook URL its own signing secret (Stripe does), the global secret does not match the second webhook: enter a complete set of settings for that store, with the signing secret of its own webhook.
 
 ---
 
@@ -4591,7 +4637,7 @@ Open **Merchello → Configuration → Providers** (**Payments**, **Shipping**, 
 ### Config Sync (`uSync` & `Deploy`)
 
 - **Core Config Sync (`Developer → Config Sync`):** Exports and imports deterministic, zero-PII, zero-secret JSON configuration per store with dry-run diffs.
-- **`Umbraco.Community.Merchello.uSync`:** Persists one file per store under `uSync/v17/Merchello/{storeKey}.config` (`2.x`), `uSync/v18/Merchello/{storeKey}.config` (`3.x`), or `uSync/v19/Merchello/{storeKey}.config` (`4.x`) alongside `{storeKey}.json`, making multi-store promotions from `Dev → Staging → Prod` clean and Git-diffable.
+- **`Umbraco.Community.Merchello.uSync`:** Persists one file per store under `uSync/v17/Merchello/{storeKey}.config` (`2.x`), `uSync/v18/Merchello/{storeKey}.config` (`3.x`), or `uSync/v19/Merchello/{storeKey}.config` (`4.x`) alongside `{storeKey}.json`, making multi-store promotions from `Dev → Staging → Prod` clean and Git-diffable. Create the stores with the same store keys on the target site first: an import only creates the first store of an empty site, which becomes the default store (see [Config Sync](../extending/config-sync-and-devops.md)).
 
 ---
 
@@ -5275,6 +5321,9 @@ flowchart TB
 
 - **Inventory reservation:** Adding to basket or opening `/checkout` does **not** lock stock. Tracked inventory is validated and reserved (`ReservedStock += qty`) when payment starts and the unpaid `Invoice` is created. `UnpaidInvoiceExpirationJob` cancels unpaid invoices after `UnpaidInvoiceExpirationHours` (default **24 hours**) and releases reservations.
 - **Invoice creation:** `POST /pay` (or `POST /express`) creates the `Invoice` and one `Order` per shipping group, locking the presentment-to-store exchange rate. Retrying payment reuses the matching unpaid invoice rather than creating duplicates. `DirectForm` methods (e.g. Purchase Order) defer invoice creation until validation passes in `POST /process-direct-payment`, unless the method opts into `RequiresInvoiceBeforeSession = true` (which creates/reuses the invoice up front so `CreatePaymentSessionAsync` receives the real `InvoiceId`, balance due, and currency).
+- **Changes after the payment form loads:** Checkout saves the shopper's latest changes and checks that the payment still matches the order before it charges. If the total changed, it shows the new total and asks the shopper to press Pay again. Changing the email, address or delivery option can reload the card form, so the card is typed again.
+- **Payments that arrive late:** If a gateway confirms a payment after checkout cancelled the invoice, Merchello records it, reopens the invoice and puts its orders **On Hold** with a note for staff. If a person cancelled the invoice, it stays cancelled and the note asks staff to refund it. If one basket is paid twice, both invoices get a note. Nothing ships until staff [release it](../orders/order-holds.md).
+- **Payments still being confirmed:** While a gateway is still confirming a payment, the shopper can't start another one for the same basket. This lasts at most 14 days. It ends sooner if the payment fails or staff cancel the invoice.
 - **Basket & session clearing:** On payment confirmation, Merchello deletes the `MerchBasketId` cookie and clears `CheckoutSession`. Rendering `/checkout/confirmation/{invoiceId}` defensively clears both cookie and per-request cache before rendering or redirecting to `ConfirmationRedirectUrl`.
 - **Confirmation security & post-purchase:** `/checkout/confirmation/{invoiceId}` and `/checkout/post-purchase/{invoiceId}` require a Data Protection-signed, time-bound `Merchello.ConfirmationToken` cookie bound to `invoiceId` and emit `Cache-Control: no-store`. Set **Confirmation Redirect URL** in **Merchello → Store Settings → Checkout → Flow & Recovery** to redirect to `{url}?invoiceId={id}&invoiceNumber={number}`. Products with `DigitalDeliveryMethod.InstantDownload` show download links directly on confirmation ([Digital Products](../products/digital-products.md)). Eligible logged-in shoppers with a vaulted payment method see one-click offers at `/checkout/post-purchase/{invoiceId}`.
 
@@ -5318,6 +5367,11 @@ Checkout is provider-agnostic via `IPaymentProvider`. Each enabled method declar
 | `DirectForm` (`30`) | Renders server-defined form fields (invoice deferred until validation passes by default, or created up front when `RequiresInvoiceBeforeSession = true`) | Purchase Order (checkout), Gift Card, Zero-Value, Manual Payment (backoffice only) |
 
 Methods with `IsExpressCheckout = true` render at the top of checkout, skip address/shipping forms, and create + capture in one call ([Express Checkout](./express-checkout.md)).
+
+!!! note "Custom checkouts"
+    If your own front end keeps a payment form on screen while the shopper can still edit the order, call `POST /api/merchello/checkout/payment-session/check` with `invoiceId`, `sessionId`, `providerAlias` and `methodAlias` just before you confirm the payment. If `isCurrent` is `false`, don't confirm it. Call `POST /pay` again and show the new total.
+
+    If a payment is refused, call `GET /api/merchello/checkout/payment-session/hold`. When `canPayAnotherWay` is `true`, an earlier payment was never confirmed. Warn the shopper that both payments could go through, and if they agree, call `POST /api/merchello/checkout/payment-session/hold/release` before `POST /pay`.
 
 ## Checkout Session
 
@@ -5422,7 +5476,7 @@ Merchello wraps Umbraco's member system (`IMemberManager`, `IMemberSignInManager
 | `POST` | `/reset-password` | **10 / 1 min / IP** (`429`) | `{ "email", "token", "newPassword" }` → re-validates password rules and resets password → `ResetPasswordResultDto` |
 
 !!! warning "CSRF protection on mutating checkout endpoints (`StorefrontCsrfValidator`)"
-    In addition to `POST /api/merchello/checkout/sign-out`, Merchello enforces `StorefrontCsrfValidator` (`X-Requested-With: fetch` or `X-Merchello-Csrf` plus trusted `Origin` / `Referer`) on mutating checkout payment, store credit, and post-purchase routes: `POST /api/merchello/checkout/process-saved-payment`, `POST /api/merchello/checkout/complete-free-order`, `POST /api/merchello/checkout/payment-session/vault`, `POST /api/merchello/checkout/gift-cards/apply-store-credit`, `DELETE /api/merchello/checkout/gift-cards/store-credit`, and `POST /api/merchello/checkout/post-purchase/{invoiceId}/{add,skip}`. Built-in checkout scripts include `X-Requested-With: fetch` automatically; headless SPAs calling these endpoints directly must attach the header.
+    In addition to `POST /api/merchello/checkout/sign-out`, Merchello enforces `StorefrontCsrfValidator` (`X-Requested-With: fetch` or `X-Merchello-Csrf` plus trusted `Origin` / `Referer`) on mutating checkout payment, store credit, and post-purchase routes: `POST /api/merchello/checkout/process-saved-payment`, `POST /api/merchello/checkout/complete-free-order`, `POST /api/merchello/checkout/payment-session/check`, `POST /api/merchello/checkout/payment-session/hold/release`, `POST /api/merchello/checkout/payment-session/vault`, `POST /api/merchello/checkout/gift-cards/apply-store-credit`, `DELETE /api/merchello/checkout/gift-cards/store-credit`, and `POST /api/merchello/checkout/post-purchase/{invoiceId}/{add,skip}`. Built-in checkout scripts include `X-Requested-With: fetch` automatically; headless SPAs calling these endpoints directly must attach the header.
 
 ### Password Reset View & Security Rules
 
@@ -5453,6 +5507,7 @@ Merchello wraps Umbraco's member system (`IMemberManager`, `IMemberSignInManager
     | `MerchelloCheckoutController` | Umbraco `RenderController` building `CheckoutViewModel` and rendering RCL views | [MerchelloCheckoutController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/MerchelloCheckoutController.cs) |
     | `CheckoutApiController` | Public JSON API at `/api/merchello/checkout` | [CheckoutApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/CheckoutApiController.cs) |
     | `CheckoutPaymentsApiController` | Payment, express checkout, and widget routes on `/api/merchello/checkout` | [CheckoutPaymentsApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/CheckoutPaymentsApiController.cs) |
+    | `CheckoutPaymentSessionApiController` | Checks a payment session before it is charged (`POST /api/merchello/checkout/payment-session/check`), and lets a shopper pay another way after a payment that was never confirmed (`/payment-session/hold`) | [CheckoutPaymentSessionApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/CheckoutPaymentSessionApiController.cs) |
     | `CheckoutLogApiController` | Client-side checkout log ingestion (`POST /api/merchello/checkout/log`) | [CheckoutLogApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/CheckoutLogApiController.cs) |
     | `ICheckoutService` | Basket math, order grouping, addresses, shipping, initialization, confirmation | [ICheckoutService.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/Interfaces/ICheckoutService.cs) |
     | `ICheckoutSessionService` | Per-basket `HttpContext.Session` state | [ICheckoutSessionService.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/Interfaces/ICheckoutSessionService.cs) |
@@ -5905,6 +5960,12 @@ flowchart LR
 3. Optionally bind a **Trigger Email Topic** or **Trigger Webhook Topic** (`order.custom_status_changed` / `OrderCustomStatusChangedNotification`).
 4. Assign sub-statuses inline on Order Detail or automate them via the `Set Order Custom Status` action in **Umbraco Automate** ([Automation Triggers](../automation/triggers.md)).
 
+**A custom status is a label.** If it stands for another core status than the order has, Order Detail asks whether to **change the order status too** or **change the label only**. Stock, emails, webhooks and fulfilment only follow the core status. The bulk action on the orders list always changes both. In the API, `syncMappedOrderStatus` is `false` unless you set it.
+
+**An order on hold stays on hold.** It only gets the label, also in the bulk action, an automation or an API call that asks for more. Use [**Release hold**](order-holds.md) to let the order go on. A custom status that stands for `Cancelled` still cancels the order. The bulk action says how many orders stayed on hold, and `PUT /orders/{orderId}/custom-status` returns `orderStayedOnHold: true`.
+
+The name of a custom status and the reason you give for it are for staff. They are on the timeline, but not in the customer's order status email. The `order.custom_status_changed` webhook does contain both, because it goes to your own systems. Do not point it at a system that shows them to customers.
+
 ## Print & Export Templates (`DocumentTemplate`)
 
 1. Open **Merchello → Configuration → Store Settings → Orders & Documents → Document Templates** to customize built-in PDF templates (with one-click **Reset to Default**) or create custom **Print** (`PDF` / `HTML`) and **Export** (`CSV` / `XML` / `JSON`) templates bound to `Invoice`, `Order`, or `Shipment`. Optional custom `.cshtml` Razor views must reside under `~/Views/Merchello/Print/` (for print templates) or `~/Views/Merchello/Export/` (for export templates).
@@ -6323,10 +6384,23 @@ flowchart TB
 Sometimes a gateway takes a payment but the reply never arrives (a timeout, a dropped connection, or a server error). Merchello treats this as **unknown**, not as a decline:
 
 - The customer is told they may have been charged and to check with their bank before trying again. The API returns `status: "unconfirmed"`.
+- The Pay button stays locked until the customer chooses **Pay another way**. A retry for the same order uses the same idempotency key, so a payment that did go through is found and not repeated. It stays unknown until the gateway says what became of it: an error about the retry does not count as a decline.
+- Meanwhile the order can't be paid a second time, not from another tab or device, and not when you cancel the invoice. After 15 minutes the customer can pay another way, after a warning that both payments could go through.
 - Gift cards used in the order stay redeemed, and the unpaid invoice is kept so the webhook can still complete it.
-- The invoice gets an internal note naming the gateway.
+- The invoice gets an internal note naming the gateway and, when known, the reference to look up there.
 
 The gateway's webhook normally settles the order within minutes. If the invoice still shows the note and no payment, look it up in the gateway's dashboard. Opayo, and Braintree cards, send no webhook for a new payment, so always check those by hand.
+
+The same applies when the gateway took the money but the order could not be saved, for example during a database outage. A retry then saves that payment and does not charge again. If the server restarted in between, the payment is in the log as a critical error with its transaction ID.
+
+### When staff must settle a payment
+
+With a saved card at Stripe, a customer can retry after changing their details, for example the postcode. Merchello then asks Stripe about the first payment and uses it if it went through. If Stripe can't show that payment, checkout takes no other payment for the order, and the customer is asked to contact you. The invoice note names what to look for in Stripe:
+
+- **It was paid:** record the payment on the invoice.
+- **It was not paid:** cancel the invoice. The customer can then pay again.
+
+If a gateway reports a second payment for one order, both are recorded and the invoice gets a note to refund one.
 
 ## Payment Method Fees & Fee Waivers
 
@@ -6447,7 +6521,7 @@ Capabilities declared by each provider's `PaymentProviderMetadata`, `GetAvailabl
 ## Setup, Sandbox Testing & Going Live
 
 1. **Read Setup Instructions (`?`):** In **Merchello → Configuration → Providers → Payments**, click `?` on any provider for portal steps and test cards.
-2. **Configure in Test Mode:** Keep **Test Mode** (`IsTestMode`) enabled and enter sandbox keys (sensitive fields encrypt at rest and mask in UI). **Stripe**, **Mollie**, **Nets Easy**, **Revolut**, **Amazon Pay**, and **TrueLayer** enforce key-prefix parity (`*_test_*` / `test_*` / `test-*` / `sk_sandbox_*` / `SANDBOX-*` / `sandbox-*` vs live prefixes) against **Test Mode** on save.
+2. **Configure in Test Mode:** Keep **Test Mode** (`IsTestMode`) enabled and enter sandbox keys (sensitive fields encrypt at rest and mask in UI). **Stripe**, **Mollie**, **Nets Easy**, **Revolut**, **Amazon Pay**, and **TrueLayer** enforce key-prefix parity (`*_test_*` / `test_*` / `test-*` / `sk_sandbox_*` / `SANDBOX-*` / `sandbox-*` vs live prefixes) against **Test Mode** on save. In a store that uses the global settings, **Test Mode** follows the global provider ([Multi-Store](../global-commerce/multi-store.md)).
 3. **Enable & order methods:** Toggle **In Checkout**, configure per-method labels/visibility under **Methods** (Stripe `paybybank` and the *hidden shortcuts* listed below start switched off; switch one on to show it in checkout), and inspect the live **Checkout Preview**.
 4. **Test & wire webhooks:** Open the provider's **Test** modal (**Session / Payment / Express**, **Webhooks** simulator, **Payment Links / Vault**). For live sandbox webhooks on `localhost`, use the provider CLI (e.g. `stripe listen --forward-to https://localhost:<port>/umbraco/merchello/webhooks/payments/stripe`) or an HTTPS tunnel. Redirect providers return to `/checkout/return` and `/checkout/cancel` (allowlist `/checkout/return` if required by the gateway).
 5. **Go Live ([Go-Live Checklist](../getting-started/go-live-checklist.md)):** Swap sandbox credentials for live keys, register the production webhook `https://your-site.com/umbraco/merchello/webhooks/payments/{alias}` with its live secret, uncheck **Test Mode**, and complete one low-value order + refund test.
@@ -6485,8 +6559,10 @@ Capabilities declared by each provider's `PaymentProviderMetadata`, `GetAvailabl
 - **Before you start:** ask your WorldPay Implementation Manager to confirm that your account can use the Payments API with integrated 3D Secure. Card checkout needs an HTTPS site (`localhost` is exempt). To test 3D Secure challenges in Chrome, use a public HTTPS address such as a tunnel: Chrome can stop the bank's page from returning to `localhost`.
 - **Capture:** `automatic` takes a payment the bank approved even when the security code or address does not match, as WorldPay recommends. Set `mismatchAction` to `cancelSecurityCode` or `cancelAny` (security code or address) to cancel those payments instead. Address checks often fail for genuine shoppers, especially outside the UK and US. Use `manual` to review payments before taking the money.
 - **Methods:** `cards` (`HostedFields` + 3DS2; split-origin SPAs must set **Store Website URL** so `/api/merchello/checkout/worldpay/3ds-return` targets the SPA via `postMessage` and set `window.MerchelloPayment.apiBaseUrl`), `applepay` (Express `Widget`, direct Apple mTLS validation at `POST /api/merchello/checkout/worldpay/apple-pay-validate`), `googlepay` (Express `Widget`; express checkout has no 3D Secure step, so a wallet card that needs one is asked to pay by card instead).
-- **Webhooks:** `/umbraco/merchello/webhooks/payments/worldpay` (`Event-Signature: {keyId}/SHA256/{hex}` + `eventDetails.type`) — `authorized`, `sentForSettlement`, `sentForRefund`, `refunded`, `cancelled`, `refused`, `chargedBack`, `refundFailed`.
-- **Refunds and captures:** a payment recorded only by webhook must be captured or refunded with WorldPay directly, because the events do not carry the link those calls need.
+- **Webhooks:** `/umbraco/merchello/webhooks/payments/worldpay` (`Event-Signature: {keyId}/SHA256/{hex}` + `eventDetails.type`) — `authorized`, `sentForSettlement`, `sentForRefund`, `refunded`, `cancelled`, `refused`, `error`, `expired`, `chargedBack`, `refundFailed`. If you set up the webhook before `error` and `expired` were added to this list, add them in the WorldPay dashboard.
+- **Lost answers:** when a connection drops during a payment, Merchello asks WorldPay what became of it. If WorldPay does not know yet, the webhook settles it. For a payment that Merchello only knows from the webhook, a capture, cancellation or refund needs a link that WorldPay gives on request. If there is none, nothing is changed and Merchello asks you to use the WorldPay dashboard.
+- **Cancelled for a mismatch:** the customer sees a decline and can pay again. With automatic capture, the order is not marked paid on `authorized` alone, because WorldPay can still cancel the payment. `sentForSettlement` marks it paid.
+- **Two payments for one order:** both are recorded, and the invoice gets a note to refund one.
 - **Sandbox:** Cards `4000 0000 0000 2701` (paid without a challenge; billing name `REFUSED` declines), `4000 0000 0000 2503` (3DS challenge, then paid), `4000 0000 0000 2370` (3DS challenge fails), `4000 0000 0000 2925` (3DS fails without a challenge).
 
 ### Amazon Pay
@@ -6552,8 +6628,8 @@ Capabilities declared by each provider's `PaymentProviderMetadata`, `GetAvailabl
 **Alias:** `opayo` · Opayo Pi API v1 (`sandbox.opayo.eu.elavon.com/api/v1/` / `live.opayo.eu.elavon.com/api/v1/`)
 
 - **Config:** `vendorName`*, `integrationKey`*, `integrationPassword`*, `captureMode` (opt: `Payment` default or `Deferred`).
-- **Methods (`HostedFields`):** `opayo` (shown; `GB`/`IE` Visa/Mastercard/Maestro via `opayo-1.2.40.js` Drop-in + `opayo-payment-adapter.js` — fails closed if the Drop-in SDK cannot load to preserve PCI SAQ A — `POST /api/v1/transactions` with unique per-attempt `vendorTxCode`, and 3DSv2 challenge modal returning via `/api/merchello/checkout/opayo/3ds-return`; split-origin SPAs must set **Store Website URL** and `window.MerchelloPayment.apiBaseUrl`). Supports Deferred capture (`release`), Void (`abort`/`void`), and Full/Partial Refunds (with mandatory `currency`).
-- **Webhooks:** None. Opayo Pi v1 answers each request directly and never calls back, so if a connection drops mid-payment, check the transaction in **MyOpayo** before asking the customer to pay again (see [Unconfirmed payments](payment-system-overview.md#unconfirmed-payments)).
+- **Methods (`HostedFields`):** `opayo` (shown; `GB`/`IE` Visa/Mastercard/Maestro via `opayo-1.2.40.js` Drop-in + `opayo-payment-adapter.js` — fails closed if the Drop-in SDK cannot load to preserve PCI SAQ A — `POST /api/v1/transactions` with a `vendorTxCode` that stays the same when one payment is retried, so Opayo refuses to charge it twice, and 3DSv2 challenge modal returning via `/api/merchello/checkout/opayo/3ds-return`; split-origin SPAs must set **Store Website URL** and `window.MerchelloPayment.apiBaseUrl`). Supports Deferred capture (`release`), Void (`abort`/`void`), and Full/Partial Refunds (with mandatory `currency`).
+- **Webhooks:** None. Opayo Pi v1 answers each request directly and never calls back, so if a connection drops mid-payment, check the transaction in **MyOpayo** before asking the customer to pay again. The invoice note gives the `vendorTxCode` or transaction ID to search for (see [Unconfirmed payments](payment-system-overview.md#unconfirmed-payments)).
 
 ### Kustom (Klarna Checkout)
 **Alias:** `kustom` · Kustom Checkout v3 + Hosted Payment Page v1 + Order Management v1 (`api.playground.kustom.co` / `api.kustom.co`)
@@ -6931,6 +7007,7 @@ Configure under **Merchello → Configuration → Store Settings → General & P
 
 - **Net Base Pricing (`PricesIncludeTax = false`, default):** Prices store net of tax; enable `DisplayPricesIncTax = true` to multiply net prices by the visitor's rate for display.
 - **Gross Base Pricing (`PricesIncludeTax = true`):** Enter retail VAT-inclusive prices directly (e.g., `£19.99` @ 20% VAT). `ITaxCalculationService` backs out tax penny-accurately (`net = Round(gross / (1 + rate))`, `tax = gross - net` → Net `£16.66` + VAT `£3.33` = `£19.99`), applies discounts to gross before VAT back-out, and backs out proportional shipping VAT when `ShippingPricesIncludeTax = true`.
+- **Both Kinds in One Basket:** A price list can have its own **Tax inclusion override**. Each line keeps the setting of the place its price came from, so trade prices without VAT and retail prices with VAT are both taxed correctly in one basket, invoice, refund and report. Such a basket or invoice counts as tax-inclusive: its subtotal and order discounts include tax. A fixed discount of `£10` then takes `£10` off the price with VAT.
 - **B2B Tax-Exempt VAT Stripping:** For `Customer.TaxExempt = true` on a gross catalog, embedded home VAT is stripped first (`net = Round(gross / (1 + homeRate))`, `tax = 0`) so exempt buyers pay true net (`£16.67` on a `£20.00` 20%-VAT item).
 - **Cross-Border Dynamic VAT (`EnableCrossBorderDynamicVat`):** Strips home VAT (`HomeTaxCountryCode`) and re-applies destination VAT (EU OSS/IOSS).
 - **Origin vs. Destination Tax (`TaxCalculationSource`):** Switch between destination-based (default) and warehouse origin-based tax.
@@ -7619,7 +7696,8 @@ builder.CreateUmbracoBuilder()
 ## DI Activation, Enablement & Caching
 
 - **Constructor injection only:** `ExtensionManager.GetInstances<T>()` instantiates via `ActivatorUtilities.CreateInstance(serviceProvider, implementation, args)`. Setter injection and service locators are unsupported. If a `Merchello.Core` plugin needs web dependencies, define the interface in `Merchello.Core`, implement/register it in the web host, and constructor-inject it.
-- **Managers & activation:** Domain managers (`PaymentProviderManager`, `ShippingProviderManager`, `TaxProviderManager`, `FulfilmentProviderManager`, `ExchangeRateProviderManager`, `AddressLookupProviderManager`, `SearchProviderManager`, `ReviewProviderManager`, `CommerceProtocolManager`, `ActionResolver`, `EmailAttachmentResolver`) partition caches per `storeId` (isolating Store Overrides with `useCaching: false` instances; `SearchProviderManager` is system-wide) and control activation:
+- **Required fields:** A provider's configuration field is required unless you set `IsRequired = false`. A store must fill in every required field before it can save its own settings, so set it on every field your provider works without.
+- **Managers & activation:** Domain managers (`PaymentProviderManager`, `ShippingProviderManager`, `TaxProviderManager`, `FulfilmentProviderManager`, `ExchangeRateProviderManager`, `AddressLookupProviderManager`, `SearchProviderManager`, `ReviewProviderManager`, `CommerceProtocolManager`, `ActionResolver`, `EmailAttachmentResolver`) partition caches per `storeId` (isolating Store Overrides with `useCaching: false` instances; `SearchProviderManager` is system-wide), configure a store's instance with either the complete global settings or the store's own complete set (never a mix), and control activation:
   - *Payment, Shipping, Fulfilment:* Multiple enabled via `IsEnabled` on `ProviderConfiguration` subclasses in `merchelloProviderConfigurations` (**Merchello → Configuration → Providers**).
   - *Tax, Exchange Rate, Address Lookup, Reviews, Search:* Single active provider via `SetActiveProviderAsync()` (`Tax`, `Exchange Rate`, `Address Lookup`, and `Reviews` support per-store overrides; `Search` is system-wide).
   - *`IOrderGroupingStrategy`:* Selected by key or assembly-qualified type name via `Merchello:OrderGroupingStrategy` in `appsettings.json`.
@@ -8534,6 +8612,8 @@ public class MyNotificationComposer : IComposer
 - **Fulfilment & Shipping:** `FulfilmentSubmitting`/`Submitted` (`1900` → `2000` → `2200`) → `ShipmentCreating`/`Created` → `ShipmentStatusChanging`/`Changed` → `OrderStatusChanging`/`Changed` / `OrderCustomStatusChanging`/`Changed`
 - **Refund & Cancellation:** `PaymentRefunding`/`Refunded` (`1560`/`1850`/`2000`/`2100`/`2200`/`3000`) · `InvoiceCancelling`/`Cancelled` (releases stock, claws back unspent purchased gift cards, voids external tax transactions, cancels payment links, emails/webhooks)
 
+`OrderStatusChanged` is published once for every real change of status, after it is saved, whatever caused it. `OldStatus`, `NewStatus`, and `Reason` say what happened. When `SuppressCustomerMessages` is `true`, the change only followed from something else (a shipment, a submission to a provider, an expired or replaced checkout, an import): do not message the customer about it. [Which email covers it instead](../email/email-overview.md#order-status-changes-that-do-not-send-orderstatus_changed). `ShipmentCreated` and `ShipmentStatusChanged` have the same property. It is `true` when a fulfilment provider cancels a shipment, or reports one that is [no longer news](../fulfilment/shipbob.md#shipment-emails) for the customer.
+
 ## Available Notifications (219 Domain Classes)
 
 Standard 6-event CRUD uses `Creating*`/`Created`, `Saving*`/`Saved`, `Deleting*`/`Deleted` (`*` = cancelable):
@@ -8596,10 +8676,63 @@ flowchart LR
 | --- | --- |
 | Store calculation, display & operational settings (currency, gross/net tax, rounding, invoice prefix/template, `HeadlessCatalogRequireApiKey`, checkout, policies, abandoned checkout, invoice reminders, `Reviews`, `Returns`, `BackInStock`, email branding) | Customer records, addresses, emails, or any PII |
 | Tax Groups & Regional Tax Rates | Orders, Invoices, Baskets, Payments, Returns, Reviews, Draft Orders, Gift Cards, Subscriptions |
-| Markets & Country Assignments | Encrypted `ProviderConfiguration.SettingsJson` (API keys, webhook secrets, passwords) |
+| Markets, their countries and their shipping tax setting | Encrypted `ProviderConfiguration.SettingsJson` (API keys, webhook secrets, passwords) |
 | Custom Order Sub-Statuses & Return Reasons | OAuth grants, MCP API keys, Storefront API keys, or Download Token secrets |
-| Document Templates & Email Templates | |
-| Non-secret Provider Metadata (`ProviderKey`, `DisplayName`, `IsEnabled`, `SortOrder`) | |
+| Document Templates & Email Templates, including the names of email attachments | |
+| Non-secret Provider Metadata (`ProviderKey`, `DisplayName`, `IsEnabled`, `SortOrder`), for information only: an import does not use it | |
+
+### Set these by hand on each site
+
+A config file does not carry:
+
+- Price lists, shipping options, warehouses, shipping tax overrides, discounts and provider settings
+- The store's email address, phone number, postal address and website address, and the sender of its emails
+- Which stores exist, their domains, and their users, products and warehouses
+- The store name and logo that shoppers see
+- Who gets access: MCP, and all UCP settings such as the allowed agents
+
+A file has names and media keys, not the files behind them. Deploy your email templates (`.cshtml`), your attachment code and your media in the usual way. When an email template or attachment does not exist on the target site, the preview and the import show a warning. They do not check logos.
+
+### What an import does
+
+- **All or nothing.** When one part of the file has an error, nothing is saved. You see every error at once.
+- **The preview tells the truth.** It runs the same code as the import and only leaves out saving, so it shows the same changes, warnings and errors.
+- **Twice is the same as once.** A second import of the same file changes nothing.
+- **Items are matched by ID, then by alias or name.** Emails are matched by topic and name.
+- **Nothing outside the file is deleted.** Tax groups, markets, statuses, templates, emails and return reasons that are not in the file stay.
+- **The lists inside an item are complete.** Regional tax rates of a tax group and countries of a market that are not in the file are removed. When the whole list (`Rates` or `CountryCodes`) is missing from the item, the target keeps its own list.
+- **Older files work.** A setting that is not in the file stays as it is on the target, also a single setting of the checkout or of an email. A setting that is in the file as `null`, such as a description, is cleared.
+- **A new tax rate needs its percentage.** An existing tax group or regional rate without `taxPercentage` in the file keeps the percentage it has. A new one is refused, and the message names it, because 0% is a real tax rate. In other new items, a missing number gets the same default as in the Backoffice, for example no price adjustment for a market.
+- **"Not set" does not overwrite.** When the source has no currency or default shipping country, the target keeps its own.
+- **The rules of the Backoffice apply.** For example, a store with several warehouses cannot switch to Simple Mode. Only the settings that change are checked, so a site can always import its own export, and an old value that is not valid today does not block another setting. A site that has no store settings yet already runs in Simple Mode, so an import that creates them in Simple Mode is accepted. When the site has several warehouses, a warning then says how to switch to Advanced Mode.
+- **Warnings do not stop an import.** The preview and the result show them, and an import also writes them to the Umbraco log.
+- **Your code hears about it.** Changed tax groups publish `TaxGroupCreatedNotification` or `TaxGroupSavedNotification` after the import. The notifications that can cancel a save (`TaxGroupCreatingNotification`, `TaxGroupSavingNotification`) are not published, because a preview could not show that your code would refuse.
+
+A store has at most one default market, also after an import. When the file marks one, that one becomes the default, also when the file does not say that the old one is no longer the default. When the file or the store has several, one is kept and a warning names it: the one that checkout uses now, when that is possible, so that prices do not change. When the default market is not active, a warning says that checkout then has no default market.
+
+Document templates have one default per kind, by the same rule: the one that the file marks wins, and a warning names the one that is kept when there are several.
+
+### Permissions
+
+An import in the Backoffice or through the REST API needs the same permissions as making the change by hand:
+
+| The file changes | You need |
+| --- | --- |
+| Anything | `Merchello.Settings.Write` |
+| Markets | `Merchello.Catalog.Write` as well |
+| Tax groups | Access to all stores as well |
+| The custom checkout script | To be an Umbraco Administrator |
+
+`Merchello.Catalog.Write` is needed only when a market really changes. The preview needs `Merchello.Settings.Read` and shows a warning for each permission that you lack.
+
+An export needs `Merchello.Settings.Read`. Markets are in it only when you also have `Merchello.Catalog.Read`. Without it, the file says `"leftOut": ["markets"]`, and the preview and the import of that file show a warning. A preview then also says that a market changes, but not how.
+
+!!! note "uSync and Umbraco Deploy do not check Merchello permissions"
+    They often run without a user: at start-up, from the command line or in a deployment. Everyone who can start a uSync import or a deployment, or who can change the files, can therefore change all Merchello settings in them, including tax groups and the checkout script. Give access to uSync, Deploy, your repository and your server only to people who may do that.
+
+### Audit trail
+
+Every import writes one entry to the [audit trail](../store-configuration/audit-trail.md): who, from where (Backoffice, API key, `uSync` or `Deploy`), which store, what changed, and whether it succeeded. Failed imports are there too, with the reason. Previews are not. Requests that are refused before the import starts are not either, such as a file that fails the integrity check.
 
 ### Multi-Store & PCI Import Safeguards
 
@@ -8612,7 +8745,7 @@ flowchart LR
 1. Open **Merchello → Configuration → Developer → Config Sync** (select a specific store in multi-store setups).
 2. Click **Export Snapshot to Editor** or **Download `.json`** to capture the active store's deterministic snapshot.
 3. On the target environment, paste the JSON or click **Load `.json` File**, then click **Preview Dry-Run Diff**.
-4. Review every `Create`, `Update`, and `Unchanged` row in the diff table before clicking **Apply Import** (gated on `Merchello.Settings.Write`, plus the PCI and multi-store guards above).
+4. Review every `Create`, `Update`, and `Unchanged` row in the diff table before clicking **Apply Import** (see [Permissions](#permissions)).
 
 ## Agency DevOps Setup (`uSync` & `Umbraco Deploy`)
 
@@ -8622,7 +8755,49 @@ flowchart LR
 dotnet add package Umbraco.Community.Merchello.uSync
 ```
 
-`MerchelloUSyncComposer` automatically registers `IMerchelloUSyncService` and hooks `uSyncExportCompletedNotification` / `uSyncImportCompletedNotification`. Whenever you run a uSync export or import, Merchello writes/reads deterministic `{storeKey}.json` + `{storeKey}.config` XML manifests under the matching default folder (`uSync/v17/Merchello/` on `2.x`, `uSync/v18/Merchello/` on `3.x`, and `uSync/v19/Merchello/` on `4.x`; override via `Merchello:uSync:FolderPath`). Imports verify the constant-time SHA-256 digest in `{storeKey}.config` against `{storeKey}.json` to detect tampering, and any caller-supplied `folderOverride` is strictly constrained inside `ContentRootPath` to prevent path traversal. On Umbraco 19, uSync appears in its own top-level **Synchronisation** section (and `Umbraco.Community.Merchello.Deploy` `4.x` supports Umbraco Deploy 19).
+`MerchelloUSyncComposer` automatically registers `IMerchelloUSyncService` and hooks uSync's export, report and import. Whenever you run a uSync export or import, Merchello writes/reads deterministic `{storeKey}.json` + `{storeKey}.config` XML manifests under the matching default folder (`uSync/v17/Merchello/` on `2.x`, `uSync/v18/Merchello/` on `3.x`, and `uSync/v19/Merchello/` on `4.x`; override via `Merchello:uSync:FolderPath`). An import checks `{storeKey}.json` against the SHA-256 hash in `{storeKey}.config` (see [Integrity check](#integrity-check)), and any caller-supplied `folderOverride` is strictly constrained inside `ContentRootPath` to prevent path traversal. On Umbraco 19, uSync appears in its own top-level **Synchronisation** section (and `Umbraco.Community.Merchello.Deploy` `4.x` supports Umbraco Deploy 19).
+
+**See what happened.** Every store file gets its own row under **Merchello store configuration** in uSync's result list, for **Report** and for **Import**. A file that is refused shows **ImportFail**, with the file name, the reason and what to do. The other files are still imported. Warnings of an import, such as a missing email template, are in the row and in the Umbraco log.
+
+**Import by hand.** The **Import** button in **Settings → uSync** and the uSync command line always import Merchello's files.
+
+**Import at start-up.** Merchello's files never overwrite store settings at start-up by themselves:
+
+| uSync setting | What Merchello does |
+| --- | --- |
+| [`ImportAtStartup`](https://docs.jumoo.co.uk/usync/uSync/reference/config/) | Imports nothing, unless `Merchello:uSync:ImportAtStartup` is `true` |
+| [`ImportOnFirstBoot`](https://docs.jumoo.co.uk/usync/uSync/reference/config/) | Imports the files only when Merchello has not been set up or used on this site |
+
+"First boot" is the first start with uSync, not with an empty database. It also happens when you add uSync to an existing shop. Merchello counts as set up when the site has a store, tax group, market, custom status, document or email template, changed return reason, warehouse, product or invoice.
+
+When Merchello's files were left out and differ from the database, a warning in the Umbraco log and the [health check](../health-checks/health-checks.md) **uSync Store Configuration Files** say so. Nothing is wrong then: import by hand, or turn on the setting below.
+
+To import the files at every start, turn on both settings:
+
+```json
+{
+  "uSync": {
+    "Settings": {
+      "ImportAtStartup": "All"
+    }
+  },
+  "Merchello": {
+    "uSync": {
+      "ImportAtStartup": true
+    }
+  }
+}
+```
+
+!!! warning "The files then overwrite Backoffice changes"
+    With both settings on, the files win at every start: a setting that someone changed in the Backoffice goes back to the value in the file.
+
+Merchello imports just after start-up, when its database tables exist. Nobody sees uSync's result list then, so files that are refused appear in the Umbraco log and in the health check.
+
+!!! note "Several stores on an empty site"
+    An import does not create stores, except the first store of an empty site. With several store files, that is the file whose name comes first in the alphabet: `de.json` before `uk.json`. **That store becomes the default store.** The other files are refused, because their stores do not exist yet.
+
+    To choose the default store yourself, put only the `.json` and `.config` file of that store in the folder for the first import. Then create the other stores with the same store keys, add their files and import again. An administrator can also promote another store to default later.
 
 ### Option B: `Umbraco.Community.Merchello.Deploy`
 
@@ -8630,7 +8805,39 @@ dotnet add package Umbraco.Community.Merchello.uSync
 dotnet add package Umbraco.Community.Merchello.Deploy
 ```
 
-`MerchelloDeployComposer` registers the `umb://merchello-store-config/{guid}` UDI type with `UdiParser` and provides `IMerchelloDeployConnector` (`ListArtifactUdisAsync`, `GetArtifactAsync`, `ProcessDryRunAsync`, `ProcessAsync`, `ExportPackageJsonAsync`, `ImportPackageJsonAsync`) with deterministic SHA-256 artifact hashing.
+`MerchelloDeployComposer` registers the `umb://merchello-store-config/{guid}` UDI type with `UdiParser` and provides `IMerchelloDeployConnector` (`ListArtifactUdisAsync`, `GetArtifactAsync`, `ProcessDryRunAsync`, `ProcessAsync`, `ExportPackageJsonAsync`, `ImportPackageJsonAsync`) with deterministic SHA-256 artifact hashing. The same configuration gives the same hash on every server.
+
+`ImportPackageJsonAsync` processes every artifact of the package. When one or more fail, it throws `MerchelloDeployImportException` at the end: `Errors` has one message per failed artifact, and `Results` has the artifacts that succeeded. Read `Warnings` of each result; the Umbraco log has them too. Let your deployment step fail on this exception.
+
+## Integrity check
+
+Both packages refuse a file that was changed or damaged after the export. The hash protects against mistakes, such as a bad merge or a hand edit. It is not a signature: use your Git and server permissions to control who can change files.
+
+The hash covers what the configuration says, not how the file is written. These do **not** matter:
+
+- Line endings, so Git's `core.autocrlf` and a mix of Windows, Linux and macOS are fine
+- A byte order mark, indentation, and the order of properties
+- The time of the export
+- Settings that a newer or older version of Merchello has and this one does not
+
+A different value does matter, and so does a property that is in the file twice. When a file is refused, export it again on the source site and copy **both** files.
+
+### Different Merchello versions
+
+!!! warning "Umbraco Deploy: update the target site before the source site"
+    Merchello 2.14.2 and older cannot check a package of a newer version, so they refuse it. Update Production first, then Staging, then Dev. If you update the source first, transfers fail until the target is updated.
+
+| Exported by | Imported by | uSync files | Deploy packages |
+| --- | --- | --- | --- |
+| 2.14.2 or older | Newer | Works, also when the line endings were changed | Works, also between Windows and Linux |
+| Newer | 2.14.2 or older | Works while the line endings stay as exported (LF) | **Refused**, with an error |
+| Newer | Newer | Works | Works |
+
+If a target site still runs 2.14.2 or older, stop Git from changing the line endings. Add this to `.gitattributes`:
+
+```text
+**/uSync/**/Merchello/** -text
+```
 
 ================================================================================
 TITLE: Automated Testing (Merchello.Testing)
@@ -8946,17 +9153,49 @@ Return `PaymentSessionResult.HostedFields(providerAlias, methodAlias, adapterUrl
     async submit(invoiceId, options) {
       const { token, error } = await el.tokenize();
       if (error) return { success: false, errorMessage: error.message };
-      const res = await fetch("/api/merchello/checkout/process-payment", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ invoiceId, providerAlias: "acme", methodAlias: "card", paymentMethodToken: token,
-          savePaymentMethod: options.savePaymentMethod, setAsDefaultMethod: options.setAsDefaultMethod, idempotencyKey: options.idempotencyKey })
-      });
-      return res.json();
+      let result;
+      options.onChargeSent?.();
+      try {
+        const res = await fetch("/api/merchello/checkout/process-payment", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ invoiceId, providerAlias: "acme", methodAlias: "card", paymentMethodToken: token,
+            savePaymentMethod: options.savePaymentMethod, setAsDefaultMethod: options.setAsDefaultMethod, idempotencyKey: options.idempotencyKey })
+        });
+        result = res.status >= 500 ? { success: false, status: "unconfirmed", httpStatus: res.status }
+          : { ...(await res.json()), ...(res.ok ? {} : { httpStatus: res.status }) };
+      } catch {
+        // No answer: the customer may have been charged, so never report a decline
+        result = { success: false, status: "unconfirmed", httpStatus: 0 };
+      }
+      options.onChargeAnswered?.(result);
+      return result;
     },
     async teardown() { el?.unmount(); el = null; }
   };
 })();
 ```
+
+`onChargeSent` and `onChargeAnswered` tell the checkout whether a retry must use the same `idempotencyKey`. A result with `status: "unconfirmed"` shows the "you may have been charged" warning instead of a decline.
+
+### Adapters with their own pay button
+
+A widget that charges from its own button or window must tell the checkout, so nothing else can be charged at the same time. The third argument of `render` has these methods:
+
+```javascript
+async function onPayClick(checkout) {
+  // Saves what the shopper typed and checks the total. False means: do not charge.
+  if (!(await checkout.flushPendingCheckoutData())) return;
+  if (!checkout.beginExternalSubmit()) return; // Another payment is running
+  const paymentId = checkout.externalSubmitId;
+  try {
+    await openPaymentWindow();
+  } catch {
+    checkout.endExternalSubmit(paymentId); // The shopper can pay again
+  }
+}
+```
+
+`paymentId` is optional. With it, a window that closes late does nothing when the shopper has started another payment. Without it, the payment that is running ends. Older checkout versions have no `externalSubmitId`; the call then works as before.
 
 Ship adapters as standalone IIFE bundles at stable unhashed URLs (`/_content/YourLib/...` or `/App_Plugins/...`); see [Checkout Frontend Asset Pipeline](../advanced/checkout-asset-pipeline.md).
 
@@ -8982,7 +9221,18 @@ Inbound webhooks hit `POST /umbraco/merchello/webhooks/payments/{providerAlias}`
 
 !!! warning "Idempotency & Multi-Currency (Critical)"
     - **`Payment.IdempotencyKey`:** `PaymentIdempotencyService` enforces DB-backed dedup + 5-min in-flight markers. Always forward `ProcessPaymentRequest.IdempotencyKey` and `RefundRequest.IdempotencyKey` to your gateway unmodified.
-    - **Unknown outcomes:** Return `PaymentResult.TransientFailure(message)` whenever you can't tell whether the customer was charged (timeouts, lost connections, 5xx, unreadable responses). Checkout then keeps gift card holds and tells the customer not to pay again. Use `PaymentResult.Failed(...)` only for a definite decline or a request the gateway rejected.
+    - **Unknown outcomes:** Return `PaymentResult.TransientFailure(message)` whenever you can't tell whether the customer was charged (timeouts, lost connections, 5xx, unreadable responses). Checkout then keeps gift card holds and tells the customer not to pay again. A "duplicate reference" error is unknown too: the first request may have been paid.
+    - **Declines and other failures:** Return `PaymentResult.Declined(...)` when the gateway says that this payment was declined, cancelled or completely refunded (it sets `IsDefinitive`). Return `PaymentResult.Failed(...)` when only the request failed, for example with a wrong API key or too many requests. After an unknown outcome, checkout keeps the payment unconfirmed until a result is definitive, so a throttled retry can never lead to a second charge.
+    - **Repeated answers:** Many gateways repeat their first answer for a known key. Read the payment's current state before you return it as paid. If part of the money was already refunded, put those refunds in `PaymentResult.Refunds`: Merchello records them with the payment.
+    - **Hidden repeats:** Many gateway SDKs send a request again by themselves when the answer is lost, and then report only the repeat's error. Turn that off for charges, or return `TransientFailure` for any error after a repeat. `HttpClient` also repeats a `POST` without content when a kept-alive connection closes, so always send content, even if it is empty.
+    - **Calls after the charge:** When a look-up or saving the card fails after the charge, the charge still stands. Return `TransientFailure`, or the paid result if you have it. The same goes for a payment that was taken for another amount than the order has now.
+    - **Unknown payments:** When a look-up says that the payment does not exist, return `PaymentResult.Failed(message, "payment_not_found")`. Merchello then knows whether it opened that payment itself, and in that case keeps the order waiting instead of asking for a second payment.
+    - **Whose payment is it?** Return `PaymentResult.Failed(message, "invoice_mismatch")` only when the payment names another order. If it names no order, that proves nothing: some gateways leave the reference out of a finished payment. Look it up elsewhere, for example on the charge. If you still can't tell, return a result with `IsTransientFailure = true` and the gateway's ID in `TransactionId`, and never treat the payment as paid.
+    - **Time limit:** The `CancellationToken` of `ProcessPaymentAsync`, `ChargeVaultedMethodAsync` and `ProcessExpressCheckoutAsync` ends after 70 seconds. Pass it to every call, including retries and look-ups. It does not end when the shopper leaves.
+    - **`IsConfirmation`:** `ProcessPaymentRequest.IsConfirmation` is `true` when the shopper already paid at the gateway and Merchello only asks how that ended.
+    - **`WebhookProcessingResult.IdempotencyKey`:** Set it when the event contains the key you were given. It names the payment even when its answer was lost.
+    - **`GatewayReference`:** Set it on `PaymentResult` and `WebhookProcessingResult` when your webhooks name a payment by another ID than the `TransactionId` you need for captures and refunds. Use a value that is the same in every webhook of one payment and different for each charge. Merchello then matches the webhook to the right payment and records a second charge instead of hiding it. Set it on an unclear result (`IsTransientFailure = true`) too: if checkout has made a new invoice before the customer retries, your provider then gets the `InvoiceId` of the first attempt again, so a reference made from it stays the same.
+    - **`NeedsSettlement`:** Set it on an unclear `ChargeVaultedMethodAsync` result (`IsTransientFailure = true`) when the gateway refuses the idempotency key because it was first used with other details, and you can't find that first payment. Checkout then takes no other payment for the order until staff settle it. Look the payment up first, for example by the key in its metadata, and return its real result if you find it.
     - **`Payment.WebhookEventId`:** Controller derives `webhookEventId` from `WebhookProcessingResult.EventId` (fallback `{EventType}:{TransactionId}`) and deduplicates via `GetPaymentByTransactionIdAsync()` and `PaymentService`. Always return a stable `EventId` / `TransactionId`.
     - **Locked invoice currency:** Never charge from display amounts. Charge `PaymentRequest.Amount` in `PaymentRequest.Currency` (using `ICurrencyService.ToMinorUnits()`). If the gateway settles in another currency, set `SettlementCurrency`, `SettlementExchangeRate`, and `SettlementAmount` on `PaymentResult` / `WebhookProcessingResult`.
 
@@ -9274,17 +9524,19 @@ End-to-end JSON API for custom and headless checkouts: state snapshots, basket t
 !!! warning "Money & multi-currency invariant"
     Never compute totals, tax, discounts, or FX client-side. Basket amounts stay in **store currency**; render DTO `display*` / `formattedDisplay*` fields and let the server compute the authoritative invoice charge.
 
-!!! note "CSRF protection (`StorefrontCsrfValidator`) on 9 checkout endpoints"
-    Because member authentication and checkout confirmation rely on cookies, the following **9** mutating endpoints under `/api/merchello/checkout` enforce `StorefrontCsrfValidator` and return **`403 Forbidden`** unless the caller sends `X-Requested-With: XMLHttpRequest` (or `fetch`) or `X-Merchello-Csrf: 1` from a trusted `Origin`/`Referer` (the API host, the store's **Website URL** origin, or an origin allowed by your CORS policy with `.AllowCredentials()`):
+!!! note "CSRF protection (`StorefrontCsrfValidator`) on 11 checkout endpoints"
+    Because member authentication and checkout confirmation rely on cookies, the following **11** mutating endpoints under `/api/merchello/checkout` enforce `StorefrontCsrfValidator` and return **`403 Forbidden`** unless the caller sends `X-Requested-With: XMLHttpRequest` (or `fetch`) or `X-Merchello-Csrf: 1` from a trusted `Origin`/`Referer` (the API host, the store's **Website URL** origin, or an origin allowed by your CORS policy with `.AllowCredentials()`):
 
     - `POST /sign-out`
     - `POST /gift-cards/apply-store-credit` and `DELETE /gift-cards/store-credit`
     - `POST /process-saved-payment`
     - `POST /complete-free-order`
+    - `POST /payment-session/check`
+    - `POST /payment-session/hold/release`
     - `POST /payment-session/vault`
     - `POST /post-purchase/{invoiceId}/preview`, `POST /post-purchase/{invoiceId}/add`, and `POST /post-purchase/{invoiceId}/skip`
 
-    Merchello's built-in checkout app and adapters attach this header automatically; custom/headless frontends must include it on those 9 routes.
+    Merchello's built-in checkout app and adapters attach this header automatically; custom/headless frontends must include it on those routes.
 
 ## Cookies, Credentials & Headless Flow
 
@@ -9398,10 +9650,13 @@ await fetch('/api/merchello/checkout/shipping', {
 | `GET` | `/payment-options` | `CheckoutPaymentOptionsDto`: `providers`, `savedPaymentMethods`, `hasSavedPaymentMethods`, `canSavePaymentMethods`. |
 | `POST` | `/payment-method` | Saves selected method (`SelectPaymentMethodDto`) on session → `CheckoutBasketDto` (`400` if invalid). |
 | `POST` | `/pay` & `/{invoiceId}/pay` | Creates invoice from basket (`/pay`) or reuses unpaid invoice (`/{invoiceId}/pay`). Req (`InitiatePaymentDto`): `{ providerAlias, methodAlias, returnUrl, cancelUrl, savePaymentMethod }`. Res (`PaymentSessionResultDto`): `{ success, invoiceId, sessionId, integrationType, redirectUrl, clientToken, clientSecret, javaScriptSdkUrl, sdkConfiguration, adapterUrl, providerAlias, methodAlias, formFields }`. `400` includes `correlationId` & `unavailableItems`; `404` if invoice missing. |
+| `POST` | `/payment-session/check` | Checks that the payment session on screen still matches the basket, addresses, delivery, discounts and total. Call it just before you confirm the payment. Req (`CheckPaymentSessionDto`): `{ invoiceId, sessionId, providerAlias, methodAlias }` → `CheckPaymentSessionResultDto` (`isCurrent`, `errorMessage`, `errorMessageKey`). When `isCurrent` is `false`, don't confirm: call `/pay` again and show the new total. When `errorMessage` is set, show it and don't charge this basket. `errorMessageKey` is its key in the checkout translations, if it has one. A session from `/pay` has `supportsSessionCheck: true` when this endpoint is available. `429` above 30 req / 1 min / IP. |
+| `GET` | `/payment-session/hold?invoiceId=` | Tells whether an earlier payment stops this basket from being paid → `PaymentHoldDto` (`isHeld`, `message`, `messageKey`, `canPayAnotherWay`, `openPaymentKeys`). Call it when a payment is refused. `canPayAnotherWay` becomes `true` 15 minutes after a payment that was never confirmed. It stays `false` when staff must settle that payment first (`messageKey: "checkout.paymentNeedsCheck"`). `openPaymentKeys` lists the idempotency keys you must still use for a retry: forget all others. It is `null` when the server can't tell. Add `invoiceId` when you pay with `/{invoiceId}/pay`. |
+| `POST` | `/payment-session/hold/release?invoiceId=` | Lets the shopper pay another way → `PaymentHoldDto`. Call it only when `canPayAnotherWay` is `true` and the shopper has accepted that both payments could go through. Forget the keys that are not in `openPaymentKeys`, then call `/pay` again. The store gets a note on the invoice. `429` above 30 req / 1 min / IP. |
 | `POST` | `/payment-session/vault` | Changes "save payment method" on the payment session already on screen, so a typed card is kept (`UpdatePaymentSessionVaultDto`: `{ providerAlias, methodAlias, sessionId, savePaymentMethod }`) → `UpdatePaymentSessionVaultResultDto` (`success`, `errorMessage`, `savePaymentMethod` as applied — `false` for guests or when vaulting is off). `400` when the provider cannot update a session in place (only Stripe PaymentIntent sessions can): call `/pay` again for a new session instead. `429` above 30 req / 1 min / IP. |
 | `POST` | `/process-payment` | `HostedFields`/tokenized completion (`ProcessPaymentDto`: `{ invoiceId, providerAlias, methodAlias, paymentMethodToken, formData, savePaymentMethod, setAsDefaultMethod }`) → `ProcessPaymentResultDto` (`success`, `invoiceId`, `paymentId`, `transactionId`, `redirectUrl`, `hasPostPurchaseOffers`, `paymentMethodSaved`). |
 | `POST` | `/process-direct-payment` | `DirectForm` completion (e.g., PO; `ProcessDirectPaymentDto`: `{ invoiceId?, providerAlias, methodAlias, formData }`) → `ProcessPaymentResultDto`. |
-| `POST` | `/process-saved-payment` | Member-only (`401`/`404`). `ProcessSavedPaymentMethodDto`: `{ invoiceId?, savedPaymentMethodId, idempotencyKey, confirmedPaymentIntentId? }` (omit `invoiceId` to auto-create/reuse unpaid invoice) → `ProcessPaymentResultDto`. If `status` is `"RequiresAction"`, complete the 3DS challenge using `actionRequired.clientSecret` (or `redirectUrl`) and resubmit with `confirmedPaymentIntentId`. |
+| `POST` | `/process-saved-payment` | Member-only (`401`/`404`). `ProcessSavedPaymentMethodDto`: `{ invoiceId?, savedPaymentMethodId, idempotencyKey, confirmedPaymentIntentId? }` (omit `invoiceId` to auto-create/reuse unpaid invoice) → `ProcessPaymentResultDto`. If `status` is `"RequiresAction"`, complete the 3DS challenge using `actionRequired.clientSecret` (or `redirectUrl`) and resubmit with `confirmedPaymentIntentId`. If `status` is `"pending"`, send the shopper to `redirectUrl`, which waits for the bank. |
 | `POST` | `/complete-free-order` | Completes checkout when net balance due is `0` (100% discount, free items, or full gift-card coverage; **subscription baskets are rejected** because recurring billing requires a subscription payment provider). Optional `CompleteZeroTotalCheckoutDto` → `ProcessPaymentResultDto` (`400` if balance > 0 or basket contains subscriptions). |
 | `GET` | `/return` & `/cancel` | Redirect callback (`PaymentReturnQueryDto`: `invoiceId`, `transactionId`, `sessionId`, `provider`) → `PaymentReturnResultDto` (`success`, `message`, `invoiceId`, `paymentId`, `redirectUrl`, `hasPostPurchaseOffers`). |
 | `GET` | `/confirmation/{invoiceId}` | `OrderConfirmationDto` (display totals, `currencyDecimalPlaces`, inc-tax fields, shipping groups, instant digital `downloads`, `confirmationUpsells`). `Cache-Control: no-store`. Authorized via `Merchello.ConfirmationToken` **or** matching member (`403` if a different member is signed in, even with cookie). Deletes `MerchBasketId` only when matching `invoice.BasketId`. `200`/`403`/`404`. |
@@ -9414,7 +9669,7 @@ await fetch('/api/merchello/checkout/shipping', {
 | `POST` | `/log` | Batched client logs (`CheckoutLogBatchDto`: `level`, `message` ≤500 chars, `category`, `errorCode`, `checkoutStep`, `url`, `sessionId`, `timestamp`, `userAgent`). Always returns `204 No Content`. |
 
 !!! warning "Handle the `unconfirmed` status separately from a decline"
-    `/process-payment`, `/process-direct-payment`, `/process-saved-payment`, and `/{providerAlias}/capture-order` return `success: false` with `status: "unconfirmed"` when the gateway never confirmed the outcome (`/express` returns `errorCode: "PAYMENT_UNCONFIRMED"`). The customer may have been charged, so show `errorMessage` and don't retry automatically. See [Unconfirmed payments](../payments/payment-system-overview.md#unconfirmed-payments).
+    `/process-payment`, `/process-direct-payment`, `/process-saved-payment`, and `/{providerAlias}/capture-order` return `success: false` with `status: "unconfirmed"` when the gateway never confirmed the outcome (`/express` returns `errorCode: "PAYMENT_UNCONFIRMED"`). The customer may have been charged, so show `errorMessage` and don't retry automatically. Treat a `500`, a timeout and a lost connection the same way. When the shopper chooses to pay again for the same order, send the **same** `idempotencyKey`: Merchello and the gateway then find the first payment. Use a new key only when `isPaymentAttemptOver` is `true`, when `openPaymentKeys` no longer lists the old one, or when the order changed. An error message alone is not enough: after an unclear answer, a retry can fail for another reason, such as too many requests. `status: "notCharged"` means this request charged nothing, but an earlier one may have: keep the key. See [Unconfirmed payments](../payments/payment-system-overview.md#unconfirmed-payments).
 
 ---
 
@@ -9426,8 +9681,8 @@ Requires valid `Merchello.ConfirmationToken` matching `invoiceId` (and matching 
 | --- | --- | --- |
 | `GET` | `/{invoiceId}` | `PostPurchaseUpsellsDto` (`invoiceId`, `invoiceNumber`, `suggestions[]`, `savedPaymentMethod`, `timeRemainingSeconds`, `windowExpired`; `403`/`404`) |
 | `POST` | `/{invoiceId}/preview` | Preview price/tax/shipping without charging (`{ productId, quantity, addons[] }` → `PostPurchasePreviewDto`; `403`/`404`) |
-| `POST` | `/{invoiceId}/add` | Charge saved method (`{ productId, quantity, upsellRuleId, savedPaymentMethodId, idempotencyKey, addons[] }` → `PostPurchaseResultDto`; `400`/`403`). **Always pass a unique `idempotencyKey` per click.** |
-| `POST` | `/{invoiceId}/skip` | Skip offers and immediately release fulfilment hold (`204 No Content`; `400`/`403`). |
+| `POST` | `/{invoiceId}/add` | Charge saved method (`{ productId, quantity, upsellRuleId, savedPaymentMethodId, idempotencyKey, addons[] }` → `PostPurchaseResultDto`; `400`/`403`). `409` with `isPending: true` means the payment is still processing: show `errorMessage`, don't retry, and stop offering items ([details](../upsells/upsells-overview.md#payments-that-are-still-processing)). **Always pass a unique `idempotencyKey` per click.** |
+| `POST` | `/{invoiceId}/skip` | Skip offers and immediately release the post-purchase hold; other holds on the order stay (`204 No Content`; `400`/`403`). |
 
 ---
 
@@ -9447,7 +9702,7 @@ Requires valid `Merchello.ConfirmationToken` matching `invoiceId` (and matching 
 | `POST /address-lookup/suggestions` / `/resolve` | 30 / 20 req / 1 min / IP | `429` |
 | `GET /recover/{token}`, `/validate`, `POST /recover/unsubscribe` | 10 req / 1 min / IP | `429` |
 | `GET /draft/{token}`, `POST /draft/{token}/start` | 20 req / 1 min / IP per bucket (`draft-link:{bucket}:{ip}`) | `429` |
-| `POST /pay`, `/{invoiceId}/pay`, `/process-*`, `/complete-free-order`, `/payment-method`, `/payment-session/vault`, `/express*`, `GET /express-config`, `/{providerAlias}/create-order`, `/{providerAlias}/capture-order`, `/worldpay/apple-pay-validate`, `/paypal/patch-order` | 30 req / 1 min / IP per bucket (`checkout-pay:{bucket}:{ip}`); `/pay` & `/{invoiceId}/pay` also enforce 10 sessions / 1 min / invoice | `429` (`400` on per-invoice cap) |
+| `POST /pay`, `/{invoiceId}/pay`, `/process-*`, `/complete-free-order`, `/payment-method`, `/payment-session/check`, `/payment-session/hold/release`, `/payment-session/vault`, `/express*`, `GET /express-config`, `/{providerAlias}/create-order`, `/{providerAlias}/capture-order`, `/worldpay/apple-pay-validate`, `/paypal/patch-order` | 30 req / 1 min / IP per bucket (`checkout-pay:{bucket}:{ip}`); `/pay` & `/{invoiceId}/pay` also enforce 10 sessions / 1 min / invoice | `429` (`400` on per-invoice cap) |
 | `GET /post-purchase/{invoiceId}`, `POST /preview`, `/add`, `/skip` | Dual IP + per-invoice limits per 1 min: `get` 60/IP & 30/invoice, `preview` 60/IP & 20/invoice, `add` & `skip` 30/IP & 10/invoice | `429` |
 | `POST /log` | 20 req / 1 min / IP (≤25 entries, 32 KB) | `204` (silent) |
 
@@ -9543,6 +9798,27 @@ curl -X GET "https://yourdomain.com/umbraco/api/v1/orders?page=1&pageSize=25" \
 !!! warning "Protect API User Credentials"
     Never embed API User `client_secret` values in browser JavaScript or mobile apps. Keep OAuth token exchange strictly on trusted backend servers and rotate secrets periodically.
 
+### Changing Store Settings and Assignments
+
+Use `PATCH` to change single values. Everything you do not name stays as it is.
+
+| Endpoint | Body |
+| --- | --- |
+| `PATCH /settings/store-configuration` | `{ "changes": [{ "field": "store.pricesIncludeTax", "value": true, "expectedValue": false }] }` |
+| `PATCH /stores/{id}` | `{ "changes": [{ "field": "displayName", "value": "UK" }], "addAllowedUserGroupKeys": [], "removeAllowedUserGroupKeys": [] }` |
+| `PATCH /stores/{id}/domains` | `{ "changes": [{ "id": "...", "value": { "hostname": "uk.example.com", "isPrimary": true }, "expectedValue": { ... } }] }` (leave out `id` to add, `value` to remove) |
+| `PATCH /stores/{id}/catalog` | `{ "restrictCatalogToAssignedProducts": true, "addProductRootIds": [], "removeProductRootIds": [] }` |
+| `PATCH /stores/{id}/warehouses` | `{ "restrictWarehousesToAssigned": true, "addWarehouseIds": [], "removeWarehouseIds": [] }` |
+| `PATCH /products/{id}/stores` | `{ "addStoreIds": [], "removeStoreIds": [] }` |
+
+- `field` is the path of the value in the matching `GET` response.
+- `expectedValue` is optional. When the current value is different, nothing is saved and the answer is **`409 Conflict`**, with the current values in `settingConflicts`.
+
+!!! warning "`PUT` replaces the whole list"
+    `PUT` on the same addresses saves exactly what you send. (Only for a product's stores, a user limited to some stores never changes the others.) What you leave out of a list is removed, and old values replace new ones, so it can undo a change that a colleague made after you loaded the data. Use `PATCH` wherever you can.
+
+    For `PUT /settings/store-configuration` you can also send back the `version` from the `GET` response. If the settings changed since then, nothing is saved and the answer is `409 Conflict`. Load the settings again and repeat your change. Leave `version` out to replace all settings without this check.
+
 ### Multi-Store Scoping (`X-Merchello-Store`)
 
 On multi-store installations, pass `X-Merchello-Store: {storeKey}` (or store `Guid`, or `?storeId=`) on Admin API calls to target a specific store:
@@ -9562,6 +9838,7 @@ On multi-store installations, pass `X-Merchello-Store: {storeKey}` (or store `Gu
   - `400 Bad Request`: domain validation or `CrudResult<T>` failure (returns validation messages in the response body; see [CrudResult Pattern](../advanced/crud-result-pattern.md)).
   - `401 Unauthorized` / `403 Forbidden`: expired/missing Bearer token or missing `Merchello.Section` permission.
   - `404 Not Found`: target entity ID does not exist.
+  - `409 Conflict`: the value was changed by somebody else, or the request targets another store than the active one.
 - **Store currency reporting:** Financial metrics and exports return both presentment currency fields and `*InStoreCurrency` equivalents.
 
 ---
@@ -9613,8 +9890,9 @@ All checks run from the **Health Checks** dashboard in the Merchello backoffice 
 
 | Alias | Name | Sort | Failure Status | What It Checks |
 | --- | --- | ---: | --- | --- |
-| `store-configuration-readiness` | Store Configuration & Go-Live Readiness | `50` | `Error` / `Warning` | Missing/short `DownloadTokenSecret` with digital products (`Error`), `InstallSeedData` enabled outside Development (`Warning`), enabled non-manual payment providers in Test Mode outside Development (`Warning`), and redundant merchant settings in `appsettings.json` once DB store settings exist (`Warning`) |
+| `store-configuration-readiness` | Store Configuration & Go-Live Readiness | `50` | `Error` / `Warning` | Missing/short `DownloadTokenSecret` with digital products (`Error`), `InstallSeedData` enabled outside Development (`Warning`), enabled non-manual payment providers in Test Mode outside Development (`Warning`), store providers whose saved settings cannot be read (`Error`), store providers that an older version saved without settings while the global settings differ (`Warning`, also logged once when the site starts, see [Multi-Store](../global-commerce/multi-store.md)), and redundant merchant settings in `appsettings.json` once DB store settings exist (`Warning`) |
 | `v1-upgrade-readiness` | v1 to v2 Upgrade Readiness | `60` | `Error` / `Warning` | Audits v1 → v2 breaking changes (non-Admin section permissions, plaintext secrets, paused/legacy unpaid invoices, WorldPay/Stripe/Mollie/Braintree/SFTP hardening, outbound webhooks, Data Protection, and custom `Views/Checkout` / `Views/Emails` overrides) and links to the Upgrade Assistant |
+| `usync-store-configuration` | uSync Store Configuration Files | `70` | `Error` / `Warning` | Only with `Umbraco.Community.Merchello.uSync`: Merchello's uSync files that an import would refuse and failures of the last import on this server (`Error`), and files that differ from the database and were not imported at start-up (`Warning`) (see [Config Sync](../extending/config-sync-and-devops.md#integrity-check)) |
 | `products-missing-warehouses` | Products Missing Warehouses | `100` | `Error` | Physical products (`!IsDigitalProduct`) with no warehouse assigned *(in **Simple Mode**, summaries adapt to "shipping location" wording — e.g. "missing a shipping location" / "linked to your store's shipping location")* |
 | `unpublished-products` | Unpublished Products | `200` | `Warning` | Products/variants where `!AvailableForPurchase \|\| !CanPurchase` (links directly to the variant) |
 | `products-missing-images` | Products Missing Images | `300` | `Warning` | Product roots with no `RootImages` and no variant `Images` |
@@ -9622,7 +9900,7 @@ All checks run from the **Health Checks** dashboard in the Merchello backoffice 
 
 **Statuses (`HealthCheckStatus`):** `Success` (no issues), `Warning` (non-critical quality issue), `Error` (critical store functionality issue).
 
-**Multi-store scoping:** Five of the six built-in checks (`store-configuration-readiness`, `products-missing-warehouses`, `unpublished-products`, `products-missing-images`, and `option-values-missing-media`) honor the active `IStoreContext`, scoping catalog/warehouse/settings diagnostics to the selected store (via the Backoffice store switcher or `X-Merchello-Store`). `v1-upgrade-readiness` is installation-wide.
+**Multi-store scoping:** Five of the built-in checks (`store-configuration-readiness`, `products-missing-warehouses`, `unpublished-products`, `products-missing-images`, and `option-values-missing-media`) honor the active `IStoreContext`, scoping catalog/warehouse/settings diagnostics to the selected store (via the Backoffice store switcher or `X-Merchello-Store`). `v1-upgrade-readiness` and `usync-store-configuration` are installation-wide.
 
 !!! tip "When to run"
     Run health checks after bulk CSV imports, migrations, or large catalog updates to catch configuration gaps early.
@@ -9758,7 +10036,7 @@ Merchello registers **29 hosted `BackgroundService` workers** in [`MerchelloBuil
 | `ProductSyncWorkerJob` | `WorkerIntervalSeconds` (`10s`) | `Merchello:ProductSync` | Processes queued legacy Shopify CSV import/export runs |
 | `ProductSyncCleanupJob` | Fixed `24h` | `Merchello:ProductSync` | Purges expired product sync runs and CSV artifact files |
 | `DataSyncWorkerJob` | Channel-signaled (fallback `10s`) | `Merchello:DataSync` | Processes queued universal DataSync multi-entity import/export runs (incl. AI-staged sessions) |
-| `DataSyncCleanupJob` | Fixed `6h` (`5m` delay) | `Merchello:DataSync` | Purges expired DataSync sessions, completed runs, and temporary CSV artifacts |
+| `DataSyncCleanupJob` | Fixed `6h` (`5m` delay) | `Merchello:DataSync` | Purges expired DataSync sessions, completed runs, and CSV files, and removes values that older versions copied from import files into presets and runs. Runs on **every** server to delete unused files from its own disk; the database part runs on the scheduling server only |
 | `McpMaintenanceJob` | Fixed `1h` (`2m` startup delay) | `Merchello:Mcp` | Expires stale pending AI proposals; purges expired OAuth requests/codes/grants/API keys and nulls completed proposal payloads >90d |
 | `InvoiceReminderJob` | `CheckIntervalHours` (`24h`) | Backoffice (**Store Settings → General & Policies → Store & Currency**) | Dispatches due-soon (`InvoiceReminderNotification`) and overdue (`InvoiceOverdueNotification`) alerts |
 | `UnpaidInvoiceExpirationJob` | `UnpaidInvoiceExpirationIntervalMinutes` (`15m`, min `5m`) | Backoffice (**Store Settings → Checkout → Flow & Recovery**) / `Merchello:Checkout` | Cancels unpaid, unconfirmed checkout ghost invoices older than `UnpaidInvoiceExpirationHours` (`24h`) and releases reserved stock *(Backoffice runtime settings take precedence per store over `Merchello:Checkout` defaults)* |
@@ -9774,7 +10052,7 @@ Merchello registers **29 hosted `BackgroundService` workers** in [`MerchelloBuil
 | `AuditTrailCleanupJob` | Fixed `24h` (`2m` delay) | `Merchello:AuditTrail` | Batch-purges `AuditTrailEntry` rows older than `RetentionDays` (`2555` default; `<= 0` disables cleanup) |
 | `ExchangeRateRefreshJob` | `RefreshIntervalMinutes` (`60m`) | `Merchello:ExchangeRates` | Refreshes currency rates from active provider; publishes refresh/failure notifications |
 | `DiscountStatusJob` | Fixed `1m` | *(none)* | Transitions discounts `Scheduled → Active → Expired` |
-| `UpsellStatusJob` | Fixed `1m` status / `1h` cleanup | `Merchello:Upsells` | Transitions upsell rules `Scheduled → Active → Expired`, releases expired post-purchase `OnHold` orders, purges old `UpsellEvent` rows |
+| `UpsellStatusJob` | Fixed `1m` status / `1h` cleanup | `Merchello:Upsells` | Transitions upsell rules `Scheduled → Active → Expired`, releases orders held by an expired post-purchase window (other holds stay), purges old `UpsellEvent` rows |
 | `EmailAttachmentCleanupJob` | Fixed `6h` | `Merchello:Email` | Deletes orphaned email attachment temp folders past `AttachmentRetentionHours` (`72h`) |
 | `UcpSigningKeyRotationJob` | Fixed `24h` check (`2m` delay) | `Merchello:Protocols:Ucp` | Rotates UCP ES256 signing keys per policy and prunes expired `ProtocolIdempotencyRecord` and `ProtocolSession` rows |
 | `PresenceCleanupHostedService` | Fixed `30s` (`45s` max age) | *(none)* | Sweeps stale in-memory SignalR backoffice editing-presence records and broadcasts updates |
@@ -9818,7 +10096,7 @@ Infrastructure worker settings live in `appsettings.json` (configuring any retry
     },
     "DataSync": {
       "WorkerIntervalSeconds": 10,
-      "StaleRunTimeoutMinutes": 120,
+      "StaleRunTimeoutMinutes": 10,
       "SessionRetentionHours": 48,
       "RunRetentionDays": 90,
       "ArtifactRetentionDays": 30

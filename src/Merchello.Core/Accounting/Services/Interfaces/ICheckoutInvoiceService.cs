@@ -30,6 +30,13 @@ public interface ICheckoutInvoiceService
     Task<PaymentHold?> ReleaseInvoicePaymentHoldAsync(Guid invoiceId, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// The idempotency keys of payments that may still be charged. Paying again must send the same key, so that the
+    /// gateway is asked about that payment and does not charge a second one.
+    /// </summary>
+    Task<List<string>> GetOpenPaymentKeysAsync(Guid? basketId, Guid? invoiceId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<List<string>>([]);
+
+    /// <summary>
     /// Records that a payment session was opened for the invoice, so a failure of an earlier session no longer applies.
     /// </summary>
     /// <param name="invoiceId">The invoice being paid.</param>

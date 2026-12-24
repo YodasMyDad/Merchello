@@ -35,7 +35,7 @@ namespace Merchello.Core.Payments.Providers.WorldPay;
 /// - googleMerchantId / googlePayBusinessMerchantId: (Optional) Google Pay setup
 ///
 /// Webhook endpoint: /umbraco/merchello/webhooks/payments/worldpay
-/// Required webhook events: authorized, sentForSettlement, sentForRefund, cancelled, refused, chargedBack, refundFailed
+/// Required webhook events: authorized, sentForSettlement, sentForRefund, cancelled, refused, error, expired, chargedBack, refundFailed
 /// </remarks>
 public class WorldPayPaymentProvider : PaymentProviderBase
 {
@@ -52,6 +52,8 @@ public class WorldPayPaymentProvider : PaymentProviderBase
 
     private const string JsonMediaType = "application/json";
     private const string PaymentsPath = "api/payments";
+    private const string PaymentQueriesPath = "paymentQueries/payments";
+    private const string PaymentQueriesMediaType = "application/vnd.worldpay.payment-queries-v1.hal+json";
     private const string DeviceDataStep = "3dsDeviceData";
     private const string ChallengeStep = "3dsChallenges";
     private const string DefaultChallengeWindowSize = "390x400";
@@ -59,6 +61,12 @@ public class WorldPayPaymentProvider : PaymentProviderBase
     private const string WorldPayExpressAdapterUrl = "/App_Plugins/Merchello/js/checkout/adapters/worldpay-express-adapter.js";
     private const string ApiVersion = "2024-06-01";
     private const int MaxNarrativeLength = 24;
+    private const string UnknownRefundMessage =
+        "WorldPay did not confirm the refund, but may have made it. Check the payment in WorldPay before you try again.";
+    private const string NoLinkMessage =
+        "WorldPay did not give Merchello access to this payment, and nothing was changed. Try again in a few minutes, or use the WorldPay dashboard and record it here by hand.";
+
+    private static readonly TimeSpan PaymentQueryTimeout = TimeSpan.FromSeconds(10);
 
     // Clock-skew allowance for the far-future sanity check on a signed webhook's eventTimestamp.
     private static readonly TimeSpan MaxWebhookTimestampFutureSkew = TimeSpan.FromMinutes(15);
@@ -106,7 +114,8 @@ public class WorldPayPaymentProvider : PaymentProviderBase
         WorldPayPaymentResponse? Payment,
         string? ErrorMessage = null,
         string? ErrorCode = null,
-        bool IsOutcomeUnknown = false);
+        bool IsOutcomeUnknown = false,
+        bool IsDefinitive = false);
 
     private volatile WorldPayConfig? _config;
 
@@ -201,6 +210,8 @@ public class WorldPayPaymentProvider : PaymentProviderBase
                - `sentForRefund` - Refund submitted
                - `cancelled` - Authorization cancelled
                - `refused` - Payment declined
+               - `error` - Payment not completed
+               - `expired` - Authorization expired before it was captured
                - `chargedBack` - Chargeback opened
                - `refundFailed` - Refund unsuccessful
             3. Enter your **Webhook Secret** for `Event-Signature` (`{keyId}/SHA256/{hex}`) HMAC verification
@@ -611,6 +622,7 @@ public class WorldPayPaymentProvider : PaymentProviderBase
             return PaymentResult.Failed("Currency code is required for WorldPay payment.");
         }
 
+        var isSent = false;
         try
         {
             var currency = request.CurrencyCode.Trim().ToUpperInvariant();
@@ -619,14 +631,16 @@ public class WorldPayPaymentProvider : PaymentProviderBase
             var continuation = request.Metadata?.GetValueOrDefault("threeDSContinuation")?.Trim();
 
             PaymentCallResult call;
+            string? transactionReference;
             if (!string.IsNullOrEmpty(continuation))
             {
-                if (!TryReadContinuation(config, continuation, request.InvoiceId, amountMinorUnits, currency, out var step, out var linkData))
+                if (!TryReadContinuation(config, continuation, request.InvoiceId, amountMinorUnits, currency, out var step, out var linkData, out transactionReference))
                 {
                     _logger.LogWarning("Rejected a WorldPay 3DS continuation that does not match invoice {InvoiceId}.", request.InvoiceId);
                     return PaymentResult.Failed("Your order changed during card verification. Please try again.", "3ds_continuation_invalid");
                 }
 
+                isSent = true;
                 call = await SendPaymentCallAsync(
                     config,
                     BuildActionUrl(linkData, step),
@@ -634,7 +648,12 @@ public class WorldPayPaymentProvider : PaymentProviderBase
                         ? new { collectionReference = NullIfWhiteSpace(request.Metadata?.GetValueOrDefault("ddcCollectionReference")) }
                         : null,
                     request.InvoiceId,
+                    transactionReference,
+                    amountMinorUnits,
+                    currency,
                     cancellationToken);
+                // The link names the payment, so a refusal is about that very payment
+                call = call with { IsDefinitive = call.IsDefinitive || call is { Payment: not null, IsOutcomeUnknown: false } };
             }
             else
             {
@@ -645,13 +664,15 @@ public class WorldPayPaymentProvider : PaymentProviderBase
                     return PaymentResult.Failed("Card verification is not available on this site.", "3ds_return_url_missing");
                 }
 
+                transactionReference = BuildTransactionReference(request.InvoiceId, request.IdempotencyKey);
+                isSent = true;
                 call = await SendPaymentCallAsync(
                     config,
                     PaymentsPath,
                     CreatePaymentRequest(
                         config,
                         request.InvoiceId,
-                        request.IdempotencyKey,
+                        transactionReference,
                         method: "card",
                         new WorldPayPaymentInstrument
                         {
@@ -680,17 +701,28 @@ public class WorldPayPaymentProvider : PaymentProviderBase
                             }
                         }),
                     request.InvoiceId,
+                    transactionReference,
+                    amountMinorUnits,
+                    currency,
                     cancellationToken);
             }
 
             if (call.ErrorMessage is not null)
             {
-                return call.IsOutcomeUnknown
-                    ? PaymentResult.TransientFailure(call.ErrorMessage, call.ErrorCode)
-                    : PaymentResult.Failed(call.ErrorMessage, call.ErrorCode);
+                return new PaymentResult
+                {
+                    Success = false,
+                    Status = PaymentResultStatus.Failed,
+                    ErrorMessage = call.ErrorMessage,
+                    ErrorCode = call.ErrorCode,
+                    IsTransientFailure = call.IsOutcomeUnknown,
+                    IsDefinitive = call.IsDefinitive,
+                    GatewayReference = transactionReference
+                };
             }
 
             var payment = call.Payment!;
+            transactionReference ??= NullIfWhiteSpace(payment.TransactionReference);
             return NormalizeOutcome(payment.Outcome) switch
             {
                 "3dsdevicedatarequired" => CreateThreeDsAction(
@@ -699,6 +731,7 @@ public class WorldPayPaymentProvider : PaymentProviderBase
                     amountMinorUnits,
                     currency,
                     DeviceDataStep,
+                    transactionReference,
                     payment.Actions?.GetValueOrDefault("supply3dsDeviceData"),
                     "3ds_device_data",
                     payment.DeviceDataCollection?.Url,
@@ -713,6 +746,7 @@ public class WorldPayPaymentProvider : PaymentProviderBase
                     amountMinorUnits,
                     currency,
                     ChallengeStep,
+                    transactionReference,
                     payment.Actions?.GetValueOrDefault("complete3dsChallenge"),
                     "3ds_challenge",
                     payment.Challenge?.Url,
@@ -721,21 +755,128 @@ public class WorldPayPaymentProvider : PaymentProviderBase
                         ["jwt"] = payment.Challenge?.Jwt,
                         ["reference"] = payment.Challenge?.Reference
                     }),
-                "authorized" => PaymentResult.Authorized(ResolveTransactionId(payment, request.InvoiceId), chargedAmount),
-                _ => PaymentResult.Completed(ResolveTransactionId(payment, request.InvoiceId), chargedAmount)
+                var outcome => new PaymentResult
+                {
+                    Success = true,
+                    Status = outcome == "authorized" ? PaymentResultStatus.Authorized : PaymentResultStatus.Completed,
+                    TransactionId = ResolveTransactionId(payment, request.InvoiceId),
+                    GatewayReference = transactionReference,
+                    Amount = chargedAmount
+                }
             };
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Error preparing WorldPay payment for invoice {InvoiceId}", request.InvoiceId);
-            return PaymentResult.Failed(ex.Message);
+            _logger.LogError(ex, "Error processing WorldPay payment for invoice {InvoiceId}", request.InvoiceId);
+            return isSent ? PaymentResult.TransientFailure(ex.Message) : PaymentResult.Failed(ex.Message);
         }
     }
 
     /// <summary>
-    /// Sends a call that can charge the shopper and classifies its outcome. Never throws.
+    /// Sends a call that can charge the shopper, and asks WorldPay what became of the payment when the answer does not
+    /// say. Never throws. The token ends when the time for the whole payment is over, not when the shopper leaves.
     /// </summary>
     private async Task<PaymentCallResult> SendPaymentCallAsync(
+        WorldPayConfig config,
+        string relativeUri,
+        object? body,
+        Guid invoiceId,
+        string? transactionReference,
+        long amountMinorUnits,
+        string currency,
+        CancellationToken cancellationToken)
+    {
+        var call = await SendPaymentCallCoreAsync(config, relativeUri, body, invoiceId, cancellationToken);
+        return call.IsOutcomeUnknown && transactionReference is not null
+            ? await QueryPaymentOutcomeAsync(config, transactionReference, amountMinorUnits, currency, cancellationToken) ?? call
+            : call;
+    }
+
+    /// <summary>
+    /// Looks up a payment by our reference. See: https://docs.worldpay.com/access/products/payment-queries/query-by-trans-ref
+    /// </summary>
+    /// <returns>
+    /// Null when WorldPay does not know yet: a payment can take 60 seconds to appear. The webhook settles it later.
+    /// </returns>
+    private async Task<PaymentCallResult?> QueryPaymentOutcomeAsync(
+        WorldPayConfig config,
+        string transactionReference,
+        long amountMinorUnits,
+        string currency,
+        CancellationToken cancellationToken)
+    {
+        var response = await GetPaymentQueryAsync<WorldPayPaymentQueryResponse>(
+            config,
+            $"{PaymentQueriesPath}?transactionReference={Uri.EscapeDataString(transactionReference)}",
+            cancellationToken);
+        if (response?.Embedded?.Payments is not [var found] ||
+            !string.Equals(found.TransactionReference, transactionReference, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        if (found.Value is null || found.Value.Amount != amountMinorUnits ||
+            !string.Equals(found.Value.Currency, currency, StringComparison.OrdinalIgnoreCase))
+        {
+            _logger.LogError(
+                "WorldPay has transaction {TransactionReference} with another amount than {Amount} {Currency}. Staff must check it.",
+                transactionReference,
+                amountMinorUnits,
+                currency);
+            return null;
+        }
+
+        var outcome = NormalizeOutcome(found.LastEvent) switch
+        {
+            "salesucceeded" or "settlementrequested" or "settlementrequestsubmitted" => "sentForSettlement",
+            // With automatic settlement WorldPay may still cancel this payment, so only the next event settles it
+            "authorizationsucceeded" when config.IsManualCapture || !config.CancelsOnSecurityCodeMismatch => "authorized",
+            "authorizationrefused" or "authorizationfailed" or "salerefused" or "salefailed" => "refused",
+            "cancellationrequested" or "cancellationrequestsubmitted" or "reversalrequested" or "reversalrequestsubmitted" => "sentForCancellation",
+            _ => null
+        };
+        _logger.LogInformation(
+            "WorldPay reports {LastEvent} for transaction {TransactionReference} after an unclear response.",
+            found.LastEvent,
+            transactionReference);
+        return outcome is null
+            ? null
+            : ClassifyPayment(new WorldPayPaymentResponse
+            {
+                Outcome = outcome,
+                TransactionReference = transactionReference,
+                PaymentId = found.PaymentId
+            }) with { IsDefinitive = true };
+    }
+
+    private async Task<T?> GetPaymentQueryAsync<T>(WorldPayConfig config, string relativeUri, CancellationToken cancellationToken)
+        where T : class
+    {
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(PaymentQueryTimeout);
+            using var httpRequest = new HttpRequestMessage(HttpMethod.Get, new Uri(config.BaseAddress!, relativeUri));
+            httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Basic", config.BasicAuthCredentials);
+            httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(PaymentQueriesMediaType));
+            using var response = await SendAsync(httpRequest, timeout.Token);
+            var responseBody = await response.Content.ReadAsStringAsync(timeout.Token);
+            if (response.IsSuccessStatusCode)
+            {
+                return TryDeserialize<T>(responseBody);
+            }
+
+            LogFailedResponse("payment query", response, responseBody);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "The WorldPay payment query failed.");
+        }
+
+        return null;
+    }
+
+    private async Task<PaymentCallResult> SendPaymentCallCoreAsync(
         WorldPayConfig config,
         string relativeUri,
         object? body,
@@ -772,19 +913,10 @@ public class WorldPayPaymentProvider : PaymentProviderBase
                 return new PaymentCallResult(payment, "WorldPay returned a different payment.", IsOutcomeUnknown: true);
             }
 
-            (string? errorMessage, bool isUnknown) = NormalizeOutcome(payment?.Outcome) switch
+            var call = ClassifyPayment(payment);
+            if (call.ErrorMessage is null)
             {
-                "authorized" or "sentforsettlement" or "3dsdevicedatarequired" or "3dschallenged" => (null, false),
-                "refused" or "fraudhighrisk" => ("Your card was declined.", false),
-                "3dsauthenticationfailed" => ("Your bank could not verify this card.", false),
-                "3dsunavailable" => ("Card verification is unavailable. Please try again or use another card.", false),
-                "sentforcancellation" => ("The payment was cancelled because the card details did not match.", false),
-                _ => ($"Unexpected WorldPay payment outcome: {payment?.Outcome ?? "none"}", true)
-            };
-
-            if (errorMessage is null)
-            {
-                return new PaymentCallResult(payment);
+                return call;
             }
 
             _logger.LogWarning(
@@ -794,7 +926,7 @@ public class WorldPayPaymentProvider : PaymentProviderBase
                 payment?.RefusalCode,
                 payment?.RefusalDescription);
 
-            return new PaymentCallResult(payment, errorMessage, payment?.Outcome, isUnknown);
+            return call;
         }
         catch (Exception ex)
         {
@@ -809,10 +941,26 @@ public class WorldPayPaymentProvider : PaymentProviderBase
         }
     }
 
+    private static PaymentCallResult ClassifyPayment(WorldPayPaymentResponse? payment)
+    {
+        (string? errorMessage, bool isUnknown) = NormalizeOutcome(payment?.Outcome) switch
+        {
+            "authorized" or "sentforsettlement" or "3dsdevicedatarequired" or "3dschallenged" => (null, false),
+            "refused" or "fraudhighrisk" => ("Your card was declined.", false),
+            "3dsauthenticationfailed" => ("Your bank could not verify this card.", false),
+            "3dsunavailable" => ("Card verification is unavailable. Please try again or use another card.", false),
+            "sentforcancellation" => ("The payment was cancelled because the card details did not match.", false),
+            _ => ($"Unexpected WorldPay payment outcome: {payment?.Outcome ?? "none"}", true)
+        };
+        return errorMessage is null
+            ? new PaymentCallResult(payment)
+            : new PaymentCallResult(payment, errorMessage, payment?.Outcome, isUnknown);
+    }
+
     private WorldPayPaymentRequest CreatePaymentRequest(
         WorldPayConfig config,
         Guid invoiceId,
-        string? idempotencyKey,
+        string transactionReference,
         string method,
         WorldPayPaymentInstrument paymentInstrument,
         long amountMinorUnits,
@@ -821,7 +969,7 @@ public class WorldPayPaymentProvider : PaymentProviderBase
         string? ipAddress,
         WorldPayThreeDS? threeDS) => new()
         {
-            TransactionReference = BuildTransactionReference(invoiceId, idempotencyKey),
+            TransactionReference = transactionReference,
             OrderReference = invoiceId.ToString(),
             Merchant = new WorldPayMerchant
             {
@@ -891,6 +1039,7 @@ public class WorldPayPaymentProvider : PaymentProviderBase
         long amountMinorUnits,
         string currency,
         string step,
+        string? transactionReference,
         WorldPayLink? nextAction,
         string actionType,
         string? url,
@@ -904,7 +1053,13 @@ public class WorldPayPaymentProvider : PaymentProviderBase
             return PaymentResult.Failed("Card verification could not be started. Please try again.", "3ds_link_missing");
         }
 
-        data["continuation"] = CreateContinuation(config, step, linkData, invoiceId, amountMinorUnits, currency);
+        data["continuation"] = CreateContinuation(
+            config,
+            step,
+            transactionReference is null ? linkData : $"{linkData}.{transactionReference}",
+            invoiceId,
+            amountMinorUnits,
+            currency);
         return new PaymentResult
         {
             Success = false,
@@ -937,10 +1092,12 @@ public class WorldPayPaymentProvider : PaymentProviderBase
         long amountMinorUnits,
         string currency,
         out string step,
-        out string linkData)
+        out string linkData,
+        out string? transactionReference)
     {
         step = string.Empty;
         linkData = string.Empty;
+        transactionReference = null;
 
         var stepEnd = continuation.IndexOf('.');
         var linkEnd = continuation.LastIndexOf('.');
@@ -951,10 +1108,23 @@ public class WorldPayPaymentProvider : PaymentProviderBase
 
         step = continuation[..stepEnd];
         linkData = continuation[(stepEnd + 1)..linkEnd];
-        return step is DeviceDataStep or ChallengeStep &&
-               FixedTimeEqualsUtf8(
-                   continuation[(linkEnd + 1)..],
-                   SignContinuation(config, step, linkData, invoiceId, amountMinorUnits, currency));
+        if (step is not (DeviceDataStep or ChallengeStep) ||
+            !FixedTimeEqualsUtf8(
+                continuation[(linkEnd + 1)..],
+                SignContinuation(config, step, linkData, invoiceId, amountMinorUnits, currency)))
+        {
+            return false;
+        }
+
+        // A verification started before an update has no transaction reference
+        var referenceStart = linkData.LastIndexOf('.');
+        if (referenceStart > 0 && ParseInvoiceId(linkData[(referenceStart + 1)..]) == invoiceId)
+        {
+            transactionReference = linkData[(referenceStart + 1)..];
+            linkData = linkData[..referenceStart];
+        }
+
+        return true;
     }
 
     private static string SignContinuation(
@@ -1312,13 +1482,14 @@ public class WorldPayPaymentProvider : PaymentProviderBase
                 ? parsedInvoiceId
                 : Guid.NewGuid();
 
+            var transactionReference = BuildTransactionReference(invoiceId, request.ProviderData?.GetValueOrDefault("idempotencyKey"));
             var call = await SendPaymentCallAsync(
                 config,
                 PaymentsPath,
                 CreatePaymentRequest(
                     config,
                     invoiceId,
-                    request.ProviderData?.GetValueOrDefault("idempotencyKey"),
+                    transactionReference,
                     method,
                     new WorldPayPaymentInstrument { Type = "encrypted", WalletToken = request.PaymentToken },
                     amountMinorUnits,
@@ -1327,13 +1498,22 @@ public class WorldPayPaymentProvider : PaymentProviderBase
                     ipAddress: null,
                     threeDS: null),
                 invoiceId,
+                transactionReference,
+                amountMinorUnits,
+                currency,
                 cancellationToken);
 
             if (call.ErrorMessage is not null)
             {
-                return call.IsOutcomeUnknown
-                    ? ExpressCheckoutResult.TransientFailure(call.ErrorMessage, call.ErrorCode)
-                    : ExpressCheckoutResult.Failed(call.ErrorMessage, call.ErrorCode);
+                return new ExpressCheckoutResult
+                {
+                    Success = false,
+                    Status = PaymentResultStatus.Failed,
+                    ErrorMessage = call.ErrorMessage,
+                    ErrorCode = call.ErrorCode,
+                    IsTransientFailure = call.IsOutcomeUnknown,
+                    IsDefinitive = call.IsDefinitive
+                };
             }
 
             var payment = call.Payment!;
@@ -1403,6 +1583,12 @@ public class WorldPayPaymentProvider : PaymentProviderBase
 
         try
         {
+            if (await ResolveLinkDataAsync(config, transactionId, "settle", cancellationToken) is not { } linkData)
+            {
+                return PaymentCaptureResult.Failure(NoLinkMessage);
+            }
+
+            transactionId = linkData;
             using var httpRequest = amount.HasValue
                 ? CreateHttpRequest(config, HttpMethod.Post, BuildActionUrl(transactionId, "partialSettlements"), new
                 {
@@ -1456,7 +1642,12 @@ public class WorldPayPaymentProvider : PaymentProviderBase
 
         try
         {
-            using var httpRequest = CreateHttpRequest(config, HttpMethod.Post, BuildActionUrl(transactionId, "cancellations"), new { });
+            if (await ResolveLinkDataAsync(config, transactionId, "cancel", cancellationToken) is not { } linkData)
+            {
+                return PaymentVoidResult.Failure(NoLinkMessage);
+            }
+
+            using var httpRequest = CreateHttpRequest(config, HttpMethod.Post, BuildActionUrl(linkData, "cancellations"), new { });
             using var response = await SendAsync(httpRequest, cancellationToken);
             var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
 
@@ -1511,19 +1702,24 @@ public class WorldPayPaymentProvider : PaymentProviderBase
                                 request.OriginalAmount.HasValue &&
                                 request.Amount.Value >= request.OriginalAmount.Value);
 
+            if (!isFullRefund && string.IsNullOrWhiteSpace(request.CurrencyCode))
+            {
+                return RefundResult.Failure("Currency code is required for WorldPay partial refund.");
+            }
+
+            if (await ResolveLinkDataAsync(config, request.TransactionId, "refund", cancellationToken) is not { } linkData)
+            {
+                return RefundResult.Failure(NoLinkMessage);
+            }
+
             if (!isFullRefund)
             {
-                if (string.IsNullOrWhiteSpace(request.CurrencyCode))
-                {
-                    return RefundResult.Failure("Currency code is required for WorldPay partial refund.");
-                }
-
                 // WorldPay sends this reference back in the refund's webhooks, which is how they find the refund
                 var reference = BuildActionReference("pr", request.IdempotencyKey);
-                using var httpRequest = CreateHttpRequest(config, HttpMethod.Post, BuildActionUrl(request.TransactionId, "partialRefunds"), new
+                using var httpRequest = CreateHttpRequest(config, HttpMethod.Post, BuildActionUrl(linkData, "partialRefunds"), new
                 {
                     reference,
-                    value = CreateValue(request.Amount!.Value, request.CurrencyCode)
+                    value = CreateValue(request.Amount!.Value, request.CurrencyCode!)
                 });
                 using var response = await SendAsync(httpRequest, cancellationToken);
                 var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
@@ -1533,6 +1729,11 @@ public class WorldPayPaymentProvider : PaymentProviderBase
                     LogFailedResponse("partial refund", response, responseBody);
 
                     var error = TryDeserialize<WorldPayErrorResponse>(responseBody);
+                    if (IsOutcomeUnknown(response.StatusCode, error?.ErrorName))
+                    {
+                        return RefundResult.Failure(UnknownRefundMessage, error?.ErrorName);
+                    }
+
                     return RefundResult.Failure(
                         error?.Message ?? $"Partial refund failed with status {(int)response.StatusCode}",
                         error?.ErrorName);
@@ -1541,7 +1742,7 @@ public class WorldPayPaymentProvider : PaymentProviderBase
                 return RefundResult.Successful(reference, request.Amount.Value);
             }
 
-            using var fullRefundRequest = CreateHttpRequest(config, HttpMethod.Post, BuildActionUrl(request.TransactionId, "refunds"));
+            using var fullRefundRequest = CreateHttpRequest(config, HttpMethod.Post, BuildActionUrl(linkData, "refunds"));
             using var fullRefundResponse = await SendAsync(fullRefundRequest, cancellationToken);
             var fullRefundBody = await fullRefundResponse.Content.ReadAsStringAsync(cancellationToken);
             var refundedAmount = request.Amount ?? request.OriginalAmount ?? 0m;
@@ -1553,11 +1754,15 @@ public class WorldPayPaymentProvider : PaymentProviderBase
 
             LogFailedResponse("refund", fullRefundResponse, fullRefundBody);
             var fullRefundError = TryDeserialize<WorldPayErrorResponse>(fullRefundBody);
+            if (IsOutcomeUnknown(fullRefundResponse.StatusCode, fullRefundError?.ErrorName))
+            {
+                return RefundResult.Failure(UnknownRefundMessage, fullRefundError?.ErrorName);
+            }
 
             // Fall back to authorization cancellation ONLY if the payment appears unsettled
             if (IsPotentiallyUnsettledError(fullRefundResponse.StatusCode, fullRefundError, fullRefundBody))
             {
-                using var cancelRequest = CreateHttpRequest(config, HttpMethod.Post, BuildActionUrl(request.TransactionId, "cancellations"), new { });
+                using var cancelRequest = CreateHttpRequest(config, HttpMethod.Post, BuildActionUrl(linkData, "cancellations"), new { });
                 using var cancelResponse = await SendAsync(cancelRequest, cancellationToken);
                 var cancelBody = await cancelResponse.Content.ReadAsStringAsync(cancellationToken);
 
@@ -1576,7 +1781,7 @@ public class WorldPayPaymentProvider : PaymentProviderBase
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error refunding WorldPay payment");
-            return RefundResult.Failure(ex.Message);
+            return RefundResult.Failure(UnknownRefundMessage);
         }
     }
 
@@ -1674,11 +1879,15 @@ public class WorldPayPaymentProvider : PaymentProviderBase
 
             var eventType = normalizedType switch
             {
+                // WorldPay may still cancel this payment for a mismatch. Its next event says whether it did.
+                "authorized" when _config is { IsManualCapture: false, CancelsOnSecurityCodeMismatch: true } => WebhookEventType.Unknown,
                 "authorized" => WebhookEventType.PaymentCompleted,
                 "sentforsettlement" => WebhookEventType.PaymentCompleted,
                 "sentforrefund" or "refunded" => WebhookEventType.RefundCompleted,
-                "cancelled" or "sentforcancellation" => WebhookEventType.PaymentCancelled,
+                "cancelled" or "sentforcancellation" or "expired" => WebhookEventType.PaymentCancelled,
                 "refused" => WebhookEventType.PaymentFailed,
+                // Payouts have an event with the same name
+                "error" when NormalizeOutcome(details?.Classification) is null or "payment" => WebhookEventType.PaymentFailed,
                 "chargedback" or "chargebackopened" => WebhookEventType.DisputeOpened,
                 "refundfailed" => WebhookEventType.RefundFailed,
                 _ => WebhookEventType.Unknown
@@ -1733,15 +1942,19 @@ public class WorldPayPaymentProvider : PaymentProviderBase
                 ? webhookEvent.EventId
                 : $"{rawEventType}:{transactionId}:{webhookEvent.EventTimestamp}";
 
-            return Task.FromResult(WebhookProcessingResult.Successful(
-                eventType: eventType,
-                transactionId: transactionId,
-                invoiceId: invoiceId,
-                amount: amount,
-                eventId: eventId,
-                currencyCode: webhookCurrency,
-                originalTransactionId: originalTransactionId,
-                isAuthorizedOnly: string.Equals(normalizedType, "authorized", StringComparison.Ordinal)));
+            return Task.FromResult(new WebhookProcessingResult
+            {
+                Success = true,
+                EventType = eventType,
+                TransactionId = transactionId,
+                GatewayReference = NullIfWhiteSpace(txRef),
+                InvoiceId = invoiceId,
+                Amount = amount,
+                EventId = eventId,
+                CurrencyCode = webhookCurrency,
+                OriginalTransactionId = originalTransactionId,
+                IsAuthorizedOnly = string.Equals(normalizedType, "authorized", StringComparison.Ordinal)
+            });
         }
         catch (Exception ex)
         {
@@ -1799,6 +2012,22 @@ public class WorldPayPaymentProvider : PaymentProviderBase
                 Description = "Fired when a payment is declined by the processor.",
                 Category = WebhookEventCategory.Payment,
                 MerchelloEventType = WebhookEventType.PaymentFailed
+            },
+            new()
+            {
+                EventType = "error",
+                DisplayName = "Payment Error",
+                Description = "Fired when a payment wasn't completed and the customer may try again.",
+                Category = WebhookEventCategory.Payment,
+                MerchelloEventType = WebhookEventType.PaymentFailed
+            },
+            new()
+            {
+                EventType = "expired",
+                DisplayName = "Authorization Expired",
+                Description = "Fired when an authorization ends before it was captured or cancelled.",
+                Category = WebhookEventCategory.Payment,
+                MerchelloEventType = WebhookEventType.PaymentCancelled
             },
             new()
             {
@@ -1915,6 +2144,63 @@ public class WorldPayPaymentProvider : PaymentProviderBase
 
         return request;
     }
+
+    /// <summary>
+    /// Actions on a payment need its link data. A payment recorded from a webhook or a query only has the payment ID, and
+    /// that is never sent in its place: the lookup gives the link data, or staff must use WorldPay's dashboard.
+    /// See: https://docs.worldpay.com/access/products/payment-queries/retrieve-by-payment-id
+    /// </summary>
+    /// <param name="config">The provider settings.</param>
+    /// <param name="transactionId">The recorded transaction ID.</param>
+    /// <param name="actionName">Part of the link that is preferred, e.g. "refund".</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Null when WorldPay gives no link for this payment.</returns>
+    private async Task<string?> ResolveLinkDataAsync(
+        WorldPayConfig config,
+        string transactionId,
+        string actionName,
+        CancellationToken cancellationToken)
+    {
+        const int maxPaymentIdLength = 36;
+        var id = transactionId.Trim();
+        if (id.Length > maxPaymentIdLength || !id.StartsWith("pay", StringComparison.Ordinal))
+        {
+            return id;
+        }
+
+        var payment = await GetPaymentQueryAsync<WorldPayQueriedPayment>(
+            config,
+            $"{PaymentQueriesPath}/{Uri.EscapeDataString(id)}",
+            cancellationToken);
+        var linkData = (payment?.Actions?.Values.Select(action => action?.Href) ?? [])
+            .Concat(payment?.Links?.Values.Select(ReadHref) ?? [])
+            .Select(href => href?.Split('?', '#')[0].TrimEnd('/'))
+            .OfType<string>()
+            .Where(href => href.Contains("/payments/", StringComparison.OrdinalIgnoreCase) &&
+                           !href.Contains(PaymentQueriesPath, StringComparison.OrdinalIgnoreCase) &&
+                           !href.Contains('{'))
+            .OrderByDescending(IsLinkForAction)
+            .Select(href => ExtractLinkData(href) ?? NullIfWhiteSpace(Uri.UnescapeDataString(href[(href.LastIndexOf('/') + 1)..])))
+            .FirstOrDefault(data => data is not null && data != id);
+        if (linkData is null)
+        {
+            _logger.LogWarning("WorldPay gave no link for payment {PaymentId}, so Merchello cannot change it.", id);
+        }
+
+        return linkData;
+
+        // Refund links have "settlements" in their path as well
+        bool IsLinkForAction(string href) =>
+            href.Contains(actionName, StringComparison.OrdinalIgnoreCase) &&
+            (actionName == "refund" || !href.Contains("refund", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string? ReadHref(JsonElement link) =>
+        link.ValueKind == JsonValueKind.Object &&
+        link.TryGetProperty("href", out var href) &&
+        href.ValueKind == JsonValueKind.String
+            ? href.GetString()
+            : null;
 
     private static string BuildActionUrl(string linkData, string action) =>
         $"{PaymentsPath}/{Uri.EscapeDataString(linkData.Trim())}/{action}";

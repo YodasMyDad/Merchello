@@ -6,6 +6,8 @@ using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Data;
+using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
@@ -13,7 +15,9 @@ using Merchello.Tests.TestInfrastructure;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -73,6 +77,50 @@ public class SqlServerPaymentTests(SqlServerFixture fixture, ITestOutputHelper o
         await work;
 
         isFinished.ShouldBeTrue($"'{operation}' waited for a transaction on an unrelated invoice");
+    }
+
+    /// <summary>
+    /// Everything an invoice remembers is in one column. Whoever saves something else there read it before the payment
+    /// started, and must not write the old value back.
+    /// </summary>
+    [SqlServerFact]
+    public async Task SomethingElseIsSavedOnTheInvoice_WhileAPaymentStarts_KeepsBoth()
+    {
+        var services = fixture.ResetServices();
+        var invoiceId = (await SeedAsync(services, 1))[0].Second.Id;
+        await using (var before = services.CreateDbContext())
+        {
+            (await before.Invoices.SingleAsync(i => i.Id == invoiceId)).ExtendedData["Old"] = "1";
+            await before.SaveChangesAsync();
+        }
+
+        await using var db = services.CreateDbContext();
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        var invoice = await db.Invoices.SingleAsync(i => i.Id == invoiceId);
+        using (var otherServer = services.CreateScope())
+        {
+            var ledger = new PaymentAttemptLedger(
+                otherServer.ServiceProvider.GetRequiredService<IEFCoreScopeProvider<MerchelloDbContext>>(),
+                services.PaymentProviderManagerMock.Object,
+                NullLogger.Instance);
+            var claim = await ledger.StartAsync(
+                new PaymentAttemptRequest { InvoiceId = invoiceId, ProviderAlias = "stripe", Key = "pay_1", IsClientKey = true },
+                CancellationToken.None);
+            claim.Attempt.ShouldNotBeNull();
+        }
+
+        invoice.ExtendedData["Gift note"] = "Happy birthday";
+        invoice.ExtendedData.Remove("Old");
+        await db.SaveChangesAsync();
+        await transaction.CommitAsync();
+
+        await using var after = services.CreateDbContext();
+        var saved = await after.Invoices.SingleAsync(i => i.Id == invoiceId);
+        saved.ExtendedData.ShouldContainKey("Gift note");
+        saved.ExtendedData.ShouldNotContainKey("Old");
+        PaymentAttempts.Find(saved, "pay_1").ShouldNotBeNull();
+        InFlightPayment.IsMarked(saved).ShouldBeTrue();
+        invoice.ExtendedData.Count.ShouldBe(saved.ExtendedData.Count, "the caller goes on with what was saved");
     }
 
     /// <summary>

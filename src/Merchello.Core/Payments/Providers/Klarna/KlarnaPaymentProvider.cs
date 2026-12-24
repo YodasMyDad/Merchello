@@ -517,7 +517,7 @@ public class KlarnaPaymentProvider(
 
                 if (string.Equals(fraudStatus, "REJECTED", StringComparison.OrdinalIgnoreCase))
                 {
-                    return PaymentResult.Failed("Klarna rejected the order.", "fraud_rejected");
+                    return PaymentResult.Declined("Klarna rejected the order.", "fraud_rejected");
                 }
 
                 if (string.Equals(fraudStatus, "PENDING", StringComparison.OrdinalIgnoreCase))
@@ -576,11 +576,15 @@ public class KlarnaPaymentProvider(
             if (request.InvoiceId != Guid.Empty)
             {
                 var returnedRef = order.MerchantReference1;
-                if (string.IsNullOrWhiteSpace(returnedRef) ||
-                    (!string.Equals(returnedRef, request.InvoiceId.ToString("N"), StringComparison.OrdinalIgnoreCase) &&
-                     !string.Equals(returnedRef, request.InvoiceId.ToString("D"), StringComparison.OrdinalIgnoreCase)))
+                if (string.IsNullOrWhiteSpace(returnedRef))
                 {
-                    return PaymentResult.Failed("Klarna order merchant_reference1 is missing or does not match the requested invoice.", "invoice_mismatch");
+                    return PaymentMismatch.CreateWithoutReference(order.Status?.Trim().ToUpperInvariant() is "CANCELLED" or "EXPIRED", existingOrderId);
+                }
+
+                if (!string.Equals(returnedRef, request.InvoiceId.ToString("N"), StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(returnedRef, request.InvoiceId.ToString("D"), StringComparison.OrdinalIgnoreCase))
+                {
+                    return PaymentResult.Failed("Klarna order merchant_reference1 does not match the requested invoice.", "invoice_mismatch");
                 }
             }
 
@@ -590,7 +594,11 @@ public class KlarnaPaymentProvider(
                 if (string.IsNullOrWhiteSpace(currency) ||
                     !string.Equals(currency, request.CurrencyCode.Trim(), StringComparison.OrdinalIgnoreCase))
                 {
-                    return PaymentResult.Failed($"Klarna order currency ({currency ?? "missing"}) does not match expected currency ({request.CurrencyCode}).", "currency_mismatch");
+                    return PaymentMismatch.Create(
+                        order.Status?.Trim().ToUpperInvariant() is "AUTHORIZED" or "PART_CAPTURED" or "CAPTURED",
+                        $"Klarna order currency ({currency ?? "missing"}) does not match expected currency ({request.CurrencyCode}).",
+                        "currency_mismatch",
+                        existingOrderId);
                 }
             }
 
@@ -611,7 +619,7 @@ public class KlarnaPaymentProvider(
             {
                 if (string.Equals(order.FraudStatus, "REJECTED", StringComparison.OrdinalIgnoreCase))
                 {
-                    return PaymentResult.Failed("Klarna rejected the order.", "fraud_rejected");
+                    return PaymentResult.Declined("Klarna rejected the order.", "fraud_rejected");
                 }
 
                 if (string.Equals(order.FraudStatus, "PENDING", StringComparison.OrdinalIgnoreCase))
@@ -627,7 +635,7 @@ public class KlarnaPaymentProvider(
                 "AUTHORIZED" when !order.OrderAmount.HasValue || order.OrderAmount.Value <= 0L => PaymentResult.TransientFailure("Klarna authorized order did not report a valid amount."),
                 "AUTHORIZED" => PaymentResult.Authorized(existingOrderId, currencyService.FromMinorUnits(order.OrderAmount!.Value, currency)),
                 "PENDING" => PaymentResult.Pending(existingOrderId, order.OrderAmount.HasValue ? currencyService.FromMinorUnits(order.OrderAmount.Value, currency) : currencyService.Round(request.Amount ?? 0m, currency)),
-                "CANCELLED" or "EXPIRED" => PaymentResult.Failed($"Klarna order status: {order.Status}", order.Status),
+                "CANCELLED" or "EXPIRED" => PaymentResult.Declined($"Klarna order status: {order.Status}", order.Status),
                 _ => PaymentResult.TransientFailure($"Klarna order status: {order.Status}", order.Status)
             };
         }

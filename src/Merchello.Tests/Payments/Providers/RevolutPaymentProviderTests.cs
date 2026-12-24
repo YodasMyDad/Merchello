@@ -471,15 +471,17 @@ public class RevolutPaymentProviderTests
         mismatchResult.ErrorMessage.ShouldBe("Order does not match the requested invoice.");
     }
 
-    [Fact]
-    public async Task ProcessPaymentAsync_WhenOrderCurrencyDiffersFromRequestCurrency_FailsClosed()
+    [Theory]
+    [InlineData("completed", true)]
+    [InlineData("failed", false)]
+    public async Task ProcessPaymentAsync_WhenOrderCurrencyDiffersFromRequestCurrency_FailsClosed(string state, bool isMoneyTaken)
     {
         var invoiceId = Guid.NewGuid();
         var handler = new StubHttpMessageHandler((_, _) =>
             Task.FromResult(StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, $$"""
                 {
                   "id": "rev_ord_currency_1",
-                  "state": "completed",
+                  "state": "{{state}}",
                   "amount": 2500,
                   "currency": "JPY",
                   "merchant_order_ext_ref": "{{invoiceId}}"
@@ -501,6 +503,7 @@ public class RevolutPaymentProviderTests
         result.Success.ShouldBeFalse();
         result.Status.ShouldBe(PaymentResultStatus.Failed);
         result.ErrorMessage.ShouldBe("Order currency does not match the requested invoice currency.");
+        result.IsTransientFailure.ShouldBe(isMoneyTaken);
     }
 
     [Theory]

@@ -375,11 +375,17 @@ public partial class NetsEasyPaymentProvider(
             if (request.InvoiceId != Guid.Empty)
             {
                 var returnedRef = lookup.OrderReference ?? lookup.MyReference;
-                if (string.IsNullOrWhiteSpace(returnedRef) ||
-                    (!string.Equals(returnedRef, request.InvoiceId.ToString("N"), StringComparison.OrdinalIgnoreCase) &&
-                     !string.Equals(returnedRef, request.InvoiceId.ToString("D"), StringComparison.OrdinalIgnoreCase)))
+                if (string.IsNullOrWhiteSpace(returnedRef))
                 {
-                    return PaymentResult.Failed("Nets Easy payment reference is missing or does not match the requested invoice.", "invoice_mismatch");
+                    return PaymentMismatch.CreateWithoutReference(
+                        lookup.ChargedAmount <= 0 && lookup.CancelledAmount > 0 && lookup.CancelledAmount >= lookup.ReservedAmount,
+                        paymentId);
+                }
+
+                if (!string.Equals(returnedRef, request.InvoiceId.ToString("N"), StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(returnedRef, request.InvoiceId.ToString("D"), StringComparison.OrdinalIgnoreCase))
+                {
+                    return PaymentResult.Failed("Nets Easy payment reference does not match the requested invoice.", "invoice_mismatch");
                 }
             }
 
@@ -389,7 +395,11 @@ public partial class NetsEasyPaymentProvider(
                 if (string.IsNullOrWhiteSpace(currency) ||
                     !string.Equals(currency, request.CurrencyCode.Trim(), StringComparison.OrdinalIgnoreCase))
                 {
-                    return PaymentResult.Failed($"Nets Easy payment currency ({currency ?? "missing"}) does not match expected currency ({request.CurrencyCode}).", "currency_mismatch");
+                    return PaymentMismatch.Create(
+                        lookup.ChargedAmount > 0 || lookup.ReservedAmount > lookup.CancelledAmount,
+                        $"Nets Easy payment currency ({currency ?? "missing"}) does not match expected currency ({request.CurrencyCode}).",
+                        "currency_mismatch",
+                        paymentId);
                 }
             }
 

@@ -1368,22 +1368,66 @@ public class CheckoutExpressPaymentService(
                 ProviderData = guardService.MergeInvoiceIdIntoProviderData(request.ProviderData, invoice.Id)
             };
 
-            ExpressCheckoutResult result;
-            var attemptStartedUtc = DateTime.UtcNow;
-            try
+            var expressIdempotencySeed = invoice.Id + ":" + request.ProviderAlias + ":" +
+                (request.MethodAlias ?? "") + ":" + request.PaymentToken;
+            var expressIdempotencyKey = $"express_{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(expressIdempotencySeed)))[..24].ToLowerInvariant()}";
+
+            // Save that this payment is being made before the gateway hears about it
+            var attempts = (paymentService as PaymentService)?.Attempts;
+            var claim = attempts == null
+                ? null
+                : await attempts.StartAsync(
+                    new PaymentAttemptRequest { InvoiceId = invoice.Id, ProviderAlias = request.ProviderAlias, Key = expressIdempotencyKey },
+                    cancellationToken);
+            if (claim?.Refusal is { } refusal)
             {
-                result = await provider.Provider.ProcessExpressCheckoutAsync(expressRequest, cancellationToken);
+                // Another payment for this order is not finished. Its gift cards stay with it.
+                if (isSessionBoundPreConfirmedToken)
+                {
+                    await TryCompensateSessionBoundPreConfirmedAsync(
+                        provider,
+                        basket,
+                        preCheckSession,
+                        request.ProviderAlias,
+                        request.PaymentToken,
+                        "Express checkout blocked because another payment for the order is not finished",
+                        invoiceId: invoice.Id);
+                }
+
+                return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
+                {
+                    Success = false,
+                    InvoiceId = invoice.Id,
+                    ErrorMessage = refusal.ErrorMessage
+                });
             }
-            catch (Exception ex)
+
+            var result = await GatewayCallBudget.RunAsync(
+                token => provider.Provider.ProcessExpressCheckoutAsync(expressRequest, token),
+                message => ExpressCheckoutResult.TransientFailure(message),
+                logger,
+                $"Express checkout payment for invoice {invoice.Id} via {request.ProviderAlias}");
+            if (claim != null)
             {
-                logger.LogError(ex, "Express checkout payment for invoice {InvoiceId} ended without an outcome.", invoice.Id);
-                result = ExpressCheckoutResult.TransientFailure(ex.Message);
+                var interpreted = await attempts!.FinishAsync(claim, new PaymentResult
+                {
+                    Success = result.Success,
+                    Status = result.Status,
+                    TransactionId = result.TransactionId,
+                    ErrorMessage = result.ErrorMessage,
+                    ErrorCode = result.ErrorCode,
+                    IsTransientFailure = result.IsTransientFailure,
+                    IsDefinitive = result.IsDefinitive
+                });
+                result.Success = interpreted.Success;
+                result.Status = interpreted.Status;
+                result.IsTransientFailure = interpreted.IsTransientFailure;
+                result.ErrorMessage = interpreted.ErrorMessage;
+                result.ErrorCode = interpreted.ErrorCode;
             }
 
             if (result is { Success: false, IsTransientFailure: true })
             {
-                await paymentService.MarkInvoicePaymentUnconfirmedAsync(invoice.Id, request.ProviderAlias, attemptStartedUtc, CancellationToken.None);
-
                 // Wallet payments confirmed in the browser aren't linked to the invoice yet, so no webhook could settle
                 // them later: cancel those and release the gift cards. Anything else may still settle, so keep the holds.
                 if (isSessionBoundPreConfirmedToken)
@@ -1482,20 +1526,9 @@ public class CheckoutExpressPaymentService(
             if (result.Status != PaymentResultStatus.Completed &&
                 result.Status != PaymentResultStatus.Authorized)
             {
-                if (result.Status == PaymentResultStatus.Pending)
-                {
-                    var markPendingTask = paymentService.MarkInvoicePendingPaymentAsync(
-                        invoice.Id,
-                        request.ProviderAlias,
-                        result.TransactionId,
-                        CancellationToken.None);
-                    if (markPendingTask != null)
-                    {
-                        await markPendingTask;
-                    }
-                }
-                else if (giftCardService != null &&
-                         expressRedeemedGiftCards.Count > 0)
+                if (result.Status != PaymentResultStatus.Pending &&
+                    giftCardService != null &&
+                    expressRedeemedGiftCards.Count > 0)
                 {
                     await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
                         giftCardService,
@@ -1520,8 +1553,6 @@ public class CheckoutExpressPaymentService(
                 });
             }
 
-            var expressIdempotencySeed = invoice.Id + ":" + request.ProviderAlias + ":" +
-                (request.MethodAlias ?? "") + ":" + request.PaymentToken;
             var transactionId = result.TransactionId;
             if (string.IsNullOrEmpty(transactionId))
             {
@@ -1545,7 +1576,7 @@ public class CheckoutExpressPaymentService(
                     Amount = result.Amount,
                     CurrencyCode = invoice.CurrencyCode,
                     TransactionId = transactionId,
-                    IdempotencyKey = $"express_{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(expressIdempotencySeed)))[..24].ToLowerInvariant()}",
+                    IdempotencyKey = expressIdempotencyKey,
                     SettlementCurrencyCode = result.SettlementCurrency,
                     SettlementExchangeRate = result.SettlementExchangeRate,
                     SettlementAmount = result.SettlementAmount,
@@ -1569,6 +1600,15 @@ public class CheckoutExpressPaymentService(
                         invoice.Id,
                         expressRedeemedGiftCards,
                         CancellationToken.None);
+                }
+
+                if (attempts != null)
+                {
+                    await attempts.MarkUnsavedAsync(
+                        invoice.Id,
+                        request.ProviderAlias,
+                        expressIdempotencyKey,
+                        PaymentResult.Completed(transactionId, result.Amount));
                 }
 
                 // Best-effort compensation if the gateway charged an unrecorded transaction (replays and unowned intents are skipped inside helper)
@@ -3118,6 +3158,18 @@ public class CheckoutExpressPaymentService(
                         ActionUrl = actionUrl,
                         Status = "requires_action",
                         ErrorMessage = result.ResultObject.PaymentResult.ErrorMessage ?? "Additional authentication is required."
+                    });
+                }
+
+                // Another payment for this order is not finished. Its gift cards stay with it.
+                if (UnconfirmedPaymentResults.WasNotSent(result.ResultObject))
+                {
+                    return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
+                    {
+                        Success = false,
+                        InvoiceId = invoice.Id,
+                        Status = UnconfirmedPaymentResults.NotChargedStatus,
+                        ErrorMessage = result.ResultObject!.PaymentResult!.ErrorMessage
                     });
                 }
 
@@ -4741,7 +4793,8 @@ public class CheckoutExpressPaymentService(
         CancellationToken cancellationToken)
     {
         var postStatus = await paymentService.GetInvoicePaymentStatusAsync(invoice.Id, cancellationToken);
-        if (postStatus == InvoicePaymentStatus.Paid)
+        if (postStatus == InvoicePaymentStatus.Paid ||
+            UnconfirmedPaymentResults.IsPaidWithLaterRefund(postStatus, latestPayment))
         {
             return (true, postStatus);
         }

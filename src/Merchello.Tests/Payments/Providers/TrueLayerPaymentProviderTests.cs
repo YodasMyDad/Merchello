@@ -488,8 +488,11 @@ public class TrueLayerPaymentProviderTests : IDisposable
         }
     }
 
-    [Fact]
-    public async Task ProcessPaymentAsync_RejectsMismatchedInvoiceCurrencyOrAmount()
+    [Theory]
+    [InlineData("settled", true)]
+    [InlineData("authorizing", true)]
+    [InlineData("failed", false)]
+    public async Task ProcessPaymentAsync_RejectsMismatchedInvoiceCurrencyOrAmount(string status, bool isMoneyTaken)
     {
         var realInvoiceId = Guid.NewGuid();
         var otherInvoiceId = Guid.NewGuid();
@@ -505,7 +508,7 @@ public class TrueLayerPaymentProviderTests : IDisposable
               "id": "tl-pay-tamper",
               "amount_in_minor": 5000,
               "currency": "GBP",
-              "status": "settled",
+              "status": "{{status}}",
               "metadata": { "invoiceId": "{{realInvoiceId}}" }
             }
             """);
@@ -535,6 +538,7 @@ public class TrueLayerPaymentProviderTests : IDisposable
         });
         wrongCurrency.Success.ShouldBeFalse();
         wrongCurrency.ErrorCode.ShouldBe("currency_mismatch");
+        wrongCurrency.IsTransientFailure.ShouldBe(isMoneyTaken);
 
         var wrongAmount = await provider.ProcessPaymentAsync(new ProcessPaymentRequest
         {
@@ -546,6 +550,7 @@ public class TrueLayerPaymentProviderTests : IDisposable
         });
         wrongAmount.Success.ShouldBeFalse();
         wrongAmount.ErrorCode.ShouldBe("amount_mismatch");
+        wrongAmount.IsTransientFailure.ShouldBe(isMoneyTaken);
     }
 
     [Fact]

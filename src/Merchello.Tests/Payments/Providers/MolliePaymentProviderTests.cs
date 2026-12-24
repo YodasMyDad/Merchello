@@ -647,6 +647,39 @@ public class MolliePaymentProviderTests : IDisposable
         result.ErrorCode.ShouldBe("invoice_mismatch");
     }
 
+    /// <summary>The order changed while the shopper paid. Money that was taken is no failed payment.</summary>
+    [Theory]
+    [InlineData("paid", 12, "EUR", "amount_mismatch", true)]
+    [InlineData("authorized", 10, "GBP", "currency_mismatch", true)]
+    [InlineData("expired", 12, "EUR", "amount_mismatch", false)]
+    public async Task ProcessPaymentAsync_ForAnotherAmountThanTheOrder_IsUnclearOnlyWhenMoneyWasTaken(
+        string status, int amount, string currency, string errorCode, bool isMoneyTaken)
+    {
+        var invoiceId = Guid.NewGuid();
+        var provider = await CreateConfiguredProviderAsync(new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.OK, $$"""
+            {
+                "id": "tr_other",
+                "status": "{{status}}",
+                "amount": { "currency": "EUR", "value": "10.00" },
+                "metadata": { "invoiceId": "{{invoiceId}}" }
+            }
+            """)));
+
+        var result = await provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = invoiceId,
+            ProviderAlias = "mollie",
+            SessionId = "tr_other",
+            Amount = amount,
+            CurrencyCode = currency
+        });
+
+        result.Success.ShouldBeFalse();
+        result.ErrorCode.ShouldBe(errorCode);
+        result.IsTransientFailure.ShouldBe(isMoneyTaken);
+        result.TransactionId.ShouldBe(isMoneyTaken ? "tr_other" : null);
+    }
+
     // =====================================================
     // 7. CapturePaymentAsync (Full & Partial)
     // =====================================================

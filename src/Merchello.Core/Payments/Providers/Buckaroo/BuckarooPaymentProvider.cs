@@ -455,7 +455,7 @@ public partial class BuckarooPaymentProvider(
                 var statusCheckCode = ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture);
                 return IsUnconfirmedLookupStatus(response.StatusCode)
                     ? PaymentResult.TransientFailure(statusCheckError, statusCheckCode)
-                    : PaymentResult.Failed(statusCheckError, statusCheckCode);
+                    : PaymentResult.Failed(statusCheckError, "payment_not_found");
             }
 
             using var doc = JsonDocument.Parse(body);
@@ -468,10 +468,15 @@ public partial class BuckarooPaymentProvider(
             if (request.InvoiceId != Guid.Empty)
             {
                 var returnedInv = root.TryGetProperty("Invoice", out var invEl) ? invEl.GetString()?.Trim() : null;
+                if (string.IsNullOrWhiteSpace(returnedInv) && ResolveInvoiceId(root) == null)
+                {
+                    return PaymentMismatch.CreateWithoutReference(ExtractStatusCode(root) is 490 or 491 or 492 or 690 or 890 or 891, transactionKey);
+                }
+
                 if (ResolveInvoiceId(root) != request.InvoiceId &&
                     !string.Equals(returnedInv, BuildRivertyInvoiceNumber(request.InvoiceId), StringComparison.OrdinalIgnoreCase))
                 {
-                    return PaymentResult.Failed("Buckaroo transaction invoice reference is missing or does not match the requested invoice.");
+                    return PaymentResult.Failed("Buckaroo transaction invoice reference does not match the requested invoice.", "invoice_mismatch");
                 }
             }
 
@@ -481,7 +486,11 @@ public partial class BuckarooPaymentProvider(
                 if (string.IsNullOrWhiteSpace(returnedCurrency) ||
                     !string.Equals(returnedCurrency, request.CurrencyCode.Trim(), StringComparison.OrdinalIgnoreCase))
                 {
-                    return PaymentResult.Failed($"Buckaroo transaction currency ({returnedCurrency ?? "missing"}) does not match expected currency ({request.CurrencyCode}).");
+                    return PaymentMismatch.Create(
+                        ExtractStatusCode(root) is 190 or (>= 790 and <= 794),
+                        $"Buckaroo transaction currency ({returnedCurrency ?? "missing"}) does not match expected currency ({request.CurrencyCode}).",
+                        "currency_mismatch",
+                        transactionKey);
                 }
             }
 
@@ -502,7 +511,7 @@ public partial class BuckarooPaymentProvider(
                 190 => PaymentResult.Completed(transactionKey, quantizedAmount),
                 790 or 791 or 792 or 793 or 794 => PaymentResult.Pending(transactionKey, hasGatewayAmount ? quantizedAmount : currencyService.Round(request.Amount ?? 0m, currency)),
                 890 or 891 => PaymentResult.Cancelled("Buckaroo payment was cancelled."),
-                490 or 491 or 492 or 690 => PaymentResult.Failed($"Buckaroo payment not completed (status code {statusCode}).", statusCode.ToString(CultureInfo.InvariantCulture)),
+                490 or 491 or 492 or 690 => PaymentResult.Declined($"Buckaroo payment not completed (status code {statusCode}).", statusCode.ToString(CultureInfo.InvariantCulture)),
                 _ => PaymentResult.TransientFailure($"Buckaroo returned an unrecognised status code ({statusCode}).", statusCode.ToString(CultureInfo.InvariantCulture))
             };
         }

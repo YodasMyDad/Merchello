@@ -191,6 +191,12 @@ public class ProcessPaymentRequest
     public Guid? SavedPaymentMethodId { get; init; }
 
     /// <summary>
+    /// Whether the shopper has already paid at the gateway, or in the browser, so this only finds out how the payment
+    /// ended and records it. It is then never refused because another payment of the order is unfinished.
+    /// </summary>
+    public bool IsConfirmation { get; init; }
+
+    /// <summary>
     /// Optional total tax amount included in <see cref="Amount"/> (in invoice presentment currency).
     /// </summary>
     public decimal? TaxAmount { get; set; }

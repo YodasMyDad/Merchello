@@ -360,6 +360,8 @@ export interface UpdatePaymentSessionVaultResultDto {
 export interface ProcessPaymentResultDto {
   success: boolean;
   status?: string | null;
+  /** True when nothing was charged for this idempotency key and nothing will be, so paying again needs a new key. */
+  isPaymentAttemptOver?: boolean;
   paymentId?: string | null;
   invoiceId?: string | null;
   transactionId?: string | null;
