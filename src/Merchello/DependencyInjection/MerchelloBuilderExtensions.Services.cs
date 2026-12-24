@@ -578,6 +578,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<IProtocolSessionStore, ProtocolSessionStore>();
         builder.Services.AddScoped<IUcpIdempotencyStore, UcpIdempotencyStore>();
         builder.Services.AddScoped<IUcpOrderMapper, UcpOrderMapper>();
+        builder.Services.AddScoped<IUcpWebhookDeliveryService, UcpWebhookDeliveryService>();
         builder.Services.AddScoped<IUcpCatalogService, UcpCatalogService>();
         builder.Services.AddScoped<IUcpAgentProfileService, UcpAgentProfileService>();
         builder.Services.AddScoped<IUcpFlowTestService, UcpFlowTestService>();

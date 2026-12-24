@@ -541,6 +541,7 @@ public class WebhooksApiController(
     {
         OutboundDeliveryType.Webhook => "Webhook",
         OutboundDeliveryType.Email => "Email",
+        OutboundDeliveryType.UcpWebhook => "UCP order event",
         _ => type.ToString()
     };
 

@@ -47,7 +47,7 @@ internal static partial class MerchelloBuilderExtensions
 
         builder.Services.AddHttpClient("UcpWebhooks", client =>
         {
-            // Per-request UCP webhook timeout is enforced in UcpOrderWebhookHandler via CancellationToken.
+            // Per-request UCP webhook timeout is enforced in UcpWebhookDeliveryService via CancellationToken.
             // Keep the factory default uncapped so per-request timeouts are the effective ceiling.
             client.Timeout = Timeout.InfiniteTimeSpan;
         }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateSafeSocketsHttpHandler());

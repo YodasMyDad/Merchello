@@ -19,9 +19,15 @@ public class MockHttpContextAccessor : IHttpContextAccessor
         _httpContext.Features.Set<ISessionFeature>(new MockSessionFeature(_session));
     }
 
+    /// <summary>
+    /// False for work that no request waits for. The fixture has one request for a whole test, so calls that run side by
+    /// side otherwise share what belongs to one request, such as its time limit for sending emails and webhooks.
+    /// </summary>
+    public bool HasRequest { get; set; } = true;
+
     public HttpContext? HttpContext
     {
-        get => _httpContext;
+        get => HasRequest ? _httpContext : null;
         set { }
     }
 
@@ -32,6 +38,7 @@ public class MockHttpContextAccessor : IHttpContextAccessor
     {
         _session.Clear();
         _httpContext.Items.Clear();
+        HasRequest = true;
     }
 
     /// <summary>

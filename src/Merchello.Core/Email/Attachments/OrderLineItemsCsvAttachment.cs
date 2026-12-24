@@ -112,7 +112,7 @@ public class OrderLineItemsCsvAttachment(
         {
             logger.LogError(ex, "Failed to generate CSV line items attachment for order {OrderId}",
                 model.Notification.Order.Id);
-            return Task.FromResult<EmailAttachmentResult?>(null);
+            throw; // The delivery then says which attachment is missing
         }
     }
 }

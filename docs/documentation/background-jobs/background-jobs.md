@@ -18,7 +18,7 @@ Merchello registers **29 hosted `BackgroundService` workers** in [`MerchelloBuil
 
 | Job | Schedule / Interval | Config Section | Responsibility |
 | --- | --- | --- | --- |
-| `OutboundDeliveryJob` | `DeliveryIntervalSeconds` (`10s`, min `5s`) | `Merchello:Webhooks`, `Merchello:Email` | Retries pending/retrying webhooks & emails (isolated); purges expired delivery logs hourly |
+| `OutboundDeliveryJob` | `DeliveryIntervalSeconds` (`10s`, min `5s`) | `Merchello:Webhooks`, `Merchello:Email` | Sends pending and retries failed emails, webhooks & UCP order events (isolated, at most 60s each per run); purges expired delivery logs hourly |
 | `FulfilmentPollingJob` | `PollingIntervalMinutes` (`15m`) | `Merchello:Fulfilment` | Polls 3PL providers for order/shipment status updates |
 | `FulfilmentRetryJob` | Fixed `1m` | `Merchello:Fulfilment` | Retries failed 3PL order submissions with configured backoff |
 | `FulfilmentCleanupJob` | Fixed `24h` | `Merchello:Fulfilment` | Purges expired `FulfilmentSyncLog` and `FulfilmentWebhookLog` rows |
@@ -44,7 +44,7 @@ Merchello registers **29 hosted `BackgroundService` workers** in [`MerchelloBuil
 | `ExchangeRateRefreshJob` | `RefreshIntervalMinutes` (`60m`) | `Merchello:ExchangeRates` | Refreshes currency rates from active provider; publishes refresh/failure notifications |
 | `DiscountStatusJob` | Fixed `1m` | *(none)* | Transitions discounts `Scheduled → Active → Expired` |
 | `UpsellStatusJob` | Fixed `1m` status / `1h` cleanup | `Merchello:Upsells` | Transitions upsell rules `Scheduled → Active → Expired`, releases orders held by an expired post-purchase window (other holds stay), purges old `UpsellEvent` rows |
-| `EmailAttachmentCleanupJob` | Fixed `6h` | `Merchello:Email` | Deletes orphaned email attachment temp folders past `AttachmentRetentionHours` (`72h`) |
+| `EmailAttachmentCleanupJob` | Fixed `6h` | `Merchello:Email` | Deletes email attachment temp folders of emails that are no longer waiting, past `AttachmentRetentionHours` (`72h`) |
 | `UcpSigningKeyRotationJob` | Fixed `24h` check (`2m` delay) | `Merchello:Protocols:Ucp` | Rotates UCP ES256 signing keys per policy and prunes expired `ProtocolIdempotencyRecord` and `ProtocolSession` rows |
 | `PresenceCleanupHostedService` | Fixed `30s` (`45s` max age) | *(none)* | Sweeps stale in-memory SignalR backoffice editing-presence records and broadcasts updates |
 

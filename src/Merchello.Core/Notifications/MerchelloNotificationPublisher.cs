@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Reflection;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Webhooks.Services;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core.Events;
@@ -31,6 +33,7 @@ public class MerchelloNotificationPublisher(
         // Create async scope that lives for the duration of handler execution
         await using var scope = serviceScopeFactory.CreateAsyncScope();
         var handlers = GetOrderedHandlers<TNotification>(scope.ServiceProvider);
+        using var inlineDeliveries = InlineDeliveryQueue.OpenUnlessNested();
 
         // Post-commit notifications must run all handlers to completion even if the caller's
         // request token was cancelled after state was durably committed.
@@ -53,6 +56,13 @@ public class MerchelloNotificationPublisher(
                 logger.LogError(ex, "Error executing notification handler {HandlerType} for {NotificationType}. Continuing with remaining handlers.",
                     handler.HandlerType.Name, typeof(TNotification).Name);
             }
+        }
+
+        if (inlineDeliveries != null)
+        {
+            // Emails and webhooks stored by the handlers go out now, within one time limit for the whole request.
+            var budget = InlineDeliveryBudget.ForCurrentRequest(scope.ServiceProvider.GetService<IHttpContextAccessor>());
+            await inlineDeliveries.CloseAndSendAsync(budget, cancellationToken);
         }
     }
 

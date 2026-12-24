@@ -181,8 +181,8 @@ using Merchello.Core.Locality.Models;
 using Merchello.Core.Locality.Services.Interfaces;
 using Microsoft.AspNetCore.Http;
 using Merchello.Core.Webhooks.Models;
-using Merchello.Core.Webhooks.Handlers;
 using Merchello.Core.Webhooks.Services;
+using Merchello.Core.Webhooks.Handlers;
 using Merchello.Core.Webhooks.Services.Interfaces;
 using Merchello.Core.Fulfilment;
 using Merchello.Core.Fulfilment.Handlers;
@@ -898,6 +898,7 @@ public class ServiceTestFixture : IDisposable
         services.AddScoped<IProtocolSessionStore, ProtocolSessionStore>();
         services.AddScoped<IUcpIdempotencyStore, UcpIdempotencyStore>();
         services.AddScoped<IUcpOrderMapper, UcpOrderMapper>();
+        services.AddScoped<IUcpWebhookDeliveryService, UcpWebhookDeliveryService>();
         services.AddScoped<IUcpCatalogService, UcpCatalogService>();
         services.AddScoped<IPaymentHandlerExporter, PaymentHandlerExporter>();
         services.AddScoped<Merchello.Core.Protocols.Authentication.Interfaces.IAgentAuthenticator, Merchello.Core.Protocols.Authentication.UcpAgentAuthenticator>();
@@ -1181,6 +1182,7 @@ public class ServiceTestFixture : IDisposable
     private void ResetStoreContext()
     {
         _mockHttpContextAccessor?.HttpContext?.Items.Remove(StoreContext.HttpContextItemKey);
+        _mockHttpContextAccessor?.HttpContext?.Items.Remove(InlineDeliveryBudget.RequestItemKey);
         if (_rootTestScope?.ServiceProvider.GetService<IStoreContext>() is StoreContext sc)
         {
             sc.SetStore(Guid.Empty, Core.Constants.MultiStore.DefaultStoreKey, isDefaultStore: true, isMultiStoreActive: false, isAllStoresScope: false);

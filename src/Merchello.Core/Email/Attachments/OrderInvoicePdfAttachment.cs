@@ -36,8 +36,7 @@ public class OrderInvoicePdfAttachment(
 
             if (invoice == null)
             {
-                logger.LogWarning("Order {OrderId} has no associated invoice, skipping PDF attachment", order.Id);
-                return Task.FromResult<EmailAttachmentResult?>(null);
+                throw new InvalidOperationException($"Order {order.Id} has no associated invoice.");
             }
 
             // Create PDF document and ensure PdfDocument + XGraphics are disposed
@@ -237,7 +236,7 @@ public class OrderInvoicePdfAttachment(
         {
             logger.LogError(ex, "Failed to generate PDF order attachment for order {OrderId}",
                 model.Notification.Order.Id);
-            return Task.FromResult<EmailAttachmentResult?>(null);
+            throw; // The delivery then says which attachment is missing
         }
     }
 

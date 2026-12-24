@@ -201,7 +201,7 @@ public class InvoiceSavedPdfAttachment(
         {
             logger.LogError(ex, "Failed to generate PDF invoice attachment for invoice {InvoiceId}",
                 model.Notification.Invoice.Id);
-            return Task.FromResult<EmailAttachmentResult?>(null);
+            throw; // The delivery then says which attachment is missing
         }
     }
 
