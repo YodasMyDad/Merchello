@@ -247,7 +247,7 @@ public class McpResourceProvider(
 
             object payload = def.Uri switch
             {
-                StoreOverviewUri => await BuildStoreOverviewAsync(ct),
+                StoreOverviewUri => await BuildStoreOverviewAsync(auth, ct),
                 SetupChecklistUri => await BuildSetupChecklistAsync(ct),
                 HealthChecksUri => await BuildHealthChecksAsync(ct),
                 ProvidersUri => await BuildProvidersSummaryAsync(ct),
@@ -291,8 +291,11 @@ public class McpResourceProvider(
         auth.HasAnyScope(def.RequiredAnyScopes) &&
         def.RequiredAnyPermissions.Any(auth.HasPermission);
 
-    private async Task<object> BuildStoreOverviewAsync(CancellationToken ct)
+    private async Task<object> BuildStoreOverviewAsync(AuthenticatedMcpContext auth, CancellationToken ct)
     {
+        // Settings alone do not show the size of the catalog. An empty number says that it is left out.
+        var canCountProducts = (auth.HasScope(McpScopes.AnalyticsRead) && auth.HasPermission(MerchelloPermissions.Reports.Read)) ||
+                               (auth.HasScope(McpScopes.CatalogRead) && auth.HasPermission(MerchelloPermissions.Catalog.Read));
         var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
 
         var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
@@ -305,10 +308,10 @@ public class McpResourceProvider(
         using var scope = efCoreScopeProvider.CreateScope();
         var counts = await scope.ExecuteWithContextAsync(async db => new
         {
-            productRoots = allowedProductRootIds != null
+            productRoots = !canCountProducts ? (int?)null : allowedProductRootIds != null
                 ? await db.RootProducts.AsNoTracking().CountAsync(p => allowedProductRootIds.Contains(p.Id), ct)
                 : await db.RootProducts.AsNoTracking().CountAsync(ct),
-            variants = allowedProductRootIds != null
+            variants = !canCountProducts ? (int?)null : allowedProductRootIds != null
                 ? await db.Products.AsNoTracking().CountAsync(p => allowedProductRootIds.Contains(p.ProductRootId), ct)
                 : await db.Products.AsNoTracking().CountAsync(ct),
             warehouses = allowedWarehouseIds != null
@@ -346,7 +349,10 @@ public class McpResourceProvider(
             showStockLevels = runtime.Merchello.ShowStockLevels,
             lowStockThreshold = runtime.Merchello.LowStockThreshold,
             mcpAllowWriteProposals = runtime.Mcp.AllowWriteProposals,
-            counts
+            counts,
+            withheld = canCountProducts
+                ? null
+                : $"Product counts are left out: this needs the scope '{McpScopes.CatalogRead}' and the permission '{MerchelloPermissions.Catalog.Read}'."
         };
     }
 
@@ -928,6 +934,7 @@ public class McpResourceProvider(
                 StoreCurrencyCode = invoice.StoreCurrencyCode
             });
 
+            var canReadCustomers = McpCustomerDetails.CanRead(auth);
             return SerializeResourcePayload("application/json", new
             {
                 invoiceId = invoice.Id,
@@ -935,7 +942,8 @@ public class McpResourceProvider(
                 dateCreatedUtc = invoice.DateCreated,
                 isCancelled = invoice.IsCancelled,
                 customerId = invoice.CustomerId,
-                customerName = invoice.BillingAddress?.Name,
+                customerName = canReadCustomers ? invoice.BillingAddress?.Name : null,
+                withheld = McpCustomerDetails.GetWithheldNote(canReadCustomers),
                 currencyCode = invoice.CurrencyCode,
                 storeCurrencyCode = invoice.StoreCurrencyCode,
                 subTotal = invoice.SubTotal,
@@ -978,6 +986,7 @@ public class McpResourceProvider(
                 return (false, true, null, null, $"Customer '{customerId}' was not found.");
             }
 
+            var canReadOrders = McpOrderDetails.CanRead(auth);
             var dto = await customerService!.GetDtoByIdAsync(customerId, ct);
             var segmentIds = segmentService != null ? await segmentService.GetCustomerSegmentIdsAsync(customerId, ct) : [];
             return SerializeResourcePayload("application/json", new
@@ -990,7 +999,8 @@ public class McpResourceProvider(
                 customer.HasAccountTerms,
                 customer.TaxExempt,
                 customer.Tags,
-                orderCount = dto?.OrderCount ?? 0,
+                orderCount = canReadOrders ? dto?.OrderCount ?? 0 : (int?)null,
+                withheld = McpOrderDetails.GetWithheldNote(canReadOrders),
                 segmentIds,
                 customer.DateCreated
             });

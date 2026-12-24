@@ -402,7 +402,7 @@ public class AuditBatchB10AiAndAutomateSecurityTests : IClassFixture<ServiceTest
         var whRes = await InvokeThroughMiddlewareAsync(
             new AdjustStockAction(actionInfra, scopeFactory),
             MerchelloAutomateConstants.ActionAliases.AdjustStock,
-            new AdjustStockActionSettings { ProductId = prodA.Id.ToString(), WarehouseId = whB.Id.ToString(), Quantity = 5 });
+            new AdjustStockActionSettings { ProductId = prodA.Id.ToString(), WarehouseId = whB.Id.ToString(), Quantity = "5" });
         whRes.Status.ShouldBe(ActionResultStatus.Failed);
         whRes.ErrorCategory.ShouldBe(StepRunErrorCategory.Authentication);
 
@@ -410,7 +410,7 @@ public class AuditBatchB10AiAndAutomateSecurityTests : IClassFixture<ServiceTest
         var prodRes = await InvokeThroughMiddlewareAsync(
             new AdjustStockAction(actionInfra, scopeFactory),
             MerchelloAutomateConstants.ActionAliases.AdjustStock,
-            new AdjustStockActionSettings { ProductId = prodB.Id.ToString(), WarehouseId = whA.Id.ToString(), Quantity = 5 });
+            new AdjustStockActionSettings { ProductId = prodB.Id.ToString(), WarehouseId = whA.Id.ToString(), Quantity = "5" });
         prodRes.Status.ShouldBe(ActionResultStatus.Failed);
         prodRes.ErrorCategory.ShouldBe(StepRunErrorCategory.Authentication);
 
@@ -431,7 +431,7 @@ public class AuditBatchB10AiAndAutomateSecurityTests : IClassFixture<ServiceTest
         var okRes = await InvokeThroughMiddlewareAsync(
             new AdjustStockAction(actionInfra, scopeFactory),
             MerchelloAutomateConstants.ActionAliases.AdjustStock,
-            new AdjustStockActionSettings { ProductId = prodA.Id.ToString(), WarehouseId = whA.Id.ToString(), Quantity = 5 });
+            new AdjustStockActionSettings { ProductId = prodA.Id.ToString(), WarehouseId = whA.Id.ToString(), Quantity = "5" });
         okRes.Status.ShouldBe(ActionResultStatus.Success);
     }
 

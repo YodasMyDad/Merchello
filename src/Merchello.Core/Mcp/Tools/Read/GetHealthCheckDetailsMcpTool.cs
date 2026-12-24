@@ -21,6 +21,11 @@ public class GetHealthCheckDetailsMcpTool(IHealthCheckService healthCheckService
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
         var alias = McpToolJsonHelper.GetOptionalString(arguments, "alias");
         if (string.IsNullOrWhiteSpace(alias))
         {

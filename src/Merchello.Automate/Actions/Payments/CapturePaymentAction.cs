@@ -33,14 +33,17 @@ public sealed class CapturePaymentAction(
             return err!;
         }
 
-        if (settings.Amount.HasValue && settings.Amount.Value <= 0)
+        if (!TryParseAmountOrEverything(settings.Amount, nameof(settings.Amount), out var amount, out var amountErr))
+        {
+            return amountErr!;
+        }
+
+        if (amount <= 0m)
         {
             return FailValidation("Capture amount must be greater than zero when provided.");
         }
 
-        var idempotencyKey = !string.IsNullOrWhiteSpace(settings.IdempotencyKey)
-            ? settings.IdempotencyKey.Trim()
-            : $"automate-capture-{context.RunId:N}-{context.StepId:N}";
+        var idempotencyKey = ResolveIdempotencyKey(context, settings.IdempotencyKey, "automate-capture");
 
         using var scope = ServiceScopeFactory.CreateScope();
         return await RunInPaymentStoreScopeAsync(scope.ServiceProvider, context, paymentId, async () =>
@@ -51,7 +54,7 @@ public sealed class CapturePaymentAction(
                 new CapturePaymentParameters
                 {
                     PaymentId = paymentId,
-                    Amount = settings.Amount,
+                    Amount = amount,
                     IsManualCapture = settings.IsManualCapture,
                     IdempotencyKey = idempotencyKey
                 },

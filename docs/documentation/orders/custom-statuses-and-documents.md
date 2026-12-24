@@ -27,7 +27,7 @@ flowchart LR
 
 **An order on hold stays on hold.** It only gets the label, also in the bulk action, an automation or an API call that asks for more. Use [**Release hold**](order-holds.md) to let the order go on. A custom status that stands for `Cancelled` still cancels the order. The bulk action says how many orders stayed on hold, and `PUT /orders/{orderId}/custom-status` returns `orderStayedOnHold: true`.
 
-The name of a custom status and the reason you give for it are for staff. They are on the timeline, but not in the customer's order status email. The `order.custom_status_changed` webhook does contain both, because it goes to your own systems. Do not point it at a system that shows them to customers.
+The name of a custom status and the reason you give for it are for staff. They are on the timeline, but not in the customer's order status email. The `order.custom_status_changed` webhook does contain both, because it goes to your own systems. Do not point it at a system that shows them to customers. The reason of an automation is only on the timeline.
 
 <div class="merch-gallery" markdown="1">
 <figure class="merch-shot" markdown="1">

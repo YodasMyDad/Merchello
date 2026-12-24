@@ -92,20 +92,23 @@ public class McpStoreProviderSettingsTests : IClassFixture<ServiceTestFixture>
         var storeContext = _fixture.GetService<IStoreContext>();
         var settings = _fixture.GetService<IMerchelloStoreSettingsService>();
         var evaluator = CreatePermissionEvaluator();
-        IMcpTool[] tools =
+        (IMcpTool Tool, string Arguments)[] calls =
         [
-            new TestPaymentProviderMcpTool(providers.Object, settings, storeContext, stores.Object, users.Object, evaluator),
-            new SimulatePaymentWebhookMcpTool(providers.Object, settings, storeContext, stores.Object, users.Object, evaluator)
+            (new TestPaymentProviderMcpTool(providers.Object, settings, storeContext, stores.Object, users.Object, evaluator),
+                """{"alias":"stripe"}"""),
+            (new SimulatePaymentWebhookMcpTool(providers.Object, settings, storeContext, stores.Object, users.Object, evaluator),
+                """{"alias":"stripe","eventType":"payment.completed"}""")
         ];
 
         using var scope = harness.Enter(store);
-        foreach (var tool in tools)
+        foreach (var (tool, arguments) in calls)
         {
             var result = await tool.ExecuteAsync(
                 CreateContext(user),
-                JsonDocument.Parse("""{"alias":"stripe","eventType":"payment.completed"}""").RootElement);
+                JsonDocument.Parse(arguments).RootElement);
 
             var response = JsonSerializer.Serialize(result.Data);
+            response.ShouldNotContain("invalid_params");
             response.Contains("\"forbidden\"").ShouldBe(isForbidden, $"{tool.Name}: {response}");
             if (isForbidden)
             {

@@ -79,9 +79,12 @@ public sealed class GetOrderTool(
             StoreCurrencyCode = invoice.StoreCurrencyCode
         });
 
+        var canReadCustomerPii = authorizer.HasPermission(MerchelloPermissions.Customers.Read);
+
         return new
         {
             invoiceId = invoice.Id,
+            withheld = MerchelloAIToolResults.GetWithheldCustomerNote(canReadCustomerPii),
             invoiceNumber = invoice.InvoiceNumber,
             customerId = invoice.CustomerId,
             channel = invoice.Channel,
@@ -116,16 +119,16 @@ public sealed class GetOrderTool(
             },
             billingDestination = new
             {
-                name = MerchelloAIOutputSanitizer.WrapText(invoice.BillingAddress.Name),
-                company = MerchelloAIOutputSanitizer.WrapText(invoice.BillingAddress.Company),
+                name = canReadCustomerPii ? MerchelloAIOutputSanitizer.WrapText(invoice.BillingAddress.Name) : null,
+                company = canReadCustomerPii ? MerchelloAIOutputSanitizer.WrapText(invoice.BillingAddress.Company) : null,
                 townCity = MerchelloAIOutputSanitizer.WrapText(invoice.BillingAddress.TownCity),
                 country = invoice.BillingAddress.Country,
                 countryCode = invoice.BillingAddress.CountryCode
             },
             shippingDestination = new
             {
-                name = MerchelloAIOutputSanitizer.WrapText(invoice.ShippingAddress.Name),
-                company = MerchelloAIOutputSanitizer.WrapText(invoice.ShippingAddress.Company),
+                name = canReadCustomerPii ? MerchelloAIOutputSanitizer.WrapText(invoice.ShippingAddress.Name) : null,
+                company = canReadCustomerPii ? MerchelloAIOutputSanitizer.WrapText(invoice.ShippingAddress.Company) : null,
                 townCity = MerchelloAIOutputSanitizer.WrapText(invoice.ShippingAddress.TownCity),
                 country = invoice.ShippingAddress.Country,
                 countryCode = invoice.ShippingAddress.CountryCode

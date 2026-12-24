@@ -84,6 +84,18 @@ public interface IPaymentService
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Get the refund of a payment that was made with an idempotency key.
+    /// </summary>
+    /// <param name="paymentId">The original payment ID.</param>
+    /// <param name="idempotencyKey">The key that was sent with the refund.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The refund, or null if no refund of this payment has the key.</returns>
+    Task<Payment?> GetRefundByIdempotencyKeyAsync(
+        Guid paymentId,
+        string idempotencyKey,
+        CancellationToken cancellationToken = default) => Task.FromResult<Payment?>(null);
+
+    /// <summary>
     /// Get a payment by transaction ID.
     /// </summary>
     /// <param name="transactionId">The provider transaction ID.</param>

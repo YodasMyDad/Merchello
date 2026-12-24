@@ -28,6 +28,11 @@ public class PreviewStoreConfigDiffMcpTool(IStoreConfigSyncService configSyncSer
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
         if (arguments.ValueKind != JsonValueKind.Object ||
             !arguments.TryGetProperty("snapshot", out var snapshotEl) ||
             snapshotEl.ValueKind != JsonValueKind.Object)

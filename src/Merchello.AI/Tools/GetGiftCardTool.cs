@@ -68,6 +68,7 @@ public sealed class GetGiftCardTool(
         return new
         {
             giftCardId = card.Id,
+            withheld = MerchelloAIToolResults.GetWithheldCustomerNote(canReadCustomerPii),
             maskedCode = MaskCode(card.Code),
             cardType = card.CardType.ToString(),
             status = card.Status.ToString(),

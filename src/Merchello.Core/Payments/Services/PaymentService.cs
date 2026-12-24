@@ -2760,6 +2760,24 @@ public class PaymentService(
         return payments;
     }
 
+    /// <inheritdoc />
+    public async Task<Payment?> GetRefundByIdempotencyKeyAsync(
+        Guid paymentId,
+        string idempotencyKey,
+        CancellationToken cancellationToken = default)
+    {
+        var key = PaymentIdempotencyKeyHelper.Normalize(idempotencyKey);
+        return key is null
+            ? null
+            : await QuerySinglePaymentAsync(
+                query => query
+                    .Include(p => p.Invoice)
+                    .Where(p => p.IdempotencyKey == key &&
+                                p.ParentPaymentId == paymentId &&
+                                (p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund)),
+                cancellationToken);
+    }
+
     private async Task<Payment?> GetPaymentByIdempotencyKeyAsync(
         string idempotencyKey,
         CancellationToken cancellationToken,

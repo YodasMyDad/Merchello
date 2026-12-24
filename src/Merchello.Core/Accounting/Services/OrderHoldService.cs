@@ -79,12 +79,20 @@ public class OrderHoldService(
             return result;
         }
 
+        var newStatus = parameters.NewStatus ?? hold.ReleaseStatus;
+        if (newStatus == OrderStatus.OnHold)
+        {
+            result.AddErrorMessage("A release needs a status other than On Hold.");
+            return result;
+        }
+
         // Once the status is saved, everything that waits for it must run, also when the browser has gone.
         var update = await invoiceService.UpdateOrderStatusAsync(
             new UpdateOrderStatusParameters
             {
                 OrderId = parameters.OrderId,
-                NewStatus = hold.ReleaseStatus,
+                NewStatus = newStatus,
+                Reason = parameters.PublicReason,
                 ExpectedCurrentStatus = OrderStatus.OnHold,
                 IsStillWanted = async (db, lockedOrder, ct) =>
                 {
@@ -94,7 +102,7 @@ public class OrderHoldService(
                     return current.ReleaseStatus == hold.ReleaseStatus && IsStillAsSeen(current, parameters);
                 },
                 StaffNote = CreateStaffNote(
-                    $"Hold released. The order is now {hold.ReleaseStatus.ToLabel()}. Reason: {reason}",
+                    $"Hold released. The order is now {newStatus.ToLabel()}. Reason: {reason}",
                     parameters.AuthorId,
                     parameters.AuthorName)
             },
@@ -104,8 +112,8 @@ public class OrderHoldService(
             return result;
         }
 
-        await FinishReleaseAsync(order, hold);
-        result.ResultObject = await GetStatusAsync(parameters.OrderId) ?? hold.ReleaseStatus;
+        await FinishReleaseAsync(order, hold, newStatus);
+        result.ResultObject = await GetStatusAsync(parameters.OrderId) ?? newStatus;
         return result;
     }
 
@@ -161,7 +169,7 @@ public class OrderHoldService(
     /// <summary>
     /// What a release does after the order has left its hold. The release itself stands, so a failure here is only logged.
     /// </summary>
-    private async Task FinishReleaseAsync(OrderState order, OrderHold hold)
+    private async Task FinishReleaseAsync(OrderState order, OrderHold hold, OrderStatus newStatus)
     {
         try
         {
@@ -176,7 +184,7 @@ public class OrderHoldService(
             }
 
             // Stock that arrived during the hold did not promote this order, and nothing else would until the next delivery.
-            if (hold.ReleaseStatus == OrderStatus.AwaitingStock && order.WarehouseId != Guid.Empty)
+            if (newStatus == OrderStatus.AwaitingStock && order.WarehouseId != Guid.Empty)
             {
                 await backorderPromotionService.PromoteAwaitingStockOrdersAsync(
                     Guid.Empty,

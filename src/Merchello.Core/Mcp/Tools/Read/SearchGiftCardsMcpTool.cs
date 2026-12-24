@@ -23,31 +23,30 @@ public class SearchGiftCardsMcpTool(IGiftCardService giftCardService) : IMcpTool
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
+        var canReadCustomers = McpCustomerDetails.CanRead(context);
         GiftCardStatus? status = null;
         var statusRaw = McpToolJsonHelper.GetOptionalString(arguments, "status");
         if (!string.IsNullOrWhiteSpace(statusRaw))
         {
-            if (!Enum.TryParse<GiftCardStatus>(statusRaw, ignoreCase: true, out var parsed))
-            {
-                return McpToolResult.Error("invalid_params", $"Unknown gift card status '{statusRaw}'.");
-            }
-            status = parsed;
+            status = Enum.Parse<GiftCardStatus>(statusRaw, ignoreCase: true);
         }
 
         GiftCardType? cardType = null;
         var typeRaw = McpToolJsonHelper.GetOptionalString(arguments, "cardType");
         if (!string.IsNullOrWhiteSpace(typeRaw))
         {
-            if (!Enum.TryParse<GiftCardType>(typeRaw, ignoreCase: true, out var parsedType))
-            {
-                return McpToolResult.Error("invalid_params", $"Unknown gift card type '{typeRaw}'.");
-            }
-            cardType = parsedType;
+            cardType = Enum.Parse<GiftCardType>(typeRaw, ignoreCase: true);
         }
 
         var result = await giftCardService.QueryGiftCardsAsync(new GiftCardQueryParameters
         {
             Search = McpToolJsonHelper.GetOptionalString(arguments, "search"),
+            CanSearchCustomerEmail = canReadCustomers,
             ExcludeSensitiveCodeSearch = true,
             Status = status,
             CardType = cardType,
@@ -63,6 +62,7 @@ public class SearchGiftCardsMcpTool(IGiftCardService giftCardService) : IMcpTool
             totalItems = result.TotalItems,
             totalPages = result.TotalPages,
             securityNote = "Full gift card codes and PINs are never exposed via MCP.",
+            withheld = McpCustomerDetails.GetWithheldNote(canReadCustomers),
             items = result.Items.Select(gc => new
             {
                 gc.Id,
@@ -75,7 +75,7 @@ public class SearchGiftCardsMcpTool(IGiftCardService giftCardService) : IMcpTool
                 gc.IsReloadable,
                 gc.PurchasedByCustomerId,
                 gc.IssuedToCustomerId,
-                gc.RecipientName,
+                recipientName = canReadCustomers ? gc.RecipientName : null,
                 maskedRecipientEmail = SearchCustomersMcpTool.MaskEmail(gc.RecipientEmail),
                 gc.BatchNumber,
                 gc.ActivationDate,

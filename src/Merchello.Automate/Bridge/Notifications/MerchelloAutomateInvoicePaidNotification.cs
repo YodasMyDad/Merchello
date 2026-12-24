@@ -5,6 +5,13 @@ public sealed class MerchelloAutomateInvoicePaidNotification : MerchelloAutomate
     public required Guid InvoiceId { get; init; }
     public string InvoiceNumber { get; init; } = string.Empty;
     public required Guid PaymentId { get; init; }
+
+    /// <summary>
+    /// The payment that completed the invoice's current total. It stays the same when more money arrives for an
+    /// invoice that is already paid, and changes when an added item is paid for later.
+    /// </summary>
+    public Guid SettlingPaymentId { get; init; }
+
     public string PaymentProviderAlias { get; init; } = string.Empty;
     public Guid? CustomerId { get; init; }
     public string? CustomerEmail { get; init; }

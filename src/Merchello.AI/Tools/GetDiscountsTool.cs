@@ -56,16 +56,9 @@ public sealed class GetDiscountsTool(
             scope.ServiceProvider,
             resolvedStore);
 
-        DiscountStatus? statusFilter = null;
-        if (!string.IsNullOrWhiteSpace(args.Status))
+        if (!MerchelloAIToolResults.TryParseFilter<DiscountStatus>(args.Status, "status", out var statusFilter, out var statusError))
         {
-            if (!Enum.TryParse<DiscountStatus>(args.Status, ignoreCase: true, out var parsedStatus))
-            {
-                return MerchelloAIToolResults.InvalidArgument(
-                    $"Invalid status '{args.Status}'. Valid values: Draft, Active, Scheduled, Expired, Disabled.");
-            }
-
-            statusFilter = parsedStatus;
+            return statusError;
         }
 
         var page = Math.Max(1, args.Page);

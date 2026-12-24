@@ -1663,6 +1663,7 @@ public class WarehouseService(
         int? effectiveReorderPoint = null;
         string? productName = null;
 
+        var appliedBefore = false;
         var stockLock = InventoryService.GetStockLock(productId, warehouseId);
         await stockLock.WaitAsync(cancellationToken);
         try
@@ -1684,6 +1685,12 @@ public class WarehouseService(
                 {
                     await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
+                        if (await IsMovementRecordedAsync(db, parameters.MovementId, cancellationToken))
+                        {
+                            appliedBefore = true;
+                            return false;
+                        }
+
                         // Validate product exists and get default status
                         var product = await db.Products
                             .FirstOrDefaultAsync(p => p.Id == productId, cancellationToken);
@@ -1743,6 +1750,7 @@ public class WarehouseService(
                             effectiveReorderPoint = productWarehouse.ReorderPoint;
 
                             db.InventoryMovements.Add(_movementFactory.Create(
+                                parameters.MovementId ?? GuidExtensions.NewSequentialGuid,
                                 productId,
                                 warehouseId,
                                 InventoryMovementType.ManualSet,
@@ -1785,10 +1793,13 @@ public class WarehouseService(
                             isTracked = productWarehouse.TrackStock;
                             effectiveReorderPoint = productWarehouse.ReorderPoint;
 
-                            if (oldStock != stock)
+                            // A request with its own ID is recorded even when it changes nothing: a repeat of it, after a
+                            // sale, would otherwise set the stock again.
+                            stockChanged = oldStock != stock;
+                            if (stockChanged || parameters.MovementId.HasValue)
                             {
-                                stockChanged = true;
                                 db.InventoryMovements.Add(_movementFactory.Create(
+                                    parameters.MovementId ?? GuidExtensions.NewSequentialGuid,
                                     productId,
                                     warehouseId,
                                     InventoryMovementType.ManualSet,
@@ -1858,6 +1869,13 @@ public class WarehouseService(
             stockLock.Release();
         }
 
+        if (appliedBefore)
+        {
+            result.ResultObject = true;
+            result.AddWarningMessage("The stock was already changed by an earlier attempt.");
+            return result;
+        }
+
         if (result.Success && stockChanged)
         {
             await notificationPublisher.PublishAsync(
@@ -1878,6 +1896,11 @@ public class WarehouseService(
 
         return result;
     }
+
+    private static Task<bool> IsMovementRecordedAsync(MerchelloDbContext db, Guid? movementId, CancellationToken cancellationToken) =>
+        movementId is { } id
+            ? db.InventoryMovements.AnyAsync(m => m.Id == id, cancellationToken)
+            : Task.FromResult(false);
 
     /// <summary>
     /// Adjusts stock level by a positive or negative amount.
@@ -1920,6 +1943,7 @@ public class WarehouseService(
         int? effectiveReorderPoint = null;
         string? productName = null;
 
+        var appliedBefore = false;
         var adjustStockLock = InventoryService.GetStockLock(parameters.ProductId, parameters.WarehouseId);
         await adjustStockLock.WaitAsync(cancellationToken);
         try
@@ -1941,6 +1965,12 @@ public class WarehouseService(
                 {
                     await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
+                        if (await IsMovementRecordedAsync(db, parameters.MovementId, cancellationToken))
+                        {
+                            appliedBefore = true;
+                            return false;
+                        }
+
                         var productWarehouse = await db.ProductWarehouses
                             .Include(pw => pw.Product)
                             .FirstOrDefaultAsync(
@@ -1981,6 +2011,7 @@ public class WarehouseService(
                         productName = productWarehouse.Product?.Name;
 
                         db.InventoryMovements.Add(_movementFactory.Create(
+                            parameters.MovementId ?? GuidExtensions.NewSequentialGuid,
                             parameters.ProductId,
                             parameters.WarehouseId,
                             InventoryMovementType.ManualAdjustment,
@@ -2055,6 +2086,13 @@ public class WarehouseService(
         finally
         {
             adjustStockLock.Release();
+        }
+
+        if (appliedBefore)
+        {
+            result.ResultObject = true;
+            result.AddWarningMessage("The stock was already changed by an earlier attempt.");
+            return result;
         }
 
         if (result.Success && result.ResultObject)

@@ -32,7 +32,12 @@ public sealed class RegenerateDownloadLinksAction(
             return err!;
         }
 
-        if (settings.NewExpiryDays.HasValue && settings.NewExpiryDays.Value <= 0)
+        if (!TryParseOptionalInt(settings.NewExpiryDays, nameof(settings.NewExpiryDays), out var newExpiryDays, out var expiryErr))
+        {
+            return expiryErr!;
+        }
+
+        if (newExpiryDays <= 0)
         {
             return FailValidation("NewExpiryDays must be greater than zero when provided.");
         }
@@ -46,7 +51,7 @@ public sealed class RegenerateDownloadLinksAction(
                 new RegenerateDownloadLinksParameters
                 {
                     InvoiceId = invoiceId,
-                    NewExpiryDays = settings.NewExpiryDays
+                    NewExpiryDays = newExpiryDays
                 },
                 cancellationToken);
 

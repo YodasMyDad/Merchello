@@ -100,7 +100,7 @@ public class GiftCardFactory
 
         return new GiftCard
         {
-            Id = GuidExtensions.NewSequentialGuid,
+            Id = parameters.RequestedId ?? GuidExtensions.NewSequentialGuid,
             Code = resolvedCode,
             Pin = null, // Never store plaintext PIN when PinHash is used
             PinHash = rawPin != null ? HashPin(rawPin) : null,

@@ -47,6 +47,7 @@ public sealed class IssueGiftCardAction(
             using var suppression = settings.SuppressReTrigger ? MerchelloAutomateRecursionContext.Suppress() : null;
             var result = await giftCardService.CreateGiftCardAsync(new CreateGiftCardParameters
             {
+                RequestedId = ResolveRecordId(context, "automate-gift-card"),
                 InitialBalance = settings.InitialBalance,
                 CurrencyCode = string.IsNullOrWhiteSpace(settings.CurrencyCode) ? null : settings.CurrencyCode.Trim().ToUpperInvariant(),
                 CardType = GiftCardType.Digital,
@@ -63,6 +64,8 @@ public sealed class IssueGiftCardAction(
             {
                 return FailFromCrudResult(context, result, "Failed to issue gift card.");
             }
+
+            LogWarnings(context, result);
 
             var card = result.ResultObject;
             var masked = string.IsNullOrEmpty(card.Code) || card.Code.Length <= 4 ? "****" : $"****-{card.Code[^4..]}";

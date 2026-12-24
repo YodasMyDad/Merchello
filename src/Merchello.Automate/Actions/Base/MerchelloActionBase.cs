@@ -1,3 +1,9 @@
+using System.Globalization;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using Merchello.Automate.Configuration;
+using Merchello.Automate.Execution;
 using Merchello.Automate.Security;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
@@ -13,6 +19,8 @@ using Merchello.Core.Warehouses.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Umbraco.Automate.Core.Actions;
+using Umbraco.Automate.Core.Settings;
+using Umbraco.Automate.Core.StepTypes;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Automate.Actions.Base;
@@ -25,11 +33,37 @@ namespace Merchello.Automate.Actions.Base;
 public abstract class MerchelloActionBase<TSettings, TOutput>(
     ActionInfrastructure infrastructure,
     IServiceScopeFactory serviceScopeFactory)
-    : ActionBase<TSettings, TOutput>(infrastructure)
+    : ActionBase<TSettings, TOutput>(infrastructure), IAction
     where TSettings : class, new()
     where TOutput : class
 {
     protected IServiceScopeFactory ServiceScopeFactory { get; } = serviceScopeFactory;
+
+    /// <summary>
+    /// Reads the stored settings, and refuses a reference to an empty configuration value: only a setting that the
+    /// merchant left blank means "everything". <see cref="EditableModelFieldAttribute.BindingMustResolve"/> asks the same
+    /// of a <c>${...}</c> binding. A text setting that may be empty does not have it.
+    /// </summary>
+    object? IStepType.ResolveSettings(Dictionary<string, object?> settings)
+    {
+        var resolved = ResolveSettings(settings);
+        if (resolved is null)
+        {
+            return null;
+        }
+
+        foreach (var (setting, stored) in EmptySettingReferences.Find(resolved, settings))
+        {
+            var field = setting.GetCustomAttribute<EditableModelFieldAttribute>();
+            if (field is not { SupportsBindings: true, BindingMustResolve: false })
+            {
+                throw new SettingsResolutionException(
+                    $"'{field?.Label ?? setting.Name}' refers to '{stored.Trim()}', which is empty. Fill in that value, or leave the setting blank.");
+            }
+        }
+
+        return resolved;
+    }
 
     protected static bool TryParseRequiredGuid(
         string? rawValue,
@@ -71,6 +105,130 @@ public abstract class MerchelloActionBase<TSettings, TOutput>(
         parsed = null;
         failure = FailValidation($"{fieldName} must be empty or a valid GUID.");
         return false;
+    }
+
+    /// <summary>
+    /// Reads a number from a text setting, after Umbraco Automate has resolved its bindings. The decimal separator
+    /// is a point. A thousands separator is refused, because "1,50" would otherwise be read as 150.
+    /// </summary>
+    protected static bool TryParseOptionalDecimal(
+        string? rawValue,
+        string fieldName,
+        out decimal? parsed,
+        out ActionResult? failure)
+    {
+        parsed = null;
+        failure = null;
+        if (string.IsNullOrWhiteSpace(rawValue))
+        {
+            return true;
+        }
+
+        if (decimal.TryParse(rawValue, NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
+        {
+            parsed = value;
+            return true;
+        }
+
+        failure = FailValidation($"{fieldName} must be a number such as 12.50, but was '{rawValue.Trim()}'.");
+        return false;
+    }
+
+    /// <summary>
+    /// Reads an amount of money where only a setting without a value means everything. An empty text is refused:
+    /// version 2.14.2 failed on it too, and the Automate screen saves no value for a field that is cleared.
+    /// </summary>
+    protected static bool TryParseAmountOrEverything(
+        string? rawValue,
+        string fieldName,
+        out decimal? parsed,
+        out ActionResult? failure)
+    {
+        if (rawValue is null || !string.IsNullOrWhiteSpace(rawValue))
+        {
+            return TryParseOptionalDecimal(rawValue, fieldName, out parsed, out failure);
+        }
+
+        parsed = null;
+        failure = FailValidation(
+            $"{fieldName} is stored as an empty text, which does not say how much. Enter an amount in Umbraco Automate and save it. For the full amount, enter a number, delete it again and save.");
+        return false;
+    }
+
+    protected static bool TryParseOptionalInt(
+        string? rawValue,
+        string fieldName,
+        out int? parsed,
+        out ActionResult? failure)
+    {
+        parsed = null;
+        if (!TryParseOptionalDecimal(rawValue, fieldName, out var number, out failure))
+        {
+            return false;
+        }
+
+        if (number is null)
+        {
+            return true;
+        }
+
+        if (number != decimal.Truncate(number.Value) || number is < int.MinValue or > int.MaxValue)
+        {
+            failure = FailValidation($"{fieldName} must be a whole number, but was '{rawValue!.Trim()}'.");
+            return false;
+        }
+
+        parsed = (int)number.Value;
+        return true;
+    }
+
+    /// <summary>
+    /// Reads an optional value by the names of <typeparamref name="TEnum"/>. Numbers are refused, because they can stand
+    /// for a value that does not exist.
+    /// </summary>
+    protected static bool TryParseOptionalEnum<TEnum>(
+        string? rawValue,
+        string fieldName,
+        out TEnum? parsed,
+        out ActionResult? errorResult)
+        where TEnum : struct, Enum
+    {
+        parsed = null;
+        errorResult = null;
+        if (string.IsNullOrWhiteSpace(rawValue))
+        {
+            return true;
+        }
+
+        var names = Enum.GetNames<TEnum>();
+        if (names.FirstOrDefault(n => n.Equals(rawValue.Trim(), StringComparison.OrdinalIgnoreCase)) is not { } name)
+        {
+            errorResult = FailValidation($"{fieldName} '{rawValue}' is not valid. Use one of: {string.Join(", ", names)}.");
+            return false;
+        }
+
+        parsed = Enum.Parse<TEnum>(name);
+        return true;
+    }
+
+    /// <summary>
+    /// Whether the merchant picked <paramref name="other"/> instead of the default. Fails for any other value, because the
+    /// default would then do something that nobody asked for. Blank stands for the default.
+    /// </summary>
+    protected static bool TryParseChoice(
+        string? rawValue,
+        string fieldName,
+        string defaultValue,
+        string other,
+        out bool isOther,
+        out ActionResult? failure)
+    {
+        var value = rawValue?.Trim();
+        isOther = string.Equals(value, other, StringComparison.OrdinalIgnoreCase);
+        failure = isOther || string.IsNullOrEmpty(value) || value.Equals(defaultValue, StringComparison.OrdinalIgnoreCase)
+            ? null
+            : FailValidation($"{fieldName} '{value}' is not valid. Use one of: {defaultValue}, {other}.");
+        return failure is null;
     }
 
     protected static bool TryParseTriStateBool(string? rawValue, out bool? parsed)
@@ -118,6 +276,17 @@ public abstract class MerchelloActionBase<TSettings, TOutput>(
         return ActionResult.Failed(new InvalidOperationException(combined), StepRunErrorCategory.Unknown);
     }
 
+    /// <summary>
+    /// Records what a service remarked on a success, for example that an earlier attempt had already done the work.
+    /// </summary>
+    protected static void LogWarnings<T>(ActionContext context, CrudResult<T> result)
+    {
+        foreach (var message in result.Messages.Where(m => m.ResultMessageType == ResultMessageType.Warning))
+        {
+            context.LogWarning(message.Message ?? string.Empty);
+        }
+    }
+
     protected static string FormatActorName(ActionContext context)
     {
         var automationName = context.ExecutionContext?.AutomationName;
@@ -125,6 +294,35 @@ public abstract class MerchelloActionBase<TSettings, TOutput>(
             ? $"Automate: {automationName}"
             : "Umbraco Automate";
     }
+
+    /// <summary>
+    /// Returns the idempotency key for work that must happen once for each time an automation asks for it.
+    /// A key that the merchant entered is used as it is. Otherwise the key names the run, the step and the loop
+    /// round, so that every round does its own work and a retry of one round does not repeat it.
+    /// </summary>
+    protected static string ResolveIdempotencyKey(ActionContext context, string? merchantKey, string prefix) =>
+        string.IsNullOrWhiteSpace(merchantKey)
+            ? $"{prefix}-{context.RunId:N}-{context.StepId:N}{AutomationLoopRound.Resolve(context)}"
+            : merchantKey.Trim();
+
+    /// <summary>
+    /// Returns the key that version 2.14.2 and earlier used for this step, when it can only stand for the current round
+    /// and differs from <see cref="ResolveIdempotencyKey"/>; otherwise null. Those versions used one key for all rounds.
+    /// </summary>
+    private protected static string? ResolveKeyOfEarlierVersions(ActionContext context, string? merchantKey, string prefix) =>
+        string.IsNullOrWhiteSpace(merchantKey) &&
+        AutomationLoopRound.IsOnlyVisit() &&
+        AutomationLoopRound.Resolve(context).Length > 0
+            ? $"{prefix}-{context.RunId:N}-{context.StepId:N}"
+            : null;
+
+    /// <summary>
+    /// Returns the ID for a record that an automation creates, made from the same run, step and round as
+    /// <see cref="ResolveIdempotencyKey"/>. When the site stopped after the record was saved, the retry asks for the
+    /// same ID, and the database cannot hold it twice.
+    /// </summary>
+    protected static Guid ResolveRecordId(ActionContext context, string prefix) =>
+        new(SHA256.HashData(Encoding.UTF8.GetBytes(ResolveIdempotencyKey(context, merchantKey: null, prefix))).AsSpan(0, 16));
 
     protected static Guid? GetActorUserId(ActionContext context)
     {

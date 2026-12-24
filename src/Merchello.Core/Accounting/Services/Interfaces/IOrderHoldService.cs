@@ -15,7 +15,8 @@ public interface IOrderHoldService
     Task<IReadOnlyList<OrderHold>> GetHoldsAsync(Guid invoiceId, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Ends a hold. The order goes to <see cref="OrderHold.ReleaseStatus"/>, and everything that waited for it starts once.
+    /// Ends a hold. The order goes to <see cref="OrderHold.ReleaseStatus"/>, or to the status that the caller names, and
+    /// everything that waited for it starts once.
     /// </summary>
     /// <returns>
     /// The order's status afterwards. A warning without a result means that nothing was changed, because somebody else

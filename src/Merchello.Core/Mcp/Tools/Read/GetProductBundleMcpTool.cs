@@ -27,6 +27,11 @@ public class GetProductBundleMcpTool(
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
         var productId = McpToolJsonHelper.GetOptionalGuid(arguments, "productId");
         if (!productId.HasValue)
         {

@@ -379,9 +379,8 @@ public partial class CustomOrderStatusService(
                         OrderId = orderSnapshot.Id,
                         NewStatus = targetStatus.MappedOrderStatus,
                         HoldDetails = new OrderHoldDetails(
-                            string.IsNullOrWhiteSpace(parameters.Reason)
-                                ? $"Custom status assigned: {targetStatus.Name}"
-                                : parameters.Reason,
+                            new[] { parameters.StaffReason, parameters.Reason }.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r))
+                                ?? $"Custom status assigned: {targetStatus.Name}",
                             StaffName: null),
                         // Placing a hold is always safe. Any other change must not end one that was placed just now.
                         ExpectedCurrentStatus = targetStatus.MappedOrderStatus == OrderStatus.OnHold
@@ -463,7 +462,10 @@ public partial class CustomOrderStatusService(
         try
         {
             await notificationPublisher.PublishAsync(
-                new OrderCustomStatusChangedNotification(updatedOrder, previousStatus, targetStatus, parameters.Reason),
+                new OrderCustomStatusChangedNotification(updatedOrder, previousStatus, targetStatus, parameters.Reason)
+                {
+                    StaffReason = parameters.StaffReason
+                },
                 ct);
 
             if (coreStatusChangedLocally)

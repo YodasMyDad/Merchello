@@ -134,9 +134,11 @@ Every MCP call is authorized through the **live intersection** of the credential
 | `providers:read` / `providers:stage` | Read / Stage | `Settings.Read` or `Providers.Manage` / `Providers.Manage` | Inspect payment, shipping, tax, fulfilment, exchange-rate, address-lookup, and search providers (masked secrets), checkout preview; stage zero-secret handoffs & safe test-mode payment/webhook diagnostics |
 | `catalog:read` / `catalog:stage` | Read / Stage | `Catalog.Read` / `Catalog.Write` | Products, bundles, stock alerts, types, collections, filters, feeds, languages & translations, price lists, DataSync runs; stage imports, patch/auto-fix uncommitted sessions, stage catalog/taxonomy/translation/bundle/price-list edits |
 | `discounts:read` / `discounts:stage` | Read / Stage | `Discounts.Read` / `Discounts.Write` | List or stage discounts and upsell rules |
-| `orders:read` / `orders:stage` | Read / Stage | `Orders.Read` / `Orders.Write` *(+ `Orders.Fulfil` for release)* | PII-minimized orders, abandoned checkouts, draft orders, subscriptions, and masked gift cards; stage manual orders, draft orders/quotes, gift card issuance, notes, paid Supplier Direct releases |
-| `customers:read` | Read | `Customers.Read` | PII-minimized customers and segments (no bulk exports) |
+| `orders:read` / `orders:stage` | Read / Stage | `Orders.Read` / `Orders.Write` *(+ `Orders.Fulfil` for release)* | PII-minimized orders, abandoned checkouts, draft orders, subscriptions, and masked gift cards *(customer names, and searching by them, also need `customers:read` with `Customers.Read`; without it the tool or the order resource says so in `withheld`)*; stage manual orders, draft orders/quotes, gift card issuance, notes, paid Supplier Direct releases |
+| `customers:read` | Read | `Customers.Read` | PII-minimized customers and segments (no bulk exports) *(the number of orders also needs `orders:read` with `Orders.Read`)* |
 | `analytics:read` | Read | `Reports.Read` | Dashboard KPIs, sales analytics, and subscription MRR metrics |
+
+`Customers.Read` covers customer records. Notes that staff wrote on orders, draft orders, and returns are shown as they are, also when they contain a name. A number that needs a permission you do not have is empty, and `withheld` says which permission it needs.
 
 ## Catalog: 91 Tools, 9 Resources, 5 Resource Templates & 11 Guided Prompts
 

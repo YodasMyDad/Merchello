@@ -24,6 +24,11 @@ public class GetDataSyncSessionGridMcpTool(IDataSyncService dataSyncService) : I
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
         var sessionId = McpToolJsonHelper.GetOptionalGuid(arguments, "sessionId");
         if (!sessionId.HasValue)
         {

@@ -46,7 +46,7 @@ public sealed class OrderStatusChangedTrigger(TriggerInfrastructure infrastructu
             notification.OrderId,
             notification.OldStatus,
             notification.NewStatus,
-            notification.DateUpdatedUtc);
+            notification.EventId);
     }
 
     protected override bool CanHandle(OrderStatusChangedTriggerOutput output, OrderStatusChangedTriggerSettings? settings)

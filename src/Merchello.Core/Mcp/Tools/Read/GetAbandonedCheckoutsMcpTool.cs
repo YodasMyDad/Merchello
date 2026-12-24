@@ -23,6 +23,12 @@ public class GetAbandonedCheckoutsMcpTool(IAbandonedCheckoutService abandonedChe
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
+        var canReadCustomers = McpCustomerDetails.CanRead(context);
         AbandonedCheckoutStatus? status = null;
         var statusStr = McpToolJsonHelper.GetOptionalString(arguments, "status");
         if (!string.IsNullOrWhiteSpace(statusStr) && Enum.TryParse<AbandonedCheckoutStatus>(statusStr, true, out var parsed))
@@ -43,11 +49,12 @@ public class GetAbandonedCheckoutsMcpTool(IAbandonedCheckoutService abandonedChe
             page.PageSize,
             page.TotalItems,
             page.TotalPages,
+            withheld = McpCustomerDetails.GetWithheldNote(canReadCustomers),
             items = page.Items.Select(x => new
             {
                 x.Id,
                 status = x.Status.ToString(),
-                x.CustomerName,
+                customerName = canReadCustomers ? x.CustomerName : null,
                 x.BasketTotal,
                 x.CurrencyCode,
                 x.ItemCount,

@@ -15,6 +15,11 @@ public class AssignCustomOrderStatusParameters
     public string? Reason { get; init; }
 
     /// <summary>
+    /// Why, for the timeline only. Unlike <see cref="Reason"/> it is not sent to webhooks, emails or automations.
+    /// </summary>
+    public string? StaffReason { get; init; }
+
+    /// <summary>
     /// Also changes the order status to the one the custom status stands for. An order on hold keeps its hold and only
     /// gets the label, unless the custom status stands for <see cref="OrderStatus.Cancelled"/>.
     /// </summary>

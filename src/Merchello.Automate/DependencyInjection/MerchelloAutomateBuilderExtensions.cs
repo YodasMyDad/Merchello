@@ -1,5 +1,6 @@
 using Merchello.Automate.Bridge;
 using Merchello.Automate.Configuration;
+using Merchello.Automate.Execution;
 using Merchello.Automate.Security;
 using Merchello.Core.DigitalProducts.Notifications;
 using Merchello.Core.ExchangeRates.Notifications;
@@ -49,6 +50,8 @@ public static class MerchelloAutomateBuilderExtensions
 
         builder.AutomateActionMiddleware()
             .Append<MerchelloAutomateAuthorizationMiddleware>();
+
+        builder.Services.AddWorkflowStepMiddleware<AutomationLoopRoundStepMiddleware>();
 
         builder.AutomateTriggerDispatchAuthorizers()
             .Add<MerchelloTriggerDispatchAuthorizer>();

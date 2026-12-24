@@ -52,6 +52,12 @@ public sealed class GetProvidersOverviewTool(
 
         var inspector = scope.ServiceProvider.GetRequiredService<IMcpProviderInspectorService>();
         var category = string.IsNullOrWhiteSpace(args.Category) ? "all" : args.Category.Trim();
+        if (!Categories.Contains(category, StringComparer.OrdinalIgnoreCase) &&
+            !CategorySpellings.Contains(category, StringComparer.OrdinalIgnoreCase))
+        {
+            return MerchelloAIToolResults.InvalidArgument(
+                $"Invalid category '{args.Category}'. Valid values: {string.Join(", ", Categories)}.");
+        }
 
         var available = await inspector.ListAvailableProvidersAsync(category, cancellationToken);
         var configured = await inspector.ListConfiguredProvidersAsync(category, cancellationToken);
@@ -68,6 +74,18 @@ public sealed class GetProvidersOverviewTool(
             configured = sanitizedConfigured
         };
     }
+
+    private static readonly string[] Categories =
+        ["all", "payment", "shipping", "tax", "fulfilment", "exchange-rate", "address-lookup", "search"];
+
+    /// <summary>
+    /// Other spellings that <see cref="IMcpProviderInspectorService"/> understands.
+    /// </summary>
+    private static readonly string[] CategorySpellings =
+    [
+        "payments", "fulfillment", "exchangerate", "exchange_rate", "exchange-rates",
+        "addresslookup", "address_lookup", "search-providers", "search_provider"
+    ];
 
     private static readonly HashSet<string> ConfiguredProviderUntrustedKeys = new(
         ["displayName", "name", "description"],

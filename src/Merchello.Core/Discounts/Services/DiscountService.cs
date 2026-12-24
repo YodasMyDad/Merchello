@@ -423,12 +423,22 @@ public class DiscountService(
             return result;
         }
 
+        Discount? createdBefore = null;
         try
         {
             using (var scope = efCoreScopeProvider.CreateScope())
             {
                 await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
+                    if (parameters.RequestedId.HasValue)
+                    {
+                        createdBefore = await db.Discounts.AsNoTracking().FirstOrDefaultAsync(d => d.Id == discount.Id, ct);
+                        if (createdBefore != null)
+                        {
+                            return false;
+                        }
+                    }
+
                     discount.StoreId ??= storeContext?.GetStampStoreId();
                     db.Discounts.Add(discount);
                     await db.SaveChangesAsync(ct);
@@ -441,6 +451,13 @@ public class DiscountService(
         catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
         {
             result.AddErrorMessage($"Discount code '{discount.Code}' is already in use.");
+            return result;
+        }
+
+        if (createdBefore != null)
+        {
+            result.ResultObject = createdBefore;
+            result.AddWarningMessage("This discount was already created by an earlier attempt.");
             return result;
         }
 

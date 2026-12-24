@@ -235,6 +235,39 @@ public class OrderHoldServiceTests : IClassFixture<ServiceTestFixture>
         (await LoadOrderAsync()).Status.ShouldBe(OrderStatus.ReadyToFulfill);
     }
 
+    [Fact]
+    public async Task Release_ToAStatusTheCallerNames_KeepsTheStaffReasonInside()
+    {
+        await SeedAsync();
+        await PlaceAsync();
+        var hold = await GetHoldAsync();
+        ReleaseOrderHoldParameters To(OrderStatus status) => new()
+        {
+            OrderId = _orderId,
+            HoldVersion = hold.Version,
+            AcknowledgedWarnings = hold.Warnings,
+            NewStatus = status,
+            Reason = "Buyer called back",
+            PublicReason = "We are packing it now"
+        };
+
+        AssertRefusedWithoutChange(await _holds.ReleaseAsync(To(OrderStatus.OnHold)));
+        (await LoadOrderAsync()).Status.ShouldBe(OrderStatus.OnHold);
+
+        var publisher = new RecordingNotificationPublisher(_fixture.GetService<IMerchelloNotificationPublisher>());
+        (await CreateService(publisher).ReleaseAsync(To(OrderStatus.Processing))).ResultObject.ShouldBe(OrderStatus.Processing);
+
+        _fixture.DbContext.ChangeTracker.Clear();
+        (await LoadOrderAsync()).Status.ShouldBe(OrderStatus.Processing);
+        publisher.Published.OfType<OrderStatusChangedNotification>().Single().Reason.ShouldBe("We are packing it now");
+    }
+
+    private static void AssertRefusedWithoutChange(CrudResult<OrderStatus?> result)
+    {
+        result.Success.ShouldBeFalse();
+        result.ResultObject.ShouldBeNull();
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("   ")]

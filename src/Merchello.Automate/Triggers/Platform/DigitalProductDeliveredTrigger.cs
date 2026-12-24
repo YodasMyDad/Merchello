@@ -35,7 +35,7 @@ public sealed class DigitalProductDeliveredTrigger(TriggerInfrastructure infrast
             DeliveredAtUtc = notification.DeliveredAtUtc
         };
 
-        yield return CreateTriggerEvent(notification, output, notification.InvoiceId, notification.LinkCount, notification.DeliveredAtUtc);
+        yield return CreateTriggerEvent(notification, output, notification.InvoiceId, notification.LinkCount, notification.EventId);
     }
 
     protected override bool CanHandle(

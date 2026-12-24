@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 using Merchello.Automate.Configuration;
 using Umbraco.Automate.Core.Settings;
 
@@ -17,10 +18,13 @@ public sealed class CapturePaymentActionSettings
 
     [Field(
         Label = "Amount (Optional)",
-        Description = "Optional partial capture amount in the invoice's currency. Leave blank to capture the full authorized amount.",
+        Description = "Optional partial capture amount in the invoice's currency, for example 12.50 or a ${...} binding. Leave blank to capture the full authorized amount.",
+        EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.Decimal,
         SupportsBindings = true,
+        BindingMustResolve = true,
         SortOrder = 2)]
-    public decimal? Amount { get; set; }
+    [JsonConverter(typeof(NumberTextJsonConverter))]
+    public string? Amount { get; set; }
 
     [Field(
         Label = "Manual Capture (Offline)",
@@ -30,9 +34,10 @@ public sealed class CapturePaymentActionSettings
 
     [Field(
         Label = "Idempotency Key (Optional)",
-        Description = "Optional explicit idempotency key. When omitted, a deterministic key derived from the automation run and step ID is used.",
+        Description = "Leave blank to capture once for each run and each loop round, however often the step is retried. If you enter a key inside a loop, bind a different value for each round: a capture with a key that was used before does not happen again.",
         Group = "Advanced",
         SupportsBindings = true,
+        BindingMustResolve = true,
         SortOrder = 10)]
     public string? IdempotencyKey { get; set; }
 }

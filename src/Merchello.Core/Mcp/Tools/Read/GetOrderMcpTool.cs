@@ -51,6 +51,7 @@ public class GetOrderMcpTool(
             StoreCurrencyCode = invoice.StoreCurrencyCode
         });
 
+        var canReadCustomers = McpCustomerDetails.CanRead(context);
         return McpToolResult.Ok(new
         {
             invoiceId = invoice.Id,
@@ -59,7 +60,8 @@ public class GetOrderMcpTool(
             dueDateUtc = invoice.DueDate,
             isCancelled = invoice.IsCancelled,
             customerId = invoice.CustomerId,
-            customerName = invoice.BillingAddress?.Name,
+            customerName = canReadCustomers ? invoice.BillingAddress?.Name : null,
+            withheld = McpCustomerDetails.GetWithheldNote(canReadCustomers),
             billingCountryCode = invoice.BillingAddress?.CountryCode,
             shippingCountryCode = invoice.ShippingAddress?.CountryCode,
             shippingRegionCode = invoice.ShippingAddress?.CountyState?.RegionCode,

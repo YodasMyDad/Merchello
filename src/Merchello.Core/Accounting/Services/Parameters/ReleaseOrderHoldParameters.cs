@@ -28,6 +28,17 @@ public class ReleaseOrderHoldParameters
     public required string Reason { get; init; }
 
     /// <summary>
+    /// The status to give the order instead of <see cref="OrderHold.ReleaseStatus"/>.
+    /// </summary>
+    public OrderStatus? NewStatus { get; init; }
+
+    /// <summary>
+    /// Optional reason for the new status that may leave the Backoffice: customers can get it by email, and suppliers,
+    /// fulfilment providers and webhooks receive it. <see cref="Reason"/> never does.
+    /// </summary>
+    public string? PublicReason { get; init; }
+
+    /// <summary>
     /// The user who releases the order.
     /// </summary>
     public Guid? AuthorId { get; init; }

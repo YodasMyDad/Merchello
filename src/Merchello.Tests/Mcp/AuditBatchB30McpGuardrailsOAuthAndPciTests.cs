@@ -275,7 +275,7 @@ public class AuditBatchB30McpGuardrailsOAuthAndPciTests : IClassFixture<ServiceT
             res.Text!.ShouldNotContain("store-b-vip-customers.csv");
         }
 
-        // 2. GetDataSyncOverviewMcpTool MUST zero/omit Customer & Order counts and runs when caller holds Catalog.Read only
+        // 2. GetDataSyncOverviewMcpTool MUST leave Customer & Order counts empty and omit their runs and runs when caller holds Catalog.Read only
         var dataSyncMock = new Mock<IDataSyncService>();
         dataSyncMock.Setup(s => s.GetOverviewAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new DataSyncMigrationOverviewDto
         {
@@ -299,15 +299,18 @@ public class AuditBatchB30McpGuardrailsOAuthAndPciTests : IClassFixture<ServiceT
         var toolRes = await overviewTool.ExecuteAsync(catalogOnlyExecCtx, JsonDocument.Parse("{}").RootElement);
 
         toolRes.IsError.ShouldBeFalse();
-        var filtered = toolRes.Data.ShouldBeOfType<DataSyncMigrationOverviewDto>();
-        filtered.ProductRootCount.ShouldBe(12);
-        filtered.CustomerCount.ShouldBe(0);
-        filtered.CustomerAddressCount.ShouldBe(0);
-        filtered.TotalInvoiceCount.ShouldBe(0);
-        filtered.ImportedInvoiceCount.ShouldBe(0);
-        filtered.ActiveRun.ShouldBeNull();
-        filtered.RecentRuns.Count.ShouldBe(1);
-        filtered.RecentRuns[0].EntityType.ShouldBe(DataSyncEntityType.Products);
+        var filtered = JsonSerializer.SerializeToElement(toolRes.Data);
+        filtered.GetProperty("ProductRootCount").GetInt32().ShouldBe(12);
+        // Empty, because a zero would tell the assistant that the store has no customers and orders
+        foreach (var name in new[] { "CustomerCount", "CustomerAddressCount", "TotalInvoiceCount", "ImportedInvoiceCount", "ActiveRun" })
+        {
+            filtered.GetProperty(name).ValueKind.ShouldBe(JsonValueKind.Null, name);
+        }
+
+        filtered.GetProperty("withheld").GetString()!.ShouldContain(MerchelloPermissions.Customers.Read);
+        filtered.GetProperty("withheld").GetString()!.ShouldContain(MerchelloPermissions.Orders.Read);
+        filtered.GetProperty("RecentRuns").Deserialize<List<DataSyncRunDto>>()!
+            .ShouldHaveSingleItem().EntityType.ShouldBe(DataSyncEntityType.Products);
     }
 
     [Fact]

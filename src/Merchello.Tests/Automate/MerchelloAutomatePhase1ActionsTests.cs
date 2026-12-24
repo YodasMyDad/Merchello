@@ -235,11 +235,13 @@ public class MerchelloAutomatePhase1ActionsTests
 
         var invoiceService = new Mock<IInvoiceService>();
         invoiceService.Setup(s => s.GetOrderWithDetailsAsync(order.Id, It.IsAny<CancellationToken>())).ReturnsAsync(order);
-        invoiceService.Setup(s => s.UpdateOrderStatusAsync(It.IsAny<UpdateOrderStatusParameters>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new CrudResult<bool> { ResultObject = true });
+        var holdService = new Mock<IOrderHoldService>();
+        holdService.Setup(s => s.PlaceAsync(It.IsAny<PlaceOrderHoldParameters>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CrudResult<OrderStatus?> { ResultObject = OrderStatus.OnHold });
 
         var result = await ActionTestHarness.For<UpdateOrderStatusAction>()
             .WithService(invoiceService.Object)
+            .WithService(holdService.Object)
             .WithSettings(new UpdateOrderStatusActionSettings
             {
                 OrderId = order.Id.ToString(),
@@ -250,9 +252,9 @@ public class MerchelloAutomatePhase1ActionsTests
 
         result.Status.ShouldBe(ActionResultStatus.Success);
         result.OutputData.ShouldBeOfType<UpdateOrderStatusActionOutput>().Changed.ShouldBeTrue();
-        invoiceService.Verify(
-            s => s.UpdateOrderStatusAsync(
-                It.Is<UpdateOrderStatusParameters>(p => p.OrderId == order.Id && p.NewStatus == OrderStatus.OnHold && p.Reason == "Fraud check"),
+        holdService.Verify(
+            s => s.PlaceAsync(
+                It.Is<PlaceOrderHoldParameters>(p => p.OrderId == order.Id && p.Reason == "Fraud check"),
                 It.IsAny<CancellationToken>()),
             Times.Once);
     }
@@ -336,7 +338,7 @@ public class MerchelloAutomatePhase1ActionsTests
                 Name = "Abandoned Cart Win-Back",
                 CodePrefix = "winback-",
                 ValueType = "Percentage",
-                Value = 15m,
+                Value = "15",
                 ExpiresInHours = 48
             })
             .ExecuteAsync();
@@ -398,7 +400,7 @@ public class MerchelloAutomatePhase1ActionsTests
                 ProductId = productId.ToString(),
                 WarehouseId = warehouseId.ToString(),
                 Mode = "AdjustDelta",
-                Quantity = 10,
+                Quantity = "10",
                 Reason = "Restock received"
             })
             .ExecuteAsync();

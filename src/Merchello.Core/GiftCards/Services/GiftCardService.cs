@@ -79,6 +79,8 @@ public class GiftCardService(
         return hasActive;
     }
 
+    private const string IssuedBeforeMessage = "This gift card was already issued by an earlier attempt. Check that the recipient got the email.";
+
     public async Task<CrudResult<GiftCard>> CreateGiftCardAsync(
         CreateGiftCardParameters parameters,
         CancellationToken cancellationToken = default)
@@ -147,6 +149,14 @@ public class GiftCardService(
                             return false;
                         }
                     }
+                }
+
+                if (parameters.RequestedId.HasValue &&
+                    await db.GiftCards.AsNoTracking().FirstOrDefaultAsync(g => g.Id == card.Id, cancellationToken) is { } issuedBefore)
+                {
+                    result.ResultObject = issuedBefore;
+                    result.AddWarningMessage(IssuedBeforeMessage);
+                    return false;
                 }
 
                 if (card.SourceInvoiceId.HasValue &&
@@ -235,6 +245,13 @@ public class GiftCardService(
                     result.ResultObject = concurrentReturnCard;
                     return result;
                 }
+            }
+
+            if (parameters.RequestedId.HasValue && await GetGiftCardAsync(card.Id, cancellationToken) is { } issuedMeanwhile)
+            {
+                result.ResultObject = issuedMeanwhile;
+                result.AddWarningMessage(IssuedBeforeMessage);
+                return result;
             }
 
             if (card.SourceInvoiceId.HasValue &&

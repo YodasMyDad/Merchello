@@ -177,6 +177,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             await PublishBridgedAsync(
                 new MerchelloAutomateOrderStatusChangedNotification
                 {
+                    EventId = BridgedEventId.For(notification),
                     OrderId = order.Id,
                     InvoiceId = order.InvoiceId,
                     InvoiceNumber = invoice?.InvoiceNumber ?? string.Empty,
@@ -223,6 +224,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             await PublishBridgedAsync(
                 new MerchelloAutomateOrderCustomStatusChangedNotification
                 {
+                    EventId = BridgedEventId.For(notification),
                     OrderId = order.Id,
                     InvoiceId = order.InvoiceId,
                     InvoiceNumber = invoice?.InvoiceNumber ?? string.Empty,
@@ -348,6 +350,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     InvoiceId = payment.InvoiceId,
                     InvoiceNumber = invoice?.InvoiceNumber ?? string.Empty,
                     PaymentId = payment.Id,
+                    SettlingPaymentId = await ResolveSettlingPaymentIdAsync(paymentService, invoice, payment, cancellationToken),
                     PaymentProviderAlias = payment.PaymentProviderAlias ?? string.Empty,
                     CustomerId = invoice is not null && invoice.CustomerId != Guid.Empty ? invoice.CustomerId : null,
                     CustomerEmail = customerEmail,
@@ -372,6 +375,46 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
         }
     }
 
+    /// <summary>
+    /// Finds the payment that completed the invoice's current total, by adding up its payments in the order in which
+    /// they were made. Two part payments that are handled late therefore name the same one, and so does an extra
+    /// payment for an invoice that is already paid.
+    /// </summary>
+    private static async Task<Guid> ResolveSettlingPaymentIdAsync(
+        IPaymentService? paymentService,
+        Invoice? invoice,
+        Payment payment,
+        CancellationToken cancellationToken)
+    {
+        if (paymentService is null || invoice is null)
+        {
+            return payment.Id;
+        }
+
+        var payments = (await paymentService.GetPaymentsForInvoiceAsync(invoice.Id, cancellationToken))
+            .Where(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment)
+            .OrderBy(p => p.DateCreated)
+            .ThenBy(p => p.Id)
+            .ToList();
+
+        for (var count = 1; count <= payments.Count; count++)
+        {
+            var status = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+            {
+                Payments = payments.Take(count),
+                InvoiceTotal = invoice.Total,
+                CurrencyCode = invoice.CurrencyCode
+            }).Status;
+
+            if (status == InvoicePaymentStatus.Paid)
+            {
+                return payments[count - 1].Id;
+            }
+        }
+
+        return payment.Id;
+    }
+
     public async Task HandleAsync(InvoiceCancelledNotification notification, CancellationToken cancellationToken)
     {
         try
@@ -389,6 +432,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             await PublishBridgedAsync(
                 new MerchelloAutomateInvoiceCancelledNotification
                 {
+                    EventId = BridgedEventId.For(notification),
                     InvoiceId = invoice.Id,
                     InvoiceNumber = invoice.InvoiceNumber,
                     Reason = notification.Reason,
@@ -519,6 +563,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             await PublishBridgedAsync(
                 new MerchelloAutomatePaymentFailedNotification
                 {
+                    EventId = BridgedEventId.For(notification),
                     InvoiceId = notification.InvoiceId,
                     InvoiceNumber = invoice?.InvoiceNumber,
                     ProviderAlias = notification.ProviderAlias,
@@ -614,6 +659,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             await PublishBridgedAsync(
                 new MerchelloAutomateShipmentStatusChangedNotification
                 {
+                    EventId = BridgedEventId.For(notification),
                     ShipmentId = shipment.Id,
                     OrderId = shipment.OrderId,
                     InvoiceId = invoice?.Id ?? order?.InvoiceId,
@@ -655,6 +701,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             await PublishBridgedAsync(
                 new MerchelloAutomateFulfilmentSubmissionFailedNotification
                 {
+                    EventId = BridgedEventId.For(notification),
                     OrderId = order.Id,
                     InvoiceId = order.InvoiceId,
                     InvoiceNumber = invoice?.InvoiceNumber ?? string.Empty,
@@ -697,6 +744,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             await PublishForCatalogOrWarehouseStoresAsync(
                 () => new MerchelloAutomateLowStockNotification
                 {
+                    EventId = BridgedEventId.For(notification),
                     ProductId = notification.ProductId,
                     ProductRootId = product?.ProductRootId,
                     Sku = product?.Sku,
@@ -937,6 +985,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             await PublishForCatalogOrWarehouseStoresAsync(
                 () => new MerchelloAutomateStockAdjustedNotification
                 {
+                    EventId = BridgedEventId.For(notification),
                     ProductId = notification.ProductId,
                     ProductRootId = product?.ProductRootId,
                     Sku = product?.Sku,
@@ -1031,6 +1080,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             await PublishForCatalogOrWarehouseStoresAsync(
                 () => new MerchelloAutomateProductSavedNotification
                 {
+                    EventId = BridgedEventId.For(notification),
                     ProductRootId = root.Id,
                     RootName = root.RootName,
                     RootUrl = root.RootUrl,
@@ -1076,6 +1126,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             await PublishBridgedAsync(
                 new MerchelloAutomateCustomerUpdatedNotification
                 {
+                    EventId = BridgedEventId.For(notification),
                     CustomerId = customer.Id,
                     Email = customer.Email,
                     FirstName = customer.FirstName,
@@ -1224,6 +1275,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             await PublishBridgedAsync(
                 new MerchelloAutomateDiscountCodeAppliedNotification
                 {
+                    EventId = BridgedEventId.For(notification),
                     BasketId = basket.Id,
                     DiscountId = discount.Id,
                     DiscountName = discount.Name,
@@ -1262,6 +1314,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             await PublishBridgedAsync(
                 new MerchelloAutomateDiscountStatusChangedNotification
                 {
+                    EventId = BridgedEventId.For(notification),
                     DiscountId = discount.Id,
                     DiscountName = discount.Name,
                     DiscountCode = discount.Code,
@@ -1440,6 +1493,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             await PublishBridgedAsync(
                 new MerchelloAutomateDigitalProductDeliveredNotification
                 {
+                    EventId = BridgedEventId.For(notification),
                     InvoiceId = invoice.Id,
                     InvoiceNumber = invoice.InvoiceNumber,
                     CustomerId = invoice.CustomerId != Guid.Empty ? invoice.CustomerId : null,
@@ -1474,6 +1528,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             await PublishBridgedAsync(
                 new MerchelloAutomateExchangeRateFetchFailedNotification
                 {
+                    EventId = BridgedEventId.For(notification),
                     ProviderAlias = notification.ProviderAlias,
                     BaseCurrency = notification.BaseCurrency,
                     ErrorMessage = notification.ErrorMessage,

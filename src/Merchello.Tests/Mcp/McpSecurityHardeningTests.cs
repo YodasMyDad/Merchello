@@ -980,7 +980,7 @@ public class McpSecurityHardeningTests : IClassFixture<ServiceTestFixture>
         rawCode.Length.ShouldBeGreaterThanOrEqualTo(6);
 
         var tool = new SearchGiftCardsMcpTool(giftCardService);
-        var execCtx = new McpToolExecutionContext
+        McpToolExecutionContext CreateGiftCardContext(string[] scopes, string[] permissions) => new()
         {
             Auth = new AuthenticatedMcpContext
             {
@@ -989,14 +989,18 @@ public class McpSecurityHardeningTests : IClassFixture<ServiceTestFixture>
                 CredentialPrefix = "mch_live_gc",
                 UserKey = Guid.NewGuid(),
                 UserName = "admin",
-                GrantedScopes = new HashSet<string>([McpScopes.McpRead, McpScopes.OrdersRead], StringComparer.OrdinalIgnoreCase),
-                EffectiveScopes = new HashSet<string>([McpScopes.McpRead, McpScopes.OrdersRead], StringComparer.OrdinalIgnoreCase),
-                EffectivePermissions = new HashSet<string>([MerchelloPermissions.Orders.Read], StringComparer.OrdinalIgnoreCase),
+                GrantedScopes = new HashSet<string>(scopes, StringComparer.OrdinalIgnoreCase),
+                EffectiveScopes = new HashSet<string>(scopes, StringComparer.OrdinalIgnoreCase),
+                EffectivePermissions = new HashSet<string>(permissions, StringComparer.OrdinalIgnoreCase),
                 AllowWriteProposals = false
             },
             BaseUrl = "https://shop.example.com",
             RequestId = "gc-oracle"
         };
+
+        var execCtx = CreateGiftCardContext(
+            [McpScopes.McpRead, McpScopes.OrdersRead, McpScopes.CustomersRead],
+            [MerchelloPermissions.Orders.Read, MerchelloPermissions.Customers.Read]);
 
         // Searching by raw gift card code prefix/substring MUST NOT match!
         var codePrefixSearch = await tool.ExecuteAsync(execCtx, JsonDocument.Parse($$"""{"search":"{{rawCode[..6]}}"}""").RootElement);
@@ -1023,6 +1027,14 @@ public class McpSecurityHardeningTests : IClassFixture<ServiceTestFixture>
         }
         nameJson.ShouldNotContain(rawCode);
         nameJson.ShouldNotContain("secret.oracle@example.com");
+
+        // Without permission to view customers, a name search MUST NOT confirm who has a gift card
+        var ordersOnlyCtx = CreateGiftCardContext([McpScopes.OrdersRead], [MerchelloPermissions.Orders.Read]);
+        var hiddenNameSearch = await tool.ExecuteAsync(ordersOnlyCtx, JsonDocument.Parse("""{"search":"Jane Oracle"}""").RootElement);
+        using (var doc = JsonDocument.Parse(JsonSerializer.Serialize(hiddenNameSearch.Data)))
+        {
+            doc.RootElement.GetProperty("totalItems").GetInt32().ShouldBe(0);
+        }
 
         var batchSearch = await tool.ExecuteAsync(execCtx, JsonDocument.Parse("""{"search":"BATCH-ORACLE-99"}""").RootElement);
         using (var doc = JsonDocument.Parse(JsonSerializer.Serialize(batchSearch.Data)))

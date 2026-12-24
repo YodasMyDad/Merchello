@@ -51,7 +51,7 @@ public sealed class OrderCustomStatusChangedTrigger(TriggerInfrastructure infras
             notification.OrderId,
             notification.PreviousCustomStatusAlias ?? string.Empty,
             notification.NewCustomStatusAlias ?? string.Empty,
-            notification.DateUpdatedUtc);
+            notification.EventId);
     }
 
     protected override bool CanHandle(

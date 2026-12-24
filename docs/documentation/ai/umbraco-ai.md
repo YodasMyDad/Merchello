@@ -110,7 +110,8 @@ All **28 tools** (25 read-only + 3 guarded staging) across **7 scopes** work fro
 
 1. Verifies `Merchello.Section` access and per-store User Group access.
 2. Verifies the exact required `Merchello.*` capability verb.
-3. Prunes cross-entity and PII fields when secondary permissions are absent: `merchello_get_customer` checks `Merchello.Orders.Read` before returning `recentOrders`, and order, return, draft-order, subscription, and gift-card tools check `Merchello.Customers.Read` before returning unmasked customer emails/names or allowing email-based searches (masking emails and omitting names when absent).
+3. Prunes cross-entity and PII fields when secondary permissions are absent: `merchello_get_customer` checks `Merchello.Orders.Read` before returning `recentOrders`, `merchello_search_customers` checks it before returning order counts, and order, return, draft-order, subscription, and gift-card tools check `Merchello.Customers.Read` before returning unmasked customer emails/names or allowing email-based searches (masking emails and omitting names when absent). Numbers of another area, such as the order count of a customer or the customer count in the store and DataSync overviews, are left empty and never shown as `0`. Tools that leave something out say so in `withheld`, so that Copilot does not report it as missing. `Merchello.Customers.Read` covers customer records. Notes that staff wrote on orders, draft orders, and returns are shown as they are, also when they contain a name.
+4. Refuses filter values it does not know and lists the valid ones, so that an unfiltered list is never presented as the answer.
 
 ### Read-Only Commerce Scopes (6 Scopes / 25 Tools)
 

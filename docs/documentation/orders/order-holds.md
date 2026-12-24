@@ -39,6 +39,8 @@ You need the permission to edit orders. The reason and your name are saved on th
 
 After the release, everything that waited for it happens once: the order goes to your fulfilment provider, download links are created, and gift cards and subscriptions that waited because of a late or second payment start.
 
+**Automations:** the `Update Order Status` action releases a hold only if there is nothing to check. Otherwise its step fails and the order stays on hold, unless the merchant ticked [Release Holds Despite Warnings](../automation/actions.md) on that action.
+
 **Two people at once:** only one release counts. If the order changed after you opened it, for example because somebody placed a new hold or the customer opened a dispute, nothing is released and you are asked to reload.
 
 ## Put an order on hold yourself

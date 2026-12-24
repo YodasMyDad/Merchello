@@ -421,12 +421,12 @@ public class PostAuditResidualFixesTests
         var ov = doc.RootElement.GetProperty("overview");
 
         ov.GetProperty("ProductRootCount").GetInt32().ShouldBe(12);
-        ov.GetProperty("CustomerCount").GetInt32().ShouldBe(0);
-        ov.GetProperty("CustomerAddressCount").GetInt32().ShouldBe(0);
-        ov.GetProperty("TotalInvoiceCount").GetInt32().ShouldBe(0);
-        ov.GetProperty("ImportedInvoiceCount").GetInt32().ShouldBe(0);
-        ov.GetProperty("ShippingOptionCount").GetInt32().ShouldBe(0);
-        ov.GetProperty("ReviewCount").GetInt32().ShouldBe(0);
+        ov.GetProperty("CustomerCount").ValueKind.ShouldBe(JsonValueKind.Null);
+        ov.GetProperty("CustomerAddressCount").ValueKind.ShouldBe(JsonValueKind.Null);
+        ov.GetProperty("TotalInvoiceCount").ValueKind.ShouldBe(JsonValueKind.Null);
+        ov.GetProperty("ImportedInvoiceCount").ValueKind.ShouldBe(JsonValueKind.Null);
+        ov.GetProperty("ShippingOptionCount").ValueKind.ShouldBe(JsonValueKind.Null);
+        ov.GetProperty("ReviewCount").ValueKind.ShouldBe(JsonValueKind.Null);
         ov.GetProperty("activeRun").ValueKind.ShouldBe(JsonValueKind.Null);
         ov.GetProperty("recentRuns").GetArrayLength().ShouldBe(1);
     }

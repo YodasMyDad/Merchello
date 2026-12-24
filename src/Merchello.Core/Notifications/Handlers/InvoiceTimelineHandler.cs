@@ -76,9 +76,9 @@ public class InvoiceTimelineHandler(
             var newLabel = notification.NewStatus?.Name ?? "None";
             var description = $"Custom order status changed from {previousLabel} to {newLabel}";
 
-            if (!string.IsNullOrWhiteSpace(notification.Reason))
+            foreach (var reason in new[] { notification.Reason, notification.StaffReason }.Where(r => !string.IsNullOrWhiteSpace(r)))
             {
-                description += $": {notification.Reason}";
+                description += $": {reason}";
             }
 
             await AddTimelineEntryAsync(order.InvoiceId, description, cancellationToken);

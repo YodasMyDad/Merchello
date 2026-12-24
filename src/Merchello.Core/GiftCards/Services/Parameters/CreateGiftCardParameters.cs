@@ -4,6 +4,12 @@ namespace Merchello.Core.GiftCards.Services.Parameters;
 
 public class CreateGiftCardParameters
 {
+    /// <summary>
+    /// Optional ID for the new card. If a card with this ID exists, it is returned with a warning and nothing is issued,
+    /// so a caller that has to try again cannot issue a second one.
+    /// </summary>
+    public Guid? RequestedId { get; init; }
+
     public decimal InitialBalance { get; set; }
     public string? CurrencyCode { get; set; }
     public GiftCardType CardType { get; set; } = GiftCardType.Digital;

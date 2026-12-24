@@ -369,6 +369,7 @@ public class PostPurchaseHoldReleaseTests : IClassFixture<ServiceTestFixture>
     {
         var result = await ActionTestHarness.For<UpdateOrderStatusAction>()
             .WithService(_invoiceService)
+            .WithService(_fixture.GetService<IOrderHoldService>())
             .WithSettings(new UpdateOrderStatusActionSettings
             {
                 OrderId = orderId.ToString(),
