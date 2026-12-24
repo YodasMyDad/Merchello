@@ -1917,6 +1917,25 @@
     "exchangeDestinationStoreCredit": "Issue as Store Credit",
     "exchangeDifferenceDestinationLabel": "Exchange Refund Destination",
     "failedToLoadReasons": "Failed to load return reasons.",
-    "overrideActiveNote": "Custom override active — replaces calculated subtotal & restocking fee"
+    "overrideActiveNote": "Custom override active — replaces calculated subtotal & restocking fee",
+    "allPayments": "the payments of this order",
+    "allPaymentsOption": "All payments, largest first",
+    "refundNotConfirmed": "Not confirmed",
+    "refundsLabel": "Refunds",
+    "refundedSoFar": "Refunded so far",
+    "stillToRefund": "Still to refund",
+    "refundUnconfirmedNote": "The payment gateway gave no clear answer about a refund. Check there whether it was made.",
+    "refundedElsewhereNote": "%0% was refunded on this order outside this return since it was requested.",
+    "refundUnfinishedNote": "This refund is not finished. What was refunded stays refunded, and only the rest is refunded now.",
+    "unconfirmedRefundQuestion": "Refund of %0% to %1%: what does the payment gateway show?",
+    "unconfirmedSendAgain": "Not sure: send the same refund again",
+    "unconfirmedRecord": "It was refunded: only record it",
+    "unconfirmedNotMade": "It was not refunded: make a new refund",
+    "refundToPayByHand": "To pay by hand",
+    "manualPartNote": "No payment gateway can refund %0% of this. Pay it back by hand.",
+    "manualPartConfirm": "I have paid back %0% by hand",
+    "manualPartHint": "Until you confirm this, the return stays open and shows what is still owed.",
+    "unconfirmedChoose": "Choose what the payment gateway shows",
+    "confirmRefundNotMade": "I checked the payment gateway: the refund was not made"
   }
 }

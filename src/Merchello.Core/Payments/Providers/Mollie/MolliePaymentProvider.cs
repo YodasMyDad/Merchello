@@ -115,6 +115,7 @@ public class MolliePaymentProvider(
         Description = "Accept European and global payments via Mollie. Supports Mollie Checkout, iDEAL, Bancontact, Credit Cards, Klarna, SEPA Bank Transfer, EPS, and Przelewy24.",
         SupportsRefunds = true,
         SupportsPartialRefunds = true,
+        SupportsRefundIdempotency = true,
         SupportsAuthAndCapture = true,
         RequiresWebhook = true,
         SupportsPaymentLinks = true,

@@ -238,6 +238,7 @@ public partial class ShopPayPaymentProvider(
         Description = "Accept fast wallet checkout with Shop Pay via Shopify Commerce Components.",
         SupportsRefunds = true,
         SupportsPartialRefunds = true,
+        SupportsRefundIdempotency = true,
         SupportsAuthAndCapture = false,
         RequiresWebhook = true,
         SupportsPaymentLinks = false,

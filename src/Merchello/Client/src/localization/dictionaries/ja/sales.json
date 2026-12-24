@@ -1917,6 +1917,25 @@
     "exchangeDestinationStoreCredit": "ストアクレジットとして発行",
     "exchangeDifferenceDestinationLabel": "交換差額の返金先",
     "failedToLoadReasons": "返品理由の読み込みに失敗しました。",
-    "overrideActiveNote": "カスタム上書きが有効 — 計算された小計と再入庫手数料を置き換えます"
+    "overrideActiveNote": "カスタム上書きが有効 — 計算された小計と再入庫手数料を置き換えます",
+    "allPayments": "この注文の支払い",
+    "allPaymentsOption": "すべての支払い（金額の大きい順）",
+    "refundNotConfirmed": "未確認",
+    "refundsLabel": "返金",
+    "refundedSoFar": "返金済みの金額",
+    "stillToRefund": "未返金の金額",
+    "refundUnconfirmedNote": "決済ゲートウェイから返金について明確な回答がありませんでした。返金が実行されたかをゲートウェイで確認してください。",
+    "refundedElsewhereNote": "この返品の申請後、この注文で返品とは別に%0%が返金されました。",
+    "refundUnfinishedNote": "この返金は完了していません。返金済みの分はそのままで、残りだけが返金されます。",
+    "unconfirmedRefundQuestion": "%1%への%0%の返金：決済ゲートウェイではどう表示されていますか？",
+    "unconfirmedSendAgain": "不明：同じ返金をもう一度送信する",
+    "unconfirmedRecord": "返金済み：記録のみ行う",
+    "unconfirmedNotMade": "返金されていない：新しく返金する",
+    "refundToPayByHand": "手動で返金",
+    "manualPartNote": "このうち%0%は決済ゲートウェイから返金できません。手動で返金してください。",
+    "manualPartConfirm": "%0%を手動で返金しました",
+    "manualPartHint": "確認するまで返品は未完了のままとなり、未返金の金額が表示されます。",
+    "unconfirmedChoose": "決済ゲートウェイの表示内容を選択してください",
+    "confirmRefundNotMade": "決済ゲートウェイを確認しました：返金は実行されていません"
   }
 }

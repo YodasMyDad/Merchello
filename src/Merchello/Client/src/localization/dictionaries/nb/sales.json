@@ -1917,6 +1917,25 @@
     "exchangeDestinationStoreCredit": "Utsted som tilgodelapp",
     "exchangeDifferenceDestinationLabel": "Destinasjon for bytterefusjon",
     "failedToLoadReasons": "Kunne ikke laste inn returårsaker.",
-    "overrideActiveNote": "Egendefinert overstyring aktiv — erstatter beregnet delsum og lagerføringsgebyr"
+    "overrideActiveNote": "Egendefinert overstyring aktiv — erstatter beregnet delsum og lagerføringsgebyr",
+    "allPayments": "betalingene på denne ordren",
+    "allPaymentsOption": "Alle betalinger, største først",
+    "refundNotConfirmed": "Ikke bekreftet",
+    "refundsLabel": "Refusjoner",
+    "refundedSoFar": "Refundert så langt",
+    "stillToRefund": "Gjenstår å refundere",
+    "refundUnconfirmedNote": "Betalingsleverandøren ga ikke et tydelig svar om en refusjon. Kontroller der om den ble gjennomført.",
+    "refundedElsewhereNote": "%0% er refundert på denne ordren utenom denne returen siden den ble forespurt.",
+    "refundUnfinishedNote": "Denne refusjonen er ikke fullført. Det som er refundert, forblir refundert, og bare resten refunderes nå.",
+    "unconfirmedRefundQuestion": "Refusjon av %0% til %1%: Hva viser betalingsleverandøren?",
+    "unconfirmedSendAgain": "Usikkert: send den samme refusjonen på nytt",
+    "unconfirmedRecord": "Den ble refundert: bare registrer den",
+    "unconfirmedNotMade": "Den ble ikke refundert: lag en ny refusjon",
+    "refundToPayByHand": "Må betales manuelt",
+    "manualPartNote": "Ingen betalingsleverandør kan refundere %0% av dette. Betal beløpet tilbake manuelt.",
+    "manualPartConfirm": "Jeg har betalt tilbake %0% manuelt",
+    "manualPartHint": "Til du bekrefter dette, forblir returen åpen og viser hva som fortsatt skyldes.",
+    "unconfirmedChoose": "Velg hva betalingsleverandøren viser",
+    "confirmRefundNotMade": "Jeg har kontrollert hos betalingsleverandøren: Refusjonen ble ikke gjennomført"
   }
 }

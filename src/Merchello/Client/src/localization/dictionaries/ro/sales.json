@@ -1917,6 +1917,25 @@
     "exchangeDestinationStoreCredit": "Emite ca Credit magazin",
     "exchangeDifferenceDestinationLabel": "Destinația rambursării pentru schimb",
     "failedToLoadReasons": "Încărcarea motivelor de retur a eșuat.",
-    "overrideActiveNote": "Suprascriere personalizată activă — înlocuiește subtotalul calculat și taxa de repunere în stoc"
+    "overrideActiveNote": "Suprascriere personalizată activă — înlocuiește subtotalul calculat și taxa de repunere în stoc",
+    "allPayments": "plățile acestei comenzi",
+    "allPaymentsOption": "Toate plățile, începând cu cea mai mare",
+    "refundNotConfirmed": "Neconfirmată",
+    "refundsLabel": "Rambursări",
+    "refundedSoFar": "Rambursat până acum",
+    "stillToRefund": "Rămas de rambursat",
+    "refundUnconfirmedNote": "Procesatorul de plăți nu a dat un răspuns clar despre o rambursare. Verificați acolo dacă a fost efectuată.",
+    "refundedElsewhereNote": "De la solicitarea acestui retur, %0% s-au rambursat pe această comandă în afara returului.",
+    "refundUnfinishedNote": "Această rambursare nu este finalizată. Ce s-a rambursat rămâne rambursat, iar acum se rambursează doar restul.",
+    "unconfirmedRefundQuestion": "Rambursare de %0% către %1%: ce arată procesatorul de plăți?",
+    "unconfirmedSendAgain": "Nesigur: trimite din nou aceeași rambursare",
+    "unconfirmedRecord": "A fost rambursată: doar înregistreaz-o",
+    "unconfirmedNotMade": "Nu a fost rambursată: fă o rambursare nouă",
+    "refundToPayByHand": "De plătit manual",
+    "manualPartNote": "Niciun procesator de plăți nu poate rambursa %0% din această sumă. Rambursați-o manual.",
+    "manualPartConfirm": "Am rambursat manual %0%",
+    "manualPartHint": "Până când confirmați, returul rămâne deschis și arată ce mai este de plătit.",
+    "unconfirmedChoose": "Alegeți ce arată procesatorul de plăți",
+    "confirmRefundNotMade": "Am verificat la procesatorul de plăți: rambursarea nu a fost efectuată"
   }
 }

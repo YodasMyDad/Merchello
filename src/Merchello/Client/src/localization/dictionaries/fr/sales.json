@@ -1917,6 +1917,25 @@
     "exchangeDestinationStoreCredit": "Émettre sous forme d'avoir",
     "exchangeDifferenceDestinationLabel": "Destination du remboursement d'échange",
     "failedToLoadReasons": "Échec du chargement des motifs de retour.",
-    "overrideActiveNote": "Substitution personnalisée active — remplace le sous-total calculé et les frais de restockage"
+    "overrideActiveNote": "Substitution personnalisée active — remplace le sous-total calculé et les frais de restockage",
+    "allPayments": "les paiements de cette commande",
+    "allPaymentsOption": "Tous les paiements, le plus élevé d'abord",
+    "refundNotConfirmed": "Non confirmé",
+    "refundsLabel": "Remboursements",
+    "refundedSoFar": "Déjà remboursé",
+    "stillToRefund": "Reste à rembourser",
+    "refundUnconfirmedNote": "La passerelle de paiement n'a pas donné de réponse claire sur un remboursement. Vérifiez-y s'il a été effectué.",
+    "refundedElsewhereNote": "%0% ont été remboursés sur cette commande en dehors de ce retour depuis sa demande.",
+    "refundUnfinishedNote": "Ce remboursement n'est pas terminé. Ce qui a été remboursé le reste, et seul le solde est remboursé maintenant.",
+    "unconfirmedRefundQuestion": "Remboursement de %0% sur %1% : que montre la passerelle de paiement ?",
+    "unconfirmedSendAgain": "Pas sûr : renvoyer le même remboursement",
+    "unconfirmedRecord": "Il a été remboursé : l'enregistrer seulement",
+    "unconfirmedNotMade": "Il n'a pas été remboursé : effectuer un nouveau remboursement",
+    "refundToPayByHand": "À payer manuellement",
+    "manualPartNote": "Aucune passerelle de paiement ne peut rembourser %0% de ce montant. Remboursez cette partie vous-même.",
+    "manualPartConfirm": "J'ai remboursé %0% manuellement",
+    "manualPartHint": "Tant que vous ne confirmez pas, le retour reste ouvert et indique ce qui est encore dû.",
+    "unconfirmedChoose": "Choisissez ce qu'indique la passerelle de paiement",
+    "confirmRefundNotMade": "J'ai vérifié la passerelle de paiement : le remboursement n'a pas été effectué"
   }
 }

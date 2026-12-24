@@ -20,6 +20,7 @@ public class GiftCardPaymentProvider(IGiftCardService giftCardService) : Payment
         Description = "Built-in provider for gift card and store credit redemptions, split-tender payments, and refunds.",
         SupportsRefunds = true,
         SupportsPartialRefunds = true,
+        SupportsRefundIdempotency = true,
         SupportsPartialPayments = true,
         SupportsAuthAndCapture = false,
         RequiresWebhook = false,

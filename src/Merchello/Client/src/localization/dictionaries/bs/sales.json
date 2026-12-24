@@ -1917,6 +1917,25 @@
     "exchangeDestinationStoreCredit": "Izdaj kao kredit u prodavnici",
     "exchangeDifferenceDestinationLabel": "Odredište povrata razlike pri zamjeni",
     "failedToLoadReasons": "Učitavanje razloga povrata nije uspjelo.",
-    "overrideActiveNote": "Aktivno je prilagođeno nadjačavanje — zamjenjuje izračunati međuzbir i naknadu za povrat na zalihu"
+    "overrideActiveNote": "Aktivno je prilagođeno nadjačavanje — zamjenjuje izračunati međuzbir i naknadu za povrat na zalihu",
+    "allPayments": "plaćanja ove narudžbe",
+    "allPaymentsOption": "Sva plaćanja, najveće prvo",
+    "refundNotConfirmed": "Nije potvrđeno",
+    "refundsLabel": "Povrati novca",
+    "refundedSoFar": "Dosad vraćeno",
+    "stillToRefund": "Preostalo za povrat",
+    "refundUnconfirmedNote": "Pružalac plaćanja nije dao jasan odgovor o povratu novca. Provjerite tamo da li je izvršen.",
+    "refundedElsewhereNote": "Od zahtjeva za ovaj povrat na ovoj narudžbi je izvan njega vraćeno %0%.",
+    "refundUnfinishedNote": "Ovaj povrat novca nije završen. Što je vraćeno, ostaje vraćeno, a sada se vraća samo ostatak.",
+    "unconfirmedRefundQuestion": "Povrat %0% na %1%: šta prikazuje pružalac plaćanja?",
+    "unconfirmedSendAgain": "Nije sigurno: ponovo pošalji isti povrat",
+    "unconfirmedRecord": "Novac je vraćen: samo evidentiraj",
+    "unconfirmedNotMade": "Novac nije vraćen: napravi novi povrat",
+    "refundToPayByHand": "Za ručnu isplatu",
+    "manualPartNote": "Nijedan pružalac plaćanja ne može vratiti %0% od ovog iznosa. Vratite ga ručno.",
+    "manualPartConfirm": "Iznos %0% vraćen je ručno",
+    "manualPartHint": "Dok to ne potvrdite, povrat ostaje otvoren i prikazuje šta se još duguje.",
+    "unconfirmedChoose": "Odaberite šta prikazuje pružalac plaćanja",
+    "confirmRefundNotMade": "Provjereno kod pružaoca plaćanja: povrat nije izvršen"
   }
 }

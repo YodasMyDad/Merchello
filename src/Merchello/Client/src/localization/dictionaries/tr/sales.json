@@ -1917,6 +1917,25 @@
     "exchangeDestinationStoreCredit": "Mağaza Kredisi olarak tanımla",
     "exchangeDifferenceDestinationLabel": "Değişim Farkı İade Hedefi",
     "failedToLoadReasons": "İade nedenleri yüklenemedi.",
-    "overrideActiveNote": "Özel geçersiz kılma aktif — hesaplanan ara toplamı ve yeniden stoklama ücretini geçersiz kılar"
+    "overrideActiveNote": "Özel geçersiz kılma aktif — hesaplanan ara toplamı ve yeniden stoklama ücretini geçersiz kılar",
+    "allPayments": "bu siparişin ödemeleri",
+    "allPaymentsOption": "Tüm ödemeler, en büyükten başlayarak",
+    "refundNotConfirmed": "Onaylanmadı",
+    "refundsLabel": "Para iadeleri",
+    "refundedSoFar": "Şimdiye kadar iade edilen",
+    "stillToRefund": "İade edilecek kalan",
+    "refundUnconfirmedNote": "Ödeme sağlayıcısı bir para iadesi hakkında net bir yanıt vermedi. Yapılıp yapılmadığını oradan kontrol edin.",
+    "refundedElsewhereNote": "Bu iade talep edildiğinden beri bu siparişte iade dışında %0% geri ödendi.",
+    "refundUnfinishedNote": "Bu para iadesi tamamlanmadı. İade edilen tutar iade edilmiş kalır, şimdi yalnızca kalanı iade edilir.",
+    "unconfirmedRefundQuestion": "%1% için %0% para iadesi: ödeme sağlayıcısı ne gösteriyor?",
+    "unconfirmedSendAgain": "Emin değilim: aynı para iadesini yeniden gönder",
+    "unconfirmedRecord": "İade edildi: yalnızca kaydet",
+    "unconfirmedNotMade": "İade edilmedi: yeni bir para iadesi yap",
+    "refundToPayByHand": "Elle ödenecek",
+    "manualPartNote": "Hiçbir ödeme sağlayıcısı bunun %0% tutarını iade edemez. Bu kısmı elle geri ödeyin.",
+    "manualPartConfirm": "%0% tutarını elle geri ödedim",
+    "manualPartHint": "Bunu onaylayana kadar iade açık kalır ve hâlâ borçlu olunan tutarı gösterir.",
+    "unconfirmedChoose": "Ödeme sağlayıcısının ne gösterdiğini seçin",
+    "confirmRefundNotMade": "Ödeme sağlayıcısını kontrol ettim: para iadesi yapılmadı"
   }
 }

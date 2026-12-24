@@ -1917,6 +1917,25 @@
     "exchangeDestinationStoreCredit": "發放為商店購物金",
     "exchangeDifferenceDestinationLabel": "換貨差額退款方式",
     "failedToLoadReasons": "載入退貨原因失敗。",
-    "overrideActiveNote": "自訂覆寫已生效——將取代系統計算的小計與退貨處理費"
+    "overrideActiveNote": "自訂覆寫已生效——將取代系統計算的小計與退貨處理費",
+    "allPayments": "此訂單的付款",
+    "allPaymentsOption": "所有付款，金額由大到小",
+    "refundNotConfirmed": "未確認",
+    "refundsLabel": "退款",
+    "refundedSoFar": "已退款",
+    "stillToRefund": "待退款",
+    "refundUnconfirmedNote": "付款閘道未對某筆退款給出明確答覆。請在閘道中確認退款是否已完成。",
+    "refundedElsewhereNote": "自申請此退貨以來，此訂單在退貨之外已退款 %0%。",
+    "refundUnfinishedNote": "此退款尚未完成。已退的款項維持不變，現在只退還剩餘部分。",
+    "unconfirmedRefundQuestion": "向 %1% 退款 %0%：付款閘道顯示什麼？",
+    "unconfirmedSendAgain": "不確定：再次傳送同一筆退款",
+    "unconfirmedRecord": "已退款：僅記錄",
+    "unconfirmedNotMade": "未退款：發起新的退款",
+    "refundToPayByHand": "需手動退款",
+    "manualPartNote": "其中 %0% 無法透過付款閘道退款。請手動退還。",
+    "manualPartConfirm": "我已手動退還 %0%",
+    "manualPartHint": "在您確認之前，退貨將保持未完成狀態並顯示仍欠金額。",
+    "unconfirmedChoose": "請選擇付款閘道顯示的結果",
+    "confirmRefundNotMade": "我已在付款閘道中確認：退款未完成"
   }
 }

@@ -62,6 +62,7 @@ public class KlarnaPaymentProvider(
         Description = "Direct standalone Klarna Payments API v1 integration (Pay Now, Pay Later, Pay in 3, and Financing) across EU, NA, and Oceania.",
         SupportsRefunds = true,
         SupportsPartialRefunds = true,
+        SupportsRefundIdempotency = true,
         SupportsAuthAndCapture = true,
         RequiresWebhook = true,
         SupportsPaymentLinks = false,

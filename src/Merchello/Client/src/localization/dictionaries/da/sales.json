@@ -1917,6 +1917,25 @@
     "exchangeDestinationStoreCredit": "Udsted som tilgodebevis",
     "exchangeDifferenceDestinationLabel": "Destination for ombytningsrefusion",
     "failedToLoadReasons": "Kunne ikke indlæse returårsager.",
-    "overrideActiveNote": "Brugerdefineret tilsidesættelse aktiv — erstatter beregnet subtotal og genindlagringsgebyr"
+    "overrideActiveNote": "Brugerdefineret tilsidesættelse aktiv — erstatter beregnet subtotal og genindlagringsgebyr",
+    "allPayments": "betalingerne på denne ordre",
+    "allPaymentsOption": "Alle betalinger, største først",
+    "refundNotConfirmed": "Ikke bekræftet",
+    "refundsLabel": "Refunderinger",
+    "refundedSoFar": "Refunderet indtil nu",
+    "stillToRefund": "Mangler at blive refunderet",
+    "refundUnconfirmedNote": "Betalingsudbyderen gav ikke et klart svar om en refundering. Kontrollér dér, om den blev gennemført.",
+    "refundedElsewhereNote": "%0% er refunderet på denne ordre uden om denne returnering, siden den blev anmodet om.",
+    "refundUnfinishedNote": "Denne refundering er ikke afsluttet. Det, der er refunderet, forbliver refunderet, og kun resten refunderes nu.",
+    "unconfirmedRefundQuestion": "Refundering af %0% til %1%: Hvad viser betalingsudbyderen?",
+    "unconfirmedSendAgain": "Usikkert: send den samme refundering igen",
+    "unconfirmedRecord": "Den blev refunderet: registrér den kun",
+    "unconfirmedNotMade": "Den blev ikke refunderet: lav en ny refundering",
+    "refundToPayByHand": "Skal betales manuelt",
+    "manualPartNote": "Ingen betalingsudbyder kan refundere %0% af dette. Betal beløbet tilbage manuelt.",
+    "manualPartConfirm": "Jeg har betalt %0% tilbage manuelt",
+    "manualPartHint": "Indtil du bekræfter dette, forbliver returneringen åben og viser, hvad der stadig skyldes.",
+    "unconfirmedChoose": "Vælg, hvad betalingsudbyderen viser",
+    "confirmRefundNotMade": "Jeg har kontrolleret hos betalingsudbyderen: Refunderingen blev ikke gennemført"
   }
 }

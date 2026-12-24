@@ -138,6 +138,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
         Description = "Accept payments via Amazon Pay using the buyer's Amazon account. Supports auth & capture, refunds, and IPN webhooks.",
         SupportsRefunds = true,
         SupportsPartialRefunds = true,
+        SupportsRefundIdempotency = true,
         SupportsAuthAndCapture = true,
         RequiresWebhook = true,
         SupportsPaymentLinks = false,

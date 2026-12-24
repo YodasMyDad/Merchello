@@ -1917,6 +1917,25 @@
     "exchangeDestinationStoreCredit": "Vystavit jako kredit v obchodě",
     "exchangeDifferenceDestinationLabel": "Cíl vrácení rozdílu při výměně",
     "failedToLoadReasons": "Nepodařilo se načíst důvody vrácení.",
-    "overrideActiveNote": "Aktivní vlastní přepis — nahrazuje vypočtený mezisoučet a poplatek za naskladnění"
+    "overrideActiveNote": "Aktivní vlastní přepis — nahrazuje vypočtený mezisoučet a poplatek za naskladnění",
+    "allPayments": "platby této objednávky",
+    "allPaymentsOption": "Všechny platby, od nejvyšší",
+    "refundNotConfirmed": "Nepotvrzeno",
+    "refundsLabel": "Refundace",
+    "refundedSoFar": "Dosud vráceno",
+    "stillToRefund": "Zbývá vrátit",
+    "refundUnconfirmedNote": "Platební brána nedala o refundaci jasnou odpověď. Ověřte tam, zda byla provedena.",
+    "refundedElsewhereNote": "Od podání žádosti o toto vrácení bylo u této objednávky mimo něj refundováno %0%.",
+    "refundUnfinishedNote": "Tato refundace není dokončena. Co bylo vráceno, zůstává vráceno, a nyní se vrátí jen zbytek.",
+    "unconfirmedRefundQuestion": "Refundace %0% na %1%: co ukazuje platební brána?",
+    "unconfirmedSendAgain": "Není jisté: odeslat stejnou refundaci znovu",
+    "unconfirmedRecord": "Peníze byly vráceny: pouze zaznamenat",
+    "unconfirmedNotMade": "Peníze nebyly vráceny: provést novou refundaci",
+    "refundToPayByHand": "Vyplatit ručně",
+    "manualPartNote": "Žádná platební brána nemůže vrátit %0% z této částky. Vraťte ji ručně.",
+    "manualPartConfirm": "Částka %0% byla vrácena ručně",
+    "manualPartHint": "Dokud to nepotvrdíte, vratka zůstane otevřená a ukazuje, co ještě dlužíte.",
+    "unconfirmedChoose": "Vyberte, co ukazuje platební brána",
+    "confirmRefundNotMade": "Ověřeno v platební bráně: refundace nebyla provedena"
   }
 }

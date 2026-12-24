@@ -69,6 +69,7 @@ public class AcmePaymentProvider : PaymentProviderBase
 | `Icon` / `IconHtml` | `null` | Umbraco icon class or SVG (`IconHtml` wins) |
 | `Description` / `SetupInstructions` | `null` | Provider summary & Backoffice Markdown instructions |
 | `SupportsRefunds` / `SupportsPartialRefunds` | `true` / `true` | Refund capability flags |
+| `SupportsRefundIdempotency` | `false` | Set to `true` only when your refund request sends `RefundRequest.IdempotencyKey` and the gateway documents that it does not pay the same key twice for at least one hour; otherwise staff must check the gateway before a refund without a clear answer can be sent again |
 | `SupportsAuthAndCapture` | `false` | Enables `CapturePaymentAsync()` |
 | `RequiresWebhook` | `false` | Indicates webhook setup is required |
 | `SupportsPaymentLinks` | `false` | Enables `CreatePaymentLinkAsync()` / `DeactivatePaymentLinkAsync()` |

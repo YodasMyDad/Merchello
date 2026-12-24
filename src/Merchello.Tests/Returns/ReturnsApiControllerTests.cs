@@ -125,6 +125,65 @@ public class ReturnsApiControllerTests : IClassFixture<ServiceTestFixture>
     }
 
     [Fact]
+    public async Task PreviewRefund_ShowsTheManualPart_AndProcessRefundKeepsItOpenUntilItIsConfirmed()
+    {
+        _fixture.ResetMocks();
+        FakeRefundGateway.Register(_fixture, "card");
+        var scenario = await new ReturnScenario(_fixture).ReceiveAsync(100m, [("card", 70m), ("purchase-order", 30m)]);
+        var users = new Mock<IMerchelloCurrentUserPermissionService>();
+        users.Setup(s => s.GetCurrentUser()).Returns(RefundLimitedUser.Create("cap:100|invoice"));
+        var controller = new ReturnsApiController(
+            scenario.Returns,
+            _fixture.GetService<ICurrencyService>(),
+            refundAuthorizationService: _fixture.GetService<IRefundAuthorizationService>(),
+            currentUserPermissionService: users.Object)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
+
+        (await controller.PreviewRefund(Guid.NewGuid())).ShouldBeOfType<NotFoundObjectResult>();
+        var preview = Answer<ReturnRefundPreviewDto>(await controller.PreviewRefund(scenario.ReturnId));
+        var open = Answer<ReturnDetailDto>(await controller.ProcessRefund(scenario.ReturnId));
+        var settled = Answer<ReturnDetailDto>(await controller.ProcessRefund(scenario.ReturnId, new ProcessReturnRefundDto { ManualAmountPaid = preview.ManualAmount }));
+
+        preview.ManualAmount.ShouldBe(30m);
+        open.Status.ShouldBe(ReturnStatus.Processing);
+        open.ManualAmountDue.ShouldBe(30m);
+        open.Warnings.Single().ShouldContain("30");
+        settled.Status.ShouldBe(ReturnStatus.Completed);
+        settled.Warnings.ShouldBeEmpty();
+
+        static T Answer<T>(IActionResult response) where T : class =>
+            response.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<T>();
+    }
+
+    [Fact]
+    public async Task ProcessRefund_WhenOnlyPartIsRefunded_Answers400AndCountsOnlyTheRestNextTime()
+    {
+        _fixture.ResetMocks();
+        FakeRefundGateway.Register(_fixture, "good");
+        FakeRefundGateway.Register(_fixture, "bad").Answers.Enqueue(FakeRefundAnswer.Failure);
+        var scenario = await new ReturnScenario(_fixture).ReceiveAsync(100m, [("good", 60m), ("bad", 40m)]);
+        var users = new Mock<IMerchelloCurrentUserPermissionService>();
+        users.Setup(s => s.GetCurrentUser()).Returns(RefundLimitedUser.Create("cap:100|invoice"));
+        var controller = new ReturnsApiController(
+            scenario.Returns,
+            _fixture.GetService<ICurrencyService>(),
+            refundAuthorizationService: _fixture.GetService<IRefundAuthorizationService>(),
+            currentUserPermissionService: users.Object)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
+
+        (await controller.ProcessRefund(scenario.ReturnId)).ShouldBeOfType<BadRequestObjectResult>().Value!.ToString()!.ShouldContain("60");
+        var detail = (await controller.ProcessRefund(scenario.ReturnId)).ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<ReturnDetailDto>();
+
+        detail.RefundAmount.ShouldBe(100m);
+        detail.Refunds.Count.ShouldBe(2);
+        detail.OpenRefundAmount.ShouldBe(0m);
+    }
+
+    [Fact]
     public async Task CustomerAccountApiController_ReturnEndpoints_EnforceAuthCsrfIdorAndHideStaffNotes()
     {
         var builder = _fixture.CreateDataBuilder();

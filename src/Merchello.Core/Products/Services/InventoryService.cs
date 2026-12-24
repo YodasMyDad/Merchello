@@ -170,6 +170,65 @@ public class InventoryService(
         return (long)pw.Stock + pw.BackorderLimit.Value - pw.ReservedStock;
     }
 
+    /// <summary>
+    /// Puts shipped items back into stock, with the same rules as <see cref="ReverseAllocationAsync"/>. The caller holds
+    /// the stock locks, runs this in its write scope, saves it together with its own change and then publishes the
+    /// notifications.
+    /// </summary>
+    /// <returns>
+    /// The notifications to publish, none when the stock is not tracked. Null when the product, or a part of the bundle,
+    /// is no longer in the warehouse: then nothing was changed.
+    /// </returns>
+    internal static async Task<IReadOnlyList<StockAdjustedNotification>?> ReverseAllocationInScopeAsync(
+        MerchelloDbContext db,
+        InventoryMovementFactory movementFactory,
+        Guid productId,
+        Guid warehouseId,
+        int quantity,
+        CancellationToken cancellationToken)
+    {
+        var components = await ResolveExplodedBundleComponentsInDbAsync(db, productId, cancellationToken);
+        var isBundle = components.Count > 0;
+        var needed = isBundle
+            ? components.ToDictionary(c => c.ComponentProductId, c => c.Quantity * quantity)
+            : new Dictionary<Guid, int> { [productId] = quantity };
+        var productIds = needed.Keys.ToList();
+        var stock = await db.ProductWarehouses
+            .Where(pw => pw.WarehouseId == warehouseId && productIds.Contains(pw.ProductId))
+            .ToListAsync(cancellationToken);
+        if (stock.Count != needed.Count)
+        {
+            return null;
+        }
+
+        List<StockAdjustedNotification> adjustments = [];
+        foreach (var row in stock.Where(pw => pw.TrackStock))
+        {
+            var stockBefore = row.Stock;
+            row.Stock += needed[row.ProductId];
+            db.InventoryMovements.Add(movementFactory.Create(
+                row.ProductId,
+                warehouseId,
+                InventoryMovementType.AllocationReversed,
+                stockBefore: stockBefore,
+                stockAfter: row.Stock,
+                reservedBefore: row.ReservedStock,
+                reservedAfter: row.ReservedStock,
+                reason: isBundle ? $"Bundle ({productId}) component reversal" : "Shipment reversal/return",
+                referenceId: isBundle ? productId : null,
+                referenceType: isBundle ? "BundleLineItem" : null,
+                actorName: "System"));
+            adjustments.Add(new StockAdjustedNotification(
+                row.ProductId,
+                warehouseId,
+                stockBefore,
+                row.Stock,
+                isBundle ? "Bundle shipment reversal/return" : "Shipment reversal/return"));
+        }
+
+        return adjustments;
+    }
+
     private async Task<(CrudResult<bool> Result, bool IsBackordered)> ExecuteAtomicBundleStockOperationAsync(
         Guid bundleProductId,
         List<ProductBundleComponent> components,

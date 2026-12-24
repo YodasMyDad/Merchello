@@ -28,6 +28,7 @@ using Merchello.Core.Mcp.Models;
 using Merchello.Core.Notifications.CustomerNotifications;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Returns.Services;
 using Merchello.Core.Reviews.Models;
 using Merchello.Core.Reviews.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -2283,7 +2284,7 @@ public class CustomerPrivacyService(
                 ret.StaffNotes = null;
                 ret.RejectionReason = null;
                 ret.CancellationReason = null;
-                ret.ExtendedData = [];
+                ret.ExtendedData = ReturnRefundPlans.WithoutPersonalData(ret);
                 ret.DateUpdated = anonymizedAtUtc;
 
                 foreach (var item in ret.LineItems ?? [])

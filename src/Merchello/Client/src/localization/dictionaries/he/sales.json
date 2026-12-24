@@ -1917,6 +1917,25 @@
     "exchangeDestinationStoreCredit": "הנפק כזיכוי בחנות",
     "exchangeDifferenceDestinationLabel": "יעד ההחזר להפרש ההחלפה",
     "failedToLoadReasons": "טעינת סיבות ההחזרה נכשלה.",
-    "overrideActiveNote": "דריסה מותאמת אישית פעילה — מחליפה את סכום הביניים המחושב ודמי ההחזרה למלאי"
+    "overrideActiveNote": "דריסה מותאמת אישית פעילה — מחליפה את סכום הביניים המחושב ודמי ההחזרה למלאי",
+    "allPayments": "התשלומים של הזמנה זו",
+    "allPaymentsOption": "כל התשלומים, מהגדול לקטן",
+    "refundNotConfirmed": "לא אושר",
+    "refundsLabel": "החזרים כספיים",
+    "refundedSoFar": "הוחזר עד כה",
+    "stillToRefund": "נותר להחזר",
+    "refundUnconfirmedNote": "שער התשלומים לא נתן תשובה ברורה לגבי החזר כספי. בדקו שם אם הוא בוצע.",
+    "refundedElsewhereNote": "%0% הוחזרו בהזמנה זו מחוץ להחזרה זו מאז שהתבקשה.",
+    "refundUnfinishedNote": "החזר כספי זה לא הושלם. מה שהוחזר נשאר מוחזר, וכעת מוחזרת רק היתרה.",
+    "unconfirmedRefundQuestion": "החזר של %0% אל %1%: מה מציג שער התשלומים?",
+    "unconfirmedSendAgain": "לא בטוח: שליחת אותו החזר שוב",
+    "unconfirmedRecord": "הכסף הוחזר: רישום בלבד",
+    "unconfirmedNotMade": "הכסף לא הוחזר: ביצוע החזר חדש",
+    "refundToPayByHand": "לתשלום ידני",
+    "manualPartNote": "אף שער תשלום אינו יכול להחזיר %0% מסכום זה. החזירו את החלק הזה ידנית.",
+    "manualPartConfirm": "החזרתי %0% ידנית",
+    "manualPartHint": "עד לאישור, ההחזרה נשארת פתוחה ומציגה את היתרה לתשלום.",
+    "unconfirmedChoose": "בחרו מה מוצג בשער התשלום",
+    "confirmRefundNotMade": "בדקתי בשער התשלומים: ההחזר לא בוצע"
   }
 }

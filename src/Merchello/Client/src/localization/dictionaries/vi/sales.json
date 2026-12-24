@@ -1917,6 +1917,25 @@
     "exchangeDestinationStoreCredit": "Cấp dưới dạng Tín dụng cửa hàng",
     "exchangeDifferenceDestinationLabel": "Nơi hoàn phần chênh lệch đổi hàng",
     "failedToLoadReasons": "Không thể tải danh sách lý do trả hàng.",
-    "overrideActiveNote": "Đang bật ghi đè tùy chỉnh — thay thế tạm tính và phí nhập lại kho tự tính"
+    "overrideActiveNote": "Đang bật ghi đè tùy chỉnh — thay thế tạm tính và phí nhập lại kho tự tính",
+    "allPayments": "các khoản thanh toán của đơn hàng này",
+    "allPaymentsOption": "Tất cả khoản thanh toán, lớn nhất trước",
+    "refundNotConfirmed": "Chưa xác nhận",
+    "refundsLabel": "Các khoản hoàn tiền",
+    "refundedSoFar": "Đã hoàn đến nay",
+    "stillToRefund": "Còn phải hoàn",
+    "refundUnconfirmedNote": "Cổng thanh toán không trả lời rõ ràng về một khoản hoàn tiền. Hãy kiểm tra tại đó xem khoản này đã được thực hiện chưa.",
+    "refundedElsewhereNote": "%0% đã được hoàn cho đơn hàng này ngoài yêu cầu trả hàng kể từ khi yêu cầu được gửi.",
+    "refundUnfinishedNote": "Khoản hoàn tiền này chưa hoàn tất. Số tiền đã hoàn được giữ nguyên và bây giờ chỉ hoàn phần còn lại.",
+    "unconfirmedRefundQuestion": "Hoàn %0% về %1%: cổng thanh toán hiển thị gì?",
+    "unconfirmedSendAgain": "Không chắc: gửi lại cùng khoản hoàn tiền",
+    "unconfirmedRecord": "Đã hoàn tiền: chỉ ghi nhận",
+    "unconfirmedNotMade": "Chưa hoàn tiền: tạo khoản hoàn tiền mới",
+    "refundToPayByHand": "Cần trả thủ công",
+    "manualPartNote": "Không cổng thanh toán nào có thể hoàn %0% trong số này. Hãy hoàn trả thủ công.",
+    "manualPartConfirm": "Tôi đã hoàn trả %0% thủ công",
+    "manualPartHint": "Cho đến khi bạn xác nhận, yêu cầu trả hàng vẫn mở và hiển thị số tiền còn nợ.",
+    "unconfirmedChoose": "Chọn kết quả mà cổng thanh toán hiển thị",
+    "confirmRefundNotMade": "Tôi đã kiểm tra cổng thanh toán: khoản hoàn tiền chưa được thực hiện"
   }
 }

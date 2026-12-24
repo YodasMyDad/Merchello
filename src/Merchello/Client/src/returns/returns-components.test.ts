@@ -1,10 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ReturnLineItemCondition,
+  ReturnRefundPartStatus,
   ReturnStatus,
   ReturnType,
+  UnconfirmedRefundAction,
+  type ProcessReturnRefundDto,
   type ReturnDetailDto,
   type ReturnReasonDto,
+  type ReturnRefundPreviewDto,
+  type ReturnRefundPreviewPartDto,
   type ReturnStatsDto,
 } from "@returns/types/return.types.js";
 
@@ -24,9 +29,11 @@ const {
     getReturns: vi.fn(),
     getReturnStats: vi.fn(),
     getCustomer: vi.fn(),
+    getReturn: vi.fn(),
     cancelReturn: vi.fn(),
     receiveReturn: vi.fn(),
     restockReturnItems: vi.fn(),
+    previewReturnRefund: vi.fn(),
     processReturnRefund: vi.fn(),
     getWarehouses: vi.fn(),
     getReturnReasons: vi.fn(),
@@ -218,6 +225,27 @@ import { MerchelloReceiveReturnModalElement } from "@returns/modals/receive-retu
 import { MerchelloRestockReturnModalElement } from "@returns/modals/restock-return-modal.element.js";
 import { MerchelloReturnReasonsTabElement } from "@settings/components/return-reasons-tab.element.js";
 
+function makePreview(...parts: Array<[paymentMethod: string, amount: number, isManual?: boolean]>): ReturnRefundPreviewDto {
+  const sum = (isManual: boolean): number =>
+    parts.filter((p) => Boolean(p[2]) === isManual).reduce((total, p) => total + p[1], 0);
+  return {
+    automaticAmount: sum(false),
+    formattedAutomaticAmount: `£${sum(false).toFixed(2)}`,
+    manualAmount: sum(true),
+    formattedManualAmount: `£${sum(true).toFixed(2)}`,
+    parts: parts.map(
+      ([paymentMethod, amount, isManual], index): ReturnRefundPreviewPartDto => ({
+        paymentId: `pay-${index + 1}`,
+        paymentMethod,
+        paymentTransactionId: `tx-${index + 1}`,
+        amount,
+        formattedAmount: `£${amount.toFixed(2)}`,
+        isManual: Boolean(isManual),
+      }),
+    ),
+  };
+}
+
 function makeReturnDetail(overrides: Partial<ReturnDetailDto> = {}): ReturnDetailDto {
   return {
     id: "ret-1",
@@ -340,6 +368,7 @@ describe("Phase 5 Returns & Settings Backoffice UI/UX Components", () => {
     workspaceState.returnData = null;
     workspaceState.isLoading = false;
     workspaceState.loadError = null;
+    apiMocks.previewReturnRefund.mockResolvedValue({ data: makePreview(["Visa", 100]) });
   });
 
   afterEach(() => {
@@ -568,6 +597,7 @@ describe("Phase 5 Returns & Settings Backoffice UI/UX Components", () => {
       }),
     };
     document.body.appendChild(jpyModal);
+    await flush();
     await jpyModal.updateComplete;
 
     const restockInput = jpyModal.shadowRoot?.querySelector<HTMLInputElement>("#settlement-restocking-fee");
@@ -621,6 +651,306 @@ describe("Phase 5 Returns & Settings Backoffice UI/UX Components", () => {
     expect(exchModal.shadowRoot?.textContent).not.toContain(rawGuid);
     expect(exchModal.shadowRoot?.textContent).toContain("Selected order");
     exchModal.remove();
+  });
+
+  const cardAndVoucher = [
+    { ...makeReturnDetail().refundablePayments[0], refundableAmount: 70, formattedRefundableAmount: "£70.00" },
+    {
+      ...makeReturnDetail().refundablePayments[0],
+      paymentId: "pay-2",
+      paymentMethod: "Gift card",
+      transactionId: "gc_1",
+      refundableAmount: 30,
+      formattedRefundableAmount: "£30.00",
+    },
+  ];
+
+  const unfinished = makeReturnDetail({
+    status: ReturnStatus.Processing,
+    canCancel: false,
+    refundablePayments: [],
+    refundedAmount: 30,
+    formattedRefundedAmount: "£30.00",
+    openRefundAmount: 70,
+    formattedOpenRefundAmount: "£70.00",
+    hasUnconfirmedRefund: true,
+    refunds: [
+      {
+        number: 1,
+        paymentId: "pay-1",
+        paymentMethod: "Visa",
+        paymentTransactionId: "pi_123",
+        amount: 70,
+        formattedAmount: "£70.00",
+        status: ReturnRefundPartStatus.Unconfirmed,
+        statusLabel: "Not confirmed",
+        statusCssClass: "warning",
+        dateSent: "2026-06-02T10:00:00Z",
+        canSendAgain: true,
+      },
+      {
+        number: 2,
+        paymentId: "pay-2",
+        paymentMethod: "Gift card",
+        refundTransactionId: "gcr_1",
+        amount: 30,
+        formattedAmount: "£30.00",
+        status: ReturnRefundPartStatus.Refunded,
+        statusLabel: "Refunded",
+        statusCssClass: "positive",
+        dateSent: "2026-06-02T10:00:00Z",
+      },
+    ],
+  });
+
+  it("refunds every payment by default, and shows how far it came when a part fails", async () => {
+    const modal = new MerchelloProcessReturnRefundModalElement();
+    modal.data = { returnData: makeReturnDetail({ refundablePayments: cardAndVoucher }) };
+    const submit = vi.fn();
+    (modal as unknown as { modalContext: unknown }).modalContext = { submit, reject: vi.fn() };
+    document.body.appendChild(modal);
+    await modal.updateComplete;
+    expect(modal.shadowRoot?.querySelector('uui-button[type="submit"]')?.hasAttribute("disabled")).toBe(false);
+
+    modalOpenMock.mockReturnValue({ onSubmit: () => Promise.resolve() });
+    apiMocks.processReturnRefund.mockResolvedValue({ error: new Error("The refund is not finished.") });
+    apiMocks.getReturn.mockResolvedValue({ data: unfinished });
+    modal.shadowRoot?.querySelector("form")?.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    await modal.updateComplete;
+
+    expect(apiMocks.processReturnRefund.mock.calls[0][1]).toMatchObject({ paymentId: null, isManualRefund: false });
+    expect(modal.shadowRoot?.querySelector(".error-banner")?.textContent).toContain("not finished");
+    expect(modal.shadowRoot?.querySelector("merchello-return-refunds")).not.toBeNull();
+    expect(modal.shadowRoot?.querySelector("#settlement-restocking-fee")).toBeNull();
+    expect(modal.shadowRoot?.querySelector("#settlement-type")).toBeNull();
+
+    // Closing now hands the new state to the return page
+    Array.from(modal.shadowRoot?.querySelectorAll("uui-button") ?? [])
+      .find((b) => b.textContent?.trim() === "Cancel")!
+      .click();
+    expect(submit).toHaveBeenCalled();
+    expect(modal.value).toMatchObject({ processed: false });
+    modal.remove();
+  });
+
+  it("sends what staff saw at the gateway, and asks no confirmation when nothing is sent", async () => {
+    const modal = new MerchelloProcessReturnRefundModalElement();
+    modal.data = { returnData: { ...unfinished, refundablePayments: [cardAndVoucher[1]] } };
+    (modal as unknown as { modalContext: unknown }).modalContext = { submit: vi.fn(), reject: vi.fn() };
+    apiMocks.previewReturnRefund.mockImplementation((_id: string, dto: ProcessReturnRefundDto) =>
+      Promise.resolve({
+        data:
+          dto.unconfirmedRefunds?.[0].action === UnconfirmedRefundAction.SendAgain
+            ? makePreview(["Visa", 40], ["Gift card", 30])
+            : makePreview(),
+      }),
+    );
+    document.body.appendChild(modal);
+    await flush();
+    await modal.updateComplete;
+    const warning = modal.shadowRoot?.querySelector('.warning-banner[role="status"]')?.textContent;
+    expect(warning).toContain("£70.00");
+    expect(warning).toContain("the payments of this order");
+
+    const select = modal.shadowRoot!.querySelector<HTMLSelectElement>("#unconfirmed-refund-1")!;
+    Object.defineProperty(select, "value", { value: String(UnconfirmedRefundAction.RecordAsRefunded), configurable: true });
+    select.dispatchEvent(new Event("change"));
+    await modal.updateComplete;
+    apiMocks.processReturnRefund.mockResolvedValue({ data: makeReturnDetail({ status: ReturnStatus.Completed }) });
+    modal.shadowRoot?.querySelector("form")?.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+
+    expect(modalOpenMock).not.toHaveBeenCalled();
+    const dto = apiMocks.processReturnRefund.mock.calls[0][1];
+    expect(dto.unconfirmedRefunds).toEqual([{ number: 1, action: UnconfirmedRefundAction.RecordAsRefunded }]);
+    expect(dto).not.toHaveProperty("restockingFee");
+    expect(dto).not.toHaveProperty("returnTypeOverride");
+    modal.remove();
+  });
+
+  const openManualPartModal = async (): Promise<{ modal: MerchelloProcessReturnRefundModalElement; submit: () => Promise<void> }> => {
+    const modal = new MerchelloProcessReturnRefundModalElement();
+    modal.data = {
+      returnData: makeReturnDetail({
+        refundablePayments: [
+          cardAndVoucher[0],
+          { ...cardAndVoucher[1], paymentMethod: "Purchase order", supportsAutomaticRefund: false },
+        ],
+      }),
+    };
+    (modal as unknown as { modalContext: unknown }).modalContext = { submit: vi.fn(), reject: vi.fn() };
+    apiMocks.previewReturnRefund.mockResolvedValue({ data: makePreview(["Visa", 70], ["Purchase order", 30, true]) });
+    apiMocks.processReturnRefund.mockResolvedValue({ data: makeReturnDetail({ status: ReturnStatus.Completed }) });
+    modalOpenMock.mockReturnValue({ onSubmit: () => Promise.resolve() });
+    document.body.appendChild(modal);
+    await flush();
+    await modal.updateComplete;
+    return {
+      modal,
+      submit: async () => {
+        modal.shadowRoot?.querySelector("form")?.dispatchEvent(new Event("submit", { cancelable: true }));
+        await flush();
+        await modal.updateComplete;
+      },
+    };
+  };
+
+  it("shows which part goes back by itself and which part staff must pay by hand", async () => {
+    const { modal } = await openManualPartModal();
+
+    const live = modal.shadowRoot?.querySelector('.warning-banner[role="status"]')?.textContent;
+    expect(live).toContain("live £70.00");
+    expect(live).toContain("Visa");
+    const byHand = modal.shadowRoot?.querySelector(".manual-part")?.textContent;
+    expect(byHand).toContain("£30.00");
+    expect(byHand).toContain("Purchase order");
+    expect(byHand).not.toContain("Visa");
+    modal.remove();
+  });
+
+  it.each([true, false])("sends the amount paid by hand only when staff confirmed it: %s", async (isConfirmed) => {
+    const { modal, submit } = await openManualPartModal();
+    if (isConfirmed) {
+      const checkbox = modal.shadowRoot!.querySelector<HTMLInputElement>("#manual-part-paid")!;
+      checkbox.checked = true;
+      checkbox.dispatchEvent(new Event("change"));
+      await modal.updateComplete;
+    }
+
+    await submit();
+
+    const dto = apiMocks.processReturnRefund.mock.calls[0][1] as ProcessReturnRefundDto;
+    expect(dto.isManualRefund).toBe(false);
+    expect(dto.manualAmountPaid).toBe(isConfirmed ? 30 : undefined);
+    expect(modalOpenMock.mock.calls[0][2].data.content).toContain("£70.00");
+    expect(modalOpenMock.mock.calls[0][2].data.content).toContain("£30.00");
+    modal.remove();
+  });
+
+  it("sends nothing when the part to pay by hand changed since staff saw it", async () => {
+    const { modal, submit } = await openManualPartModal();
+    apiMocks.previewReturnRefund.mockResolvedValue({ data: makePreview(["Visa", 60], ["Purchase order", 40, true]) });
+
+    await submit();
+
+    expect(apiMocks.processReturnRefund).not.toHaveBeenCalled();
+    expect(modal.shadowRoot?.querySelector(".manual-part")?.textContent).toContain("£40.00");
+    modal.remove();
+  });
+
+  it("asks what the gateway shows when the refund cannot be sent again safely", async () => {
+    const modal = new MerchelloProcessReturnRefundModalElement();
+    modal.data = {
+      returnData: { ...unfinished, refunds: unfinished.refunds!.map((r) => ({ ...r, canSendAgain: false })) },
+    };
+    document.body.appendChild(modal);
+    await flush();
+    await modal.updateComplete;
+
+    const select = modal.shadowRoot!.querySelector("#unconfirmed-refund-1") as unknown as {
+      options: Array<{ value: string; selected: boolean }>;
+    };
+    expect(select.options.map((o) => o.value)).not.toContain(String(UnconfirmedRefundAction.SendAgain));
+    expect(select.options[0]).toMatchObject({ value: "", selected: true });
+    modal.shadowRoot?.querySelector("form")?.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    await modal.updateComplete;
+    expect(modal.shadowRoot?.querySelector(".error-banner")?.textContent).toContain("Choose what the payment gateway shows");
+    expect(apiMocks.previewReturnRefund).not.toHaveBeenCalled();
+    expect(apiMocks.processReturnRefund).not.toHaveBeenCalled();
+    modal.remove();
+  });
+
+  it.each([
+    ["close the window with Escape", () => Promise.reject({ type: "close" }), undefined],
+    [
+      "leave a part to pay by hand",
+      () => Promise.resolve({ processed: true, returnData: makeReturnDetail({ status: ReturnStatus.Processing, warnings: ["Pay £30.00 by hand"] }) }),
+      "warning",
+    ],
+    [
+      "settle the return",
+      () => Promise.resolve({ processed: true, returnData: makeReturnDetail({ status: ReturnStatus.Completed }) }),
+      "positive",
+    ],
+  ])("shows the new state of the return when staff %s", async (_way, onSubmit, notification) => {
+    workspaceState.returnData = makeReturnDetail({ refundablePayments: cardAndVoucher });
+    const el = new MerchelloReturnDetailElement();
+    document.body.appendChild(el);
+    await el.updateComplete;
+    modalOpenMock.mockReturnValue({ onSubmit });
+
+    Array.from(el.shadowRoot?.querySelectorAll("uui-button") ?? [])
+      .find((b) => /refund|settle/i.test(b.textContent ?? ""))!
+      .click();
+    await flush();
+
+    expect(modalOpenMock).toHaveBeenCalled();
+    expect(workspaceReloadMock).toHaveBeenCalled();
+    expect(notificationPeekMock.mock.calls.map((c) => c[0])).toEqual(notification ? [notification] : []);
+    el.remove();
+  });
+
+  it("shows the latest refunds when an answer about an old one is refused", async () => {
+    const modal = new MerchelloProcessReturnRefundModalElement();
+    modal.data = { returnData: unfinished };
+    document.body.appendChild(modal);
+    await flush();
+    await modal.updateComplete;
+    // A colleague has answered in the meantime: refund 1 was not made, and refund 3 was sent instead
+    const answered = {
+      ...unfinished,
+      refunds: [
+        { ...unfinished.refunds![0], status: ReturnRefundPartStatus.Failed },
+        unfinished.refunds![1],
+        { ...unfinished.refunds![0], number: 3, canSendAgain: false },
+      ],
+    };
+    apiMocks.previewReturnRefund.mockResolvedValue({ error: new Error("Reload the return") });
+    apiMocks.getReturn.mockResolvedValue({ data: answered });
+    modal.shadowRoot?.querySelector("form")?.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    await modal.updateComplete;
+
+    expect(modal.shadowRoot?.querySelector(".error-banner")?.textContent).toContain("Reload the return");
+    expect(modal.shadowRoot!.querySelector("#unconfirmed-refund-1")).toBeNull();
+    const select = modal.shadowRoot!.querySelector("#unconfirmed-refund-3") as unknown as { options: Array<{ selected: boolean }> };
+    expect(select.options[0].selected).toBe(true);
+    expect(apiMocks.processReturnRefund).not.toHaveBeenCalled();
+    modal.remove();
+  });
+
+  it("cancels a return with an unconfirmed refund only after staff checked the gateway", async () => {
+    workspaceState.returnData = { ...unfinished, canCancel: true, refundedAmount: 0 };
+    const el = new MerchelloReturnDetailElement();
+    document.body.appendChild(el);
+    await el.updateComplete;
+    const button = (text: string) =>
+      Array.from(el.shadowRoot?.querySelectorAll("uui-button") ?? []).find((b) => b.textContent?.trim() === text)!;
+    button("Cancel Return").click();
+    await el.updateComplete;
+    const reason = el.shadowRoot!.querySelector<HTMLInputElement>("#cancel-reason")!;
+    reason.value = "Customer kept item";
+    reason.dispatchEvent(new Event("input"));
+    await el.updateComplete;
+    expect(button("Confirm Cancellation").hasAttribute("disabled")).toBe(true);
+
+    const confirmed = el.shadowRoot!.querySelector<HTMLInputElement>("#cancel-refund-not-made")!;
+    confirmed.checked = true;
+    confirmed.dispatchEvent(new Event("change"));
+    await el.updateComplete;
+    modalOpenMock.mockReturnValue({ onSubmit: () => Promise.resolve() });
+    apiMocks.cancelReturn.mockResolvedValue({ data: makeReturnDetail({ warnings: ["£20.00 was refunded"] }) });
+    button("Confirm Cancellation").click();
+    await flush();
+
+    expect(apiMocks.cancelReturn).toHaveBeenCalledWith("ret-1", { reason: "Customer kept item", refundsNotMade: [1] });
+    expect(notificationPeekMock).toHaveBeenCalledWith(
+      "warning",
+      expect.objectContaining({ data: { headline: "Warning", message: "£20.00 was refunded" } }),
+    );
+    el.remove();
   });
 
   it("P2-02: receive-return-modal & restock-return-modal pair labels, sync restock checkbox label, live-update estimate, block zero qty, and render warehouse Retry", async () => {

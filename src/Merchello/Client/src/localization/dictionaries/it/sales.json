@@ -1917,6 +1917,25 @@
     "exchangeDestinationStoreCredit": "Emetti come credito negozio",
     "exchangeDifferenceDestinationLabel": "Destinazione rimborso cambio",
     "failedToLoadReasons": "Impossibile caricare i motivi di reso.",
-    "overrideActiveNote": "Sovrascrittura personalizzata attiva — sostituisce il subtotale calcolato e la commissione di riassortimento"
+    "overrideActiveNote": "Sovrascrittura personalizzata attiva — sostituisce il subtotale calcolato e la commissione di riassortimento",
+    "allPayments": "i pagamenti di questo ordine",
+    "allPaymentsOption": "Tutti i pagamenti, dal più alto",
+    "refundNotConfirmed": "Non confermato",
+    "refundsLabel": "Rimborsi",
+    "refundedSoFar": "Rimborsato finora",
+    "stillToRefund": "Ancora da rimborsare",
+    "refundUnconfirmedNote": "Il gateway di pagamento non ha dato una risposta chiara su un rimborso. Verifica lì se è stato eseguito.",
+    "refundedElsewhereNote": "%0% rimborsati su questo ordine al di fuori di questo reso da quando è stato richiesto.",
+    "refundUnfinishedNote": "Questo rimborso non è completato. Quanto già rimborsato resta rimborsato e ora viene rimborsato solo il resto.",
+    "unconfirmedRefundQuestion": "Rimborso di %0% su %1%: cosa mostra il gateway di pagamento?",
+    "unconfirmedSendAgain": "Non è chiaro: invia di nuovo lo stesso rimborso",
+    "unconfirmedRecord": "È stato rimborsato: registralo soltanto",
+    "unconfirmedNotMade": "Non è stato rimborsato: esegui un nuovo rimborso",
+    "refundToPayByHand": "Da pagare manualmente",
+    "manualPartNote": "Nessun gateway di pagamento può rimborsare %0% di questo importo. Restituiscilo manualmente.",
+    "manualPartConfirm": "Ho restituito %0% manualmente",
+    "manualPartHint": "Finché non lo confermi, il reso resta aperto e mostra quanto è ancora dovuto.",
+    "unconfirmedChoose": "Scegli cosa mostra il gateway di pagamento",
+    "confirmRefundNotMade": "Ho controllato il gateway di pagamento: il rimborso non è stato eseguito"
   }
 }

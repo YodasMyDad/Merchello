@@ -1917,6 +1917,25 @@
     "exchangeDestinationStoreCredit": "Emitir como Crédito na loja",
     "exchangeDifferenceDestinationLabel": "Destino do reembolso da troca",
     "failedToLoadReasons": "Falha ao carregar os motivos de devolução.",
-    "overrideActiveNote": "Substituição personalizada ativa — substitui o subtotal calculado e a taxa de reposição"
+    "overrideActiveNote": "Substituição personalizada ativa — substitui o subtotal calculado e a taxa de reposição",
+    "allPayments": "os pagamentos deste pedido",
+    "allPaymentsOption": "Todos os pagamentos, do maior para o menor",
+    "refundNotConfirmed": "Não confirmado",
+    "refundsLabel": "Reembolsos",
+    "refundedSoFar": "Reembolsado até agora",
+    "stillToRefund": "Falta reembolsar",
+    "refundUnconfirmedNote": "O gateway de pagamento não deu uma resposta clara sobre um reembolso. Verifique nele se o reembolso foi feito.",
+    "refundedElsewhereNote": "%0% foram reembolsados neste pedido fora desta devolução desde que ela foi solicitada.",
+    "refundUnfinishedNote": "Este reembolso não foi concluído. O que foi reembolsado continua reembolsado e agora só o restante é reembolsado.",
+    "unconfirmedRefundQuestion": "Reembolso de %0% para %1%: o que o gateway de pagamento mostra?",
+    "unconfirmedSendAgain": "Não há certeza: enviar o mesmo reembolso novamente",
+    "unconfirmedRecord": "Foi reembolsado: apenas registrar",
+    "unconfirmedNotMade": "Não foi reembolsado: fazer um novo reembolso",
+    "refundToPayByHand": "A pagar manualmente",
+    "manualPartNote": "Nenhum gateway de pagamento pode reembolsar %0% deste valor. Devolva-o manualmente.",
+    "manualPartConfirm": "Devolvi %0% manualmente",
+    "manualPartHint": "Até você confirmar, a devolução permanece aberta e mostra o que ainda é devido.",
+    "unconfirmedChoose": "Escolha o que o gateway de pagamento mostra",
+    "confirmRefundNotMade": "Verifiquei no gateway de pagamento: o reembolso não foi feito"
   }
 }

@@ -1917,6 +1917,25 @@
     "exchangeDestinationStoreCredit": "Emitir como crédito de tienda",
     "exchangeDifferenceDestinationLabel": "Destino del reembolso por cambio",
     "failedToLoadReasons": "No se pudieron cargar los motivos de devolución.",
-    "overrideActiveNote": "Anulación personalizada activa: sustituye el subtotal calculado y la tarifa de reposición"
+    "overrideActiveNote": "Anulación personalizada activa: sustituye el subtotal calculado y la tarifa de reposición",
+    "allPayments": "los pagos de este pedido",
+    "allPaymentsOption": "Todos los pagos, el mayor primero",
+    "refundNotConfirmed": "Sin confirmar",
+    "refundsLabel": "Reembolsos",
+    "refundedSoFar": "Reembolsado hasta ahora",
+    "stillToRefund": "Pendiente de reembolsar",
+    "refundUnconfirmedNote": "La pasarela de pago no dio una respuesta clara sobre un reembolso. Compruebe allí si se realizó.",
+    "refundedElsewhereNote": "Se han reembolsado %0% en este pedido fuera de esta devolución desde que se solicitó.",
+    "refundUnfinishedNote": "Este reembolso no ha terminado. Lo ya reembolsado se mantiene y ahora solo se reembolsa el resto.",
+    "unconfirmedRefundQuestion": "Reembolso de %0% a %1%: ¿qué muestra la pasarela de pago?",
+    "unconfirmedSendAgain": "No está claro: enviar de nuevo el mismo reembolso",
+    "unconfirmedRecord": "Se reembolsó: solo registrarlo",
+    "unconfirmedNotMade": "No se reembolsó: hacer un reembolso nuevo",
+    "refundToPayByHand": "Por pagar manualmente",
+    "manualPartNote": "Ninguna pasarela de pago puede reembolsar %0% de este importe. Devuélvalo manualmente.",
+    "manualPartConfirm": "He devuelto %0% manualmente",
+    "manualPartHint": "Hasta que lo confirme, la devolución sigue abierta y muestra lo que aún se debe.",
+    "unconfirmedChoose": "Elija lo que muestra la pasarela de pago",
+    "confirmRefundNotMade": "He comprobado la pasarela de pago: el reembolso no se realizó"
   }
 }

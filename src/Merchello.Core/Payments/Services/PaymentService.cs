@@ -1415,7 +1415,7 @@ public class PaymentService(
         var reason = parameters.Reason;
         var idempotencyKey = PaymentIdempotencyKeyHelper.Normalize(parameters.IdempotencyKey);
 
-        var result = new CrudResult<Payment>();
+        var result = new PaymentRefundResult();
 
         // Check idempotency if key provided
         if (!string.IsNullOrEmpty(idempotencyKey))
@@ -1471,6 +1471,7 @@ public class PaymentService(
 
                 if (!await idempotencyService.TryMarkAsProcessingAsync(idempotencyKey, cancellationToken))
                 {
+                    result.IsOutcomeUnknown = true;
                     result.AddErrorMessage("Refund is already being processed. Please wait.");
                     return;
                 }
@@ -1630,6 +1631,7 @@ public class PaymentService(
             catch (Exception ex)
             {
                 logger.LogError(ex, "Failed to process refund for payment {PaymentId}", paymentId);
+                result.IsOutcomeUnknown = true;
                 result.AddErrorMessage($"Refund processing failed: {ex.Message}");
                 return;
             }
@@ -1642,6 +1644,9 @@ public class PaymentService(
                     hasProcessingMarker = false;
                 }
 
+                // Most providers report a timeout and a refusal in the same way, so only one that asks no gateway is sure
+                result.IsOutcomeUnknown = originalPayment.PaymentProviderAlias is not
+                    (Constants.PaymentProviders.Aliases.GiftCard or Constants.PaymentProviders.Aliases.Manual);
                 result.AddErrorMessage($"Provider refund failed: {refundResult.ErrorMessage}");
                 return;
             }

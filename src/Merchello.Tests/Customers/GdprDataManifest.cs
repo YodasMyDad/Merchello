@@ -280,6 +280,7 @@ internal static class GdprDataManifest
          "PaymentLink:ProviderAlias PaymentLink:ProviderDisplayName PaymentLink:ProviderId PaymentSessions PendingGiftCardCoverage PendingPaymentInitiatedUtc " +
          "PendingPaymentProviderAlias PendingPaymentTransactionId ProviderInvoiceId UcpAgentId UcpProtocol",
             "Payment progress: amounts, dates and gateway references. Needed to settle or refund a payment."),
+        ("Merchello:ReturnRefundPlan", "On a return. Amounts, dates and payment ids stay, to finish an open refund. The reason that staff typed is removed."),
         ("PostPurchaseEarlyChargeFailures PostPurchaseEligible PostPurchaseNeedsReview PostPurchaseOriginalOrderStatus PostPurchasePendingCharge " +
          "PostPurchasePendingVaultProvider PostPurchaseProviderAlias PostPurchaseSavedMethodId PostPurchaseWindowEndsUtc PostPurchaseWindowStartUtc",
             "Post-purchase offer progress. The saved method it points at is deleted. A pending charge is needed to settle the payment."),

@@ -1,12 +1,14 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.PayPal.Models;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Returns.Services;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Subscriptions.Models;
@@ -95,6 +97,7 @@ public class PayPalPaymentProvider(
         Description = "Accept payments via PayPal. Supports PayPal Checkout and Pay Later options.",
         SupportsRefunds = true,
         SupportsPartialRefunds = true,
+        SupportsRefundIdempotency = true,
         SupportsAuthAndCapture = true,
         RequiresWebhook = true,
         SupportsPaymentLinks = true,
@@ -1655,7 +1658,7 @@ public class PayPalPaymentProvider(
                 CaptureId = request.TransactionId,
                 Prefer = "return=representation",
                 PaypalRequestId = !string.IsNullOrWhiteSpace(request.IdempotencyKey)
-                    ? TruncateRequestId(request.IdempotencyKey)
+                    ? GetRefundRequestId(request.IdempotencyKey)
                     : TruncateRequestId($"ref-{request.TransactionId}-{Guid.NewGuid():N}")
             };
 
@@ -4561,6 +4564,16 @@ public class PayPalPaymentProvider(
 
         return null;
     }
+
+    /// <summary>
+    /// PayPal's refund reference allows 10,000 characters, but its idempotency guide speaks of 38. The numbered refunds of
+    /// a return differ only after that, so each gets a UUID made from its key. All other keys are sent as released versions
+    /// sent them: PayPal could pay a refund twice when it is repeated with another ID.
+    /// </summary>
+    private static string GetRefundRequestId(string key) =>
+        ReturnRefundPlans.IsNumberedKey(key)
+            ? new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(key)).AsSpan(0, 16)).ToString()
+            : TruncateRequestId(key);
 
     private static string TruncateRequestId(string key) =>
         key.Length <= 108 ? key : key[..108];

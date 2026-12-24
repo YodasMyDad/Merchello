@@ -1917,6 +1917,25 @@
     "exchangeDestinationStoreCredit": "Utfärda som butikskredit",
     "exchangeDifferenceDestinationLabel": "Destination för bytesåterbetalning",
     "failedToLoadReasons": "Kunde inte läsa in returorsaker.",
-    "overrideActiveNote": "Anpassad åsidosättning aktiv — ersätter beräknad delsumma och återlagringsavgift"
+    "overrideActiveNote": "Anpassad åsidosättning aktiv — ersätter beräknad delsumma och återlagringsavgift",
+    "allPayments": "betalningarna för den här ordern",
+    "allPaymentsOption": "Alla betalningar, störst först",
+    "refundNotConfirmed": "Inte bekräftad",
+    "refundsLabel": "Återbetalningar",
+    "refundedSoFar": "Återbetalat hittills",
+    "stillToRefund": "Kvar att återbetala",
+    "refundUnconfirmedNote": "Betalningsleverantören gav inget tydligt svar om en återbetalning. Kontrollera där om den genomfördes.",
+    "refundedElsewhereNote": "%0% har återbetalats på den här ordern utanför returen sedan den begärdes.",
+    "refundUnfinishedNote": "Återbetalningen är inte klar. Det som har återbetalats förblir återbetalat och bara resten återbetalas nu.",
+    "unconfirmedRefundQuestion": "Återbetalning av %0% till %1%: vad visar betalningsleverantören?",
+    "unconfirmedSendAgain": "Osäkert: skicka samma återbetalning igen",
+    "unconfirmedRecord": "Den återbetalades: registrera den bara",
+    "unconfirmedNotMade": "Den återbetalades inte: gör en ny återbetalning",
+    "refundToPayByHand": "Ska betalas manuellt",
+    "manualPartNote": "Ingen betalningsleverantör kan återbetala %0% av detta. Betala tillbaka beloppet manuellt.",
+    "manualPartConfirm": "Jag har betalat tillbaka %0% manuellt",
+    "manualPartHint": "Tills du bekräftar detta förblir returen öppen och visar vad som fortfarande ska betalas.",
+    "unconfirmedChoose": "Välj vad betalningsleverantören visar",
+    "confirmRefundNotMade": "Jag har kontrollerat hos betalningsleverantören: återbetalningen genomfördes inte"
   }
 }

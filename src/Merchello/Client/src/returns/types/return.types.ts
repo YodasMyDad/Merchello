@@ -16,6 +16,20 @@ export enum ReturnType {
   StoreCredit = 3,
 }
 
+export enum ReturnRefundPartStatus {
+  Unconfirmed = 0,
+  Refunded = 10,
+  Failed = 20,
+  /** No gateway can make it, and staff did not confirm yet that they paid it back by hand. */
+  AwaitingManualPayment = 30,
+}
+
+export enum UnconfirmedRefundAction {
+  SendAgain = 0,
+  RecordAsRefunded = 10,
+  TreatAsNotRefunded = 20,
+}
+
 export enum ReturnLineItemCondition {
   Unknown = 0,
   New = 1,
@@ -129,6 +143,27 @@ export interface ReturnRefundablePaymentDto {
   dateCreated: string;
 }
 
+export interface ReturnRefundDto {
+  number: number;
+  paymentId?: string | null;
+  paymentMethod?: string | null;
+  paymentTransactionId?: string | null;
+  refundTransactionId?: string | null;
+  amount: number;
+  formattedAmount: string;
+  status: ReturnRefundPartStatus;
+  statusLabel: string;
+  statusCssClass: string;
+  dateSent: string;
+  /** Whether an unconfirmed refund can be sent again without paying it twice. */
+  canSendAgain?: boolean;
+}
+
+export interface UnconfirmedRefundDecisionDto {
+  number: number;
+  action: UnconfirmedRefundAction;
+}
+
 export interface ReturnDetailDto {
   id: string;
   storeId?: string | null;
@@ -192,6 +227,16 @@ export interface ReturnDetailDto {
   lineItems: ReturnLineItemDto[];
   refundablePayments: ReturnRefundablePaymentDto[];
   customerStoreCreditCards?: ReturnCustomerGiftCardDto[];
+  refunds?: ReturnRefundDto[];
+  refundedAmount?: number;
+  formattedRefundedAmount?: string;
+  openRefundAmount?: number;
+  formattedOpenRefundAmount?: string;
+  hasUnconfirmedRefund?: boolean;
+  manualAmountDue?: number;
+  formattedManualAmountDue?: string;
+  refundedElsewhereAmount?: number;
+  formattedRefundedElsewhereAmount?: string;
   warnings?: string[];
 }
 
@@ -288,16 +333,35 @@ export interface ReceiveReturnDto {
   autoRestock?: boolean;
 }
 
+export interface ReturnRefundPreviewPartDto {
+  paymentId: string;
+  paymentMethod?: string | null;
+  paymentTransactionId?: string | null;
+  amount: number;
+  formattedAmount: string;
+  isManual: boolean;
+}
+
+export interface ReturnRefundPreviewDto {
+  automaticAmount: number;
+  formattedAutomaticAmount: string;
+  manualAmount: number;
+  formattedManualAmount: string;
+  parts: ReturnRefundPreviewPartDto[];
+}
+
 export interface ProcessReturnRefundDto {
   paymentId?: string | null;
   restockingFee?: number | null;
   overrideRefundAmount?: number | null;
   isManualRefund?: boolean;
+  manualAmountPaid?: number | null;
   reason?: string | null;
   returnTypeOverride?: ReturnType | null;
   giftCardId?: string | null;
   exchangeInvoiceId?: string | null;
   staffNotes?: string | null;
+  unconfirmedRefunds?: UnconfirmedRefundDecisionDto[];
 }
 
 export interface RestockReturnLineItemDto {
@@ -312,6 +376,8 @@ export interface RestockReturnItemsDto {
 
 export interface CancelReturnDto {
   reason: string;
+  /** The numbers of the unconfirmed refunds that staff checked at the gateway: they were not made. */
+  refundsNotMade?: number[];
 }
 
 export interface CreateReturnReasonDto {

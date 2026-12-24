@@ -1917,6 +1917,25 @@
     "exchangeDestinationStoreCredit": "Als Shop-Guthaben ausstellen",
     "exchangeDifferenceDestinationLabel": "Ziel für Umtausch-Erstattung",
     "failedToLoadReasons": "Retourengründe konnten nicht geladen werden.",
-    "overrideActiveNote": "Benutzerdefinierte Überschreibung aktiv — ersetzt berechnete Zwischensumme & Wiedereinlagerungsgebühr"
+    "overrideActiveNote": "Benutzerdefinierte Überschreibung aktiv — ersetzt berechnete Zwischensumme & Wiedereinlagerungsgebühr",
+    "allPayments": "die Zahlungen dieser Bestellung",
+    "allPaymentsOption": "Alle Zahlungen, größte zuerst",
+    "refundNotConfirmed": "Nicht bestätigt",
+    "refundsLabel": "Erstattungen",
+    "refundedSoFar": "Bisher erstattet",
+    "stillToRefund": "Noch zu erstatten",
+    "refundUnconfirmedNote": "Der Zahlungsanbieter hat zu einer Erstattung keine eindeutige Antwort gegeben. Prüfen Sie dort, ob sie ausgeführt wurde.",
+    "refundedElsewhereNote": "Seit der Anforderung dieser Retoure wurden %0% für diese Bestellung außerhalb der Retoure erstattet.",
+    "refundUnfinishedNote": "Diese Erstattung ist nicht abgeschlossen. Bereits Erstattetes bleibt erstattet, und nur der Rest wird jetzt erstattet.",
+    "unconfirmedRefundQuestion": "Erstattung von %0% an %1%: Was zeigt der Zahlungsanbieter?",
+    "unconfirmedSendAgain": "Unklar: dieselbe Erstattung erneut senden",
+    "unconfirmedRecord": "Sie wurde erstattet: nur erfassen",
+    "unconfirmedNotMade": "Sie wurde nicht erstattet: neue Erstattung auslösen",
+    "refundToPayByHand": "Manuell zu zahlen",
+    "manualPartNote": "Kein Zahlungsanbieter kann %0% davon erstatten. Zahlen Sie diesen Teil selbst zurück.",
+    "manualPartConfirm": "Ich habe %0% selbst zurückgezahlt",
+    "manualPartHint": "Bis Sie dies bestätigen, bleibt die Retoure offen und zeigt den noch geschuldeten Betrag.",
+    "unconfirmedChoose": "Wählen Sie, was der Zahlungsanbieter anzeigt",
+    "confirmRefundNotMade": "Ich habe beim Zahlungsanbieter geprüft: Die Erstattung wurde nicht ausgeführt"
   }
 }

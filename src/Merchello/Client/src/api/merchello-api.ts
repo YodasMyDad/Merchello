@@ -50,6 +50,7 @@ import type {
   CreateReturnRequestDto,
   MarkReturnInTransitDto,
   ProcessReturnRefundDto,
+  ReturnRefundPreviewDto,
   ReceiveReturnDto,
   RejectReturnDto,
   RestockReturnItemsDto,
@@ -4857,6 +4858,9 @@ export const MerchelloApi = {
 
   receiveReturn: (id: string, dto: ReceiveReturnDto) =>
     apiPost<ReturnDetailDto>(`returns/${encodeURIComponent(id)}/receive`, dto),
+
+  previewReturnRefund: (id: string, dto?: ProcessReturnRefundDto) =>
+    apiPost<ReturnRefundPreviewDto>(`returns/${encodeURIComponent(id)}/refund/preview`, dto ?? {}),
 
   processReturnRefund: (id: string, dto?: ProcessReturnRefundDto) =>
     apiPost<ReturnDetailDto>(`returns/${encodeURIComponent(id)}/refund`, dto ?? {}),

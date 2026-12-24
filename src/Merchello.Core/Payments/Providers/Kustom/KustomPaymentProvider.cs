@@ -61,6 +61,7 @@ public class KustomPaymentProvider(
         Description = "Accept Nordic and European payments via Kustom Checkout (formerly Klarna Checkout). Shoppers choose card, bank, pay later or financing on the Kustom page.",
         SupportsRefunds = true,
         SupportsPartialRefunds = true,
+        SupportsRefundIdempotency = true,
         SupportsAuthAndCapture = true,
         RequiresWebhook = true,
         SupportsPaymentLinks = false,

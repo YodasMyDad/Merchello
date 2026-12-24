@@ -1917,6 +1917,25 @@
     "exchangeDestinationStoreCredit": "Cyhoeddi fel Credyd Siop",
     "exchangeDifferenceDestinationLabel": "Cyrchfan Ad-daliad Cyfnewid",
     "failedToLoadReasons": "Methwyd llwytho rhesymau dychwelyd.",
-    "overrideActiveNote": "Gwrthwneud cyfaddas yn weithredol — yn disodli'r is-gyfanswm a gyfrifwyd a'r ffi ail-stocio"
+    "overrideActiveNote": "Gwrthwneud cyfaddas yn weithredol — yn disodli'r is-gyfanswm a gyfrifwyd a'r ffi ail-stocio",
+    "allPayments": "taliadau'r archeb hon",
+    "allPaymentsOption": "Pob taliad, y mwyaf yn gyntaf",
+    "refundNotConfirmed": "Heb ei gadarnhau",
+    "refundsLabel": "Ad-daliadau",
+    "refundedSoFar": "Wedi'i ad-dalu hyd yma",
+    "stillToRefund": "Ar ôl i'w ad-dalu",
+    "refundUnconfirmedNote": "Ni roddodd y porth talu ateb clir am ad-daliad. Gwiriwch yno a gafodd ei wneud.",
+    "refundedElsewhereNote": "Ad-dalwyd %0% ar yr archeb hon y tu allan i'r dychweliad hwn ers iddo gael ei wneud cais amdano.",
+    "refundUnfinishedNote": "Nid yw'r ad-daliad hwn wedi'i orffen. Mae'r hyn a ad-dalwyd yn aros, a dim ond y gweddill a ad-delir nawr.",
+    "unconfirmedRefundQuestion": "Ad-daliad o %0% i %1%: beth mae'r porth talu yn ei ddangos?",
+    "unconfirmedSendAgain": "Ddim yn siŵr: anfon yr un ad-daliad eto",
+    "unconfirmedRecord": "Cafodd ei ad-dalu: ei gofnodi yn unig",
+    "unconfirmedNotMade": "Ni chafodd ei ad-dalu: gwneud ad-daliad newydd",
+    "refundToPayByHand": "I'w dalu â llaw",
+    "manualPartNote": "Ni all unrhyw borth talu ad-dalu %0% o hyn. Talwch y swm yn ôl â llaw.",
+    "manualPartConfirm": "Rwyf wedi talu %0% yn ôl â llaw",
+    "manualPartHint": "Nes i chi gadarnhau hyn, bydd y dychweliad yn aros ar agor ac yn dangos beth sy'n dal yn ddyledus.",
+    "unconfirmedChoose": "Dewiswch beth mae'r porth talu yn ei ddangos",
+    "confirmRefundNotMade": "Rwyf wedi gwirio'r porth talu: ni wnaed yr ad-daliad"
   }
 }

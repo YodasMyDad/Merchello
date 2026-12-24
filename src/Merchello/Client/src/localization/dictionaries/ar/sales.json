@@ -1917,6 +1917,25 @@
     "exchangeDestinationStoreCredit": "الإصدار كرصيد متجر",
     "exchangeDifferenceDestinationLabel": "وجهة استرداد فرق الاستبدال",
     "failedToLoadReasons": "فشل تحميل أسباب الإرجاع.",
-    "overrideActiveNote": "التجاوز المخصص نشط — يستبدل المجموع الفرعي المحسوب ورسوم إعادة التخزين"
+    "overrideActiveNote": "التجاوز المخصص نشط — يستبدل المجموع الفرعي المحسوب ورسوم إعادة التخزين",
+    "allPayments": "دفعات هذا الطلب",
+    "allPaymentsOption": "كل الدفعات، الأكبر أولاً",
+    "refundNotConfirmed": "غير مؤكد",
+    "refundsLabel": "عمليات الاسترداد",
+    "refundedSoFar": "المبلغ المسترد حتى الآن",
+    "stillToRefund": "المتبقي للاسترداد",
+    "refundUnconfirmedNote": "لم تعطِ بوابة الدفع إجابة واضحة بشأن عملية استرداد. تحقق هناك مما إذا كانت قد تمت.",
+    "refundedElsewhereNote": "تم استرداد %0% لهذا الطلب خارج هذا المرتجع منذ طلبه.",
+    "refundUnfinishedNote": "لم يكتمل هذا الاسترداد. ما تم استرداده يبقى مستردًا، ويُسترد الآن الباقي فقط.",
+    "unconfirmedRefundQuestion": "استرداد %0% إلى %1%: ماذا تُظهر بوابة الدفع؟",
+    "unconfirmedSendAgain": "غير متأكد: أرسل الاسترداد نفسه مرة أخرى",
+    "unconfirmedRecord": "تم الاسترداد: سجّله فقط",
+    "unconfirmedNotMade": "لم يتم الاسترداد: أنشئ استردادًا جديدًا",
+    "refundToPayByHand": "للدفع يدويًا",
+    "manualPartNote": "لا يمكن لأي بوابة دفع استرداد %0% من هذا المبلغ. أعد هذا الجزء يدويًا.",
+    "manualPartConfirm": "لقد أعدت %0% يدويًا",
+    "manualPartHint": "إلى أن تؤكد ذلك، يبقى المرتجع مفتوحًا ويعرض المبلغ المستحق المتبقي.",
+    "unconfirmedChoose": "اختر ما تعرضه بوابة الدفع",
+    "confirmRefundNotMade": "تحققت من بوابة الدفع: لم يتم الاسترداد"
   }
 }

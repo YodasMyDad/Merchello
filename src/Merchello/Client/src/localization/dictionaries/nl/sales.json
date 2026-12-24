@@ -1917,6 +1917,25 @@
     "exchangeDestinationStoreCredit": "Uitkeren als winkeltegoed",
     "exchangeDifferenceDestinationLabel": "Bestemming terugbetaling bij omruiling",
     "failedToLoadReasons": "Kan retourredenen niet laden.",
-    "overrideActiveNote": "Aangepaste overschrijving actief — vervangt berekend subtotaal en herbevoorradingskosten"
+    "overrideActiveNote": "Aangepaste overschrijving actief — vervangt berekend subtotaal en herbevoorradingskosten",
+    "allPayments": "de betalingen van deze bestelling",
+    "allPaymentsOption": "Alle betalingen, grootste eerst",
+    "refundNotConfirmed": "Niet bevestigd",
+    "refundsLabel": "Terugbetalingen",
+    "refundedSoFar": "Tot nu toe terugbetaald",
+    "stillToRefund": "Nog terug te betalen",
+    "refundUnconfirmedNote": "De betaalprovider gaf geen duidelijk antwoord over een terugbetaling. Controleer daar of deze is uitgevoerd.",
+    "refundedElsewhereNote": "Sinds deze retour is aangevraagd, is %0% op deze bestelling buiten de retour om terugbetaald.",
+    "refundUnfinishedNote": "Deze terugbetaling is niet afgerond. Wat is terugbetaald, blijft terugbetaald; nu wordt alleen de rest terugbetaald.",
+    "unconfirmedRefundQuestion": "Terugbetaling van %0% naar %1%: wat toont de betaalprovider?",
+    "unconfirmedSendAgain": "Niet zeker: dezelfde terugbetaling opnieuw versturen",
+    "unconfirmedRecord": "Het is terugbetaald: alleen vastleggen",
+    "unconfirmedNotMade": "Het is niet terugbetaald: een nieuwe terugbetaling doen",
+    "refundToPayByHand": "Handmatig te betalen",
+    "manualPartNote": "Geen betaalprovider kan %0% hiervan terugbetalen. Betaal dit deel zelf terug.",
+    "manualPartConfirm": "Ik heb %0% zelf terugbetaald",
+    "manualPartHint": "Totdat u dit bevestigt, blijft de retour open en toont deze wat nog verschuldigd is.",
+    "unconfirmedChoose": "Kies wat de betaalprovider laat zien",
+    "confirmRefundNotMade": "Ik heb bij de betaalprovider gecontroleerd: de terugbetaling is niet uitgevoerd"
   }
 }

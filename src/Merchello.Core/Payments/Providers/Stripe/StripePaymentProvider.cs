@@ -97,6 +97,7 @@ public class StripePaymentProvider(
         Description = "Accept payments via Stripe. Supports credit cards, Pay by Bank (Open Banking), Apple Pay, Google Pay, Link, and more.",
         SupportsRefunds = true,
         SupportsPartialRefunds = true,
+        SupportsRefundIdempotency = true,
         SupportsAuthAndCapture = true,
         RequiresWebhook = true,
         SupportsPaymentLinks = true,

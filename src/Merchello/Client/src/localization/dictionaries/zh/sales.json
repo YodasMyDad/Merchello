@@ -1917,6 +1917,25 @@
     "exchangeDestinationStoreCredit": "发放为商店抵用金",
     "exchangeDifferenceDestinationLabel": "换货差价退款去向",
     "failedToLoadReasons": "加载退货原因失败。",
-    "overrideActiveNote": "自定义覆盖已生效——将替换自动计算的小计和退货手续费"
+    "overrideActiveNote": "自定义覆盖已生效——将替换自动计算的小计和退货手续费",
+    "allPayments": "此订单的付款",
+    "allPaymentsOption": "所有付款，金额从大到小",
+    "refundNotConfirmed": "未确认",
+    "refundsLabel": "退款",
+    "refundedSoFar": "已退款",
+    "stillToRefund": "待退款",
+    "refundUnconfirmedNote": "支付网关未对某笔退款给出明确答复。请在网关中确认退款是否已完成。",
+    "refundedElsewhereNote": "自申请此退货以来，此订单在退货之外已退款 %0%。",
+    "refundUnfinishedNote": "此退款尚未完成。已退的款项保持不变，现在只退还剩余部分。",
+    "unconfirmedRefundQuestion": "向 %1% 退款 %0%：支付网关显示什么？",
+    "unconfirmedSendAgain": "不确定：再次发送同一笔退款",
+    "unconfirmedRecord": "已退款：仅记录",
+    "unconfirmedNotMade": "未退款：发起新的退款",
+    "refundToPayByHand": "需手动退款",
+    "manualPartNote": "其中 %0% 无法通过支付网关退款。请手动退还。",
+    "manualPartConfirm": "我已手动退还 %0%",
+    "manualPartHint": "在您确认之前，退货将保持未完成状态并显示仍欠金额。",
+    "unconfirmedChoose": "请选择支付网关显示的结果",
+    "confirmRefundNotMade": "我已在支付网关中确认：退款未完成"
   }
 }

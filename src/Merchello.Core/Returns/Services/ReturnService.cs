@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Authorization.Models;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Authorization.Services.Parameters;
 using Merchello.Core.Data;
@@ -40,6 +41,8 @@ using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.Returns.Services;
 
+// IInventoryService is no longer used, but this constructor is public
+#pragma warning disable CS9113
 public class ReturnService(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     ReturnFactory returnFactory,
@@ -57,9 +60,16 @@ public class ReturnService(
     IPaymentProviderManager? paymentProviderManager = null,
     IExchangeRateCache? exchangeRateCache = null,
     ITaxService? taxService = null) : IReturnService
+#pragma warning restore CS9113
 {
     private static readonly ConcurrentDictionary<Guid, RefCountedSemaphore> ReturnLocks = new();
     private static readonly object ReturnLockGate = new();
+
+    /// <summary>
+    /// How long after the first request a gateway is trusted to recognise a refund that is sent again. Mollie forgets an
+    /// idempotency key soonest of all gateways we support, after one hour; the last minutes are left out for safety.
+    /// </summary>
+    private static readonly TimeSpan SendAgainWindow = TimeSpan.FromMinutes(55);
 
     public string GenerateRmaNumber() => returnFactory.GenerateRmaNumber();
 
@@ -161,6 +171,12 @@ public class ReturnService(
             if (!eligibility.IsEligible)
             {
                 result.AddErrorMessage(eligibility.IneligibleReason ?? "This order is not eligible for a return.");
+                return;
+            }
+
+            if (!Enum.IsDefined(parameters.ReturnType))
+            {
+                result.AddErrorMessage("Choose how to settle this return: refund, store credit or exchange.");
                 return;
             }
 
@@ -441,6 +457,12 @@ public class ReturnService(
             if (existing.Status is not (ReturnStatus.Requested or ReturnStatus.Pending))
             {
                 result.AddErrorMessage($"Cannot approve a return in {existing.Status.GetStatusLabel()} status.");
+                return result;
+            }
+
+            if (parameters.ReturnType is { } returnType && !Enum.IsDefined(returnType))
+            {
+                result.AddErrorMessage("Choose how to settle this return: refund, store credit or exchange.");
                 return result;
             }
 
@@ -838,6 +860,13 @@ public class ReturnService(
                     return result;
                 }
 
+                if (!Enum.IsDefined(entry.Condition))
+                {
+                    result.AddErrorMessage(
+                        $"'{entry.Condition}' is not a condition grade. Select one for '{existingItem.Name ?? existingItem.Sku}'.");
+                    return result;
+                }
+
                 if (entry.QuantityReceived > 0 && entry.Condition == ReturnLineItemCondition.Unknown)
                 {
                     result.AddErrorMessage(
@@ -983,24 +1012,27 @@ public class ReturnService(
                     shippedOrderIds.Contains(li.OriginalLineItemId));
                 if (hasEligibleRestock)
                 {
-                    var restockResult = await RestockItemsCoreAsync(
-                        new RestockReturnItemsParameters
-                        {
-                            ReturnId = updated.Id,
-                            PerformedBy = parameters.ReceivedBy
-                        },
-                        skipUnshippedSilently: true,
-                        CancellationToken.None);
-                    if (restockResult.Success && restockResult.ResultObject != null)
+                    try
                     {
-                        updated = restockResult.ResultObject;
-                    }
-                    else
-                    {
+                        var restockResult = await RestockItemsCoreAsync(
+                            new RestockReturnItemsParameters
+                            {
+                                ReturnId = updated.Id,
+                                PerformedBy = parameters.ReceivedBy
+                            },
+                            skipUnshippedSilently: true,
+                            CancellationToken.None);
+                        updated = restockResult.ResultObject ?? updated;
                         foreach (var msg in restockResult.Messages)
                         {
                             result.AddWarningMessage($"Return received, but auto-restock warning: {msg.Message}");
                         }
+                    }
+                    catch (Exception ex)
+                    {
+                        // The receipt is saved, so its emails and webhooks must still go out
+                        logger.LogError(ex, "Return {ReturnId} was received, but its items were not restocked", updated.Id);
+                        result.AddWarningMessage("Return received, but its items were not put back into stock. Restock them from the return.");
                     }
                 }
             }
@@ -1164,112 +1196,24 @@ public class ReturnService(
             return result;
         }
 
-        // Multi-node atomic DB claim BEFORE calling IInventoryService.ReverseAllocationAsync:
-        // verifies Return.ConcurrencyStamp and increments ReturnLineItem.QuantityRestocked atomically
-        // under QuantityRestocked + qty <= QuantityReceived so concurrent nodes cannot double-restock.
-        var expectedRestockStamp = existing.ConcurrencyStamp;
-        var claimedRestockStamp = Guid.NewGuid().ToString("N");
-        var restockClaimed = false;
-        using (var claimScope = efCoreScopeProvider.CreateScope())
-        {
-            restockClaimed = await claimScope.ExecuteWriteWithContextAsync(async db =>
-            {
-                var now = DateTime.UtcNow;
-                var returnUpdated = await db.Returns
-                    .Where(r => r.Id == parameters.ReturnId && r.ConcurrencyStamp == expectedRestockStamp)
-                    .ExecuteUpdateAsync(s => s
-                        .SetProperty(r => r.ConcurrencyStamp, claimedRestockStamp)
-                        .SetProperty(r => r.DateUpdated, now),
-                        cancellationToken);
-                if (returnUpdated != 1)
-                {
-                    return false;
-                }
-
-                foreach (var (item, qty, _) in plannedRestocks)
-                {
-                    var lineUpdated = await db.ReturnLineItems
-                        .Where(li => li.Id == item.Id &&
-                                     li.ReturnId == parameters.ReturnId &&
-                                     li.QuantityRestocked + qty <= li.QuantityReceived)
-                        .ExecuteUpdateAsync(s => s
-                            .SetProperty(li => li.QuantityRestocked, li => li.QuantityRestocked + qty),
-                            cancellationToken);
-                    if (lineUpdated != 1)
-                    {
-                        return false;
-                    }
-                }
-
-                return true;
-            });
-
-            if (restockClaimed)
-            {
-                claimScope.Complete();
-            }
-        }
-
-        if (!restockClaimed)
+        var skipped = await new ReturnRestocker(efCoreScopeProvider, notificationPublisher, logger)
+            .RestockAsync(existing, plannedRestocks, cancellationToken);
+        if (skipped == null)
         {
             result.AddErrorMessage("This return was modified concurrently or items were already restocked. Please reload and try again.");
             return result;
         }
 
-        // Execute inventory reversals OUTSIDE DB scope (IInventoryService manages its own locks & scopes)
-        var unreversedByLineId = new Dictionary<Guid, int>();
-        var reversalFailed = false;
-        foreach (var (item, qty, warehouseId) in plannedRestocks)
+        foreach (var item in skipped)
         {
-            if (reversalFailed)
+            var message = $"'{item.Name ?? item.Sku}' was not restocked, because the product is no longer kept in this warehouse.";
+            if (skipped.Count == plannedRestocks.Count)
             {
-                unreversedByLineId[item.Id] = unreversedByLineId.GetValueOrDefault(item.Id) + qty;
-                continue;
+                result.AddErrorMessage(message);
             }
-
-            var stockRes = await inventoryService.ReverseAllocationAsync(
-                item.ProductId!.Value,
-                warehouseId,
-                qty,
-                cancellationToken);
-
-            if (!stockRes.Success)
+            else
             {
-                var errMsg = stockRes.Messages.FirstOrDefault()?.Message ?? "Failed to reverse inventory allocation.";
-                result.AddErrorMessage($"Failed to restock '{item.Name ?? item.Sku}': {errMsg}");
-                unreversedByLineId[item.Id] = unreversedByLineId.GetValueOrDefault(item.Id) + qty;
-                reversalFailed = true;
-            }
-        }
-
-        if (unreversedByLineId.Count > 0)
-        {
-            // Compensate any claimed line quantities that were NOT reversed in warehouse stock
-            using (var rollbackScope = efCoreScopeProvider.CreateScope())
-            {
-                await rollbackScope.ExecuteWriteWithContextAsync(async db =>
-                {
-                    var tracked = await db.Returns
-                        .Include(r => r.LineItems)
-                        .FirstOrDefaultAsync(r => r.Id == parameters.ReturnId, CancellationToken.None);
-                    if (tracked != null)
-                    {
-                        foreach (var li in tracked.LineItems ?? [])
-                        {
-                            if (unreversedByLineId.TryGetValue(li.Id, out var unreversed))
-                            {
-                                li.QuantityRestocked = Math.Max(0, li.QuantityRestocked - unreversed);
-                            }
-                        }
-
-                        tracked.DateUpdated = DateTime.UtcNow;
-                        tracked.ConcurrencyStamp = Guid.NewGuid().ToString("N");
-                        await db.SaveChangesAsync(CancellationToken.None);
-                    }
-
-                    return true;
-                });
-                rollbackScope.Complete();
+                result.AddWarningMessage(message);
             }
         }
 
@@ -1282,9 +1226,31 @@ public class ReturnService(
         return result;
     }
 
-    public async Task<CrudResult<Return>> ProcessRefundAsync(
+    public Task<CrudResult<Return>> ProcessRefundAsync(
+        ProcessReturnRefundParameters parameters,
+        CancellationToken cancellationToken = default) =>
+        SettleAsync(parameters, preview: null, cancellationToken);
+
+    public async Task<CrudResult<ReturnRefundPreviewDto>> PreviewRefundAsync(
         ProcessReturnRefundParameters parameters,
         CancellationToken cancellationToken = default)
+    {
+        var preview = new ReturnRefundPreviewDto();
+        var settlement = await SettleAsync(parameters, preview, cancellationToken);
+        return new CrudResult<ReturnRefundPreviewDto>
+        {
+            ResultObject = settlement.Success ? preview : null,
+            Messages = settlement.Messages
+        };
+    }
+
+    /// <param name="parameters">What staff asked for.</param>
+    /// <param name="preview">When given, it is filled with the refunds that would be made, and nothing is sent or saved.</param>
+    /// <param name="cancellationToken">Stops the settlement until the first refund is sent.</param>
+    private async Task<CrudResult<Return>> SettleAsync(
+        ProcessReturnRefundParameters parameters,
+        ReturnRefundPreviewDto? preview,
+        CancellationToken cancellationToken)
     {
         var result = new CrudResult<Return>();
 
@@ -1345,105 +1311,64 @@ public class ReturnService(
                 var expectedReturnStamp = existing.ConcurrencyStamp;
                 invoice = existing.Invoice;
                 var currencyCode = existing.CurrencyCode;
-                var idempotencyKey = $"return-refund-{existing.Id:N}";
-
-                // P1-03 crash-recovery reconciliation: if a previous attempt already committed a refund payment or
-                // store-credit transaction for this RMA before the process crashed, reconcile directly to Completed
-                // without hitting ceiling errors, calling the payment gateway again, or minting a duplicate card.
-                Payment? recoveredRefundPayment = null;
-                GiftCardTransaction? recoveredCreditTx = null;
-                using (var recoveryScope = efCoreScopeProvider.CreateScope())
+                if (!Enum.IsDefined(parameters.ReturnTypeOverride ?? existing.ReturnType))
                 {
-                    (recoveredRefundPayment, recoveredCreditTx) = await recoveryScope.ExecuteWithContextAsync(async db =>
-                    {
-                        var committedRefund = await db.Payments
-                            .AsNoTracking()
-                            .FirstOrDefaultAsync(
-                                p => p.IdempotencyKey == idempotencyKey &&
-                                     p.PaymentSuccess &&
-                                     p.InvoiceId == existing.InvoiceId,
-                                cancellationToken);
-
-                        GiftCardTransaction? committedCredit = null;
-                        if (committedRefund == null)
-                        {
-                            committedCredit = await db.GiftCardTransactions
-                                .AsNoTracking()
-                                .Include(t => t.GiftCard)
-                                .Where(t => t.ReturnId == existing.Id &&
-                                            (t.TransactionType == GiftCardTransactionType.Refund ||
-                                             t.TransactionType == GiftCardTransactionType.Activation))
-                                .OrderByDescending(t => t.DateCreated)
-                                .FirstOrDefaultAsync(cancellationToken);
-                        }
-
-                        return (committedRefund, committedCredit);
-                    });
-                    recoveryScope.Complete();
+                    result.AddErrorMessage("Choose how to settle this return: refund, store credit or exchange.");
+                    return;
                 }
 
-                if (recoveredRefundPayment != null || recoveredCreditTx?.GiftCard != null)
+                List<Payment> invoicePayments = [.. invoice.Payments ?? []];
+                var invoiceReturns = await LoadInvoiceReturnsAsync(invoice.Id, cancellationToken);
+                var plan = ReturnRefundPlans.Load(existing, invoicePayments, invoiceReturns.Where(r => r.Id != existing.Id));
+
+                // An earlier attempt may have refunded everything, or issued the store credit, and then stopped before it
+                // could finish the return. Finish it now, without sending anything again.
+                if (plan is { IsFullyRefunded: true })
                 {
+                    if (preview != null)
+                    {
+                        FillPreview(preview, existing, [], []);
+                        return;
+                    }
+
                     oldStatus = existing.Status;
-                    createdRefundPayment = recoveredRefundPayment;
-                    creditedGiftCard = recoveredRefundPayment == null ? recoveredCreditTx?.GiftCard : null;
-                    settledAmount = recoveredRefundPayment != null
-                        ? Math.Abs(recoveredRefundPayment.Amount)
-                        : Math.Abs(recoveredCreditTx!.Amount);
+                    var refundedType = parameters.ReturnTypeOverride ?? existing.ReturnType;
+                    (settledAmount, createdRefundPayment) = await CompleteRefundAsync(
+                        existing,
+                        plan,
+                        refundedType == ReturnType.StoreCredit ? ReturnType.Refund : refundedType,
+                        exchangeInvoiceId: null,
+                        parameters.StaffNotes);
+                    logger.LogInformation("Return {ReturnId} ({RmaNumber}) was already refunded and is now completed", existing.Id, existing.RmaNumber);
+                    updated = await LoadHydratedReturnAsync(parameters.ReturnId, CancellationToken.None);
+                    return;
+                }
 
+                var recoveredCreditTx = await LoadStoreCreditAsync(existing.Id, cancellationToken);
+                if (recoveredCreditTx?.GiftCard != null)
+                {
+                    if (preview != null)
+                    {
+                        FillPreview(preview, existing, [], []);
+                        return;
+                    }
+
+                    oldStatus = existing.Status;
+                    creditedGiftCard = recoveredCreditTx.GiftCard;
+                    settledAmount = Math.Abs(recoveredCreditTx.Amount);
                     var reconciledType = parameters.ReturnTypeOverride ?? existing.ReturnType;
-                    if (recoveredRefundPayment != null && reconciledType == ReturnType.StoreCredit)
-                    {
-                        reconciledType = ReturnType.Refund;
-                    }
-                    else if (creditedGiftCard != null && reconciledType == ReturnType.Refund)
-                    {
-                        reconciledType = ReturnType.StoreCredit;
-                    }
-
-                    var reconciledRestockingFee = currencyService.Round(
-                        Math.Max(0m, parameters.RestockingFee ?? existing.RestockingFee),
-                        currencyCode);
-                    var reconciledStoreEquivalent = createdRefundPayment?.AmountInStoreCurrency.HasValue == true
-                        ? Math.Abs(createdRefundPayment.AmountInStoreCurrency.Value)
-                        : paymentFactory.CalculateAmountInStoreCurrency(
-                            settledAmount,
-                            currencyCode,
-                            invoice.StoreCurrencyCode,
-                            invoice.PricingExchangeRate);
-
-                    using (var reconcileScope = efCoreScopeProvider.CreateScope())
-                    {
-                        await reconcileScope.ExecuteWriteWithContextAsync(async db =>
-                        {
-                            var tracked = await db.Returns
-                                .FirstOrDefaultAsync(r => r.Id == parameters.ReturnId, CancellationToken.None);
-                            if (tracked == null)
-                            {
-                                return false;
-                            }
-
-                            var now = DateTime.UtcNow;
-                            tracked.ReturnType = reconciledType;
-                            tracked.RestockingFee = reconciledRestockingFee;
-                            tracked.RefundAmount = settledAmount;
-                            tracked.RefundAmountInStoreCurrency = reconciledStoreEquivalent;
-                            tracked.RefundPaymentId = createdRefundPayment?.Id;
-                            tracked.GiftCardId = creditedGiftCard?.Id;
-                            tracked.Status = ReturnStatus.Completed;
-                            tracked.DateCompleted = now;
-                            tracked.DateUpdated = now;
-                            tracked.ConcurrencyStamp = Guid.NewGuid().ToString("N");
-                            await db.SaveChangesAsync(CancellationToken.None);
-                            return true;
-                        });
-                        reconcileScope.Complete();
-                    }
-
-                    logger.LogInformation(
-                        "Reconciled previously committed settlement for return {ReturnId} ({RmaNumber}) to Completed.",
+                    await CompleteReturnAsync(
                         existing.Id,
-                        existing.RmaNumber);
+                        reconciledType == ReturnType.Refund ? ReturnType.StoreCredit : reconciledType,
+                        currencyService.Round(Math.Max(0m, parameters.RestockingFee ?? existing.RestockingFee), currencyCode),
+                        settledAmount,
+                        paymentFactory.CalculateAmountInStoreCurrency(settledAmount, currencyCode, invoice.StoreCurrencyCode, invoice.PricingExchangeRate),
+                        refundPaymentId: null,
+                        creditedGiftCard.Id,
+                        exchangeInvoiceId: null,
+                        staffNotes: null,
+                        plan: null);
+                    logger.LogInformation("Return {ReturnId} ({RmaNumber}) already had its store credit and is now completed", existing.Id, existing.RmaNumber);
                     updated = await LoadHydratedReturnAsync(parameters.ReturnId, CancellationToken.None);
                     return;
                 }
@@ -1454,13 +1379,53 @@ public class ReturnService(
                     return;
                 }
 
+                // A refund that an older version sent and did not finish: neither its payment nor its amount is known
+                var hasLeftoverRefund = plan == null && existing.Status == ReturnStatus.Processing;
+                HashSet<int> alreadySent = hasLeftoverRefund ? [1] : [.. plan?.Unconfirmed.Select(p => p.Number) ?? []];
+                Dictionary<int, UnconfirmedRefundAction> decisions = [];
+                foreach (var decision in parameters.UnconfirmedRefunds)
+                {
+                    // The window may be old: a colleague can have answered, or the gateway can have reported the refund
+                    if (!alreadySent.Contains(decision.Number) ||
+                        !Enum.IsDefined(decision.Action) ||
+                        (!decisions.TryAdd(decision.Number, decision.Action) && decisions[decision.Number] != decision.Action))
+                    {
+                        result.AddErrorMessage(
+                            $"The answer about refund {decision.Number} was not used, because that refund is not waiting for this answer. Nothing was refunded. Reload the return, check its refunds and try again.");
+                        return;
+                    }
+                }
+
+                foreach (var part in plan?.Unconfirmed.ToList() ?? [])
+                {
+                    if (decisions.GetValueOrDefault(part.Number) == UnconfirmedRefundAction.TreatAsNotRefunded)
+                    {
+                        if (preview == null)
+                        {
+                            logger.LogWarning(
+                                "{PerformedBy} stated that refund {Number} of return {ReturnId} was not made at the gateway",
+                                parameters.PerformedBy, part.Number, existing.Id);
+                        }
+
+                        part.Status = ReturnRefundPartStatus.Failed;
+                    }
+                }
+
+                // What staff had yet to pay by hand is divided again, because the amount and the payments can be different now
+                var isStarted = plan?.IsStarted ?? false;
+                plan?.Parts.RemoveAll(p => p.Status == ReturnRefundPartStatus.AwaitingManualPayment);
+
+                var firstNumber = hasLeftoverRefund ? 2 : 1;
+                var recordOnly = decisions.Where(d => d.Value == UnconfirmedRefundAction.RecordAsRefunded).Select(d => d.Key).ToHashSet();
+                alreadySent.RemoveWhere(number => decisions.GetValueOrDefault(number) == UnconfirmedRefundAction.TreatAsNotRefunded);
+                var unconfirmedElsewhere = ReturnRefundPlans.GetUnconfirmedByPayment(invoicePayments, invoiceReturns, existing.Id);
                 var effectiveReturnType = parameters.ReturnTypeOverride ?? existing.ReturnType;
                 var itemsRefundTotal = currencyService.Round(
                     (existing.LineItems ?? []).Sum(li => li.RefundAmount),
                     currencyCode);
 
                 var restockingFee = currencyService.Round(
-                    parameters.RestockingFee ?? existing.RestockingFee,
+                    parameters.RestockingFee ?? (isStarted ? plan!.RestockingFee : existing.RestockingFee),
                     currencyCode);
                 if (restockingFee < 0m)
                 {
@@ -1478,6 +1443,10 @@ public class ReturnService(
                 if (parameters.OverrideRefundAmount.HasValue)
                 {
                     targetRefundAmount = currencyService.Round(parameters.OverrideRefundAmount.Value, currencyCode);
+                }
+                else if (isStarted && !parameters.RestockingFee.HasValue)
+                {
+                    targetRefundAmount = plan!.Amount;
                 }
                 else if (effectiveReturnType == ReturnType.Exchange && !parameters.PaymentId.HasValue && !parameters.GiftCardId.HasValue)
                 {
@@ -1505,6 +1474,59 @@ public class ReturnService(
                     (effectiveReturnType == ReturnType.Exchange && targetRefundAmount > 0m && !parameters.GiftCardId.HasValue);
                 var requiresStoreCredit = effectiveReturnType == ReturnType.StoreCredit ||
                     (effectiveReturnType == ReturnType.Exchange && targetRefundAmount > 0m && parameters.GiftCardId.HasValue);
+
+                if (hasLeftoverRefund && alreadySent.Count > 0)
+                {
+                    if (!requiresPaymentRefund || recordOnly.Count == 0)
+                    {
+                        result.AddErrorMessage(
+                            $"A refund of return {existing.RmaNumber} was started before Merchello was updated, and could be paid twice if it is sent again. Check at the payment gateway whether it was made, and record the answer here: it was refunded (settle the return as a refund of that amount), or it was not.");
+                        return;
+                    }
+
+                    var (leftover, leftoverError) = await new ReturnPaymentRefunder(paymentService, currencyService, logger).FindLeftoverRefundAsync(
+                        targetRefundAmount,
+                        existing.DateReceived ?? existing.DateRequested,
+                        invoicePayments,
+                        ReturnRefundPlans.GetRefundsElsewhere(existing.DateReceived ?? existing.DateRequested, invoicePayments, invoiceReturns),
+                        unconfirmedElsewhere,
+                        parameters,
+                        cancellationToken);
+                    if (leftover == null)
+                    {
+                        result.AddErrorMessage(leftoverError ?? "The refund cannot be recorded.");
+                        return;
+                    }
+
+                    plan = new ReturnRefundPlan { Amount = targetRefundAmount, Parts = [leftover] };
+                }
+
+                var refundedAmount = plan?.Refunded.Sum(p => p.Amount) ?? 0m;
+                var committedAmount = plan?.CommittedAmount ?? 0m;
+                if (!requiresPaymentRefund && committedAmount > 0m)
+                {
+                    result.AddErrorMessage(refundedAmount > 0m
+                        ? $"{FormatAmount(refundedAmount)} was already refunded for this return, so the rest cannot be settled in another way. Refund the rest, or set the refund amount to {FormatAmount(refundedAmount)} to finish the return."
+                        : "A refund of this return got no clear answer from the payment gateway. Check there whether it was made, and record the answer here before you settle the return in another way.");
+                    return;
+                }
+
+                if (targetRefundAmount < committedAmount)
+                {
+                    result.AddErrorMessage(
+                        $"The refund amount cannot be less than {FormatAmount(committedAmount)}: that much was already refunded for this return, or may have been.");
+                    return;
+                }
+
+                if (parameters.IsManualRefund &&
+                    (plan?.Unconfirmed.Any(p => decisions.GetValueOrDefault(p.Number) == UnconfirmedRefundAction.SendAgain) ?? false))
+                {
+                    result.AddErrorMessage(
+                        "A refund of this return got no clear answer from the payment gateway. Check there whether it was made, and record the answer here before you record a manual refund.");
+                    return;
+                }
+
+                string FormatAmount(decimal amount) => currencyService.FormatAmount(amount, currencyCode);
 
                 // Verify invoice payment status & remaining unsettled ceiling across cash refunds, chargebacks, and store credit returns
                 if (requiresPaymentRefund || requiresStoreCredit)
@@ -1536,31 +1558,20 @@ public class ReturnService(
                         return;
                     }
 
-                    decimal priorStoreCreditSettled;
-                    using (var settledScope = efCoreScopeProvider.CreateScope())
-                    {
-                        var priorCredits = await settledScope.ExecuteWithContextAsync(async db =>
-                            await db.Returns
-                                .AsNoTracking()
-                                .Where(r => r.InvoiceId == invoice.Id &&
-                                            r.Id != existing.Id &&
-                                            r.Status == ReturnStatus.Completed &&
-                                            r.GiftCardId != null &&
-                                            r.RefundPaymentId == null)
-                                .Select(r => r.RefundAmount)
-                                .ToListAsync(cancellationToken));
-                        settledScope.Complete();
-                        priorStoreCreditSettled = currencyService.Round(priorCredits.Sum(), currencyCode);
-                    }
-
+                    var otherReturns = invoiceReturns.Where(r => r.Id != existing.Id).ToList();
+                    var priorStoreCreditSettled = currencyService.Round(
+                        otherReturns
+                            .Where(r => r is { Status: ReturnStatus.Completed, GiftCardId: not null, RefundPaymentId: null })
+                            .Sum(r => r.RefundAmount),
+                        currencyCode);
                     var remainingUnsettled = currencyService.Round(
-                        Math.Max(0m, paymentDetails.NetPayment - priorStoreCreditSettled),
+                        Math.Max(0m, paymentDetails.NetPayment - priorStoreCreditSettled - unconfirmedElsewhere.Values.Sum()),
                         currencyCode);
 
-                    if (targetRefundAmount > remainingUnsettled)
+                    if (targetRefundAmount - refundedAmount > remainingUnsettled)
                     {
                         result.AddErrorMessage(
-                            $"Settlement amount ({currencyService.FormatAmount(targetRefundAmount, currencyCode)}) exceeds the invoice's remaining unsettled amount ({currencyService.FormatAmount(remainingUnsettled, currencyCode)}).");
+                            $"Settlement amount ({currencyService.FormatAmount(targetRefundAmount - refundedAmount, currencyCode)}) exceeds the invoice's remaining unsettled amount ({currencyService.FormatAmount(remainingUnsettled, currencyCode)}).");
                         return;
                     }
                 }
@@ -1601,6 +1612,55 @@ public class ReturnService(
                     }
                 }
 
+                var refundReason = !string.IsNullOrWhiteSpace(parameters.Reason)
+                    ? parameters.Reason.Trim()
+                    : $"Return {existing.RmaNumber}";
+                string? error = null;
+                if (requiresPaymentRefund)
+                {
+                    plan ??= new ReturnRefundPlan();
+                    plan.Amount = targetRefundAmount;
+                    plan.RestockingFee = restockingFee;
+                    error = await new ReturnPaymentRefunder(paymentService, currencyService, logger)
+                        .AddMissingRefundsAsync(plan, invoicePayments, unconfirmedElsewhere, parameters, firstNumber, cancellationToken);
+                    foreach (var part in plan.Unconfirmed.Where(p => !p.IsManual && !alreadySent.Contains(p.Number)))
+                    {
+                        part.Reason = refundReason;
+                    }
+
+                    var toPayByHand = plan.Unconfirmed.Where(p => p.IsManual).ToList();
+                    var amountToPayByHand = toPayByHand.Sum(p => p.Amount);
+                    if (error == null && !parameters.IsManualRefund && parameters.ManualAmountPaid is > 0m and var paid && paid != amountToPayByHand)
+                    {
+                        error = $"{FormatAmount(paid)} was confirmed as paid back by hand, but {FormatAmount(amountToPayByHand)} of this refund has to be paid back by hand. Reload the return, check the amounts and try again.";
+                    }
+
+                    error ??= await GetSendAgainErrorAsync(existing, plan, alreadySent.Except(recordOnly).ToHashSet(), cancellationToken);
+                    if (!parameters.IsManualRefund && parameters.ManualAmountPaid is not > 0m)
+                    {
+                        toPayByHand.ForEach(p => p.Status = ReturnRefundPartStatus.AwaitingManualPayment);
+                    }
+                }
+
+                error ??= await GetRefundLimitErrorAsync(
+                    invoice,
+                    targetRefundAmount,
+                    plan?.Refunded.Select(p => invoicePayments.First(r => r.Id == p.RefundPaymentId)).ToList() ?? [],
+                    unconfirmedElsewhere.Values.Sum(),
+                    parameters,
+                    cancellationToken);
+                if (error != null)
+                {
+                    result.AddErrorMessage(error);
+                    return;
+                }
+
+                if (preview != null)
+                {
+                    FillPreview(preview, existing, requiresPaymentRefund ? plan!.Parts : [], recordOnly);
+                    return;
+                }
+
                 oldStatus = existing.Status;
 
                 var refundingNotification = new ReturnRefundingNotification(existing, targetRefundAmount);
@@ -1617,10 +1677,6 @@ public class ReturnService(
                     return;
                 }
 
-                var refundReason = !string.IsNullOrWhiteSpace(parameters.Reason)
-                    ? parameters.Reason.Trim()
-                    : $"Return {existing.RmaNumber}";
-
                 var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(
                     existing.StoreId ?? invoice.StoreId,
                     multiStoreService,
@@ -1630,10 +1686,12 @@ public class ReturnService(
                 // Multi-node atomic DB claim BEFORE invoking external payment gateways or minting store credit:
                 // prevents two nodes from settling the same RMA concurrently (including Refund vs StoreCredit races).
                 var settlementClaimStamp = $"{SettlementClaimPrefix}{Guid.NewGuid():N}";
-                int settlementClaimedRows;
+                bool isClaimed;
                 using (var claimScope = efCoreScopeProvider.CreateScope())
                 {
-                    settlementClaimedRows = await claimScope.ExecuteWriteWithContextAsync(async db =>
+                    // The plan is saved with the claim, so a crash from here on leaves every refund marked as unconfirmed
+                    var extendedData = ReturnRefundPlans.Write(existing, plan ?? new ReturnRefundPlan());
+                    isClaimed = await claimScope.ExecuteWriteWithContextAsync(async db =>
                         await db.Returns
                             .Where(r => r.Id == existing.Id &&
                                         r.ConcurrencyStamp == expectedReturnStamp &&
@@ -1642,128 +1700,73 @@ public class ReturnService(
                                         r.GiftCardId == null)
                             .ExecuteUpdateAsync(s => s
                                 .SetProperty(r => r.Status, ReturnStatus.Processing)
+                                .SetProperty(r => r.ExtendedData, extendedData)
                                 .SetProperty(r => r.ConcurrencyStamp, settlementClaimStamp)
                                 .SetProperty(r => r.DateUpdated, DateTime.UtcNow),
-                                cancellationToken));
+                                cancellationToken) == 1);
                     claimScope.Complete();
                 }
 
-                if (settlementClaimedRows != 1)
+                if (!isClaimed)
                 {
                     result.AddErrorMessage("This return is already being settled or was modified concurrently. Please reload and try again.");
+                    return;
+                }
+
+                if (requiresPaymentRefund)
+                {
+                    var failures = await new ReturnPaymentRefunder(paymentService, currencyService, logger)
+                        .SendAsync(existing.Id, plan!, recordOnly, refundReason, refundAuthorizationService == null ? parameters.AuthorizingUser : null);
+                    var settled = (await LoadHydratedReturnAsync(existing.Id, CancellationToken.None))!;
+                    plan = ReturnRefundPlans.Load(
+                        settled,
+                        settled.Invoice?.Payments ?? [],
+                        invoiceReturns.Where(r => r.Id != existing.Id))!;
+                    foreach (var part in plan.Unconfirmed.ToList())
+                    {
+                        // A clear refusal now says nothing about a refund that was already sent before
+                        if (failures.TryGetValue(part.Number, out var failure) && !failure.IsOutcomeUnknown && !alreadySent.Contains(part.Number))
+                        {
+                            part.Status = ReturnRefundPartStatus.Failed;
+                        }
+                    }
+
+                    if (failures.Count > 0 && plan.CommittedAmount <= 0m)
+                    {
+                        plan.Parts.RemoveAll(p => p.Status == ReturnRefundPartStatus.AwaitingManualPayment);
+                    }
+
+                    if (plan.IsFullyRefunded)
+                    {
+                        (settledAmount, createdRefundPayment) = await CompleteRefundAsync(
+                            settled, plan, effectiveReturnType, parameters.ExchangeInvoiceId, parameters.StaffNotes);
+                    }
+                    else
+                    {
+                        await SaveUnfinishedRefundAsync(settled, plan, effectiveReturnType, parameters);
+                        if (failures.Count == 0 && !plan.Unconfirmed.Any() && plan.AwaitingManualPayment.Any())
+                        {
+                            // Everything went as asked: only staff can do the rest
+                            result.AddWarningMessage(DescribeUnfinishedRefund(settled, plan, failures).First());
+                        }
+                        else
+                        {
+                            foreach (var message in DescribeUnfinishedRefund(settled, plan, failures))
+                            {
+                                result.AddErrorMessage(message);
+                            }
+                        }
+                    }
+
+                    updated = await LoadHydratedReturnAsync(parameters.ReturnId, CancellationToken.None);
                     return;
                 }
 
                 var settlementPersisted = false;
                 try
                 {
-                if (requiresPaymentRefund)
+                if (requiresStoreCredit)
                 {
-                    var targetPayment = ResolveRefundablePayment(invoice.Payments ?? [], parameters.PaymentId, currencyCode);
-                    if (targetPayment == null)
-                    {
-                        result.AddErrorMessage(parameters.PaymentId.HasValue
-                            ? "The specified payment was not found or cannot be refunded for this invoice."
-                            : "No refundable captured payment was found for this invoice.");
-                        return;
-                    }
-
-                    // Validate ceiling via IPaymentService.PreviewRefundAsync (single source of truth)
-                    var previewRes = await paymentService.PreviewRefundAsync(
-                        new PreviewRefundParameters
-                        {
-                            PaymentId = targetPayment.Id,
-                            Amount = targetRefundAmount
-                        },
-                        cancellationToken);
-
-                    if (!previewRes.Success || previewRes.ResultObject == null)
-                    {
-                        result.AddErrorMessage(previewRes.Messages.FirstOrDefault()?.Message ?? "Unable to preview refund for the selected payment.");
-                        return;
-                    }
-
-                    var preview = previewRes.ResultObject;
-                    if (targetRefundAmount > preview.RefundableAmount)
-                    {
-                        result.AddErrorMessage(
-                            $"Return refund amount ({currencyService.FormatAmount(targetRefundAmount, currencyCode)}) exceeds the payment's remaining refundable amount ({currencyService.FormatAmount(preview.RefundableAmount, currencyCode)}).");
-                        return;
-                    }
-
-                    var useManualRefund = parameters.IsManualRefund ||
-                        string.IsNullOrWhiteSpace(targetPayment.PaymentProviderAlias) ||
-                        string.Equals(targetPayment.PaymentProviderAlias, Constants.PaymentProviders.Aliases.Manual, StringComparison.OrdinalIgnoreCase) ||
-                        !preview.SupportsRefund;
-
-                    CrudResult<Payment> paymentRefundRes;
-                    if (useManualRefund)
-                    {
-                        paymentRefundRes = await paymentService.RecordManualRefundAsync(
-                            new RecordManualRefundParameters
-                            {
-                                PaymentId = targetPayment.Id,
-                                Amount = targetRefundAmount,
-                                Reason = refundReason,
-                                IdempotencyKey = idempotencyKey,
-                                AuthorizingUser = parameters.AuthorizingUser
-                            },
-                            cancellationToken);
-                    }
-                    else
-                    {
-                        paymentRefundRes = await paymentService.ProcessRefundAsync(
-                            new ProcessRefundParameters
-                            {
-                                PaymentId = targetPayment.Id,
-                                Amount = targetRefundAmount,
-                                Reason = refundReason,
-                                IdempotencyKey = idempotencyKey,
-                                AuthorizingUser = parameters.AuthorizingUser
-                            },
-                            cancellationToken);
-                    }
-
-                    if (!paymentRefundRes.Success || paymentRefundRes.ResultObject == null)
-                    {
-                        foreach (var msg in paymentRefundRes.Messages)
-                        {
-                            result.AddErrorMessage(msg.Message ?? "Refund processing failed.");
-                        }
-
-                        if (result.Success)
-                        {
-                            result.AddErrorMessage("Refund processing failed.");
-                        }
-
-                        return;
-                    }
-
-                    createdRefundPayment = paymentRefundRes.ResultObject;
-                    settledAmount = Math.Abs(createdRefundPayment.Amount);
-                }
-                else if (requiresStoreCredit)
-                {
-                    // Always enforce cumulative store-currency refund cap on invoice settlement (never skip when no Payment exists)
-                    if (parameters.AuthorizingUser != null && refundAuthorizationService != null)
-                    {
-                        var authDecision = await refundAuthorizationService.AuthorizeInvoiceSettlementAsync(
-                            new AuthorizeInvoiceSettlementParameters
-                            {
-                                User = parameters.AuthorizingUser,
-                                InvoiceId = invoice.Id,
-                                RequestedAmount = targetRefundAmount
-                            },
-                            cancellationToken);
-
-                        if (!authDecision.IsAllowed)
-                        {
-                            result.AddErrorMessage(
-                                authDecision.DenialReason ?? "You are not authorized to issue store credit of this amount.");
-                            return;
-                        }
-                    }
-
                     var txRef = $"return-credit-{existing.Id:N}";
                     Guid? existingCardId = parameters.GiftCardId;
 
@@ -1891,59 +1894,25 @@ public class ReturnService(
                     settledAmount = 0m;
                 }
 
-                // Persist settled return state using CancellationToken.None (money/credit already issued)
-                var storeCurrencyEquivalent = createdRefundPayment?.AmountInStoreCurrency.HasValue == true
-                    ? Math.Abs(createdRefundPayment.AmountInStoreCurrency.Value)
-                    : paymentFactory.CalculateAmountInStoreCurrency(
-                        settledAmount,
-                        currencyCode,
-                        invoice.StoreCurrencyCode,
-                        invoice.PricingExchangeRate);
-
-                using (var writeScope = efCoreScopeProvider.CreateScope())
-                {
-                    await writeScope.ExecuteWriteWithContextAsync(async db =>
-                    {
-                        var tracked = await db.Returns
-                            .FirstOrDefaultAsync(r => r.Id == parameters.ReturnId, CancellationToken.None);
-                        if (tracked == null)
-                        {
-                            return false;
-                        }
-
-                        var now = DateTime.UtcNow;
-                        tracked.ReturnType = effectiveReturnType;
-                        tracked.RestockingFee = restockingFee;
-                        tracked.RefundAmount = settledAmount;
-                        tracked.RefundAmountInStoreCurrency = storeCurrencyEquivalent;
-                        tracked.RefundPaymentId = createdRefundPayment?.Id;
-                        tracked.GiftCardId = creditedGiftCard?.Id;
-                        if (parameters.ExchangeInvoiceId.HasValue)
-                        {
-                            tracked.ExchangeInvoiceId = parameters.ExchangeInvoiceId.Value;
-                        }
-
-                        if (parameters.StaffNotes != null)
-                        {
-                            tracked.StaffNotes = TrimToMax(parameters.StaffNotes, 2000);
-                        }
-
-                        tracked.Status = ReturnStatus.Completed;
-                        tracked.DateCompleted = now;
-                        tracked.DateUpdated = now;
-                        tracked.ConcurrencyStamp = Guid.NewGuid().ToString("N");
-                        await db.SaveChangesAsync(CancellationToken.None);
-                        return true;
-                    });
-                    writeScope.Complete();
-                }
+                // The credit is issued, so this no longer depends on the request
+                await CompleteReturnAsync(
+                    existing.Id,
+                    effectiveReturnType,
+                    restockingFee,
+                    settledAmount,
+                    paymentFactory.CalculateAmountInStoreCurrency(settledAmount, currencyCode, invoice.StoreCurrencyCode, invoice.PricingExchangeRate),
+                    refundPaymentId: null,
+                    creditedGiftCard?.Id,
+                    parameters.ExchangeInvoiceId,
+                    parameters.StaffNotes,
+                    plan: null);
 
                 settlementPersisted = true;
                 updated = await LoadHydratedReturnAsync(parameters.ReturnId, CancellationToken.None);
                 }
                 finally
                 {
-                    if (!settlementPersisted && createdRefundPayment == null && creditedGiftCard == null)
+                    if (!settlementPersisted && creditedGiftCard == null)
                     {
                         using var releaseScope = efCoreScopeProvider.CreateScope();
                         await releaseScope.ExecuteWriteWithContextAsync(async db =>
@@ -1972,17 +1941,421 @@ public class ReturnService(
         {
             await PublishReturnNotificationsAsync(updated.StoreId, async ct =>
             {
-                await notificationPublisher.PublishAsync(
-                    new ReturnRefundedNotification(updated, settledAmount, createdRefundPayment, creditedGiftCard),
-                    ct);
-                await notificationPublisher.PublishAsync(
-                    new ReturnStatusChangedNotification(updated, oldStatus, ReturnStatus.Completed),
-                    ct);
+                if (updated.Status == ReturnStatus.Completed)
+                {
+                    await notificationPublisher.PublishAsync(
+                        new ReturnRefundedNotification(updated, settledAmount, createdRefundPayment, creditedGiftCard),
+                        ct);
+                }
+
+                if (updated.Status != oldStatus)
+                {
+                    await notificationPublisher.PublishAsync(
+                        new ReturnStatusChangedNotification(updated, oldStatus, updated.Status),
+                        ct);
+                }
             });
         }
 
         result.ResultObject = updated;
         return result;
+    }
+
+    /// <summary>
+    /// Why the user may not settle this amount, or null. The limit counts the whole settlement of the return, however many
+    /// payments it is divided over, so PaymentService does not check the refunds again: rounding each of them to the store
+    /// currency could put their sum a cent above the whole.
+    /// </summary>
+    /// <param name="invoice">The invoice of the return.</param>
+    /// <param name="amount">The whole settlement, also what was refunded before.</param>
+    /// <param name="refunds">What was already refunded for this return.</param>
+    /// <param name="unconfirmedElsewhere">What other returns may have refunded.</param>
+    /// <param name="parameters">What staff asked for.</param>
+    /// <param name="cancellationToken">Cancels the look-up.</param>
+    private async Task<string?> GetRefundLimitErrorAsync(
+        Invoice invoice,
+        decimal amount,
+        List<Payment> refunds,
+        decimal unconfirmedElsewhere,
+        ProcessReturnRefundParameters parameters,
+        CancellationToken cancellationToken)
+    {
+        if (parameters.AuthorizingUser == null || refundAuthorizationService == null || amount <= refunds.Sum(r => Math.Abs(r.Amount)))
+        {
+            return null;
+        }
+
+        // Which kind of limit the user has decides what to count
+        var decision = await AuthorizeAsync(0m, invoice.CurrencyCode);
+        if (decision.IsAllowed)
+        {
+            decision = decision.EffectiveCap.EnforcePerInvoiceCumulative
+                ? await AuthorizePerInvoiceAsync()
+                : await AuthorizeAsync(amount, invoice.CurrencyCode);
+        }
+
+        return decision.IsAllowed ? null : decision.DenialReason ?? "You are not authorized to settle this amount.";
+
+        // This limit already counts what was refunded, but not what may have been
+        Task<RefundAuthorizationDecision> AuthorizePerInvoiceAsync()
+        {
+            var whole = paymentFactory.CalculateAmountInStoreCurrency(
+                amount + unconfirmedElsewhere, invoice.CurrencyCode, invoice.StoreCurrencyCode, invoice.PricingExchangeRate);
+            return whole.HasValue && refunds.All(r => r.AmountInStoreCurrency.HasValue)
+                ? AuthorizeAsync(whole.Value - refunds.Sum(r => Math.Abs(r.AmountInStoreCurrency!.Value)), invoice.StoreCurrencyCode)
+                : AuthorizeAsync(amount + unconfirmedElsewhere - refunds.Sum(r => Math.Abs(r.Amount)), invoice.CurrencyCode);
+        }
+
+        Task<RefundAuthorizationDecision> AuthorizeAsync(decimal requestedAmount, string currencyCode) =>
+            refundAuthorizationService.AuthorizeInvoiceSettlementAsync(
+                new AuthorizeInvoiceSettlementParameters
+                {
+                    User = parameters.AuthorizingUser,
+                    InvoiceId = invoice.Id,
+                    RequestedAmount = requestedAmount,
+                    CurrencyCode = currencyCode
+                },
+                cancellationToken);
+    }
+
+    /// <summary>
+    /// Why a refund that got no clear answer may not be sent again, or null. Only a gateway that recognises the request can
+    /// be asked twice without paying twice.
+    /// </summary>
+    private async Task<string?> GetSendAgainErrorAsync(
+        Return ret,
+        ReturnRefundPlan plan,
+        IReadOnlySet<int> alreadySent,
+        CancellationToken cancellationToken)
+    {
+        var again = plan.Unconfirmed.Where(p => !p.IsManual && alreadySent.Contains(p.Number)).ToList();
+        var allowed = await GetSafeToSendAgainAsync(ret, again, cancellationToken);
+        return again.FirstOrDefault(p => !allowed.Contains(p.Number)) is { } part
+            ? $"The payment gateway gave no clear answer about {currencyService.FormatAmount(part.Amount, ret.CurrencyCode)} to {DescribePayment(ret, part.PaymentId)}, and could pay it twice if it is asked again. Check there whether the refund was made, and record the answer here before you go on."
+            : null;
+    }
+
+    /// <summary>
+    /// The refunds that can be sent again with the same idempotency key without paying twice: the gateway must still know
+    /// the key, and must get exactly the same request.
+    /// </summary>
+    private async Task<HashSet<int>> GetSafeToSendAgainAsync(
+        Return ret,
+        IReadOnlyList<ReturnRefundPart> parts,
+        CancellationToken cancellationToken)
+    {
+        HashSet<int> safe = [];
+        if (paymentProviderManager == null || parts.Count == 0)
+        {
+            return safe;
+        }
+
+        var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(
+            ret.StoreId ?? ret.Invoice?.StoreId,
+            multiStoreService,
+            cancellationToken);
+        using var entityStoreScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+        foreach (var part in parts.Where(p => p.Reason != null && DateTime.UtcNow - p.SentUtc < SendAgainWindow))
+        {
+            var alias = ret.Invoice?.Payments?.FirstOrDefault(p => p.Id == part.PaymentId)?.PaymentProviderAlias;
+            if (!string.IsNullOrWhiteSpace(alias) &&
+                await paymentProviderManager.GetProviderAsync(alias, requireEnabled: false, cancellationToken) is { Metadata.SupportsRefundIdempotency: true })
+            {
+                safe.Add(part.Number);
+            }
+        }
+
+        return safe;
+    }
+
+    private void FillPreview(ReturnRefundPreviewDto preview, Return ret, IEnumerable<ReturnRefundPart> parts, HashSet<int> recordOnly)
+    {
+        var symbol = ret.Invoice?.CurrencySymbol ?? currencyService.GetCurrency(ret.CurrencyCode).Symbol;
+        preview.Parts = parts
+            .Where(p => p.Status is ReturnRefundPartStatus.Unconfirmed or ReturnRefundPartStatus.AwaitingManualPayment && !recordOnly.Contains(p.Number))
+            .OrderBy(p => p.Number)
+            .Select(p =>
+            {
+                var payment = ret.Invoice?.Payments?.FirstOrDefault(x => x.Id == p.PaymentId);
+                return new ReturnRefundPreviewPartDto
+                {
+                    PaymentId = p.PaymentId,
+                    PaymentMethod = payment?.PaymentMethod ?? payment?.PaymentProviderAlias,
+                    PaymentTransactionId = payment?.TransactionId,
+                    Amount = p.Amount,
+                    FormattedAmount = currencyService.FormatWithSymbol(p.Amount, symbol),
+                    IsManual = p.IsManual
+                };
+            })
+            .ToList();
+        preview.AutomaticAmount = preview.Parts.Where(p => !p.IsManual).Sum(p => p.Amount);
+        preview.FormattedAutomaticAmount = currencyService.FormatWithSymbol(preview.AutomaticAmount, symbol);
+        preview.ManualAmount = preview.Parts.Where(p => p.IsManual).Sum(p => p.Amount);
+        preview.FormattedManualAmount = currencyService.FormatWithSymbol(preview.ManualAmount, symbol);
+    }
+
+    private async Task<(decimal Amount, Payment? Payment)> CompleteRefundAsync(
+        Return ret,
+        ReturnRefundPlan plan,
+        ReturnType returnType,
+        Guid? exchangeInvoiceId,
+        string? staffNotes)
+    {
+        var refunds = plan.Refunded
+            .Select(part => (ret.Invoice?.Payments ?? []).First(p => p.Id == part.RefundPaymentId))
+            .OrderByDescending(p => Math.Abs(p.Amount))
+            .ThenBy(p => p.DateCreated)
+            .ToList();
+        var amount = refunds.Sum(p => Math.Abs(p.Amount));
+        var amountsInStoreCurrency = refunds
+            .Select(p => p.AmountInStoreCurrency.HasValue
+                ? Math.Abs(p.AmountInStoreCurrency.Value)
+                : paymentFactory.CalculateAmountInStoreCurrency(
+                    Math.Abs(p.Amount),
+                    ret.CurrencyCode,
+                    ret.Invoice!.StoreCurrencyCode,
+                    ret.Invoice.PricingExchangeRate))
+            .ToList();
+        await CompleteReturnAsync(
+            ret.Id,
+            returnType,
+            plan.RestockingFee,
+            amount,
+            amountsInStoreCurrency.All(a => a.HasValue) ? amountsInStoreCurrency.Sum() : null,
+            refunds[0].Id,
+            giftCardId: null,
+            exchangeInvoiceId,
+            staffNotes,
+            plan);
+        return (amount, refunds[0]);
+    }
+
+    /// <summary>
+    /// Not cancellable: the money or the credit is already on its way.
+    /// </summary>
+    private async Task CompleteReturnAsync(
+        Guid returnId,
+        ReturnType returnType,
+        decimal restockingFee,
+        decimal amount,
+        decimal? amountInStoreCurrency,
+        Guid? refundPaymentId,
+        Guid? giftCardId,
+        Guid? exchangeInvoiceId,
+        string? staffNotes,
+        ReturnRefundPlan? plan)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        await scope.ExecuteWriteWithContextAsync(async db =>
+        {
+            var tracked = await db.Returns.FirstOrDefaultAsync(r => r.Id == returnId, CancellationToken.None);
+            if (tracked == null)
+            {
+                return false;
+            }
+
+            var now = DateTime.UtcNow;
+            tracked.ReturnType = returnType;
+            tracked.RestockingFee = restockingFee;
+            tracked.RefundAmount = amount;
+            tracked.RefundAmountInStoreCurrency = amountInStoreCurrency;
+            tracked.RefundPaymentId = refundPaymentId;
+            tracked.GiftCardId = giftCardId;
+            tracked.ExchangeInvoiceId = exchangeInvoiceId ?? tracked.ExchangeInvoiceId;
+            tracked.StaffNotes = staffNotes != null ? TrimToMax(staffNotes, 2000) : tracked.StaffNotes;
+            if (plan != null)
+            {
+                tracked.ExtendedData = ReturnRefundPlans.Write(tracked, plan);
+            }
+
+            tracked.Status = ReturnStatus.Completed;
+            tracked.DateCompleted = now;
+            tracked.DateUpdated = now;
+            tracked.ConcurrencyStamp = Guid.NewGuid().ToString("N");
+            await db.SaveChangesAsync(CancellationToken.None);
+            return true;
+        });
+        scope.Complete();
+    }
+
+    /// <summary>
+    /// Keeps the return open for a repeat. When nothing was refunded and nothing is in doubt, it is received again, as if
+    /// the refund was never tried.
+    /// </summary>
+    private async Task SaveUnfinishedRefundAsync(
+        Return ret,
+        ReturnRefundPlan plan,
+        ReturnType returnType,
+        ProcessReturnRefundParameters parameters)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        await scope.ExecuteWriteWithContextAsync(async db =>
+        {
+            var tracked = await db.Returns.FirstOrDefaultAsync(r => r.Id == ret.Id, CancellationToken.None);
+            if (tracked == null)
+            {
+                return false;
+            }
+
+            if (plan.IsStarted)
+            {
+                tracked.Status = ReturnStatus.Processing;
+                tracked.ReturnType = returnType;
+                tracked.ExchangeInvoiceId = parameters.ExchangeInvoiceId ?? tracked.ExchangeInvoiceId;
+                tracked.StaffNotes = parameters.StaffNotes != null ? TrimToMax(parameters.StaffNotes, 2000) : tracked.StaffNotes;
+            }
+            else
+            {
+                tracked.Status = ReturnStatus.Received;
+            }
+
+            tracked.ExtendedData = ReturnRefundPlans.Write(tracked, plan);
+            tracked.DateUpdated = DateTime.UtcNow;
+            tracked.ConcurrencyStamp = Guid.NewGuid().ToString("N");
+            await db.SaveChangesAsync(CancellationToken.None);
+            return true;
+        });
+        scope.Complete();
+    }
+
+    private List<string> DescribeUnfinishedRefund(
+        Return ret,
+        ReturnRefundPlan plan,
+        Dictionary<int, (string Message, bool IsOutcomeUnknown)> failures)
+    {
+        if (!plan.IsStarted)
+        {
+            return failures.Count > 0 ? failures.Values.Select(f => f.Message).Distinct().ToList() : ["Refund processing failed."];
+        }
+
+        // One message, because the Backoffice shows only the first
+        var refunded = plan.Refunded.Sum(p => p.Amount);
+        List<string> sentences = [$"The refund is not finished: {Format(refunded)} of {Format(plan.Amount)} was refunded."];
+        foreach (var part in plan.Unconfirmed)
+        {
+            sentences.Add(
+                $"The payment gateway gave no clear answer about {Format(part.Amount)} to {DescribePayment(ret, part.PaymentId)}: check there whether it was refunded before you go on.");
+        }
+
+        foreach (var part in plan.AwaitingManualPayment)
+        {
+            sentences.Add(
+                $"No gateway can refund {Format(part.Amount)} to {DescribePayment(ret, part.PaymentId)}: pay it back by hand, and confirm that here to finish the return.");
+        }
+
+        var open = plan.Amount - plan.CommittedAmount - plan.AwaitingManualPayment.Sum(p => p.Amount);
+        if (open > 0m)
+        {
+            sentences.Add($"{Format(open)} still has to be refunded.");
+        }
+
+        sentences.AddRange(failures.Values.Select(f => f.Message).Distinct());
+        return [string.Join(" ", sentences)];
+
+        string Format(decimal amount) => currencyService.FormatAmount(amount, ret.CurrencyCode);
+    }
+
+    private static string DescribePayment(Return ret, Guid paymentId)
+    {
+        var payment = ret.Invoice?.Payments?.FirstOrDefault(p => p.Id == paymentId);
+        var name = payment?.PaymentMethod ?? payment?.PaymentProviderAlias ?? "the payment";
+        return string.IsNullOrWhiteSpace(payment?.TransactionId) ? name : $"{name} ({payment.TransactionId})";
+    }
+
+    private async Task<List<Return>> LoadInvoiceReturnsAsync(Guid invoiceId, CancellationToken cancellationToken)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var returns = await scope.ExecuteWithContextAsync(async db =>
+            await db.Returns.AsNoTracking().Where(r => r.InvoiceId == invoiceId).ToListAsync(cancellationToken));
+        scope.Complete();
+        return returns;
+    }
+
+    private async Task<GiftCardTransaction?> LoadStoreCreditAsync(Guid returnId, CancellationToken cancellationToken)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var credit = await scope.ExecuteWithContextAsync(async db =>
+            await db.GiftCardTransactions
+                .AsNoTracking()
+                .Include(t => t.GiftCard)
+                .Where(t => t.ReturnId == returnId &&
+                            (t.TransactionType == GiftCardTransactionType.Refund ||
+                             t.TransactionType == GiftCardTransactionType.Activation))
+                .OrderByDescending(t => t.DateCreated)
+                .FirstOrDefaultAsync(cancellationToken));
+        scope.Complete();
+        return credit;
+    }
+
+    public async Task<ReturnRefundProgress?> GetRefundProgressAsync(Guid returnId, CancellationToken cancellationToken = default)
+    {
+        var ret = await LoadHydratedReturnAsync(returnId, cancellationToken);
+        if (ret == null)
+        {
+            return null;
+        }
+
+        var returns = await LoadInvoiceReturnsAsync(ret.InvoiceId, cancellationToken);
+        var plan = ReturnRefundPlans.Load(ret, ret.Invoice?.Payments ?? [], returns.Where(r => r.Id != ret.Id));
+        return new ReturnRefundProgress(
+            plan is { IsStarted: true } ? plan.Amount : null,
+            plan?.Refunded.Sum(p => p.Amount) ?? 0m,
+            ReturnRefundPlans.HasUnconfirmed(ret, plan));
+    }
+
+    /// <summary>
+    /// Why the money of this return keeps it from being cancelled, or null.
+    /// </summary>
+    private async Task<string?> GetCancelErrorAsync(
+        Return ret,
+        CancelReturnParameters parameters,
+        CancellationToken cancellationToken)
+    {
+        var returns = await LoadInvoiceReturnsAsync(ret.InvoiceId, cancellationToken);
+        var plan = ReturnRefundPlans.Load(ret, ret.Invoice?.Payments ?? [], returns.Where(r => r.Id != ret.Id));
+        var refunded = plan?.Refunded.Sum(p => p.Amount) ?? 0m;
+        if (refunded > 0m)
+        {
+            var amount = currencyService.FormatAmount(refunded, ret.CurrencyCode);
+            return $"This return cannot be cancelled, because {amount} was already refunded for it. Process the refund again to refund the rest, or set the refund amount to {amount} to finish the return.";
+        }
+
+        if (await LoadStoreCreditAsync(ret.Id, cancellationToken) != null)
+        {
+            return "This return cannot be cancelled, because store credit was already issued for it. Process the store credit again to finish the return.";
+        }
+
+        if (IsActiveSettlementClaim(ret.ConcurrencyStamp, ret.DateUpdated, DateTime.UtcNow))
+        {
+            return "This return cannot be cancelled while its refund is being processed. Please wait a moment and reload.";
+        }
+
+        const string staleAnswer =
+            "The return was not cancelled, because its refunds have changed since you checked them. Reload the return, check its refunds and try again.";
+        if (!ReturnRefundPlans.HasUnconfirmed(ret, plan))
+        {
+            return parameters.RefundsNotMade.Count > 0 ? staleAnswer : null;
+        }
+
+        var unconfirmed = plan?.Unconfirmed.ToList() ?? [];
+        if (parameters.RefundsNotMade.Count > 0)
+        {
+            // An older version sent only one refund. It has no plan.
+            if (!parameters.RefundsNotMade.ToHashSet().SetEquals(plan == null ? [1] : unconfirmed.Select(p => p.Number)))
+            {
+                return staleAnswer;
+            }
+
+            logger.LogWarning(
+                "{CancelledBy} stated that refunds {Numbers} of return {ReturnId} were not made at the gateway",
+                parameters.CancelledBy, parameters.RefundsNotMade, ret.Id);
+            return null;
+        }
+
+        var details = unconfirmed.Count > 0
+            ? string.Join(", ", unconfirmed.Select(p => $"{currencyService.FormatAmount(p.Amount, ret.CurrencyCode)} to {DescribePayment(ret, p.PaymentId)}"))
+            : currencyService.FormatAmount(ret.RefundAmount, ret.CurrencyCode);
+        return $"This return cannot be cancelled yet, because its refund got no clear answer from the payment gateway: {details}. Check there first, and confirm that the refund was not made.";
     }
 
     public async Task<CrudResult<Return>> CancelReturnAsync(
@@ -2029,6 +2402,12 @@ public class ReturnService(
                 return result;
             }
 
+            if (await GetCancelErrorAsync(existing, parameters, cancellationToken) is { } moneyError)
+            {
+                result.AddErrorMessage(moneyError);
+                return result;
+            }
+
             oldStatus = existing.Status;
 
             var statusChanging = new ReturnStatusChangingNotification(existing, oldStatus, ReturnStatus.Cancelled, normalizedReason);
@@ -2072,8 +2451,19 @@ public class ReturnService(
                         return false;
                     }
 
+                    // A refund may have started on another server since the check above
+                    if (tracked.Status != existing.Status ||
+                        tracked.ConcurrencyStamp != existing.ConcurrencyStamp ||
+                        IsActiveSettlementClaim(tracked.ConcurrencyStamp, tracked.DateUpdated, DateTime.UtcNow))
+                    {
+                        result.AddErrorMessage("This return was modified by another user or process. Please reload and try again.");
+                        return false;
+                    }
+
                     var now = DateTime.UtcNow;
                     tracked.Status = ReturnStatus.Cancelled;
+                    tracked.ExtendedData = ReturnRefundPlans.WriteCancelled(tracked);
+
                     tracked.CancellationReason = normalizedReason;
                     tracked.DateCancelled = now;
                     tracked.DateUpdated = now;
@@ -2096,6 +2486,15 @@ public class ReturnService(
             }
 
             updated = await LoadHydratedReturnAsync(parameters.ReturnId, CancellationToken.None);
+            var refundedElsewhere = ReturnRefundPlans.GetRefundedElsewhere(
+                existing.DateRequested,
+                existing.Invoice?.Payments ?? [],
+                await LoadInvoiceReturnsAsync(existing.InvoiceId, CancellationToken.None));
+            if (refundedElsewhere > 0m && !parameters.IsCustomerSelfService)
+            {
+                result.AddWarningMessage(
+                    $"The return is cancelled, but {currencyService.FormatAmount(refundedElsewhere, existing.CurrencyCode)} was refunded on this order outside the return after it was requested. That refund stays.");
+            }
         }
 
         if (updated != null)
@@ -2495,7 +2894,7 @@ public class ReturnService(
         string? exchangeInvoiceNumber = null;
         string? storeName = null;
         Dictionary<Guid, string> warehouseNames = [];
-        decimal priorStoreCreditSettled = 0m;
+        List<Return> invoiceReturns = [];
 
         var warehouseIds = items
             .Where(li => li.WarehouseId.HasValue && li.WarehouseId.Value != Guid.Empty)
@@ -2505,7 +2904,7 @@ public class ReturnService(
 
         using (var metaScope = efCoreScopeProvider.CreateScope())
         {
-            (exchangeInvoiceNumber, storeName, warehouseNames, priorStoreCreditSettled) = await metaScope.ExecuteWithContextAsync(async db =>
+            (exchangeInvoiceNumber, storeName, warehouseNames, invoiceReturns) = await metaScope.ExecuteWithContextAsync(async db =>
             {
                 string? exInvNum = null;
                 if (ret.ExchangeInvoiceId.HasValue)
@@ -2534,19 +2933,33 @@ public class ReturnService(
                         .ToDictionaryAsync(w => w.Id, w => w.Name ?? string.Empty, cancellationToken)
                     : new Dictionary<Guid, string>();
 
-                var completedCredits = await db.Returns
+                var returns = await db.Returns
                     .AsNoTracking()
-                    .Where(r => r.InvoiceId == ret.InvoiceId &&
-                                r.Status == ReturnStatus.Completed &&
-                                r.GiftCardId != null &&
-                                r.RefundPaymentId == null)
-                    .Select(r => r.RefundAmount)
+                    .Where(r => r.InvoiceId == ret.InvoiceId)
                     .ToListAsync(cancellationToken);
 
-                return (exInvNum, stName, whMap, currencyService.Round(completedCredits.Sum(), ret.CurrencyCode));
+                return (exInvNum, stName, whMap, returns);
             });
             metaScope.Complete();
         }
+
+        List<Payment> invoicePayments = [.. ret.Invoice?.Payments ?? []];
+        var priorStoreCreditSettled = currencyService.Round(
+            invoiceReturns
+                .Where(r => r is { Status: ReturnStatus.Completed, GiftCardId: not null, RefundPaymentId: null })
+                .Sum(r => r.RefundAmount),
+            ret.CurrencyCode);
+        var unconfirmedByPayment = ReturnRefundPlans.GetUnconfirmedByPayment(invoicePayments, invoiceReturns);
+        var unavailable = priorStoreCreditSettled + unconfirmedByPayment.Values.Sum();
+        var plan = ReturnRefundPlans.Load(ret, invoicePayments, invoiceReturns.Where(r => r.Id != ret.Id));
+        var refundedAmount = plan?.Refunded.Sum(p => p.Amount) ?? 0m;
+        var hasUnconfirmedRefund = ret.Status == ReturnStatus.Processing && ReturnRefundPlans.HasUnconfirmed(ret, plan);
+        var openRefundAmount = ret.Status == ReturnStatus.Processing && plan is { IsStarted: true }
+            ? plan.Amount - refundedAmount
+            : 0m;
+        var manualAmountDue = ret.Status == ReturnStatus.Processing ? plan?.AwaitingManualPayment.Sum(p => p.Amount) ?? 0m : 0m;
+        var safeToSendAgain = await GetSafeToSendAgainAsync(ret, plan?.Unconfirmed.ToList() ?? [], cancellationToken);
+        var refundedElsewhere = ReturnRefundPlans.GetRefundedElsewhere(ret.DateRequested, invoicePayments, invoiceReturns);
 
         // Establish the return's entity store scope before resolving store-scoped providers, gift cards, or store settings
         var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(
@@ -2618,13 +3031,15 @@ public class ReturnService(
                 })
                 : null;
             var detailRemainingUnsettled = currencyService.Round(
-                Math.Max(0m, (detailPaymentStatus?.NetPayment ?? 0m) - priorStoreCreditSettled),
+                Math.Max(0m, (detailPaymentStatus?.NetPayment ?? 0m) - unavailable),
                 ret.CurrencyCode);
 
             foreach (var payment in paymentsForDetail
                 .Where(p => p.PaymentType == PaymentType.Payment && p.PaymentSuccess && p.CaptureStatus == PaymentCaptureStatus.Captured))
             {
-                var remaining = Math.Min(payment.GetRemainingRefundableAmount(currencyService), detailRemainingUnsettled);
+                var remaining = Math.Min(
+                    payment.GetRemainingRefundableAmount(currencyService) - unconfirmedByPayment.GetValueOrDefault(payment.Id),
+                    detailRemainingUnsettled);
                 if (remaining <= 0m)
                 {
                     continue;
@@ -2671,7 +3086,7 @@ public class ReturnService(
             })
             : null;
         var remainingUnsettled = currencyService.Round(
-            Math.Max(0m, (paymentStatusDetails?.NetPayment ?? 0m) - priorStoreCreditSettled),
+            Math.Max(0m, (paymentStatusDetails?.NetPayment ?? 0m) - unavailable),
             ret.CurrencyCode);
         var isBlockedByChargebackOrDispute = paymentStatusDetails != null &&
             (paymentStatusDetails.Status == InvoicePaymentStatus.ChargedBack ||
@@ -2753,7 +3168,19 @@ public class ReturnService(
                         !ret.RefundPaymentId.HasValue &&
                         !ret.GiftCardId.HasValue &&
                         !isBlockedByChargebackOrDispute,
-            CanCancel = ret.Status is not (ReturnStatus.Completed or ReturnStatus.Rejected or ReturnStatus.Cancelled) && !hasRestockedItems,
+            CanCancel = ret.Status is not (ReturnStatus.Completed or ReturnStatus.Rejected or ReturnStatus.Cancelled) &&
+                        !hasRestockedItems &&
+                        refundedAmount <= 0m,
+            Refunds = BuildRefundDtos(ret, plan, hasUnconfirmedRefund, safeToSendAgain, symbol),
+            RefundedAmount = refundedAmount,
+            FormattedRefundedAmount = currencyService.FormatWithSymbol(refundedAmount, symbol),
+            OpenRefundAmount = openRefundAmount,
+            FormattedOpenRefundAmount = currencyService.FormatWithSymbol(openRefundAmount, symbol),
+            HasUnconfirmedRefund = hasUnconfirmedRefund,
+            ManualAmountDue = manualAmountDue,
+            FormattedManualAmountDue = currencyService.FormatWithSymbol(manualAmountDue, symbol),
+            RefundedElsewhereAmount = refundedElsewhere,
+            FormattedRefundedElsewhereAmount = currencyService.FormatWithSymbol(refundedElsewhere, symbol),
             LineItems = items.Select(li =>
             {
                 var isShipped = shippedLineItemIds.Contains(li.OriginalLineItemId);
@@ -2793,6 +3220,40 @@ public class ReturnService(
             RefundablePayments = refundablePayments,
             CustomerStoreCreditCards = customerStoreCreditCards
         };
+    }
+
+    private List<ReturnRefundDto> BuildRefundDtos(Return ret, ReturnRefundPlan? plan, bool hasUnconfirmedRefund, IReadOnlySet<int> safeToSendAgain, string symbol)
+    {
+        if (plan == null)
+        {
+            // A refund that an older version sent and did not finish. Its date is unknown, but it was after the return came in.
+            return hasUnconfirmedRefund
+                ? [BuildRefundDto(new ReturnRefundPart { Number = 1, Amount = ret.RefundAmount, SentUtc = ret.DateReceived ?? ret.DateRequested })]
+                : [];
+        }
+
+        return plan.Parts.OrderBy(p => p.Number).Select(BuildRefundDto).ToList();
+
+        ReturnRefundDto BuildRefundDto(ReturnRefundPart part)
+        {
+            var payments = ret.Invoice?.Payments ?? [];
+            var payment = payments.FirstOrDefault(p => p.Id == part.PaymentId);
+            return new ReturnRefundDto
+            {
+                Number = part.Number,
+                PaymentId = payment?.Id,
+                PaymentMethod = payment?.PaymentMethod ?? payment?.PaymentProviderAlias,
+                PaymentTransactionId = payment?.TransactionId,
+                RefundTransactionId = payments.FirstOrDefault(p => p.Id == part.RefundPaymentId)?.TransactionId,
+                Amount = part.Amount,
+                FormattedAmount = currencyService.FormatWithSymbol(part.Amount, symbol),
+                Status = part.Status,
+                StatusLabel = part.Status.GetStatusLabel(),
+                StatusCssClass = part.Status.GetStatusCssClass(),
+                DateSent = part.SentUtc,
+                CanSendAgain = safeToSendAgain.Contains(part.Number)
+            };
+        }
     }
 
     public async Task<List<ReturnReason>> GetReturnReasonsAsync(
@@ -3641,34 +4102,6 @@ public class ReturnService(
         var message = ex.InnerException?.Message ?? ex.Message;
         return message.Contains("RmaNumber", StringComparison.OrdinalIgnoreCase) ||
                message.Contains("IX_merchelloReturns_RmaNumber", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private Payment? ResolveRefundablePayment(IEnumerable<Payment> payments, Guid? requestedPaymentId, string currencyCode)
-    {
-        var capturedPayments = payments
-            .Where(p => p.PaymentType == PaymentType.Payment &&
-                        p.PaymentSuccess &&
-                        p.CaptureStatus == PaymentCaptureStatus.Captured)
-            .Select(p =>
-            {
-                var refunded = currencyService.Round(
-                    p.Refunds?.Where(r => r.PaymentSuccess).Sum(r => Math.Abs(r.Amount)) ?? 0m,
-                    currencyCode);
-                var remaining = currencyService.Round(p.Amount - refunded, currencyCode);
-                return (Payment: p, Remaining: remaining);
-            })
-            .Where(x => x.Remaining > 0m)
-            .ToList();
-
-        if (requestedPaymentId.HasValue)
-        {
-            return capturedPayments.FirstOrDefault(x => x.Payment.Id == requestedPaymentId.Value).Payment;
-        }
-
-        return capturedPayments
-            .OrderByDescending(x => x.Remaining)
-            .Select(x => x.Payment)
-            .FirstOrDefault();
     }
 
     private async Task<Return?> LoadHydratedReturnAsync(Guid id, CancellationToken cancellationToken)

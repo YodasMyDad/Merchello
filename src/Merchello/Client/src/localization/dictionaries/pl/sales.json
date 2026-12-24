@@ -1917,6 +1917,25 @@
     "exchangeDestinationStoreCredit": "Przyznaj jako kredyt sklepowy",
     "exchangeDifferenceDestinationLabel": "Miejsce zwrotu różnicy przy wymianie",
     "failedToLoadReasons": "Nie udało się załadować powodów zwrotu.",
-    "overrideActiveNote": "Aktywne nadpisanie ręczne — zastępuje obliczoną sumę częściową i opłatę za uzupełnienie zapasów"
+    "overrideActiveNote": "Aktywne nadpisanie ręczne — zastępuje obliczoną sumę częściową i opłatę za uzupełnienie zapasów",
+    "allPayments": "płatności tego zamówienia",
+    "allPaymentsOption": "Wszystkie płatności, od największej",
+    "refundNotConfirmed": "Niepotwierdzony",
+    "refundsLabel": "Zwroty środków",
+    "refundedSoFar": "Zwrócono dotychczas",
+    "stillToRefund": "Pozostało do zwrotu",
+    "refundUnconfirmedNote": "Bramka płatności nie udzieliła jednoznacznej odpowiedzi na temat zwrotu środków. Sprawdź tam, czy został wykonany.",
+    "refundedElsewhereNote": "Od zgłoszenia tego zwrotu zwrócono w tym zamówieniu %0% poza tym zwrotem.",
+    "refundUnfinishedNote": "Ten zwrot środków nie jest zakończony. To, co zwrócono, pozostaje zwrócone, a teraz zwracana jest tylko reszta.",
+    "unconfirmedRefundQuestion": "Zwrot %0% na %1%: co pokazuje bramka płatności?",
+    "unconfirmedSendAgain": "Nie wiadomo: wyślij ten sam zwrot ponownie",
+    "unconfirmedRecord": "Środki zwrócono: tylko zapisz",
+    "unconfirmedNotMade": "Środków nie zwrócono: wykonaj nowy zwrot",
+    "refundToPayByHand": "Do ręcznej wypłaty",
+    "manualPartNote": "Żadna bramka płatności nie może zwrócić %0% z tej kwoty. Zwróć tę część ręcznie.",
+    "manualPartConfirm": "Kwota %0% została zwrócona ręcznie",
+    "manualPartHint": "Dopóki tego nie potwierdzisz, zwrot pozostaje otwarty i pokazuje, ile jeszcze należy zwrócić.",
+    "unconfirmedChoose": "Wybierz, co pokazuje bramka płatności",
+    "confirmRefundNotMade": "Sprawdzono w bramce płatności: zwrot środków nie został wykonany"
   }
 }

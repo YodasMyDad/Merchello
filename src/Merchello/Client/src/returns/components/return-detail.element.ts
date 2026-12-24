@@ -22,13 +22,14 @@ import {
 } from "@shared/utils/navigation.js";
 import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 import type { MerchelloReturnsWorkspaceContext } from "@returns/contexts/returns-workspace.context.js";
-import { ReturnType, type ReturnDetailDto } from "@returns/types/return.types.js";
+import { ReturnRefundPartStatus, ReturnStatus, ReturnType, type ReturnDetailDto } from "@returns/types/return.types.js";
 import { MERCHELLO_APPROVE_RETURN_MODAL } from "@returns/modals/approve-return-modal.token.js";
 import { MERCHELLO_REJECT_RETURN_MODAL } from "@returns/modals/reject-return-modal.token.js";
 import { MERCHELLO_RECEIVE_RETURN_MODAL } from "@returns/modals/receive-return-modal.token.js";
 import { MERCHELLO_PROCESS_RETURN_REFUND_MODAL } from "@returns/modals/process-return-refund-modal.token.js";
 import { MERCHELLO_RESTOCK_RETURN_MODAL } from "@returns/modals/restock-return-modal.token.js";
 import "@returns/components/return-line-items.element.js";
+import "@returns/components/return-refunds.element.js";
 import "@returns/components/return-timeline.element.js";
 
 @customElement("merchello-return-detail")
@@ -42,6 +43,8 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
   @state() private _isSavingTransit = false;
   @state() private _showCancelForm = false;
   @state() private _cancelReason = "";
+  /** What staff saw when they ticked the box. The page can be reloaded with other refunds after that. */
+  @state() private _refundsNotMade: number[] = [];
   @state() private _isCancelling = false;
   @state() private _isEditingNotes = false;
   @state() private _staffNotesDraft = "";
@@ -152,12 +155,15 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
     return false;
   }
 
-  private _emitWarnings(warnings?: string[]): void {
+  private _emitWarnings(
+    warnings?: string[],
+    headline = localizeTerm(this, "merchelloReturns_restockWarningHeadline", "Restock Warning"),
+  ): void {
     if (!warnings || warnings.length === 0) return;
     for (const warning of warnings) {
       this.#notificationContext?.peek("warning", {
         data: {
-          headline: localizeTerm(this, "merchelloReturns_restockWarningHeadline", "Restock Warning"),
+          headline,
           message: warning,
         },
       });
@@ -269,6 +275,20 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
     }
   }
 
+  private _getUnconfirmedRefundNumbers(): number[] {
+    return (this._returnData?.refunds ?? [])
+      .filter((refund) => refund.status === ReturnRefundPartStatus.Unconfirmed)
+      .map((refund) => refund.number);
+  }
+
+  private _getUnconfirmedRefundNote(): string {
+    return localizeTerm(
+      this,
+      "merchelloReturns_refundUnconfirmedNote",
+      "The payment gateway gave no clear answer about a refund. Check there whether it was made.",
+    );
+  }
+
   private async _openProcessRefundModal(): Promise<void> {
     if (!this._returnData || !this.#modalManager) return;
     const modal = this.#modalManager.open(this, MERCHELLO_PROCESS_RETURN_REFUND_MODAL, {
@@ -276,7 +296,7 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
     });
     try {
       const val = await modal.onSubmit();
-      if (val?.processed) {
+      if (val?.processed && val.returnData?.status === ReturnStatus.Completed) {
         this.#notificationContext?.peek("positive", {
           data: {
             headline: localizeTerm(this, "merchelloReturns_settledHeadline", "Return Settled"),
@@ -288,11 +308,13 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
             ),
           },
         });
-        await this.#workspaceContext?.reload();
       }
+      this._emitWarnings(val?.returnData?.warnings, localizeTerm(this, "merchelloStatus_warning", "Warning"));
     } catch {
-      // Cancelled
+      // Closed without an answer, for example with Escape
     }
+    // However the window closed, part of the refund may have been made in it
+    await this.#workspaceContext?.reload();
   }
 
   private async _handleSaveInTransit(): Promise<void> {
@@ -368,8 +390,9 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
     }
 
     this._isCancelling = true;
-    const { error } = await MerchelloApi.cancelReturn(this._returnData.id, {
+    const { data, error } = await MerchelloApi.cancelReturn(this._returnData.id, {
       reason: trimmedReason,
+      ...(this._refundsNotMade.length > 0 ? { refundsNotMade: this._refundsNotMade } : {}),
     });
     if (!this.#isConnected) return;
     this._isCancelling = false;
@@ -378,11 +401,15 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
       this.#notificationContext?.peek("danger", {
         data: { headline: localizeTerm(this, "merchelloStatus_error", "Error"), message: error.message },
       });
+      this._refundsNotMade = [];
+      await this.#workspaceContext?.reload();
       return;
     }
 
     this._showCancelForm = false;
     this._cancelReason = "";
+    this._refundsNotMade = [];
+    this._emitWarnings(data?.warnings, localizeTerm(this, "merchelloStatus_warning", "Warning"));
     this.#notificationContext?.peek("positive", {
       data: {
         headline: localizeTerm(this, "merchelloReturns_cancelledHeadline", "Return Cancelled"),
@@ -476,6 +503,13 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
     const ret = this._returnData;
     const backLabel = localizeTerm(this, "merchelloReturns_backToReturns", "Back to Returns");
     const giftCardsBaseHref = getGiftCardsListHref();
+    const hasSeveralRefunds = (ret.refunds?.length ?? 0) > 1;
+    const showRefunds = hasSeveralRefunds || (ret.refunds ?? []).some((r) => r.status !== ReturnRefundPartStatus.Refunded);
+    const refundNotMadeLabel = localizeTerm(
+      this,
+      "merchelloReturns_confirmRefundNotMade",
+      "I checked the payment gateway: the refund was not made",
+    );
     const giftCardsHref = ret.giftCardId
       ? `${giftCardsBaseHref}?id=${encodeURIComponent(ret.giftCardId)}`
       : giftCardsBaseHref;
@@ -686,6 +720,24 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
                       @input=${(e: Event) => (this._cancelReason = (e.target as HTMLInputElement).value)}
                     ></uui-input>
                   </uui-form-layout-item>
+                  ${ret.hasUnconfirmedRefund
+                    ? html`
+                        <uui-form-layout-item>
+                          <p class="refund-note">${this._getUnconfirmedRefundNote()}</p>
+                          <uui-checkbox
+                            id="cancel-refund-not-made"
+                            label=${refundNotMadeLabel}
+                            .checked=${this._refundsNotMade.length > 0}
+                            @change=${(e: Event) =>
+                              (this._refundsNotMade = (e.target as HTMLInputElement).checked
+                                ? this._getUnconfirmedRefundNumbers()
+                                : [])}
+                          >
+                            ${refundNotMadeLabel}
+                          </uui-checkbox>
+                        </uui-form-layout-item>
+                      `
+                    : nothing}
                   <div class="inline-actions">
                     <uui-button
                       look="secondary"
@@ -698,7 +750,9 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
                       look="primary"
                       color="danger"
                       label=${localizeTerm(this, "merchelloReturns_confirmCancelButton", "Confirm Cancellation")}
-                      ?disabled=${this._isCancelling || !this._cancelReason.trim()}
+                      ?disabled=${this._isCancelling ||
+                      !this._cancelReason.trim() ||
+                      (Boolean(ret.hasUnconfirmedRefund) && this._refundsNotMade.length === 0)}
                       @click=${() => void this._handleConfirmCancel()}
                     >
                       ${this._isCancelling
@@ -744,7 +798,27 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
                         </div>
                       `
                     : nothing}
-                  ${ret.refundTransactionId
+                  ${(ret.openRefundAmount ?? 0) > 0
+                    ? html`
+                        <div class="kv-row">
+                          <dt>${localizeTerm(this, "merchelloReturns_refundedSoFar", "Refunded so far")}</dt>
+                          <dd class="tabular">${ret.formattedRefundedAmount}</dd>
+                        </div>
+                        <div class="kv-row">
+                          <dt>${localizeTerm(this, "merchelloReturns_stillToRefund", "Still to refund")}</dt>
+                          <dd class="tabular">${ret.formattedOpenRefundAmount}</dd>
+                        </div>
+                        ${(ret.manualAmountDue ?? 0) > 0
+                          ? html`
+                              <div class="kv-row">
+                                <dt>${localizeTerm(this, "merchelloReturns_refundToPayByHand", "To pay by hand")}</dt>
+                                <dd class="tabular">${ret.formattedManualAmountDue}</dd>
+                              </div>
+                            `
+                          : nothing}
+                      `
+                    : nothing}
+                  ${ret.refundTransactionId && !hasSeveralRefunds
                     ? html`
                         <div class="kv-row">
                           <dt>${localizeTerm(this, "merchelloReturns_refundTransactionLabel", "Refund Transaction")}</dt>
@@ -781,6 +855,22 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
                       `
                     : nothing}
                 </dl>
+                ${ret.hasUnconfirmedRefund
+                  ? html`<p class="refund-note" role="status">${this._getUnconfirmedRefundNote()}</p>`
+                  : nothing}
+                ${showRefunds ? html`<merchello-return-refunds .refunds=${ret.refunds}></merchello-return-refunds>` : nothing}
+                ${(ret.refundedElsewhereAmount ?? 0) > 0
+                  ? html`
+                      <p class="refund-note">
+                        ${localizeTerm(
+                          this,
+                          "merchelloReturns_refundedElsewhereNote",
+                          "%0% was refunded on this order outside this return since it was requested.",
+                          ret.formattedRefundedElsewhereAmount ?? "",
+                        )}
+                      </p>
+                    `
+                  : nothing}
               </uui-box>
 
               <uui-box headline=${localizeTerm(this, "merchelloReturns_customerAndShipmentHeadline", "Customer & Shipment")}>
@@ -1061,6 +1151,11 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
         display: flex;
         flex-direction: column;
         gap: var(--uui-size-space-2);
+      }
+
+      .refund-note {
+        margin: var(--uui-size-space-3) 0;
+        font-size: 0.875rem;
       }
 
       .kv-row {

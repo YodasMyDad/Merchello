@@ -131,6 +131,7 @@ public partial class TrueLayerPaymentProvider(
         Description = "Accept instant Pay by Bank (Open Banking) payments across the UK and Europe via TrueLayer Payments API v3, with instant closed-loop refunds.",
         SupportsRefunds = true,
         SupportsPartialRefunds = true,
+        SupportsRefundIdempotency = true,
         SupportsAuthAndCapture = false,
         RequiresWebhook = true,
         SupportsPaymentLinks = false,
