@@ -48,20 +48,26 @@ public class TestDatabaseCleanUpTests
     [Trait("Category", SqlServerTestCollection.Category)]
     public void Next_start_keeps_a_database_that_is_in_use_even_when_its_process_cannot_be_found()
     {
+        // Any other test run on this server may drop an abandoned database at any moment. So the database has the name of a
+        // gone process only while the connection is open, and has a name of this process before and after that.
+        var safeName = TestDatabaseName.Create(ThisProcess);
         var name = TestDatabaseName.Create(processId: 999_999_999, ThisProcess.StartTime);
         var server = new SqlConnectionStringBuilder(SqlServerTestServer.CreateDatabase());
-        SqlServerTestServer.ExecuteOnMaster($"CREATE DATABASE [{name}];");
-        var database = new SqlConnectionStringBuilder(server.ConnectionString) { InitialCatalog = name, Pooling = false };
+        SqlServerTestServer.ExecuteOnMaster($"CREATE DATABASE [{safeName}];");
+        var database = new SqlConnectionStringBuilder(server.ConnectionString) { InitialCatalog = safeName, Pooling = false };
         try
         {
             using (var owner = new SqlConnection(database.ConnectionString))
             {
                 owner.Open();
+                Execute(owner, $"ALTER DATABASE [{safeName}] MODIFY NAME = [{name}];");
+                TestDatabaseName.IsAbandoned(name, TimeSpan.Zero).ShouldBeTrue();
 
                 SqlServerTestServer.DropAbandonedDatabases();
 
                 using var command = new SqlCommand("SELECT DB_NAME();", owner);
                 command.ExecuteScalar().ShouldBe(name);
+                Execute(owner, $"ALTER DATABASE [{name}] MODIFY NAME = [{safeName}];");
             }
 
             // The connection that marks a database as in use belongs to CreateDatabase, not to the test.
@@ -71,6 +77,12 @@ public class TestDatabaseCleanUpTests
         {
             SqlServerTestServer.DropDatabase(database.ConnectionString);
             SqlServerTestServer.DropDatabase(server.ConnectionString);
+        }
+
+        static void Execute(SqlConnection connection, string sql)
+        {
+            using var command = new SqlCommand(sql, connection);
+            command.ExecuteNonQuery();
         }
     }
 

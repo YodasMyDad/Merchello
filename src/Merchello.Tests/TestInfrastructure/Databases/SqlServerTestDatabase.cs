@@ -16,6 +16,10 @@ internal sealed class SqlServerTestDatabase : TestDatabase
 {
     private static readonly ConcurrentBag<string> IdleMigratedDatabases = [];
 
+    // The same for all databases, because all have the schema of the latest migration.
+    private static readonly Lock RowCleanerLock = new();
+    private static SqlServerRowCleaner? _rowCleaner;
+
     private readonly bool _isMigrated;
 
     /// <param name="migrate">False gives an empty database that is never reused, for tests of the migrations themselves.</param>
@@ -50,32 +54,17 @@ internal sealed class SqlServerTestDatabase : TestDatabase
 
     protected override void DeleteAllRows(MerchelloDbContext db, IReadOnlyCollection<string> tables)
     {
-        var used = db.Database.SqlQueryRaw<string>(
-                """
-                SELECT t.name AS [Value]
-                FROM sys.tables t
-                WHERE EXISTS (SELECT 1 FROM sys.partitions p WHERE p.object_id = t.object_id AND p.index_id IN (0, 1) AND p.rows > 0)
-                """)
-            .ToList()
-            .Intersect(tables, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        if (used.Count == 0)
+        lock (RowCleanerLock)
         {
-            return;
+            _rowCleaner ??= new SqlServerRowCleaner(db, tables);
         }
 
-        // WITH CHECK makes SQL Server trust the constraints again, so later tests see normal foreign keys.
-        var statements = used.Select(t => $"ALTER TABLE [{t}] NOCHECK CONSTRAINT ALL;")
-            .Concat(used.Select(t => $"DELETE FROM [{t}];"))
-            .Concat(used.Select(t => $"ALTER TABLE [{t}] WITH CHECK CHECK CONSTRAINT ALL;"));
-#pragma warning disable EF1002 // Table names come from EF metadata and sys.tables, not user input
-        db.Database.ExecuteSqlRaw(string.Join(Environment.NewLine, statements));
-#pragma warning restore EF1002
+        _rowCleaner.DeleteAllRows(db);
     }
 
     protected override void Destroy()
     {
-        if (!_isMigrated)
+        if (!_isMigrated || !IsAsCreated())
         {
             SqlServerTestServer.DropDatabase(ConnectionString);
             return;
@@ -83,5 +72,19 @@ internal sealed class SqlServerTestDatabase : TestDatabase
 
         DeleteAllRows();
         IdleMigratedDatabases.Add(ConnectionString);
+    }
+
+    /// <summary>
+    /// False when a test changed how the database locks or checks its data. The next test class must not get it.
+    /// </summary>
+    private bool IsAsCreated()
+    {
+        using var db = CreateDbContext();
+        return db.Database.SqlQueryRaw<int>(
+            """
+            SELECT CASE WHEN EXISTS (SELECT 1 FROM sys.databases WHERE database_id = DB_ID() AND is_read_committed_snapshot_on = 1)
+                          OR EXISTS (SELECT 1 FROM sys.foreign_keys WHERE is_disabled = 1 OR is_not_trusted = 1)
+                        THEN 0 ELSE 1 END AS [Value]
+            """).AsEnumerable().Single() == 1;
     }
 }

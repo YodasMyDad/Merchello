@@ -53,8 +53,14 @@ internal static class SqlServerTestServer
         var databaseName = TestDatabaseName.Create(ThisProcess);
         LiveDatabases[databaseName] = null;
         ExecuteOnMaster($"CREATE DATABASE [{databaseName}];");
-        // Simple recovery and delayed durability keep a throwaway database from waiting on the log disk.
-        ExecuteOnMaster($"ALTER DATABASE [{databaseName}] SET RECOVERY SIMPLE; ALTER DATABASE [{databaseName}] SET DELAYED_DURABILITY = FORCED;");
+        // Simple recovery and delayed durability keep a throwaway database from waiting on the log disk. Query Store only
+        // records statistics about queries, which costs time and which nobody reads here.
+        ExecuteOnMaster(
+            $"""
+            ALTER DATABASE [{databaseName}] SET RECOVERY SIMPLE;
+            ALTER DATABASE [{databaseName}] SET DELAYED_DURABILITY = FORCED;
+            ALTER DATABASE [{databaseName}] SET QUERY_STORE = OFF;
+            """);
 
         // While this connection is open, SQL Server refuses to let another test run drop the database as abandoned.
         var connectionString = BuildConnectionString(databaseName);
