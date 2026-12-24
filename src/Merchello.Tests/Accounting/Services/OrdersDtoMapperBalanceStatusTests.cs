@@ -74,6 +74,7 @@ public class OrdersDtoMapperBalanceStatusTests : IClassFixture<ServiceTestFixtur
         dto.BalanceStatusLabel.ShouldBe("Balance Due");
         dto.BalanceDue.ShouldBe(60m);
         dto.CreditDue.ShouldBe(0m);
+        dto.CanRecordPayment.ShouldBeTrue();
     }
 
     [Fact]
@@ -94,6 +95,7 @@ public class OrdersDtoMapperBalanceStatusTests : IClassFixture<ServiceTestFixtur
         dto.BalanceStatusLabel.ShouldBe("Credit Due");
         dto.BalanceDue.ShouldBe(0m);
         dto.CreditDue.ShouldBe(40m);
+        dto.CanRecordPayment.ShouldBeFalse();
     }
 
     [Fact]

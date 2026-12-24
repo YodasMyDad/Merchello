@@ -319,11 +319,16 @@ public class OrdersApiController(
             return BadRequest($"Cannot delete more than {MaxBulkBatchSize} orders at once.");
         }
 
-        var deletedCount = await invoiceService.SoftDeleteInvoicesAsync(request.Ids, ct);
+        var result = invoiceService is IInvoiceDeletionService deletionService
+            ? await deletionService.DeleteInvoicesAsync(request.Ids, ct)
+            : new InvoiceDeletionResult { DeletedCount = await invoiceService.SoftDeleteInvoicesAsync(request.Ids, ct) };
 
         return Ok(new DeleteOrdersResultDto
         {
-            DeletedCount = deletedCount
+            DeletedCount = result.DeletedCount,
+            Refused = result.Refused
+                .Select(r => new DeleteOrderRefusalDto { InvoiceId = r.InvoiceId, InvoiceNumber = r.InvoiceNumber, Reason = r.Reason })
+                .ToList()
         });
     }
 

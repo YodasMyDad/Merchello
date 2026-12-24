@@ -18,7 +18,7 @@ public sealed class CapturePaymentActionSettings
 
     [Field(
         Label = "Amount (Optional)",
-        Description = "Optional partial capture amount in the invoice's currency, for example 12.50 or a ${...} binding. Leave blank to capture the full authorized amount.",
+        Description = "Optional partial capture amount in the invoice's currency, for example 12.50 or a ${...} binding. Leave blank to capture the authorized amount, but no more than the order still owes.",
         EditorUiAlias = MerchelloAutomateConstants.EditorUiAliases.Decimal,
         SupportsBindings = true,
         BindingMustResolve = true,

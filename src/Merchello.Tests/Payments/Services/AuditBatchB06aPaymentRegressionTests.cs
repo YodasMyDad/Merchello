@@ -128,7 +128,8 @@ public class AuditBatchB06aPaymentRegressionTests : IClassFixture<ServiceTestFix
         var storeB = new MerchelloStore { Id = Guid.NewGuid(), StoreKey = "store-b", IsDefault = false };
 
         var dataBuilder = _fixture.CreateDataBuilder();
-        var invoiceB = dataBuilder.CreateInvoice(total: 100m);
+        // Owes enough for the capture below, next to the payment of 100
+        var invoiceB = dataBuilder.CreateInvoice(total: 240m);
         invoiceB.StoreId = storeB.Id;
         var capturedPayment = dataBuilder.CreatePayment(invoiceB, amount: 100m);
         capturedPayment.PaymentProviderAlias = "stripe";

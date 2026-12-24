@@ -29,7 +29,7 @@ namespace Merchello.Core.Payments.Providers.Quickpay;
 ///
 /// Webhook endpoint: /umbraco/merchello/webhooks/payments/quickpay
 /// </remarks>
-public class QuickpayPaymentProvider(
+public partial class QuickpayPaymentProvider(
     ILogger<QuickpayPaymentProvider> logger,
     ICurrencyService currencyService,
     IHttpClientFactory? httpClientFactory = null) : PaymentProviderBase, IDisposable
@@ -567,12 +567,19 @@ public class QuickpayPaymentProvider(
         => CapturePaymentAsync(transactionId, amount, currencyCode: null, cancellationToken);
 
     /// <inheritdoc />
-    public override async Task<PaymentCaptureResult> CapturePaymentAsync(
+    public override Task<PaymentCaptureResult> CapturePaymentAsync(
         string transactionId,
         decimal? amount,
         string? currencyCode,
         CancellationToken cancellationToken = default)
+        => CapturePaymentAsync(
+            new PaymentCaptureRequest { TransactionId = transactionId, Amount = amount, CurrencyCode = currencyCode },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<PaymentCaptureResult> CapturePaymentAsync(PaymentCaptureRequest request, CancellationToken cancellationToken = default)
     {
+        var (transactionId, amount, currencyCode) = (request.TransactionId, request.Amount, request.CurrencyCode);
         if (_config is not { BasicAuthCredentials: not null } config)
         {
             return PaymentCaptureResult.Failure("Quickpay is not configured.");
@@ -650,7 +657,7 @@ public class QuickpayPaymentProvider(
                 var (errorMessage, errorCode) = ParseErrorResponse(responseBody, response.StatusCode);
                 logger.LogWarning("Quickpay capture failed for {TransactionId}: {StatusCode} - {Error}",
                     transactionId, response.StatusCode, errorMessage);
-                return PaymentCaptureResult.Failure(errorMessage, errorCode);
+                return CaptureFailure.FromStatus((int)response.StatusCode, errorMessage, errorCode);
             }
 
             var updatedPayment = TryDeserializePayment(responseBody);
@@ -660,25 +667,22 @@ public class QuickpayPaymentProvider(
 
             if (captureOp is null)
             {
-                return PaymentCaptureResult.Failure(
-                    "Quickpay capture response did not contain a capture operation.",
-                    "missing_operation");
+                return CaptureFailure.Unclear("Quickpay capture response did not contain a capture operation.");
             }
 
             if (captureOp.Pending)
             {
                 logger.LogWarning("Quickpay capture operation {OperationId} for {TransactionId} remained pending.",
                     captureOp.Id, transactionId);
-                return PaymentCaptureResult.Failure(
-                    "Quickpay capture operation is still pending and could not be confirmed synchronously.",
-                    "operation_pending");
+                return CaptureFailure.Unclear("Quickpay capture operation is still pending and could not be confirmed synchronously.");
             }
 
             if (!string.Equals(captureOp.QpStatusCode, ApprovedStatusCode, StringComparison.Ordinal))
             {
-                return PaymentCaptureResult.Failure(
-                    captureOp.QpStatusMsg ?? "Quickpay capture was rejected.",
-                    captureOp.QpStatusCode);
+                var message = captureOp.QpStatusMsg ?? "Quickpay capture was rejected.";
+                return IsRefusedOperation(captureOp)
+                    ? PaymentCaptureResult.Failure(message, captureOp.QpStatusCode)
+                    : CaptureFailure.Unclear(message);
             }
 
             var capturedMinor = captureOp.Amount > 0 ? captureOp.Amount : amountMinorUnits;
@@ -697,12 +701,12 @@ public class QuickpayPaymentProvider(
         catch (HttpRequestException ex)
         {
             logger.LogError(ex, "HTTP error calling Quickpay API while capturing payment {TransactionId}", transactionId);
-            return PaymentCaptureResult.Failure($"Network error communicating with Quickpay: {ex.Message}");
+            return CaptureFailure.FromException(ex, $"Network error communicating with Quickpay: {ex.Message}");
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Error capturing Quickpay payment {TransactionId}", transactionId);
-            return PaymentCaptureResult.Failure(ex.Message);
+            return CaptureFailure.FromException(ex, ex.Message);
         }
     }
 
@@ -1042,7 +1046,14 @@ public class QuickpayPaymentProvider(
             var relativeUri = $"payments/{Uri.EscapeDataString(providerLinkId)}/link";
             using var httpRequest = CreateHttpRequest(HttpMethod.Delete, relativeUri, config.BasicAuthCredentials);
             using var response = await SendAsync(httpRequest, cancellationToken);
-            return response.IsSuccessStatusCode;
+            if (response.IsSuccessStatusCode)
+            {
+                return true;
+            }
+
+            // A link can be used until the payment is completed: https://learn.quickpay.net/tech-talk/payments/link/
+            var (payment, _, _, _) = await FetchPaymentAsync(providerLinkId, config.BasicAuthCredentials, cancellationToken);
+            return payment is { Accepted: true };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

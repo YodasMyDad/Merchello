@@ -781,7 +781,7 @@ public class QuickpayPaymentProviderTests : IDisposable
         var captureProvider = await CreateConfiguredProviderAsync(captureHandler);
         var captureResult = await captureProvider.CapturePaymentAsync("99685196", 40m, "DKK");
         captureResult.Success.ShouldBeFalse();
-        captureResult.ErrorCode.ShouldBe("operation_pending");
+        captureResult.ErrorCode.ShouldBe(PaymentCaptureErrorCodes.OutcomeUnknown, "a pending capture can still take the money");
 
         var refundHandler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.Accepted, """
             {

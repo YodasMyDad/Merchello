@@ -633,6 +633,7 @@ import type {
   BulkOrderCancelDto,
   BulkOrderActionResultDto,
 } from '@orders/types/order.types.js';
+import type { DeleteOrdersResultDto } from '@orders/types/delete-orders.types.js';
 import type { OutstandingBalanceDto } from '@outstanding/types/outstanding.types.js';
 
 // Import payment provider types
@@ -2053,7 +2054,7 @@ export const MerchelloApi = {
 
   /** Soft-delete multiple orders/invoices */
   deleteOrders: (ids: string[]) =>
-    apiPost<{ deletedCount: number }>('orders/delete', { ids }),
+    apiPost<DeleteOrdersResultDto>('orders/delete', { ids }),
 
   /** Cancel an invoice and all its unfulfilled orders */
   cancelInvoice: (invoiceId: string, reason: string) =>
@@ -2404,6 +2405,14 @@ export const MerchelloApi = {
   /** Deactivate the payment link for an invoice */
   deactivatePaymentLink: (invoiceId: string) =>
     apiPost<{ success: boolean }>(`invoices/${invoiceId}/payment-link/deactivate`),
+
+  /** Allow another payment although an earlier one was never confirmed */
+  allowAnotherPayment: (invoiceId: string, holdId: string) =>
+    apiPost<{ success: boolean }>(`invoices/${invoiceId}/payment-link/allow-another-payment`, { holdId }),
+
+  /** Confirm that a payment link was closed at the gateway */
+  confirmPaymentLinkClosed: (invoiceId: string, linkId: string) =>
+    apiPost<{ success: boolean }>(`invoices/${invoiceId}/payment-link/confirm-closed`, { linkId }),
 
   // ============================================
   // Shipping Providers API

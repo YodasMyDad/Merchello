@@ -29,7 +29,7 @@ namespace Merchello.Core.Payments.Providers.Mollie;
 ///
 /// Webhook endpoint: /umbraco/merchello/webhooks/payments/mollie
 /// </remarks>
-public class MolliePaymentProvider(
+public partial class MolliePaymentProvider(
     ILogger<MolliePaymentProvider> logger,
     ICurrencyService currencyService,
     IHttpClientFactory? httpClientFactory = null) : PaymentProviderBase, IDisposable
@@ -590,12 +590,19 @@ public class MolliePaymentProvider(
         => CapturePaymentAsync(transactionId, amount, currencyCode: null, cancellationToken);
 
     /// <inheritdoc />
-    public override async Task<PaymentCaptureResult> CapturePaymentAsync(
+    public override Task<PaymentCaptureResult> CapturePaymentAsync(
         string transactionId,
         decimal? amount,
         string? currencyCode,
         CancellationToken cancellationToken = default)
+        => CapturePaymentAsync(
+            new PaymentCaptureRequest { TransactionId = transactionId, Amount = amount, CurrencyCode = currencyCode },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<PaymentCaptureResult> CapturePaymentAsync(PaymentCaptureRequest request, CancellationToken cancellationToken = default)
     {
+        var (transactionId, amount, currencyCode) = (request.TransactionId, request.Amount, request.CurrencyCode);
         if (_config is not { } config)
         {
             return PaymentCaptureResult.Failure("Mollie is not configured.");
@@ -650,7 +657,7 @@ public class MolliePaymentProvider(
                 relativeUri,
                 config.ApiKey,
                 json,
-                idempotencyKey: Guid.NewGuid().ToString());
+                idempotencyKey: request.IdempotencyKey ?? Guid.NewGuid().ToString());
             using var response = await SendAsync(httpRequest, cancellationToken);
             var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
 
@@ -659,7 +666,7 @@ public class MolliePaymentProvider(
                 var (errorMessage, errorCode) = ParseErrorResponse(responseBody, response.StatusCode);
                 logger.LogWarning("Mollie capture failed for {TransactionId}: {StatusCode} - {Error}",
                     transactionId, response.StatusCode, errorMessage);
-                return PaymentCaptureResult.Failure(errorMessage, errorCode);
+                return CaptureFailure.FromStatus((int)response.StatusCode, errorMessage, errorCode);
             }
 
             var capture = JsonSerializer.Deserialize<MollieCaptureResponse>(responseBody, MollieJsonOptions.Default);
@@ -688,12 +695,12 @@ public class MolliePaymentProvider(
         catch (HttpRequestException ex)
         {
             logger.LogError(ex, "HTTP error calling Mollie API while capturing payment {TransactionId}", transactionId);
-            return PaymentCaptureResult.Failure($"Network error communicating with Mollie: {ex.Message}");
+            return CaptureFailure.FromException(ex, $"Network error communicating with Mollie: {ex.Message}");
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Error capturing Mollie payment {TransactionId}", transactionId);
-            return PaymentCaptureResult.Failure(ex.Message);
+            return CaptureFailure.FromException(ex, ex.Message);
         }
     }
 

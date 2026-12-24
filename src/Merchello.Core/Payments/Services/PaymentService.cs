@@ -936,7 +936,9 @@ public class PaymentService(
                         return false;
                     }
 
-                    if (invoice.IsDeleted)
+                    if (invoice.IsDeleted &&
+                        (!IsGatewayMoney(parameters) ||
+                         !await db.Invoices.ApplyStoreScope(storeContext, i => i.StoreId).AnyAsync(i => i.Id == invoice.Id, cancellationToken)))
                     {
                         logger.LogWarning(
                             "Refusing to record payment {TransactionId} against deleted invoice {InvoiceId}.",
@@ -1144,7 +1146,12 @@ public class PaymentService(
                             }
                             BackfillSettlementAndRisk(existingPayment, parameters);
 
-                            if (invoice.IsCancelled)
+                            if (invoice.IsDeleted)
+                            {
+                                await DeletedInvoiceRestorer.RestoreAsync(db, invoice.Id, cancellationToken);
+                            }
+
+                            if (invoice.IsCancelled || invoice.IsDeleted)
                             {
                                 neededStock = await LatePaymentHandler.ApplyAsync(db, parameters.InvoiceId, existingPayment, logger, cancellationToken);
                             }
@@ -1237,6 +1244,11 @@ public class PaymentService(
                     {
                         // A second attempt: handlers have seen this payment already. Forget the rolled back invoice.
                         payment.Invoice = null!;
+                    }
+
+                    if (invoice.IsDeleted)
+                    {
+                        await DeletedInvoiceRestorer.RestoreAsync(db, invoice.Id, cancellationToken);
                     }
 
                     neededStock = await LatePaymentHandler.ApplyAsync(db, parameters.InvoiceId, payment, logger, cancellationToken);
@@ -2343,43 +2355,15 @@ public class PaymentService(
                             return false;
                         }
 
-                        if (invoice.IsDeleted || invoice.IsCancelled)
-                        {
-                            logger.LogWarning(
-                                "Refusing to record manual payment against {State} invoice {InvoiceId}.",
-                                invoice.IsDeleted ? "deleted" : "cancelled",
-                                parameters.InvoiceId);
-                            result.AddErrorMessage("Cannot record payment for a cancelled or deleted invoice.");
-                            return false;
-                        }
-
                         var existingPayments = await db.Payments
                             .AsNoTracking()
                             .Where(p => p.InvoiceId == parameters.InvoiceId && p.PaymentSuccess)
                             .ToListAsync(cancellationToken);
 
-                        var currentStatus = CalculatePaymentStatus(new CalculatePaymentStatusParameters
+                        if (ManualPaymentRule.Check(invoice, existingPayments, this).Refusal is { } refusal)
                         {
-                            Payments = existingPayments,
-                            InvoiceTotal = invoice.Total,
-                            CurrencyCode = invoice.CurrencyCode
-                        });
-
-                        if (currentStatus.Status == InvoicePaymentStatus.ChargedBack)
-                        {
-                            logger.LogWarning(
-                                "Refusing to record manual payment against charged-back invoice {InvoiceId}.",
-                                parameters.InvoiceId);
-                            result.AddErrorMessage("Cannot record payment for a charged-back invoice.");
-                            return false;
-                        }
-
-                        if (currentStatus.Status == InvoicePaymentStatus.Refunded)
-                        {
-                            logger.LogWarning(
-                                "Refusing to record manual payment against refunded invoice {InvoiceId}.",
-                                parameters.InvoiceId);
-                            result.AddErrorMessage("Cannot record payment for a refunded invoice.");
+                            logger.LogWarning("Refusing to record manual payment for invoice {InvoiceId}: {Reason}", parameters.InvoiceId, refusal);
+                            result.AddErrorMessage(refusal);
                             return false;
                         }
 
@@ -2428,7 +2412,7 @@ public class PaymentService(
                             return false;
                         }
 
-                        await PaymentAttemptLedger.MarkSettledByStaffAsync(db, parameters.InvoiceId, cancellationToken);
+                        await PaymentAttemptLedger.MarkSettledByStaffAsync(db, payment, cancellationToken);
                         db.Payments.Add(payment);
                         await db.SaveChangesAsync(cancellationToken);
 
@@ -3115,9 +3099,14 @@ public class PaymentService(
                             continue;
                         }
 
-                        PaymentAttemptLedger.MarkSettledByStaff(invoice);
+                        PaymentAttemptLedger.MarkSettledByStaff(invoice, payment.Id);
                         db.Payments.Add(payment);
                         createdPayments.Add(payment);
+                        if (invoice.Payments?.Where(p => p.PaymentSuccess && p.CaptureStatus == PaymentCaptureStatus.Authorized).ToList() is { Count: > 0 } authorized)
+                        {
+                            result.AddWarningMessage(
+                                $"Invoice {invoice.InvoiceNumber} still has {_currencyService.FormatAmount(authorized.Sum(p => p.AuthorizedAmount ?? p.Amount), authorized[0].CurrencyCode ?? invoice.CurrencyCode)} authorized on the customer's payment method. Void the authorization, or the money stays reserved.");
+                        }
 
                         logger.LogInformation(
                             "Batch payment created: {PaymentId} for invoice {InvoiceId} ({InvoiceNumber}), amount {Amount}",
@@ -3318,7 +3307,7 @@ public class PaymentService(
                 return;
             }
 
-            if (existingPayment.CaptureStatus == PaymentCaptureStatus.Captured)
+            if (existingPayment.CaptureStatus == PaymentCaptureStatus.Captured && string.IsNullOrWhiteSpace(parameters.IdempotencyKey))
             {
                 result.AddErrorMessage("Payment has already been captured.");
                 return;
@@ -3342,28 +3331,101 @@ public class PaymentService(
             var authorizedAmount = _currencyService.Round(
                 existingPayment.AuthorizedAmount ?? existingPayment.Amount,
                 paymentCurrency);
-            var requestedAmount = _currencyService.Round(
-                parameters.Amount ?? authorizedAmount,
-                paymentCurrency);
-
-            if (requestedAmount <= 0m)
+            if (parameters.Amount is { } amount && _currencyService.Round(amount, paymentCurrency) is var roundedAmount)
             {
-                result.AddErrorMessage("Capture amount must be greater than zero.");
+                if (roundedAmount <= 0m)
+                {
+                    result.AddErrorMessage("Capture amount must be greater than zero.");
+                    return;
+                }
+
+                if (roundedAmount > authorizedAmount)
+                {
+                    result.AddErrorMessage(
+                        $"Capture amount ({_currencyService.FormatAmount(roundedAmount, paymentCurrency)}) exceeds authorized amount ({_currencyService.FormatAmount(authorizedAmount, paymentCurrency)}).");
+                    return;
+                }
+            }
+
+            IPaymentProvider? provider = null;
+            if (!parameters.IsManualCapture)
+            {
+                var registeredProvider = string.IsNullOrWhiteSpace(existingPayment.PaymentProviderAlias)
+                    ? null
+                    : await providerManager.GetProviderAsync(existingPayment.PaymentProviderAlias, requireEnabled: false, cancellationToken);
+                provider = registeredProvider?.Provider;
+                if (GetCaptureBlocker(existingPayment, registeredProvider) is { } providerError)
+                {
+                    result.AddErrorMessage(providerError);
+                    return;
+                }
+            }
+
+            // What may be captured is decided, and saved, before the gateway is asked
+            Task<CaptureClaim> StartCaptureAsync(CaptureAttempt? nothingTaken) => Attempts.StartCaptureAsync(
+                existingPayment,
+                parameters,
+                paymentCurrency,
+                invoice => CalculatePaymentStatus(new CalculatePaymentStatusParameters
+                {
+                    Payments = invoice.Payments ?? [],
+                    InvoiceTotal = invoice.Total,
+                    CurrencyCode = invoice.CurrencyCode
+                }),
+                _currencyService,
+                nothingTaken,
+                cancellationToken);
+            var claim = await StartCaptureAsync(null);
+            PaymentCaptureResult? earlierResult = null;
+            if (claim.Before != null)
+            {
+                (claim, earlierResult) = await Attempts.FollowUpCaptureAsync(
+                    provider!, existingPayment, claim, paymentCurrency, StartCaptureAsync);
+            }
+
+            if (claim.Repeated != null)
+            {
+                result.ResultObject = existingPayment;
+                if (existingPayment.CaptureStatus == PaymentCaptureStatus.Authorized)
+                {
+                    result.AddWarningMessage("Capture has been submitted to the payment provider and is pending settlement.");
+                }
+
                 return;
             }
 
-            if (requestedAmount > authorizedAmount)
+            if (claim.Refusal != null)
             {
-                result.AddErrorMessage(
-                    $"Capture amount ({_currencyService.FormatAmount(requestedAmount, paymentCurrency)}) exceeds authorized amount ({_currencyService.FormatAmount(authorizedAmount, paymentCurrency)}).");
+                result.AddErrorMessage(claim.Refusal);
                 return;
             }
 
-            var capturingNotification = new PaymentCapturingNotification(existingPayment, requestedAmount);
-            if (await notificationPublisher.PublishCancelableAsync(capturingNotification, cancellationToken))
+            if (claim.Warning != null)
             {
-                result.AddErrorMessage(capturingNotification.CancelReason ?? "Payment capture cancelled.");
-                return;
+                result.AddWarningMessage(claim.Warning);
+            }
+
+            var requestedAmount = claim.Amount;
+            if (earlierResult == null)
+            {
+                var isCancelled = true;
+                try
+                {
+                    var capturingNotification = new PaymentCapturingNotification(existingPayment, requestedAmount);
+                    isCancelled = await notificationPublisher.PublishCancelableAsync(capturingNotification, cancellationToken);
+                    if (isCancelled)
+                    {
+                        result.AddErrorMessage(capturingNotification.CancelReason ?? "Payment capture cancelled.");
+                        return;
+                    }
+                }
+                finally
+                {
+                    if (isCancelled)
+                    {
+                        await Attempts.CancelCaptureAsync(existingPayment.InvoiceId, claim);
+                    }
+                }
             }
 
             string? captureTransactionId = null;
@@ -3371,57 +3433,22 @@ public class PaymentService(
             var isPendingCapture = false;
             actualCapturedAmount = requestedAmount;
 
-            if (!parameters.IsManualCapture)
+            if (provider != null)
             {
-                if (string.IsNullOrWhiteSpace(existingPayment.PaymentProviderAlias) ||
-                    string.Equals(existingPayment.PaymentProviderAlias, "manual", StringComparison.OrdinalIgnoreCase))
+                var (captureResult, isLookedUp) = earlierResult != null
+                    ? (earlierResult, true)
+                    : await Attempts.SendCaptureAsync(provider, existingPayment, claim, paymentCurrency);
+                if (!captureResult.Success)
                 {
-                    result.AddErrorMessage("Payment has no external provider. Use manual capture instead.");
-                    return;
-                }
+                    if (earlierResult == null)
+                    {
+                        await Attempts.FinishCaptureAsync(
+                            existingPayment, claim, captureResult, isLookedUp, _currencyService.FormatAmount(requestedAmount, paymentCurrency));
+                    }
 
-                if (string.IsNullOrWhiteSpace(existingPayment.TransactionId))
-                {
-                    result.AddErrorMessage("Payment does not have a provider transaction ID for capture.");
-                    return;
-                }
-
-                var registeredProvider = await providerManager.GetProviderAsync(
-                    existingPayment.PaymentProviderAlias,
-                    requireEnabled: false,
-                    cancellationToken);
-
-                if (registeredProvider == null)
-                {
-                    result.AddErrorMessage($"Payment provider '{existingPayment.PaymentProviderAlias}' not found.");
-                    return;
-                }
-
-                if (!registeredProvider.Metadata.SupportsAuthAndCapture)
-                {
-                    result.AddErrorMessage($"Provider '{existingPayment.PaymentProviderAlias}' does not support auth-and-capture.");
-                    return;
-                }
-
-                PaymentCaptureResult captureResult;
-                try
-                {
-                    captureResult = await registeredProvider.Provider.CapturePaymentAsync(
-                        existingPayment.TransactionId,
-                        parameters.Amount.HasValue ? requestedAmount : null,
-                        paymentCurrency,
-                        cancellationToken);
-                }
-                catch (Exception ex)
-                {
-                    logger.LogError(ex, "Provider capture failed for payment {PaymentId}", paymentId);
-                    result.AddErrorMessage($"Capture processing failed: {ex.Message}");
-                    return;
-                }
-
-                if (captureResult is null || !captureResult.Success)
-                {
-                    result.AddErrorMessage($"Provider capture failed: {captureResult?.ErrorMessage ?? "No capture response returned."}");
+                    result.AddErrorMessage(PaymentAttemptLedger.IsUnknown(captureResult)
+                        ? $"It is not known yet whether the money was captured: {captureResult.ErrorMessage} Capture again to find out. If that does not help, check {existingPayment.PaymentProviderAlias}: if the money was captured, record it with manual capture. If not, capture or void it there, and then record that here with manual capture or manual void."
+                        : $"Provider capture failed: {captureResult.ErrorMessage ?? "No capture response returned."}");
                     return;
                 }
 
@@ -3452,6 +3479,13 @@ public class PaymentService(
 
                     if (tracked.CaptureStatus != PaymentCaptureStatus.Authorized)
                     {
+                        // The gateway's webhook can have saved this capture already
+                        if (provider != null && tracked.CaptureStatus == PaymentCaptureStatus.Captured)
+                        {
+                            result.ResultObject = tracked;
+                            return true;
+                        }
+
                         result.AddErrorMessage("Payment is no longer awaiting capture.");
                         return false;
                     }
@@ -3471,6 +3505,7 @@ public class PaymentService(
                             var updatedExt = new Dictionary<string, object>(pendingInvoice.ExtendedData);
                             RecordPendingCaptureEntry(updatedExt, pendingCaptureKey, tracked.Id);
                             pendingInvoice.ExtendedData = updatedExt;
+                            CaptureAttempts.SaveOutcome(pendingInvoice, claim, PaymentAttemptState.Pending, actualCapturedAmount);
                             InFlightPayment.Mark(pendingInvoice, tracked.PaymentProviderAlias, pendingCaptureKey, nowUtc);
                             pendingInvoice.Notes.Add(new InvoiceNote
                             {
@@ -3492,8 +3527,11 @@ public class PaymentService(
                     }
 
                     var invoice = await db.Invoices
-                        .AsNoTracking()
                         .FirstOrDefaultAsync(i => i.Id == tracked.InvoiceId, postCaptureCt);
+                    if (invoice != null)
+                    {
+                        CaptureAttempts.SaveOutcome(invoice, claim, PaymentAttemptState.Paid, actualCapturedAmount);
+                    }
 
                     var storeCurrency = invoice?.StoreCurrencyCode ?? effectiveStoreCurrency;
                     tracked.AuthorizedAmount ??= tracked.Amount;
@@ -3533,6 +3571,20 @@ public class PaymentService(
                 });
                 writeScope.Complete();
             }
+
+            if (result.ResultObject != null && actualCapturedAmount < authorizedAmount)
+            {
+                // While the capture is still being processed, giving back the rest could stop it
+                var isReleased = !isPendingCapture && await Attempts.ReleaseRemainderAsync(
+                    provider, existingPayment, authorizedAmount, actualCapturedAmount, claim, existingPayment.TransactionId ?? string.Empty);
+                var rest = _currencyService.FormatAmount(authorizedAmount - actualCapturedAmount, paymentCurrency);
+                var message = $"{_currencyService.FormatAmount(actualCapturedAmount, paymentCurrency)} of the authorized {_currencyService.FormatAmount(authorizedAmount, paymentCurrency)} was captured. " +
+                    (isReleased
+                        ? $"The remaining {rest} is released to the customer."
+                        : $"The remaining {rest} can stay reserved on the customer's account until the authorization expires. Release it at your payment provider if you will not use it.");
+                result.AddWarningMessage(message);
+                await Attempts.AddCaptureNoteAsync(existingPayment.InvoiceId, message);
+            }
         }, cancellationToken);
 
         if (capturedPayment != null)
@@ -3554,6 +3606,29 @@ public class PaymentService(
         }
 
         return result;
+    }
+
+    private static string? GetCaptureBlocker(Payment payment, RegisteredPaymentProvider? provider)
+    {
+        if (string.IsNullOrWhiteSpace(payment.PaymentProviderAlias) ||
+            string.Equals(payment.PaymentProviderAlias, "manual", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Payment has no external provider. Use manual capture instead.";
+        }
+
+        if (string.IsNullOrWhiteSpace(payment.TransactionId))
+        {
+            return "Payment does not have a provider transaction ID for capture.";
+        }
+
+        if (provider == null)
+        {
+            return $"Payment provider '{payment.PaymentProviderAlias}' not found.";
+        }
+
+        return provider.Metadata.SupportsAuthAndCapture
+            ? null
+            : $"Provider '{payment.PaymentProviderAlias}' does not support auth-and-capture.";
     }
 
     /// <inheritdoc />
@@ -3631,6 +3706,18 @@ public class PaymentService(
             if (existingPayment.CaptureStatus != PaymentCaptureStatus.Authorized && !isGiftCardReversal)
             {
                 result.AddErrorMessage("Cannot void a captured payment. Issue a refund instead.");
+                return;
+            }
+
+            if (!parameters.IsManualVoid && await Attempts.SettleBeforeVoidAsync(
+                    existingPayment,
+                    existingPayment.CurrencyCode ?? string.Empty,
+                    async () => string.IsNullOrWhiteSpace(existingPayment.PaymentProviderAlias)
+                        ? null
+                        : (await providerManager.GetProviderAsync(existingPayment.PaymentProviderAlias, requireEnabled: false, cancellationToken))?.Provider,
+                    cancellationToken) is { } voidBlocker)
+            {
+                result.AddErrorMessage(voidBlocker);
                 return;
             }
 
@@ -5803,7 +5890,7 @@ public class PaymentService(
         extendedData[PendingCapturesExtendedDataKey] = JsonSerializer.Serialize(map);
     }
 
-    private static bool TryResolvePendingCapturePaymentId(
+    internal static bool TryResolvePendingCapturePaymentId(
         Dictionary<string, object>? extendedData,
         string? captureTransactionId,
         out Guid paymentId)
@@ -5820,7 +5907,7 @@ public class PaymentService(
                paymentId != Guid.Empty;
     }
 
-    private static bool HasPendingCaptureForPayment(
+    internal static bool HasPendingCaptureForPayment(
         Dictionary<string, object>? extendedData,
         string? captureTransactionId,
         Guid paymentId)
@@ -5842,7 +5929,7 @@ public class PaymentService(
         return map.Values.Any(v => Guid.TryParse(v, out var id) && id == paymentId);
     }
 
-    private static bool RemovePendingCaptureEntry(
+    internal static bool RemovePendingCaptureEntry(
         Dictionary<string, object> extendedData,
         string? captureTransactionId,
         Guid paymentId)

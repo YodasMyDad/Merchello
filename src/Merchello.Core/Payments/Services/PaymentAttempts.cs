@@ -15,7 +15,7 @@ namespace Merchello.Core.Payments.Services;
 /// </summary>
 internal static class PaymentAttempts
 {
-    private const string Key = "PaymentAttempts";
+    internal const string Key = "PaymentAttempts";
     private const int MaxClosedAttempts = 10;
     private const string DerivedKeyPrefix = "auto:";
 
@@ -133,8 +133,33 @@ internal static class PaymentAttempts
     /// <summary>
     /// Staff looked up the payment they were asked to settle, and recorded it.
     /// </summary>
-    internal static bool MarkSettledByPayment(Invoice invoice) =>
-        Update(invoice, a => a.State == PaymentAttemptState.Unsettled, a => a with { State = PaymentAttemptState.Paid });
+    internal static bool MarkSettledByPayment(Invoice invoice, Guid paymentId) =>
+        Update(
+            invoice,
+            a => a.State == PaymentAttemptState.Unsettled,
+            a => a with { State = PaymentAttemptState.Paid, RecordedPaymentId = paymentId });
+
+    /// <summary>
+    /// The payments without the unmatched money that staff recorded and gave back in full. That was never a payment for the
+    /// order, so the customer can still pay. An order whose own payment was refunded stays refunded.
+    /// </summary>
+    internal static IReadOnlyCollection<Payment> WithoutReturnedUnmatched(Invoice invoice, IReadOnlyCollection<Payment> payments)
+    {
+        var returned = Read(invoice)
+            .Select(a => payments.FirstOrDefault(p => p.Id == a.RecordedPaymentId))
+            .OfType<Payment>()
+            .Where(p => p.Amount > 0m && GetRefunds(p.Id).Sum(r => Math.Abs(r.Amount)) >= p.Amount)
+            .Select(p => p.Id)
+            .ToHashSet();
+        return returned.Count == 0
+            ? payments
+            : payments.Where(p => !returned.Contains(p.Id) && !(IsRefund(p) && returned.Contains(p.ParentPaymentId ?? Guid.Empty))).ToList();
+
+        static bool IsRefund(Payment payment) => payment.PaymentType is PaymentType.Refund or PaymentType.PartialRefund;
+
+        IEnumerable<Payment> GetRefunds(Guid paymentId) =>
+            payments.Where(p => p.PaymentSuccess && p.ParentPaymentId == paymentId && IsRefund(p));
+    }
 
     /// <summary>
     /// The gateway reported that an attempt failed. A payment that has arrived can only be refunded.

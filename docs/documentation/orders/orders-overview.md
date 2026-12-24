@@ -116,7 +116,23 @@ From **Merchello → Sales → Orders** and **Order Detail** (or programmaticall
 - **Order Detail Ops:** View aggregated outbound email delivery logs (`Invoice`, `Order`, `Shipment`, `Payment`, `Return`) inline in the order timeline, manually **Resend Email** (Order Confirmation, Invoice/Receipt, or Shipping Confirmation with optional recipient override), and **Duplicate Order**.
 
 - **Cancellation:** Call `IInvoiceService.CancelInvoiceAsync()` or `CancelOrderAsync()`—never mutate `IsCancelled` directly. Services release reserved stock, transition unfulfilled orders, log audit notes, and populate `IsCancelled`, `DateCancelled`, `CancellationReason`, and `CancelledBy`.
-- **Soft deletion:** Call `IInvoiceService.SoftDeleteInvoicesAsync()` (`IsDeleted = true`, `DateDeleted`). Excluded by default unless `IncludeDeleted = true`.
+- **Soft deletion:** Call `IInvoiceService.SoftDeleteInvoicesAsync()` (`IsDeleted = true`, `DateDeleted`). Excluded by default unless `IncludeDeleted = true`. An order that still has the customer's money is not deleted.
+
+### Orders that cannot be deleted yet
+
+Merchello keeps an order when deleting it would hide money. The message says what to do first:
+
+| The order has | Do this first |
+| --- | --- |
+| A payment that was not refunded | Refund it. For a test order, a mistake, or money you gave back yourself, choose a manual refund, which only records it |
+| An authorized payment | Void it. If the payment provider no longer accepts that, confirm that you voided it yourself |
+| A payment link that the provider did not close | Close it at the provider, then choose **I Closed This Link** on the order |
+
+A fully refunded order can be deleted. When you delete several orders at once, Merchello deletes the ones it can and names the others.
+
+If a customer's payment still arrives for a deleted order, the order comes back as cancelled, with the payment and a note, so that you can refund it.
+
+In code, cast `IInvoiceService` to `IInvoiceDeletionService` and call `DeleteInvoicesAsync()` to get the reasons. `POST /umbraco/api/v1/orders/delete` returns them as `refused`.
 
 ## Next Steps
 

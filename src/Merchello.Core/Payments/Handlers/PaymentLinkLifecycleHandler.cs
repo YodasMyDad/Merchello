@@ -39,7 +39,7 @@ public class PaymentLinkLifecycleHandler(
             using var resolvedStoreScope = storeContext.BeginResolvedStoreScope(scopeTarget);
 
             var linkInfo = await paymentLinkService.GetPaymentLinkForInvoiceAsync(invoiceId, cancellationToken);
-            if (!string.IsNullOrEmpty(linkInfo?.ProviderLinkId))
+            if (!string.IsNullOrEmpty(linkInfo?.ProviderLinkId) || linkInfo?.StillLiveLinks.Count > 0)
             {
                 await paymentLinkService.DeactivatePaymentLinkAsync(invoiceId, cancellationToken);
             }
@@ -103,7 +103,7 @@ public class PaymentLinkLifecycleHandler(
             }
 
             var linkInfo = await paymentLinkService.GetPaymentLinkForInvoiceAsync(invoiceId, cancellationToken);
-            if (!string.IsNullOrEmpty(linkInfo?.ProviderLinkId))
+            if (!string.IsNullOrEmpty(linkInfo?.ProviderLinkId) || linkInfo?.StillLiveLinks.Count > 0)
             {
                 await paymentLinkService.DeactivatePaymentLinkAsync(invoiceId, cancellationToken);
             }

@@ -26,9 +26,10 @@ internal static class LatePaymentHandler
 
     /// <summary>
     /// Gateways confirm most payments within minutes. After this the shopper may choose to pay again. The invoice itself
-    /// stays protected for much longer, because a bank debit can take up to two weeks to settle.
+    /// stays protected for much longer, because a bank debit can take up to two weeks to settle. Staff wait as long before
+    /// "nothing was captured" ends a capture that got no answer.
     /// </summary>
-    private static readonly TimeSpan PayAnotherWayDelay = TimeSpan.FromMinutes(15);
+    internal static readonly TimeSpan PayAnotherWayDelay = TimeSpan.FromMinutes(15);
 
     private const string PaymentInFlightMessage =
         "Your earlier payment is still being processed, so please don't pay again. We'll email you as soon as it's confirmed. If that takes longer than 15 minutes, you can come back here and pay another way.";

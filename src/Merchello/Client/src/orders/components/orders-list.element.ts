@@ -44,6 +44,7 @@ import {
 } from "@stores/services/active-store.store.js";
 import "@extensions/components/merchello-extension-slots.element.js";
 import { localizeTerm } from "@localization/utils/localize.js";
+import { describeRefusals } from "@orders/utils/delete-refusals.utils.js";
 
 type OrderListTab = "all" | "readyToShip" | "unfulfilled" | "unpaid" | "cancelled";
 type ArchiveViewFilter = "active" | "archived" | "all";
@@ -882,7 +883,20 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
     }
 
     const deletedCount = data?.deletedCount ?? count;
-    if (deletedCount === 0) {
+    if (data?.refused?.length) {
+      this.#notificationContext?.stay("warning", {
+        data: {
+          headline: localizeTerm(
+            this,
+            "merchelloOrders_partiallyDeletedMessage",
+            "Deleted %0% of %1% selected orders.",
+            deletedCount,
+            count,
+          ),
+          message: describeRefusals(data.refused),
+        },
+      });
+    } else if (deletedCount === 0) {
       this.#notificationContext?.peek("warning", {
         data: {
           headline: localizeTerm(this, "merchelloOrders_noOrdersDeleted", "No orders deleted"),

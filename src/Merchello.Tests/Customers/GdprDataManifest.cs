@@ -276,8 +276,8 @@ internal static class GdprDataManifest
             "The tax record. The fingerprint is made of amounts and the tax provider's reference only."),
         ("CancelledByExpirationJob CheckoutPaymentMethodAlias CheckoutPaymentProviderAlias DraftOrderId DraftOrderNumber InvoiceReminder:LastOverdueSent " +
          "InvoiceReminder:LastSent InvoiceReminder:OverdueCount LastPaymentFailure LatePaymentAfterExpiration LatePaymentHold LatePaymentReceivedUtc " +
-         "LatePaymentUnreservedStock Merchello:PendingCaptures Merchello:ProcessedDisputeEvents Merchello:ProcessedFailureWebhooks NotificationsPublished PaymentAttempts PaymentGatewayReferences PaymentLink:Amount PaymentLink:CreatedAt PaymentLink:Currency " +
-         "PaymentLink:ProviderAlias PaymentLink:ProviderDisplayName PaymentLink:ProviderId PaymentSessions PendingGiftCardCoverage PendingPaymentInitiatedUtc " +
+         "LatePaymentUnreservedStock Merchello:PendingCaptures Merchello:ProcessedDisputeEvents Merchello:ProcessedFailureWebhooks NotificationsPublished PaymentAttempts PaymentCaptureAttempts PaymentGatewayReferences PaymentLink:Amount PaymentLink:CreatedAt PaymentLink:Currency " +
+         "PaymentLink:ProviderAlias PaymentLink:ProviderDisplayName PaymentLink:ProviderId PaymentLink:StillLive PaymentSessions PendingGiftCardCoverage PendingPaymentInitiatedUtc " +
          "PendingPaymentProviderAlias PendingPaymentTransactionId ProviderInvoiceId UcpAgentId UcpProtocol",
             "Payment progress: amounts, dates and gateway references. Needed to settle or refund a payment."),
         ("Merchello:ReturnRefundPlan", "On a return. Amounts, dates and payment ids stay, to finish an open refund. The reason that staff typed is removed."),

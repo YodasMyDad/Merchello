@@ -32,6 +32,16 @@ Three tables (target/eligibility/BXGY/free-shipping rules are JSON columns on `D
 - **`CheckoutDiscountService`:** Code attempts rate-limited **5/min/basket**. `DiscountService.GetByCodeAsync(code, excludeBasketId)` allows single-use bulk coupon retries on unpaid invoices for the same basket (multi-use `MaxRedemptions > 1` rollback on expired invoices requires a future `DiscountCouponCodeId` schema migration). `RefreshPromotionalDiscountsAsync` snapshots persisted codes, strips promotional discount lines (preserving manual & Google Auto Discounts), recalculates basket (honoring explicit shipping overrides when provided), revalidates codes + automatic discounts, resolves combinability, evaluates `DiscountRewardType.PaymentFee` in a Pass-2 pass after post-discount payment fee recalculation, reapplies as `FixedAmount` discount lines (linked by `LinkedSku` for product/BXGY), and emits warnings for invalidated codes (also surfaced in `BasketOperationResultDto.Warnings` on cart edits).
 - **Usage limits & job:** `TryRecordUsageAsync` checks duplicate `(DiscountId, InvoiceId)` + limits inside `EFCoreScope`, catching `DbUpdateException` → `false`. `InvoiceService.CreateOrderFromBasketAsync` uses soft enforcement (logs warning on race); `InvoiceEditService` syncs via `RemoveUsageAsync`/`TryRecordUsageAsync`; `ApplyPromotionalDiscountAsync` routes through `IDiscountEngine`. `GetUsageCountAsync` counts `merchelloDiscountUsages`; `GetPerformanceAsync` aggregates non-cancelled invoice `LineItems`. `DiscountStatusJob` (30s delay, 1m loop) transitions `Scheduled ↔ Active → Expired` (publishes cancelable `DiscountStatusChanging` inside scope, `Changed` after `scope.Complete()`).
 
+### 1.4 Promotions on an edited invoice
+
+`InvoiceEditService.Discounts.cs` works promotions out again when an edit adds, removes or changes the quantity of a line. Preview and save run the same code. `PreviewEditResultDto.Discounts` has the new amount of each stored discount, or says that saving removes it.
+
+- **Rule.** The promotion's current rule is used only if it gives the amount that is stored for the old lines (within two of the smallest currency units, or 0.5 %). Otherwise, because the promotion was changed or deleted since, the stored amount is scaled with the lines it belongs to.
+- **Status, dates and usage limits are ignored.** The customer has earned the promotion already. The minimum spend and quantity still count: below them the promotion is removed, with a warning and a timeline note.
+- **Free shipping and payment fee promotions** only get the check on the minimum.
+- **Discounts that staff typed** keep what was typed: per unit times the new quantity, or the percentage of the new amount.
+- **A promotion that staff removed** does not come back.
+
 ## 2. Upsells
 
 ### 2.1 Schema, Settings & Evaluation (`UpsellEngine`)

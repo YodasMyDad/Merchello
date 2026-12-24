@@ -33,7 +33,7 @@ namespace Merchello.Core.Payments.Providers.Stripe;
 /// payment_intent.payment_failed, payment_intent.canceled,
 /// charge.refunded, refund.created, refund.updated, refund.failed, charge.dispute.created, charge.dispute.closed
 /// </remarks>
-public class StripePaymentProvider(
+public partial class StripePaymentProvider(
     ICurrencyService currencyService,
     ILogger<StripePaymentProvider> logger,
     IHttpClientFactory? httpClientFactory = null) : PaymentProviderBase, ISubscriptionPaymentProvider, IPaymentSessionVaultUpdateProvider
@@ -1832,12 +1832,19 @@ public class StripePaymentProvider(
         => CapturePaymentAsync(transactionId, amount, currencyCode: null, cancellationToken);
 
     /// <inheritdoc />
-    public override async Task<PaymentCaptureResult> CapturePaymentAsync(
+    public override Task<PaymentCaptureResult> CapturePaymentAsync(
         string transactionId,
         decimal? amount,
         string? currencyCode,
         CancellationToken cancellationToken = default)
+        => CapturePaymentAsync(
+            new PaymentCaptureRequest { TransactionId = transactionId, Amount = amount, CurrencyCode = currencyCode },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<PaymentCaptureResult> CapturePaymentAsync(PaymentCaptureRequest request, CancellationToken cancellationToken = default)
     {
+        var (transactionId, amount, currencyCode) = (request.TransactionId, request.Amount, request.CurrencyCode);
         var config = _config;
         if (config is null)
         {
@@ -1872,9 +1879,9 @@ public class StripePaymentProvider(
                 captureOptions.AmountToCapture = ConvertToStripeAmount(amount.Value, effectiveCurrency ?? "USD");
             }
 
-            var idempotencyKey = captureOptions.AmountToCapture.HasValue
+            var idempotencyKey = request.IdempotencyKey ?? (captureOptions.AmountToCapture.HasValue
                 ? $"capture-{transactionId}-{captureOptions.AmountToCapture.Value.ToString(CultureInfo.InvariantCulture)}"
-                : $"capture-{transactionId}-full";
+                : $"capture-{transactionId}-full");
             var requestOptions = new RequestOptions { IdempotencyKey = idempotencyKey };
 
             var captures = new PaymentIntentService(CreateMoneyClient(config));
@@ -1884,9 +1891,10 @@ public class StripePaymentProvider(
 
             if (!string.Equals(capturedIntent.Status, "succeeded", StringComparison.OrdinalIgnoreCase))
             {
-                return PaymentCaptureResult.Failure(
-                    errorMessage: $"Stripe capture did not succeed. Status: {capturedIntent.Status}",
-                    errorCode: capturedIntent.Status);
+                var message = $"Stripe capture did not succeed. Status: {capturedIntent.Status}";
+                return capturedIntent.Status is "requires_capture" or "canceled"
+                    ? PaymentCaptureResult.Failure(message, capturedIntent.Status)
+                    : CaptureFailure.Unclear(message);
             }
 
             var capturedMinorUnits = capturedIntent.AmountReceived > 0
@@ -1897,12 +1905,12 @@ public class StripePaymentProvider(
                 transactionId: capturedIntent.Id,
                 amount: ConvertFromStripeAmount(capturedMinorUnits, capturedIntent.Currency));
         }
-        catch (Exception ex) when (HasNoClearAnswer(ex, cancellationToken))
+        catch (Exception ex) when (HasNoClearCaptureAnswer(ex, cancellationToken))
         {
             var payment = await LookUpAsync(() => paymentIntentService.GetAsync(transactionId, cancellationToken: cancellationToken));
             return payment?.Status == "succeeded"
                 ? PaymentCaptureResult.Successful(payment.Id, ConvertFromStripeAmount(payment.AmountReceived, payment.Currency))
-                : PaymentCaptureResult.Failure($"Stripe gave no clear answer to this capture. {CheckStripeFirst}", (ex as StripeException)?.StripeError?.Code);
+                : PaymentCaptureResult.Failure($"Stripe gave no clear answer to this capture. {CheckStripeFirst}", PaymentCaptureErrorCodes.OutcomeUnknown);
         }
         catch (StripeException ex)
         {
@@ -3690,17 +3698,45 @@ public class StripePaymentProvider(
 
         try
         {
-            var paymentLinkService = new PaymentLinkService(CreateStripeClient(config));
-            await paymentLinkService.UpdateAsync(
+            var client = CreateStripeClient(config);
+            await new PaymentLinkService(client).UpdateAsync(
                 providerLinkId,
                 new PaymentLinkUpdateOptions { Active = false },
                 cancellationToken: cancellationToken);
+            await ExpireOpenSessionsAsync(client, providerLinkId, cancellationToken);
             return true;
         }
         catch (StripeException ex)
         {
             logger.LogWarning(ex, "Failed to deactivate Stripe Payment Link {PaymentLinkId}.", providerLinkId);
             return false;
+        }
+    }
+
+    /// <summary>
+    /// A customer who has the page of a payment link open could otherwise still pay there.
+    /// See https://docs.stripe.com/api/checkout/sessions/expire
+    /// </summary>
+    private static async Task ExpireOpenSessionsAsync(IStripeClient client, string paymentLinkId, CancellationToken cancellationToken)
+    {
+        var sessions = new SessionService(client);
+        var openSessions = sessions.ListAutoPagingAsync(
+            new SessionListOptions { PaymentLink = paymentLinkId, Status = "open", Limit = 100 },
+            cancellationToken: cancellationToken);
+        await foreach (var session in openSessions)
+        {
+            try
+            {
+                await sessions.ExpireAsync(session.Id, cancellationToken: cancellationToken);
+            }
+            catch (StripeException) when (!cancellationToken.IsCancellationRequested)
+            {
+                // It may just have been paid or have expired
+                if ((await sessions.GetAsync(session.Id, cancellationToken: cancellationToken)).Status == "open")
+                {
+                    throw;
+                }
+            }
         }
     }
 

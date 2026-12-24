@@ -151,6 +151,8 @@ export interface PaymentStatusDto {
   balanceStatusLabel: string;
   /** Whether the invoice is cancelled */
   isCancelled?: boolean;
+  /** Whether staff can record a payment for the order now, and it still owes money */
+  canRecordPayment: boolean;
 }
 
 /** Request to record a manual/offline payment */
@@ -402,6 +404,8 @@ export interface OrderDetailDto {
    * Calculated by backend to avoid frontend logic duplication.
    */
   balanceStatusLabel: string;
+  /** Whether staff can record a payment for the order now, and it still owes money */
+  canRecordPayment: boolean;
   paymentStatus: InvoicePaymentStatus;
   paymentStatusDisplay: string;
   paymentStatusCssClass: string;
@@ -1583,8 +1587,21 @@ export interface PreviewEditResultDto {
   creditDue?: number;
   /** Per-line-item calculated totals for display */
   lineItems: LineItemPreviewDto[];
+  /** What the edit does to each discount that is already on the invoice. An older server does not send it. */
+  discounts?: DiscountPreviewDto[] | null;
   /** Validation warnings (e.g., discount exceeds item value) */
   warnings: string[];
+}
+
+/** What a discount that is already on the invoice becomes when the previewed edit is saved */
+export interface DiscountPreviewDto {
+  id: string;
+  /** Amount after the edit (always positive), in the invoice currency */
+  amount: number;
+  /** Percentage or fixed amount after the edit */
+  value: number;
+  /** Whether saving the edit takes this discount off the invoice */
+  isRemoved: boolean;
 }
 
 /** Calculated values for a single line item */

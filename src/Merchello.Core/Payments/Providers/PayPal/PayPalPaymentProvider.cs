@@ -37,7 +37,7 @@ namespace Merchello.Core.Payments.Providers.PayPal;
 /// Required webhook events: CHECKOUT.ORDER.APPROVED, PAYMENT.CAPTURE.COMPLETED,
 /// PAYMENT.CAPTURE.DENIED, PAYMENT.CAPTURE.DECLINED, PAYMENT.CAPTURE.REFUNDED, PAYMENT.REFUND.FAILED
 /// </remarks>
-public class PayPalPaymentProvider(
+public partial class PayPalPaymentProvider(
     IHttpClientFactory httpClientFactory,
     ICurrencyService? currencyService = null,
     ILogger<PayPalPaymentProvider>? logger = null) : PaymentProviderBase, ISubscriptionPaymentProvider, IDisposable
@@ -1465,12 +1465,19 @@ public class PayPalPaymentProvider(
         => CapturePaymentAsync(transactionId, amount, currencyCode: null, cancellationToken);
 
     /// <inheritdoc />
-    public override async Task<PaymentCaptureResult> CapturePaymentAsync(
+    public override Task<PaymentCaptureResult> CapturePaymentAsync(
         string transactionId,
         decimal? amount,
         string? currencyCode,
         CancellationToken cancellationToken = default)
+        => CapturePaymentAsync(
+            new PaymentCaptureRequest { TransactionId = transactionId, Amount = amount, CurrencyCode = currencyCode },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<PaymentCaptureResult> CapturePaymentAsync(PaymentCaptureRequest request, CancellationToken cancellationToken = default)
     {
+        var (transactionId, amount, currencyCode) = (request.TransactionId, request.Amount, request.CurrencyCode);
         if (_client is null)
         {
             return PaymentCaptureResult.Failure("PayPal is not configured.");
@@ -1494,7 +1501,7 @@ public class PayPalPaymentProvider(
             {
                 AuthorizationId = transactionId,
                 Prefer = "return=representation",
-                PaypalRequestId = TruncateRequestId($"cap-{transactionId}-{Guid.NewGuid():N}")
+                PaypalRequestId = TruncateRequestId(request.IdempotencyKey is { } key ? $"cap-{key}" : $"cap-{transactionId}-{Guid.NewGuid():N}")
             };
 
             // Add capture request body if partial amount specified
@@ -1536,7 +1543,7 @@ public class PayPalPaymentProvider(
 
             if (capture is null)
             {
-                return PaymentCaptureResult.Failure("Failed to capture PayPal authorization.");
+                return CaptureFailure.Unclear("PayPal gave no details of the capture.");
             }
 
             if (capture.Status is CaptureStatus.Declined or CaptureStatus.Failed)
@@ -1550,9 +1557,7 @@ public class PayPalPaymentProvider(
                 capture.Status != CaptureStatus.Completed &&
                 capture.Status != CaptureStatus.Pending)
             {
-                return PaymentCaptureResult.Failure(
-                    $"Unexpected PayPal capture status: {capture.Status}.",
-                    capture.Status.ToString());
+                return CaptureFailure.Unclear($"Unexpected PayPal capture status: {capture.Status}.");
             }
 
             var capturedAmount = decimal.TryParse(
@@ -1578,13 +1583,11 @@ public class PayPalPaymentProvider(
         }
         catch (ApiException ex)
         {
-            return PaymentCaptureResult.Failure(
-                errorMessage: ex.Message,
-                errorCode: ex.ResponseCode.ToString());
+            return CaptureFailure.FromStatus(ex.ResponseCode, ex.Message, ex.ResponseCode.ToString());
         }
         catch (Exception ex)
         {
-            return PaymentCaptureResult.Failure(ex.Message);
+            return CaptureFailure.FromException(ex, ex.Message);
         }
     }
 
@@ -3458,7 +3461,8 @@ public class PayPalPaymentProvider(
                     ? statusProp.GetString()
                     : null;
 
-                if (string.Equals(status, "CANCELLED", StringComparison.OrdinalIgnoreCase))
+                // The customer can only pay an invoice once
+                if (status?.ToUpperInvariant() is "CANCELLED" or "PAID" or "MARKED_AS_PAID" or "REFUNDED" or "PARTIALLY_REFUNDED" or "MARKED_AS_REFUNDED")
                 {
                     return true;
                 }

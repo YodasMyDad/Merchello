@@ -16,7 +16,7 @@ namespace Merchello.Core.Payments.Providers.Kustom;
 /// Kustom (formerly Klarna Checkout) payment provider using the Kustom Checkout API v3,
 /// Hosted Payment Page (HPP) API v1, Order Management API v1, and Standard Webhooks verification.
 /// </summary>
-public class KustomPaymentProvider(
+public partial class KustomPaymentProvider(
     ILogger<KustomPaymentProvider> logger,
     ICurrencyService currencyService,
     IHttpClientFactory? httpClientFactory = null) : PaymentProviderBase, IDisposable
@@ -26,7 +26,7 @@ public class KustomPaymentProvider(
     private const string LiveBaseUrl = "https://api.kustom.co/";
     private const string PlaygroundBaseUrl = "https://api.playground.kustom.co/";
     private const string SkipValidationHeader = "X-Merchello-Skip-Validation";
-    private const string IdempotencyKeyHeader = "Klarna-Idempotency-Key";
+    private const string IdempotencyKeyHeader = "Kustom-Idempotency-Key"; // https://docs.kustom.co/order-management/idempotency-and-retries/
     private const string RequestUriHeader = "X-Merchello-Internal-Request-Uri";
     private const string OrderStatusCallback = "ORDER_STATUS_CALLBACK";
 
@@ -443,12 +443,19 @@ public class KustomPaymentProvider(
         CancellationToken cancellationToken = default) =>
         CapturePaymentAsync(transactionId, amount, currencyCode: null, cancellationToken);
 
-    public override async Task<PaymentCaptureResult> CapturePaymentAsync(
+    public override Task<PaymentCaptureResult> CapturePaymentAsync(
         string transactionId,
         decimal? amount,
         string? currencyCode,
         CancellationToken cancellationToken = default)
+        => CapturePaymentAsync(
+            new PaymentCaptureRequest { TransactionId = transactionId, Amount = amount, CurrencyCode = currencyCode },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<PaymentCaptureResult> CapturePaymentAsync(PaymentCaptureRequest request, CancellationToken cancellationToken = default)
     {
+        var (transactionId, amount, currencyCode) = (request.TransactionId, request.Amount, request.CurrencyCode);
         if (_config is not { } config)
         {
             return PaymentCaptureResult.Failure("Kustom is not configured.");
@@ -515,7 +522,7 @@ public class KustomPaymentProvider(
                 HttpMethod.Post,
                 $"ordermanagement/v1/orders/{Uri.EscapeDataString(transactionId)}/captures",
                 new { captured_amount = minor },
-                idempotencyKey: Guid.NewGuid().ToString("N"),
+                idempotencyKey: request.IdempotencyKey ?? Guid.NewGuid().ToString("N"),
                 cancellationToken);
 
             var responseText = await response.Content.ReadAsStringAsync(cancellationToken);
@@ -526,7 +533,7 @@ public class KustomPaymentProvider(
                     (int)response.StatusCode,
                     transactionId,
                     TruncateForLog(responseText));
-                return PaymentCaptureResult.Failure($"Kustom capture failed ({(int)response.StatusCode}).");
+                return CaptureFailure.FromStatus((int)response.StatusCode, $"Kustom capture failed ({(int)response.StatusCode}).");
             }
 
             var captureId = response.Headers.TryGetValues("Capture-Id", out var ids)
@@ -542,7 +549,7 @@ public class KustomPaymentProvider(
         catch (Exception ex)
         {
             logger.LogError(ex, "Error capturing Kustom order {OrderId}", transactionId);
-            return PaymentCaptureResult.Failure("An unexpected error occurred while capturing the Kustom payment.");
+            return CaptureFailure.FromException(ex, "An unexpected error occurred while capturing the Kustom payment.");
         }
     }
 

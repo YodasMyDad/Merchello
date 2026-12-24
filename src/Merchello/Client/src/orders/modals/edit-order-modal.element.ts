@@ -13,6 +13,7 @@ import type {
   EditLineItemDto,
   AddCustomItemDto,
   CustomItemAddonDto,
+  DiscountLineItemDto,
   LineItemDiscountDto,
   TaxGroupDto,
   RemoveLineItemDto,
@@ -38,6 +39,8 @@ import { getCurrencyCode, getCurrencySymbol } from "@api/store-settings.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 import { localizeFulfilmentStatusLabel } from "@orders/utils/order-localization.js";
+import { getDiscountDisplay } from "@orders/utils/discount-preview.utils.js";
+import type { DiscountDisplay } from "@orders/utils/discount-preview.utils.js";
 
 interface EditableLineItem extends LineItemForEditDto {
   isRemoved: boolean;
@@ -1123,7 +1126,13 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
   private _renderLineItem(lineItem: EditableLineItem) {
     if (lineItem.isRemoved) return nothing;
 
-    const hasDiscount = lineItem.discount !== null;
+    // A discount that was already on the line follows the edit, unless staff typed another one
+    const storedDiscount =
+      lineItem.discount !== null && lineItem.discounts.length > 0 && !this._isLineItemDiscountModified(lineItem)
+        ? this._getDiscountDisplay(lineItem.discounts[0])
+        : null;
+    const isDiscountRemovedOnSave = storedDiscount?.state === "removed";
+    const hasDiscount = lineItem.discount !== null && !isDiscountRemovedOnSave;
 
     // Get backend-provided validation flags from preview result & line item DTO
     const previewLineItem = this._previewResult?.lineItems.find(li => li.id === lineItem.id);
@@ -1246,7 +1255,9 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
                   "-%0% off",
                   lineItem.discount!.type === DiscountValueType.Percentage
                     ? `${lineItem.discount!.value}%`
-                    : this._formatInvoiceAmount(lineItem.discount!.value),
+                    : storedDiscount
+                      ? this._formatDiscountDisplay(storedDiscount, () => this._formatInvoiceAmount(storedDiscount.value))
+                      : this._formatInvoiceAmount(lineItem.discount!.value),
                 )}
               </span>
               ${canModifyDiscount
@@ -1262,6 +1273,11 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
                     </button>
                   `
                 : nothing}
+            </div>
+          ` : nothing}
+          ${isDiscountRemovedOnSave ? html`
+            <div class="discount-text">
+              <span class="removed-label">${lineItem.discounts[0].name}: ${this._discountRemovedOnSaveLabel}</span>
             </div>
           ` : nothing}
         </div>
@@ -1408,6 +1424,66 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
     `;
   }
 
+  private _getDiscountDisplay(discount: DiscountLineItemDto): DiscountDisplay {
+    return getDiscountDisplay({
+      discount,
+      preview: this._previewResult,
+      isCalculating: this._previewPending || this._previewLoading,
+      hasFailed: this._previewError !== null,
+    });
+  }
+
+  private _formatDiscountDisplay(display: DiscountDisplay, format: () => string): string {
+    if (display.state === "calculating") return "...";
+    return display.state === "known" ? format() : "–";
+  }
+
+  private _renderExistingOrderDiscount(discount: DiscountLineItemDto, discountFallback: string, removeDiscountLabel: string) {
+    const display = this._getDiscountDisplay(discount);
+    const isRemoved = display.state === "removed";
+    const isPercentage = discount.type === DiscountValueType.Percentage;
+
+    return html`
+      <div class="order-discount-row ${isRemoved ? "removed" : ""}">
+        <div class="discount-info">
+          <span class="discount-name">${discount.name || discount.reason || discountFallback}</span>
+          ${isRemoved
+            ? html`<span class="removed-label">${this._discountRemovedOnSaveLabel}</span>`
+            : html`
+                <span class="discount-value">
+                  ${isPercentage
+                    ? `${discount.value}%`
+                    : this._formatDiscountDisplay(display, () => this._formatInvoiceAmount(display.value))}
+                </span>
+              `}
+        </div>
+        ${isRemoved
+          ? nothing
+          : html`
+              <div class="discount-amount-cell">
+                <span class="discount-amount">
+                  ${this._formatDiscountDisplay(display, () => `-${this._formatInvoiceAmount(display.amount)}`)}
+                </span>
+                <uui-button
+                  compact
+                  look="secondary"
+                  color="danger"
+                  label=${removeDiscountLabel}
+                  @click=${() => this._removeOrderDiscount(discount.id)}
+                  title=${removeDiscountLabel}
+                >
+                  <uui-icon name="icon-delete"></uui-icon>
+                </uui-button>
+              </div>
+            `}
+      </div>
+    `;
+  }
+
+  private get _discountRemovedOnSaveLabel(): string {
+    return localizeTerm(this, "merchelloOrders_discountRemovedOnSave", "Removed when you save");
+  }
+
   private _renderOrderDiscounts() {
     if (!this._invoice) return nothing;
 
@@ -1436,33 +1512,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
     return html`
       <div class="order-discounts-section">
         <h4>${localizeTerm(this, "merchelloOrders_orderDiscountsHeading", "Order Discounts")}</h4>
-        ${activeDiscounts.map(
-          (discount) => html`
-            <div class="order-discount-row">
-              <div class="discount-info">
-                <span class="discount-name">${discount.name || discount.reason || discountFallback}</span>
-                <span class="discount-value">
-                  ${discount.type === DiscountValueType.Percentage
-                    ? `${discount.value}%`
-                    : this._formatInvoiceAmount(discount.value)}
-                </span>
-              </div>
-              <div class="discount-amount-cell">
-                <span class="discount-amount">-${this._formatInvoiceAmount(discount.amount)}</span>
-                <uui-button
-                  compact
-                  look="secondary"
-                  color="danger"
-                  label=${removeDiscountLabel}
-                  @click=${() => this._removeOrderDiscount(discount.id)}
-                  title=${removeDiscountLabel}
-                >
-                  <uui-icon name="icon-delete"></uui-icon>
-                </uui-button>
-              </div>
-            </div>
-          `
-        )}
+        ${activeDiscounts.map((discount) => this._renderExistingOrderDiscount(discount, discountFallback, removeDiscountLabel))}
         ${removedDiscounts.map(
           (discount) => html`
             <div class="order-discount-row removed">

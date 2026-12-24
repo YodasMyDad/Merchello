@@ -37,7 +37,7 @@ namespace Merchello.Core.Payments.Providers.WorldPay;
 /// Webhook endpoint: /umbraco/merchello/webhooks/payments/worldpay
 /// Required webhook events: authorized, sentForSettlement, sentForRefund, cancelled, refused, error, expired, chargedBack, refundFailed
 /// </remarks>
-public class WorldPayPaymentProvider : PaymentProviderBase
+public partial class WorldPayPaymentProvider : PaymentProviderBase
 {
     private static readonly Lazy<HttpClient> FallbackHttpClient = new(() => new HttpClient(new SocketsHttpHandler
     {
@@ -1551,12 +1551,19 @@ public class WorldPayPaymentProvider : PaymentProviderBase
         => CapturePaymentAsync(transactionId, amount, currencyCode: null, cancellationToken);
 
     /// <inheritdoc />
-    public override async Task<PaymentCaptureResult> CapturePaymentAsync(
+    public override Task<PaymentCaptureResult> CapturePaymentAsync(
         string transactionId,
         decimal? amount,
         string? currencyCode,
         CancellationToken cancellationToken = default)
+        => CapturePaymentAsync(
+            new PaymentCaptureRequest { TransactionId = transactionId, Amount = amount, CurrencyCode = currencyCode },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<PaymentCaptureResult> CapturePaymentAsync(PaymentCaptureRequest request, CancellationToken cancellationToken = default)
     {
+        var (transactionId, amount, currencyCode) = (request.TransactionId, request.Amount, request.CurrencyCode);
         var config = _config;
         if (config is not { IsConfigured: true })
         {
@@ -1592,7 +1599,7 @@ public class WorldPayPaymentProvider : PaymentProviderBase
             using var httpRequest = amount.HasValue
                 ? CreateHttpRequest(config, HttpMethod.Post, BuildActionUrl(transactionId, "partialSettlements"), new
                 {
-                    reference = BuildActionReference("ps"),
+                    reference = BuildActionReference("ps", request.IdempotencyKey),
                     value = CreateValue(amount.Value, currencyCode!),
                     sequence = new { number = 1, total = 1 }
                 })
@@ -1605,9 +1612,10 @@ public class WorldPayPaymentProvider : PaymentProviderBase
                 LogFailedResponse("capture", response, responseBody);
 
                 var error = TryDeserialize<WorldPayErrorResponse>(responseBody);
-                return PaymentCaptureResult.Failure(
-                    error?.Message ?? $"Capture failed with status {(int)response.StatusCode}",
-                    error?.ErrorName);
+                var message = error?.Message ?? $"Capture failed with status {(int)response.StatusCode}";
+                return IsOutcomeUnknown(response.StatusCode, error?.ErrorName)
+                    ? CaptureFailure.Unclear(message)
+                    : CaptureFailure.FromStatus((int)response.StatusCode, message, error?.ErrorName);
             }
 
             // Refunds follow the links of the settlement, so its link data replaces the authorization's
@@ -1620,7 +1628,7 @@ public class WorldPayPaymentProvider : PaymentProviderBase
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error capturing WorldPay payment");
-            return PaymentCaptureResult.Failure(ex.Message);
+            return CaptureFailure.FromException(ex, ex.Message);
         }
     }
 

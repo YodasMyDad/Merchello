@@ -93,6 +93,12 @@ public class OrderDetailDto
     public InvoicePaymentStatus PaymentStatus { get; set; }
     public string PaymentStatusDisplay { get; set; } = string.Empty;
     public string PaymentStatusCssClass { get; set; } = "unpaid";
+
+    /// <summary>
+    /// Whether staff can record a payment for the order now, and it still owes money.
+    /// </summary>
+    public bool CanRecordPayment { get; set; }
+
     public string FulfillmentStatus { get; set; } = string.Empty;
 
     /// <summary>

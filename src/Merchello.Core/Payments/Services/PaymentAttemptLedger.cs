@@ -20,7 +20,7 @@ namespace Merchello.Core.Payments.Services;
 /// of two payments at the same moment only one gets through, also on two servers.
 /// See "Payment attempts" in docs/internal/subsystems/checkout-and-payments.md.
 /// </summary>
-internal sealed class PaymentAttemptLedger(
+internal sealed partial class PaymentAttemptLedger(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     IPaymentProviderManager providerManager,
     ILogger logger,
@@ -79,6 +79,24 @@ internal sealed class PaymentAttemptLedger(
             {
                 await CloseInBrowserAsync(request.InvoiceId, attempt);
             }
+        }
+    }
+
+    /// <summary>
+    /// The customer may just have paid, so an older payment link must not take the money again.
+    /// </summary>
+    private async Task ClosePaymentLinksAsync(Guid invoiceId)
+    {
+        try
+        {
+            await new PaymentLinkCloser(efCoreScopeProvider, providerManager, logger, storeContext, multiStoreService).CloseAllAsync(
+                invoiceId,
+                "The payment link was closed, because the customer made another payment that is not confirmed yet. If that payment fails, create a new link.",
+                PaymentLinkCloser.ShortLimit);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to close the payment links of invoice {InvoiceId} after an unclear payment.", invoiceId);
         }
     }
 
@@ -147,6 +165,11 @@ internal sealed class PaymentAttemptLedger(
                     claim.InvoiceId,
                     answer.ErrorCode,
                     answer.ErrorMessage);
+            }
+
+            if (result is { Success: false, IsTransientFailure: true } or { Status: PaymentResultStatus.Pending })
+            {
+                await ClosePaymentLinksAsync(claim.InvoiceId);
             }
 
             return result;
@@ -322,17 +345,17 @@ internal sealed class PaymentAttemptLedger(
     /// <summary>
     /// Staff recorded a payment by hand, which settles the one they were asked to look up.
     /// </summary>
-    internal static async Task MarkSettledByStaffAsync(MerchelloDbContext db, Guid invoiceId, CancellationToken cancellationToken)
+    internal static async Task MarkSettledByStaffAsync(MerchelloDbContext db, Payment payment, CancellationToken cancellationToken)
     {
-        if (await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoiceId, cancellationToken) is { } invoice)
+        if (await db.Invoices.FirstOrDefaultAsync(i => i.Id == payment.InvoiceId, cancellationToken) is { } invoice)
         {
-            MarkSettledByStaff(invoice);
+            MarkSettledByStaff(invoice, payment.Id);
         }
     }
 
-    internal static void MarkSettledByStaff(Invoice invoice)
+    internal static void MarkSettledByStaff(Invoice invoice, Guid paymentId)
     {
-        if (PaymentAttempts.MarkSettledByPayment(invoice) && !PaymentAttempts.HasOpen(invoice))
+        if (PaymentAttempts.MarkSettledByPayment(invoice, paymentId) && !PaymentAttempts.HasOpen(invoice))
         {
             InFlightPayment.Clear(invoice);
         }

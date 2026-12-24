@@ -503,12 +503,56 @@ export interface PaymentLinkInfoDto {
   isCancelled?: boolean;
   /** Whether the invoice has been fully refunded */
   isRefunded?: boolean;
+  /** Only money that staff could not match was refunded, so the customer can still pay */
+  canBePaidAgain?: boolean;
   /** Whether the invoice has a lost chargeback */
   isChargedBack?: boolean;
   /** Whether current invoice balance differs from the amount locked into this link */
   isAmountStale?: boolean;
   /** Whether there is an active (unpaid, non-cancelled) payment link */
   hasActiveLink: boolean;
+  /** Why no link can be made now */
+  paymentHold?: PaymentLinkHoldDto | null;
+  /** The links that could not be closed at the gateway. The customer can still pay with them. */
+  stillLiveLinks?: LivePaymentLinkDto[];
+}
+
+/** Why an order must not be charged by a payment link */
+export enum PaymentLinkHoldReason {
+  /** A payment was started only just now */
+  InProgress = 0,
+  /** A payment has had no clear result for a while */
+  Unconfirmed = 10,
+  /** The gateway took money that does not fit the order */
+  NeedsCheck = 20,
+  /** A cancelled order of the same basket was paid */
+  PaidElsewhere = 30,
+}
+
+/** A payment that may still come through, or already has */
+export interface PaymentLinkHoldDto {
+  /** Identifies the payments behind this hold */
+  holdId: string;
+  /** What is wrong */
+  reason: PaymentLinkHoldReason;
+  /** The payment provider of the payment */
+  providerAlias?: string | null;
+  /** The invoice number the payment belongs to */
+  invoiceNumber?: string | null;
+  /** The explanation in English */
+  message: string;
+  /** Whether staff may allow another payment */
+  canAllowAnotherPayment: boolean;
+}
+
+/** A payment link that could not be closed at the gateway */
+export interface LivePaymentLinkDto {
+  /** The gateway's ID of the link */
+  linkId: string;
+  /** The name of the payment provider */
+  providerName?: string | null;
+  /** When closing it last failed (ISO 8601) */
+  closeFailedUtc?: string | null;
 }
 
 /** Payment provider that supports payment links */

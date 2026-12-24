@@ -40,6 +40,7 @@ import {
   type CustomStatusResponse,
 } from "@orders/modals/custom-status-modal.token.js";
 import { followModal } from "@orders/utils/follow-modal.js";
+import { describeRefusals } from "@orders/utils/delete-refusals.utils.js";
 import { MERCHELLO_MANUAL_PAYMENT_MODAL } from "@orders/modals/manual-payment-modal.token.js";
 import { MERCHELLO_CREATE_RETURN_MODAL } from "@returns/modals/create-return-modal.token.js";
 import { ReturnType, type ReturnListItemDto } from "@returns/types/return.types.js";
@@ -1047,10 +1048,21 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     if (!this.#isConnected || !this._order) return;
 
     this._isDeletingInvoice = true;
-    const { error } = await MerchelloApi.deleteOrders([this._order.id]);
+    const { data, error } = await MerchelloApi.deleteOrders([this._order.id]);
 
     if (!this.#isConnected) return;
     this._isDeletingInvoice = false;
+
+    if (data?.refused?.length) {
+      this.#notificationContext?.stay("warning", {
+        data: {
+          headline: localizeTerm(this, "merchelloOrders_orderNotDeleted", "Order not deleted"),
+          message: describeRefusals(data.refused),
+        },
+      });
+      await this._reloadOrderAndPanels(this._order.id);
+      return;
+    }
 
     if (error) {
       this.#notificationContext?.peek("danger", {
@@ -2623,6 +2635,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                   .isChargedBack=${order.paymentStatus === InvoicePaymentStatus.ChargedBack}
                   .isRefunded=${order.paymentStatus === InvoicePaymentStatus.Refunded}
                   .refreshTrigger=${this._refreshTrigger}
+                  @payment-hold-changed=${this._handlePaymentChange}
                 ></merchello-payment-link-panel>
                 <merchello-payment-panel
                   invoiceId=${order.id}
@@ -2763,11 +2776,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                   <h3>${localizeTerm(this, "merchelloOrders_paymentSummary", "Payment Summary")}</h3>
                 </div>
                 <div class="payment-card-actions">
-                  ${!order.isCancelled &&
-                    order.balanceStatusCssClass === "underpaid" &&
-                    order.balanceDue > 0 &&
-                    order.paymentStatus !== InvoicePaymentStatus.ChargedBack &&
-                    order.paymentStatus !== InvoicePaymentStatus.Refunded &&
+                  ${order.canRecordPayment &&
                     this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)
                     ? html`
                         <uui-button

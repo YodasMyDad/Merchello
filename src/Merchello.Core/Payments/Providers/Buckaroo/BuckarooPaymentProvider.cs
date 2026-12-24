@@ -532,12 +532,19 @@ public partial class BuckarooPaymentProvider(
         CancellationToken cancellationToken = default) =>
         CapturePaymentAsync(transactionId, amount, currencyCode: null, cancellationToken);
 
-    public override async Task<PaymentCaptureResult> CapturePaymentAsync(
+    public override Task<PaymentCaptureResult> CapturePaymentAsync(
         string transactionId,
         decimal? amount,
         string? currencyCode,
         CancellationToken cancellationToken = default)
+        => CapturePaymentAsync(
+            new PaymentCaptureRequest { TransactionId = transactionId, Amount = amount, CurrencyCode = currencyCode },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<PaymentCaptureResult> CapturePaymentAsync(PaymentCaptureRequest request, CancellationToken cancellationToken = default)
     {
+        var (transactionId, amount, currencyCode) = (request.TransactionId, request.Amount, request.CurrencyCode);
         if (_config is not { } config)
         {
             return PaymentCaptureResult.Failure("Buckaroo is not configured.");
@@ -606,7 +613,7 @@ public partial class BuckarooPaymentProvider(
                     (int)response.StatusCode,
                     transactionId,
                     TruncateForLog(body));
-                return PaymentCaptureResult.Failure($"Buckaroo capture failed ({(int)response.StatusCode}).");
+                return CaptureFailure.FromStatus((int)response.StatusCode, $"Buckaroo capture failed ({(int)response.StatusCode}).");
             }
 
             using var doc = JsonDocument.Parse(body);
@@ -618,7 +625,8 @@ public partial class BuckarooPaymentProvider(
                     captureStatusCode,
                     transactionId,
                     TruncateForLog(body));
-                return PaymentCaptureResult.Failure($"Buckaroo capture was not accepted (status code {captureStatusCode}).");
+                var message = $"Buckaroo capture was not accepted (status code {captureStatusCode}).";
+                return IsRefusedCapture(captureStatusCode) ? PaymentCaptureResult.Failure(message) : CaptureFailure.Unclear(message);
             }
 
             var key = doc.RootElement.TryGetProperty("Key", out var k) && !string.IsNullOrWhiteSpace(k.GetString())
@@ -633,7 +641,7 @@ public partial class BuckarooPaymentProvider(
         catch (Exception ex)
         {
             logger.LogError(ex, "Error capturing Buckaroo transaction {TransactionId}", transactionId);
-            return PaymentCaptureResult.Failure("An unexpected error occurred while capturing the Buckaroo payment.");
+            return CaptureFailure.FromException(ex, "An unexpected error occurred while capturing the Buckaroo payment.");
         }
     }
 

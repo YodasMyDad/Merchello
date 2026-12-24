@@ -23,6 +23,7 @@ using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Products.Extensions;
@@ -780,6 +781,7 @@ public class OrderOpsService(
 
             var capturedCount = 0;
             string? firstError = null;
+            List<string> remarks = [];
             foreach (var payment in authorizedPayments)
             {
                 var captureResult = await paymentService.CapturePaymentAsync(new CapturePaymentParameters
@@ -788,26 +790,36 @@ public class OrderOpsService(
                     IdempotencyKey = $"bulk-capture-{payment.Id:N}"
                 }, ct);
 
-                if (captureResult.Success)
+                var error = captureResult.Success
+                    ? null
+                    : captureResult.Messages.FirstOrDefault(m => m.ResultMessageType == ResultMessageType.Error)?.Message ?? "Failed to capture payment.";
+                if (error == null)
                 {
                     capturedCount++;
+                    remarks.AddRange(captureResult.Messages.Select(m => m.Message).OfType<string>());
+                }
+                else if (error == PaymentAttemptLedger.NothingToCapture)
+                {
+                    remarks.Add(error);
                 }
                 else
                 {
-                    firstError ??= captureResult.Messages
-                        .FirstOrDefault(m => m.ResultMessageType == ResultMessageType.Error)?.Message
-                        ?? "Failed to capture payment.";
+                    firstError ??= error;
                 }
             }
 
-            if (capturedCount > 0 && firstError == null)
+            if (firstError == null)
             {
-                response.SucceededCount++;
+                var isSkipped = capturedCount == 0;
+                response.SucceededCount += isSkipped ? 0 : 1;
+                response.SkippedCount += isSkipped ? 1 : 0;
                 response.Items.Add(new BulkOrderActionItemResultDto
                 {
                     InvoiceId = invoice.Id,
                     InvoiceNumber = invoice.InvoiceNumber,
-                    Succeeded = true
+                    Succeeded = true,
+                    Skipped = isSkipped,
+                    Message = remarks.Count == 0 ? null : string.Join(" ", remarks.Distinct())
                 });
             }
             else
@@ -818,7 +830,7 @@ public class OrderOpsService(
                     InvoiceId = invoice.Id,
                     InvoiceNumber = invoice.InvoiceNumber,
                     Succeeded = false,
-                    Message = firstError ?? "Failed to capture payment."
+                    Message = firstError
                 });
             }
         }

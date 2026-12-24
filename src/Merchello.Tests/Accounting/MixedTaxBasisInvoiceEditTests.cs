@@ -1,5 +1,4 @@
 using Merchello.Core.Accounting.Dtos;
-using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
@@ -70,12 +69,11 @@ public class MixedTaxBasisInvoiceEditTests(ServiceTestFixture fixture) : IClassF
     }
 
     [Theory]
-    [InlineData(true, 225.5)]
-    [InlineData(false, 270.6)]
+    [InlineData(true, 243)]
+    [InlineData(false, 291.6)]
     public async Task RemovingTheLastPriceWithTax_ShowsTheSavedTotal(bool isExempt, decimal expectedTotal)
     {
-        // At checkout: 3 x 90 + 20% VAT is 324, 2 x 105 is 210, and 10% off was 53.40 with VAT.
-        // Left are 324 - 53.40 = 270.60, or 270 - 44.50 = 225.50 without VAT.
+        // Left are 3 x 90 = 270 less 10% = 243, or 291.60 with 20% VAT.
         using var store = await MixedTaxBasisStore.CreateAsync(fixture, "GBP", true, false, 90m, 105m);
         var invoice = await store.CheckOutAsync(await store.FillBasketAsync(isExempt ? store.ExemptBuyer : store.Buyer, 3, 2, MixedTaxBasisStore.PercentageCode));
         var gross = invoice.Orders!.SelectMany(o => o.LineItems!).Single(l => l.ProductId == store.StoreProduct.Id);
@@ -86,8 +84,7 @@ public class MixedTaxBasisInvoiceEditTests(ServiceTestFixture fixture) : IClassF
     }
 
     /// <summary>
-    /// Three edits after each other on generated invoices. A new quantity for a line with a fixed discount per unit is
-    /// left out: its preview is wrong for every invoice, not only for these.
+    /// Three edits after each other on generated invoices.
     /// </summary>
     [Theory]
     [InlineData("GBP", 101)]
@@ -106,8 +103,13 @@ public class MixedTaxBasisInvoiceEditTests(ServiceTestFixture fixture) : IClassF
             using var store = await MixedTaxBasisStore.CreateAsync(
                 fixture, currency, storeGross, !storeGross, random.Next(1000, 20000) * unit, random.Next(1000, 20000) * unit, fixedDiscount: random.Next(1, 900) * unit, delivery: 500 * unit);
             store.SetShippingPricesIncludeTax(random.Next(2) == 0);
-            var code = random.Next(3) switch { 0 => null, 1 => MixedTaxBasisStore.PercentageCode, _ => MixedTaxBasisStore.FixedCode };
+            var code = random.Next(4) switch { 0 => null, 1 => MixedTaxBasisStore.PercentageCode, 2 => MixedTaxBasisStore.BuyXGetYCode, _ => MixedTaxBasisStore.FixedCode };
             var (listQuantity, storeQuantity) = random.Next(3) switch { 0 => (0, 3), 1 => (3, 0), _ => (random.Next(1, 5), random.Next(1, 5)) };
+            if (code == MixedTaxBasisStore.BuyXGetYCode)
+            {
+                (listQuantity, storeQuantity) = (random.Next(2, 6), random.Next(1, 5));
+            }
+
             var invoice = await store.CheckOutAsync(
                 await store.FillBasketAsync(isExempt ? store.ExemptBuyer : store.Buyer, listQuantity, storeQuantity, code, 500 * unit));
             for (var step = 0; step < 3; step++)
@@ -143,22 +145,20 @@ public class MixedTaxBasisInvoiceEditTests(ServiceTestFixture fixture) : IClassF
             request.EditReason += $" order discount {value} fixed={isFixed};";
         }
 
-        var withoutOwnDiscount = products
-            .Where(p => !lines.Any(d => d.LineItemType == LineItemType.Discount && (d.DependantLineItemSku == p.Sku || d.GetParentLineItemId() == p.Id)))
-            .ToList();
-        if (withoutOwnDiscount.Count > 0 && random.Next(3) == 0)
+        if (products.Count > 0 && random.Next(2) == 0)
         {
-            var line = withoutOwnDiscount[random.Next(withoutOwnDiscount.Count)];
+            var line = products[random.Next(products.Count)];
+            var perUnit = random.Next(2) == 0;
             request.LineItems =
             [
                 new EditLineItemDto
                 {
                     Id = line.Id,
                     Quantity = random.Next(1, 6),
-                    Discount = random.Next(2) == 0 ? new LineItemDiscountDto { Type = DiscountValueType.Percentage, Value = random.Next(1, 50) } : null
+                    Discount = random.Next(2) == 0 ? new LineItemDiscountDto { Type = perUnit ? DiscountValueType.FixedAmount : DiscountValueType.Percentage, Value = random.Next(1, 50) * (perUnit ? 10 * unit : 1m) } : null
                 }
             ];
-            request.EditReason += $" {line.Name} x{request.LineItems[0].Quantity} -{request.LineItems[0].Discount?.Value}%;";
+            request.EditReason += $" {line.Name} x{request.LineItems[0].Quantity} -{request.LineItems[0].Discount?.Value} per unit={perUnit};";
         }
         else if (products.Count > 1 && random.Next(3) == 0)
         {

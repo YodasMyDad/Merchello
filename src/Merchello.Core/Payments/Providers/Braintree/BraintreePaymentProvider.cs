@@ -27,7 +27,7 @@ namespace Merchello.Core.Payments.Providers.Braintree;
 /// Webhook endpoint: /umbraco/merchello/webhooks/payments/braintree
 /// Required webhook events: TransactionSettled, TransactionSettlementDeclined, DisputeOpened
 /// </remarks>
-public class BraintreePaymentProvider(
+public partial class BraintreePaymentProvider(
     ILogger<BraintreePaymentProvider> logger,
     ICurrencyService? currencyService = null) : PaymentProviderBase, ISubscriptionPaymentProvider
 {
@@ -1217,12 +1217,19 @@ public class BraintreePaymentProvider(
         => CapturePaymentAsync(transactionId, amount, currencyCode: null, cancellationToken);
 
     /// <inheritdoc />
-    public override async Task<PaymentCaptureResult> CapturePaymentAsync(
+    public override Task<PaymentCaptureResult> CapturePaymentAsync(
         string transactionId,
         decimal? amount,
         string? currencyCode,
         CancellationToken cancellationToken = default)
+        => CapturePaymentAsync(
+            new PaymentCaptureRequest { TransactionId = transactionId, Amount = amount, CurrencyCode = currencyCode },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<PaymentCaptureResult> CapturePaymentAsync(PaymentCaptureRequest request, CancellationToken cancellationToken = default)
     {
+        var (transactionId, amount, currencyCode) = (request.TransactionId, request.Amount, request.CurrencyCode);
         if (_gateway is null)
         {
             return PaymentCaptureResult.Failure("Braintree is not configured.");
@@ -1275,7 +1282,7 @@ public class BraintreePaymentProvider(
         }
         catch (Exception ex)
         {
-            return PaymentCaptureResult.Failure(ex.Message);
+            return IsCaptureOutcomeUnknown(ex) ? CaptureFailure.Unclear(ex.Message) : PaymentCaptureResult.Failure(ex.Message);
         }
     }
 
@@ -3044,8 +3051,7 @@ public class BraintreePaymentProvider(
         AuthenticationException or AuthorizationException or NotFoundException or ConfigurationException or
             UpgradeRequiredException or TooManyRequestsException => false,
         // The SDK reports every other HTTP status through Source, e.g. "Unexpected HTTP_RESPONSE BadGateway"
-        UnexpectedException => !(Enum.TryParse<System.Net.HttpStatusCode>(exception.Source?.Split(' ')[^1], out var status) &&
-                                 (int)status is >= 400 and < 500),
+        UnexpectedException => GetUnexpectedStatus(exception) is not (>= 400 and < 500),
         // Never connected, so the request was never sent
         HttpRequestException
         {
@@ -3053,6 +3059,9 @@ public class BraintreePaymentProvider(
         } => false,
         _ => true
     };
+
+    private static int? GetUnexpectedStatus(Exception exception) =>
+        Enum.TryParse<System.Net.HttpStatusCode>(exception.Source?.Split(' ')[^1], out var status) ? (int)status : null;
 
     /// <summary>
     /// Whether a sale response leaves the outcome open: a success without a transaction, or an ApiRequestKey that

@@ -86,4 +86,9 @@ public class PaymentStatusDto
     /// Whether the invoice is cancelled.
     /// </summary>
     public bool IsCancelled { get; set; }
+
+    /// <summary>
+    /// Whether staff can record a payment for the order now, and it still owes money.
+    /// </summary>
+    public bool CanRecordPayment { get; set; }
 }

@@ -4,6 +4,7 @@ using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
@@ -55,9 +56,7 @@ public class PaymentLinksApiController(
             return scopeError;
         }
 
-        // Get the display name/username of the current backoffice user
-        var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
-        var createdBy = currentUser?.Name ?? currentUser?.Username ?? User.Identity?.Name;
+        var createdBy = GetStaffName();
 
         var result = await paymentLinkService.CreatePaymentLinkAsync(
             request.InvoiceId,
@@ -131,6 +130,100 @@ public class PaymentLinksApiController(
     }
 
     /// <summary>
+    /// Allow another payment although an earlier one was never confirmed.
+    /// </summary>
+    /// <param name="invoiceId">The invoice ID.</param>
+    /// <param name="request">The hold that the person was shown.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Success status.</returns>
+    [HttpPost("invoices/{invoiceId:guid}/payment-link/allow-another-payment")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> AllowAnotherPayment(
+        Guid invoiceId,
+        [FromBody] AllowAnotherPaymentDto request,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.HoldId))
+        {
+            return BadRequest("HoldId is required.");
+        }
+
+        if (await EnsureInvoiceInStoreScopeAsync(invoiceId, cancellationToken) is { } scopeError)
+        {
+            return scopeError;
+        }
+
+        if (paymentLinkService is not IPaymentLinkConfirmationService confirmationService)
+        {
+            return BadRequest("This payment link service does not support confirmations.");
+        }
+
+        var result = await confirmationService.AllowAnotherPaymentAsync(
+            new AllowAnotherPaymentParameters
+            {
+                InvoiceId = invoiceId,
+                HoldId = request.HoldId,
+                StaffId = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser?.Key,
+                StaffName = GetStaffName() ?? "Staff"
+            },
+            cancellationToken);
+
+        if (CrudError(result) is { } error) return error;
+
+        return Ok(new { success = true });
+    }
+
+    /// <summary>
+    /// Confirm that a payment link was closed at the gateway.
+    /// </summary>
+    /// <param name="invoiceId">The invoice ID.</param>
+    /// <param name="request">The link that the person was shown.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Success status.</returns>
+    [HttpPost("invoices/{invoiceId:guid}/payment-link/confirm-closed")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ConfirmPaymentLinkClosed(
+        Guid invoiceId,
+        [FromBody] ConfirmPaymentLinkClosedDto request,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.LinkId))
+        {
+            return BadRequest("LinkId is required.");
+        }
+
+        if (await EnsureInvoiceInStoreScopeAsync(invoiceId, cancellationToken) is { } scopeError)
+        {
+            return scopeError;
+        }
+
+        if (paymentLinkService is not IPaymentLinkConfirmationService confirmationService)
+        {
+            return BadRequest("This payment link service does not support confirmations.");
+        }
+
+        var result = await confirmationService.ConfirmPaymentLinkClosedAsync(
+            new ConfirmPaymentLinkClosedParameters
+            {
+                InvoiceId = invoiceId,
+                LinkId = request.LinkId,
+                StaffId = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser?.Key,
+                StaffName = GetStaffName() ?? "Staff"
+            },
+            cancellationToken);
+
+        if (CrudError(result) is { } error) return error;
+
+        return Ok(new { success = true });
+    }
+
+    /// <summary>
     /// Get all payment providers that support payment links.
     /// </summary>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -163,11 +256,32 @@ public class PaymentLinksApiController(
         CurrencyCode = info.CurrencyCode,
         IsPaid = info.IsPaid,
         IsCancelled = info.IsCancelled,
+        CanBePaidAgain = info.CanBePaidAgain,
         IsRefunded = info.IsRefunded,
         IsChargedBack = info.IsChargedBack,
         IsAmountStale = info.IsAmountStale,
-        HasActiveLink = info.HasActiveLink
+        HasActiveLink = info.HasActiveLink,
+        PaymentHold = info.PaymentHold is { } hold
+            ? new PaymentLinkHoldDto
+            {
+                HoldId = hold.HoldId,
+                Reason = hold.Reason,
+                ProviderAlias = hold.ProviderAlias,
+                InvoiceNumber = hold.InvoiceNumber,
+                Message = hold.Message,
+                CanAllowAnotherPayment = hold.CanAllowAnotherPayment
+            }
+            : null,
+        StillLiveLinks = info.StillLiveLinks
+            .Select(link => new LivePaymentLinkDto { LinkId = link.LinkId, ProviderName = link.ProviderName, CloseFailedUtc = link.CloseFailedUtc })
+            .ToList()
     };
+
+    private string? GetStaffName()
+    {
+        var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
+        return currentUser?.Name ?? currentUser?.Username ?? User.Identity?.Name;
+    }
 
     private bool IsStoreScoped =>
         storeContext != null && !storeContext.GetScopeFilter().IsUnrestrictedAllStores;

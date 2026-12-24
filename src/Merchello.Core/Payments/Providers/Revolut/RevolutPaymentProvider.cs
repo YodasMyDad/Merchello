@@ -18,7 +18,7 @@ namespace Merchello.Core.Payments.Providers.Revolut;
 /// Supports Revolut Pay, credit/debit cards, Apple Pay, Google Pay, auth-and-capture,
 /// refunds, payment links, and signed webhook notifications.
 /// </summary>
-public class RevolutPaymentProvider(
+public partial class RevolutPaymentProvider(
     ILogger<RevolutPaymentProvider> logger,
     ICurrencyService? currencyService = null,
     IHttpClientFactory? httpClientFactory = null) : PaymentProviderBase
@@ -437,12 +437,19 @@ public class RevolutPaymentProvider(
         => CapturePaymentAsync(transactionId, amount, currencyCode: null, cancellationToken);
 
     /// <inheritdoc />
-    public override async Task<PaymentCaptureResult> CapturePaymentAsync(
+    public override Task<PaymentCaptureResult> CapturePaymentAsync(
         string transactionId,
         decimal? amount,
         string? currencyCode,
         CancellationToken cancellationToken = default)
+        => CapturePaymentAsync(
+            new PaymentCaptureRequest { TransactionId = transactionId, Amount = amount, CurrencyCode = currencyCode },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<PaymentCaptureResult> CapturePaymentAsync(PaymentCaptureRequest request, CancellationToken cancellationToken = default)
     {
+        var (transactionId, amount, currencyCode) = (request.TransactionId, request.Amount, request.CurrencyCode);
         var config = _config;
         if (config is not { IsConfigured: true })
         {
@@ -503,7 +510,7 @@ public class RevolutPaymentProvider(
                 var (errorMessage, errorCode) = ParseError(responseBody, $"Revolut capture failed with status {(int)response.StatusCode}.");
                 logger.LogWarning("Revolut capture failed for {TransactionId}: {StatusCode} ({ErrorCode}) - {Error}",
                     transactionId, response.StatusCode, errorCode, errorMessage);
-                return PaymentCaptureResult.Failure(errorMessage, errorCode);
+                return CaptureFailure.FromStatus((int)response.StatusCode, errorMessage, errorCode);
             }
 
             if (string.IsNullOrWhiteSpace(responseBody))
@@ -512,7 +519,7 @@ public class RevolutPaymentProvider(
                     "Revolut capture for order {TransactionId} returned HTTP {StatusCode} with an empty body; failing closed.",
                     transactionId,
                     (int)response.StatusCode);
-                return PaymentCaptureResult.Failure("Revolut returned an empty response body for capture.", "invalid_response");
+                return PaymentCaptureResult.Failure("Revolut returned an empty response body for capture.", PaymentCaptureErrorCodes.OutcomeUnknown);
             }
 
             RevolutOrderResponse? order;
@@ -527,7 +534,7 @@ public class RevolutPaymentProvider(
                     "Revolut capture for order {TransactionId} returned HTTP {StatusCode} with unreadable JSON; failing closed.",
                     transactionId,
                     (int)response.StatusCode);
-                return PaymentCaptureResult.Failure("Revolut returned an unreadable response body for capture.", "invalid_response");
+                return PaymentCaptureResult.Failure("Revolut returned an unreadable response body for capture.", PaymentCaptureErrorCodes.OutcomeUnknown);
             }
 
             if (order is null)
@@ -535,7 +542,7 @@ public class RevolutPaymentProvider(
                 logger.LogError(
                     "Revolut capture for order {TransactionId} deserialized to null; failing closed.",
                     transactionId);
-                return PaymentCaptureResult.Failure("Revolut returned an empty order payload for capture.", "invalid_response");
+                return PaymentCaptureResult.Failure("Revolut returned an empty order payload for capture.", PaymentCaptureErrorCodes.OutcomeUnknown);
             }
 
             var captureState = order?.State?.Trim().ToLowerInvariant();
@@ -545,6 +552,12 @@ public class RevolutPaymentProvider(
                     "Revolut capture for order {TransactionId} returned terminal state '{State}'",
                     transactionId, order?.State);
                 return PaymentCaptureResult.Failure($"Revolut capture {captureState}.", captureState);
+            }
+
+            if (captureState != "completed")
+            {
+                logger.LogWarning("Revolut capture for order {TransactionId} returned state '{State}'", transactionId, order?.State);
+                return CaptureFailure.Unclear($"Revolut has not completed the capture yet (state: {order?.State}).");
             }
 
             var capturedId = !string.IsNullOrWhiteSpace(order?.Id) ? order.Id : transactionId;
@@ -563,12 +576,12 @@ public class RevolutPaymentProvider(
         catch (HttpRequestException ex)
         {
             logger.LogError(ex, "HTTP error capturing Revolut order {TransactionId}", transactionId);
-            return PaymentCaptureResult.Failure($"Network error communicating with Revolut: {ex.Message}");
+            return CaptureFailure.FromException(ex, $"Network error communicating with Revolut: {ex.Message}");
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Error capturing Revolut order {TransactionId}", transactionId);
-            return PaymentCaptureResult.Failure(ex.Message);
+            return CaptureFailure.FromException(ex, ex.Message);
         }
     }
 
@@ -966,7 +979,10 @@ public class RevolutPaymentProvider(
                 var (errorMessage, errorCode) = ParseError(responseBody, $"Revolut order cancel failed with status {(int)response.StatusCode}.");
                 logger.LogWarning("Failed to cancel Revolut payment link {OrderId}: {StatusCode} ({ErrorCode}) - {Error}",
                     providerLinkId, response.StatusCode, errorCode, errorMessage);
-                return false;
+
+                // An order that is paid or cancelled cannot be paid again
+                var order = await FetchOrderAsync(config, providerLinkId, "payment link cancellation", cancellationToken);
+                return order?.State?.ToLowerInvariant() is "completed" or "cancelled" or "authorised" or "authorized";
             }
 
             return true;

@@ -10,6 +10,7 @@ using Merchello.Core.Fulfilment.Services.Interfaces;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Services.Interfaces;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Shared.Extensions;
@@ -298,6 +299,7 @@ public class OrdersDtoMapper(
             PaymentStatus = paymentDetails.Status,
             PaymentStatusDisplay = paymentDetails.StatusDisplay,
             PaymentStatusCssClass = paymentDetails.Status.GetPaymentStatusCssClass(),
+            CanRecordPayment = ManualPaymentRule.IsOffered(invoice, payments, paymentService),
             MaxRiskScore = paymentDetails.MaxRiskScore,
             MaxRiskScoreSource = paymentDetails.MaxRiskScoreSource,
             RiskLevel = paymentDetails.RiskLevel,

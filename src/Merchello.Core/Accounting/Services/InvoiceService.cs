@@ -119,7 +119,7 @@ public class InvoiceService(
     IDraftOrderService? draftOrderService = null,
     IPriceFreezerService? priceFreezerService = null,
     ISellingPlanService? sellingPlanService = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : IInvoiceService, ICheckoutInvoiceService
+    IMerchelloMultiStoreService? multiStoreService = null) : IInvoiceService, ICheckoutInvoiceService, IInvoiceDeletionService
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -4208,8 +4208,17 @@ public class InvoiceService(
             List<StockReversalItem> pendingStockReversals = [];
 
             // Phase 2: Short write scope with atomic SQL conditional state claims (cross-node safe).
-            using (var scope = efCoreScopeProvider.CreateScope())
+            await TransientDatabaseRetry.ExecuteAsync(
+                SaveAsync, logger, $"Cancelling invoice {parameters.InvoiceId}", cancellationToken, retriesSqliteLocks: false);
+
+            async Task SaveAsync()
             {
+                // A deadlock has undone everything that the try before it did
+                pendingStockReleases.Clear();
+                pendingStockReversals.Clear();
+                cancelledOrders.Clear();
+                invoiceMarkedCancelled = false;
+                using var scope = efCoreScopeProvider.CreateScope();
                 saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     await OrderRowLock.AcquireInvoiceAsync(db, parameters.InvoiceId, cancellationToken);
@@ -4850,7 +4859,19 @@ public class InvoiceService(
     /// <inheritdoc />
     public async Task<int> SoftDeleteInvoicesAsync(
         IEnumerable<Guid> invoiceIds,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        (await DeleteInvoicesAsync(invoiceIds, cancellationToken)).DeletedCount;
+
+    /// <inheritdoc />
+    public Task<InvoiceDeletionResult> DeleteInvoicesAsync(
+        IEnumerable<Guid> invoiceIds,
+        CancellationToken cancellationToken = default) =>
+        DeleteInvoicesAsync(invoiceIds, isSecondTry: false, cancellationToken);
+
+    private async Task<InvoiceDeletionResult> DeleteInvoicesAsync(
+        IEnumerable<Guid> invoiceIds,
+        bool isSecondTry,
+        CancellationToken cancellationToken)
     {
         var distinctIds = invoiceIds
             .Where(id => id != Guid.Empty)
@@ -4858,11 +4879,17 @@ public class InvoiceService(
             .ToList();
         if (distinctIds.Count == 0)
         {
-            return 0;
+            return new InvoiceDeletionResult();
         }
+
+        var refused = new List<InvoiceDeletionRefusal>();
+        var paymentLinks = new PaymentLinkCloser(efCoreScopeProvider, paymentProviderManager, logger, storeContext, multiStoreService);
+        void Refuse(Invoice invoice, string reason) =>
+            refused.Add(new InvoiceDeletionRefusal { InvoiceId = invoice.Id, InvoiceNumber = invoice.InvoiceNumber, Reason = reason });
 
         var actuallyDeletedInvoices = new List<Invoice>();
         var deletedCount = 0;
+        var withNewLink = new List<Guid>();
 
         // Acquire per-invoice locks BEFORE reading invoice/order/cancellation state so concurrent
         // cancellation, expiration, or soft-delete calls cannot double-release stock or bulk coupons.
@@ -4879,6 +4906,7 @@ public class InvoiceService(
                             .ThenInclude(o => o.LineItems)
                         .Include(i => i.Orders)!
                             .ThenInclude(o => o.Shipments)
+                        .Include(i => i.Payments)
                         .AsSplitQuery()
                         .Where(i => distinctIds.Contains(i.Id) && !i.IsDeleted)
                         .ToListAsync(cancellationToken));
@@ -4894,11 +4922,26 @@ public class InvoiceService(
             var idsToDelete = new List<Guid>();
             foreach (var invoice in invoicesToDelete)
             {
+                if (InvoiceDeletionRules.GetRefusal(invoice.Payments) is { } refusal)
+                {
+                    Refuse(invoice, refusal);
+                    continue;
+                }
+
                 var deletingNotification = new InvoiceDeletingNotification(invoice);
                 if (await notificationPublisher.PublishCancelableAsync(deletingNotification, cancellationToken))
                 {
                     logger.LogInformation("Invoice {InvoiceId} deletion cancelled: {Reason}",
                         invoice.Id, deletingNotification.CancelReason);
+                    Refuse(invoice, deletingNotification.CancelReason ?? "An extension of this site keeps this order.");
+                    continue;
+                }
+
+                // Nobody would see that a deleted order can still be paid
+                var (stillLive, _) = await paymentLinks.CloseAllAsync(invoice.Id, limit: PaymentLinkCloser.ShortLimit);
+                if (stillLive.Count > 0)
+                {
+                    Refuse(invoice, InvoiceDeletionRules.DescribeStillLive(stillLive));
                     continue;
                 }
 
@@ -4921,6 +4964,12 @@ public class InvoiceService(
                     var nonCancelledDeletedInvoiceIds = new List<Guid>();
                     var count = 0;
 
+                    // A payment saved by another server is either seen below or waits for this
+                    foreach (var invoiceId in idsToDelete.Order())
+                    {
+                        await OrderRowLock.AcquireInvoiceAsync(db, invoiceId, cancellationToken);
+                    }
+
                     // Reload fresh non-deleted state inside the write scope so stock & coupon release
                     // decisions always reflect the committed IsCancelled and Order.Status values.
                     var freshInvoices = await db.Invoices
@@ -4930,12 +4979,34 @@ public class InvoiceService(
                             .ThenInclude(o => o.LineItems)
                         .Include(i => i.Orders)!
                             .ThenInclude(o => o.Shipments)
+                        .Include(i => i.Payments)
                         .AsSplitQuery()
                         .Where(i => idsToDelete.Contains(i.Id) && !i.IsDeleted)
                         .ToListAsync(cancellationToken);
 
                     foreach (var invoice in freshInvoices)
                     {
+                        if (InvoiceDeletionRules.GetRefusal(invoice.Payments) is { } refusal)
+                        {
+                            Refuse(invoice, refusal);
+                            continue;
+                        }
+
+                        // Another server saved a link after the others were closed
+                        if (PaymentLinks.GetOpen(invoice) is { Count: > 0 } newLinks)
+                        {
+                            if (isSecondTry)
+                            {
+                                Refuse(invoice, InvoiceDeletionRules.DescribeStillLive(newLinks));
+                            }
+                            else
+                            {
+                                withNewLink.Add(invoice.Id);
+                            }
+
+                            continue;
+                        }
+
                         var claimed = await db.Invoices
                             .Where(i => i.Id == invoice.Id && !i.IsDeleted)
                             .ExecuteUpdateAsync(setters => setters
@@ -4994,7 +5065,17 @@ public class InvoiceService(
                 cancellationToken);
         }
 
-        return deletedCount;
+        if (withNewLink.Count == 0)
+        {
+            return new InvoiceDeletionResult { DeletedCount = deletedCount, Refused = refused };
+        }
+
+        var secondTry = await DeleteInvoicesAsync(withNewLink, isSecondTry: true, cancellationToken);
+        return new InvoiceDeletionResult
+        {
+            DeletedCount = deletedCount + secondTry.DeletedCount,
+            Refused = [.. refused, .. secondTry.Refused]
+        };
     }
 
     /// <inheritdoc />

@@ -18,7 +18,7 @@ namespace Merchello.Core.Payments.Providers.Opayo;
 /// Uses Hosted Fields card tokenization via Merchant Session Keys (MSK), synchronous Payment/Deferred transactions,
 /// 3D Secure v2 challenges, release/abort/void instructions, and full/partial refunds.
 /// </summary>
-public class OpayoPaymentProvider(
+public partial class OpayoPaymentProvider(
     ILogger<OpayoPaymentProvider> logger,
     ICurrencyService currencyService,
     IHttpClientFactory? httpClientFactory = null) : PaymentProviderBase, IDisposable
@@ -307,12 +307,19 @@ public class OpayoPaymentProvider(
         CancellationToken cancellationToken = default) =>
         CapturePaymentAsync(transactionId, amount, currencyCode: null, cancellationToken);
 
-    public override async Task<PaymentCaptureResult> CapturePaymentAsync(
+    public override Task<PaymentCaptureResult> CapturePaymentAsync(
         string transactionId,
         decimal? amount,
         string? currencyCode,
         CancellationToken cancellationToken = default)
+        => CapturePaymentAsync(
+            new PaymentCaptureRequest { TransactionId = transactionId, Amount = amount, CurrencyCode = currencyCode },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<PaymentCaptureResult> CapturePaymentAsync(PaymentCaptureRequest request, CancellationToken cancellationToken = default)
     {
+        var (transactionId, amount, currencyCode) = (request.TransactionId, request.Amount, request.CurrencyCode);
         if (_config is not { } config)
         {
             return PaymentCaptureResult.Failure("Opayo is not configured.");
@@ -392,7 +399,7 @@ public class OpayoPaymentProvider(
                     (int)response.StatusCode,
                     transactionId,
                     TruncateForLog(body));
-                return PaymentCaptureResult.Failure($"Opayo release instruction failed ({(int)response.StatusCode}).");
+                return CaptureFailure.FromStatus((int)response.StatusCode, $"Opayo release instruction failed ({(int)response.StatusCode}).");
             }
 
             if (!string.IsNullOrWhiteSpace(body))
@@ -404,7 +411,10 @@ public class OpayoPaymentProvider(
                     if (!string.IsNullOrWhiteSpace(captureStatus) &&
                         !string.Equals(captureStatus, "Ok", StringComparison.OrdinalIgnoreCase))
                     {
-                        return PaymentCaptureResult.Failure($"Opayo release instruction was not accepted (status: {captureStatus}).");
+                        var message = $"Opayo release instruction was not accepted (status: {captureStatus}).";
+                        return captureStatus.Trim().ToLowerInvariant() is "notauthed" or "rejected" or "malformed" or "invalid"
+                            ? PaymentCaptureResult.Failure(message)
+                            : CaptureFailure.Unclear(message);
                     }
                 }
             }
@@ -418,7 +428,7 @@ public class OpayoPaymentProvider(
         catch (Exception ex)
         {
             logger.LogError(ex, "Error releasing Opayo deferred transaction {TransactionId}", transactionId);
-            return PaymentCaptureResult.Failure("An unexpected error occurred while releasing the Opayo payment.");
+            return CaptureFailure.FromException(ex, "An unexpected error occurred while releasing the Opayo payment.");
         }
     }
 

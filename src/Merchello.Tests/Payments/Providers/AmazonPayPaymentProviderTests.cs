@@ -448,6 +448,32 @@ public class AmazonPayPaymentProviderTests
     }
 
     [Fact]
+    public async Task Capture_ARetrySendsTheSameKey_AndNoAnswerIsNotCalledFailed()
+    {
+        List<string> keys = [];
+        var status = 200;
+        var clientMock = new Mock<IWebStoreClient>();
+        clientMock
+            .Setup(c => c.CaptureCharge("CHG-1", It.IsAny<CaptureChargeRequest>(), It.IsAny<Dictionary<string, string>>()))
+            .Callback<string, CaptureChargeRequest, Dictionary<string, string>>((_, _, headers) => keys.Add(headers["x-amz-pay-idempotency-key"]))
+            .Returns(() => CreateChargeResponse(status, "CHG-1", "Captured", 100m, Currency.USD, captureAmount: 40m));
+        var provider = CreateProvider(clientMock);
+        await provider.ConfigureAsync(CreateConfig(region: "NA"));
+        var request = new PaymentCaptureRequest
+        {
+            TransactionId = "CHG-1", Amount = 40m, AuthorizedAmount = 100m, CurrencyCode = "USD", IdempotencyKey = "0123456789abcdef0123456789abcdef"
+        };
+
+        await provider.CapturePaymentAsync(request);
+        await provider.CapturePaymentAsync(request);
+        status = 503;
+        var unclear = await provider.CapturePaymentAsync(request);
+
+        keys.Distinct().ShouldHaveSingleItem().Length.ShouldBeLessThanOrEqualTo(32);
+        unclear.ErrorCode.ShouldBe(PaymentCaptureErrorCodes.OutcomeUnknown);
+    }
+
+    [Fact]
     public async Task VoidPaymentAsync_CallsCancelCharge()
     {
         CancelChargeRequest? capturedCancel = null;

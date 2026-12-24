@@ -440,12 +440,19 @@ public partial class NetsEasyPaymentProvider(
         CancellationToken cancellationToken = default) =>
         CapturePaymentAsync(transactionId, amount, currencyCode: null, cancellationToken);
 
-    public override async Task<PaymentCaptureResult> CapturePaymentAsync(
+    public override Task<PaymentCaptureResult> CapturePaymentAsync(
         string transactionId,
         decimal? amount,
         string? currencyCode,
         CancellationToken cancellationToken = default)
+        => CapturePaymentAsync(
+            new PaymentCaptureRequest { TransactionId = transactionId, Amount = amount, CurrencyCode = currencyCode },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<PaymentCaptureResult> CapturePaymentAsync(PaymentCaptureRequest request, CancellationToken cancellationToken = default)
     {
+        var (transactionId, amount, currencyCode) = (request.TransactionId, request.Amount, request.CurrencyCode);
         if (_config is not { } config || string.IsNullOrWhiteSpace(config.SecretKey))
         {
             return PaymentCaptureResult.Failure("Nets Easy is not configured.");
@@ -514,7 +521,9 @@ public partial class NetsEasyPaymentProvider(
                 orderItems = new[]
                 {
                     CreateSingleOrderItem(orderRef ?? transactionId, "Payment capture", minorAmount)
-                }
+                },
+                // One payment is captured once, so the rest of the reservation is released
+                finalCharge = true
             };
 
             using var response = await SendAsync(
@@ -522,7 +531,7 @@ public partial class NetsEasyPaymentProvider(
                 HttpMethod.Post,
                 $"payments/{Uri.EscapeDataString(transactionId)}/charges",
                 chargePayload,
-                idempotencyKey: Guid.NewGuid().ToString("N"),
+                idempotencyKey: request.IdempotencyKey ?? Guid.NewGuid().ToString("N"),
                 cancellationToken);
 
             var text = await response.Content.ReadAsStringAsync(cancellationToken);
@@ -533,7 +542,10 @@ public partial class NetsEasyPaymentProvider(
                     (int)response.StatusCode,
                     transactionId,
                     TruncateForLog(text));
-                return PaymentCaptureResult.Failure($"Nets Easy charge failed ({(int)response.StatusCode}).");
+                var message = $"Nets Easy charge failed ({(int)response.StatusCode}).";
+                return IsRefusedCharge(response.StatusCode, text)
+                    ? PaymentCaptureResult.Failure(message)
+                    : CaptureFailure.FromStatus((int)response.StatusCode, message);
             }
 
             using var doc = JsonDocument.Parse(text);
@@ -549,7 +561,7 @@ public partial class NetsEasyPaymentProvider(
         catch (Exception ex)
         {
             logger.LogError(ex, "Error capturing Nets Easy payment {PaymentId}", transactionId);
-            return PaymentCaptureResult.Failure("An unexpected error occurred while capturing the Nets Easy payment.");
+            return CaptureFailure.FromException(ex, "An unexpected error occurred while capturing the Nets Easy payment.");
         }
     }
 

@@ -10,6 +10,7 @@ using Merchello.Core.Authorization.Services.Parameters;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Settings.Extensions;
@@ -196,7 +197,8 @@ public class PaymentsApiController(
             MaxRiskScore = details.MaxRiskScore,
             MaxRiskScoreSource = details.MaxRiskScoreSource,
             RiskLevel = details.RiskLevel,
-            IsCancelled = invoice.IsCancelled
+            IsCancelled = invoice.IsCancelled,
+            CanRecordPayment = ManualPaymentRule.IsOffered(invoice, payments.ToList(), paymentService)
         });
     }
 

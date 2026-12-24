@@ -69,6 +69,11 @@ public class PreviewEditResultDto
     public List<LineItemPreviewDto> LineItems { get; set; } = [];
 
     /// <summary>
+    /// What the edit does to each discount that is already on the invoice, for whole orders and for single lines.
+    /// </summary>
+    public List<DiscountPreviewDto>? Discounts { get; set; }
+
+    /// <summary>
     /// Validation warnings (e.g., discount exceeds item value)
     /// </summary>
     public List<string> Warnings { get; set; } = [];

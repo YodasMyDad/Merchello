@@ -16,7 +16,7 @@ namespace Merchello.Core.Payments.Providers.Klarna;
 /// Standalone direct Klarna Payments API v1 + Hosted Payment Page (HPP) v1 + Order Management API v1 provider
 /// (EU, NA, and OC regional endpoints) supporting Pay Now, Pay Later, Pay in 3, and Financing.
 /// </summary>
-public class KlarnaPaymentProvider(
+public partial class KlarnaPaymentProvider(
     ILogger<KlarnaPaymentProvider> logger,
     ICurrencyService currencyService,
     IHttpClientFactory? httpClientFactory = null) : PaymentProviderBase, IDisposable
@@ -657,12 +657,19 @@ public class KlarnaPaymentProvider(
         CancellationToken cancellationToken = default) =>
         CapturePaymentAsync(transactionId, amount, currencyCode: null, cancellationToken);
 
-    public override async Task<PaymentCaptureResult> CapturePaymentAsync(
+    public override Task<PaymentCaptureResult> CapturePaymentAsync(
         string transactionId,
         decimal? amount,
         string? currencyCode,
         CancellationToken cancellationToken = default)
+        => CapturePaymentAsync(
+            new PaymentCaptureRequest { TransactionId = transactionId, Amount = amount, CurrencyCode = currencyCode },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<PaymentCaptureResult> CapturePaymentAsync(PaymentCaptureRequest request, CancellationToken cancellationToken = default)
     {
+        var (transactionId, amount, currencyCode) = (request.TransactionId, request.Amount, request.CurrencyCode);
         if (_config is not { } config)
         {
             return PaymentCaptureResult.Failure("Klarna is not configured.");
@@ -729,7 +736,7 @@ public class KlarnaPaymentProvider(
                 HttpMethod.Post,
                 $"ordermanagement/v1/orders/{Uri.EscapeDataString(transactionId)}/captures",
                 new { captured_amount = minor },
-                idempotencyKey: Guid.NewGuid().ToString("N"),
+                idempotencyKey: request.IdempotencyKey ?? Guid.NewGuid().ToString("N"),
                 cancellationToken);
 
             var responseText = await response.Content.ReadAsStringAsync(cancellationToken);
@@ -740,7 +747,7 @@ public class KlarnaPaymentProvider(
                     (int)response.StatusCode,
                     transactionId,
                     TruncateForLog(responseText));
-                return PaymentCaptureResult.Failure($"Klarna capture failed ({(int)response.StatusCode}).");
+                return CaptureFailure.FromStatus((int)response.StatusCode, $"Klarna capture failed ({(int)response.StatusCode}).");
             }
 
             var captureId = response.Headers.TryGetValues("Capture-Id", out var ids)
@@ -756,7 +763,7 @@ public class KlarnaPaymentProvider(
         catch (Exception ex)
         {
             logger.LogError(ex, "Error capturing Klarna order {OrderId}", transactionId);
-            return PaymentCaptureResult.Failure("An unexpected error occurred while capturing the Klarna payment.");
+            return CaptureFailure.FromException(ex, "An unexpected error occurred while capturing the Klarna payment.");
         }
     }
 

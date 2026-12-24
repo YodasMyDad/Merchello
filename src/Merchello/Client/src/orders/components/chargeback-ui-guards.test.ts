@@ -250,4 +250,38 @@ describe("Phase 1 Chargeback & Dispute UI Guards (P1-01, P2-02, P2-06)", () => {
     expect(text).not.toContain("Record Payment");
     expect(text).not.toContain("Balance Due");
   });
+
+  it.each([true, false])("payment panel offers Record Payment only when the server allows it (%s)", async (canRecordPayment) => {
+    apiMocks.getInvoicePayments.mockResolvedValue({ data: [] });
+    apiMocks.getPaymentStatus.mockResolvedValue({
+      data: {
+        // Unmatched money was given back: the order reads "Refunded" but can still be paid
+        status: InvoicePaymentStatus.Refunded,
+        statusDisplay: "Refunded",
+        statusCssClass: "refunded",
+        invoiceTotal: 100,
+        totalPaid: 40,
+        totalRefunded: 40,
+        netPayment: 0,
+        balanceDue: 100,
+        creditDue: 0,
+        balanceStatus: "Refunded",
+        balanceStatusCssClass: "balanced",
+        balanceStatusLabel: "",
+        currencyCode: "USD",
+        currencySymbol: "$",
+        isCancelled: false,
+        canRecordPayment,
+      },
+    });
+
+    const panel = new MerchelloPaymentPanelElement();
+    panel.invoiceId = "inv-unmatched-returned";
+    document.body.appendChild(panel);
+    await new Promise((r) => setTimeout(r, 0));
+    await panel.updateComplete;
+
+    const button = panel.shadowRoot?.querySelector('uui-button[label="Record Payment"]');
+    expect(button !== null).toBe(canRecordPayment);
+  });
 });

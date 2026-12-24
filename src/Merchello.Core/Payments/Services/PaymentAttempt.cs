@@ -48,6 +48,9 @@ internal sealed record PaymentAttempt
     /// <summary>The server made up the key, so the shopper's browser does not have it.</summary>
     public bool IsServerKey { get; init; }
 
+    /// <summary>The payment that staff recorded after they looked this one up at the gateway.</summary>
+    public Guid? RecordedPaymentId { get; init; }
+
     /// <summary>Staff cancelled the invoice after they were asked to settle this payment.</summary>
     public bool IsSettledByStaff { get; init; }
 

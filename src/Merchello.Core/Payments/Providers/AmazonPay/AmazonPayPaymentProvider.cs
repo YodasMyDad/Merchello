@@ -690,12 +690,19 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
         => CapturePaymentAsync(transactionId, amount, currencyCode: null, cancellationToken);
 
     /// <inheritdoc />
-    public override async Task<PaymentCaptureResult> CapturePaymentAsync(
+    public override Task<PaymentCaptureResult> CapturePaymentAsync(
         string transactionId,
         decimal? amount,
         string? currencyCode,
         CancellationToken cancellationToken = default)
+        => CapturePaymentAsync(
+            new PaymentCaptureRequest { TransactionId = transactionId, Amount = amount, CurrencyCode = currencyCode },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<PaymentCaptureResult> CapturePaymentAsync(PaymentCaptureRequest request, CancellationToken cancellationToken = default)
     {
+        var (transactionId, amount, currencyCode) = (request.TransactionId, request.Amount, request.CurrencyCode);
         var config = _config;
         if (config is null)
         {
@@ -793,7 +800,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
             var captureRequest = new CaptureChargeRequest(roundedAmount, resolvedCurrency);
             var headers = new Dictionary<string, string>
             {
-                ["x-amz-pay-idempotency-key"] = BuildAmazonPayIdempotencyKey(idempotencyKey: null)
+                ["x-amz-pay-idempotency-key"] = BuildAmazonPayIdempotencyKey(request.IdempotencyKey)
             };
 
             var captureResponse = await Task.Run(
@@ -809,10 +816,12 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                     captureResponse.Status,
                     captureResponse.RequestId,
                     safeReason);
-                return PaymentCaptureResult.Failure(
-                    string.IsNullOrWhiteSpace(safeReason)
-                        ? $"Amazon Pay capture failed (HTTP {captureResponse.Status})."
-                        : $"Amazon Pay capture failed: {safeReason}");
+                var message = string.IsNullOrWhiteSpace(safeReason)
+                    ? $"Amazon Pay capture failed (HTTP {captureResponse.Status})."
+                    : $"Amazon Pay capture failed: {safeReason}";
+                return IsUnknownOutcome(captureResponse)
+                    ? CaptureFailure.Unclear(message)
+                    : CaptureFailure.FromStatus(captureResponse.Status, message);
             }
 
             var state = captureResponse.StatusDetails?.State?.Trim().ToLowerInvariant();
@@ -830,6 +839,11 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                     amount: captureResponse.CaptureAmount?.Amount ?? roundedAmount);
             }
 
+            if (state is { Length: > 0 } and not ("captured" or "completed"))
+            {
+                return CaptureFailure.Unclear($"Unexpected Amazon Pay charge state: {captureResponse.StatusDetails?.State}.");
+            }
+
             return PaymentCaptureResult.Successful(
                 transactionId: captureResponse.ChargeId ?? transactionId.Trim(),
                 amount: captureResponse.CaptureAmount?.Amount ?? roundedAmount);
@@ -837,7 +851,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error capturing Amazon Pay charge {ChargeId}", transactionId);
-            return PaymentCaptureResult.Failure($"Amazon Pay capture error: {ex.Message}");
+            return CaptureFailure.FromException(ex, $"Amazon Pay capture error: {ex.Message}");
         }
     }
 

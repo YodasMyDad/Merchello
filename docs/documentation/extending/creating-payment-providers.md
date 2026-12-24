@@ -192,11 +192,11 @@ Override these virtual methods on `PaymentProviderBase` (and enable matching `Me
 
 | Capability | Methods & Key Result Types |
 | --- | --- |
-| **Auth & Capture / Void** | `CapturePaymentAsync(string transactionId, decimal? amount, ct)` (plus optional `currencyCode` overload); `VoidPaymentAsync(string transactionId, ct)` → `PaymentVoidResult` |
+| **Auth & Capture / Void** | `CapturePaymentAsync(string transactionId, decimal? amount, ct)` (plus optional `currencyCode` overload); `VoidPaymentAsync(string transactionId, ct)` → `PaymentVoidResult`. Also implement `IPaymentCaptureProvider`, so that a capture whose answer was lost can be repeated safely. Return `PaymentCaptureErrorCodes.OutcomeUnknown` for every answer that is not a clear refusal, also for "in progress" (`409`, `425`) and "too many requests" (`429`) |
 | **Refunds** | `RefundPaymentAsync(RefundRequest, ct)` → `RefundResult.Successful(refundId, amount)` / `.Failure(msg)` |
 | **Express Checkout** | `GetExpressCheckoutClientConfigAsync(methodAlias, amount, currency, ct)` → `ExpressCheckoutClientConfig?`; `ProcessExpressCheckoutAsync(ExpressCheckoutRequest, ct)` |
 | **Vaulted Payments** | `CreateVaultSetupSessionAsync(VaultSetupRequest, ct)` → `VaultSetupResult`; `ConfirmVaultSetupAsync(VaultConfirmRequest, ct)`; `ChargeVaultedMethodAsync(ChargeVaultedMethodRequest, ct)` → `PaymentResult`; `DeleteVaultedMethodAsync(providerMethodId, providerCustomerId, ct)` |
-| **Payment Links** | `CreatePaymentLinkAsync(PaymentLinkRequest, ct)` → `PaymentLinkResult.Created(url, linkId, expiresUtc)`; `DeactivatePaymentLinkAsync(providerLinkId, ct)` |
+| **Payment Links** | `CreatePaymentLinkAsync(PaymentLinkRequest, ct)` → `PaymentLinkResult.Created(url, linkId, expiresUtc)`; `DeactivatePaymentLinkAsync(providerLinkId, ct)`, which returns `true` only when nobody can pay with the link any more |
 | **Webhook Simulation** | `GetWebhookEventTemplatesAsync(ct)` → `IReadOnlyList<WebhookEventTemplate>`; `GenerateTestWebhookPayloadAsync(TestWebhookParameters, ct)` → `(string Payload, IDictionary<string, string> Headers)` |
 
 ### Companion Capability Interfaces (Non-Breaking)
