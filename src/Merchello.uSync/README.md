@@ -34,10 +34,19 @@ Zero wiring required — `MerchelloUSyncComposer` auto-registers with Umbraco an
   "Merchello": {
     "uSync": {
       "Enabled": true,
+      "ImportAtStartup": false,
       "FolderPath": "uSync/v19/Merchello"
     }
   }
 }
 ```
+
+## Checks and Errors
+
+- Each file is checked against the hash in its `.config` manifest. Other line endings, indentation or a byte order mark are fine, so files can move between Windows, Linux and macOS through Git. A changed value is refused.
+- Every store file has its own row in uSync's result list (**Report** and **Import**). One refused file does not stop the others.
+- At start-up, Merchello's files never overwrite store settings by themselves. uSync's `ImportAtStartup` includes them only when `Merchello:uSync:ImportAtStartup` is `true`. uSync's `ImportOnFirstBoot` includes them only when Merchello has not been set up or used on the site.
+- **Merchello → Health Checks → uSync Store Configuration Files** and the Umbraco log show files that were refused, and files that differ but were not imported at start-up.
+- Files of older releases still import.
 
 Documentation: [Environment Config Sync (uSync & Deploy)](https://YodasMyDad.github.io/Merchello/extending/config-sync-and-devops/).

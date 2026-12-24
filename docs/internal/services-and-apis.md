@@ -22,7 +22,7 @@ Single canonical catalog verified against `Startup.cs`, `src/Merchello/Dependenc
 | `IPriceAdjuster` / `IAmountAdjuster` | Composable price/amount adjuster pipeline hooks (`IPriceAdjusterPipeline`) | - |
 | `IProductFeedValueResolver` | 18 built-in resolvers (+ `IProductFeedResolverMetadata`, `IProductFeedPreloadableResolver`) | - |
 | `IEmailAttachment` | `invoice-saved-pdf`, `order-invoice-pdf`, `order-line-items-csv` | - |
-| `IHealthCheck` | 6 built-in: `OptionValuesMissingMedia`, `ProductsMissingImages`, `ProductsMissingWarehouses`, `StoreConfiguration`, `UnpublishedProducts`, `V1UpgradeReadiness` | - |
+| `IHealthCheck` | 6 built-in: `OptionValuesMissingMedia`, `ProductsMissingImages`, `ProductsMissingWarehouses`, `StoreConfiguration`, `UnpublishedProducts`, `V1UpgradeReadiness` (+ `MerchelloUSyncHealthCheck` in `Merchello.uSync`) | - |
 | `IMerchelloAction` | Custom admin actions via `IActionResolver` (`src/Merchello.ActionExamples`: 15 examples) | - |
 
 Provider UIs render `GetConfigurationFieldsAsync()` using `ConfigurationFieldType`: `Text`, `Password`, `Textarea`, `Checkbox`, `Select`, `Url`, `Number`, `Currency`, `Percentage`, `TaxGroupMapping`. Secrets encrypt via `IProviderSettingsProtector`.

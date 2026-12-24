@@ -202,7 +202,7 @@ Open **Merchello → Configuration → Providers** (**Payments**, **Shipping**, 
 ### Config Sync (`uSync` & `Deploy`)
 
 - **Core Config Sync (`Developer → Config Sync`):** Exports and imports deterministic, zero-PII, zero-secret JSON configuration per store with dry-run diffs.
-- **`Umbraco.Community.Merchello.uSync`:** Persists one file per store under `uSync/v17/Merchello/{storeKey}.config` (`2.x`), `uSync/v18/Merchello/{storeKey}.config` (`3.x`), or `uSync/v19/Merchello/{storeKey}.config` (`4.x`) alongside `{storeKey}.json`, making multi-store promotions from `Dev → Staging → Prod` clean and Git-diffable.
+- **`Umbraco.Community.Merchello.uSync`:** Persists one file per store under `uSync/v17/Merchello/{storeKey}.config` (`2.x`), `uSync/v18/Merchello/{storeKey}.config` (`3.x`), or `uSync/v19/Merchello/{storeKey}.config` (`4.x`) alongside `{storeKey}.json`, making multi-store promotions from `Dev → Staging → Prod` clean and Git-diffable. Create the stores with the same store keys on the target site first: an import only creates the first store of an empty site, which becomes the default store (see [Config Sync](../extending/config-sync-and-devops.md)).
 
 ---
 

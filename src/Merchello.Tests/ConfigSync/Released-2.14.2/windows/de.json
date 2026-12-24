@@ -1,0 +1,172 @@
+﻿{
+  "schemaVersion": "1.0",
+  "exportedAtUtc": "2026-12-23T22:27:49.9654682Z",
+  "storeKey": "de",
+  "storeSettings": {
+    "storeKey": "de",
+    "displayName": "Deutschland",
+    "storeCurrencyCode": "EUR",
+    "defaultShippingCountry": "DE",
+    "displayPricesIncTax": false,
+    "pricesIncludeTax": false,
+    "shippingPricesIncludeTax": false,
+    "freezeBasketPrices": false,
+    "priceFreezeDurationMinutes": 1440,
+    "enableCrossBorderDynamicVat": false,
+    "homeTaxCountryCode": null,
+    "showStockLevels": false,
+    "lowStockThreshold": 5,
+    "invoiceNumberPrefix": "INV-",
+    "invoiceNumberTemplate": null,
+    "orderRoundingMode": "Default",
+    "discountSelectionMode": "Priority",
+    "taxCalculationSource": "Destination",
+    "measurementSystem": "Metric",
+    "storeMode": "Simple",
+    "headlessCatalogRequireApiKey": false,
+    "checkout": {
+      "headerBackgroundImageMediaKey": null,
+      "headerBackgroundColor": null,
+      "logoPosition": 0,
+      "logoMaxWidth": 200,
+      "expressCheckoutLayout": 0,
+      "primaryColor": "#000000",
+      "accentColor": "#0066FF",
+      "backgroundColor": "#FFFFFF",
+      "textColor": "#333333",
+      "errorColor": "#DC2626",
+      "headingFontFamily": "system-ui",
+      "bodyFontFamily": "system-ui",
+      "billingPhoneRequired": true,
+      "requireMarketingDoubleOptIn": false,
+      "guestCheckoutPolicy": 0,
+      "companyFieldMode": 1,
+      "showAddressTwoField": true,
+      "showMarketingOptIn": true,
+      "defaultMarketingOptIn": false,
+      "hideGiftCardInputWhenUnused": false,
+      "showOrderNotes": false,
+      "showDeliveryInstructions": false,
+      "showGiftOptions": false,
+      "confirmationRedirectUrl": null,
+      "customScriptUrl": null,
+      "orderTerms": {
+        "showCheckbox": false,
+        "checkboxText": "I agree to the {terms:Terms \u0026 Conditions} and {privacy:Privacy Policy}",
+        "checkboxRequired": false
+      }
+    },
+    "policies": {
+      "termsContent": null,
+      "privacyContent": null,
+      "termsUrl": null,
+      "privacyUrl": null,
+      "refundPolicyContent": null,
+      "shippingPolicyContent": null,
+      "refundPolicyUrl": null,
+      "shippingPolicyUrl": null,
+      "taxRegistrationNumber": null,
+      "documentFooterNotes": null
+    },
+    "abandonedCheckout": {
+      "enabled": true,
+      "requireMarketingConsent": false,
+      "abandonmentThresholdHours": 1,
+      "recoveryExpiryDays": 30,
+      "checkIntervalMinutes": 15,
+      "firstEmailDelayHours": 1,
+      "reminderEmailDelayHours": 24,
+      "finalEmailDelayHours": 48,
+      "maxRecoveryEmails": 3
+    },
+    "invoiceReminders": {
+      "reminderDaysBeforeDue": 7,
+      "overdueReminderIntervalDays": 7,
+      "maxOverdueReminders": 3,
+      "checkIntervalHours": 24
+    },
+    "reviews": {
+      "enabled": true,
+      "autoApproveVerified": true,
+      "autoApproveUnverified": false,
+      "allowGuestReviews": true,
+      "requireVerifiedToReview": false,
+      "allowPhotoUploads": true,
+      "maxPhotosPerReview": 4,
+      "maxPhotoSizeMb": 5,
+      "enableReviewInvitations": false,
+      "invitationTrigger": 0,
+      "invitationDelayDays": 7,
+      "sendReminderEmail": true,
+      "reminderDelayDays": 7,
+      "requireMarketingConsent": false,
+      "defaultSort": 0
+    },
+    "returns": {
+      "enableCustomerSelfServiceReturns": true,
+      "returnWindowDays": 30,
+      "requireShippedForSelfService": true,
+      "defaultRestockingFeePercentage": 0,
+      "allowRefundResolution": true,
+      "allowStoreCreditResolution": true,
+      "allowExchangeResolution": true,
+      "autoRestockResellableByDefault": true,
+      "returnAddressOverride": null
+    },
+    "backInStock": {
+      "enabled": true,
+      "minimumAvailableStock": 1,
+      "notificationBatchSize": 100,
+      "maxNotificationsPerRun": 500,
+      "expireAfterDays": 90
+    },
+    "emailBranding": {
+      "headerLogoMediaKey": null,
+      "headerBackgroundColor": null,
+      "logoMaxWidth": 150,
+      "defaultFooterText": null,
+      "socialLinks": [],
+      "theme": {
+        "primaryColor": "#007bff",
+        "textColor": "#333333",
+        "backgroundColor": "#f4f4f4",
+        "fontFamily": "\u0027Helvetica Neue\u0027, Helvetica, Arial, sans-serif",
+        "secondaryTextColor": "#666666",
+        "contentBackgroundColor": "#ffffff"
+      }
+    }
+  },
+  "taxGroups": [
+    {
+      "id": "33333333-3333-4333-8333-000000000001",
+      "name": "Standard",
+      "taxPercentage": 20.0,
+      "rates": [
+        {
+          "id": "33333333-3333-4333-8333-000000000002",
+          "countryCode": "DE",
+          "regionCode": null,
+          "taxPercentage": 19.0
+        }
+      ]
+    }
+  ],
+  "markets": [],
+  "customOrderStatuses": [
+    {
+      "id": "33333333-3333-4333-8333-000000000004",
+      "alias": "in-gravur",
+      "name": "In Gravur",
+      "colorHex": "#0ea5e9",
+      "mappedOrderStatus": "Processing",
+      "sortOrder": 0,
+      "isActive": true,
+      "triggerEmailTopic": null,
+      "triggerWebhookTopic": null
+    }
+  ],
+  "returnReasons": [],
+  "documentTemplates": [],
+  "emailTemplates": [],
+  "providerMetadata": []
+}

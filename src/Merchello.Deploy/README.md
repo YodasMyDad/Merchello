@@ -7,6 +7,8 @@ Umbraco Deploy / Cloud UDI artifact connector for **Merchello** on Umbraco 17 LT
 - Registers native `umb://merchello-store-config/{guid}` UDI support via `UdiParser`.
 - Serializes deterministic, SHA-256 content-hashed `MerchelloStoreConfigArtifact` envelopes containing zero customer PII and zero encrypted provider secrets.
 - Supports dry-run diff previews (`ProcessDryRunAsync`), idempotent multi-store environment transfers (`ProcessAsync`), and full multi-store artifact package JSON export/import (`ExportPackageJsonAsync` / `ImportPackageJsonAsync`).
+- The same configuration gives the same hash on every server. A package import processes every artifact, then throws `MerchelloDeployImportException` when one or more failed.
+- Packages of 2.14.2 and older still import. **Update the target site before the source site:** version 2.14.2 and older refuse packages of newer versions.
 
 ## Installation
 

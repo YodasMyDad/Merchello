@@ -441,9 +441,12 @@ public class AuditSecurityAndGiftCardRegressionTests : IClassFixture<ServiceTest
             var jsonFile = exportSummary.WrittenFiles.Single(f => f.EndsWith(".json", StringComparison.OrdinalIgnoreCase));
 
             // Tamper with exported JSON -> import/report must fail SHA-256 check
-            await File.AppendAllTextAsync(jsonFile, "\n ");
-            await Should.ThrowAsync<InvalidOperationException>(() =>
+            var exportedJson = await File.ReadAllTextAsync(jsonFile);
+            exportedJson.ShouldContain("\"lowStockThreshold\": 5,");
+            await File.WriteAllTextAsync(jsonFile, exportedJson.Replace("\"lowStockThreshold\": 5,", "\"lowStockThreshold\": 6,"));
+            var refused = await Should.ThrowAsync<InvalidOperationException>(() =>
                 uSyncService.ReportFromFolderAsync("uSync/v17/Merchello"));
+            refused.Message.ShouldContain("was changed or damaged after it was exported");
         }
         finally
         {
