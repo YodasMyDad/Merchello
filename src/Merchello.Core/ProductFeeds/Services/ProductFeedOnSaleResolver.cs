@@ -18,7 +18,7 @@ public class ProductFeedOnSaleResolver : IProductFeedValueResolver, IProductFeed
         IReadOnlyDictionary<string, string> args,
         CancellationToken cancellationToken = default)
     {
-        var onSale = ProductFeedValueHelpers.HasValidSale(context.Product);
+        var onSale = context.Price?.IsOnSale ?? ProductFeedValueHelpers.HasValidSale(context.Product);
         var trueValue = args.TryGetValue("trueValue", out var tv) && !string.IsNullOrWhiteSpace(tv) ? tv.Trim() : "true";
         var hasCustomFalse = args.TryGetValue("falseValue", out var fv);
         var falseValue = hasCustomFalse

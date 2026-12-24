@@ -1,5 +1,6 @@
 using Merchello.Core.Data;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Products.Services;
 using Microsoft.EntityFrameworkCore;
 
 namespace Merchello.Core.Search.Providers.BuiltIn;
@@ -228,30 +229,23 @@ internal static class SearchBundleAvailabilityHelper
                 continue;
             }
 
-            if (variant.ProductWarehouses.Count == 0 && rootWarehouseIds.Count == 0)
-            {
-                hasNoWarehousesUnrestrictedInStock = true;
-                continue;
-            }
-
-            var seenWarehouseIds = new HashSet<Guid>();
-            foreach (var pw in variant.ProductWarehouses)
-            {
-                seenWarehouseIds.Add(pw.WarehouseId);
-                if (!pw.TrackStock || pw.Stock - pw.ReservedStock > 0)
-                {
-                    inStockWarehouseIds.Add(pw.WarehouseId);
-                }
-            }
-
-            foreach (var rootWarehouseId in rootWarehouseIds)
-            {
-                if (!seenWarehouseIds.Contains(rootWarehouseId))
-                {
-                    inStockWarehouseIds.Add(rootWarehouseId);
-                }
-            }
+            AddSellableWarehouses(
+                variant.ProductWarehouses.Select(pw => new ProjectedVariantWarehouse(pw.WarehouseId, pw.TrackStock, pw.Stock, pw.ReservedStock)),
+                rootWarehouseIds,
+                inStockWarehouseIds);
         }
+    }
+
+    private static void AddSellableWarehouses(
+        IEnumerable<ProjectedVariantWarehouse> warehouses,
+        IReadOnlyCollection<Guid> rootWarehouseIds,
+        HashSet<Guid> inStockWarehouseIds)
+    {
+        var productWarehouseIds = rootWarehouseIds.ToHashSet();
+        inStockWarehouseIds.UnionWith(warehouses
+            .Where(pw => SellableStockRule.IsWarehouseOfProduct(pw.WarehouseId, productWarehouseIds) &&
+                         (!pw.TrackStock || pw.Stock - pw.ReservedStock > 0))
+            .Select(pw => pw.WarehouseId));
     }
 
     internal static bool EvaluateInStock(
@@ -329,29 +323,7 @@ internal static class SearchBundleAvailabilityHelper
                 continue;
             }
 
-            if (variant.Warehouses.Count == 0 && rootWarehouseIds.Count == 0)
-            {
-                hasNoWarehousesUnrestrictedInStock = true;
-                continue;
-            }
-
-            var seenWarehouseIds = new HashSet<Guid>();
-            foreach (var pw in variant.Warehouses)
-            {
-                seenWarehouseIds.Add(pw.WarehouseId);
-                if (!pw.TrackStock || pw.Stock - pw.ReservedStock > 0)
-                {
-                    inStockWarehouseIds.Add(pw.WarehouseId);
-                }
-            }
-
-            foreach (var rootWarehouseId in rootWarehouseIds)
-            {
-                if (!seenWarehouseIds.Contains(rootWarehouseId))
-                {
-                    inStockWarehouseIds.Add(rootWarehouseId);
-                }
-            }
+            AddSellableWarehouses(variant.Warehouses, rootWarehouseIds, inStockWarehouseIds);
         }
 
         return EvaluateInStock(isDigitalProduct, hasNoWarehousesUnrestrictedInStock, inStockWarehouseIds, allowedWarehouseIds);

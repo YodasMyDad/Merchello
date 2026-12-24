@@ -321,6 +321,7 @@ public class StorefrontCatalogService(
                         }
                     }
 
+                    var canSell = SellableStockRule.CanSell(allowedWarehouseList, countsBackorders: true);
                     var rows = await query
                         .SelectMany(pr => pr.Products, (pr, p) => new LightweightVariantRow
                         {
@@ -341,21 +342,7 @@ public class StorefrontCatalogService(
                             CanPurchase = p.CanPurchase,
                             IsBundle = p.IsBundle,
                             BundleFulfilmentMode = p.BundleFulfilmentMode,
-                            HasRegularStock = allowedWarehouseList == null
-                                ? (!p.ProductWarehouses.Any() ||
-                                   p.ProductWarehouses.Any(pw => !pw.TrackStock) ||
-                                   p.ProductWarehouses.Any(pw =>
-                                       pw.TrackStock &&
-                                       (pw.Stock > pw.ReservedStock ||
-                                        (pw.AllowBackorder &&
-                                         (!pw.BackorderLimit.HasValue || (pw.Stock + pw.BackorderLimit.Value) > pw.ReservedStock)))))
-                                : (p.ProductWarehouses.Any(pw => allowedWarehouseList.Contains(pw.WarehouseId) && !pw.TrackStock) ||
-                                   p.ProductWarehouses.Any(pw =>
-                                       allowedWarehouseList.Contains(pw.WarehouseId) &&
-                                       pw.TrackStock &&
-                                       (pw.Stock > pw.ReservedStock ||
-                                        (pw.AllowBackorder &&
-                                         (!pw.BackorderLimit.HasValue || (pw.Stock + pw.BackorderLimit.Value) > pw.ReservedStock)))))
+                            HasRegularStock = p.ProductWarehouses.AsQueryable().Any(canSell)
                         })
                         .ToListAsync(ct);
 
@@ -430,8 +417,7 @@ public class StorefrontCatalogService(
                         {
                             var rootWhRows = await db.ProductRootWarehouses
                                 .AsNoTracking()
-                                .Where(prw => explodeRootIds.Contains(prw.ProductRootId) &&
-                                              (allowedWarehouseList == null || allowedWarehouseList.Contains(prw.WarehouseId)))
+                                .Where(prw => explodeRootIds.Contains(prw.ProductRootId))
                                 .Select(prw => new { prw.ProductRootId, prw.WarehouseId })
                                 .ToListAsync(ct);
                             foreach (var grp in rootWhRows.GroupBy(x => x.ProductRootId))
@@ -441,8 +427,7 @@ public class StorefrontCatalogService(
 
                             var varWhRows = await db.ProductWarehouses
                                 .AsNoTracking()
-                                .Where(pw => explodeVariantIds.Contains(pw.ProductId) &&
-                                             (allowedWarehouseList == null || allowedWarehouseList.Contains(pw.WarehouseId)))
+                                .Where(pw => explodeVariantIds.Contains(pw.ProductId))
                                 .Select(pw => new { pw.ProductId, pw.WarehouseId })
                                 .ToListAsync(ct);
                             foreach (var grp in varWhRows.GroupBy(x => x.ProductId))
@@ -494,17 +479,10 @@ public class StorefrontCatalogService(
                             v.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents &&
                             productBundleService != null)
                         {
-                            var warehouseIds = new HashSet<Guid>();
-                            if (bundleWarehousesByRoot.TryGetValue(rootId, out var rWh))
-                            {
-                                warehouseIds.UnionWith(rWh);
-                            }
-                            if (bundleWarehousesByVariant.TryGetValue(v.VariantId, out var vWh))
-                            {
-                                warehouseIds.UnionWith(vWh);
-                            }
-
-                            foreach (var whId in warehouseIds)
+                            var bundleWarehouseIds = bundleWarehousesByRoot.GetValueOrDefault(rootId)
+                                ?? bundleWarehousesByVariant.GetValueOrDefault(v.VariantId)
+                                ?? [];
+                            foreach (var whId in bundleWarehouseIds.Where(id => allowedWarehouseIds == null || allowedWarehouseIds.Contains(id)))
                             {
                                 var avail = await productBundleService.CalculateBundleAvailableStockAsync(v.VariantId, whId, ct);
                                 if (avail > 0)
@@ -713,37 +691,12 @@ public class StorefrontCatalogService(
         IQueryable<ProductRoot> query,
         List<Guid>? allowedWarehouseList)
     {
-        if (allowedWarehouseList == null)
-        {
-            return query.Where(pr =>
-                pr.IsDigitalProduct ||
-                pr.Products.Any(p =>
-                    p.AvailableForPurchase && p.CanPurchase &&
-                    (!p.ProductWarehouses.Any() ||
-                     p.ProductWarehouses.Any(pw => !pw.TrackStock) ||
-                     p.ProductWarehouses.Any(pw =>
-                         pw.TrackStock &&
-                         (pw.Stock > pw.ReservedStock ||
-                          (pw.AllowBackorder &&
-                           (!pw.BackorderLimit.HasValue || (pw.Stock + pw.BackorderLimit.Value) > pw.ReservedStock)))))));
-        }
-
-        if (allowedWarehouseList.Count == 0)
-        {
-            return query.Where(pr => pr.IsDigitalProduct);
-        }
-
+        var canSell = SellableStockRule.CanSell(allowedWarehouseList, countsBackorders: true);
         return query.Where(pr =>
             pr.IsDigitalProduct ||
             pr.Products.Any(p =>
                 p.AvailableForPurchase && p.CanPurchase &&
-                (p.ProductWarehouses.Any(pw => allowedWarehouseList.Contains(pw.WarehouseId) && !pw.TrackStock) ||
-                 p.ProductWarehouses.Any(pw =>
-                     allowedWarehouseList.Contains(pw.WarehouseId) &&
-                     pw.TrackStock &&
-                     (pw.Stock > pw.ReservedStock ||
-                      (pw.AllowBackorder &&
-                       (!pw.BackorderLimit.HasValue || (pw.Stock + pw.BackorderLimit.Value) > pw.ReservedStock)))))));
+                p.ProductWarehouses.AsQueryable().Any(canSell)));
     }
 
     private static async Task<(
@@ -2250,9 +2203,10 @@ public class StorefrontCatalogService(
             variant.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents &&
             productBundleService != null)
         {
-            var warehouseIds = root.ProductRootWarehouses
-                .Select(prw => prw.WarehouseId)
-                .Concat(variant.ProductWarehouses.Select(pw => pw.WarehouseId))
+            var bundleWarehouseIds = root.ProductRootWarehouses.Count > 0
+                ? root.ProductRootWarehouses.Select(prw => prw.WarehouseId)
+                : variant.ProductWarehouses.Select(pw => pw.WarehouseId);
+            var warehouseIds = bundleWarehouseIds
                 .Where(whId => allowedWarehouseIds == null || allowedWarehouseIds.Contains(whId))
                 .Distinct()
                 .ToList();
@@ -2295,11 +2249,13 @@ public class StorefrontCatalogService(
             return (bundleInStock, totalBundleStock, bundleAllowsBackorder, !bundleInStock && bundleBackorderHasCapacity);
         }
 
-        var scopedWarehouses = allowedWarehouseIds == null
-            ? variant.ProductWarehouses.ToList()
-            : variant.ProductWarehouses.Where(pw => allowedWarehouseIds.Contains(pw.WarehouseId)).ToList();
+        var productWarehouseIds = root.ProductRootWarehouses.Select(prw => prw.WarehouseId).ToHashSet();
+        var scopedWarehouses = variant.ProductWarehouses
+            .Where(pw => (allowedWarehouseIds == null || allowedWarehouseIds.Contains(pw.WarehouseId)) &&
+                         SellableStockRule.IsWarehouseOfProduct(pw.WarehouseId, productWarehouseIds))
+            .ToList();
 
-        if (allowedWarehouseIds != null && scopedWarehouses.Count == 0)
+        if (scopedWarehouses.Count == 0)
         {
             return (false, 0, false, false);
         }

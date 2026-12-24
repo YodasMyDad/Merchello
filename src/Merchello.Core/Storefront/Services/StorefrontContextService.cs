@@ -623,7 +623,7 @@ public class StorefrontContextService(
                 .DistinctBy(w => w.Id)
                 .ToList() ?? [];
 
-            if (eligibleWarehouses.Count == 0 && product.ProductWarehouses is { Count: > 0 })
+            if (product.ProductRoot?.ProductRootWarehouses is not { Count: > 0 } && product.ProductWarehouses is { Count: > 0 })
             {
                 eligibleWarehouses = product.ProductWarehouses
                     .Select(pw => pw.Warehouse)
@@ -666,8 +666,9 @@ public class StorefrontContextService(
     {
         if (product.ProductWarehouses == null || product.ProductWarehouses.Count == 0)
         {
-            // No warehouse assignments - use the product's root warehouse assignments
-            return CalculateStockFromRootWarehouses(product, countryCode, regionCode, providerCapabilities, allowedWarehouseIds);
+            // Checkout sells a physical product only from a warehouse that has a stock record for the variant.
+            // A digital product needs no warehouse. Without the product root it is not known which of the two this is.
+            return product.ProductRoot is { IsDigitalProduct: false } ? 0 : int.MaxValue;
         }
 
         // Scope to ProductRootWarehouses when loaded, matching WarehouseService.SelectWarehouseForProduct
@@ -736,7 +737,7 @@ public class StorefrontContextService(
                 .DistinctBy(w => w.Id)
                 .ToList() ?? [];
 
-            if (eligibleWarehouses.Count == 0 && product.ProductWarehouses is { Count: > 0 })
+            if (product.ProductRoot?.ProductRootWarehouses is not { Count: > 0 } && product.ProductWarehouses is { Count: > 0 })
             {
                 eligibleWarehouses = product.ProductWarehouses
                     .Select(pw => pw.Warehouse)
@@ -1071,29 +1072,6 @@ public class StorefrontContextService(
 
         // No shipping options configured/loaded on product - unrestricted
         return true;
-    }
-
-    private int CalculateStockFromRootWarehouses(
-        Product product,
-        string countryCode,
-        string? regionCode,
-        (IReadOnlySet<string>? EnabledProviderKeys, IReadOnlyDictionary<string, bool>? UsesLiveRatesLookup, bool HasAnyLiveRateProvider) providerCapabilities,
-        IReadOnlySet<Guid>? allowedWarehouseIds)
-    {
-        // If product has no ProductWarehouses, we need to check root warehouses
-        // But root warehouses don't have per-variant stock, so we return unlimited or 0
-        if (product.ProductRoot?.ProductRootWarehouses == null || product.ProductRoot.ProductRootWarehouses.Count == 0)
-        {
-            return int.MaxValue; // No restrictions
-        }
-
-        var canServe = product.ProductRoot.ProductRootWarehouses.Any(prw =>
-            prw.Warehouse != null &&
-            (allowedWarehouseIds == null || allowedWarehouseIds.Contains(prw.WarehouseId)) &&
-            CanWarehouseServeLocation(prw.Warehouse, countryCode, regionCode) &&
-            CanWarehouseShipProductToLocation(product, prw.Warehouse, countryCode, regionCode, providerCapabilities));
-
-        return canServe ? int.MaxValue : 0;
     }
 
     private static bool CanWarehouseServeLocation(

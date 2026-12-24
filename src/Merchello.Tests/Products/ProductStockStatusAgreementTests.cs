@@ -50,9 +50,9 @@ public class ProductStockStatusAgreementTests : IClassFixture<ServiceTestFixture
         foreach (var (rootId, (shape, _)) in expected)
         {
             var root = (await ProductService.GetProductRootWithDetails(rootId))!;
-            if (root.IsDigitalProduct || root.WarehouseIds.Count == 0)
+            if (root.IsDigitalProduct)
             {
-                continue; // no warehouse is chosen for these
+                continue; // checkout chooses no warehouse for these
             }
 
             var shown = root.Variants.Single();
@@ -89,6 +89,39 @@ public class ProductStockStatusAgreementTests : IClassFixture<ServiceTestFixture
         (await db.Products.SingleAsync(p => p.ProductRootId == root.Id && p.Default)).Id.ShouldBe(kit.Id);
     }
 
+    [Fact]
+    public async Task VariantThatCheckoutCannotSell_DoesNotStayTheDefault()
+    {
+        // Neither variant has a warehouse yet, so there is nothing better to choose.
+        var builder = _fixture.CreateDataBuilder();
+        var root = builder.CreateProductRoot("Mug");
+        var small = builder.CreateProduct("Small", root, 5m);
+        var kit = builder.CreateProduct("Kit", root, 10m, isDefault: false);
+        await builder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+        await ProductService.EnsureDefaultVariantIsAvailableAsync(root.Id);
+        (await GetDefaultAsync(root.Id)).ShouldBe(small.Id);
+        (await ProductService.GetProductRootWithDetails(root.Id))!.Variants.ShouldAllBe(v => !v.CanBeDefault);
+
+        await using (var db = _fixture.CreateDbContext())
+        {
+            // A bundle sells from the stock of its components.
+            await db.Products.Where(p => p.Id == kit.Id).ExecuteUpdateAsync(s => s
+                .SetProperty(p => p.IsBundle, true)
+                .SetProperty(p => p.BundleFulfilmentMode, BundleFulfilmentMode.ExplodeComponents));
+        }
+
+        await ProductService.EnsureDefaultVariantIsAvailableAsync(root.Id);
+
+        (await GetDefaultAsync(root.Id)).ShouldBe(kit.Id);
+    }
+
+    private async Task<Guid> GetDefaultAsync(Guid rootId)
+    {
+        await using var db = _fixture.CreateDbContext();
+        return (await db.Products.SingleAsync(p => p.ProductRootId == rootId && p.Default)).Id;
+    }
+
     /// <summary>
     /// One product per stock situation, with the status that the page must show. The low stock threshold is 5.
     /// </summary>
@@ -122,7 +155,7 @@ public class ProductStockStatusAgreementTests : IClassFixture<ServiceTestFixture
         Stock(Add("all reserved", StockStatus.OutOfStock, a).Variant, a, 3, reserved: 4);
         Stock(Add("untracked", StockStatus.Untracked, a).Variant, a, 0, trackStock: false);
         Add("no stock record", StockStatus.OutOfStock, a);
-        Add("no warehouse", StockStatus.Untracked);
+        Add("no warehouse", StockStatus.OutOfStock);
 
         var mixed = Add("sold out and untracked", StockStatus.Untracked, a, b).Variant;
         Stock(mixed, a, 0);

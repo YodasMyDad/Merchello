@@ -35,13 +35,13 @@ internal sealed record DefaultVariantCandidate(
             return false;
         }
 
-        if (SellsWithoutOwnStock || (productWarehouseIds.Count == 0 && Stock.Count == 0))
+        if (SellsWithoutOwnStock)
         {
             return true;
         }
 
         return Stock.Any(s =>
-            (productWarehouseIds.Count == 0 || productWarehouseIds.Contains(s.WarehouseId)) &&
+            SellableStockRule.IsWarehouseOfProduct(s.WarehouseId, productWarehouseIds) &&
             (!s.TrackStock ||
              s.Stock - s.ReservedStock > 0 ||
              (s.AllowBackorder && (!s.BackorderLimit.HasValue || (long)s.Stock + s.BackorderLimit.Value - s.ReservedStock > 0))));

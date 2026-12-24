@@ -151,26 +151,8 @@ public static partial class ProductFeedValueHelpers
         var relevantWarehouses = ResolveRelevantProductWarehousesCore(product, root, countryCode, scopeToTargetCountry, allowedWarehouseIds);
         if (relevantWarehouses.Count == 0)
         {
-            if (allowedWarehouseIds != null &&
-                (allowedWarehouseIds.Count == 0 ||
-                 product.ProductWarehouses.Count > 0 ||
-                 (root.ProductRootWarehouses.Count > 0 && !root.ProductRootWarehouses.Any(prw => allowedWarehouseIds.Contains(prw.WarehouseId)))))
-            {
-                return "out_of_stock";
-            }
-
-            // When scoped warehouses were explicitly excluded by region, check if any warehouse had regions blocking the country.
-            var scopedRootWarehouses = allowedWarehouseIds != null
-                ? root.ProductRootWarehouses.Where(prw => allowedWarehouseIds.Contains(prw.WarehouseId))
-                : root.ProductRootWarehouses;
-            if (scopeToTargetCountry &&
-                !string.IsNullOrWhiteSpace(countryCode) &&
-                scopedRootWarehouses.Any(prw => prw.Warehouse != null && prw.Warehouse.ServiceRegions.Count > 0))
-            {
-                return "out_of_stock";
-            }
-
-            return product.IsPreOrder ? "preorder" : "in_stock";
+            // Checkout sells a physical product only from a warehouse that has a stock record for the variant.
+            return "out_of_stock";
         }
 
         // Any untracked warehouse OR any tracked warehouse with positive sellable stock fulfills orders immediately.
@@ -229,25 +211,7 @@ public static partial class ProductFeedValueHelpers
         var relevantWarehouses = ResolveRelevantProductWarehousesCore(product, root, countryCode, scopeToTargetCountry, allowedWarehouseIds);
         if (relevantWarehouses.Count == 0)
         {
-            if (allowedWarehouseIds != null &&
-                (allowedWarehouseIds.Count == 0 ||
-                 product.ProductWarehouses.Count > 0 ||
-                 (root.ProductRootWarehouses.Count > 0 && !root.ProductRootWarehouses.Any(prw => allowedWarehouseIds.Contains(prw.WarehouseId)))))
-            {
-                return 0;
-            }
-
-            var scopedRootWarehouses = allowedWarehouseIds != null
-                ? root.ProductRootWarehouses.Where(prw => allowedWarehouseIds.Contains(prw.WarehouseId))
-                : root.ProductRootWarehouses;
-            if (scopeToTargetCountry &&
-                !string.IsNullOrWhiteSpace(countryCode) &&
-                scopedRootWarehouses.Any(prw => prw.Warehouse != null && prw.Warehouse.ServiceRegions.Count > 0))
-            {
-                return 0;
-            }
-
-            return null;
+            return 0;
         }
 
         if (relevantWarehouses.Any(w => !w.TrackStock))

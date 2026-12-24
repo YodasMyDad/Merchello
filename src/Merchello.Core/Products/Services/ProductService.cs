@@ -1502,7 +1502,8 @@ public class ProductService(
         if (parameters.StockStatusFilter != ProductStockStatusFilter.All)
         {
             // Same rules as MapToProductVariantDto, so the list and the product page agree. Only stock at the product's
-            // own warehouses counts, and Untracked is listed with In Stock.
+            // own warehouses counts, Untracked is listed with In Stock, and a variant without a stock record with Out of
+            // Stock, because checkout cannot sell it.
             var threshold = effectiveLowStockThreshold;
             var stockQuery = baseQuery.Select(x => new
             {
@@ -1510,7 +1511,6 @@ public class ProductService(
                 IsUntracked =
                     x.ProductRoot.IsDigitalProduct ||
                     (x.IsBundle && x.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents) ||
-                    (!x.ProductRoot.ProductRootWarehouses.Any() && !x.ProductWarehouses.Any()) ||
                     x.ProductWarehouses.Any(pw =>
                         !pw.TrackStock &&
                         (!x.ProductRoot.ProductRootWarehouses.Any() ||
@@ -3252,7 +3252,14 @@ public class ProductService(
                         {
                             if (request.CheckBeforeSave != null)
                             {
-                                await SqlServerRowLock.AcquireAsync<Product>(db, variantId, cancellationToken);
+                                if (request.CostOfGoods.HasValue)
+                                {
+                                    await BundleCostRollup.LockAsync(db, variantId, [], cancellationToken);
+                                }
+                                else
+                                {
+                                    await SqlServerRowLock.AcquireAsync<Product>(db, variantId, cancellationToken);
+                                }
                             }
 
                             variant = await db.Products
@@ -3306,6 +3313,12 @@ public class ProductService(
                                 return false;
                             }
                         }
+                    }
+
+                    var isCostChanged = request.CostOfGoods.HasValue && request.CostOfGoods.Value != variant.CostOfGoods;
+                    if (isCostChanged && request.CheckBeforeSave == null)
+                    {
+                        await BundleCostRollup.LockAsync(db, variantId, [], cancellationToken);
                     }
 
                     var oldAvailableForPurchase = variant.AvailableForPurchase;
@@ -3562,6 +3575,11 @@ public class ProductService(
                     variant.DateUpdated = DateTime.UtcNow;
 
                     await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                    if (isCostChanged && result.Success)
+                    {
+                        await BundleCostRollup.RefreshAsync(db, variantId, cancellationToken);
+                    }
+
                     return result.Success;
                     });
 
@@ -3669,6 +3687,18 @@ public class ProductService(
                 result.Messages.Clear();
                 result.AddErrorMessage("Variant update failed due to concurrent stock updates. Please try again.");
                 return result;
+            }
+            catch (Exception ex) when (TransientDatabaseRetry.IsSqlServerDeadlock(ex) && attempt < maxRetryAttempts)
+            {
+                logger.LogWarning(
+                    ex,
+                    "Deadlock while updating variant {VariantId} for product {ProductRootId}. Attempt {Attempt}/{MaxAttempts}. Retrying.",
+                    variantId,
+                    productRootId,
+                    attempt,
+                    maxRetryAttempts);
+
+                await Task.Delay(Random.Shared.Next(20, 100) * attempt, cancellationToken);
             }
             catch (Exception ex) when (IsTransientSqliteLockException(ex) && attempt < maxRetryAttempts)
             {
@@ -4742,11 +4772,12 @@ public class ProductService(
 
     /// <summary>
     /// Calculates aggregate stock status across all warehouses, in line with what checkout can sell: one untracked
-    /// warehouse is enough to sell without limit, and a variant is out of stock only when every warehouse is.
+    /// warehouse is enough to sell without limit, and a variant is out of stock when every warehouse is, or when it has
+    /// none.
     /// </summary>
     private static StockStatus CalculateAggregateStockStatus(List<VariantWarehouseStockDto> warehouseStock)
     {
-        if (warehouseStock.Count == 0 || warehouseStock.Any(ws => !ws.TrackStock))
+        if (warehouseStock.Any(ws => !ws.TrackStock))
             return StockStatus.Untracked;
 
         if (warehouseStock.All(ws => ws.StockStatus == StockStatus.OutOfStock))

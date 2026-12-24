@@ -12,6 +12,7 @@ using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Products.Services;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Models;
@@ -1087,24 +1088,12 @@ public class BackInStockService(
             return (totalImmediate, anyBackorder);
         }
 
-        var relevantWarehouses = allowedWarehouses != null
-            ? product.ProductWarehouses.Where(pw => allowedWarehouses.Contains(pw.WarehouseId)).ToList()
-            : product.ProductWarehouses.ToList();
-
-        if (relevantWarehouses.Count == 0)
-        {
-            if (allowedWarehouses != null &&
-                (allowedWarehouses.Count == 0 ||
-                 product.ProductWarehouses.Count > 0 ||
-                 (product.ProductRoot.ProductRootWarehouses.Count > 0 &&
-                  !product.ProductRoot.ProductRootWarehouses.Any(prw => allowedWarehouses.Contains(prw.WarehouseId)))))
-            {
-                return (0, false);
-            }
-
-            // No warehouse stock tracking rows -> treated as unlimited only when AvailableForPurchase is true
-            return (product.AvailableForPurchase ? int.MaxValue : 0, false);
-        }
+        // Without a stock record that checkout can use, the variant is out of stock.
+        var productWarehouseIds = product.ProductRoot.ProductRootWarehouses.Select(prw => prw.WarehouseId).ToHashSet();
+        var relevantWarehouses = product.ProductWarehouses
+            .Where(pw => (allowedWarehouses == null || allowedWarehouses.Contains(pw.WarehouseId)) &&
+                         SellableStockRule.IsWarehouseOfProduct(pw.WarehouseId, productWarehouseIds))
+            .ToList();
 
         if (relevantWarehouses.Any(pw => !pw.TrackStock))
         {

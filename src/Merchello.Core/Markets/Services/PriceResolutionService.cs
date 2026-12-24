@@ -100,6 +100,7 @@ public class PriceResolutionService(
 
         var first = requests[0];
         var (market, memberLists, marketLists) = await LoadPricingCandidatesAsync(first, ct);
+        IndexEntries(memberLists.Concat(marketLists), requests);
         var fallbackFxCache = new Dictionary<(string Store, string Target), (string EffectiveCurrency, decimal ExchangeRate)>();
 
         async Task<(string EffectiveCurrency, decimal ExchangeRate)> GetFallbackFxAsync(string storeCurr, string targetCurr)
@@ -165,17 +166,16 @@ public class PriceResolutionService(
         string storeCurrency,
         string targetCurrency,
         Market? market,
-        List<PriceList> memberLists,
-        List<PriceList> marketLists,
+        List<PriceListCandidate> memberLists,
+        List<PriceListCandidate> marketLists,
         Func<Task<(string EffectiveCurrency, decimal ExchangeRate)>> getFallbackFxAsync)
     {
         var candidateQuantities = new SortedSet<int>();
         foreach (var list in memberLists.Concat(marketLists))
         {
-            foreach (var entry in list.Entries)
+            foreach (var entry in list.GetEntries(request.ProductId))
             {
-                if (entry.ProductId == request.ProductId &&
-                    string.Equals(entry.CurrencyCode, targetCurrency, StringComparison.OrdinalIgnoreCase) &&
+                if (string.Equals(entry.CurrencyCode, targetCurrency, StringComparison.OrdinalIgnoreCase) &&
                     entry.MinQuantity >= 1)
                 {
                     candidateQuantities.Add(entry.MinQuantity);
@@ -265,7 +265,7 @@ public class PriceResolutionService(
         return tiers;
     }
 
-    private async Task<(Market? Market, List<PriceList> MemberLists, List<PriceList> MarketLists)> LoadPricingCandidatesAsync(
+    private async Task<(Market? Market, List<PriceListCandidate> MemberLists, List<PriceListCandidate> MarketLists)> LoadPricingCandidatesAsync(
         PriceResolutionRequest request,
         CancellationToken ct)
     {
@@ -300,7 +300,7 @@ public class PriceResolutionService(
             (request.MemberGroupKeys != null && request.MemberGroupKeys.Count > 0) ||
             (request.MemberGroupNames != null && request.MemberGroupNames.Count > 0);
 
-        List<PriceList> memberLists = hasSegmentOrMemberContext && activePriceLists.Count > 0
+        List<PriceListCandidate> memberLists = hasSegmentOrMemberContext && activePriceLists.Count > 0
             ? activePriceLists.Where(pl => pl.Assignments.Any(a =>
                 (a.AssignmentType == PriceListAssignmentType.CustomerSegment &&
                  a.CustomerSegmentId.HasValue &&
@@ -309,21 +309,23 @@ public class PriceResolutionService(
                 (a.AssignmentType == PriceListAssignmentType.MemberGroup &&
                  ((a.MemberGroupKey.HasValue && request.MemberGroupKeys != null && request.MemberGroupKeys.Contains(a.MemberGroupKey.Value)) ||
                   (!string.IsNullOrWhiteSpace(a.MemberGroupName) && request.MemberGroupNames != null &&
-                   request.MemberGroupNames.Any(n => string.Equals(n, a.MemberGroupName, StringComparison.OrdinalIgnoreCase))))))).ToList()
+                   request.MemberGroupNames.Any(n => string.Equals(n, a.MemberGroupName, StringComparison.OrdinalIgnoreCase)))))))
+                .Select(pl => new PriceListCandidate(pl)).ToList()
             : [];
 
-        List<PriceList> marketLists = market != null && activePriceLists.Count > 0
+        List<PriceListCandidate> marketLists = market != null && activePriceLists.Count > 0
             ? activePriceLists.Where(pl => pl.Assignments.Any(a =>
                 a.AssignmentType == PriceListAssignmentType.Market &&
-                a.MarketId == market.Id)).ToList()
+                a.MarketId == market.Id))
+                .Select(pl => new PriceListCandidate(pl)).ToList()
             : [];
 
         return (market, memberLists, marketLists);
     }
 
     private ResolvedProductPrice? TryResolveFromPriceLists(
-        List<PriceList> memberLists,
-        List<PriceList> marketLists,
+        List<PriceListCandidate> memberLists,
+        List<PriceListCandidate> marketLists,
         Guid productId,
         string targetCurrency,
         int quantity,
@@ -471,16 +473,15 @@ public class PriceResolutionService(
     }
 
     private static (PriceList? PriceList, PriceListEntry? Entry) FindBestEntry(
-        IEnumerable<PriceList> candidates,
+        IEnumerable<PriceListCandidate> candidates,
         Guid productId,
         string targetCurrency,
         int quantity)
     {
-        foreach (var priceList in candidates)
+        foreach (var candidate in candidates)
         {
-            var entry = priceList.Entries
+            var entry = candidate.GetEntries(productId)
                 .Where(e =>
-                    e.ProductId == productId &&
                     string.Equals(e.CurrencyCode, targetCurrency, StringComparison.OrdinalIgnoreCase) &&
                     e.MinQuantity <= quantity)
                 .OrderByDescending(e => e.MinQuantity)
@@ -488,11 +489,40 @@ public class PriceResolutionService(
 
             if (entry != null)
             {
-                return (priceList, entry);
+                return (candidate.PriceList, entry);
             }
         }
 
         return (null, null);
+    }
+
+    /// <summary>
+    /// Groups the entries by product once, so that a large batch does not read every entry again for each product.
+    /// </summary>
+    private static void IndexEntries(IEnumerable<PriceListCandidate> candidates, IReadOnlyList<PriceResolutionRequest> requests)
+    {
+        if (requests.Count < 2)
+        {
+            return;
+        }
+
+        var productIds = requests.Select(r => r.ProductId).ToHashSet();
+        foreach (var candidate in candidates)
+        {
+            candidate.EntriesByProduct ??= candidate.PriceList.Entries
+                .Where(e => productIds.Contains(e.ProductId))
+                .ToLookup(e => e.ProductId);
+        }
+    }
+
+    private sealed class PriceListCandidate(PriceList priceList)
+    {
+        public PriceList PriceList { get; } = priceList;
+
+        public ILookup<Guid, PriceListEntry>? EntriesByProduct { get; set; }
+
+        public IEnumerable<PriceListEntry> GetEntries(Guid productId) =>
+            EntriesByProduct?[productId] ?? PriceList.Entries.Where(e => e.ProductId == productId);
     }
 
     private ResolvedProductPrice BuildFixedResult(

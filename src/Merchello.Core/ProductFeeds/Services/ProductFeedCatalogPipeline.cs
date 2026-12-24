@@ -3,6 +3,8 @@ using System.Text.Json;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
+using Merchello.Core.Markets.Models;
+using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.ProductFeeds.Services.Interfaces;
 using Merchello.Core.Products.Extensions;
@@ -45,7 +47,9 @@ internal sealed class ProductFeedCatalogPipeline(
     ILogger logger,
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IShippingCostResolver? shippingCostResolver = null,
-    ITaxProviderManager? taxProviderManager = null)
+    ITaxProviderManager? taxProviderManager = null,
+    IPriceResolutionService? priceResolutionService = null,
+    IMarketService? marketService = null)
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -98,6 +102,11 @@ internal sealed class ProductFeedCatalogPipeline(
         public Dictionary<Guid, decimal> TaxRatesByGroup { get; } = new();
         public Dictionary<Guid, decimal> HomeTaxRatesByGroup { get; } = new();
         public Dictionary<string, string?> MediaUrlCache { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Shopper prices of the products in the current batch.
+        /// </summary>
+        public Dictionary<Guid, ResolvedProductPrice> BatchPrices { get; } = new();
     }
 
     public async Task<PreparedRun> PrepareRunAsync(
@@ -182,7 +191,10 @@ internal sealed class ProductFeedCatalogPipeline(
         var taxInclusive = feed.IncludeTaxInPrice ?? !TaxExclusiveCountries.Contains(feed.CountryCode);
         var includeTaxInShipping = options.IncludeTaxInShipping ?? taxInclusive;
         var pricesIncludeTax = effectiveMerchello.PricesIncludeTax;
-        var shippingPricesIncludeTax = effectiveMerchello.ShippingPricesIncludeTax;
+        var market = marketService != null
+            ? await marketService.ResolveMarketForCountryAsync(feed.CountryCode, cancellationToken)
+            : null;
+        var shippingPricesIncludeTax = market?.ShippingPricesIncludeTax ?? effectiveMerchello.ShippingPricesIncludeTax;
         var enableCrossBorderDynamicVat = effectiveMerchello.EnableCrossBorderDynamicVat;
         var homeTaxCountryCode = !string.IsNullOrWhiteSpace(effectiveMerchello.HomeTaxCountryCode)
             ? effectiveMerchello.HomeTaxCountryCode.Trim().ToUpperInvariant()
@@ -568,6 +580,79 @@ internal sealed class ProductFeedCatalogPipeline(
         }
     }
 
+    /// <summary>
+    /// Resolves what a new shopper from the feed's country pays in the feed's currency, for a whole batch at once, with
+    /// the same service as the shop and the checkout.
+    /// </summary>
+    public async Task PreloadBatchPricesAsync(
+        PreparedRun run,
+        IReadOnlyList<Product> batch,
+        CancellationToken cancellationToken)
+    {
+        run.BatchPrices.Clear();
+        if (priceResolutionService == null || batch.Count == 0)
+        {
+            return;
+        }
+
+        var nowUtc = DateTime.UtcNow;
+        var requests = batch.Select(product =>
+        {
+            var sale = product.GetEffectiveSalePricing(nowUtc);
+            return new PriceResolutionRequest
+            {
+                ProductId = product.Id,
+                BasePriceInStoreCurrency = sale.EffectivePrice,
+                CompareAtPriceInStoreCurrency = sale.CompareAtPrice,
+                StoreCurrencyCode = run.StoreCurrency,
+                TargetCurrencyCode = run.FeedCurrency,
+                CountryCode = run.Feed.CountryCode,
+                StorePricesIncludeTax = run.PricesIncludeTax
+            };
+        }).ToList();
+
+        var resolved = await priceResolutionService.ResolveProductPricesWithTiersBatchAsync(requests, cancellationToken);
+        foreach (var (productId, price) in resolved)
+        {
+            run.BatchPrices[productId] = price.UnitPrice;
+        }
+    }
+
+    /// <summary>
+    /// The price amounts of one variant. A price list or Market formula gives a final amount in the feed currency. Any
+    /// other price stays in the store currency and is converted after tax, so that it is rounded once.
+    /// </summary>
+    private readonly record struct FeedPrice(
+        decimal Unit,
+        decimal? CompareAt,
+        bool IsInFeedCurrency,
+        bool PricesIncludeTax,
+        Guid? PriceListId)
+    {
+        public decimal GetConversionRate(PreparedRun run) => IsInFeedCurrency ? 1m : run.ConversionRate;
+    }
+
+    private static FeedPrice ResolveFeedPrice(PreparedRun run, Product product, DateTime nowUtc)
+    {
+        var sale = product.GetEffectiveSalePricing(nowUtc);
+        if (!run.BatchPrices.TryGetValue(product.Id, out var resolved))
+        {
+            return new FeedPrice(sale.EffectivePrice, sale.CompareAtPrice, IsInFeedCurrency: false, run.PricesIncludeTax, null);
+        }
+
+        if (!resolved.IsFixedPresentmentOverride)
+        {
+            return new FeedPrice(sale.EffectivePrice, sale.CompareAtPrice, IsInFeedCurrency: false, resolved.PricesIncludeTax, null);
+        }
+
+        return new FeedPrice(
+            resolved.UnitPrice,
+            resolved.CompareAtPrice,
+            string.Equals(resolved.CurrencyCode, run.FeedCurrency, StringComparison.OrdinalIgnoreCase),
+            resolved.PricesIncludeTax,
+            resolved.PriceListId);
+    }
+
     public async Task<ProductFeedResolvedItem?> BuildResolvedItemAsync(
         PreparedRun run,
         Product product,
@@ -643,19 +728,21 @@ internal sealed class ProductFeedCatalogPipeline(
         var mpn = ResolveMpn(product, options.MpnSource);
         var gtin = string.IsNullOrWhiteSpace(product.Gtin) ? null : product.Gtin.Trim();
 
-        var productTaxRate = await ResolveProductTaxRateAsync(run, root.TaxGroupId, cancellationToken);
-        var homeProductTaxRate = await ResolveHomeProductTaxRateAsync(run, root.TaxGroupId, cancellationToken);
         var nowUtc = DateTime.UtcNow;
-        var effectiveSale = product.GetEffectiveSalePricing(nowUtc);
+        var feedPrice = ResolveFeedPrice(run, product, nowUtc);
+        var displayRate = run.ConversionRate;
+        var unitPriceInStoreCurrency = feedPrice.IsInFeedCurrency
+            ? currencyService.Round(feedPrice.Unit / displayRate, run.StoreCurrency)
+            : feedPrice.Unit;
+        var productTaxRate = await ResolveProductTaxRateAsync(run, root.TaxGroupId, feedPrice.PricesIncludeTax, cancellationToken);
+        var homeProductTaxRate = await ResolveHomeProductTaxRateAsync(run, root.TaxGroupId, feedPrice.PricesIncludeTax, cancellationToken);
         var (currentFormatted, currentConverted) = FormatCatalogPrice(
             run,
-            effectiveSale.EffectivePrice,
+            feedPrice,
+            feedPrice.Unit,
             homeProductTaxRate,
             productTaxRate);
-        var hasValidSale = options.IncludeSalePrice &&
-            effectiveSale.IsOnSale &&
-            effectiveSale.CompareAtPrice.HasValue &&
-            effectiveSale.CompareAtPrice.Value > effectiveSale.EffectivePrice;
+        var hasValidSale = options.IncludeSalePrice && feedPrice.CompareAt > feedPrice.Unit;
         string regularPriceFormatted;
         decimal regularPriceConverted;
         string? salePriceFormatted = null;
@@ -666,7 +753,8 @@ internal sealed class ProductFeedCatalogPipeline(
         {
             var (prevFormatted, prevConverted) = FormatCatalogPrice(
                 run,
-                effectiveSale.CompareAtPrice!.Value,
+                feedPrice,
+                feedPrice.CompareAt!.Value,
                 homeProductTaxRate,
                 productTaxRate);
             if (prevConverted > currentConverted)
@@ -675,13 +763,16 @@ internal sealed class ProductFeedCatalogPipeline(
                 regularPriceConverted = prevConverted;
                 salePriceFormatted = currentFormatted;
                 salePriceConverted = currentConverted;
-                salePriceEffectiveDate = ProductSalePricingExtensions.FormatSalePriceEffectiveDate(
-                    product.OnSale,
-                    product.Price,
-                    product.PreviousPrice,
-                    product.SaleStartUtc,
-                    product.SaleEndUtc,
-                    nowUtc);
+                // The dates belong to the sale of the product. A price list has its own compare-at price.
+                salePriceEffectiveDate = feedPrice.PriceListId.HasValue
+                    ? null
+                    : ProductSalePricingExtensions.FormatSalePriceEffectiveDate(
+                        product.OnSale,
+                        product.Price,
+                        product.PreviousPrice,
+                        product.SaleStartUtc,
+                        product.SaleEndUtc,
+                        nowUtc);
             }
             else
             {
@@ -703,10 +794,10 @@ internal sealed class ProductFeedCatalogPipeline(
         if (run.Channel == Constants.ProductFeedChannels.GoogleShopping &&
             run.AutoDiscountConfig.IsEnabled &&
             product.CostOfGoods > 0m &&
-            effectiveSale.EffectivePrice > 0m)
+            unitPriceInStoreCurrency > 0m)
         {
             var embeddedTaxRate = run.EnableCrossBorderDynamicVat ? homeProductTaxRate : productTaxRate;
-            var netUnitPrice = NormalizeCatalogAmountToNet(effectiveSale.EffectivePrice, run.PricesIncludeTax, embeddedTaxRate);
+            var netUnitPrice = NormalizeCatalogAmountToNet(unitPriceInStoreCurrency, feedPrice.PricesIncludeTax, embeddedTaxRate);
             var cogsRatio = netUnitPrice > 0m ? product.CostOfGoods / netUnitPrice : 0m;
             if (cogsRatio >= 0.05m && cogsRatio <= 0.95m)
             {
@@ -757,7 +848,8 @@ internal sealed class ProductFeedCatalogPipeline(
             run,
             product,
             totalWeightKg,
-            effectiveSale.EffectivePrice,
+            unitPriceInStoreCurrency,
+            feedPrice.PricesIncludeTax,
             productTaxRate,
             homeProductTaxRate);
 
@@ -772,7 +864,15 @@ internal sealed class ProductFeedCatalogPipeline(
             Product = product,
             ProductRoot = root,
             Feed = feed,
-            RunContext = run.RunContext
+            RunContext = run.RunContext,
+            Price = new ProductFeedResolvedPrice
+            {
+                UnitPrice = feedPrice.Unit * feedPrice.GetConversionRate(run),
+                CompareAtPrice = feedPrice.CompareAt > feedPrice.Unit ? feedPrice.CompareAt * feedPrice.GetConversionRate(run) : null,
+                UnitPriceInStoreCurrency = unitPriceInStoreCurrency,
+                PricesIncludeTax = feedPrice.PricesIncludeTax,
+                PriceListId = feedPrice.PriceListId
+            }
         };
 
         var resolvedLabels = new List<ProductFeedResolvedCustomLabel>();
@@ -938,12 +1038,13 @@ internal sealed class ProductFeedCatalogPipeline(
     private async Task<decimal> ResolveProductTaxRateAsync(
         PreparedRun run,
         Guid taxGroupId,
+        bool pricesIncludeTax,
         CancellationToken cancellationToken)
     {
         var needsProportionalShippingTax = run.Options.IncludeShippingRates &&
                                            (run.IncludeTaxInShipping || (run.ShippingPricesIncludeTax && !run.EnableCrossBorderDynamicVat)) &&
                                            run.ShippingTaxConfig.Mode == ShippingTaxMode.Proportional;
-        var needsDestinationBackOut = run.PricesIncludeTax && !run.EnableCrossBorderDynamicVat && !run.TaxInclusive;
+        var needsDestinationBackOut = pricesIncludeTax && !run.EnableCrossBorderDynamicVat && !run.TaxInclusive;
         if (!run.TaxInclusive && !needsProportionalShippingTax && !needsDestinationBackOut)
         {
             return 0m;
@@ -962,6 +1063,7 @@ internal sealed class ProductFeedCatalogPipeline(
     private async Task<decimal> ResolveHomeProductTaxRateAsync(
         PreparedRun run,
         Guid taxGroupId,
+        bool pricesIncludeTax,
         CancellationToken cancellationToken)
     {
         if (!run.EnableCrossBorderDynamicVat)
@@ -972,7 +1074,7 @@ internal sealed class ProductFeedCatalogPipeline(
         var needsHomeProportionalShipping = run.Options.IncludeShippingRates &&
                                             run.ShippingPricesIncludeTax &&
                                             run.HomeShippingTaxConfig.Mode == ShippingTaxMode.Proportional;
-        if (!run.PricesIncludeTax && !needsHomeProportionalShipping)
+        if (!pricesIncludeTax && !needsHomeProportionalShipping)
         {
             return 0m;
         }
@@ -1008,11 +1110,12 @@ internal sealed class ProductFeedCatalogPipeline(
 
     private (string Formatted, decimal Converted) FormatCatalogPrice(
         PreparedRun run,
+        FeedPrice price,
         decimal catalogAmount,
         decimal homeTaxRatePercent,
         decimal feedTaxRatePercent)
     {
-        if (run.PricesIncludeTax)
+        if (price.PricesIncludeTax)
         {
             if (!run.EnableCrossBorderDynamicVat)
             {
@@ -1020,25 +1123,25 @@ internal sealed class ProductFeedCatalogPipeline(
                 // destinations pay the fixed catalog gross price (never stripping home VAT).
                 if (run.TaxInclusive)
                 {
-                    return FormatPrice(catalogAmount, 0m, taxInclusive: false, run.ConversionRate, run.FeedCurrency);
+                    return FormatPrice(catalogAmount, 0m, taxInclusive: false, price.GetConversionRate(run), run.FeedCurrency);
                 }
 
                 // Tax-exclusive feed on a fixed-gross store backs out only the destination tax rate
                 // embedded at checkout (0% when no tax is collected for the feed country).
                 var destinationNetBase = NormalizeCatalogAmountToNet(catalogAmount, catalogIncludesTax: true, feedTaxRatePercent);
-                return FormatPrice(destinationNetBase, 0m, taxInclusive: false, run.ConversionRate, run.FeedCurrency);
+                return FormatPrice(destinationNetBase, 0m, taxInclusive: false, price.GetConversionRate(run), run.FeedCurrency);
             }
 
             // Cross-border dynamic VAT enabled: preserve exact catalog gross for same-country tax-inclusive feeds.
             if (run.TaxInclusive &&
                 string.Equals(run.HomeTaxCountryCode, run.Feed.CountryCode, StringComparison.OrdinalIgnoreCase))
             {
-                return FormatPrice(catalogAmount, 0m, taxInclusive: false, run.ConversionRate, run.FeedCurrency);
+                return FormatPrice(catalogAmount, 0m, taxInclusive: false, price.GetConversionRate(run), run.FeedCurrency);
             }
         }
 
-        var netBase = NormalizeCatalogAmountToNet(catalogAmount, run.PricesIncludeTax, homeTaxRatePercent);
-        return FormatPrice(netBase, feedTaxRatePercent, run.TaxInclusive, run.ConversionRate, run.FeedCurrency);
+        var netBase = NormalizeCatalogAmountToNet(catalogAmount, price.PricesIncludeTax, homeTaxRatePercent);
+        return FormatPrice(netBase, feedTaxRatePercent, run.TaxInclusive, price.GetConversionRate(run), run.FeedCurrency);
     }
 
     private (string Formatted, decimal Converted) FormatShippingPrice(
@@ -1093,6 +1196,7 @@ internal sealed class ProductFeedCatalogPipeline(
         Product product,
         decimal? totalWeightKg,
         decimal effectiveCatalogPrice,
+        bool pricesIncludeTax,
         decimal productTaxRate,
         decimal homeProductTaxRate)
     {
@@ -1181,7 +1285,7 @@ internal sealed class ProductFeedCatalogPipeline(
                     decimal? baseCost;
                     if (hasOrderTiers)
                     {
-                        var netSubTotal = run.PricesIncludeTax
+                        var netSubTotal = pricesIncludeTax
                             ? currencyService.Round(
                                 NormalizeCatalogAmountToNet(
                                     effectiveCatalogPrice,
@@ -1189,7 +1293,7 @@ internal sealed class ProductFeedCatalogPipeline(
                                     run.EnableCrossBorderDynamicVat ? homeProductTaxRate : productTaxRate),
                                 run.StoreCurrency)
                             : effectiveCatalogPrice;
-                        var itemTax = run.PricesIncludeTax
+                        var itemTax = pricesIncludeTax
                             ? Math.Max(0m, effectiveCatalogPrice - netSubTotal)
                             : (productTaxRate > 0m ? currencyService.Round(netSubTotal * (productTaxRate / 100m), run.StoreCurrency) : 0m);
 

@@ -13,4 +13,10 @@ public class ProductFeedResolverContext
     /// Preloadable resolvers store aggregated lookup tables here to avoid per-product database queries.
     /// </summary>
     public ProductFeedRunContext? RunContext { get; set; }
+
+    /// <summary>
+    /// The price that the feed shows for this variant, after Markets and price lists. Null when the resolver runs
+    /// outside a feed: use the price of the variant then.
+    /// </summary>
+    public ProductFeedResolvedPrice? Price { get; set; }
 }

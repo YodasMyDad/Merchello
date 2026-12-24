@@ -70,6 +70,7 @@ public class ReviewRatingResolver(IReviewStatsRepository reviews) : IProductFeed
 | `Product` | `Sku`, `Price`, `OnSale`, `PreviousPrice`, `CostOfGoods`, `CanPurchase`, `AvailableForPurchase`, `Gtin`, `HsCode`, `DateCreated`, `ProductWarehouses` (stock + `ReorderPoint`), `PackageConfigurations`, `Filters` (`ParentGroup`), `VariantOptionsKey`, `ShoppingFeed*` |
 | `ProductRoot` | `RootName`, `Description`, `TaxGroup`, `ProductType`, `Collections`, `RootImages`, `Products`, `ProductOptions`, `ProductRootWarehouses` (`Warehouse` & `Supplier`), `DefaultPackageConfigurations`, `ExtendedData`, `ElementPropertyData` |
 | `Feed` | `Name`, `Slug`, `Channel`, `Format`, `CountryCode`, `CurrencyCode`, `LanguageCode`, `IncludeTaxInPrice` |
+| `Price` | The price in the feed after Markets and price lists: `UnitPrice` and `CompareAtPrice` (feed currency), `UnitPriceInStoreCurrency` (to compare with `CostOfGoods`), `PricesIncludeTax`, `PriceListId`, `IsOnSale`. Use it instead of `Product.Price`. Null outside a feed run. |
 | `RunContext` | `Options`, `ConversionRate`, `LowStockThreshold`, `GeneratedAtUtc`, `GetState<T>` / `SetState<T>` |
 
 - **Missing values:** return `null`/whitespace so the generator omits the tag/field.

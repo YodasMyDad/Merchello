@@ -42,7 +42,13 @@ flowchart LR
 1. Open any product under **Merchello → Catalog & Marketing → Products** (select the target variant if the product has multiple variants) and scroll to **Product Bundle & Kit Configuration**.
 2. Enable **This product is a Bundle / Kit** and choose **Pre-Packed** or **Explode Components**.
 3. Click **Select Component Products** to choose component variants from Merchello's built-in Product Picker modal (self and already-added variants are excluded automatically), then set **Qty**, optional **Optional** toggle, and optional **Price Adjustment** per row.
-4. Review the live **Component COGS** rollup and click **Save Bundle Configuration**.
+4. Review the live **Component COGS** rollup and click **Save Bundle Configuration**. The cost is explained below.
+
+### Bundle Cost
+
+- **Explode Components:** the cost is always the sum of the components that are not optional. When the cost of a component changes, in the product editor, an import or an AI proposal, every bundle that contains it gets the new cost in the same save, also bundles inside bundles. A cost that you type on such a bundle is replaced by the sum. A bundle with only optional components has no sum: saving the bundle sets its cost to 0, and a cost that you type after that is kept.
+- **Pre-Packed:** the bundle keeps its own cost, which you type in the product editor. Changes to its components do not affect it.
+- Orders keep the cost that they were placed with.
 
 ### Graph & Validation Rules
 
@@ -50,7 +56,7 @@ flowchart LR
 
 - Duplicate component IDs are deduplicated by summing quantities; entries with `Quantity <= 0` are dropped.
 - Direct self-inclusion (`ComponentProductId == productId`) and indirect cycles (`A -> B -> A`, checked via BFS) are rejected with clear validation messages.
-- Nested leaf resolution (`ResolveLeafComponentQuantitiesAsync`) tracks per-branch paths and caps expansion at `256` nodes.
+- Bundles can be nested up to `16` levels deep, with at most `2048` different **Explode Components** bundles in one bundle. Ordinary components do not count. A larger bundle is refused with an error, never cut short.
 
 ## Developer Usage (C# & Admin API)
 
