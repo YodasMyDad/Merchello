@@ -338,79 +338,74 @@ public class MerchelloMultiStoreService(
         CrudResult<MerchelloStore> result,
         CancellationToken ct)
     {
-        using (var scope = efCoreScopeProvider.CreateScope())
+        var ok = await SaveAsync("Saving store details", async db =>
         {
-            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
+            // All stores: choosing a default store also changes the old one. Two of these saves that each held their
+            // own store and then needed the other one would be a deadlock.
+            await StoreRowLock.LockAsync(db, _ => true, ct);
+            var store = await db.MerchelloStores.FirstOrDefaultAsync(s => s.Id == storeId, ct);
+            if (store == null)
             {
-                // All stores: choosing a default store also changes the old one. Two of these saves that each held their
-                // own store and then needed the other one would be a deadlock.
-                await StoreRowLock.LockAsync(db, _ => true, ct);
-                var store = await db.MerchelloStores.FirstOrDefaultAsync(s => s.Id == storeId, ct);
-                if (store == null)
-                {
-                    result.AddErrorMessage("Store not found.");
-                    return false;
-                }
-
-                var parameters = getTarget(store);
-                if (parameters == null)
-                {
-                    return false;
-                }
-
-                if (store.IsDefault && !parameters.IsActive)
-                {
-                    result.AddErrorMessage("The default store cannot be archived or deactivated.");
-                    return false;
-                }
-
-                store.DisplayName = parameters.DisplayName.Trim();
-                if (string.IsNullOrWhiteSpace(store.StoreName))
-                {
-                    store.StoreName = store.DisplayName;
-                }
-
-                store.IsActive = parameters.IsActive;
-                store.SortOrder = parameters.SortOrder;
-                if (parameters.StoreMode.HasValue)
-                {
-                    store.StoreMode = parameters.StoreMode.Value;
-                }
-
-                if (parameters.AllowedUserGroupKeys != null)
-                {
-                    store.AllowedUserGroupKeys = parameters.AllowedUserGroupKeys
-                        .Where(g => g != Guid.Empty)
-                        .Distinct()
-                        .ToList();
-                }
-
-                if (parameters.IsDefault && !store.IsDefault)
-                {
-                    var currentDefaults = await db.MerchelloStores
-                        .Where(s => s.IsDefault && s.Id != store.Id)
-                        .ToListAsync(ct);
-                    foreach (var prev in currentDefaults)
-                    {
-                        prev.IsDefault = false;
-                        prev.DateUpdatedUtc = DateTime.UtcNow;
-                    }
-
-                    store.IsDefault = true;
-                    store.IsActive = true;
-                }
-
-                store.DateUpdatedUtc = DateTime.UtcNow;
-                await db.SaveChangesAsync(ct);
-                return true;
-            });
-
-            if (!ok)
-            {
-                return result;
+                result.AddErrorMessage("Store not found.");
+                return false;
             }
 
-            scope.Complete();
+            var parameters = getTarget(store);
+            if (parameters == null)
+            {
+                return false;
+            }
+
+            if (store.IsDefault && !parameters.IsActive)
+            {
+                result.AddErrorMessage("The default store cannot be archived or deactivated.");
+                return false;
+            }
+
+            store.DisplayName = parameters.DisplayName.Trim();
+            if (string.IsNullOrWhiteSpace(store.StoreName))
+            {
+                store.StoreName = store.DisplayName;
+            }
+
+            store.IsActive = parameters.IsActive;
+            store.SortOrder = parameters.SortOrder;
+            if (parameters.StoreMode.HasValue)
+            {
+                store.StoreMode = parameters.StoreMode.Value;
+            }
+
+            if (parameters.AllowedUserGroupKeys != null)
+            {
+                store.AllowedUserGroupKeys = parameters.AllowedUserGroupKeys
+                    .Where(g => g != Guid.Empty)
+                    .Distinct()
+                    .ToList();
+            }
+
+            if (parameters.IsDefault && !store.IsDefault)
+            {
+                var currentDefaults = await db.MerchelloStores
+                    .Where(s => s.IsDefault && s.Id != store.Id)
+                    .ToListAsync(ct);
+                foreach (var prev in currentDefaults)
+                {
+                    prev.IsDefault = false;
+                    prev.DateUpdatedUtc = DateTime.UtcNow;
+                }
+
+                store.IsDefault = true;
+                store.IsActive = true;
+            }
+
+            store.DateUpdatedUtc = DateTime.UtcNow;
+            await db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
+
+        if (!ok)
+        {
+            return result;
         }
 
         await InvalidateStoreCachesAsync(storeId, ct);
@@ -466,75 +461,71 @@ public class MerchelloMultiStoreService(
         var result = new CrudResult<List<MerchelloStoreDomain>>();
         List<MerchelloStoreDomain> savedDomains = [];
 
-        using (var scope = efCoreScopeProvider.CreateScope())
+        var ok = await SaveAsync("Saving store domains", async db =>
         {
-            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
+            savedDomains = [];
+            await StoreRowLock.LockAsync(db, s => s.Id == storeId, ct);
+            var exists = await db.MerchelloStores.AnyAsync(s => s.Id == storeId, ct);
+            if (!exists)
             {
-                await StoreRowLock.LockAsync(db, s => s.Id == storeId, ct);
-                var exists = await db.MerchelloStores.AnyAsync(s => s.Id == storeId, ct);
-                if (!exists)
+                result.AddErrorMessage("Store not found.");
+                return false;
+            }
+
+            var validInputs = domains
+                .Where(d => d.UmbracoRootKey.HasValue ||
+                            !string.IsNullOrWhiteSpace(d.Hostname) ||
+                            !string.IsNullOrWhiteSpace(d.PathPrefix))
+                .ToList();
+
+            var otherStoreDomains = await db.MerchelloStoreDomains
+                .AsNoTracking()
+                .Where(d => d.StoreId != storeId)
+                .ToListAsync(ct);
+
+            var candidateEntities = new List<MerchelloStoreDomain>(validInputs.Count);
+            var hasPrimary = validInputs.Any(d => d.IsPrimary);
+            for (var i = 0; i < validInputs.Count; i++)
+            {
+                var input = validInputs[i];
+                var entity = storeFactory.CreateDomain(
+                    storeId,
+                    input.UmbracoRootKey,
+                    input.Hostname,
+                    input.PathPrefix,
+                    input.Culture,
+                    isPrimary: input.IsPrimary || (!hasPrimary && i == 0));
+
+                if (HasDomainConflict(otherStoreDomains, entity, out var conflictMessage))
                 {
-                    result.AddErrorMessage("Store not found.");
+                    result.AddErrorMessage(conflictMessage);
                     return false;
                 }
 
-                var validInputs = domains
-                    .Where(d => d.UmbracoRootKey.HasValue ||
-                                !string.IsNullOrWhiteSpace(d.Hostname) ||
-                                !string.IsNullOrWhiteSpace(d.PathPrefix))
-                    .ToList();
-
-                var otherStoreDomains = await db.MerchelloStoreDomains
-                    .AsNoTracking()
-                    .Where(d => d.StoreId != storeId)
-                    .ToListAsync(ct);
-
-                var candidateEntities = new List<MerchelloStoreDomain>(validInputs.Count);
-                var hasPrimary = validInputs.Any(d => d.IsPrimary);
-                for (var i = 0; i < validInputs.Count; i++)
-                {
-                    var input = validInputs[i];
-                    var entity = storeFactory.CreateDomain(
-                        storeId,
-                        input.UmbracoRootKey,
-                        input.Hostname,
-                        input.PathPrefix,
-                        input.Culture,
-                        isPrimary: input.IsPrimary || (!hasPrimary && i == 0));
-
-                    if (HasDomainConflict(otherStoreDomains, entity, out var conflictMessage))
-                    {
-                        result.AddErrorMessage(conflictMessage);
-                        return false;
-                    }
-
-                    candidateEntities.Add(entity);
-                }
-
-                var existing = await db.MerchelloStoreDomains
-                    .Where(d => d.StoreId == storeId)
-                    .ToListAsync(ct);
-                if (existing.Count > 0)
-                {
-                    db.MerchelloStoreDomains.RemoveRange(existing);
-                }
-
-                foreach (var entity in candidateEntities)
-                {
-                    db.MerchelloStoreDomains.Add(entity);
-                    savedDomains.Add(entity);
-                }
-
-                await db.SaveChangesAsync(ct);
-                return true;
-            });
-
-            if (!ok)
-            {
-                return result;
+                candidateEntities.Add(entity);
             }
 
-            scope.Complete();
+            var existing = await db.MerchelloStoreDomains
+                .Where(d => d.StoreId == storeId)
+                .ToListAsync(ct);
+            if (existing.Count > 0)
+            {
+                db.MerchelloStoreDomains.RemoveRange(existing);
+            }
+
+            foreach (var entity in candidateEntities)
+            {
+                db.MerchelloStoreDomains.Add(entity);
+                savedDomains.Add(entity);
+            }
+
+            await db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
+
+        if (!ok)
+        {
+            return result;
         }
 
         await InvalidateStoreCachesAsync(storeId, ct);
@@ -550,49 +541,44 @@ public class MerchelloMultiStoreService(
         var result = new CrudResult<List<MerchelloStoreDomain>>();
         List<MerchelloStoreDomain> domains = [];
 
-        using (var scope = efCoreScopeProvider.CreateScope())
+        var ok = await SaveAsync("Saving store domains", async db =>
         {
-            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
+            await StoreRowLock.LockAsync(db, s => s.Id == storeId, ct);
+            if (!await db.MerchelloStores.AnyAsync(s => s.Id == storeId, ct))
             {
-                await StoreRowLock.LockAsync(db, s => s.Id == storeId, ct);
-                if (!await db.MerchelloStores.AnyAsync(s => s.Id == storeId, ct))
-                {
-                    result.AddErrorMessage("Store not found.");
-                    return false;
-                }
-
-                var otherStoreDomains = await db.MerchelloStoreDomains
-                    .AsNoTracking()
-                    .Where(d => d.StoreId != storeId)
-                    .ToListAsync(ct);
-                domains = await db.MerchelloStoreDomains
-                    .Where(d => d.StoreId == storeId)
-                    .OrderBy(d => d.DateCreatedUtc)
-                    .ToListAsync(ct);
-
-                var before = domains.ToList();
-                if (!StoreDomainChanges.Apply(
-                        domains,
-                        parameters,
-                        storeFactory,
-                        domain => HasDomainConflict(otherStoreDomains, domain, out var message) ? message : null,
-                        result))
-                {
-                    return false;
-                }
-
-                db.MerchelloStoreDomains.RemoveRange(before.Except(domains));
-                db.MerchelloStoreDomains.AddRange(domains.Except(before));
-                await db.SaveChangesAsync(ct);
-                return true;
-            });
-
-            if (!ok)
-            {
-                return result;
+                result.AddErrorMessage("Store not found.");
+                return false;
             }
 
-            scope.Complete();
+            var otherStoreDomains = await db.MerchelloStoreDomains
+                .AsNoTracking()
+                .Where(d => d.StoreId != storeId)
+                .ToListAsync(ct);
+            domains = await db.MerchelloStoreDomains
+                .Where(d => d.StoreId == storeId)
+                .OrderBy(d => d.DateCreatedUtc)
+                .ToListAsync(ct);
+
+            var before = domains.ToList();
+            if (!StoreDomainChanges.Apply(
+                    domains,
+                    parameters,
+                    storeFactory,
+                    domain => HasDomainConflict(otherStoreDomains, domain, out var message) ? message : null,
+                    result))
+            {
+                return false;
+            }
+
+            db.MerchelloStoreDomains.RemoveRange(before.Except(domains));
+            db.MerchelloStoreDomains.AddRange(domains.Except(before));
+            await db.SaveChangesAsync(ct);
+            return true;
+        }, ct);
+
+        if (!ok)
+        {
+            return result;
         }
 
         await InvalidateStoreCachesAsync(storeId, ct);
@@ -697,7 +683,7 @@ public class MerchelloMultiStoreService(
             await db.SaveChangesAsync(ct);
             changedProductRootIds = [.. added, .. removed];
             return true;
-        });
+        }, ct);
 
         if (!ok)
         {
@@ -728,28 +714,49 @@ public class MerchelloMultiStoreService(
     }
 
     /// <summary>
-    /// Runs the save again when somebody else added or removed the same row at the same moment.
+    /// Runs the save again when a product, warehouse or store in it was added or removed at the same moment.
     /// </summary>
-    private async Task<bool> SaveAssignmentsAsync(Func<MerchelloDbContext, Task<bool>> saveAsync)
+    private async Task<bool> SaveAssignmentsAsync(Func<MerchelloDbContext, Task<bool>> saveAsync, CancellationToken ct)
     {
         for (var attempt = 1; ; attempt++)
         {
             try
             {
-                using var scope = efCoreScopeProvider.CreateScope();
-                var ok = await scope.ExecuteWriteWithContextAsync(saveAsync);
-                if (ok)
-                {
-                    scope.Complete();
-                }
-
-                return ok;
+                return await SaveAsync("Saving store assignments", saveAsync, ct);
             }
-            catch (DbUpdateException ex) when (attempt < MaxAssignmentAttempts)
+            catch (DbUpdateException ex) when (attempt < MaxAssignmentAttempts && !TransientDatabaseRetry.IsSqlServerDeadlock(ex))
             {
                 logger.LogWarning(ex, "Store assignments changed during a save. Trying again.");
             }
         }
+    }
+
+    /// <summary>
+    /// Saves in a transaction of its own, and does all of it again after a deadlock on SQL Server. Returns false, with
+    /// nothing saved, when <paramref name="saveAsync"/> does.
+    /// </summary>
+    /// <param name="saveAsync">
+    /// Can run more than once, so it reads everything it needs itself. It locks the stores (<see cref="StoreRowLock"/>)
+    /// before it writes.
+    /// </param>
+    private async Task<bool> SaveAsync(string operationName, Func<MerchelloDbContext, Task<bool>> saveAsync, CancellationToken ct)
+    {
+        var isSaved = false;
+        await TransientDatabaseRetry.ExecuteAsync(
+            async () =>
+            {
+                using var scope = efCoreScopeProvider.CreateScope();
+                isSaved = await scope.ExecuteWriteWithContextAsync(saveAsync);
+                if (isSaved)
+                {
+                    scope.Complete();
+                }
+            },
+            logger,
+            operationName,
+            ct,
+            retriesSqliteLocks: false);
+        return isSaved;
     }
 
     public async Task<CrudResult<bool>> AssignProductToStoreAsync(
@@ -767,9 +774,9 @@ public class MerchelloMultiStoreService(
         var inserted = false;
         try
         {
-            using var scope = efCoreScopeProvider.CreateScope();
-            inserted = await scope.ExecuteWriteWithContextAsync(async db =>
+            await SaveAsync("Assigning a product to a store", async db =>
             {
+                inserted = false;
                 var restrictCatalog = await db.MerchelloStores
                     .AsNoTracking()
                     .Where(s => s.Id == storeId)
@@ -778,25 +785,26 @@ public class MerchelloMultiStoreService(
 
                 if (restrictCatalog != true)
                 {
-                    return false;
+                    return true;
                 }
 
+                await StoreRowLock.LockAsync(db, s => s.Id == storeId, ct);
                 var alreadyExists = await db.MerchelloStoreProducts
                     .AsNoTracking()
                     .AnyAsync(sp => sp.StoreId == storeId && sp.ProductRootId == productRootId, ct);
 
                 if (alreadyExists)
                 {
-                    return false;
+                    return true;
                 }
 
                 db.MerchelloStoreProducts.Add(storeFactory.CreateStoreProduct(storeId, productRootId));
                 await db.SaveChangesAsync(ct);
+                inserted = true;
                 return true;
-            });
-            scope.Complete();
+            }, ct);
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex) when (!TransientDatabaseRetry.IsSqlServerDeadlock(ex))
         {
             // Concurrent assignment for the same (StoreId, ProductRootId) already succeeded
             inserted = false;
@@ -846,6 +854,8 @@ public class MerchelloMultiStoreService(
         var result = new CrudResult<bool>();
         var ok = await SaveAssignmentsAsync(async db =>
         {
+            // All stores, because which ones this changes is only known after reading
+            await StoreRowLock.LockAsync(db, _ => true, ct);
             var existing = await db.MerchelloStoreProducts
                 .Where(sp => sp.ProductRootId == productRootId)
                 .ToListAsync(ct);
@@ -867,7 +877,7 @@ public class MerchelloMultiStoreService(
             db.MerchelloStoreProducts.AddRange(added.Select(id => storeFactory.CreateStoreProduct(id, productRootId)));
             await db.SaveChangesAsync(ct);
             return true;
-        });
+        }, ct);
 
         if (!ok)
         {
@@ -970,7 +980,7 @@ public class MerchelloMultiStoreService(
 
             await db.SaveChangesAsync(ct);
             return true;
-        });
+        }, ct);
 
         if (!ok)
         {

@@ -23,11 +23,15 @@ internal static class TransientDatabaseRetry
     /// notifications and calls to other systems until afterwards. Do not use it inside another scope: a deadlock has
     /// already undone that one too.
     /// </param>
+    /// <param name="retriesSqliteLocks">
+    /// False when SQLite's own wait for a lock is long enough. Then only a SQL Server deadlock is tried again.
+    /// </param>
     internal static async Task ExecuteAsync(
         Func<Task> operation,
         ILogger logger,
         string operationName,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool retriesSqliteLocks = true)
     {
         for (var attempt = 1; ; attempt++)
         {
@@ -37,7 +41,8 @@ internal static class TransientDatabaseRetry
                 await operation();
                 return;
             }
-            catch (Exception ex) when (attempt < MaxAttempts && IsTransient(ex))
+            catch (Exception ex) when (
+                attempt < MaxAttempts && (retriesSqliteLocks ? IsTransient(ex) : IsSqlServerDeadlock(ex)))
             {
                 // A deadlock is over at once. A SQLite lock lasts as long as the other write.
                 var delay = IsSqlServerDeadlock(ex)

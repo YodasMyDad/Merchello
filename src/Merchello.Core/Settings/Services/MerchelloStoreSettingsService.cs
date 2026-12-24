@@ -893,7 +893,35 @@ public class MerchelloStoreSettingsService(
         }
     }
 
-    private async Task<MerchelloStore> ExecuteStoreWriteWithRetryAsync(
+    private Task<MerchelloStore> ExecuteStoreWriteWithRetryAsync(
+        string normalizedStoreKey,
+        Func<MerchelloDbContext, MerchelloStore, Task> mutateAsync,
+        CancellationToken ct) =>
+        RetryDeadlockAsync(() => ExecuteStoreWriteAsync(normalizedStoreKey, mutateAsync, ct), ct);
+
+    private Task<(MerchelloStore? Store, bool HasInvoices)> ExecuteStoreTupleWriteWithRetryAsync(
+        string normalizedStoreKey,
+        Func<MerchelloDbContext, MerchelloStore, Task<(MerchelloStore? Store, bool HasInvoices, bool ShouldSave)>> mutateAsync,
+        CancellationToken ct) =>
+        RetryDeadlockAsync(() => ExecuteStoreTupleWriteAsync(normalizedStoreKey, mutateAsync, ct), ct);
+
+    /// <summary>
+    /// Does the whole read and write again after a deadlock on SQL Server, so <paramref name="saveAsync"/> can run more
+    /// than once.
+    /// </summary>
+    private async Task<T> RetryDeadlockAsync<T>(Func<Task<T>> saveAsync, CancellationToken ct)
+    {
+        T saved = default!;
+        await TransientDatabaseRetry.ExecuteAsync(
+            async () => saved = await saveAsync(),
+            logger,
+            "Saving store settings",
+            ct,
+            retriesSqliteLocks: false);
+        return saved;
+    }
+
+    private async Task<MerchelloStore> ExecuteStoreWriteAsync(
         string normalizedStoreKey,
         Func<MerchelloDbContext, MerchelloStore, Task> mutateAsync,
         CancellationToken ct)
@@ -955,7 +983,7 @@ public class MerchelloStoreSettingsService(
         }
     }
 
-    private async Task<(MerchelloStore? Store, bool HasInvoices)> ExecuteStoreTupleWriteWithRetryAsync(
+    private async Task<(MerchelloStore? Store, bool HasInvoices)> ExecuteStoreTupleWriteAsync(
         string normalizedStoreKey,
         Func<MerchelloDbContext, MerchelloStore, Task<(MerchelloStore? Store, bool HasInvoices, bool ShouldSave)>> mutateAsync,
         CancellationToken ct)
