@@ -518,7 +518,7 @@ public class AuditBatchB33UpgradeHealthAndPermissionsTests : IClassFixture<Servi
         // Second run: only the pending group2 key is retried (no full re-sweep), then the pending key is cleared
         await handler.HandleAsync(new UmbracoApplicationStartedNotification(false), CancellationToken.None);
         storedValues.GetValueOrDefault(EnsureMerchelloPermissionsHandler.KeyValueKey).ShouldBe("true");
-        group2.Object.Permissions.Count(MerchelloPermissions.IsMerchelloPermission).ShouldBe(20);
+        group2.Object.Permissions.Count(MerchelloPermissions.IsMerchelloPermission).ShouldBe(MerchelloPermissions.All.Count);
         storedValues.GetValueOrDefault(EnsureMerchelloPermissionsHandler.PendingKeyValueKey).ShouldBeNullOrEmpty();
         userGroupService.Verify(s => s.GetAllAsync(It.IsAny<int>(), It.IsAny<int>()), Times.Once);
         userGroupService.Verify(s => s.UpdateAsync(group1.Object, It.IsAny<Guid>()), Times.Once);

@@ -260,7 +260,7 @@ Click any screenshot below to inspect it full-size.
 
 === ":material-package-variant-closed: Operations, B2B & Catalog"
 
-    Manage multi-warehouse fulfilment, Click & Collect local pickup, Returns & RMA, B2B Draft Orders & Quotes, Product Reviews (native + Reviews.io, Trustpilot, Feefo), Selling Plans & `$0` free trials, Scheduled Sales, Smart Collections, Back-in-Stock Waitlist, component-inventory Bundles, Gift Cards, Custom Statuses, printable PDFs, M2M Admin API Keys, Compliance Audit Trail, and granular **20-verb RBAC** right inside Umbraco.
+    Manage multi-warehouse fulfilment, Click & Collect local pickup, Returns & RMA, B2B Draft Orders & Quotes, Product Reviews (native + Reviews.io, Trustpilot, Feefo), Selling Plans & `$0` free trials, Scheduled Sales, Smart Collections, Back-in-Stock Waitlist, component-inventory Bundles, Gift Cards, Custom Statuses, printable PDFs, M2M Admin API Keys, Compliance Audit Trail, and granular **22-verb RBAC** right inside Umbraco.
 
     <div class="merch-gallery">
       <figure class="merch-shot">

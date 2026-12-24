@@ -5,6 +5,7 @@ using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Discounts.Services;
+using Merchello.Core.GiftCards.Services;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Parameters;
 using Merchello.Core.Notifications.Interfaces;
@@ -302,7 +303,7 @@ public class UnpaidInvoiceExpirationService(
                             Author = "System",
                             VisibleToCustomer = false,
                             Description = voidedGiftCards.Count > 0
-                                ? $"Automatically cancelled abandoned split-tender checkout invoice after {Math.Round(maxAge.TotalHours, 1):0.#} hour(s) without primary payment and restored gift card balance."
+                                ? $"Automatically cancelled abandoned split-tender checkout invoice after {Math.Round(maxAge.TotalHours, 1):0.#} hour(s) without primary payment. The amount paid with a gift card goes back to that card."
                                 : $"Automatically cancelled unpaid checkout invoice after {Math.Round(maxAge.TotalHours, 1):0.#} hour(s) without payment."
                         });
 
@@ -343,8 +344,9 @@ public class UnpaidInvoiceExpirationService(
                                     InvoiceId = candidateId,
                                     PaymentId = gcEntry.PaymentId,
                                     Description = "Automatic reversal on expired unpaid checkout invoice",
-                                    TransactionReference = $"gc-comp-{gcEntry.TxRef}",
-                                    PerformedBy = "System"
+                                    TransactionReference = GiftCardService.ReversalReferencePrefix + gcEntry.TxRef,
+                                    PerformedBy = "System",
+                                    IsReversal = true
                                 },
                                 CancellationToken.None);
 

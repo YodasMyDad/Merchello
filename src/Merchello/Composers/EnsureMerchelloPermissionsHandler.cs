@@ -31,13 +31,30 @@ public sealed class EnsureMerchelloPermissionsHandler(
     internal const string KeyValueKey = "Merchello.GranularPermissionsSeeded.v1";
     internal const string PendingKeyValueKey = KeyValueKey + ".Pending";
     internal const string KeyValueKeyV2 = "Merchello.GranularPermissionsSeeded.v2";
-    internal const string PendingKeyValueKeyV2 = KeyValueKeyV2 + ".Pending";
+    internal const string PendingKeyValueKeyV2 = KeyValueKeyV2 + MerchelloPermissionBackfill.PendingSuffix;
+    internal const string KeyValueKeyV3 = "Merchello.GranularPermissionsSeeded.v3";
+    internal const string PendingKeyValueKeyV3 = KeyValueKeyV3 + MerchelloPermissionBackfill.PendingSuffix;
     internal const string StepName = "EnsureMerchelloPermissions";
 
     private static readonly IReadOnlyList<string> V2Permissions =
     [
         MerchelloPermissions.Reviews.Read,
         MerchelloPermissions.Reviews.Write
+    ];
+
+    private static readonly IReadOnlyList<string> V3Permissions =
+    [
+        MerchelloPermissions.GiftCards.Manage,
+        MerchelloPermissions.GiftCards.ViewCodes
+    ];
+
+    /// <summary>
+    /// The verbs that later versions added. Each one runs once, so a verb an administrator takes away stays away.
+    /// </summary>
+    private static readonly IReadOnlyList<MerchelloPermissionBackfill> VersionedBackfills =
+    [
+        new("reviews", KeyValueKeyV2, V2Permissions, NeedsV2Backfill),
+        new("gift card", KeyValueKeyV3, V3Permissions, NeedsV3Backfill)
     ];
 
     public Task HandleAsync(UmbracoApplicationStartingNotification notification, CancellationToken cancellationToken)
@@ -75,21 +92,19 @@ public sealed class EnsureMerchelloPermissionsHandler(
                         if (string.Equals(keyValueService.GetValue(KeyValueKey), "true", StringComparison.OrdinalIgnoreCase))
                         {
                             await RetryPendingGroupsAsync();
-
-                            if (string.Equals(keyValueService.GetValue(KeyValueKeyV2), "true", StringComparison.OrdinalIgnoreCase))
+                            foreach (var backfill in VersionedBackfills)
                             {
-                                await RetryPendingV2GroupsAsync();
-                            }
-                            else
-                            {
-                                await RunV2BackfillAsync();
+                                await CreateRunner().RunAsync(backfill);
                             }
                         }
                         else
                         {
                             await RunV1BackfillAsync();
-                            // Fresh v1 sweep already grants MerchelloPermissions.All (which includes v2 verbs)
-                            keyValueService.SetValue(KeyValueKeyV2, "true");
+                            // The first sweep grants MerchelloPermissions.All, which includes every later verb.
+                            foreach (var backfill in VersionedBackfills)
+                            {
+                                keyValueService.SetValue(backfill.Key, "true");
+                            }
                         }
                     },
                     logger,
@@ -165,114 +180,6 @@ public sealed class EnsureMerchelloPermissionsHandler(
     }
 
     /// <summary>
-    /// One-time v2 backfill granting Merchello.Reviews.{Read,Write} to existing Merchello groups
-    /// that were seeded under v1 (or have Catalog/Customers/Settings permissions) without re-granting revoked verbs.
-    /// </summary>
-    private async Task RunV2BackfillAsync()
-    {
-        const int pageSize = 200;
-        var skip = 0;
-        long total;
-        var updatedCount = 0;
-        var failedGroupKeys = new List<Guid>();
-
-        do
-        {
-            var page = await userGroupService.GetAllAsync(skip, pageSize);
-            total = page.Total;
-            var items = page.Items.ToList();
-            if (items.Count == 0)
-            {
-                break;
-            }
-
-            foreach (var group in items)
-            {
-                if (!NeedsV2Backfill(group))
-                {
-                    continue;
-                }
-
-                if (await TryBackfillPermissionsAsync(group, V2Permissions))
-                {
-                    updatedCount++;
-                }
-                else
-                {
-                    failedGroupKeys.Add(group.Key);
-                }
-            }
-
-            skip += items.Count;
-        } while (skip < total);
-
-        if (failedGroupKeys.Count > 0)
-        {
-            keyValueService.SetValue(PendingKeyValueKeyV2, string.Join(',', failedGroupKeys));
-            logger.LogWarning(
-                "{FailedCount} user group update(s) failed during the Merchello v2 reviews permissions backfill; only those group(s) will be retried on next startup.",
-                failedGroupKeys.Count);
-        }
-
-        keyValueService.SetValue(KeyValueKeyV2, "true");
-
-        if (updatedCount > 0)
-        {
-            logger.LogInformation(
-                "Backfilled Merchello reviews permissions on {Count} existing user group(s).",
-                updatedCount);
-        }
-    }
-
-    private async Task RetryPendingV2GroupsAsync()
-    {
-        var pendingValue = keyValueService.GetValue(PendingKeyValueKeyV2);
-        if (string.IsNullOrWhiteSpace(pendingValue))
-        {
-            return;
-        }
-
-        var pendingKeys = pendingValue
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(value => Guid.TryParse(value, out var key) ? key : Guid.Empty)
-            .Where(key => key != Guid.Empty)
-            .Distinct()
-            .ToList();
-
-        var stillFailing = new List<Guid>();
-        var updatedCount = 0;
-        foreach (var groupKey in pendingKeys)
-        {
-            var group = await userGroupService.GetAsync(groupKey);
-            if (group == null || !NeedsV2Backfill(group))
-            {
-                continue;
-            }
-
-            if (await TryBackfillPermissionsAsync(group, V2Permissions))
-            {
-                updatedCount++;
-            }
-            else
-            {
-                stillFailing.Add(groupKey);
-            }
-        }
-
-        if (stillFailing.Count != pendingKeys.Count || pendingKeys.Count == 0)
-        {
-            keyValueService.SetValue(PendingKeyValueKeyV2, string.Join(',', stillFailing));
-        }
-
-        if (updatedCount > 0)
-        {
-            logger.LogInformation(
-                "Backfilled Merchello reviews permissions on {Count} previously failed user group(s).",
-                updatedCount);
-        }
-    }
-
-    /// <summary>
     /// Retries only the groups whose update failed during the one-time sweep. A group that was deleted, lost
     /// Merchello section access, or has been given any Merchello verb in the meantime is dropped untouched.
     /// </summary>
@@ -334,29 +241,14 @@ public sealed class EnsureMerchelloPermissionsHandler(
          group.Permissions.Contains(MerchelloPermissions.Settings.Write, StringComparer.OrdinalIgnoreCase)) &&
         V2Permissions.Any(p => !group.Permissions.Contains(p, StringComparer.OrdinalIgnoreCase));
 
+    // Until now Discounts.Write allowed all of this. Whether the group also has the section does not matter: a user can
+    // get the section from another group.
+    private static bool NeedsV3Backfill(IUserGroup group) =>
+        group.Permissions.Contains(MerchelloPermissions.Discounts.Write, StringComparer.OrdinalIgnoreCase) &&
+        V3Permissions.Any(p => !group.Permissions.Contains(p, StringComparer.OrdinalIgnoreCase));
+
     private Task<bool> TryBackfillAsync(IUserGroup group) =>
-        TryBackfillPermissionsAsync(group, MerchelloPermissions.All);
+        CreateRunner().TryAddPermissionsAsync(group, MerchelloPermissions.All);
 
-    private async Task<bool> TryBackfillPermissionsAsync(IUserGroup group, IReadOnlyList<string> permissions)
-    {
-        foreach (var permission in permissions)
-        {
-            group.Permissions.Add(permission);
-        }
-
-        using var _ = MerchelloUserGroupPrivilegeGuardHandler.BeginTrustedStartupScope();
-        var updateAttempt = await userGroupService.UpdateAsync(
-            group,
-            Umbraco.Cms.Core.Constants.Security.SuperUserKey);
-
-        if (!updateAttempt.Success)
-        {
-            logger.LogWarning(
-                "Failed to backfill Merchello granular permissions for user group '{GroupAlias}': {Status}",
-                group.Alias,
-                updateAttempt.Status);
-        }
-
-        return updateAttempt.Success;
-    }
+    private MerchelloPermissionBackfillRunner CreateRunner() => new(userGroupService, keyValueService, logger);
 }

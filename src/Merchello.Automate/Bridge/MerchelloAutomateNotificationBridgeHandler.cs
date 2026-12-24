@@ -9,6 +9,7 @@ using Merchello.Core.DigitalProducts.Services.Interfaces;
 using Merchello.Core.ExchangeRates.Notifications;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Fulfilment.Notifications;
+using Merchello.Core.GiftCards.Extensions;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.CheckoutNotifications;
 using Merchello.Core.Notifications.CustomerNotifications;
@@ -2456,5 +2457,5 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
     }
 
     private static string MaskGiftCardCode(string code) =>
-        string.IsNullOrEmpty(code) || code.Length <= 4 ? "****" : $"****-{code[^4..]}";
+        GiftCardCodeMask.Mask(code);
 }

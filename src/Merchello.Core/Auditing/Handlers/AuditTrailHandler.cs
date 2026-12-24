@@ -3,6 +3,7 @@ using Merchello.Core.Auditing.Models;
 using Merchello.Core.Auditing.Services.Interfaces;
 using Merchello.Core.Auditing.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.GiftCards.Extensions;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Base;
 using Merchello.Core.Notifications.CheckoutNotifications;
@@ -943,5 +944,5 @@ public class AuditTrailHandler(
     private static string ShortId(Guid id) => id.ToString("N")[..8];
 
     private static string MaskCode(string? code) =>
-        string.IsNullOrEmpty(code) || code.Length <= 4 ? "****" : $"****-{code[^4..]}";
+        GiftCardCodeMask.Mask(code);
 }

@@ -32,7 +32,7 @@ Merchello.Core/
   AddressLookup/    Address autocomplete providers (getAddress.io, Google Places)
   ApiKeys/          Scoped M2M Admin API keys (mk_live_*), salted HMAC hashing, IP CIDR allowlists
   Auditing/         Compliance Audit Trail (AuditTrailEntry, 55 domain notifications, CSV/JSON/PDF export, retention cleanup)
-  Authorization/    20 Merchello.* permissions, refund caps, RBAC policies
+  Authorization/    22 Merchello.* permissions, refund caps, RBAC policies
   BackInStock/      Back-in-Stock Waitlist subscriptions, FIFO restock alerts, RFC 8058 unsubscribe
   Caching/          ICacheService, MerchelloCacheRefresher, StoreCacheKeyHelper
   Checkout/         Basket, checkout session, price freezer, order grouping, Click & Collect, abandoned cart, custom uploads

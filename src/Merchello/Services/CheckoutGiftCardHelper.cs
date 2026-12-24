@@ -6,6 +6,7 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.GiftCards.Dtos;
 using Merchello.Core.GiftCards.Models;
+using Merchello.Core.GiftCards.Services;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Parameters;
 using Merchello.Core.Payments.Helpers;
@@ -556,7 +557,7 @@ internal static class CheckoutGiftCardHelper
                     continue;
                 }
 
-                var txRef = $"gc-chk-{invoice.Id:N}-{gc.GiftCardId:N}-{attemptId}";
+                var txRef = $"{GiftCardService.RedemptionReferencePrefix}{invoice.Id:N}-{gc.GiftCardId:N}-{attemptId}";
                 var redemption = await giftCardService.RedeemAsync(new RedeemGiftCardParameters
                 {
                     Code = gc.Code,
@@ -649,7 +650,7 @@ internal static class CheckoutGiftCardHelper
                             Reason = "Automatic split-tender reversal after primary payment failed",
                             IsManualVoid = true,
                             AllowCapturedGiftCardReversal = true
-                        }, ct);
+                        }, CancellationToken.None);
 
                         if (voidPayment.Success)
                         {
@@ -681,7 +682,8 @@ internal static class CheckoutGiftCardHelper
                     }
                 }
 
-                // 2. Credit the gift card balance back idempotently using attempt-scoped TransactionReference
+                // 2. Credit the gift card balance back idempotently using attempt-scoped TransactionReference. A card that
+                //    cannot take it leaves a note for staff, and the hourly gift card job repeats a credit that failed.
                 try
                 {
                     await giftCardService.RefundToGiftCardAsync(new RefundToGiftCardParameters
@@ -691,9 +693,10 @@ internal static class CheckoutGiftCardHelper
                         InvoiceId = invoiceId,
                         PaymentId = entry.PaymentId,
                         Description = "Automatic reversal after primary payment failed",
-                        TransactionReference = $"gc-comp-{entry.TransactionReference}",
-                        PerformedBy = "System"
-                    }, ct);
+                        TransactionReference = GiftCardService.ReversalReferencePrefix + entry.TransactionReference,
+                        PerformedBy = "System",
+                        IsReversal = true
+                    }, CancellationToken.None);
                 }
                 catch (Exception ex)
                 {
@@ -706,7 +709,7 @@ internal static class CheckoutGiftCardHelper
                         invoiceId);
                 }
             }
-        }, ct);
+        }, CancellationToken.None);
     }
 
     internal static async Task CompensateUnpaidInvoiceGiftCardPaymentsAsync(

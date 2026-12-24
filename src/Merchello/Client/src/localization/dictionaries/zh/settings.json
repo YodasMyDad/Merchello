@@ -1645,7 +1645,7 @@
     "step4ShortTitle": "视图",
     "step4Subtitle": "检查自定义结账/邮件覆盖、自定义服务商并完成升级。",
     "presetFullName": "完整 Merchello 访问权限（与 v1 一致）",
-    "presetFullDesc": "授予全部 18 项 Merchello 功能权限动词，匹配 v1 无限制行为。",
+    "presetFullDesc": "授予全部 22 项 Merchello 功能权限动词，匹配 v1 无限制行为。",
     "presetStoreManagerName": "商店经理",
     "presetStoreManagerDesc": "管理商品目录、订单、履约、折扣、客户，并查看报表/设置。",
     "presetCatalogEditorName": "目录与商品编辑",

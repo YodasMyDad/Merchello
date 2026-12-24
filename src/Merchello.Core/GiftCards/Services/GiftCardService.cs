@@ -1,6 +1,10 @@
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
+using Merchello.Core.Accounting.Services;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
+using Merchello.Core.GiftCards.Extensions;
 using Merchello.Core.GiftCards.Factories;
 using Merchello.Core.GiftCards.Models;
 using Merchello.Core.GiftCards.Services.Interfaces;
@@ -12,6 +16,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -19,7 +24,7 @@ using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.GiftCards.Services;
 
-public class GiftCardService(
+public partial class GiftCardService(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     GiftCardFactory giftCardFactory,
     ICurrencyService currencyService,
@@ -31,6 +36,11 @@ public class GiftCardService(
 {
     private const string GenericInvalidCardMessage = "Gift card code or PIN is invalid, expired, or has no remaining balance.";
     private const string PinLockoutMessage = "Too many failed PIN attempts. Please try again later.";
+    private const string CodeExistsMessage = "A gift card with this code already exists.";
+    private const int MaxCodeLength = 50;
+
+    // With the longest prefix. A shorter code does not show its last four characters.
+    private const int MinLengthToFindByLastFour = GiftCardCodeMask.MinSecretLength + 4;
     private static readonly ConcurrentDictionary<Guid, CardLockEntry> CardLocks = new();
     private static readonly GiftCardPinFailureTracker PinFailureTracker = new();
 
@@ -42,26 +52,7 @@ public class GiftCardService(
 
     public string GeneratePin() => giftCardFactory.GeneratePin();
 
-    public string MaskCode(string code)
-    {
-        var normalized = giftCardFactory.NormalizeCode(code);
-        if (normalized.Length <= 4)
-        {
-            return normalized;
-        }
-
-        var last4 = normalized[^4..];
-        var prefix = string.Empty;
-        var dashIdx = normalized.IndexOf('-');
-        if (dashIdx is >= 2 and <= 3 &&
-            normalized.Length > dashIdx + 5 &&
-            normalized[..dashIdx].All(char.IsAsciiLetter))
-        {
-            prefix = normalized[..(dashIdx + 1)];
-        }
-
-        return $"{prefix}****-{last4}";
-    }
+    public string MaskCode(string code) => GiftCardCodeMask.MaskWithPrefix(giftCardFactory.NormalizeCode(code));
 
     public async Task<bool> HasActiveGiftCardsAsync(CancellationToken cancellationToken = default)
     {
@@ -107,6 +98,13 @@ public class GiftCardService(
             ? giftCardFactory.NormalizeCode(parameters.CustomCode)
             : await GenerateUniqueCodeAsync(parameters.CodePrefix ?? "GC-", cancellationToken);
 
+        // The database would refuse it with a message that repeats the code.
+        if (code.Length > MaxCodeLength)
+        {
+            result.AddErrorMessage($"A gift card code can have at most {MaxCodeLength} characters.");
+            return result;
+        }
+
         var card = giftCardFactory.Create(parameters, code, plainPin);
         card.StoreId = storeContext?.GetStampStoreId();
         if (plainPin != null)
@@ -125,11 +123,20 @@ public class GiftCardService(
         // Remove transient plaintext PIN before DB persistence
         card.ExtendedData.Remove("_TransientPin");
 
-        try
+        var saved = false;
+
+        async Task SaveAsync()
         {
+            result.Messages.Clear();
             using var scope = efCoreScopeProvider.CreateScope();
-            var saved = await scope.ExecuteWriteWithContextAsync(async db =>
+            saved = await scope.ExecuteWriteWithContextAsync(async db =>
             {
+                if (parameters.IsStillWanted != null)
+                {
+                    await DeadlockPriority.YieldToOthersAsync(db, cancellationToken);
+                    await OrderRowLock.AcquireInvoiceAsync(db, card.SourceInvoiceId.GetValueOrDefault(), cancellationToken);
+                }
+
                 if (parameters.ReturnId.HasValue)
                 {
                     var existingReturnTx = await db.GiftCardTransactions
@@ -178,10 +185,17 @@ public class GiftCardService(
                     }
                 }
 
+                if (parameters.IsStillWanted != null && !await parameters.IsStillWanted(db, cancellationToken))
+                {
+                    result.AddWarningMessage("The gift card was not issued, because its order or payment changed.");
+                    return false;
+                }
+
+                await LockCodeAsync(db, card.Code, cancellationToken);
                 var exists = await ApplyStoreFilter(db.GiftCards).AnyAsync(g => g.Code == card.Code, cancellationToken);
                 if (exists)
                 {
-                    result.AddErrorMessage("A gift card with this code already exists.");
+                    result.AddErrorMessage(CodeExistsMessage);
                     return false;
                 }
 
@@ -209,12 +223,28 @@ public class GiftCardService(
                 return true;
             });
 
+            if (saved)
+            {
+                scope.Complete();
+            }
+        }
+
+        try
+        {
+            // A retry must not run inside the scope of a caller, so only a card that has none gets it.
+            if (parameters.IsStillWanted == null)
+            {
+                await SaveAsync();
+            }
+            else
+            {
+                await TransientDatabaseRetry.ExecuteAsync(SaveAsync, logger, "Issuing a purchased gift card", cancellationToken);
+            }
+
             if (!saved)
             {
                 return result;
             }
-
-            scope.Complete();
         }
         catch (DbUpdateException ex)
         {
@@ -283,8 +313,16 @@ public class GiftCardService(
                 }
             }
 
-            logger.LogWarning(ex, "Unique constraint conflict creating gift card {Code}", card.Code);
-            result.AddErrorMessage("A gift card with this code already exists.");
+            // The message of a duplicate repeats the code, and whoever reads a code can spend the card.
+            if (IsDuplicate(ex))
+            {
+                logger.LogWarning("Gift card {GiftCardId} was not created: its code is already used.", card.Id);
+                result.AddErrorMessage(CodeExistsMessage);
+                return result;
+            }
+
+            logger.LogError(ex, "Gift card {GiftCardId} could not be saved.", card.Id);
+            result.AddErrorMessage("The gift card could not be saved. Please try again.");
             return result;
         }
 
@@ -322,6 +360,12 @@ public class GiftCardService(
         if (parameters.InitialBalance <= 0m)
         {
             result.AddErrorMessage("Initial balance must be greater than zero.");
+            return result;
+        }
+
+        if (giftCardFactory.GenerateCode(parameters.CodePrefix ?? "GC-").Length > MaxCodeLength)
+        {
+            result.AddErrorMessage($"A gift card code can have at most {MaxCodeLength} characters. Use a shorter prefix.");
             return result;
         }
 
@@ -470,6 +514,16 @@ public class GiftCardService(
                             }
 
                             tracked.Status = tracked.CurrentBalance > 0m ? GiftCardStatus.Active : GiftCardStatus.Depleted;
+                            GiftCardDisputeSuspension.Clear(tracked);
+                            GiftCardRefundDecision.Write(
+                                tracked.ExtendedData,
+                                tracked.SourceInvoiceId is { } invoiceId
+                                    ? await db.Payments
+                                        .Where(p => p.InvoiceId == invoiceId)
+                                        .Where(PurchasedGiftCardRefunds.IsReturnedMoney)
+                                        .Select(p => p.Id)
+                                        .ToListAsync(cancellationToken)
+                                    : []);
                             tracked.ActivationDate ??= DateTime.UtcNow;
                             tracked.DateUpdated = DateTime.UtcNow;
                             tracked.ConcurrencyStamp = Guid.NewGuid().ToString("N");
@@ -546,7 +600,9 @@ public class GiftCardService(
                                 return null;
                             }
 
+                            // From now on somebody else than a dispute wants this card suspended.
                             tracked.Status = GiftCardStatus.Suspended;
+                            GiftCardDisputeSuspension.Clear(tracked);
                             tracked.DateUpdated = DateTime.UtcNow;
                             tracked.ConcurrencyStamp = Guid.NewGuid().ToString("N");
                             db.GiftCardTransactions.Add(giftCardFactory.CreateTransaction(
@@ -618,6 +674,7 @@ public class GiftCardService(
 
                             var previousBalance = tracked.CurrentBalance;
                             tracked.Status = GiftCardStatus.Cancelled;
+                            GiftCardDisputeSuspension.Clear(tracked);
                             tracked.CurrentBalance = 0m;
                             tracked.DateUpdated = DateTime.UtcNow;
                             tracked.ConcurrencyStamp = Guid.NewGuid().ToString("N");
@@ -980,9 +1037,14 @@ public class GiftCardService(
         return result;
     }
 
-    public async Task<CrudResult<GiftCard>> RefundToGiftCardAsync(
+    public Task<CrudResult<GiftCard>> RefundToGiftCardAsync(
         RefundToGiftCardParameters parameters,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        parameters.IsReversal ? ReverseRedemptionAsync(parameters, cancellationToken) : CreditAsync(parameters, cancellationToken);
+
+    private async Task<CrudResult<GiftCard>> CreditAsync(
+        RefundToGiftCardParameters parameters,
+        CancellationToken cancellationToken)
     {
         var result = new CrudResult<GiftCard>();
         if (parameters.Amount <= 0m)
@@ -1005,7 +1067,8 @@ public class GiftCardService(
                     {
                         var ok = await scope.ExecuteWriteWithContextAsync(async db =>
                         {
-                            var tracked = await ApplyStoreFilter(db.GiftCards).FirstOrDefaultAsync(g => g.Id == parameters.GiftCardId, cancellationToken);
+                            var tracked = await (parameters.IsReversal ? db.GiftCards : ApplyStoreFilter(db.GiftCards))
+                                .FirstOrDefaultAsync(g => g.Id == parameters.GiftCardId, cancellationToken);
                             if (tracked == null)
                             {
                                 result.AddErrorMessage("Gift card not found.");
@@ -1031,7 +1094,9 @@ public class GiftCardService(
                                 }
                             }
 
-                            if (tracked.Status is GiftCardStatus.Cancelled or GiftCardStatus.Suspended or GiftCardStatus.Expired)
+                            // Money that never paid for anything also goes back to a suspended card. The card stays suspended.
+                            if (tracked.Status is GiftCardStatus.Cancelled or GiftCardStatus.Expired ||
+                                (tracked.Status == GiftCardStatus.Suspended && !parameters.IsReversal))
                             {
                                 result.AddErrorMessage($"Cannot refund to a {tracked.Status.ToString().ToLowerInvariant()} gift card.");
                                 return false;
@@ -1357,7 +1422,12 @@ public class GiftCardService(
                 .OrderByDescending(g => g.DateCreated)
                 .ToListAsync(cancellationToken));
         scope.Complete();
-        return cards;
+
+        // SQL Server compares text by its collation, where straße is strasse. That can be the address of somebody else.
+        return cards
+            .Where(g => g.IssuedToCustomerId == customerId ||
+                        string.Equals(g.RecipientEmail?.Trim(), normalizedEmail, StringComparison.OrdinalIgnoreCase))
+            .ToList();
     }
 
     public async Task<List<GiftCard>> GetAvailableStoreCreditForCustomerAsync(
@@ -1439,6 +1509,12 @@ public class GiftCardService(
             if (!string.IsNullOrWhiteSpace(parameters.Search))
             {
                 var term = parameters.Search.Trim().ToLowerInvariant();
+
+                // The whole code, or its last four characters as staff see them ("****-1234"). Any other part would let
+                // somebody who sees masked codes find the rest one character at a time.
+                var code = giftCardFactory.NormalizeCode(parameters.Search);
+                var lastFour = code[(code.LastIndexOf('*') + 1)..].TrimStart('-');
+                lastFour = lastFour.Length == 4 ? lastFour : null;
                 if (parameters.ExcludeSensitiveCodeSearch)
                 {
                     if (parameters.CanSearchCustomerEmail)
@@ -1456,7 +1532,7 @@ public class GiftCardService(
                 else if (parameters.CanSearchCustomerEmail)
                 {
                     query = query.Where(g =>
-                        g.Code.ToLower().Contains(term) ||
+                        g.Code == code || (lastFour != null && g.Code.Length >= MinLengthToFindByLastFour && g.Code.EndsWith(lastFour)) ||
                         (g.RecipientEmail != null && g.RecipientEmail.ToLower().Contains(term)) ||
                         (g.RecipientName != null && g.RecipientName.ToLower().Contains(term)) ||
                         (g.BatchNumber != null && g.BatchNumber.ToLower().Contains(term)));
@@ -1464,7 +1540,7 @@ public class GiftCardService(
                 else
                 {
                     query = query.Where(g =>
-                        g.Code.ToLower().Contains(term) ||
+                        g.Code == code || (lastFour != null && g.Code.Length >= MinLengthToFindByLastFour && g.Code.EndsWith(lastFour)) ||
                         (g.BatchNumber != null && g.BatchNumber.ToLower().Contains(term)));
                 }
             }
@@ -1772,6 +1848,35 @@ public class GiftCardService(
         }
 
         return expiredCards.Count;
+    }
+
+    /// <summary>
+    /// Lets one server at a time save this code, so that the check before it is right. Without it the second one gets a
+    /// database error that EF Core logs with the code in it. On SQLite the write scope does this.
+    /// </summary>
+    private static async Task LockCodeAsync(MerchelloDbContext db, string code, CancellationToken cancellationToken)
+    {
+        if (OrderRowLock.IsSqlServer(db))
+        {
+            var resource = $"merchello:gift-card:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(code)))}";
+            await db.Database.ExecuteSqlAsync(
+                $"EXEC sp_getapplock @Resource = {resource}, @LockMode = 'Exclusive', @LockOwner = 'Transaction'",
+                cancellationToken);
+        }
+    }
+
+    private static bool IsDuplicate(DbUpdateException exception)
+    {
+        for (Exception? current = exception; current != null; current = current.InnerException)
+        {
+            if (current is SqlException { Number: 2601 or 2627 } ||
+                current.Message.Contains("UNIQUE constraint failed", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private IQueryable<GiftCard> ApplyStoreFilter(IQueryable<GiftCard> query) =>

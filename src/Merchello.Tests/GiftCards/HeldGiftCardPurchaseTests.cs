@@ -1,6 +1,8 @@
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
+using Merchello.Core.GiftCards.Services.Interfaces;
+using Merchello.Core.GiftCards.Services.Parameters;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Tests.TestInfrastructure;
@@ -52,6 +54,44 @@ public class HeldGiftCardPurchaseTests : IClassFixture<ServiceTestFixture>
         (await CountGiftCardsAsync(held)).ShouldBe(2);
     }
 
+    /// <summary>
+    /// The hold note tells staff to refund an item that is out of stock and to release the rest. The jacket costs as
+    /// much as one card, so staff say that the refund was for the jacket.
+    /// </summary>
+    [Fact]
+    public async Task APartRefundBeforeTheRelease_NoCardIsLost()
+    {
+        var (late, _) = await SeedAsync(jacketPrice: 50m);
+        await PayAsync(late, "pi_late");
+        Guid paymentId;
+        await using (var db = _fixture.CreateDbContext())
+        {
+            paymentId = await db.Payments.Where(p => p.InvoiceId == late.Id).Select(p => p.Id).SingleAsync();
+        }
+
+        (await _fixture.GetService<IPaymentService>().RecordManualRefundAsync(new RecordManualRefundParameters
+        {
+            PaymentId = paymentId,
+            Amount = 50m,
+            Reason = "Jacket out of stock"
+        })).Success.ShouldBeTrue();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        await ChangeStatusAsync(late, OrderStatus.ReadyToFulfill);
+
+        (await CountGiftCardsAsync(late)).ShouldBe(1);
+        var purchased = _fixture.GetService<IPurchasedGiftCardService>();
+        var waiting = (await purchased.GetWaitingAsync(late.Id)).ShouldHaveSingleItem();
+        await purchased.IssueWaitingAsync(new IssueWaitingGiftCardParameters
+        {
+            InvoiceId = late.Id,
+            LineItemId = waiting.LineItemId,
+            IssuanceIndex = waiting.IssuanceIndex,
+            PerformedBy = "sam@example.com"
+        });
+        (await CountGiftCardsAsync(late)).ShouldBe(2);
+    }
+
     [Fact]
     public async Task AHeldOrderThatStaffCancel_NeverIssuesItsGiftCards()
     {
@@ -76,7 +116,7 @@ public class HeldGiftCardPurchaseTests : IClassFixture<ServiceTestFixture>
         (await CountGiftCardsAsync(newer)).ShouldBe(2);
     }
 
-    private async Task<(Invoice Late, Invoice Newer)> SeedAsync()
+    private async Task<(Invoice Late, Invoice Newer)> SeedAsync(decimal jacketPrice = 0m)
     {
         var builder = _fixture.CreateDataBuilder();
         var warehouse = builder.CreateWarehouse("Main", "GB");
@@ -86,10 +126,15 @@ public class HeldGiftCardPurchaseTests : IClassFixture<ServiceTestFixture>
 
         Invoice Create(OrderStatus status)
         {
-            var invoice = builder.CreateInvoice(customer.Email, 100m, customer);
+            var invoice = builder.CreateInvoice(customer.Email, 100m + jacketPrice, customer);
             invoice.BasketId = basketId;
             var order = builder.CreateOrder(invoice, warehouse, option, status);
             builder.CreateLineItem(order, null, name: "Gift card", quantity: 2, amount: 50m, taxRate: 0m).LineItemType = LineItemType.GiftCard;
+            if (jacketPrice > 0m)
+            {
+                builder.CreateLineItem(order, null, name: "Jacket", quantity: 1, amount: jacketPrice, taxRate: 0m);
+            }
+
             return invoice;
         }
 

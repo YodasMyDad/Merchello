@@ -1,6 +1,7 @@
 using Merchello.AI.Constants;
 using Merchello.AI.Security;
 using Merchello.Core.Authorization;
+using Merchello.Core.GiftCards.Extensions;
 using Merchello.Core.GiftCards.Models;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Parameters;
@@ -80,7 +81,7 @@ public sealed class SearchGiftCardsTool(
             items = result.Items.Select(c => new
             {
                 giftCardId = c.Id,
-                maskedCode = string.IsNullOrEmpty(c.Code) || c.Code.Length <= 4 ? "****" : $"****-{c.Code[^4..]}",
+                maskedCode = GiftCardCodeMask.Mask(c.Code),
                 status = c.Status.ToString(),
                 cardType = c.CardType.ToString(),
                 initialBalance = c.InitialBalance,

@@ -1,5 +1,6 @@
 using Merchello.Composers;
 using Merchello.Core.Accounting.Handlers;
+using Merchello.Core.ApiKeys.Handlers;
 using Merchello.Core.Auditing.Handlers;
 using Merchello.Core.Caching.Handlers;
 using Merchello.Core.Caching.Refreshers;
@@ -270,6 +271,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, GiftCardPurchaseFulfilmentHandler>();
         builder.AddNotificationAsyncHandler<PaymentRefundedNotification, GiftCardRefundClawbackHandler>();
         builder.AddNotificationAsyncHandler<InvoiceCancelledNotification, GiftCardRefundClawbackHandler>();
+        builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, GiftCardRefundClawbackHandler>();
         builder.AddNotificationAsyncHandler<PaymentDisputeOpenedNotification, GiftCardRefundClawbackHandler>();
         builder.AddNotificationAsyncHandler<PaymentDisputeResolvedNotification, GiftCardRefundClawbackHandler>();
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, DraftOrderCheckoutCompletionHandler>();
@@ -440,6 +442,8 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartingNotification, EnsureAdminSectionAccessHandler>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartingNotification, EnsureMerchelloPermissionsHandler>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartingNotification, RunMerchMigration>();
+        builder.AddNotificationAsyncHandler<UmbracoApplicationStartingNotification, EnsureApiKeyGiftCardPermissionsHandler>();
+        builder.AddNotificationAsyncHandler<UmbracoApplicationStartingNotification, EnsureMcpGiftCardPermissionsHandler>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartingNotification, EnsureBuiltInPaymentProvidersHandler>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartingNotification, EnsureDefaultReturnReasonsHandler>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartingNotification, EnsureProductVendorAndTagsBackfillHandler>();
@@ -450,6 +454,8 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureAdminSectionAccessHandler>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureMerchelloPermissionsHandler>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, RunMerchMigration>();
+        builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureApiKeyGiftCardPermissionsHandler>();
+        builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureMcpGiftCardPermissionsHandler>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureBuiltInPaymentProvidersHandler>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureDefaultReturnReasonsHandler>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureProductVendorAndTagsBackfillHandler>();

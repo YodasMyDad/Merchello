@@ -87,7 +87,7 @@
     "apiKeyDistinctionBody": "Keys and OAuth grants managed here authorize AI assistants (Claude, ChatGPT, Cursor, VS Code) to read store context and stage reviewable proposals over /merchello/mcp. For server-to-server REST API automation (ERP, headless jobs, webhooks), manage M2M keys in"
   },
   "merchelloUpgrade": {
-    "presetFullDesc": "Grants all 18 Merchello capability verbs matching unrestricted v1 behavior.",
+    "presetFullDesc": "Grants all 22 Merchello capability verbs matching unrestricted v1 behavior.",
     "presetStoreManagerDesc": "Manage catalog, orders, fulfillment, discounts, customers, and view reports/settings.",
     "presetCatalogEditorName": "Catalog & Merchandising Editor",
     "presetOrderFulfilmentName": "Order Fulfillment",

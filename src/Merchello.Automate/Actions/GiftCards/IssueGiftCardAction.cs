@@ -3,6 +3,7 @@ using Merchello.Automate.Bridge;
 using Merchello.Automate.Configuration;
 using Merchello.Automate.Security;
 using Merchello.Core.Authorization;
+using Merchello.Core.GiftCards.Extensions;
 using Merchello.Core.GiftCards.Models;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Parameters;
@@ -18,7 +19,7 @@ namespace Merchello.Automate.Actions.GiftCards;
     Group = MerchelloAutomateConstants.Group,
     Icon = "icon-gift",
     RequiredSections = [Merchello.Core.Constants.Sections.Merchello])]
-[MerchelloRequiredPermission(MerchelloPermissions.Discounts.Write)]
+[MerchelloRequiredPermission(MerchelloPermissions.GiftCards.Manage)]
 public sealed class IssueGiftCardAction(
     ActionInfrastructure infrastructure,
     IServiceScopeFactory serviceScopeFactory)
@@ -68,7 +69,7 @@ public sealed class IssueGiftCardAction(
             LogWarnings(context, result);
 
             var card = result.ResultObject;
-            var masked = string.IsNullOrEmpty(card.Code) || card.Code.Length <= 4 ? "****" : $"****-{card.Code[^4..]}";
+            var masked = GiftCardCodeMask.Mask(card.Code);
             context.LogInfo($"Issued gift card {card.Id} ({masked}) for {card.InitialBalance} {card.CurrencyCode}.");
 
             return Success(new IssueGiftCardActionOutput

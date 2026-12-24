@@ -475,7 +475,14 @@ public class CustomerAccountApiController(
             return Unauthorized(new { error = "Sign in required." });
         }
 
-        var cards = await customerAccountService.GetGiftCardsAsync(customer.Id, customer.Email, ct);
+        // Anybody can register somebody else's address. Cards that were sent to an address are only shown to a member
+        // who proved that it is theirs. Cards that were issued to the customer are always shown.
+        var member = await memberManager.GetCurrentMemberAsync();
+        var provenEmail = member is { EmailConfirmed: true } &&
+                          string.Equals(member.Email, customer.Email, StringComparison.OrdinalIgnoreCase)
+            ? customer.Email
+            : string.Empty;
+        var cards = await customerAccountService.GetGiftCardsAsync(customer.Id, provenEmail, ct);
         return Ok(cards);
     }
 

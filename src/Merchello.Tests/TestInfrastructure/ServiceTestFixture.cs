@@ -421,6 +421,7 @@ public class ServiceTestFixture : IDisposable
         RegisterNotificationHandler<PaymentPostPurchaseHandler>(services);
         RegisterNotificationHandler<PostPurchaseChargeFailedHandler>(services);
         RegisterNotificationHandler<GiftCardPurchaseFulfilmentHandler>(services);
+        RegisterNotificationHandler<GiftCardRefundClawbackHandler>(services);
         RegisterNotificationHandler<BackorderPromotionHandler>(services);
         RegisterNotificationHandler<SmartCollectionSyncNotificationHandler>(services);
         RegisterNotificationHandler<ProductUrlHistoryNotificationHandler>(services);
@@ -662,6 +663,7 @@ public class ServiceTestFixture : IDisposable
         services.AddScoped<IBuyXGetYCalculator, BuyXGetYCalculator>();
         services.AddScoped<IPriceAdjusterPipeline, PriceAdjusterPipeline>();
         services.AddScoped<IGiftCardService, GiftCardService>();
+        services.AddScoped<IPurchasedGiftCardService, PurchasedGiftCardService>();
         services.AddSingleton<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(
             new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider());
         services.AddSingleton<BackInStockSubscriptionFactory>();

@@ -65,6 +65,11 @@ public static class McpProposalAccessHelper
                 (auth.HasScope(McpScopes.DiscountsRead) || auth.HasScope(McpScopes.DiscountsStage)) &&
                 (auth.HasPermission(MerchelloPermissions.Discounts.Read) || auth.HasPermission(MerchelloPermissions.Discounts.Write)),
 
+            // The gift card tools are in the orders scopes
+            MerchelloPermissions.GiftCards.Manage =>
+                (auth.HasScope(McpScopes.OrdersRead) || auth.HasScope(McpScopes.OrdersStage)) &&
+                auth.HasPermission(MerchelloPermissions.GiftCards.Manage),
+
             MerchelloPermissions.Providers.Manage =>
                 (auth.HasScope(McpScopes.ProvidersRead) || auth.HasScope(McpScopes.ProvidersStage)) &&
                 (auth.HasPermission(MerchelloPermissions.Providers.Manage) || auth.HasPermission(MerchelloPermissions.Settings.Read)),

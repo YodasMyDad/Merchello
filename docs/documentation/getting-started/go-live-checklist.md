@@ -61,7 +61,7 @@ description: Pre-launch production checklist for Merchello stores covering curre
 
 ## 6. Backoffice Permissions, Refund Caps & Health Checks
 
-- [ ] **Grant `Merchello.Section`, all 20 granular verbs & Refund Caps to non-Admin groups** under **Users → User Groups** (otherwise `/umbraco/api/v1/*` returns `403 Forbidden`), including `Merchello.Reviews.Read` / `Merchello.Reviews.Write` and appropriate store-currency **Refund Caps** ([Permissions & Roles](../store-configuration/permissions-and-rbac.md)).
+- [ ] **Grant `Merchello.Section`, all 22 granular verbs & Refund Caps to non-Admin groups** under **Users → User Groups** (otherwise `/umbraco/api/v1/*` returns `403 Forbidden`), including `Merchello.Reviews.Read` / `Merchello.Reviews.Write` and appropriate store-currency **Refund Caps** ([Permissions & Roles](../store-configuration/permissions-and-rbac.md)).
 - [ ] **Run all 6 Health Checks** under **Merchello → Health Checks** (`store-configuration-readiness`, `v1-upgrade-readiness`, `products-missing-warehouses`, `unpublished-products`, `products-missing-images`, `option-values-missing-media`) and resolve all errors/warnings.
 - [ ] **Run a live smoke test:** Place one low-value real order, verify the payment webhook marks the invoice **Paid**, confirm receipt & email delivery, then issue a refund and check logs for zero warnings/errors.
 

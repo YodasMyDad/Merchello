@@ -363,8 +363,11 @@ public class McpProposalService(
             return McpProposalExecutionResult.Fail(400, "unsupported_action", $"No handler registered for '{proposal.ActionKind}'.");
         }
 
-        // Layer 8: Live Backoffice RBAC re-check for EVERY required permission, Administrator & Global-Resource scope
-        var requiredPermissions = DeserializeStringList(proposal.RequiredPermissionsJson);
+        // Layer 8: Live Backoffice RBAC re-check for EVERY required permission, Administrator & Global-Resource scope.
+        // A proposal staged before an upgrade does not have the permissions that its action needs since then.
+        var requiredPermissions = DeserializeStringList(proposal.RequiredPermissionsJson)
+            .Union(handler.RequiredPermissions, StringComparer.OrdinalIgnoreCase)
+            .ToList();
         if (!permissionEvaluator.HasSectionAccess(currentUser) ||
             (requiredPermissions.Count > 0 && !permissionEvaluator.HasAllPermissions(currentUser, requiredPermissions)))
         {

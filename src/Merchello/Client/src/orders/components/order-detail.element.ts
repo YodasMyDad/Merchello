@@ -67,6 +67,7 @@ import "@orders/components/payment-panel.element.js";
 
 // Import the hold panel component
 import "@orders/components/order-hold-panel.element.js";
+import "@orders/components/waiting-gift-cards-panel.element.js";
 
 // Import the payment link panel component
 import "@orders/components/payment-link-panel.element.js";
@@ -2734,6 +2735,16 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
             </div>
           </div>
         ` : nothing}
+
+        ${this.#permissions.has(MERCHELLO_PERMISSIONS.giftCardsManage)
+          ? html`
+              <merchello-waiting-gift-cards-panel
+                invoiceId=${order.id}
+                .refreshTrigger=${this._refreshTrigger}
+                @gift-card-issued=${this._handleActionCompleted}
+              ></merchello-waiting-gift-cards-panel>
+            `
+          : nothing}
 
         <!-- Main Content -->
         <div class="order-content">

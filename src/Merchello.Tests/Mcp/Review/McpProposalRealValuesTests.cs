@@ -102,6 +102,7 @@ public class McpProposalRealValuesTests(MerchelloHttpFixture site)
         await _host.SeedAsync(d =>
         {
             var w = d.CreateWarehouse($"W {Guid.NewGuid():N}"[..20], "GB");
+            d.CreateShippingOption("Standard", w);
             var r = d.CreateProductRoot($"R {Guid.NewGuid():N}"[..20]);
             var p = d.CreateProduct("Only", r, 19.99m);
             p.Sku = Guid.NewGuid().ToString("N")[..12];

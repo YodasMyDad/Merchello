@@ -198,12 +198,20 @@ public class AuditBatchB07GiftCardSecurityAndSplitTenderTests : IClassFixture<Se
             storeContext: storeContext);
 
         var fulfilmentHandler = new GiftCardPurchaseFulfilmentHandler(
-            _fixture.GetService<IInvoiceService>(),
-            _fixture.GetService<IPaymentService>(),
-            giftCardService,
+            null,
+            null,
+            null,
             NullLogger<GiftCardPurchaseFulfilmentHandler>.Instance,
             storeContext,
-            multiStoreMock.Object);
+            multiStoreMock.Object,
+            new PurchasedGiftCardService(
+                scopeProvider,
+                _fixture.GetService<IPaymentService>(),
+                _fixture.GetService<ICurrencyService>(),
+                giftCardService,
+                NullLogger<PurchasedGiftCardService>.Instance,
+                storeContext,
+                multiStoreMock.Object));
 
         // 1. Mint while a competing node issues slot 0 mid-fulfilment, all under All-Stores scope
         using (storeContext.BeginAllStoresScope())

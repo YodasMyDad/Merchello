@@ -1645,7 +1645,7 @@
     "step4ShortTitle": "Views",
     "step4Subtitle": "Review custom checkout/email overrides, custom providers, and finish upgrading.",
     "presetFullName": "Full Merchello Access (v1 Parity)",
-    "presetFullDesc": "Grants all 18 Merchello capability verbs matching unrestricted v1 behaviour.",
+    "presetFullDesc": "Grants all 22 Merchello capability verbs matching unrestricted v1 behaviour.",
     "presetStoreManagerName": "Store Manager",
     "presetStoreManagerDesc": "Manage catalogue, orders, fulfilment, discounts, customers, and view reports/settings.",
     "presetCatalogEditorName": "Catalogue & Merchandising Editor",

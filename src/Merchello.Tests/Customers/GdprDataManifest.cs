@@ -307,7 +307,7 @@ internal static class GdprDataManifest
          "SubscriptionRecurringUnitAmount SubscriptionSellingPlanDiscountType SubscriptionSellingPlanDiscountValue SubscriptionSellingPlanId " +
          "SubscriptionSellingPlanName SubscriptionTrialDays SubscriptionStripePriceId SubscriptionPayPalPlanId SubscriptionBraintreePlanId",
             "The plan that was sold, on the order line."),
-        ("ExpiryWarningSentUtc _TransientPin _TransientReturnId", "On a gift card, whose ExtendedData is emptied. The last two are never saved."),
+        ("DecidedRefunds ExpiryWarningSentUtc SuspendedByDisputes _TransientPin _TransientReturnId", "On a gift card, whose ExtendedData is emptied. The last two are never saved."),
         ("Merchello:AllowedWarehouseIds Merchello:FulfillmentMode Merchello:SelectedPickupWarehouseId", "Passed along while delivery options are worked out, never saved."),
         ("bin country email fingerprint funding payerId sourceDescription uniqueNumberIdentifier username venmoUserId " +
          "merchello:storeScopeStamped merchello:supersededProviderMethodIds",

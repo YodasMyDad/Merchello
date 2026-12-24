@@ -400,7 +400,9 @@ public class CheckoutMemberService(
             };
         }
 
-        // Reset the password
+        // The link was sent to this address, so whoever has it can read the mail there. Saved together with the password,
+        // and not at all when the link is not valid.
+        member.EmailConfirmed = true;
         var resetResult = await memberManager.ResetPasswordAsync(member, parameters.Token, parameters.NewPassword);
 
         if (!resetResult.Succeeded)

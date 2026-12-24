@@ -1,5 +1,5 @@
 ---
-description: Configure granular role-based access control (RBAC) for Merchello in Umbraco User Groups, including 20 capability permissions, store-currency refund caps, global resource authorization, M2M Admin API keys, rollout modes, and zero-breaking-change upgrades.
+description: Configure granular role-based access control (RBAC) for Merchello in Umbraco User Groups, including 22 capability permissions, store-currency refund caps, global resource authorization, M2M Admin API keys, rollout modes, and zero-breaking-change upgrades.
 ---
 
 # Permissions & Roles (RBAC)
@@ -29,7 +29,7 @@ Configure permissions under **Users → User Groups → [Group] → Merchello pe
 
 ![Umbraco User Group Granular Merchello Permissions and Refund Cap](../assets/screenshots/backoffice-rbac-permissions.png){ loading=lazy }
 
-<figcaption><strong>Native Umbraco User Group Integration:</strong> Toggle any of the 20 granular <code>Merchello.*</code> capability verbs and configure a store-currency <strong>Refund Cap</strong> directly inside Umbraco's User Group editor.</figcaption>
+<figcaption><strong>Native Umbraco User Group Integration:</strong> Toggle any of the 22 granular <code>Merchello.*</code> capability verbs and configure a store-currency <strong>Refund Cap</strong> directly inside Umbraco's User Group editor.</figcaption>
 </figure>
 
 | Category | Permission Verb | Label | Capabilities |
@@ -42,8 +42,10 @@ Configure permissions under **Users → User Groups → [Group] → Merchello pe
 | **Orders & Fulfilment** | `Merchello.Orders.Fulfil` | Fulfil Orders & Shipments | Create, update, release (`ExplicitRelease`), and delete shipments and 3PL fulfilment submissions |
 | **Orders & Fulfilment** | `Merchello.Orders.Delete` | Cancel & Delete Orders | Cancel invoices and delete draft or test orders |
 | **Refunds** | `Merchello.Payments.Refund` | Process Refunds | Preview and issue provider or manual refunds (subject to any configured `MerchelloRefundCap`) |
-| **Discounts & Merchandising** | `Merchello.Discounts.Read` | View Discounts & Upsells | View promotional discounts, voucher codes, and upsell rules |
+| **Discounts & Merchandising** | `Merchello.Discounts.Read` | View Discounts & Upsells | View promotional discounts, voucher codes, upsell rules, and gift cards with masked codes |
 | **Discounts & Merchandising** | `Merchello.Discounts.Write` | Manage Discounts & Upsells | Create, edit, activate, and delete discounts and upsell rules |
+| **Discounts & Merchandising** | `Merchello.GiftCards.Manage` | Manage Gift Cards | Issue, bulk generate, activate, suspend, cancel, reload, and adjust gift cards. Needs `Merchello.Discounts.Read` to open the page |
+| **Discounts & Merchandising** | `Merchello.GiftCards.ViewCodes` | Reveal Gift Card Codes | Show the full code of a gift card. Each time is recorded in the [audit trail](audit-trail.md) |
 | **Customers & Privacy** | `Merchello.Customers.Read` | View Customers | View customer profiles, saved addresses, segments, and GDPR privacy summaries |
 | **Customers & Privacy** | `Merchello.Customers.Write` | Manage Customers & Merge | Create, edit, segment, merge customers, and send account activation invites |
 | **Customers & Privacy** | `Merchello.Customers.Export` | Export Customer PII & DSAR | Download GDPR DSAR packages, customer PDF statements, customer CSV exports, order CSV exports (`OrdersExport`), and audit trail exports (`AuditExport`) |
@@ -98,13 +100,16 @@ Bound from `Merchello:Authorization` in `appsettings.json` to [`MerchelloAuthori
 | Setting | Default | Description |
 | --- | --- | --- |
 | `EnforcementMode` | `"Enforce"` | Controls how granular capability policies and refund caps behave: **`Enforce`** denies unauthorized requests with `403 Forbidden`; **`AuditOnly`** logs warnings for missing permissions/caps while allowing requests (ideal for staged rollouts); **`LegacySectionOnly`** reverts to checking `Merchello.Section` only. |
-| `AdministratorsBypassGranularPermissions` | `true` | When `true`, members of Umbraco's built-in **Administrators** (`admin`) group who have access to `Merchello.Section` implicitly receive all 20 Merchello permissions and an unlimited refund cap. Set to `false` if you want even Administrators explicitly governed by assigned verbs and caps. |
+| `AdministratorsBypassGranularPermissions` | `true` | When `true`, members of Umbraco's built-in **Administrators** (`admin`) group who have access to `Merchello.Section` implicitly receive all 22 Merchello permissions and an unlimited refund cap. Set to `false` if you want even Administrators explicitly governed by assigned verbs and caps. |
 
 ## Zero-Breaking-Change Upgrades & Privilege Guard
 
 - **Automatic versioned one-time backfills (`EnsureMerchelloPermissionsHandler`):**
-  - **`Merchello.GranularPermissionsSeeded.v1`:** On first startup after upgrading to granular RBAC, every existing User Group that already has `Merchello.Section` access and zero `Merchello.*` permissions receives all 20 `Merchello.*` verbs automatically so no existing editor, store manager, or API user loses access on upgrade. Subsequent manual revocations are permanently respected.
+  - **`Merchello.GranularPermissionsSeeded.v1`:** On first startup after upgrading to granular RBAC, every existing User Group that already has `Merchello.Section` access and zero `Merchello.*` permissions receives all 22 `Merchello.*` verbs automatically so no existing editor, store manager, or API user loses access on upgrade. Subsequent manual revocations are permanently respected.
   - **`Merchello.GranularPermissionsSeeded.v2`:** For installations previously seeded under `v1`, runs a targeted one-time backfill granting `Merchello.Reviews.Read` and `Merchello.Reviews.Write` to existing `Merchello.Section` groups holding `Merchello.Catalog.Write` or `Merchello.Settings.Write`, without re-granting any verbs an administrator intentionally removed.
+  - **`Merchello.GranularPermissionsSeeded.v3`:** Runs once and grants `Merchello.GiftCards.Manage` and `Merchello.GiftCards.ViewCodes` to every group that holds `Merchello.Discounts.Write`, because that permission included gift cards before. If saving a group fails, only that group is tried again at the next startup.
+  - **`Merchello.ApiKeyGiftCardPermissionsSeeded.v1`:** Does the same, once, for [Admin API keys](../api/admin-api.md) that hold `Merchello.Discounts.Write`.
+  - **`Merchello.McpGiftCardPermissionsSeeded.v1`:** Runs once and grants `Merchello.GiftCards.Manage` to every group that holds `Merchello.Orders.Write`, because that was enough to issue a gift card with an [AI assistant](../ai/mcp-server.md). It does this only when an active store has MCP and AI write proposals switched on at that moment. If you switch them on later, grant the permission yourself.
 - **Privilege escalation guard (`MerchelloUserGroupPrivilegeGuardHandler`):** Subscribes to Umbraco's `UserGroupSavingNotification`, blocks non-Administrator users from granting any `Merchello.*` permission verb, raising/removing a `MerchelloRefundCap`, or disabling `EnforcePerInvoiceCumulative` (even at a lower per-refund amount) beyond what they themselves hold, and fails closed by cancelling the save if validation encounters an unexpected error.
 
 ## Extending with Custom Permissions

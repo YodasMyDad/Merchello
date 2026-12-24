@@ -85,7 +85,7 @@ Bound to [MerchelloSettings.cs](https://github.com/YodasMyDad/Merchello/blob/mai
 | Setting | Default | Description |
 | --- | --- | --- |
 | `EnforcementMode` | `"Enforce"` | `"Enforce"` (`403`), `"AuditOnly"` (logs warnings, allows), or `"LegacySectionOnly"` (`Merchello.Section` only; note M2M API keys always enforce their granted scopes). See [Permissions & Roles](../store-configuration/permissions-and-rbac.md). |
-| `AdministratorsBypassGranularPermissions` | `true` | Grants Umbraco **Administrators** with `Merchello.Section` all 20 verbs and unlimited refund cap. |
+| `AdministratorsBypassGranularPermissions` | `true` | Grants Umbraco **Administrators** with `Merchello.Section` all 22 verbs and unlimited refund cap. |
 
 ### `Merchello:AuditTrail` (`AuditTrailOptions`)
 

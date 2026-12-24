@@ -6,6 +6,7 @@ using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Notifications;
 using Merchello.Core.Fulfilment.Notifications;
+using Merchello.Core.GiftCards.Extensions;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Base;
 using Merchello.Core.Notifications.BasketNotifications;
@@ -983,7 +984,7 @@ public class WebhookNotificationHandler(
         }, notification.GiftCard.Id, "GiftCard", notification.GiftCard.StoreId, ct);
 
     private static string MaskGiftCardCode(string? code) =>
-        string.IsNullOrEmpty(code) || code.Length <= 4 ? "****" : $"****-{code[^4..]}";
+        GiftCardCodeMask.Mask(code);
 
     #endregion
 

@@ -23,7 +23,7 @@ public class IssueGiftCardProposalHandler(
 
     public McpProposalMode Mode => McpProposalMode.DirectExecute;
 
-    public IReadOnlyList<string> RequiredPermissions => [MerchelloPermissions.Orders.Write];
+    public IReadOnlyList<string> RequiredPermissions => [MerchelloPermissions.Orders.Write, MerchelloPermissions.GiftCards.Manage];
 
     public bool RequiresTypedConfirm => true;
 

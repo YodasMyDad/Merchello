@@ -1020,12 +1020,16 @@ import type {
 // Import gift card & draft order types
 import type {
   GiftCardPageDto,
+  GiftCardQueryDto,
   GiftCardDetailDto,
+  GiftCardCodeDto,
   CreateGiftCardDto,
   BulkGenerateGiftCardsDto,
   BulkGenerateGiftCardsResultDto,
   ReloadGiftCardDto,
   AdjustGiftCardBalanceDto,
+  IssueWaitingGiftCardDto,
+  WaitingGiftCardDto,
 } from '@gift-cards/types/gift-card.types.js';
 import type {
   DraftOrderPageDto,
@@ -4477,21 +4481,21 @@ export const MerchelloApi = {
   // Gift Cards API
   // ============================================
 
-  getGiftCards: (params?: {
-    status?: number | string;
-    cardType?: number | string;
-    search?: string;
-    batchNumber?: string;
-    customerId?: string;
-    page?: number;
-    pageSize?: number;
-  }) => {
-    const queryString = buildQueryString(params as Record<string, unknown>);
-    return apiGet<GiftCardPageDto>(`gift-cards${queryString ? `?${queryString}` : ''}`);
-  },
+  // The search can be a whole code. It is sent in the body, because servers write URLs to their logs.
+  getGiftCards: (query: GiftCardQueryDto = {}) =>
+    apiPost<GiftCardPageDto>('gift-cards/search', query),
 
   getGiftCard: (id: string) =>
     apiGet<GiftCardDetailDto>(`gift-cards/${encodeURIComponent(id)}`),
+
+  revealGiftCardCode: (id: string) =>
+    apiPost<GiftCardCodeDto>(`gift-cards/${encodeURIComponent(id)}/reveal-code`),
+
+  getWaitingGiftCards: (invoiceId: string) =>
+    apiGet<WaitingGiftCardDto[]>(`gift-cards/purchased/${encodeURIComponent(invoiceId)}`),
+
+  issueWaitingGiftCard: (invoiceId: string, request: IssueWaitingGiftCardDto) =>
+    apiPost<GiftCardDetailDto>(`gift-cards/purchased/${encodeURIComponent(invoiceId)}/issue`, request),
 
   createGiftCard: (request: CreateGiftCardDto) =>
     apiPost<GiftCardDetailDto>('gift-cards', request),

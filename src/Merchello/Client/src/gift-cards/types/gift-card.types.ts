@@ -159,7 +159,8 @@ export interface GiftCardTransactionDto {
 
 export interface GiftCardListItemDto {
   id: string;
-  code: string;
+  /** The full code. Only present in the answer that issued the card. */
+  code?: string | null;
   maskedCode: string;
   cardType: GiftCardType;
   status: GiftCardStatus;
@@ -188,6 +189,21 @@ export interface GiftCardDetailDto extends GiftCardListItemDto {
   dateUpdated?: string;
   generatedPin?: string | null;
   transactions: GiftCardTransactionDto[];
+}
+
+export interface GiftCardCodeDto {
+  code: string;
+  physicalCardNumber?: string | null;
+}
+
+export interface GiftCardQueryDto {
+  status?: number | string;
+  cardType?: number | string;
+  search?: string;
+  batchNumber?: string;
+  customerId?: string;
+  page?: number;
+  pageSize?: number;
 }
 
 export interface GiftCardPageDto {
@@ -231,6 +247,22 @@ export interface BulkGenerateGiftCardsResultDto {
   batchNumber: string;
   generatedCount: number;
   giftCards: GiftCardDetailDto[];
+}
+
+/** A gift card that was bought and paid for, was not issued by itself, and can be issued by staff. */
+export interface WaitingGiftCardDto {
+  lineItemId: string;
+  issuanceIndex: number;
+  name?: string | null;
+  amount: number;
+  currencyCode: string;
+  /** The refund that may have been for this card. Empty when the card could not be saved. */
+  unclearRefundAmount?: number | null;
+}
+
+export interface IssueWaitingGiftCardDto {
+  lineItemId: string;
+  issuanceIndex: number;
 }
 
 export interface ReloadGiftCardDto {

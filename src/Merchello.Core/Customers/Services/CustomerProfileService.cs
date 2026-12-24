@@ -12,6 +12,7 @@ using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect.Csv;
+using Merchello.Core.GiftCards.Extensions;
 using Merchello.Core.GiftCards.Models;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.Locality.Services.Interfaces;
@@ -158,7 +159,7 @@ public class CustomerProfileService(
                             ? "Purchased"
                             : "Recipient";
                     var (statusLabel, statusCss) = MapGiftCardStatus(gc.Status);
-                    var maskedCode = giftCardService?.MaskCode(gc.Code) ?? MaskCodeFallback(gc.Code);
+                    var maskedCode = giftCardService?.MaskCode(gc.Code) ?? GiftCardCodeMask.Mask(gc.Code);
 
                     return new CustomerGiftCardItemDto
                     {
@@ -1455,11 +1456,4 @@ public class CustomerProfileService(
         OutboundDeliveryStatus.Abandoned => ("Abandoned", "danger"),
         _ => (status.ToString(), "default")
     };
-
-    private static string MaskCodeFallback(string? code)
-    {
-        if (string.IsNullOrWhiteSpace(code)) return "****";
-        var trimmed = code.Trim();
-        return trimmed.Length <= 4 ? "****" : $"****-{trimmed[^4..]}";
-    }
 }

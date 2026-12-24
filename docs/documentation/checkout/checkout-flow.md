@@ -224,6 +224,7 @@ Merchello wraps Umbraco's member system (`IMemberManager`, `IMemberSignInManager
 
 - **View resolution:** `GET /checkout/reset-password?email=...&token=...` validates the token on load and renders logical view `"Checkout/ResetPassword"` with `PasswordResetViewModel` (`Email`, `Token`, `TokenValid`, `ErrorMessage`). ASP.NET Core checks **`~/Views/Checkout/ResetPassword.cshtml`**, then legacy `~/App_Plugins/Merchello/Views/Checkout/ResetPassword.cshtml`, then the embedded RCL view. Returns `404` when `EnableCheckout: false` so SPAs handle resets via `/validate-reset-token` and `/reset-password`.
 - **`resetBaseUrl` validation:** Defaults to `{MerchelloSettings.Store.WebsiteUrl}/checkout/reset-password` (configured in **Merchello → Store Settings → General & Policies → Store & Currency**). Custom values must be absolute HTTP/HTTPS URLs matching `Store.WebsiteUrl`'s scheme, host, and port; otherwise Merchello falls back to the default to prevent token leakage.
+- **Email confirmation:** A successful reset sets Umbraco's `EmailConfirmed` on the member, because only somebody who reads the mail of that address has the link. The member's approval, groups and other details do not change.
 - **Canonical email enforcement:** `MerchelloCheckoutController` sets `CheckoutViewModel.IsLoggedIn` and `MemberEmail` and clears stale basket emails; `CheckoutApiController` enforces the signed-in member's canonical email on address and capture endpoints.
 - **Rate limits:** All auth rate limits run through `IRateLimiter` ([Rate Limiting](../advanced/rate-limiting.md)).
 

@@ -321,6 +321,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<IBuyXGetYCalculator, BuyXGetYCalculator>();
         builder.Services.AddScoped<IPriceAdjusterPipeline, PriceAdjusterPipeline>();
         builder.Services.AddScoped<IGiftCardService, GiftCardService>();
+        builder.Services.AddScoped<IPurchasedGiftCardService, PurchasedGiftCardService>();
         builder.Services.AddScoped<IDraftOrderService, DraftOrderService>();
 
         // Upsells

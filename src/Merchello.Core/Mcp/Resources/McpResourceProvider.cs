@@ -205,6 +205,7 @@ public class McpResourceProvider(
                 MerchelloPermissions.Orders.Write,
                 MerchelloPermissions.Discounts.Read,
                 MerchelloPermissions.Discounts.Write,
+                MerchelloPermissions.GiftCards.Manage,
                 MerchelloPermissions.Providers.Manage,
                 MerchelloPermissions.Customers.Read,
                 MerchelloPermissions.Customers.Write

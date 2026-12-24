@@ -1645,7 +1645,7 @@
     "step4ShortTitle": "檢視",
     "step4Subtitle": "檢視自訂結帳/電子郵件覆寫、自訂提供者，並完成升級。",
     "presetFullName": "完整 Merchello 存取權限（與 v1 對等）",
-    "presetFullDesc": "授予全部 18 項 Merchello 功能動詞，符合未受限的 v1 行為。",
+    "presetFullDesc": "授予全部 22 項 Merchello 功能動詞，符合未受限的 v1 行為。",
     "presetStoreManagerName": "商店管理員",
     "presetStoreManagerDesc": "管理商品目錄、訂單、出貨履約、折扣、客戶，以及檢視報表與設定。",
     "presetCatalogEditorName": "商品目錄與商品陳列編輯者",

@@ -47,6 +47,17 @@ describe("merchello api client", () => {
     });
   });
 
+  it("sends a searched gift card code in the body and not in the URL", async () => {
+    fetchMock.mockResolvedValueOnce(createMockResponse());
+
+    await MerchelloApi.getGiftCards({ search: "GC-ABCDEFGH2345", page: 1 });
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toMatch(/\/gift-cards\/search$/);
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toEqual({ search: "GC-ABCDEFGH2345", page: 1 });
+  });
+
   it("keeps the stock conflicts of a refused variant save, and none when the response has none", async () => {
     const stockConflicts = [{ variantId: "v", warehouseId: "w", expectedStock: 10, liveStock: 6 }];
     const refusal = (jsonData: unknown): Response =>

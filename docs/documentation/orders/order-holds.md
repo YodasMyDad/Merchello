@@ -37,7 +37,7 @@ You need the permission to edit orders. The reason and your name are saved on th
 | A payment for an extra item is not settled yet | Look the payment up at the gateway. See [pending post-purchase payments](../upsells/upsells-overview.md) |
 | The customer paid for an extra item that is not on the order | Add the item, or refund that payment |
 
-After the release, everything that waited for it happens once: the order goes to your fulfilment provider, download links are created, and gift cards and subscriptions that waited because of a late or second payment start.
+After the release, everything that waited for it happens once: the order goes to your fulfilment provider, download links are created, gift cards that were not issued yet are issued, and subscriptions that waited because of a late or second payment start.
 
 **Automations:** the `Update Order Status` action releases a hold only if there is nothing to check. Otherwise its step fails and the order stays on hold, unless the merchant ticked [Release Holds Despite Warnings](../automation/actions.md) on that action.
 
@@ -48,7 +48,8 @@ After the release, everything that waited for it happens once: the order goes to
 Press **Put on hold** on the order and enter a reason. This works until the order has shipped. On an order with a hold that ends by itself, the button is **Keep on hold**: the hold then stays until staff release it.
 
 - If your fulfilment provider already has the order, a hold in Merchello does not stop them. Contact them as well.
-- A hold does not stop gift cards or subscriptions. One that has already started goes on, and one that waits for a payment is still issued or started when the payment arrives during the hold.
+- A [gift card](../products/gift-cards.md#when-a-bought-card-is-issued) that was not issued yet waits until you release the order. A card that was already issued can still be used: suspend it under **Gift Cards** if you need to.
+- A hold does not stop subscriptions. One that has already started goes on, and one that waits for a payment still starts when the payment arrives during the hold.
 - If you send an email for the **Order Status Changed** topic, the customer gets it. Your reason is not in it.
 
 ## For developers

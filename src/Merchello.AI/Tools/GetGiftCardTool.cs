@@ -1,6 +1,7 @@
 using Merchello.AI.Constants;
 using Merchello.AI.Security;
 using Merchello.Core.Authorization;
+using Merchello.Core.GiftCards.Extensions;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 using Umbraco.AI.Core.Tools;
@@ -103,5 +104,5 @@ public sealed class GetGiftCardTool(
     }
 
     private static string MaskCode(string code) =>
-        string.IsNullOrEmpty(code) || code.Length <= 4 ? "****" : $"****-{code[^4..]}";
+        GiftCardCodeMask.Mask(code);
 }

@@ -605,6 +605,9 @@ public class CustomerAccountActivationService(
                 isApproved: true,
                 name: displayName);
 
+            // The invitation was sent to this address, so only somebody who reads its mail has the link.
+            identityUser.EmailConfirmed = true;
+
             var createMemberResult = await memberManager.CreateAsync(identityUser, parameters.NewPassword);
             if (!createMemberResult.Succeeded)
             {
