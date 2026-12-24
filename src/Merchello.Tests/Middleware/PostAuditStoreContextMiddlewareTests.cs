@@ -9,6 +9,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Middleware;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Controllers;
+using Microsoft.AspNetCore.StaticAssets;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -412,6 +413,83 @@ public class PostAuditStoreContextMiddlewareTests
     // =====================================================
     // Harness
     // =====================================================
+
+    // =====================================================
+    // API requests whose last segment looks like a file
+    // =====================================================
+
+    [Theory]
+    [InlineData("/umbraco/api/v1/orders/custom-uploads/0f8fad5b.png")]
+    [InlineData("/umbraco/api/v1/orders/custom-uploads/0f8fad5b.PNG")]
+    [InlineData("/umbraco/api/v1/orders/custom-uploads/0f8fad5b.jpg")]
+    [InlineData("/umbraco/api/v1/orders/custom-uploads/0f8fad5b.css")]
+    [InlineData("/umbraco/api/v1/orders/custom-uploads/0f8fad5b.png/")]
+    [InlineData("/umbraco/api/v1/orders/custom-uploads/0f8fad5b")]
+    public async Task ApiPathThatLooksLikeAFile_RunsInTheRequestedStoreAndChecksAccess(string path)
+    {
+        var storeContext = new StoreContext();
+        var allowed = CreateRun(storeContext);
+        var context = CreateContext(HttpMethods.Get, path);
+        context.Request.Headers[Constants.MultiStore.StoreHeaderName] = _storeB.Id.ToString();
+        await allowed.Middleware.InvokeAsync(
+            context, storeContext, CreateMultiStoreService().Object, CreateEvaluator(),
+            CreateAccessor(CreateUser("store-b-only", [(StoreBGroupKey, "storeB")])));
+        allowed.NextInvoked().ShouldBeTrue();
+        allowed.ObservedStoreId().ShouldBe(_storeB.Id);
+
+        var otherContext = new StoreContext();
+        var refused = CreateRun(otherContext);
+        context = CreateContext(HttpMethods.Get, path);
+        context.Request.Headers[Constants.MultiStore.StoreHeaderName] = _storeB.Id.ToString();
+        await refused.Middleware.InvokeAsync(
+            context, otherContext, CreateMultiStoreService().Object, CreateEvaluator(),
+            CreateAccessor(CreateUser("store-c-only", [(StoreCGroupKey, "storeC")])));
+        refused.NextInvoked().ShouldBeFalse();
+        context.Response.StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
+    }
+
+    [Theory]
+    [InlineData("/api/merchello/storefront/reviews/photos/0f8fad5b.jpg", true)]
+    [InlineData("/uk/checkout/order-status/token.png", true)]
+    [InlineData("/theme.css", true)]
+    [InlineData("/theme.css", false)]
+    [InlineData("/media/logo.PNG", false)]
+    [InlineData("/App_Plugins/Merchello/anything", false)]
+    public async Task MatchedRoute_DecidesWhetherAStoreIsResolved(string path, bool isRouted)
+    {
+        var storeContext = new StoreContext();
+        var run = CreateRun(storeContext);
+        var stores = CreateMultiStoreService();
+        var context = CreateContext(HttpMethods.Get, path);
+        if (isRouted)
+        {
+            context.SetEndpoint(new Endpoint(_ => Task.CompletedTask, new EndpointMetadataCollection(), "storefront"));
+        }
+
+        await run.Middleware.InvokeAsync(context, storeContext, stores.Object, CreateEvaluator());
+
+        run.NextInvoked().ShouldBeTrue();
+        (stores.Invocations.Count > 0).ShouldBe(isRouted);
+        (run.ObservedStoreId() == _defaultStore.Id).ShouldBe(isRouted);
+    }
+
+    [Fact]
+    public async Task StaticFileServedThroughAnEndpoint_DoesNotResolveAStore()
+    {
+        var storeContext = new StoreContext();
+        var run = CreateRun(storeContext);
+        var stores = CreateMultiStoreService();
+        var context = CreateContext(HttpMethods.Get, "/site/theme");
+        context.SetEndpoint(new Endpoint(
+            _ => Task.CompletedTask,
+            new EndpointMetadataCollection(new StaticAssetDescriptor { Route = "site/theme", AssetPath = "theme.css" }),
+            "asset"));
+
+        await run.Middleware.InvokeAsync(context, storeContext, stores.Object, CreateEvaluator());
+
+        run.NextInvoked().ShouldBeTrue();
+        stores.Invocations.ShouldBeEmpty();
+    }
 
     private sealed record MiddlewareRun(
         MerchelloStoreContextMiddleware Middleware,

@@ -199,8 +199,8 @@ describe("C-07: stores list gates administrator-only store controls on isAdmin",
     expect(buttonByLabel(el, `Reactivate ${archivedStore.displayName}`)).not.toBeNull();
   });
 
-  it("gates Active storefront, Default store, and Allowed User Groups on isAdmin and omits allowedUserGroupKeys for non-admin saves", async () => {
-    const updateSpy = vi.spyOn(MerchelloApi, "updateStoreMetadata").mockResolvedValue({ data: ukStore });
+  it("gates Active storefront, Default store, and Allowed User Groups on isAdmin and leaves administrator fields out of non-admin saves", async () => {
+    const updateSpy = vi.spyOn(MerchelloApi, "changeStoreMetadata").mockResolvedValue({ data: ukStore });
     vi.spyOn(MerchelloApi, "getStoreManagementOptions").mockResolvedValue({
       data: {
         userGroups: [{ key: "grp-1", alias: "editors", name: "Editors" }],
@@ -221,12 +221,7 @@ describe("C-07: stores list gates administrator-only store controls on isAdmin",
     expect(groupCheckbox?.hasAttribute("disabled")).toBe(true);
 
     await access._handleSaveMetadata();
-    expect(updateSpy).toHaveBeenCalledWith(
-      ukStore.id,
-      expect.objectContaining({
-        allowedUserGroupKeys: undefined,
-      }),
-    );
+    expect(updateSpy).toHaveBeenCalledWith(ukStore.id, { changes: [] });
   });
 
   it("makes domain bindings read-only for a non-admin Settings.Write user", async () => {

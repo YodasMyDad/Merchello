@@ -33,6 +33,7 @@ using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Services.Interfaces;
@@ -497,7 +498,15 @@ public class CheckoutExpressPaymentService(
             });
         }
 
-        var basket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken);
+        Basket? basket;
+        try
+        {
+            basket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken);
+        }
+        catch (Exception ex) when (IsPreConfirmedExpressToken(request.ProviderAlias, request.PaymentToken))
+        {
+            return await GiveBackTakenPaymentAsync(request, basketId: null, ex);
+        }
 
         if (basket == null || basket.LineItems.Count == 0)
         {
@@ -512,8 +521,86 @@ public class CheckoutExpressPaymentService(
         // so parallel requests cannot mint duplicate invoices or double-charge the customer.
         return await BasketCheckoutLocks.ExecuteLockedAsync(
             basket.Id,
-            () => ProcessExpressCheckoutLockedAsync(request, basket, cancellationToken),
+            async () =>
+            {
+                try
+                {
+                    return await ProcessExpressCheckoutLockedAsync(request, basket, cancellationToken);
+                }
+                catch (Exception ex) when (IsPreConfirmedExpressToken(request.ProviderAlias, request.PaymentToken))
+                {
+                    return await GiveBackTakenPaymentAsync(request, basket.Id, ex);
+                }
+            },
             cancellationToken);
+    }
+
+    /// <summary>
+    /// The wallet took the money in the browser, but a check before the order failed, for example because the store
+    /// settings could not be read. Nothing was recorded, so the shopper gets the money back.
+    /// </summary>
+    /// <param name="basketId">Null when the basket could not be loaded either.</param>
+    private async Task<CheckoutApiResult> GiveBackTakenPaymentAsync(
+        ExpressCheckoutRequestDto request,
+        Guid? basketId,
+        Exception exception)
+    {
+        logger.LogError(
+            exception,
+            "Express checkout failed after {ProviderAlias} payment {TransactionId}. Giving the money back.",
+            request.ProviderAlias,
+            request.PaymentToken);
+        try
+        {
+            var id = basketId ?? await FindBasketIdWithoutSettingsAsync() ??
+                     throw new InvalidOperationException("The basket of the payment was not found.");
+            // The lock keeps a second request with the same payment from recording it at the same time
+            await BasketCheckoutLocks.ExecuteLockedAsync(id, async () =>
+            {
+                var basket = await checkoutService.GetBasketByIdAsync(new GetBasketByIdParameters { BasketId = id }, CancellationToken.None) ??
+                             throw new InvalidOperationException($"Basket {id} was not found.");
+                await TryCompensateSessionBoundPreConfirmedByAliasAsync(
+                    basket,
+                    await checkoutSessionService.GetSessionAsync(id, CancellationToken.None),
+                    request.ProviderAlias,
+                    request.MethodAlias,
+                    request.PaymentToken,
+                    "Express checkout failed before the order was created");
+            }, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(
+                ex,
+                "CRITICAL: Could not give back {ProviderAlias} payment {TransactionId}. Manual reconciliation required.",
+                request.ProviderAlias,
+                request.PaymentToken);
+        }
+
+        return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
+        {
+            Success = false,
+            ErrorMessage = "An error occurred processing your payment. Please try again."
+        });
+    }
+
+    /// <summary>
+    /// A guest's basket is in the cookie. A basket that a member started while signed in has no cookie. Loading a basket
+    /// for a given customer does not read the store settings first.
+    /// </summary>
+    private async Task<Guid?> FindBasketIdWithoutSettingsAsync()
+    {
+        var cookie = httpContextAccessor.HttpContext?.Request.Cookies[
+            StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.BasketId, storeContext)];
+        if (Guid.TryParse(cookie, out var basketId))
+        {
+            return basketId;
+        }
+
+        var customerId = await CheckoutGiftCardHelper.ResolveAuthenticatedCustomerIdAsync(memberManager, customerService, CancellationToken.None);
+        return customerId.HasValue
+            ? (await checkoutService.GetBasket(new GetBasketParameters { CustomerId = customerId }, CancellationToken.None))?.Id
+            : null;
     }
 
     private async Task<CheckoutApiResult> ProcessExpressCheckoutLockedAsync(

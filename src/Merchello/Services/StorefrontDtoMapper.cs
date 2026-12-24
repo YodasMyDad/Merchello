@@ -5,6 +5,7 @@ using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Extensions;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Extensions;
@@ -29,7 +30,7 @@ public class StorefrontDtoMapper(
     {
         var code = !string.IsNullOrWhiteSpace(storeCurrencyCode)
             ? storeCurrencyCode
-            : storeSettingsService?.TryGetCachedRuntimeSettings()?.Merchello.StoreCurrencyCode
+            : storeSettingsService?.GetCachedOrReadRuntimeSettings().Merchello.StoreCurrencyCode
               ?? settings?.Value.StoreCurrencyCode
               ?? "USD";
         return currencyService.GetDecimalPlaces(code);

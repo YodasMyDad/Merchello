@@ -2015,30 +2015,16 @@ public class WorldPayPaymentProvider : PaymentProviderBase
     {
         if (_serviceScopeFactory is not null)
         {
-            try
+            using var scope = _serviceScopeFactory.CreateScope();
+            var scopedSettingsService = scope.ServiceProvider.GetService<IMerchelloStoreSettingsService>();
+            if (scopedSettingsService is not null)
             {
-                using var scope = _serviceScopeFactory.CreateScope();
-                var scopedSettingsService = scope.ServiceProvider.GetService<IMerchelloStoreSettingsService>();
-                if (scopedSettingsService is not null)
-                {
-                    return (await scopedSettingsService.GetRuntimeSettingsAsync(ct)).Merchello;
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogDebug(ex, "Failed to resolve runtime store settings via scope in WorldPayPaymentProvider; falling back.");
+                return (await scopedSettingsService.GetRuntimeSettingsAsync(ct)).Merchello;
             }
         }
         else if (_storeSettingsService is not null)
         {
-            try
-            {
-                return (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogDebug(ex, "Failed to resolve runtime store settings in WorldPayPaymentProvider; falling back to appsettings.");
-            }
+            return (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello;
         }
 
         return _merchelloSettings?.Value;

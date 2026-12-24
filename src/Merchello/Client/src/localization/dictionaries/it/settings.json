@@ -228,6 +228,7 @@
     "failedToLoadSettings": "Impossibile caricare le impostazioni del negozio.",
     "failedToSaveSettingsHeadline": "Impossibile salvare le impostazioni",
     "failedToSaveSettingsUnknown": "Si è verificato un errore sconosciuto durante il salvataggio delle impostazioni.",
+    "settingsConflict": "Un'altra persona ha modificato queste impostazioni durante la modifica: %0%. Non è stato salvato nulla. Salva di nuovo per usare i tuoi valori.",
     "finalEmailDelayHoursDescription": "Ore dal promemoria prima dell'invio dell'e-mail di recupero finale.",
     "finalEmailDelayHoursLabel": "Ore ritardo e-mail finale",
     "firstEmailDelayHoursDescription": "Ore dall'abbandono prima dell'invio della prima e-mail di recupero.",

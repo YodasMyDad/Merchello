@@ -228,6 +228,7 @@
     "failedToLoadSettings": "Methwyd â llwytho gosodiadau'r siop.",
     "failedToSaveSettingsHeadline": "Methwyd â chadw'r gosodiadau",
     "failedToSaveSettingsUnknown": "Digwyddodd gwall anhysbys wrth gadw'r gosodiadau.",
+    "settingsConflict": "Newidiodd rhywun arall y gosodiadau hyn tra oeddech yn golygu: %0%. Ni chadwyd dim. Cadwch eto i ddefnyddio eich gwerthoedd chi yn lle hynny.",
     "finalEmailDelayHoursDescription": "Nifer yr oriau ar ôl y nodyn atgoffa cyn anfon yr e-bost adfer olaf.",
     "finalEmailDelayHoursLabel": "Oriau Oedi'r E-bost Olaf",
     "firstEmailDelayHoursDescription": "Nifer yr oriau ar ôl gadael cyn anfon yr e-bost adfer cyntaf.",

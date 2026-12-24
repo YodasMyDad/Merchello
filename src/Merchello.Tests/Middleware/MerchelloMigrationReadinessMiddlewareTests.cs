@@ -113,8 +113,11 @@ public class MerchelloMigrationReadinessMiddlewareTests
         body.ShouldNotContain("no such table");
     }
 
-    [Fact]
-    public async Task InvokeAsync_WhenApiRequestTimesOutDuringMigration_Returns503Json()
+    [Theory]
+    [InlineData("/api/v1/storefront/products")]
+    [InlineData("/umbraco/api/v1/orders/custom-uploads/0f8fad5b.png")]
+    [InlineData("/api/merchello/storefront/reviews/photos/0f8fad5b.JPG")]
+    public async Task InvokeAsync_WhenApiRequestTimesOutDuringMigration_Returns503Json(string path)
     {
         var startupState = new MerchelloStartupState();
         using var migrationScope = startupState.BeginMigration();
@@ -126,7 +129,7 @@ public class MerchelloMigrationReadinessMiddlewareTests
             waitTimeout: TimeSpan.FromMilliseconds(50));
 
         var context = new DefaultHttpContext();
-        context.Request.Path = "/api/v1/storefront/products";
+        context.Request.Path = path;
         context.Response.Body = new MemoryStream();
 
         await middleware.InvokeAsync(context);

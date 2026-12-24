@@ -228,6 +228,7 @@
     "failedToLoadSettings": "加载商店设置失败。",
     "failedToSaveSettingsHeadline": "保存设置失败",
     "failedToSaveSettingsUnknown": "保存设置时发生未知错误。",
+    "settingsConflict": "在您编辑期间，其他人更改了这些设置：%0%。未保存任何内容。再次保存即可改用您的值。",
     "finalEmailDelayHoursDescription": "提醒邮件发送后经过多少小时发送最后一封挽回邮件。",
     "finalEmailDelayHoursLabel": "最终邮件延迟（小时）",
     "firstEmailDelayHoursDescription": "放弃后经过多少小时发送第一封挽回邮件。",

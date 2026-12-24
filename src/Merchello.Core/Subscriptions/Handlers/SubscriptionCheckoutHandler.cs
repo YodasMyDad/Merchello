@@ -234,19 +234,12 @@ public class SubscriptionCheckoutHandler(
         string? websiteUrl = null;
         if (storeSettingsService != null)
         {
-            try
-            {
-                var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-                enableCrossBorderDynamicVat = runtime.Merchello.EnableCrossBorderDynamicVat;
-                homeCountry = !string.IsNullOrWhiteSpace(runtime.Merchello.HomeTaxCountryCode)
-                    ? runtime.Merchello.HomeTaxCountryCode
-                    : (runtime.Merchello.DefaultShippingCountry ?? Constants.FallbackCountryCode);
-                websiteUrl = runtime.Merchello.Store.WebsiteUrl;
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                logger.LogDebug(ex, "Unable to read store settings while provisioning subscriptions for invoice {InvoiceId}.", invoiceId);
-            }
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+            enableCrossBorderDynamicVat = runtime.Merchello.EnableCrossBorderDynamicVat;
+            homeCountry = !string.IsNullOrWhiteSpace(runtime.Merchello.HomeTaxCountryCode)
+                ? runtime.Merchello.HomeTaxCountryCode
+                : (runtime.Merchello.DefaultShippingCountry ?? Constants.FallbackCountryCode);
+            websiteUrl = runtime.Merchello.Store.WebsiteUrl;
         }
 
         string? subscriptionReturnUrl = null;

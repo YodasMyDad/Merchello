@@ -101,6 +101,50 @@ public class TaxTransactionLifecycleHandlerTests : IClassFixture<ServiceTestFixt
     }
 
     [Fact]
+    public async Task PaymentCreated_StoreSettingsUnavailable_SendsNoTaxUntilTheyCanBeRead()
+    {
+        var invoice = await SeedInvoiceAsync("stripe-tax", "taxcalc_live_001", total: 110m, tax: 10m);
+        await using (var db = _fixture.CreateDbContext())
+        {
+            (await db.Invoices.SingleAsync(i => i.Id == invoice.Id)).PricesIncludeTax = true;
+            await db.SaveChangesAsync();
+        }
+
+        var lifecycleProvider = new StubLifecycleTaxProvider("stripe-tax", recordedTxId: "tax_recorded_001");
+        var isUnavailable = true;
+        var storeSettings = new Mock<IMerchelloStoreSettingsService>();
+        storeSettings
+            .Setup(x => x.GetRuntimeSettingsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => isUnavailable
+                ? throw new StoreSettingsUnavailableException("default", new TimeoutException())
+                : new MerchelloStoreRuntimeSettings());
+        var handler = new TaxTransactionLifecycleHandler(
+            _invoiceService,
+            Mock.Of<IPaymentService>(x =>
+                x.GetInvoicePaymentStatusAsync(invoice.Id, It.IsAny<CancellationToken>()) == Task.FromResult(InvoicePaymentStatus.Paid)),
+            CreateProviderManagerMock(lifecycleProvider).Object,
+            _scopeProvider,
+            _currencyService,
+            NullLogger<TaxTransactionLifecycleHandler>.Instance,
+            storeSettingsService: storeSettings.Object);
+        var notification = new PaymentCreatedNotification(new Payment
+        {
+            Id = Guid.NewGuid(),
+            InvoiceId = invoice.Id,
+            Amount = 110m,
+            PaymentSuccess = true,
+            PaymentType = PaymentType.Payment
+        });
+
+        await handler.HandleAsync(notification, CancellationToken.None);
+        lifecycleProvider.CommitRequests.ShouldBeEmpty();
+
+        isUnavailable = false;
+        await handler.HandleAsync(notification, CancellationToken.None);
+        lifecycleProvider.CommitRequests.ShouldHaveSingleItem();
+    }
+
+    [Fact]
     public async Task InvoiceCancelled_VoidsEffectiveTransactionIdIdempotently()
     {
         var invoice = await SeedInvoiceAsync(

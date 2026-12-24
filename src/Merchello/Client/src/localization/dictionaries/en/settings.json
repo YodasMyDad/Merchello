@@ -228,6 +228,7 @@
     "failedToLoadSettings": "Failed to load store settings.",
     "failedToSaveSettingsHeadline": "Failed to save settings",
     "failedToSaveSettingsUnknown": "An unknown error occurred while saving settings.",
+    "settingsConflict": "Somebody else changed these settings while you were editing: %0%. Nothing was saved. Save again to use your values instead.",
     "finalEmailDelayHoursDescription": "Hours after the reminder before the final recovery email is sent.",
     "finalEmailDelayHoursLabel": "Final Email Delay Hours",
     "firstEmailDelayHoursDescription": "Hours after abandonment before the first recovery email is sent.",

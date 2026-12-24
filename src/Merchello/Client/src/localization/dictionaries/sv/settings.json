@@ -228,6 +228,7 @@
     "failedToLoadSettings": "Det gick inte att läsa in butiksinställningarna.",
     "failedToSaveSettingsHeadline": "Det gick inte att spara inställningarna",
     "failedToSaveSettingsUnknown": "Ett okänt fel uppstod när inställningarna skulle sparas.",
+    "settingsConflict": "Någon annan ändrade de här inställningarna medan du redigerade: %0%. Inget sparades. Spara igen för att använda dina värden i stället.",
     "finalEmailDelayHoursDescription": "Timmar efter påminnelsen innan det sista återställningsmejlet skickas.",
     "finalEmailDelayHoursLabel": "Fördröjning för sista mejlet (timmar)",
     "firstEmailDelayHoursDescription": "Timmar efter övergivande innan det första återställningsmejlet skickas.",

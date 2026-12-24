@@ -17,6 +17,7 @@ using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Core.Upsells.Services.Interfaces;
@@ -46,7 +47,7 @@ internal sealed class CheckoutPaymentTestDriver
     private readonly CheckoutPaymentsOrchestrationService _orchestration;
     private int _sessionCount;
 
-    internal CheckoutPaymentTestDriver(ServiceTestFixture fixture)
+    internal CheckoutPaymentTestDriver(ServiceTestFixture fixture, IMerchelloStoreSettingsService? storeSettings = null)
     {
         _fixture = fixture;
         _fixture.ResetDatabase();
@@ -82,7 +83,8 @@ internal sealed class CheckoutPaymentTestDriver
             new MediaUrlGeneratorCollection(() => []),
             Mock.Of<IMemberManager>(),
             fixture.MockHttpContext,
-            NullLogger<CheckoutPaymentGuardService>.Instance);
+            NullLogger<CheckoutPaymentGuardService>.Instance,
+            storeSettingsService: storeSettings);
         _orchestration = new CheckoutPaymentsOrchestrationService(
             fixture.PaymentProviderManagerMock.Object,
             Payments,
@@ -99,6 +101,7 @@ internal sealed class CheckoutPaymentTestDriver
             Express.Object,
             Saved.Object,
             NullLogger<CheckoutPaymentsOrchestrationService>.Instance,
+            storeSettingsService: storeSettings,
             giftCardService: fixture.GetService<IGiftCardService>(),
             currencyService: fixture.GetService<ICurrencyService>());
     }
@@ -153,7 +156,8 @@ internal sealed class CheckoutPaymentTestDriver
             PostalCode = postcode,
             Country = "United Kingdom",
             CountryCode = "GB",
-            Email = email
+            Email = email,
+            Phone = "+442079460000"
         };
         (await _checkout.SaveAddressesAsync(new SaveAddressesParameters
         {
@@ -196,7 +200,8 @@ internal sealed class CheckoutPaymentTestDriver
             PostalCode = postcode,
             Country = "United Kingdom",
             CountryCode = "GB",
-            Email = Email
+            Email = Email,
+            Phone = "+442079460000"
         };
         (await _checkout.SaveAddressesAsync(new SaveAddressesParameters
         {

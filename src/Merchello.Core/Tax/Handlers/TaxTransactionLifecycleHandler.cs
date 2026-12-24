@@ -985,18 +985,11 @@ public class TaxTransactionLifecycleHandler(
             string homeCountry = Constants.FallbackCountryCode;
             if (storeSettingsService != null)
             {
-                try
-                {
-                    var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
-                    enableCrossBorderDynamicVat = runtime.Merchello.EnableCrossBorderDynamicVat;
-                    homeCountry = !string.IsNullOrWhiteSpace(runtime.Merchello.HomeTaxCountryCode)
-                        ? runtime.Merchello.HomeTaxCountryCode
-                        : (runtime.Merchello.DefaultShippingCountry ?? Constants.FallbackCountryCode);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    logger.LogDebug(ex, "Unable to read store settings while building tax lifecycle summary for invoice {InvoiceId}.", invoice.Id);
-                }
+                var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+                enableCrossBorderDynamicVat = runtime.Merchello.EnableCrossBorderDynamicVat;
+                homeCountry = !string.IsNullOrWhiteSpace(runtime.Merchello.HomeTaxCountryCode)
+                    ? runtime.Merchello.HomeTaxCountryCode
+                    : (runtime.Merchello.DefaultShippingCountry ?? Constants.FallbackCountryCode);
             }
 
             if (isTaxExempt || enableCrossBorderDynamicVat)

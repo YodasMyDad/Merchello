@@ -228,6 +228,7 @@
     "failedToLoadSettings": "Shop-Einstellungen konnten nicht geladen werden.",
     "failedToSaveSettingsHeadline": "Einstellungen konnten nicht gespeichert werden",
     "failedToSaveSettingsUnknown": "Beim Speichern der Einstellungen ist ein unbekannter Fehler aufgetreten.",
+    "settingsConflict": "Jemand anderes hat diese Einstellungen geändert, während Sie sie bearbeitet haben: %0%. Es wurde nichts gespeichert. Speichern Sie erneut, um stattdessen Ihre Werte zu verwenden.",
     "finalEmailDelayHoursDescription": "Stunden nach der Erinnerung, bevor die letzte Wiederherstellungs-E-Mail gesendet wird.",
     "finalEmailDelayHoursLabel": "Verzögerung bis zur letzten E-Mail (Stunden)",
     "firstEmailDelayHoursDescription": "Stunden nach dem Abbruch, bevor die erste Wiederherstellungs-E-Mail gesendet wird.",

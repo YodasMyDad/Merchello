@@ -228,6 +228,7 @@
     "failedToLoadSettings": "Falha ao carregar as configurações da loja.",
     "failedToSaveSettingsHeadline": "Falha ao salvar configurações",
     "failedToSaveSettingsUnknown": "Ocorreu um erro desconhecido ao salvar as configurações.",
+    "settingsConflict": "Outra pessoa alterou estas configurações enquanto você editava: %0%. Nada foi salvo. Salve novamente para usar os seus valores.",
     "finalEmailDelayHoursDescription": "Horas após o lembrete antes do envio do e-mail final de recuperação.",
     "finalEmailDelayHoursLabel": "Atraso do E-mail Final (Horas)",
     "firstEmailDelayHoursDescription": "Horas após o abandono antes do envio do primeiro e-mail de recuperação.",

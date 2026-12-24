@@ -6,6 +6,8 @@ using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Subscriptions.Models;
 using Merchello.Core.Subscriptions.Services.Interfaces;
@@ -33,7 +35,8 @@ public class PaymentWebhookController(
     IMerchelloMultiStoreService? multiStoreService = null,
     ISubscriptionService? subscriptionService = null,
     ISavedPaymentMethodService? savedPaymentMethodService = null,
-    IGiftCardService? giftCardService = null) : ControllerBase
+    IGiftCardService? giftCardService = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : ControllerBase
 {
 
     private const long MaxWebhookPayloadBytes = 2 * 1024 * 1024;
@@ -208,6 +211,17 @@ public class PaymentWebhookController(
                 "Invalid webhook signature",
                 remoteIp);
             return BadRequest("Invalid webhook signature.");
+        }
+
+        try
+        {
+            await storeSettingsService.EnsureReadableAsync(cancellationToken);
+        }
+        catch (StoreSettingsUnavailableException ex)
+        {
+            // Nothing was recorded yet. The gateway sends the same webhook again.
+            logger.LogError(ex, "Webhook for provider {Provider} must be sent again.", providerAlias);
+            return StatusCode(StatusCodes.Status500InternalServerError, "The store settings could not be read.");
         }
 
         // Process the webhook

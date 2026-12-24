@@ -95,6 +95,27 @@ curl -X GET "https://yourdomain.com/umbraco/api/v1/orders?page=1&pageSize=25" \
 !!! warning "Protect API User Credentials"
     Never embed API User `client_secret` values in browser JavaScript or mobile apps. Keep OAuth token exchange strictly on trusted backend servers and rotate secrets periodically.
 
+### Changing Store Settings and Assignments
+
+Use `PATCH` to change single values. Everything you do not name stays as it is.
+
+| Endpoint | Body |
+| --- | --- |
+| `PATCH /settings/store-configuration` | `{ "changes": [{ "field": "store.pricesIncludeTax", "value": true, "expectedValue": false }] }` |
+| `PATCH /stores/{id}` | `{ "changes": [{ "field": "displayName", "value": "UK" }], "addAllowedUserGroupKeys": [], "removeAllowedUserGroupKeys": [] }` |
+| `PATCH /stores/{id}/domains` | `{ "changes": [{ "id": "...", "value": { "hostname": "uk.example.com", "isPrimary": true }, "expectedValue": { ... } }] }` (leave out `id` to add, `value` to remove) |
+| `PATCH /stores/{id}/catalog` | `{ "restrictCatalogToAssignedProducts": true, "addProductRootIds": [], "removeProductRootIds": [] }` |
+| `PATCH /stores/{id}/warehouses` | `{ "restrictWarehousesToAssigned": true, "addWarehouseIds": [], "removeWarehouseIds": [] }` |
+| `PATCH /products/{id}/stores` | `{ "addStoreIds": [], "removeStoreIds": [] }` |
+
+- `field` is the path of the value in the matching `GET` response.
+- `expectedValue` is optional. When the current value is different, nothing is saved and the answer is **`409 Conflict`**, with the current values in `settingConflicts`.
+
+!!! warning "`PUT` replaces the whole list"
+    `PUT` on the same addresses saves exactly what you send. (Only for a product's stores, a user limited to some stores never changes the others.) What you leave out of a list is removed, and old values replace new ones, so it can undo a change that a colleague made after you loaded the data. Use `PATCH` wherever you can.
+
+    For `PUT /settings/store-configuration` you can also send back the `version` from the `GET` response. If the settings changed since then, nothing is saved and the answer is `409 Conflict`. Load the settings again and repeat your change. Leave `version` out to replace all settings without this check.
+
 ### Multi-Store Scoping (`X-Merchello-Store`)
 
 On multi-store installations, pass `X-Merchello-Store: {storeKey}` (or store `Guid`, or `?storeId=`) on Admin API calls to target a specific store:
@@ -114,6 +135,7 @@ On multi-store installations, pass `X-Merchello-Store: {storeKey}` (or store `Gu
   - `400 Bad Request`: domain validation or `CrudResult<T>` failure (returns validation messages in the response body; see [CrudResult Pattern](../advanced/crud-result-pattern.md)).
   - `401 Unauthorized` / `403 Forbidden`: expired/missing Bearer token or missing `Merchello.Section` permission.
   - `404 Not Found`: target entity ID does not exist.
+  - `409 Conflict`: the value was changed by somebody else, or the request targets another store than the active one.
 - **Store currency reporting:** Financial metrics and exports return both presentment currency fields and `*InStoreCurrency` equivalents.
 
 ---

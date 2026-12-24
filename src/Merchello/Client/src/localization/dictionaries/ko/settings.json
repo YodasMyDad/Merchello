@@ -228,6 +228,7 @@
     "failedToLoadSettings": "스토어 설정을 불러오지 못했습니다.",
     "failedToSaveSettingsHeadline": "설정 저장 실패",
     "failedToSaveSettingsUnknown": "설정을 저장하는 동안 알 수 없는 오류가 발생했습니다.",
+    "settingsConflict": "편집하는 동안 다른 사용자가 다음 설정을 변경했습니다: %0%. 아무것도 저장되지 않았습니다. 내 값을 사용하려면 다시 저장하세요.",
     "finalEmailDelayHoursDescription": "리마인더 발송 후 최종 복구 이메일이 발송되기까지의 대기 시간(시간)입니다.",
     "finalEmailDelayHoursLabel": "최종 이메일 지연 시간(시간)",
     "firstEmailDelayHoursDescription": "결제 이탈 후 첫 번째 복구 이메일이 발송되기까지의 대기 시간(시간)입니다.",

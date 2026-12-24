@@ -228,6 +228,7 @@
     "failedToLoadSettings": "تعذّر تحميل إعدادات المتجر.",
     "failedToSaveSettingsHeadline": "تعذّر حفظ الإعدادات",
     "failedToSaveSettingsUnknown": "حدث خطأ غير معروف أثناء حفظ الإعدادات.",
+    "settingsConflict": "قام شخص آخر بتغيير هذه الإعدادات أثناء قيامك بالتعديل: %0%. لم يتم حفظ أي شيء. احفظ مرة أخرى لاستخدام قيمك بدلاً منها.",
     "finalEmailDelayHoursDescription": "عدد الساعات بعد رسالة التذكير قبل إرسال رسالة الاسترداد الأخيرة.",
     "finalEmailDelayHoursLabel": "ساعات تأخير الرسالة الأخيرة",
     "firstEmailDelayHoursDescription": "عدد الساعات بعد الترك قبل إرسال أول رسالة استرداد إلكترونية.",

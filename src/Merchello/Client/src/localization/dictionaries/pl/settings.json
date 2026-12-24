@@ -228,6 +228,7 @@
     "failedToLoadSettings": "Nie udało się wczytać ustawień sklepu.",
     "failedToSaveSettingsHeadline": "Nie udało się zapisać ustawień",
     "failedToSaveSettingsUnknown": "Wystąpił nieznany błąd podczas zapisywania ustawień.",
+    "settingsConflict": "Ktoś inny zmienił te ustawienia podczas edycji: %0%. Nic nie zapisano. Zapisz ponownie, aby użyć swoich wartości.",
     "finalEmailDelayHoursDescription": "Liczba godzin po przypomnieniu przed wysłaniem końcowego e-maila odzyskującego.",
     "finalEmailDelayHoursLabel": "Opóźnienie końcowego e-maila (godziny)",
     "firstEmailDelayHoursDescription": "Liczba godzin od porzucenia przed wysłaniem pierwszego e-maila odzyskującego.",

@@ -593,36 +593,24 @@ public class UcpFlowTestService(
 
     private async Task<string?> ResolveEffectiveBaseUrlAsync(CancellationToken ct)
     {
-        try
+        var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+
+        // 1. DB UCP Public Base URL (set on the UCP settings tab)
+        if (TryNormalizeBaseUrl(runtime.Ucp?.PublicBaseUrl, out var ucpDbBaseUrl))
         {
-            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-
-            // 1. DB UCP Public Base URL (set on the UCP settings tab)
-            if (TryNormalizeBaseUrl(runtime.Ucp?.PublicBaseUrl, out var ucpDbBaseUrl))
-            {
-                return ucpDbBaseUrl;
-            }
-
-            // 2. appsettings Protocol PublicBaseUrl
-            if (TryNormalizeBaseUrl(_protocolSettings.PublicBaseUrl, out var protocolBaseUrl))
-            {
-                return protocolBaseUrl;
-            }
-
-            // 3. DB Store Website URL
-            if (TryNormalizeBaseUrl(runtime.Merchello.Store.WebsiteUrl, out var runtimeStoreBaseUrl))
-            {
-                return runtimeStoreBaseUrl;
-            }
+            return ucpDbBaseUrl;
         }
-        catch (Exception ex)
-        {
-            logger.LogDebug(ex, "Unable to resolve runtime settings for UCP flow tester diagnostics.");
 
-            if (TryNormalizeBaseUrl(_protocolSettings.PublicBaseUrl, out var protocolBaseUrl))
-            {
-                return protocolBaseUrl;
-            }
+        // 2. appsettings Protocol PublicBaseUrl
+        if (TryNormalizeBaseUrl(_protocolSettings.PublicBaseUrl, out var protocolBaseUrl))
+        {
+            return protocolBaseUrl;
+        }
+
+        // 3. DB Store Website URL
+        if (TryNormalizeBaseUrl(runtime.Merchello.Store.WebsiteUrl, out var runtimeStoreBaseUrl))
+        {
+            return runtimeStoreBaseUrl;
         }
 
         // 4. appsettings Store Website URL (final fallback)
@@ -656,20 +644,10 @@ public class UcpFlowTestService(
 
     private async Task<string?> ResolveConfiguredPublicBaseUrlAsync(CancellationToken ct)
     {
-        try
-        {
-            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-            if (!string.IsNullOrWhiteSpace(runtime.Ucp?.PublicBaseUrl))
-            {
-                return runtime.Ucp.PublicBaseUrl;
-            }
-        }
-        catch
-        {
-            // Fall through to appsettings
-        }
-
-        return _protocolSettings.PublicBaseUrl;
+        var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+        return !string.IsNullOrWhiteSpace(runtime.Ucp?.PublicBaseUrl)
+            ? runtime.Ucp.PublicBaseUrl
+            : _protocolSettings.PublicBaseUrl;
     }
 
     private static string NormalizeOriginalBaseUrl(string? value)
@@ -1024,44 +1002,36 @@ public class UcpFlowTestService(
     private async Task<UcpSettings> ResolveEffectiveUcpSettingsAsync(CancellationToken ct)
     {
         var cfg = _protocolSettings.Ucp;
-        try
+        var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+        var db = runtime?.Ucp;
+        if (db == null)
         {
-            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-            var db = runtime?.Ucp;
-            if (db == null)
-            {
-                return cfg;
-            }
-
-            return new UcpSettings
-            {
-                Version = cfg.Version,
-                AllowedAgents = db.AllowedAgents ?? cfg.AllowedAgents,
-                SigningKeyRotationDays = cfg.SigningKeyRotationDays,
-                WebhookTimeoutSeconds = db.WebhookTimeoutSeconds ?? cfg.WebhookTimeoutSeconds,
-                Capabilities = new UcpCapabilitySettings
-                {
-                    Checkout = db.CapabilityCheckout ?? cfg.Capabilities.Checkout,
-                    Order = db.CapabilityOrder ?? cfg.Capabilities.Order,
-                    IdentityLinking = db.CapabilityIdentityLinking ?? cfg.Capabilities.IdentityLinking,
-                    Cart = db.CapabilityCart ?? cfg.Capabilities.Cart,
-                    CatalogSearch = db.CapabilityCatalogSearch ?? cfg.Capabilities.CatalogSearch,
-                    CatalogLookup = db.CapabilityCatalogLookup ?? cfg.Capabilities.CatalogLookup
-                },
-                Extensions = new UcpExtensionSettings
-                {
-                    Discount = db.ExtensionDiscount ?? cfg.Extensions.Discount,
-                    Fulfillment = db.ExtensionFulfillment ?? cfg.Extensions.Fulfillment,
-                    BuyerConsent = db.ExtensionBuyerConsent ?? cfg.Extensions.BuyerConsent,
-                    Ap2Mandates = db.ExtensionAp2Mandates ?? cfg.Extensions.Ap2Mandates
-                }
-            };
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "Failed to resolve DB-backed UCP settings for flow diagnostics; falling back to appsettings.");
             return cfg;
         }
+
+        return new UcpSettings
+        {
+            Version = cfg.Version,
+            AllowedAgents = db.AllowedAgents ?? cfg.AllowedAgents,
+            SigningKeyRotationDays = cfg.SigningKeyRotationDays,
+            WebhookTimeoutSeconds = db.WebhookTimeoutSeconds ?? cfg.WebhookTimeoutSeconds,
+            Capabilities = new UcpCapabilitySettings
+            {
+                Checkout = db.CapabilityCheckout ?? cfg.Capabilities.Checkout,
+                Order = db.CapabilityOrder ?? cfg.Capabilities.Order,
+                IdentityLinking = db.CapabilityIdentityLinking ?? cfg.Capabilities.IdentityLinking,
+                Cart = db.CapabilityCart ?? cfg.Capabilities.Cart,
+                CatalogSearch = db.CapabilityCatalogSearch ?? cfg.Capabilities.CatalogSearch,
+                CatalogLookup = db.CapabilityCatalogLookup ?? cfg.Capabilities.CatalogLookup
+            },
+            Extensions = new UcpExtensionSettings
+            {
+                Discount = db.ExtensionDiscount ?? cfg.Extensions.Discount,
+                Fulfillment = db.ExtensionFulfillment ?? cfg.Extensions.Fulfillment,
+                BuyerConsent = db.ExtensionBuyerConsent ?? cfg.Extensions.BuyerConsent,
+                Ap2Mandates = db.ExtensionAp2Mandates ?? cfg.Extensions.Ap2Mandates
+            }
+        };
     }
 
     private static List<string> GetConfiguredCapabilities(UcpSettings ucpSettings)

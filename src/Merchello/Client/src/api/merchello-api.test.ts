@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { SettingConflictError } from "@settings/types/setting-conflict-error.js";
 import { MerchelloApi, setApiConfig } from "@api/merchello-api.js";
 import { StockConflictError } from "@products/types/stock-conflict-error.js";
 
@@ -276,17 +277,34 @@ describe("merchello api client", () => {
 
     fetchMock.mockResolvedValueOnce(createMockResponse({ jsonData: payload }));
 
-    const result = await MerchelloApi.saveStoreConfiguration(payload);
+    const request = {
+      storeKey: "default",
+      changes: [{ field: "store.pricesIncludeTax", value: true, expectedValue: false }],
+    };
+    const result = await MerchelloApi.changeStoreConfiguration(request);
 
     expect(result.error).toBeUndefined();
     expect(result.data).toEqual(payload);
     expect(fetchMock).toHaveBeenCalledWith(
       "/umbraco/api/v1/settings/store-configuration",
       expect.objectContaining({
-        method: "PUT",
-        body: JSON.stringify(payload),
+        method: "PATCH",
+        body: JSON.stringify(request),
       })
     );
+  });
+
+  it("keeps the current values of a refused settings save", async () => {
+    const settingConflicts = [{ field: "store.name", expectedValue: "Old", currentValue: "Anna" }];
+    fetchMock.mockResolvedValueOnce(
+      createMockResponse({ ok: false, status: 409, jsonData: { errors: ["Changed."], settingConflicts } }),
+    );
+
+    const { error } = await MerchelloApi.changeStoreConfiguration({ storeKey: "default", changes: [] });
+
+    expect(error).toBeInstanceOf(SettingConflictError);
+    expect((error as SettingConflictError).settingConflicts).toEqual(settingConflicts);
+    expect(error?.message).toContain("Changed.");
   });
 
   it("calls UCP flow tester endpoints with expected routes, verbs, and payloads", async () => {

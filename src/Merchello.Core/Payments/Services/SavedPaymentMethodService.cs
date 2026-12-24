@@ -34,7 +34,8 @@ public class SavedPaymentMethodService(
     ILogger<SavedPaymentMethodService> logger,
     IPaymentService? paymentService = null,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : ISavedPaymentMethodService
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : ISavedPaymentMethodService
 {
     private static readonly ConcurrentDictionary<string, (Guid CustomerId, DateTime ExpiresAtUtc)> VaultSetupBindings =
         new(StringComparer.Ordinal);
@@ -1150,6 +1151,11 @@ public class SavedPaymentMethodService(
             var attemptStartedUtc = DateTime.UtcNow;
             try
             {
+                if (unrecordedCharge == null)
+                {
+                    await storeSettingsService.EnsureReadableAsync(storeContext, invoice.StoreId, multiStoreService, cancellationToken);
+                }
+
                 paymentResult = unrecordedCharge ?? await registeredProvider.Provider.ChargeVaultedMethodAsync(
                     chargeRequest, cancellationToken);
             }

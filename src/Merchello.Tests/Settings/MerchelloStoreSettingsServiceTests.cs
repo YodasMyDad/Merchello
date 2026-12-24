@@ -787,7 +787,7 @@ public class MerchelloStoreSettingsServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task GetRuntimeSettingsAsync_WhenDatabaseLookupThrows_DoesNotCacheErrorFallbackSnapshot()
+    public async Task GetRuntimeSettingsAsync_BeforeTheSettingsTableExists_UsesDefaultsWithoutCachingThem()
     {
         var storeKey = $"fallback-test-{Guid.NewGuid():N}";
         MerchelloStoreSettingsService.ClearRuntimeSnapshotCache(storeKey);
@@ -835,8 +835,7 @@ public class MerchelloStoreSettingsServiceTests : IDisposable
                 new Mock<ILogger<MerchelloStoreSettingsService>>().Object,
                 storeContext: storeContextMock.Object);
 
-            // While DB fails (e.g., mid-migration), GetRuntimeSettingsAsync falls back to in-memory defaults
-            // WITHOUT poisoning RuntimeSnapshotCache for 5 minutes.
+            // A new site has no settings table until its migrations have run. The defaults must not stay cached.
             var fallback = await service.GetRuntimeSettingsAsync(CancellationToken.None);
             fallback.Merchello.StoreCurrencyCode.ShouldBe("USD");
             service.TryGetCachedRuntimeSettings().ShouldBeNull();
@@ -865,10 +864,10 @@ public class MerchelloStoreSettingsServiceTests : IDisposable
             cachedSnapshot.ShouldNotBeNull();
             cachedSnapshot.Merchello.StoreCurrencyCode.ShouldBe("GBP");
 
-            // A subsequent transient DB error must not overwrite the previously valid cached snapshot either.
+            // Once settings were read, a later failure uses those and never the defaults.
             failReads = true;
-            var transientFallback = await service.GetRuntimeSettingsAsync(CancellationToken.None);
-            transientFallback.Merchello.StoreCurrencyCode.ShouldBe("USD");
+            var duringFailure = await service.GetRuntimeSettingsAsync(CancellationToken.None);
+            duringFailure.Merchello.StoreCurrencyCode.ShouldBe("GBP");
             service.TryGetCachedRuntimeSettings()!.Merchello.StoreCurrencyCode.ShouldBe("GBP");
         }
         finally

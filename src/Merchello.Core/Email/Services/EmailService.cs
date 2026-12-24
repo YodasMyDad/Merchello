@@ -1437,23 +1437,11 @@ public class EmailService(
     {
         if (_storeSettingsService != null)
         {
-            try
-            {
-                var runtime = _storeSettingsService.TryGetCachedRuntimeSettings();
-                if (runtime != null)
-                {
-                    return BuildStoreContext(runtime.Merchello, runtime.Returns?.ReturnAddressOverride, runtime.Email);
-                }
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex,
-                    "Failed to resolve cached DB-backed settings for synchronous email context, falling back to appsettings.");
-            }
+            var runtime = _storeSettingsService.GetCachedOrReadRuntimeSettings();
+            return BuildStoreContext(runtime.Merchello, runtime.Returns?.ReturnAddressOverride, runtime.Email);
         }
 
-        var merchello = GetEffectiveMerchelloSettingsSync();
-        return BuildStoreContext(merchello, returnAddressOverride: null, emailConfig: _settings);
+        return BuildStoreContext(merchelloSettings.Value, returnAddressOverride: null, emailConfig: _settings);
     }
 
     public EmailSmtpStatusDto GetSmtpStatus()
@@ -1559,16 +1547,8 @@ public class EmailService(
     {
         if (_storeSettingsService != null)
         {
-            try
-            {
-                var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(ct);
-                return BuildStoreContext(runtime.Merchello, runtime.Returns?.ReturnAddressOverride, runtime.Email);
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex,
-                    "Failed to resolve DB-backed Merchello settings for email context, falling back to appsettings.");
-            }
+            var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(ct);
+            return BuildStoreContext(runtime.Merchello, runtime.Returns?.ReturnAddressOverride, runtime.Email);
         }
 
         return BuildStoreContext(merchelloSettings.Value, returnAddressOverride: null, emailConfig: _settings);
@@ -2462,60 +2442,21 @@ public class EmailService(
 
     private async Task<EmailSettings> GetEffectiveEmailSettingsAsync(CancellationToken ct)
     {
-        if (_storeSettingsService == null)
-        {
-            return _settings;
-        }
-
-        try
-        {
-            var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(ct);
-            return runtime.Email;
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex,
-                "Failed to resolve DB-backed email settings, falling back to appsettings.");
-            return _settings;
-        }
+        return _storeSettingsService == null
+            ? _settings
+            : (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Email;
     }
 
     private async Task<MerchelloSettings> GetEffectiveMerchelloSettingsAsync(CancellationToken ct)
     {
-        if (_storeSettingsService == null)
-        {
-            return merchelloSettings.Value;
-        }
-
-        try
-        {
-            return (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello;
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex,
-                "Failed to resolve DB-backed Merchello settings for email context, falling back to appsettings.");
-            return merchelloSettings.Value;
-        }
+        return _storeSettingsService == null
+            ? merchelloSettings.Value
+            : (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello;
     }
 
     private MerchelloSettings GetEffectiveMerchelloSettingsSync()
     {
-        if (_storeSettingsService == null)
-        {
-            return merchelloSettings.Value;
-        }
-
-        try
-        {
-            return _storeSettingsService.TryGetCachedRuntimeSettings()?.Merchello ?? merchelloSettings.Value;
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex,
-                "Failed to resolve DB-backed Merchello settings for email context, falling back to appsettings.");
-            return merchelloSettings.Value;
-        }
+        return _storeSettingsService?.GetCachedOrReadRuntimeSettings().Merchello ?? merchelloSettings.Value;
     }
 
     private static string? GetNotificationUnsubscribeLink(MerchelloNotification notification) => notification switch

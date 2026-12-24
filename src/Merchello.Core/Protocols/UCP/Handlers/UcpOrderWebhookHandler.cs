@@ -463,20 +463,7 @@ public class UcpOrderWebhookHandler(
 
     private async Task<MerchelloStoreRuntimeSettings?> GetRuntimeSettingsSafeAsync(CancellationToken ct)
     {
-        if (storeSettingsService == null)
-        {
-            return null;
-        }
-
-        try
-        {
-            return await storeSettingsService.GetRuntimeSettingsAsync(ct);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            logger.LogWarning(ex, "Failed to load runtime store settings for UCP webhook; falling back to appsettings.");
-            return null;
-        }
+        return storeSettingsService == null ? null : await storeSettingsService.GetRuntimeSettingsAsync(ct);
     }
 
     private UcpSettings BuildEffectiveUcpSettings(MerchelloStoreRuntimeSettings? runtimeSettings)

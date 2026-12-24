@@ -228,6 +228,7 @@
     "failedToLoadSettings": "Nu s-au putut încărca setările magazinului.",
     "failedToSaveSettingsHeadline": "Salvarea setărilor a eșuat",
     "failedToSaveSettingsUnknown": "A apărut o eroare necunoscută la salvarea setărilor.",
+    "settingsConflict": "Altcineva a modificat aceste setări în timp ce editați: %0%. Nu s-a salvat nimic. Salvați din nou pentru a folosi valorile dvs.",
     "finalEmailDelayHoursDescription": "Ore după reamintire înainte de trimiterea ultimului e-mail de recuperare.",
     "finalEmailDelayHoursLabel": "Întârziere e-mail final (ore)",
     "firstEmailDelayHoursDescription": "Ore după abandon înainte de trimiterea primului e-mail de recuperare.",

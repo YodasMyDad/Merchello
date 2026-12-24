@@ -2924,17 +2924,10 @@ public class CustomerService(
         var effectiveStoreSettings = storeSettingsService ?? serviceProvider?.GetService<IMerchelloStoreSettingsService>();
         if (effectiveStoreSettings != null)
         {
-            try
+            var runtime = await effectiveStoreSettings.GetRuntimeSettingsAsync(ct);
+            if (!string.IsNullOrWhiteSpace(runtime.Merchello.StoreCurrencyCode))
             {
-                var runtime = await effectiveStoreSettings.GetRuntimeSettingsAsync(ct);
-                if (!string.IsNullOrWhiteSpace(runtime.Merchello.StoreCurrencyCode))
-                {
-                    storeCurrencyCode = runtime.Merchello.StoreCurrencyCode.Trim().ToUpperInvariant();
-                }
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Failed to resolve runtime store currency code for customer metrics.");
+                storeCurrencyCode = runtime.Merchello.StoreCurrencyCode.Trim().ToUpperInvariant();
             }
         }
 
@@ -3638,15 +3631,8 @@ public class CustomerService(
         var effectiveStoreSettingsService = storeSettingsService ?? serviceProvider?.GetService<IMerchelloStoreSettingsService>();
         if (effectiveStoreSettingsService != null)
         {
-            try
-            {
-                var runtime = await effectiveStoreSettingsService.GetRuntimeSettingsAsync(ct);
-                return (runtime.Checkout.RequireMarketingDoubleOptIn, runtime.Merchello.Store?.WebsiteUrl);
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Failed to resolve runtime store settings for marketing double opt-in.");
-            }
+            var runtime = await effectiveStoreSettingsService.GetRuntimeSettingsAsync(ct);
+            return (runtime.Checkout.RequireMarketingDoubleOptIn, runtime.Merchello.Store?.WebsiteUrl);
         }
 
         return (false, merchelloSettings?.Value.Store?.WebsiteUrl);

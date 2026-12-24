@@ -67,7 +67,7 @@ namespace Merchello.Tests.Checkout;
 /// and FE-02 (DirectForm idempotency key forwarding).
 /// </summary>
 [Collection("Integration Tests")]
-public class CheckoutExpressSecurityAndParityTests : IClassFixture<ServiceTestFixture>
+public partial class CheckoutExpressSecurityAndParityTests : IClassFixture<ServiceTestFixture>
 {
     private readonly ServiceTestFixture _fixture;
     private readonly ICheckoutService _checkoutService;

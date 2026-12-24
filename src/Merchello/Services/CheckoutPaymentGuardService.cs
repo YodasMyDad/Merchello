@@ -14,6 +14,7 @@ using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Helpers;
@@ -633,7 +634,7 @@ public class CheckoutPaymentGuardService(
     /// <inheritdoc />
     public (bool IsValid, string? ErrorMessage) ValidateCheckoutSession(CheckoutSession session)
     {
-        var cachedCheckout = storeSettingsService?.TryGetCachedRuntimeSettings()?.Checkout;
+        var cachedCheckout = storeSettingsService?.GetCachedOrReadRuntimeSettings().Checkout;
         return ValidateCheckoutSessionCore(
             session,
             cachedCheckout?.BillingPhoneRequired ?? false,

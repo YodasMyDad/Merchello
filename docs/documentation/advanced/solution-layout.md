@@ -21,7 +21,7 @@ description: Contributor and architect map of the 15 Merchello solution projects
 | [Merchello.Search](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Search) | Optional `Umbraco.Community.Merchello.Search` (11th NuGet package): Umbraco Examine/Search index provider (`UmbracoSearchProvider`), product index document builder, and incremental change strategy. |
 | [Merchello.uSync](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.uSync) / [Merchello.Deploy](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Deploy) / [Merchello.Testing](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Testing) | Optional agency DevOps & testing packages: zero-PII uSync config sync, Umbraco Deploy UDI connector, fluent test builders + SQLite `InMemoryMerchelloTestHost`. |
 | [Merchello.Site](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Site) & `StarterSite.Template` | Reference storefront and `dotnet new` Starter Site package (`prepare-starter-template.ps1`). |
-| `Merchello.ActionExamples`, `Merchello.ArchitectureAnalyzers`, `Merchello.Tests` | **15** reference actions, **47** Roslyn architecture analyzers (`MERCH001`–`MERCH047`), xUnit/Moq/Shouldly test suite. |
+| `Merchello.ActionExamples`, `Merchello.ArchitectureAnalyzers`, `Merchello.Tests` | **15** reference actions, **48** Roslyn architecture analyzers (`MERCH001`–`MERCH048`), xUnit/Moq/Shouldly test suite. |
 
 ## `Merchello.Core/` Feature Folders (49)
 

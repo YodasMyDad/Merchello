@@ -55,6 +55,8 @@ import {
   parseIntegerInRange,
   resolveSettingsTabParam,
 } from "@settings/utils/store-configuration-validation.js";
+import { acceptLiveSettings, buildSettingChanges, describeConflict } from "@settings/utils/setting-changes.js";
+import { SettingConflictError } from "@settings/types/setting-conflict-error.js";
 import { MERCHELLO_SETTINGS_AREA_WORKSPACE_CONTEXT } from "@settings/contexts/store-settings-area-workspace.context-token.js";
 import type { MerchelloSettingsAreaWorkspaceContextBase } from "@settings/contexts/store-settings-area-workspaces.js";
 import "@umbraco-cms/backoffice/tiptap";
@@ -238,6 +240,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   #loadRequestId = 0;
   #invoicePreviewRequestId = 0;
   #loadedDataTypeKey: string | null = null;
+  #loadedConfiguration: StoreConfigurationDto | null = null;
 
   constructor() {
     super();
@@ -295,6 +298,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     }
 
     this._configuration = session.configuration;
+    this.#loadedConfiguration = session.loadedConfiguration;
     this._countries = session.countries;
     this._currencies = session.currencies;
     this._smtpStatus = session.smtpStatus;
@@ -317,6 +321,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     this.#areaWorkspaceContext.setDraftSession({
       storeId: getActiveStoreId(),
       configuration: this._configuration,
+      loadedConfiguration: this.#loadedConfiguration,
       countries: this._countries,
       currencies: this._currencies,
       smtpStatus: this._smtpStatus,
@@ -769,6 +774,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     }
 
     this._configuration = configurationResult.data;
+    this.#loadedConfiguration = configurationResult.data;
     this._isDirty = false;
     this._resetDraftValidationState();
 
@@ -872,11 +878,14 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const saveLoadRequestId = this.#loadRequestId;
     const saveActiveStoreId = getActiveStoreId();
     const saveStoreKey = this._configuration.storeKey;
-    const payload = this._configuration;
+    const changes = buildSettingChanges(this.#loadedConfiguration ?? {}, this._configuration);
 
     this._isSaving = true;
     this.#dispatchSaveState();
-    const { data, error } = await MerchelloApi.saveStoreConfiguration(payload);
+    const { data, error } =
+      changes.length > 0
+        ? await MerchelloApi.changeStoreConfiguration({ storeKey: saveStoreKey, changes })
+        : await MerchelloApi.getStoreConfiguration();
     if (!this.isConnected) return;
 
     // Discard stale responses if the active store switched or a newer load started while saving.
@@ -891,6 +900,10 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     }
 
     if (error || !data) {
+      if (error instanceof SettingConflictError && this.#loadedConfiguration) {
+        this.#loadedConfiguration = acceptLiveSettings(this.#loadedConfiguration, error);
+        this.#syncDraftSession();
+      }
       this.#notificationContext?.peek("danger", {
         data: {
           headline: localizeTerm(
@@ -899,7 +912,14 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             "Failed to save settings",
           ),
           message:
-            error?.message ??
+            (error instanceof SettingConflictError
+              ? localizeTerm(
+                  this,
+                  "merchelloSettings_settingsConflict",
+                  "Somebody else changed these settings while you were editing: %0%. Nothing was saved. Save again to use your values instead.",
+                  error.settingConflicts.map(describeConflict).join(", "),
+                )
+              : error?.message) ??
             localizeTerm(
               this,
               "merchelloSettings_failedToSaveSettingsUnknown",
@@ -913,6 +933,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     }
 
     this._configuration = data;
+    this.#loadedConfiguration = data;
     this._isDirty = false;
     this._resetDraftValidationState();
     this._errorMessage = null;

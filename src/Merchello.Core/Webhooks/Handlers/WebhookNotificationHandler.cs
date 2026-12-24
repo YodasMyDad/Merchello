@@ -1719,14 +1719,7 @@ public class WebhookNotificationHandler(
     {
         if (storeSettingsService != null)
         {
-            try
-            {
-                return (await storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.StoreCurrencyCode;
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Failed to resolve runtime store currency for webhook payload; falling back to appsettings.");
-            }
+            return (await storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.StoreCurrencyCode;
         }
 
         return merchelloSettings?.Value.StoreCurrencyCode;

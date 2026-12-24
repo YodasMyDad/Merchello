@@ -157,7 +157,8 @@ Open **Manage → Catalog & Warehouses**:
 - **Warehouses:** Leave **Restrict warehouses to assigned list** unchecked to allow all warehouses, or enable it and check the specific warehouses that fulfil orders for this store.
 - **Catalog:** Leave **Restrict catalog to assigned products** unchecked to share the full master catalog, or enable it and click **Select Products** to pick products using Merchello's built-in **Product Picker** modal (showing product name, SKU, and product type).
   - Products not assigned to a restricted store are automatically excluded from that store's catalog queries, search results, and virtual product routes (visiting `/uk/{unassigned-slug}` returns **`404 Not Found`**).
-  - You can also manage which restricted stores include a product via `GET` / `PUT /umbraco/api/v1/products/{productRootId}/stores`.
+  - You can also manage which restricted stores include a product via `GET` / `PATCH /umbraco/api/v1/products/{productRootId}/stores`.
+- **Saving:** Only the products, warehouses, domains and details you changed are saved, so products a colleague adds to the store while your page is open stay in it. If you both edit the same detail or domain, the second save is refused and shows the current value.
 
 ### 5. Configure Per-Store Settings & Checkout Branding
 

@@ -228,6 +228,7 @@
     "failedToLoadSettings": "Échec du chargement des paramètres de la boutique.",
     "failedToSaveSettingsHeadline": "Échec de l'enregistrement des paramètres",
     "failedToSaveSettingsUnknown": "Une erreur inconnue s'est produite lors de l'enregistrement des paramètres.",
+    "settingsConflict": "Une autre personne a modifié ces paramètres pendant votre saisie : %0%. Rien n'a été enregistré. Enregistrez à nouveau pour utiliser vos valeurs.",
     "finalEmailDelayHoursDescription": "Nombre d'heures après le rappel avant l'envoi du dernier e-mail de relance.",
     "finalEmailDelayHoursLabel": "Délai du dernier e-mail (heures)",
     "firstEmailDelayHoursDescription": "Nombre d'heures après l'abandon avant l'envoi du premier e-mail de relance.",

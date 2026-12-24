@@ -2818,17 +2818,10 @@ public class ProductSyncService(
     {
         if (storeSettingsService != null)
         {
-            try
+            var runtimeUrl = (await storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.Store?.WebsiteUrl;
+            if (!string.IsNullOrWhiteSpace(runtimeUrl))
             {
-                var runtimeUrl = (await storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.Store?.WebsiteUrl;
-                if (!string.IsNullOrWhiteSpace(runtimeUrl))
-                {
-                    return runtimeUrl;
-                }
-            }
-            catch (Exception ex)
-            {
-                logger.LogDebug(ex, "Failed to resolve runtime Store WebsiteUrl in ProductSyncService; falling back to appsettings.");
+                return runtimeUrl;
             }
         }
 

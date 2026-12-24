@@ -164,7 +164,9 @@ public class BackInStockUnsubscribeController(
         {
             try
             {
+#pragma warning disable MERCH048 // Only the page heading. The shopper is already unsubscribed and must see that.
                 var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+#pragma warning restore MERCH048
                 if (!string.IsNullOrWhiteSpace(runtime.Merchello.Store?.Name))
                 {
                     return runtime.Merchello.Store.Name;

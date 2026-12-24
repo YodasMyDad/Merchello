@@ -13,6 +13,7 @@ using Merchello.Core.Products.Services;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Settings.Services.Parameters;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shipping.Factories;
@@ -563,11 +564,12 @@ public class WarehouseService(
             var allowed = await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, cancellationToken);
             if (allowed != null && !allowed.Contains(warehouse.Id))
             {
-                var updatedIds = new List<Guid>(allowed) { warehouse.Id };
-                await multiStoreService.SetStoreWarehousesAsync(
-                    storeContext.CurrentStoreId,
-                    true,
-                    updatedIds,
+                await multiStoreService.ChangeStoreWarehousesAsync(
+                    new ChangeStoreWarehousesParameters
+                    {
+                        StoreId = storeContext.CurrentStoreId,
+                        AddWarehouseIds = [warehouse.Id]
+                    },
                     cancellationToken);
             }
         }

@@ -432,4 +432,13 @@ internal static class DiagnosticDescriptors
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         description: "All backoffice provider and UCP test endpoints (including GET routes under '/test/' or '-test/') must require the ProvidersManage policy rather than read-only or OR-composed settings policies.");
+
+    public static readonly DiagnosticDescriptor NoOptionsFallbackForStoreSettings = new(
+        id: DiagnosticIds.NoOptionsFallbackForStoreSettings,
+        title: "A failed store settings read must not be replaced by settings from appsettings",
+        messageFormat: "'{0}' {1}. Let the error through; the settings service already uses the last settings that could be read.",
+        category: CategoryArchitecture,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "The merchant's settings live in the database. Going on with appsettings after a failed read can charge the wrong currency or tax. Call GetRuntimeSettingsAsync without catching its error, or GetCachedOrReadRuntimeSettings in code that cannot be async.");
 }

@@ -1809,22 +1809,13 @@ internal sealed class ProductFeedCatalogPipeline(
     private async Task<(MerchelloSettings Merchello, MerchelloStorePoliciesSettings Policies)> ResolveEffectiveSettingsAsync(
         CancellationToken cancellationToken)
     {
-        var fallback = settings.Value;
         if (storeSettingsService == null)
         {
-            return (fallback, new MerchelloStorePoliciesSettings());
+            return (settings.Value, new MerchelloStorePoliciesSettings());
         }
 
-        try
-        {
-            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
-            return (runtime.Merchello ?? fallback, runtime.Policies ?? new MerchelloStorePoliciesSettings());
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "Failed to resolve DB-backed store settings for product feed pipeline; falling back to appsettings.");
-            return (fallback, new MerchelloStorePoliciesSettings());
-        }
+        var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+        return (runtime.Merchello, runtime.Policies ?? new MerchelloStorePoliciesSettings());
     }
 
     private string ResolveBaseUrl(StoreSettings effectiveStore)

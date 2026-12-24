@@ -16,6 +16,12 @@ public class MerchelloStore
     [NotMapped]
     internal bool IsPersistedInDatabase { get; set; }
 
+    /// <summary>
+    /// Tells a cached copy that was read before the last settings change from one that was read after it.
+    /// </summary>
+    [NotMapped]
+    internal long CacheGeneration { get; set; }
+
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
 
     public string StoreKey { get; set; } = "default";

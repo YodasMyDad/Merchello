@@ -9,6 +9,7 @@ using Merchello.Core.DataSync.Models;
 using Merchello.Core.DataSync.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Settings.Services.Parameters;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Factories;
 using Merchello.Core.Shipping.Models;
@@ -135,12 +136,12 @@ public class ShippingDataSyncProcessor(
                     var currentAllowed = await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, ct);
                     if (currentAllowed != null)
                     {
-                        var updatedIds = new HashSet<Guid>(currentAllowed);
-                        updatedIds.UnionWith(newlyCreatedWarehouseIds);
-                        await multiStoreService.SetStoreWarehousesAsync(
-                            storeContext.CurrentStoreId,
-                            true,
-                            updatedIds.ToList(),
+                        await multiStoreService.ChangeStoreWarehousesAsync(
+                            new ChangeStoreWarehousesParameters
+                            {
+                                StoreId = storeContext.CurrentStoreId,
+                                AddWarehouseIds = [.. newlyCreatedWarehouseIds]
+                            },
                             ct);
                     }
                 }

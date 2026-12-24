@@ -14,7 +14,7 @@ const navigationMocks = vi.hoisted(() => ({
 
 const apiMocks = vi.hoisted(() => ({
   getStoreConfiguration: vi.fn(),
-  saveStoreConfiguration: vi.fn(),
+  changeStoreConfiguration: vi.fn(),
   getDescriptionEditorSettings: vi.fn(),
   getCountries: vi.fn(),
   getCurrencies: vi.fn(),
@@ -189,6 +189,7 @@ vi.mock("@markets/types/market.types.js", () => ({
   calculateGrossVatPreview: () => ({ net: 0, tax: 0, gross: 0 }),
 }));
 
+import { SettingConflictError } from "@settings/types/setting-conflict-error.js";
 import { MerchelloStoreConfigurationTabsElement } from "@settings/components/store-configuration-tabs.element.js";
 
 interface Deferred<T> {
@@ -279,7 +280,7 @@ describe("store-configuration-tabs element (FE-03)", () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
       await flushMicrotasks();
 
-      expect(apiMocks.saveStoreConfiguration).not.toHaveBeenCalled();
+      expect(apiMocks.changeStoreConfiguration).not.toHaveBeenCalled();
 
       // Finish loading -> canSave becomes true
       loadDeferred.resolve({ data: createConfig("store-a", "Store A Fresh") });
@@ -331,7 +332,7 @@ describe("store-configuration-tabs element (FE-03)", () => {
     apiMocks.getStoreConfiguration
       .mockResolvedValueOnce({ data: storeAConfig })
       .mockResolvedValueOnce({ data: storeBConfig });
-    apiMocks.saveStoreConfiguration.mockReturnValue(saveADeferred.promise);
+    apiMocks.changeStoreConfiguration.mockReturnValue(saveADeferred.promise);
 
     element = new MerchelloStoreConfigurationTabsElement() as unknown as TestableTabsElement;
     document.body.appendChild(element);
@@ -339,7 +340,8 @@ describe("store-configuration-tabs element (FE-03)", () => {
 
     expect(element._configuration?.storeKey).toBe("store-a");
 
-    // Start saving Store A (slow response)
+    // Start saving an edit in Store A (slow response)
+    element._configuration = createConfig("store-a", "Store A edited");
     const savePromise = element._handleSave();
     expect(element._isSaving).toBe(true);
 
@@ -359,6 +361,62 @@ describe("store-configuration-tabs element (FE-03)", () => {
 
     expect(element._configuration?.storeKey).toBe("store-b");
     expect(element._configuration?.store.name).toBe("Store B");
+  });
+
+  it("sends only the edited settings, with the values they replace", async () => {
+    apiMocks.getStoreConfiguration.mockResolvedValueOnce({ data: createConfig("store-a", "Store A") });
+    apiMocks.changeStoreConfiguration.mockResolvedValue({ data: createConfig("store-a", "New") });
+    element = new MerchelloStoreConfigurationTabsElement() as unknown as TestableTabsElement;
+    document.body.appendChild(element);
+    await flushMicrotasks();
+
+    const config = element._configuration!;
+    element._configuration = { ...config, store: { ...config.store, name: "New" } };
+    await element._handleSave();
+    expect(apiMocks.changeStoreConfiguration).toHaveBeenCalledExactlyOnceWith({
+      storeKey: "store-a",
+      changes: [{ field: "store.name", value: "New", expectedValue: "Store A" }],
+    });
+
+    // Nothing was edited since: only shows what is saved now
+    apiMocks.getStoreConfiguration.mockResolvedValueOnce({ data: createConfig("store-a", "Newer") });
+    await element._handleSave();
+    expect(apiMocks.changeStoreConfiguration).toHaveBeenCalledTimes(1);
+    expect(element._configuration?.store.name).toBe("Newer");
+  });
+
+  it("keeps the edits after a conflict and confirms them with the next save", async () => {
+    apiMocks.getStoreConfiguration.mockResolvedValueOnce({ data: createConfig("store-a", "Store A") });
+    apiMocks.changeStoreConfiguration.mockResolvedValueOnce({
+      error: new SettingConflictError("Changed.", [
+        { field: "store.name", expectedValue: "Store A", currentValue: "Anna's name" },
+      ]),
+    });
+    element = new MerchelloStoreConfigurationTabsElement() as unknown as TestableTabsElement;
+    document.body.appendChild(element);
+    await flushMicrotasks();
+    const config = element._configuration!;
+    element._configuration = {
+      ...config,
+      store: { ...config.store, name: "Ben's name", invoiceNumberPrefix: "B-" },
+    };
+    element._isDirty = true;
+
+    await element._handleSave();
+    expect(element._configuration?.store.name).toBe("Ben's name");
+    expect(element._isDirty).toBe(true);
+    expect(element._isSaving).toBe(false);
+
+    apiMocks.changeStoreConfiguration.mockResolvedValueOnce({ data: createConfig("store-a", "Ben's name") });
+    await element._handleSave();
+    expect(apiMocks.changeStoreConfiguration).toHaveBeenLastCalledWith({
+      storeKey: "store-a",
+      changes: [
+        { field: "store.name", value: "Ben's name", expectedValue: "Anna's name" },
+        { field: "store.invoiceNumberPrefix", value: "B-", expectedValue: "INV-" },
+      ],
+    });
+    expect(element._isDirty).toBe(false);
   });
 
   it("wires isDirty to MerchelloSaveShortcutController so store switches warn on unsaved edits", async () => {
@@ -527,7 +585,7 @@ describe("store-configuration-tabs element (FE-03)", () => {
 
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
       await flushMicrotasks();
-      expect(apiMocks.saveStoreConfiguration).not.toHaveBeenCalled();
+      expect(apiMocks.changeStoreConfiguration).not.toHaveBeenCalled();
 
       raw._markDirty();
       expect(saveStateEvents[saveStateEvents.length - 1]).toEqual({
@@ -560,14 +618,14 @@ describe("store-configuration-tabs element (FE-03)", () => {
     await flushMicrotasks();
 
     await element._handleSave();
-    expect(apiMocks.saveStoreConfiguration).not.toHaveBeenCalled();
+    expect(apiMocks.changeStoreConfiguration).not.toHaveBeenCalled();
     expect(element._activeTab).toBe("returns");
 
     // Fix returns resolution, add invalid social link URL -> blocks save and navigates to email tab
     cfg.returns.allowRefundResolution = true;
     cfg.email.socialLinks = [{ platform: "Website", label: "Site", url: "http://insecure.example" }];
     await element._handleSave();
-    expect(apiMocks.saveStoreConfiguration).not.toHaveBeenCalled();
+    expect(apiMocks.changeStoreConfiguration).not.toHaveBeenCalled();
     expect(element._activeTab).toBe("email");
   });
 });

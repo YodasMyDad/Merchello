@@ -228,6 +228,7 @@
     "failedToLoadSettings": "No se pudo cargar la configuración de la tienda.",
     "failedToSaveSettingsHeadline": "Error al guardar la configuración",
     "failedToSaveSettingsUnknown": "Se produjo un error desconocido al guardar la configuración.",
+    "settingsConflict": "Otra persona cambió estos ajustes mientras editaba: %0%. No se guardó nada. Vuelva a guardar para usar sus valores.",
     "finalEmailDelayHoursDescription": "Horas tras el recordatorio antes de enviar el correo final de recuperación.",
     "finalEmailDelayHoursLabel": "Horas de espera del correo final",
     "firstEmailDelayHoursDescription": "Horas tras el abandono antes de enviar el primer correo de recuperación.",

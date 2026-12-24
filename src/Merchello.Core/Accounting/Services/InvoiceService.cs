@@ -117,7 +117,8 @@ public class InvoiceService(
     IPriceAdjusterPipeline? priceAdjusterPipeline = null,
     IDraftOrderService? draftOrderService = null,
     IPriceFreezerService? priceFreezerService = null,
-    ISellingPlanService? sellingPlanService = null) : IInvoiceService, ICheckoutInvoiceService
+    ISellingPlanService? sellingPlanService = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IInvoiceService, ICheckoutInvoiceService
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -3369,6 +3370,8 @@ public class InvoiceService(
                 return;
             }
 
+            await EnsureStoreSettingsReadableAsync(precheckOrder.Invoice?.StoreId, cancellationToken);
+
             var changingNotification = new OrderStatusChangingNotification(
                 precheckOrder,
                 precheckOrder.Status,
@@ -3679,6 +3682,8 @@ public class InvoiceService(
                 });
                 return;
             }
+
+            await EnsureStoreSettingsReadableAsync(precheckOrder.Invoice?.StoreId, cancellationToken);
 
             var changingNotification = new OrderStatusChangingNotification(precheckOrder, precheckOrder.Status, OrderStatus.Cancelled, reason);
             if (await notificationPublisher.PublishCancelableAsync(changingNotification, cancellationToken))
@@ -4169,6 +4174,8 @@ public class InvoiceService(
                 });
                 return;
             }
+
+            await EnsureStoreSettingsReadableAsync(precheckInvoice.StoreId, cancellationToken);
 
             // Publish cancelable notification outside any open EFCoreScope
             var cancellingNotification = new InvoiceCancellingNotification(precheckInvoice, parameters.Reason);
@@ -6421,6 +6428,12 @@ public class InvoiceService(
             : null;
         invoice.TotalInStoreCurrency = currencyService.Round(invoice.Total * rate, storeCurrency);
     }
+
+    /// <summary>
+    /// Called before an order changes, so that the subscriptions and tax that follow from it can rely on the settings.
+    /// </summary>
+    private Task EnsureStoreSettingsReadableAsync(Guid? storeId, CancellationToken cancellationToken) =>
+        _storeSettingsService.EnsureReadableAsync(storeContext, storeId, multiStoreService, cancellationToken);
 
     private async Task<MerchelloStoreRuntimeSettings?> GetEffectiveRuntimeSettingsAsync(CancellationToken ct = default)
     {

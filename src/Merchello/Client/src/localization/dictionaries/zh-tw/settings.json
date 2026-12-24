@@ -228,6 +228,7 @@
     "failedToLoadSettings": "載入商店設定失敗。",
     "failedToSaveSettingsHeadline": "儲存設定失敗",
     "failedToSaveSettingsUnknown": "儲存設定時發生未知錯誤。",
+    "settingsConflict": "在您編輯期間，其他人變更了這些設定：%0%。未儲存任何內容。再次儲存即可改用您的值。",
     "finalEmailDelayHoursDescription": "提醒發出幾小時後發送最後一封挽回電子郵件。",
     "finalEmailDelayHoursLabel": "最後電子郵件延遲（小時）",
     "firstEmailDelayHoursDescription": "結帳放棄幾小時後發送第一封挽回電子郵件。",

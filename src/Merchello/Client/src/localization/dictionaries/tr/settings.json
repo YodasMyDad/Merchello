@@ -228,6 +228,7 @@
     "failedToLoadSettings": "Mağaza ayarları yüklenemedi.",
     "failedToSaveSettingsHeadline": "Ayarlar kaydedilemedi",
     "failedToSaveSettingsUnknown": "Ayarlar kaydedilirken bilinmeyen bir hata oluştu.",
+    "settingsConflict": "Siz düzenlerken başka biri şu ayarları değiştirdi: %0%. Hiçbir şey kaydedilmedi. Kendi değerlerinizi kullanmak için yeniden kaydedin.",
     "finalEmailDelayHoursDescription": "Son kurtarma e-postasının gönderilmesinden önce hatırlatmadan sonra geçecek saat sayısı.",
     "finalEmailDelayHoursLabel": "Son E-posta Gecikmesi (Saat)",
     "firstEmailDelayHoursDescription": "İlk kurtarma e-postasının gönderilmesinden önce terk edilmeden sonra geçecek saat sayısı.",

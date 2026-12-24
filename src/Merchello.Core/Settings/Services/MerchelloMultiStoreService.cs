@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.AddressLookup.Providers.Interfaces;
 using Merchello.Core.Caching;
@@ -11,12 +12,14 @@ using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Reviews.Providers.Interfaces;
 using Merchello.Core.Search.Services.Interfaces;
 using Merchello.Core.Settings.Dtos;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Factories;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Settings.Services.Parameters;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shipping.Providers.Interfaces;
 using Merchello.Core.Tax.Providers.Interfaces;
@@ -37,6 +40,7 @@ public class MerchelloMultiStoreService(
     IServiceProvider? serviceProvider = null) : IMerchelloMultiStoreService
 {
     private const string DirectoryCacheKey = $"{Constants.CacheKeys.StoreDirectoryPrefix}directory";
+    private const int MaxAssignmentAttempts = 3;
     private static readonly TimeSpan DirectoryTtl = TimeSpan.FromMinutes(10);
 
     public async Task<List<MerchelloStore>> GetAllStoresAsync(bool includeInactive = false, CancellationToken ct = default)
@@ -315,14 +319,40 @@ public class MerchelloMultiStoreService(
             return result;
         }
 
+        return await SaveStoreMetadataAsync(parameters.StoreId, _ => parameters, result, ct);
+    }
+
+    public async Task<CrudResult<MerchelloStore>> ChangeStoreMetadataAsync(
+        ChangeStoreMetadataParameters parameters,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<MerchelloStore>();
+        return await SaveStoreMetadataAsync(parameters.StoreId, store => StoreMetadataChanges.Apply(store, parameters, result), result, ct);
+    }
+
+    private async Task<CrudResult<MerchelloStore>> SaveStoreMetadataAsync(
+        Guid storeId,
+        Func<MerchelloStore, UpdateStoreMetadataParameters?> getTarget,
+        CrudResult<MerchelloStore> result,
+        CancellationToken ct)
+    {
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
-                var store = await db.MerchelloStores.FirstOrDefaultAsync(s => s.Id == parameters.StoreId, ct);
+                // All stores: choosing a default store also changes the old one. Two of these saves that each held their
+                // own store and then needed the other one would be a deadlock.
+                await StoreRowLock.LockAsync(db, _ => true, ct);
+                var store = await db.MerchelloStores.FirstOrDefaultAsync(s => s.Id == storeId, ct);
                 if (store == null)
                 {
                     result.AddErrorMessage("Store not found.");
+                    return false;
+                }
+
+                var parameters = getTarget(store);
+                if (parameters == null)
+                {
                     return false;
                 }
 
@@ -381,8 +411,8 @@ public class MerchelloMultiStoreService(
             scope.Complete();
         }
 
-        await InvalidateStoreCachesAsync(parameters.StoreId, ct);
-        result.ResultObject = await GetStoreByIdAsync(parameters.StoreId, ct);
+        await InvalidateStoreCachesAsync(storeId, ct);
+        result.ResultObject = await GetStoreByIdAsync(storeId, ct);
         return result;
     }
 
@@ -438,6 +468,7 @@ public class MerchelloMultiStoreService(
         {
             var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
+                await StoreRowLock.LockAsync(db, s => s.Id == storeId, ct);
                 var exists = await db.MerchelloStores.AnyAsync(s => s.Id == storeId, ct);
                 if (!exists)
                 {
@@ -509,6 +540,64 @@ public class MerchelloMultiStoreService(
         return result;
     }
 
+    public async Task<CrudResult<List<MerchelloStoreDomain>>> ChangeStoreDomainsAsync(
+        ChangeStoreDomainsParameters parameters,
+        CancellationToken ct = default)
+    {
+        var storeId = parameters.StoreId;
+        var result = new CrudResult<List<MerchelloStoreDomain>>();
+        List<MerchelloStoreDomain> domains = [];
+
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
+            {
+                await StoreRowLock.LockAsync(db, s => s.Id == storeId, ct);
+                if (!await db.MerchelloStores.AnyAsync(s => s.Id == storeId, ct))
+                {
+                    result.AddErrorMessage("Store not found.");
+                    return false;
+                }
+
+                var otherStoreDomains = await db.MerchelloStoreDomains
+                    .AsNoTracking()
+                    .Where(d => d.StoreId != storeId)
+                    .ToListAsync(ct);
+                domains = await db.MerchelloStoreDomains
+                    .Where(d => d.StoreId == storeId)
+                    .OrderBy(d => d.DateCreatedUtc)
+                    .ToListAsync(ct);
+
+                var before = domains.ToList();
+                if (!StoreDomainChanges.Apply(
+                        domains,
+                        parameters,
+                        storeFactory,
+                        domain => HasDomainConflict(otherStoreDomains, domain, out var message) ? message : null,
+                        result))
+                {
+                    return false;
+                }
+
+                db.MerchelloStoreDomains.RemoveRange(before.Except(domains));
+                db.MerchelloStoreDomains.AddRange(domains.Except(before));
+                await db.SaveChangesAsync(ct);
+                return true;
+            });
+
+            if (!ok)
+            {
+                return result;
+            }
+
+            scope.Complete();
+        }
+
+        await InvalidateStoreCachesAsync(storeId, ct);
+        result.ResultObject = domains;
+        return result;
+    }
+
     public async Task<List<Guid>> GetStoreProductIdsAsync(Guid storeId, CancellationToken ct = default)
     {
         using var scope = efCoreScopeProvider.CreateScope();
@@ -547,64 +636,118 @@ public class MerchelloMultiStoreService(
         return products;
     }
 
-    public async Task<CrudResult<bool>> SetStoreProductsAsync(
+    public Task<CrudResult<bool>> SetStoreProductsAsync(
         Guid storeId,
         bool restrictCatalogToAssignedProducts,
         List<Guid> productRootIds,
-        CancellationToken ct = default)
+        CancellationToken ct = default) =>
+        SaveStoreProductsAsync(storeId, restrictCatalogToAssignedProducts, productRootIds, removeIds: null, ct);
+
+    public Task<CrudResult<bool>> ChangeStoreProductsAsync(
+        ChangeStoreProductsParameters parameters,
+        CancellationToken ct = default) =>
+        SaveStoreProductsAsync(
+            parameters.StoreId,
+            parameters.RestrictCatalogToAssignedProducts,
+            parameters.AddProductRootIds,
+            parameters.RemoveProductRootIds,
+            ct);
+
+    /// <param name="removeIds">Null removes everything that is not in <paramref name="addIds"/>.</param>
+    private async Task<CrudResult<bool>> SaveStoreProductsAsync(
+        Guid storeId,
+        bool? restrictCatalogToAssignedProducts,
+        IReadOnlyCollection<Guid> addIds,
+        IReadOnlyCollection<Guid>? removeIds,
+        CancellationToken ct)
     {
         var result = new CrudResult<bool>();
         HashSet<Guid> changedProductRootIds = [];
-        var distinctTargetIds = productRootIds.Where(id => id != Guid.Empty).Distinct().ToHashSet();
-
-        using (var scope = efCoreScopeProvider.CreateScope())
+        var ok = await SaveAssignmentsAsync(async db =>
         {
-            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
+            await StoreRowLock.LockAsync(db, s => s.Id == storeId, ct);
+            var store = await db.MerchelloStores.FirstOrDefaultAsync(s => s.Id == storeId, ct);
+            if (store == null)
             {
-                var store = await db.MerchelloStores.FirstOrDefaultAsync(s => s.Id == storeId, ct);
-                if (store == null)
-                {
-                    result.AddErrorMessage("Store not found.");
-                    return false;
-                }
-
-                store.RestrictCatalogToAssignedProducts = restrictCatalogToAssignedProducts;
-                store.DateUpdatedUtc = DateTime.UtcNow;
-
-                var existing = await db.MerchelloStoreProducts
-                    .Where(sp => sp.StoreId == storeId)
-                    .ToListAsync(ct);
-
-                var existingIds = existing.Select(sp => sp.ProductRootId).ToHashSet();
-                changedProductRootIds = existingIds.ToHashSet();
-                changedProductRootIds.SymmetricExceptWith(distinctTargetIds);
-
-                if (existing.Count > 0)
-                {
-                    db.MerchelloStoreProducts.RemoveRange(existing);
-                }
-
-                foreach (var productRootId in distinctTargetIds)
-                {
-                    db.MerchelloStoreProducts.Add(storeFactory.CreateStoreProduct(storeId, productRootId));
-                }
-
-                await db.SaveChangesAsync(ct);
-                return true;
-            });
-
-            if (!ok)
-            {
-                return result;
+                result.AddErrorMessage("Store not found.");
+                return false;
             }
 
-            scope.Complete();
+            store.RestrictCatalogToAssignedProducts = restrictCatalogToAssignedProducts ?? store.RestrictCatalogToAssignedProducts;
+            store.DateUpdatedUtc = DateTime.UtcNow;
+
+            var existing = await db.MerchelloStoreProducts
+                .Where(sp => sp.StoreId == storeId)
+                .ToListAsync(ct);
+            var (added, removed) = GetAssignmentChanges(existing.Select(sp => sp.ProductRootId), addIds, removeIds);
+            if (added.Count > 0)
+            {
+                var known = await db.RootProducts.Where(p => added.Contains(p.Id)).Select(p => p.Id).ToListAsync(ct);
+                if (known.Count < added.Count)
+                {
+                    result.AddErrorMessage("One of the chosen products no longer exists. Nothing was saved. Reload the store and choose the products again.");
+                    return false;
+                }
+            }
+
+            db.MerchelloStoreProducts.RemoveRange(existing.Where(sp => removed.Contains(sp.ProductRootId)));
+            db.MerchelloStoreProducts.AddRange(added.Select(id => storeFactory.CreateStoreProduct(storeId, id)));
+            await db.SaveChangesAsync(ct);
+            changedProductRootIds = [.. added, .. removed];
+            return true;
+        });
+
+        if (!ok)
+        {
+            return result;
         }
 
         await InvalidateStoreCachesAsync(storeId, ct);
         await SyncSearchIndexForStoreProductsAsync(changedProductRootIds, ct);
         result.ResultObject = true;
         return result;
+    }
+
+    /// <summary>
+    /// Compares with the assignments as they are now, so an assignment made by somebody else is only removed when the
+    /// caller names it.
+    /// </summary>
+    private static (List<Guid> Added, HashSet<Guid> Removed) GetAssignmentChanges(
+        IEnumerable<Guid> existingIds,
+        IReadOnlyCollection<Guid> addIds,
+        IReadOnlyCollection<Guid>? removeIds)
+    {
+        var existing = existingIds.ToHashSet();
+        var target = addIds.Where(id => id != Guid.Empty).Distinct().ToList();
+        var removed = existing
+            .Where(id => !target.Contains(id) && (removeIds == null || removeIds.Contains(id)))
+            .ToHashSet();
+        return (target.Where(id => !existing.Contains(id)).ToList(), removed);
+    }
+
+    /// <summary>
+    /// Runs the save again when somebody else added or removed the same row at the same moment.
+    /// </summary>
+    private async Task<bool> SaveAssignmentsAsync(Func<MerchelloDbContext, Task<bool>> saveAsync)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                using var scope = efCoreScopeProvider.CreateScope();
+                var ok = await scope.ExecuteWriteWithContextAsync(saveAsync);
+                if (ok)
+                {
+                    scope.Complete();
+                }
+
+                return ok;
+            }
+            catch (DbUpdateException ex) when (attempt < MaxAssignmentAttempts)
+            {
+                logger.LogWarning(ex, "Store assignments changed during a save. Trying again.");
+            }
+        }
     }
 
     public async Task<CrudResult<bool>> AssignProductToStoreAsync(
@@ -680,33 +823,53 @@ public class MerchelloMultiStoreService(
         return ids;
     }
 
-    public async Task<CrudResult<bool>> SetProductStoreAssignmentsAsync(
+    public Task<CrudResult<bool>> SetProductStoreAssignmentsAsync(
         Guid productRootId,
         List<Guid> storeIds,
-        CancellationToken ct = default)
+        CancellationToken ct = default) =>
+        SaveProductStoresAsync(productRootId, storeIds, removeIds: null, ct);
+
+    public Task<CrudResult<bool>> ChangeProductStoresAsync(
+        ChangeProductStoresParameters parameters,
+        CancellationToken ct = default) =>
+        SaveProductStoresAsync(parameters.ProductRootId, parameters.AddStoreIds, parameters.RemoveStoreIds, ct);
+
+    /// <param name="removeIds">Null removes every store that is not in <paramref name="addIds"/>.</param>
+    private async Task<CrudResult<bool>> SaveProductStoresAsync(
+        Guid productRootId,
+        IReadOnlyCollection<Guid> addIds,
+        IReadOnlyCollection<Guid>? removeIds,
+        CancellationToken ct)
     {
         var result = new CrudResult<bool>();
-        using (var scope = efCoreScopeProvider.CreateScope())
+        var ok = await SaveAssignmentsAsync(async db =>
         {
-            await scope.ExecuteWriteWithContextAsync(async db =>
+            var existing = await db.MerchelloStoreProducts
+                .Where(sp => sp.ProductRootId == productRootId)
+                .ToListAsync(ct);
+            var (added, removed) = GetAssignmentChanges(existing.Select(sp => sp.StoreId), addIds, removeIds);
+            if (added.Count > 0 &&
+                (await db.MerchelloStores.Where(s => added.Contains(s.Id)).Select(s => s.Id).ToListAsync(ct)).Count < added.Count)
             {
-                var existing = await db.MerchelloStoreProducts
-                    .Where(sp => sp.ProductRootId == productRootId)
-                    .ToListAsync(ct);
-                if (existing.Count > 0)
-                {
-                    db.MerchelloStoreProducts.RemoveRange(existing);
-                }
+                result.AddErrorMessage("One of the chosen stores no longer exists. Nothing was saved. Reload the product and choose the stores again.");
+                return false;
+            }
 
-                foreach (var storeId in storeIds.Where(id => id != Guid.Empty).Distinct())
-                {
-                    db.MerchelloStoreProducts.Add(storeFactory.CreateStoreProduct(storeId, productRootId));
-                }
+            if (added.Count > 0 && !await db.RootProducts.AnyAsync(p => p.Id == productRootId, ct))
+            {
+                result.AddErrorMessage("The product no longer exists.");
+                return false;
+            }
 
-                await db.SaveChangesAsync(ct);
-                return true;
-            });
-            scope.Complete();
+            db.MerchelloStoreProducts.RemoveRange(existing.Where(sp => removed.Contains(sp.StoreId)));
+            db.MerchelloStoreProducts.AddRange(added.Select(id => storeFactory.CreateStoreProduct(id, productRootId)));
+            await db.SaveChangesAsync(ct);
+            return true;
+        });
+
+        if (!ok)
+        {
+            return result;
         }
 
         await InvalidateStoreCachesAsync(null, ct);
@@ -733,51 +896,83 @@ public class MerchelloMultiStoreService(
         return ids;
     }
 
-    public async Task<CrudResult<bool>> SetStoreWarehousesAsync(
+    public Task<CrudResult<bool>> SetStoreWarehousesAsync(
         Guid storeId,
         bool restrictWarehousesToAssigned,
         List<Guid> warehouseIds,
-        CancellationToken ct = default)
+        CancellationToken ct = default) =>
+        SaveStoreWarehousesAsync(storeId, restrictWarehousesToAssigned, warehouseIds, removeIds: null, ct);
+
+    public Task<CrudResult<bool>> ChangeStoreWarehousesAsync(
+        ChangeStoreWarehousesParameters parameters,
+        CancellationToken ct = default) =>
+        SaveStoreWarehousesAsync(
+            parameters.StoreId,
+            parameters.RestrictWarehousesToAssigned,
+            parameters.AddWarehouseIds,
+            parameters.RemoveWarehouseIds,
+            ct);
+
+    /// <param name="removeIds">Null removes everything that is not in <paramref name="addIds"/>, and takes over its order.</param>
+    private async Task<CrudResult<bool>> SaveStoreWarehousesAsync(
+        Guid storeId,
+        bool? restrictWarehousesToAssigned,
+        IReadOnlyCollection<Guid> addIds,
+        IReadOnlyCollection<Guid>? removeIds,
+        CancellationToken ct)
     {
         var result = new CrudResult<bool>();
-        using (var scope = efCoreScopeProvider.CreateScope())
+        var ok = await SaveAssignmentsAsync(async db =>
         {
-            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
+            await StoreRowLock.LockAsync(db, s => s.Id == storeId, ct);
+            var store = await db.MerchelloStores.FirstOrDefaultAsync(s => s.Id == storeId, ct);
+            if (store == null)
             {
-                var store = await db.MerchelloStores.FirstOrDefaultAsync(s => s.Id == storeId, ct);
-                if (store == null)
-                {
-                    result.AddErrorMessage("Store not found.");
-                    return false;
-                }
-
-                store.RestrictWarehousesToAssigned = restrictWarehousesToAssigned;
-                store.DateUpdatedUtc = DateTime.UtcNow;
-
-                var existing = await db.MerchelloStoreWarehouses
-                    .Where(sw => sw.StoreId == storeId)
-                    .ToListAsync(ct);
-                if (existing.Count > 0)
-                {
-                    db.MerchelloStoreWarehouses.RemoveRange(existing);
-                }
-
-                var distinct = warehouseIds.Where(id => id != Guid.Empty).Distinct().ToList();
-                for (var i = 0; i < distinct.Count; i++)
-                {
-                    db.MerchelloStoreWarehouses.Add(storeFactory.CreateStoreWarehouse(storeId, distinct[i], i));
-                }
-
-                await db.SaveChangesAsync(ct);
-                return true;
-            });
-
-            if (!ok)
-            {
-                return result;
+                result.AddErrorMessage("Store not found.");
+                return false;
             }
 
-            scope.Complete();
+            store.RestrictWarehousesToAssigned = restrictWarehousesToAssigned ?? store.RestrictWarehousesToAssigned;
+            store.DateUpdatedUtc = DateTime.UtcNow;
+
+            var existing = await db.MerchelloStoreWarehouses
+                .Where(sw => sw.StoreId == storeId)
+                .ToListAsync(ct);
+            var (added, removed) = GetAssignmentChanges(existing.Select(sw => sw.WarehouseId), addIds, removeIds);
+            if (added.Count > 0)
+            {
+                var known = await db.Warehouses.Where(w => added.Contains(w.Id)).Select(w => w.Id).ToListAsync(ct);
+                if (known.Count < added.Count)
+                {
+                    result.AddErrorMessage("One of the chosen warehouses no longer exists. Nothing was saved. Reload the store and choose the warehouses again.");
+                    return false;
+                }
+            }
+
+            db.MerchelloStoreWarehouses.RemoveRange(existing.Where(sw => removed.Contains(sw.WarehouseId)));
+            var kept = existing.Where(sw => !removed.Contains(sw.WarehouseId)).ToList();
+            var nextSortOrder = kept.Count == 0 ? 0 : kept.Max(sw => sw.SortOrder) + 1;
+            var assignments = kept
+                .Concat(added.Select(id => storeFactory.CreateStoreWarehouse(storeId, id, nextSortOrder++)))
+                .ToList();
+            db.MerchelloStoreWarehouses.AddRange(assignments.Skip(kept.Count));
+
+            if (removeIds == null)
+            {
+                var order = addIds.Where(id => id != Guid.Empty).Distinct().ToList();
+                foreach (var assignment in assignments)
+                {
+                    assignment.SortOrder = order.IndexOf(assignment.WarehouseId);
+                }
+            }
+
+            await db.SaveChangesAsync(ct);
+            return true;
+        });
+
+        if (!ok)
+        {
+            return result;
         }
 
         await InvalidateStoreCachesAsync(storeId, ct);
@@ -1205,7 +1400,7 @@ public class MerchelloMultiStoreService(
         return trimmed == "*" ? string.Empty : trimmed;
     }
 
-    private static string NormalizeConflictPrefix(string? pathPrefix)
+    internal static string NormalizeConflictPrefix(string? pathPrefix)
     {
         if (string.IsNullOrWhiteSpace(pathPrefix))
         {

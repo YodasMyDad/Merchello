@@ -8,6 +8,7 @@ using Merchello.Core.Checkout.Strategies.Models;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
@@ -744,17 +745,10 @@ public class CheckoutDtoMapper(
     {
         if (storeSettingsService != null)
         {
-            try
+            var runtimeCurrency = storeSettingsService.GetCachedOrReadRuntimeSettings().Merchello.StoreCurrencyCode;
+            if (!string.IsNullOrWhiteSpace(runtimeCurrency))
             {
-                var runtimeCurrency = storeSettingsService.TryGetCachedRuntimeSettings()?.Merchello.StoreCurrencyCode;
-                if (!string.IsNullOrWhiteSpace(runtimeCurrency))
-                {
-                    return runtimeCurrency;
-                }
-            }
-            catch
-            {
-                // Fall back to static appsettings
+                return runtimeCurrency;
             }
         }
 

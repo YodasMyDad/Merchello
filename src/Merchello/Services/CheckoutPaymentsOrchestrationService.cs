@@ -19,6 +19,8 @@ using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Extensions;
@@ -2269,10 +2271,19 @@ public class CheckoutPaymentsOrchestrationService(
             });
         }
 
-        return await BasketCheckoutLocks.ExecuteLockedAsync(
-            preLockInvoice.BasketId ?? Guid.Empty,
-            () => ProcessPaymentLockedAsync(request, cancellationToken),
-            cancellationToken);
+        try
+        {
+            return await BasketCheckoutLocks.ExecuteLockedAsync(
+                preLockInvoice.BasketId ?? Guid.Empty,
+                () => ProcessPaymentLockedAsync(request, cancellationToken),
+                cancellationToken);
+        }
+        catch (StoreSettingsUnavailableException ex) when (IsConfirmedInBrowser(request))
+        {
+            // The money was taken already. The return page keeps asking until the payment can be recorded.
+            logger.LogError(ex, "Payment for invoice {InvoiceId} waits for the store settings.", request.InvoiceId);
+            return CheckoutApiResult.Ok(CreateReturnPageCheck(request));
+        }
     }
 
     private async Task<CheckoutApiResult> ProcessPaymentLockedAsync(
@@ -5453,6 +5464,8 @@ public class CheckoutPaymentsOrchestrationService(
             {
                 return CreateCancelledOrderReturn(invoice, hasPaid: false);
             }
+
+            await storeSettingsService.EnsureReadableAsync(cancellationToken);
 
             // For a session or payment reference these providers only look the payment up. None of them charges here.
             outcome = await registeredProvider.Provider.ProcessPaymentAsync(

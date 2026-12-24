@@ -56,6 +56,38 @@ public class PaymentService(
     private readonly ICurrencyService _currencyService = currencyService;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
 
+    /// <summary>
+    /// Called before money moves or is recorded, so that tax, subscriptions and messages about it can rely on the
+    /// settings of the invoices' stores. Throws when they cannot be read.
+    /// </summary>
+    private async Task EnsureStoreSettingsReadableAsync(IReadOnlyCollection<Guid> invoiceIds, CancellationToken cancellationToken)
+    {
+        if (_storeSettingsService == null)
+        {
+            return;
+        }
+
+        var storeIds = new HashSet<Guid>();
+        foreach (var chunk in invoiceIds.Chunk(500))
+        {
+            var chunkIds = chunk.ToList();
+            using var scope = efCoreScopeProvider.CreateScope();
+            storeIds.UnionWith(await scope.ExecuteWithContextAsync(async db =>
+                await db.Invoices
+                    .AsNoTracking()
+                    .Where(i => chunkIds.Contains(i.Id))
+                    .Select(i => i.StoreId ?? Guid.Empty)
+                    .Distinct()
+                    .ToListAsync(cancellationToken)));
+            scope.Complete();
+        }
+
+        foreach (var storeId in storeIds)
+        {
+            await _storeSettingsService.EnsureReadableAsync(storeContext, storeId, multiStoreService, cancellationToken);
+        }
+    }
+
     private async Task<string> GetEffectiveStoreCurrencyCodeAsync(CancellationToken cancellationToken)
     {
         var runtimeCurrency = _storeSettingsService != null
@@ -439,6 +471,8 @@ public class PaymentService(
             PaymentResult paymentResult;
             try
             {
+                // Money may have moved already when the shopper returns from a payment page, so this is no decline
+                await EnsureStoreSettingsReadableAsync([request.InvoiceId], cancellationToken);
                 paymentResult = await registeredProvider.Provider.ProcessPaymentAsync(providerRequest, cancellationToken);
             }
             catch (Exception ex)
@@ -2002,6 +2036,8 @@ public class PaymentService(
             }
         }
 
+        await EnsureStoreSettingsReadableAsync([parameters.InvoiceId], cancellationToken);
+
         await InvoicePaymentLocks.ExecuteLockedAsync(parameters.InvoiceId, async () =>
         {
             if (!string.IsNullOrEmpty(idempotencyKey))
@@ -2703,6 +2739,7 @@ public class PaymentService(
         }
 
         var distinctInvoiceIds = parameters.InvoiceIds.Distinct().ToList();
+        await EnsureStoreSettingsReadableAsync(distinctInvoiceIds, cancellationToken);
         await InvoicePaymentLocks.ExecuteLockedAllAsync(distinctInvoiceIds, async () =>
         {
             using (var scope = efCoreScopeProvider.CreateScope())
@@ -3246,6 +3283,7 @@ public class PaymentService(
             multiStoreService,
             cancellationToken);
         using var invoiceStoreScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+        await _storeSettingsService.EnsureReadableAsync(cancellationToken);
 
         await InvoicePaymentLocks.ExecuteLockedAsync(targetInvoiceScope.Value.InvoiceId, async () =>
         {

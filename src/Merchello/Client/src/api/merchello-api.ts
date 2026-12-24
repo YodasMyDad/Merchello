@@ -139,18 +139,20 @@ async function extractApiErrorMessage(response: Response): Promise<string> {
   return toApiErrorMessage(response, await readErrorBody(response));
 }
 
-/** Error for a refused save. Keeps the stock conflicts of the response when there are any. */
+/** Error for a refused save. Keeps the stock or setting conflicts of the response when there are any. */
 async function toSaveError(response: Response): Promise<Error> {
   const rawText = await readErrorBody(response);
   const message = toApiErrorMessage(response, rawText);
-  const stockConflicts = parseStockConflicts(rawText);
-  return stockConflicts.length > 0 ? new StockConflictError(message, stockConflicts) : new Error(message);
+  const stockConflicts = parseConflicts<StockConflictDto>(rawText, 'stockConflicts');
+  if (stockConflicts.length > 0) return new StockConflictError(message, stockConflicts);
+  const settingConflicts = parseConflicts<StoreSettingConflictDto>(rawText, 'settingConflicts');
+  return settingConflicts.length > 0 ? new SettingConflictError(message, settingConflicts) : new Error(message);
 }
 
-function parseStockConflicts(rawText: string): StockConflictDto[] {
+function parseConflicts<T>(rawText: string, name: 'stockConflicts' | 'settingConflicts'): T[] {
   try {
-    const body = JSON.parse(rawText) as { stockConflicts?: unknown } | null;
-    return Array.isArray(body?.stockConflicts) ? (body.stockConflicts as StockConflictDto[]) : [];
+    const conflicts = (JSON.parse(rawText) as Record<string, unknown> | null)?.[name];
+    return Array.isArray(conflicts) ? (conflicts as T[]) : [];
   } catch {
     return [];
   }
@@ -408,8 +410,7 @@ async function apiPatch<T>(endpoint: string, body?: unknown): Promise<{ data?: T
     });
 
     if (!response.ok) {
-      const message = await extractApiErrorMessage(response);
-      return { error: new Error(message) };
+      return { error: await toSaveError(response) };
     }
 
     const contentType = response.headers.get('content-type') || '';
@@ -915,6 +916,8 @@ import type {
   ConfigSyncDiffResultDto,
   ConfigSyncImportRequestDto,
 } from '@settings/types/config-sync.types.js';
+import type { ChangeStoreConfigurationDto, StoreSettingConflictDto } from '@settings/types/setting-change.types.js';
+import { SettingConflictError } from '@settings/types/setting-conflict-error.js';
 
 // Import localization types (Milestone P4)
 import type {
@@ -1031,17 +1034,18 @@ import type {
   ConvertDraftOrderDto,
 } from '@draft-orders/types/draft-order.types.js';
 import type {
+  ChangeProductStoresDto,
+  ChangeStoreCatalogDto,
+  ChangeStoreDomainsDto,
+  ChangeStoreMetadataDto,
+  ChangeStoreWarehousesDto,
   AccessibleStoresResponseDto,
   CreateStoreDto,
   StoreDetailDto,
   StoreDomainDto,
-  StoreDomainInputDto,
   StoreManagementOptionsDto,
   StoreProviderOverrideSummaryDto,
   StoreSummaryDto,
-  UpdateStoreCatalogDto,
-  UpdateStoreMetadataDto,
-  UpdateStoreWarehousesDto,
 } from '@stores/types/store.types.js';
 
 // Import upsell types
@@ -1450,6 +1454,8 @@ export interface BackInStockSummaryDto {
 }
 
 export interface StoreConfigurationDto {
+  /** Changes when any setting changes. */
+  version?: string | null;
   storeKey: string;
   store: StoreConfigurationStorePanelDto;
   invoiceReminders: StoreConfigurationInvoiceRemindersDto;
@@ -1684,8 +1690,8 @@ export const MerchelloApi = {
   // Store Settings
   getSettings: () => apiGet<StoreSettingsDto>('settings'),
   getStoreConfiguration: () => apiGet<StoreConfigurationDto>('settings/store-configuration'),
-  saveStoreConfiguration: (configuration: StoreConfigurationDto) =>
-    apiPut<StoreConfigurationDto>('settings/store-configuration', configuration),
+  changeStoreConfiguration: (request: ChangeStoreConfigurationDto) =>
+    apiPatch<StoreConfigurationDto>('settings/store-configuration', request),
   getInvoiceNumberPreview: (template?: string | null, prefix?: string | null) => {
     const query = new URLSearchParams();
     if (template) query.set('template', template);
@@ -4575,20 +4581,20 @@ export const MerchelloApi = {
   createStore: (request: CreateStoreDto) =>
     apiPost<StoreSummaryDto>('stores', request),
 
-  updateStoreMetadata: (storeId: string, request: UpdateStoreMetadataDto) =>
-    apiPut<StoreSummaryDto>(`stores/${encodeURIComponent(storeId)}`, request),
+  changeStoreMetadata: (storeId: string, request: ChangeStoreMetadataDto) =>
+    apiPatch<StoreSummaryDto>(`stores/${encodeURIComponent(storeId)}`, request),
 
   archiveStore: (storeId: string) =>
     apiDelete(`stores/${encodeURIComponent(storeId)}`),
 
-  setStoreDomains: (storeId: string, domains: StoreDomainInputDto[]) =>
-    apiPut<StoreDomainDto[]>(`stores/${encodeURIComponent(storeId)}/domains`, domains),
+  changeStoreDomains: (storeId: string, request: ChangeStoreDomainsDto) =>
+    apiPatch<StoreDomainDto[]>(`stores/${encodeURIComponent(storeId)}/domains`, request),
 
-  setStoreCatalog: (storeId: string, request: UpdateStoreCatalogDto) =>
-    apiPut<void>(`stores/${encodeURIComponent(storeId)}/catalog`, request),
+  changeStoreCatalog: (storeId: string, request: ChangeStoreCatalogDto) =>
+    apiPatch<void>(`stores/${encodeURIComponent(storeId)}/catalog`, request),
 
-  setStoreWarehouses: (storeId: string, request: UpdateStoreWarehousesDto) =>
-    apiPut<void>(`stores/${encodeURIComponent(storeId)}/warehouses`, request),
+  changeStoreWarehouses: (storeId: string, request: ChangeStoreWarehousesDto) =>
+    apiPatch<void>(`stores/${encodeURIComponent(storeId)}/warehouses`, request),
 
   getStoreProviderOverrides: (storeId: string) =>
     apiGet<StoreProviderOverrideSummaryDto[]>(`stores/${encodeURIComponent(storeId)}/providers`),
@@ -4599,8 +4605,8 @@ export const MerchelloApi = {
   getProductStores: (productRootId: string) =>
     apiGet<string[]>(`products/${encodeURIComponent(productRootId)}/stores`),
 
-  updateProductStores: (productRootId: string, storeIds: string[]) =>
-    apiPut<void>(`products/${encodeURIComponent(productRootId)}/stores`, { storeIds }),
+  changeProductStores: (productRootId: string, request: ChangeProductStoresDto) =>
+    apiPatch<void>(`products/${encodeURIComponent(productRootId)}/stores`, request),
 
   // ============================================
   // Markets & Fixed Price Lists API (Milestone P4)

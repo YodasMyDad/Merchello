@@ -228,6 +228,7 @@
     "failedToLoadSettings": "Kunne ikke laste inn butikkinnstillingene.",
     "failedToSaveSettingsHeadline": "Kunne ikke lagre innstillingene",
     "failedToSaveSettingsUnknown": "Det oppsto en ukjent feil under lagring av innstillingene.",
+    "settingsConflict": "Noen andre endret disse innstillingene mens du redigerte: %0%. Ingenting ble lagret. Lagre på nytt for å bruke verdiene dine i stedet.",
     "finalEmailDelayHoursDescription": "Antall timer etter påminnelsen før den siste gjenopprettingse-posten sendes.",
     "finalEmailDelayHoursLabel": "Forsinkelse for siste e-post (timer)",
     "firstEmailDelayHoursDescription": "Antall timer etter at kassen ble forlatt før den første gjenopprettingse-posten sendes.",

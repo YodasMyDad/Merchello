@@ -648,35 +648,24 @@ public class DraftOrderService(
     {
         if (storeSettingsService != null)
         {
-            try
+            if (storeContext != null)
             {
-                if (storeContext != null)
+                if (draftStoreId.HasValue && draftStoreId.Value != Guid.Empty)
                 {
-                    if (draftStoreId.HasValue && draftStoreId.Value != Guid.Empty)
+                    using var scope = storeContext.BeginScope(draftStoreId.Value, isDefaultStore: false);
+                    var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+                    if (!string.IsNullOrWhiteSpace(runtime.Merchello.Store.WebsiteUrl))
                     {
-                        using var scope = storeContext.BeginScope(draftStoreId.Value, isDefaultStore: false);
-                        var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-                        if (!string.IsNullOrWhiteSpace(runtime.Merchello.Store.WebsiteUrl))
-                        {
-                            return runtime.Merchello.Store.WebsiteUrl;
-                        }
+                        return runtime.Merchello.Store.WebsiteUrl;
                     }
-                    else if (storeContext.IsAllStoresScope || !storeContext.IsDefaultStore)
+                }
+                else if (storeContext.IsAllStoresScope || !storeContext.IsDefaultStore)
+                {
+                    using var scope = storeContext.BeginScope(Guid.Empty, isDefaultStore: true);
+                    var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+                    if (!string.IsNullOrWhiteSpace(runtime.Merchello.Store.WebsiteUrl))
                     {
-                        using var scope = storeContext.BeginScope(Guid.Empty, isDefaultStore: true);
-                        var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-                        if (!string.IsNullOrWhiteSpace(runtime.Merchello.Store.WebsiteUrl))
-                        {
-                            return runtime.Merchello.Store.WebsiteUrl;
-                        }
-                    }
-                    else
-                    {
-                        var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-                        if (!string.IsNullOrWhiteSpace(runtime.Merchello.Store.WebsiteUrl))
-                        {
-                            return runtime.Merchello.Store.WebsiteUrl;
-                        }
+                        return runtime.Merchello.Store.WebsiteUrl;
                     }
                 }
                 else
@@ -688,9 +677,13 @@ public class DraftOrderService(
                     }
                 }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            else
             {
-                logger.LogWarning(ex, "Failed to resolve runtime Store WebsiteUrl for draft payment link.");
+                var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+                if (!string.IsNullOrWhiteSpace(runtime.Merchello.Store.WebsiteUrl))
+                {
+                    return runtime.Merchello.Store.WebsiteUrl;
+                }
             }
         }
 
@@ -1397,6 +1390,7 @@ public class DraftOrderService(
         string? failureReason = null;
         try
         {
+            await storeSettingsService.EnsureReadableAsync(CancellationToken.None);
             var paymentResult = await paymentService.RecordPaymentAsync(new RecordPaymentParameters
             {
                 InvoiceId = invoice.Id,

@@ -228,6 +228,7 @@
     "failedToLoadSettings": "טעינת הגדרות החנות נכשלה.",
     "failedToSaveSettingsHeadline": "שמירת ההגדרות נכשלה",
     "failedToSaveSettingsUnknown": "אירעה שגיאה לא ידועה בעת שמירת ההגדרות.",
+    "settingsConflict": "מישהו אחר שינה את ההגדרות האלה בזמן שערכת: %0%. דבר לא נשמר. יש לשמור שוב כדי להשתמש בערכים שלך במקומן.",
     "finalEmailDelayHoursDescription": "מספר השעות לאחר התזכורת לפני שליחת אימייל השחזור האחרון.",
     "finalEmailDelayHoursLabel": "השהיה לאימייל האחרון (בשעות)",
     "firstEmailDelayHoursDescription": "מספר השעות לאחר הנטישה לפני שליחת אימייל השחזור הראשון.",

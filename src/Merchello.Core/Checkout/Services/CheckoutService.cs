@@ -2215,7 +2215,7 @@ public class CheckoutService(
             return explicitBasket;
         }
 
-        var effectiveSettings = _storeSettingsService?.TryGetCachedRuntimeSettings()?.Merchello ?? _settings;
+        var effectiveSettings = _storeSettingsService?.GetCachedOrReadRuntimeSettings().Merchello ?? _settings;
         var resolvedCurrency = !string.IsNullOrWhiteSpace(currency)
             ? currency
             : effectiveSettings.StoreCurrencyCode;

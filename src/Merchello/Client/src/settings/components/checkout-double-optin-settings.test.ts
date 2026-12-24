@@ -7,7 +7,7 @@ const permissionsState = vi.hoisted(() => ({
 
 const apiMocks = vi.hoisted(() => ({
   getStoreConfiguration: vi.fn(),
-  saveStoreConfiguration: vi.fn(),
+  changeStoreConfiguration: vi.fn(),
   getDescriptionEditorSettings: vi.fn(),
   getCountries: vi.fn(),
   getCurrencies: vi.fn(),

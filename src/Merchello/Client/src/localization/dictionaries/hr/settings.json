@@ -228,6 +228,7 @@
     "failedToLoadSettings": "Učitavanje postavki trgovine nije uspjelo.",
     "failedToSaveSettingsHeadline": "Spremanje postavki nije uspjelo",
     "failedToSaveSettingsUnknown": "Došlo je do nepoznate pogreške prilikom spremanja postavki.",
+    "settingsConflict": "Netko drugi promijenio je ove postavke dok ste uređivali: %0%. Ništa nije spremljeno. Spremite ponovno da biste umjesto toga koristili svoje vrijednosti.",
     "finalEmailDelayHoursDescription": "Broj sati nakon podsjetnika prije slanja završne e-pošte za oporavak.",
     "finalEmailDelayHoursLabel": "Odgoda završne e-pošte (u satima)",
     "firstEmailDelayHoursDescription": "Broj sati nakon napuštanja prije slanja prve e-pošte za oporavak.",

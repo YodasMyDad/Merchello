@@ -9,13 +9,24 @@ import { MerchelloApi, type CountryDto } from "@api/merchello-api.js";
 import type { CurrencyDto } from "@setup/types/setup.types.js";
 import type { WarehouseListDto } from "@warehouses/types/warehouses.types.js";
 import type {
+  ChangeStoreMetadataDto,
   StoreDetailDto,
-  StoreDomainInputDto,
+  StoreDomainDto,
   StoreSummaryDto,
   StoreUmbracoRootOptionDto,
   StoreUserGroupOptionDto,
 } from "@stores/types/store.types.js";
 import { formatStoreModeLabel, toNumericStoreMode } from "@stores/types/store.types.js";
+import {
+  buildDomainChanges,
+  getIdChanges,
+  hasIdChanges,
+  mergeDomainEdits,
+  toDomainDraft,
+  type StoreDomainDraft,
+} from "@stores/utils/store-changes.js";
+import { SettingConflictError } from "@settings/types/setting-conflict-error.js";
+import { acceptLiveSettings, buildSettingChanges, describeConflict } from "@settings/utils/setting-changes.js";
 import { MerchelloActiveStoreController } from "@stores/controllers/active-store.controller.js";
 import { ALL_STORES_TOKEN, refreshAccessibleStores, setActiveStore } from "@stores/services/active-store.store.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
@@ -65,7 +76,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
   @state() private _editAllowedGroupKeys: string[] = [];
 
   // Domains draft state
-  @state() private _editDomains: StoreDomainInputDto[] = [];
+  @state() private _editDomains: StoreDomainDraft[] = [];
 
   // Catalog & Warehouses draft state
   @state() private _editRestrictCatalog = false;
@@ -160,57 +171,43 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
     const store = this._selectedStore;
     if (!store) return false;
 
-    const normalizeIds = (ids: string[] | undefined): string =>
-      [...(ids ?? [])]
-        .map((id) => id.toLowerCase())
-        .sort()
-        .join(",");
-
-    const generalDirty =
-      this._editDisplayName !== store.displayName ||
-      this._editSortOrder !== store.sortOrder ||
-      this._editStoreMode !== toNumericStoreMode(store.storeMode) ||
-      (this._isAdmin &&
-        (this._editIsActive !== store.isActive ||
-          this._editIsDefault !== store.isDefault ||
-          normalizeIds(this._editAllowedGroupKeys) !== normalizeIds(store.allowedUserGroupKeys)));
-
-    if (generalDirty) return true;
-
-    const serializeDomains = (domains: StoreDomainInputDto[]): string =>
-      JSON.stringify(
-        domains.map((d) => ({
-          umbracoRootKey: d.umbracoRootKey?.trim() || null,
-          hostname: d.hostname?.trim() || null,
-          pathPrefix: d.pathPrefix?.trim() || null,
-          culture: d.culture?.trim() || null,
-          isPrimary: Boolean(d.isPrimary),
-        })),
-      );
-
     if (this._isAdmin) {
-      const originalDomains: StoreDomainInputDto[] = (store.domains ?? []).map((d) => ({
-        umbracoRootKey: d.umbracoRootKey,
-        hostname: d.hostname,
-        pathPrefix: d.pathPrefix,
-        culture: d.culture,
-        isPrimary: d.isPrimary,
-      }));
-      if (serializeDomains(this._editDomains) !== serializeDomains(originalDomains)) {
-        return true;
-      }
-
       if (
+        buildDomainChanges(store.domains ?? [], this._editDomains).length > 0 ||
         this._editRestrictCatalog !== store.restrictCatalogToAssignedProducts ||
-        normalizeIds(this._editProductRootIds) !== normalizeIds(store.assignedProductRootIds) ||
+        hasIdChanges(getIdChanges(store.assignedProductRootIds, this._editProductRootIds)) ||
         this._editRestrictWarehouses !== store.restrictWarehousesToAssigned ||
-        normalizeIds(this._editWarehouseIds) !== normalizeIds(store.assignedWarehouseIds)
+        hasIdChanges(getIdChanges(store.assignedWarehouseIds, this._editWarehouseIds))
       ) {
         return true;
       }
     }
 
-    return false;
+    const metadata = this._getMetadataChanges(store);
+    return (
+      metadata.changes.length > 0 ||
+      Boolean(metadata.addAllowedUserGroupKeys?.length) ||
+      Boolean(metadata.removeAllowedUserGroupKeys?.length)
+    );
+  }
+
+  private _getMetadataChanges(store: StoreDetailDto): ChangeStoreMetadataDto {
+    const administratorFields = this._isAdmin
+      ? { isActive: this._editIsActive, isDefault: this._editIsDefault }
+      : {};
+    const groups = getIdChanges(store.allowedUserGroupKeys, this._editAllowedGroupKeys);
+    return {
+      changes: buildSettingChanges(
+        { ...store, storeMode: toNumericStoreMode(store.storeMode) },
+        {
+          displayName: this._editDisplayName.trim(),
+          sortOrder: this._editSortOrder,
+          storeMode: this._editStoreMode,
+          ...administratorFields,
+        },
+      ),
+      ...(this._isAdmin ? { addAllowedUserGroupKeys: groups.added, removeAllowedUserGroupKeys: groups.removed } : {}),
+    };
   }
 
   private async _confirmDiscardChangesIfDirty(): Promise<boolean> {
@@ -276,13 +273,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
     this._editSortOrder = data.sortOrder;
     this._editStoreMode = toNumericStoreMode(data.storeMode);
     this._editAllowedGroupKeys = [...(data.allowedUserGroupKeys ?? [])];
-    this._editDomains = (data.domains ?? []).map((d) => ({
-      umbracoRootKey: d.umbracoRootKey,
-      hostname: d.hostname,
-      pathPrefix: d.pathPrefix,
-      culture: d.culture,
-      isPrimary: d.isPrimary,
-    }));
+    this._editDomains = (data.domains ?? []).map(toDomainDraft);
     this._editRestrictCatalog = data.restrictCatalogToAssignedProducts;
     this._editProductRootIds = [...(data.assignedProductRootIds ?? [])];
     this._editRestrictWarehouses = data.restrictWarehousesToAssigned;
@@ -507,22 +498,27 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
   private async _handleSaveMetadata(): Promise<void> {
     if (!this._selectedStore) return;
     this._isBusy = true;
-    const { data, error } = await MerchelloApi.updateStoreMetadata(this._selectedStore.id, {
-      displayName: this._editDisplayName.trim(),
-      isActive: this._isAdmin ? this._editIsActive : this._selectedStore.isActive,
-      isDefault: this._isAdmin ? this._editIsDefault : this._selectedStore.isDefault,
-      sortOrder: this._editSortOrder,
-      storeMode: this._editStoreMode,
-      allowedUserGroupKeys: this._isAdmin ? this._editAllowedGroupKeys : undefined,
-    });
+    const storeId = this._selectedStore.id;
+    const { data, error } = await MerchelloApi.changeStoreMetadata(storeId, this._getMetadataChanges(this._selectedStore));
     if (!this.isConnected) return;
     this._isBusy = false;
 
     if (error || !data) {
+      if (error && this._selectedStore?.id === storeId) {
+        this._selectedStore = acceptLiveSettings(this._selectedStore, error);
+      }
       this.#notificationContext?.peek("danger", {
         data: {
           headline: localizeTerm(this, "merchelloStores_failedToUpdate", "Failed to update store"),
-          message: error?.message ?? localizeTerm(this, "merchelloStores_unknownError", "Unknown error"),
+          message:
+            (error instanceof SettingConflictError
+              ? localizeTerm(
+                  this,
+                  "merchelloSettings_settingsConflict",
+                  "Somebody else changed these settings while you were editing: %0%. Nothing was saved. Save again to use your values instead.",
+                  error.settingConflicts.map(describeConflict).join(", "),
+                )
+              : error?.message) ?? localizeTerm(this, "merchelloStores_unknownError", "Unknown error"),
         },
       });
       return;
@@ -591,13 +587,8 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
 
   private async _handleReactivateStore(store: StoreSummaryDto): Promise<void> {
     this._isBusy = true;
-    const { error } = await MerchelloApi.updateStoreMetadata(store.id, {
-      displayName: store.displayName,
-      isActive: true,
-      isDefault: store.isDefault,
-      sortOrder: store.sortOrder,
-      storeMode: toNumericStoreMode(store.storeMode),
-      allowedUserGroupKeys: store.allowedUserGroupKeys,
+    const { error } = await MerchelloApi.changeStoreMetadata(store.id, {
+      changes: [{ field: "isActive", value: true }],
     });
     if (!this.isConnected) return;
     this._isBusy = false;
@@ -630,16 +621,8 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
     if (!this._selectedStore) return;
     this._domainsError = null;
 
-    const normalized = this._editDomains.map((d) => ({
-      umbracoRootKey: d.umbracoRootKey?.trim() || null,
-      hostname: d.hostname?.trim() || null,
-      pathPrefix: d.pathPrefix?.trim() || null,
-      culture: d.culture?.trim() || null,
-      isPrimary: d.isPrimary,
-    }));
-
-    const hasIncompleteRow = normalized.some(
-      (d) => !d.umbracoRootKey && !d.hostname && !d.pathPrefix,
+    const hasIncompleteRow = this._editDomains.some(
+      (d) => !d.umbracoRootKey?.trim() && !d.hostname?.trim() && !d.pathPrefix?.trim(),
     );
     if (hasIncompleteRow) {
       this._domainsError = localizeTerm(
@@ -651,24 +634,30 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
     }
 
     this._isBusy = true;
-    const { error } = await MerchelloApi.setStoreDomains(this._selectedStore.id, normalized);
+    const storeId = this._selectedStore.id;
+    const { data, error } = await MerchelloApi.changeStoreDomains(storeId, {
+      changes: buildDomainChanges(this._selectedStore.domains ?? [], this._editDomains),
+    });
     if (!this.isConnected) return;
     this._isBusy = false;
 
-    if (error) {
+    if (error || !data) {
+      if (error instanceof SettingConflictError && this._selectedStore?.id === storeId) {
+        this._showLiveDomains(this._selectedStore, error);
+      }
       this.#notificationContext?.peek("danger", {
         data: {
           headline: localizeTerm(this, "merchelloStores_failedToSaveDomains", "Failed to save domains"),
-          message: error.message,
+          message: error?.message ?? localizeTerm(this, "merchelloStores_unknownError", "Unknown error"),
         },
       });
       return;
     }
 
     const updatedMessage =
-      normalized.length === 1
-        ? localizeTerm(this, "merchelloStores_bindingsUpdatedSingular", "%0% binding updated.", normalized.length)
-        : localizeTerm(this, "merchelloStores_bindingsUpdatedPlural", "%0% bindings updated.", normalized.length);
+      data.length === 1
+        ? localizeTerm(this, "merchelloStores_bindingsUpdatedSingular", "%0% binding updated.", data.length)
+        : localizeTerm(this, "merchelloStores_bindingsUpdatedPlural", "%0% bindings updated.", data.length);
     this.#notificationContext?.peek("positive", {
       data: {
         headline: localizeTerm(this, "merchelloStores_domainsSaved", "Domains saved"),
@@ -678,16 +667,34 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
     await this._loadInitial();
   }
 
+  /** Shows what a colleague saved, with the user's own edits on top, so the next save starts from there. */
+  private _showLiveDomains(store: StoreDetailDto, error: SettingConflictError): void {
+    const live = error.settingConflicts.find((conflict) => conflict.field === "domains")?.currentValue;
+    if (!Array.isArray(live)) return;
+    const liveDomains = live as StoreDomainDto[];
+    this._editDomains = mergeDomainEdits(store.domains ?? [], this._editDomains, liveDomains);
+    this._selectedStore = { ...store, domains: liveDomains };
+  }
+
   private async _handleSaveCatalogAndWarehouses(): Promise<void> {
-    if (!this._selectedStore) return;
+    const store = this._selectedStore;
+    if (!store) return;
+    const products = getIdChanges(store.assignedProductRootIds, this._editProductRootIds);
+    const warehouses = getIdChanges(store.assignedWarehouseIds, this._editWarehouseIds);
+    const isCatalogRestrictionChanged = this._editRestrictCatalog !== store.restrictCatalogToAssignedProducts;
+    const isWarehouseRestrictionChanged = this._editRestrictWarehouses !== store.restrictWarehousesToAssigned;
     this._isBusy = true;
 
     // Run catalog and warehouse updates sequentially so SQLite never hits a concurrent write lock
     // updating the same merchelloStores row in parallel.
-    const catalogRes = await MerchelloApi.setStoreCatalog(this._selectedStore.id, {
-      restrictCatalogToAssignedProducts: this._editRestrictCatalog,
-      productRootIds: this._editProductRootIds,
-    });
+    const catalogRes =
+      isCatalogRestrictionChanged || hasIdChanges(products)
+        ? await MerchelloApi.changeStoreCatalog(store.id, {
+            ...(isCatalogRestrictionChanged ? { restrictCatalogToAssignedProducts: this._editRestrictCatalog } : {}),
+            addProductRootIds: products.added,
+            removeProductRootIds: products.removed,
+          })
+        : {};
 
     if (!this.isConnected) return;
     if (catalogRes.error) {
@@ -705,10 +712,14 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
       return;
     }
 
-    const warehouseRes = await MerchelloApi.setStoreWarehouses(this._selectedStore.id, {
-      restrictWarehousesToAssigned: this._editRestrictWarehouses,
-      warehouseIds: this._editWarehouseIds,
-    });
+    const warehouseRes =
+      isWarehouseRestrictionChanged || hasIdChanges(warehouses)
+        ? await MerchelloApi.changeStoreWarehouses(store.id, {
+            ...(isWarehouseRestrictionChanged ? { restrictWarehousesToAssigned: this._editRestrictWarehouses } : {}),
+            addWarehouseIds: warehouses.added,
+            removeWarehouseIds: warehouses.removed,
+          })
+        : {};
 
     if (!this.isConnected) return;
     this._isBusy = false;
@@ -734,7 +745,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
           "merchelloStores_catalogWarehousesUpdated",
           "Catalogue & Warehouses updated",
         ),
-        message: this._selectedStore.displayName,
+        message: store.displayName,
       },
     });
     await this._loadInitial();

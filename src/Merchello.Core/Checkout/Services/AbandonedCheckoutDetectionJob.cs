@@ -1,4 +1,5 @@
 using Merchello.Core.Checkout.Services.Interfaces;
+using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Services;
@@ -29,6 +30,9 @@ public class AbandonedCheckoutDetectionJob(
 {
     private readonly AbandonedCheckoutSettings _settings = options.Value;
 
+    /// <summary>So that tests do not have to wait.</summary>
+    internal Func<TimeSpan, CancellationToken, Task> Delay { get; init; } = Task.Delay;
+
     protected override Task ExecuteAsync(CancellationToken stoppingToken)
         => HostedServiceRuntimeGate.RunIsolatedAsync(ExecuteCoreAsync, stoppingToken);
 
@@ -48,7 +52,7 @@ public class AbandonedCheckoutDetectionJob(
         // Cancellation can happen during startup/shutdown transitions, which is expected.
         try
         {
-            await Task.Delay(TimeSpan.FromSeconds(30), stoppingToken);
+            await Delay(TimeSpan.FromSeconds(30), stoppingToken);
         }
         catch (OperationCanceledException)
         {
@@ -61,7 +65,7 @@ public class AbandonedCheckoutDetectionJob(
             {
                 if (seedDataInstallationState.IsInstalling)
                 {
-                    await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+                    await Delay(TimeSpan.FromSeconds(5), stoppingToken);
                     continue;
                 }
 
@@ -69,13 +73,13 @@ public class AbandonedCheckoutDetectionJob(
 
                 if (HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(AbandonedCheckoutDetectionJob)))
                 {
-                    var effectiveSettings = await GetEffectiveSettingsAsync(stoppingToken);
-                    checkInterval = TimeSpan.FromMinutes(Math.Max(5, effectiveSettings.CheckIntervalMinutes));
-                    var abandonmentThreshold = TimeSpan.FromHours(Math.Max(0.5, effectiveSettings.AbandonmentThresholdHours));
-                    var expiryThreshold = TimeSpan.FromDays(Math.Max(1, effectiveSettings.RecoveryExpiryDays));
-
                     try
                     {
+                        var effectiveSettings = await GetEffectiveSettingsAsync(stoppingToken);
+                        checkInterval = TimeSpan.FromMinutes(Math.Max(5, effectiveSettings.CheckIntervalMinutes));
+                        var abandonmentThreshold = TimeSpan.FromHours(Math.Max(0.5, effectiveSettings.AbandonmentThresholdHours));
+                        var expiryThreshold = TimeSpan.FromDays(Math.Max(1, effectiveSettings.RecoveryExpiryDays));
+
                         // Check Enabled per store inside RunDetectionCycleAsync so secondary stores still run
                         // even when the default store has abandoned checkout detection disabled.
                         await RunDetectionCycleAsync(abandonmentThreshold, expiryThreshold, stoppingToken);
@@ -83,6 +87,11 @@ public class AbandonedCheckoutDetectionJob(
                     catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                     {
                         break;
+                    }
+                    catch (StoreSettingsUnavailableException ex)
+                    {
+                        logger.LogWarning(ex, "Skipping this abandoned checkout detection run because the store settings could not be read. Trying again in a minute.");
+                        checkInterval = TimeSpan.FromMinutes(1);
                     }
                     catch (Exception ex) when (IsDatabaseNotReadyException(ex))
                     {
@@ -94,7 +103,7 @@ public class AbandonedCheckoutDetectionJob(
                     }
                 }
 
-                await Task.Delay(checkInterval, stoppingToken);
+                await Delay(checkInterval, stoppingToken);
             }
         }
         catch (OperationCanceledException)
@@ -185,23 +194,10 @@ public class AbandonedCheckoutDetectionJob(
 
     private async Task<AbandonedCheckoutSettings> GetEffectiveSettingsAsync(CancellationToken ct)
     {
-        try
-        {
-            using var scope = serviceScopeFactory.CreateScope();
-            var storeSettingsService = scope.ServiceProvider.GetService<IMerchelloStoreSettingsService>();
-            if (storeSettingsService == null)
-            {
-                return _settings;
-            }
-
-            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-            return runtime.AbandonedCheckout;
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex,
-                "Failed to resolve DB-backed abandoned checkout settings, falling back to appsettings.");
-            return _settings;
-        }
+        using var scope = serviceScopeFactory.CreateScope();
+        var storeSettingsService = scope.ServiceProvider.GetService<IMerchelloStoreSettingsService>();
+        return storeSettingsService == null
+            ? _settings
+            : (await storeSettingsService.GetRuntimeSettingsAsync(ct)).AbandonedCheckout;
     }
 }

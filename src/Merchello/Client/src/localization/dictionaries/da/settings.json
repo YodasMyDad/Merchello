@@ -228,6 +228,7 @@
     "failedToLoadSettings": "Kunne ikke indlæse butiksindstillinger.",
     "failedToSaveSettingsHeadline": "Kunne ikke gemme indstillinger",
     "failedToSaveSettingsUnknown": "Der opstod en ukendt fejl under lagring af indstillinger.",
+    "settingsConflict": "En anden har ændret disse indstillinger, mens du redigerede: %0%. Intet blev gemt. Gem igen for at bruge dine værdier i stedet.",
     "finalEmailDelayHoursDescription": "Timer efter påmindelsen før den sidste gendannelses-e-mail sendes.",
     "finalEmailDelayHoursLabel": "Forsinkelse for sidste e-mail (timer)",
     "firstEmailDelayHoursDescription": "Timer efter forladt kurv før den første gendannelses-e-mail sendes.",

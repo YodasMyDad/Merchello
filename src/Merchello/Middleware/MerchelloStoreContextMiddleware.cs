@@ -47,12 +47,13 @@ public class MerchelloStoreContextMiddleware(
             return;
         }
 
-        var path = context.Request.Path.Value ?? string.Empty;
-        if (ShouldSkipPath(path))
+        if (StaticFileRequest.IsStaticFile(context))
         {
             await next(context);
             return;
         }
+
+        var path = context.Request.Path.Value ?? string.Empty;
 
         // Umbraco.AI's own endpoints are a "soft" backoffice path: store auto-switching still applies so Merchello AI
         // tools run in the right store, but users without any accessible Merchello store are never blocked here.
@@ -558,24 +559,5 @@ public class MerchelloStoreContextMiddleware(
         }
 
         return false;
-    }
-
-    private static bool ShouldSkipPath(string path)
-    {
-        if (string.IsNullOrEmpty(path))
-        {
-            return false;
-        }
-
-        return path.StartsWith("/App_Plugins/", StringComparison.OrdinalIgnoreCase)
-            || path.StartsWith("/media/", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".js", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".css", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".map", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".svg", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".woff2", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".ico", StringComparison.OrdinalIgnoreCase);
     }
 }

@@ -557,17 +557,10 @@ public class OrderStatusLookupService(
 
         if (storeSettingsService != null)
         {
-            try
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+            if (!string.IsNullOrWhiteSpace(runtime.Merchello.Store.WebsiteUrl))
             {
-                var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
-                if (!string.IsNullOrWhiteSpace(runtime.Merchello.Store.WebsiteUrl))
-                {
-                    return runtime.Merchello.Store.WebsiteUrl.Trim();
-                }
-            }
-            catch (Exception ex)
-            {
-                logger.LogDebug(ex, "Could not resolve store WebsiteUrl from runtime store settings.");
+                return runtime.Merchello.Store.WebsiteUrl.Trim();
             }
         }
 

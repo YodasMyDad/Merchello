@@ -5,6 +5,7 @@ using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Strategies.Models;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.Extensions.Options;
 
@@ -37,7 +38,7 @@ public partial class CheckoutValidator(
     /// <inheritdoc />
     public Dictionary<string, string> ValidateAddressRequest(SaveAddressesRequestDto request)
     {
-        var cachedCheckout = _storeSettingsService?.TryGetCachedRuntimeSettings()?.Checkout;
+        var cachedCheckout = _storeSettingsService?.GetCachedOrReadRuntimeSettings().Checkout;
         var billingPhoneRequired = cachedCheckout?.BillingPhoneRequired ?? _checkoutSettings.BillingPhoneRequired;
         var companyFieldMode = cachedCheckout?.CompanyFieldMode ?? _checkoutSettings.CompanyFieldMode;
         return ValidateAddressRequestCore(request, billingPhoneRequired, companyFieldMode);
@@ -178,7 +179,7 @@ public partial class CheckoutValidator(
     /// <inheritdoc />
     public Dictionary<string, string> ValidateAddress(AddressDto address, string prefix)
     {
-        var cachedCheckout = _storeSettingsService?.TryGetCachedRuntimeSettings()?.Checkout ?? _checkoutSettings;
+        var cachedCheckout = _storeSettingsService?.GetCachedOrReadRuntimeSettings().Checkout ?? _checkoutSettings;
         return ValidateAddressCore(address, prefix, cachedCheckout.BillingPhoneRequired, cachedCheckout.CompanyFieldMode);
     }
 

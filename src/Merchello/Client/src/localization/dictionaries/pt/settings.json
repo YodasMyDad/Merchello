@@ -228,6 +228,7 @@
     "failedToLoadSettings": "Não foi possível carregar as definições da loja.",
     "failedToSaveSettingsHeadline": "Falha ao guardar as definições",
     "failedToSaveSettingsUnknown": "Ocorreu um erro desconhecido ao guardar as definições.",
+    "settingsConflict": "Outra pessoa alterou estas definições enquanto estava a editar: %0%. Nada foi guardado. Guarde novamente para usar os seus valores.",
     "finalEmailDelayHoursDescription": "Horas após o lembrete até ao envio do e-mail final de recuperação.",
     "finalEmailDelayHoursLabel": "Atraso do e-mail final (horas)",
     "firstEmailDelayHoursDescription": "Horas após o abandono até ao envio do primeiro e-mail de recuperação.",

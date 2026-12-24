@@ -1941,17 +1941,7 @@ public class AbandonedCheckoutService(
             return _settings;
         }
 
-        try
-        {
-            var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(ct);
-            return runtime.AbandonedCheckout;
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex,
-                "Failed to resolve DB-backed abandoned checkout settings, falling back to appsettings defaults.");
-            return _settings;
-        }
+        return (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).AbandonedCheckout;
     }
 
     private async Task<StoreSettings> GetEffectiveStoreSettingsAsync(CancellationToken ct)
@@ -1961,17 +1951,7 @@ public class AbandonedCheckoutService(
             return _merchelloSettings.Store ?? new StoreSettings();
         }
 
-        try
-        {
-            var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(ct);
-            return runtime.Merchello.Store ?? _merchelloSettings.Store ?? new StoreSettings();
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex,
-                "Failed to resolve DB-backed store settings, falling back to appsettings defaults.");
-            return _merchelloSettings.Store ?? new StoreSettings();
-        }
+        return (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.Store ?? new StoreSettings();
     }
 
     private static string GetStageTopicForSentCount(int recoveryEmailsSent) => recoveryEmailsSent switch

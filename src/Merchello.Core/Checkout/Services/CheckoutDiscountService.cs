@@ -1823,40 +1823,15 @@ public class CheckoutDiscountService(
 
     private async Task<MerchelloSettings> GetEffectiveSettingsAsync(CancellationToken ct)
     {
-        if (storeSettingsService == null)
-        {
-            return _settings;
-        }
-
-        try
-        {
-            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-            return runtime.Merchello ?? _settings;
-        }
-        catch
-        {
-            return _settings;
-        }
+        return storeSettingsService == null
+            ? _settings
+            : (await storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello;
     }
 
     private async Task<string> GetEffectiveStoreCurrencyCodeAsync(CancellationToken ct)
     {
-        if (storeSettingsService == null)
-        {
-            return _settings.StoreCurrencyCode;
-        }
-
-        try
-        {
-            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-            return string.IsNullOrWhiteSpace(runtime.Merchello.StoreCurrencyCode)
-                ? _settings.StoreCurrencyCode
-                : runtime.Merchello.StoreCurrencyCode;
-        }
-        catch
-        {
-            return _settings.StoreCurrencyCode;
-        }
+        var currencyCode = (await GetEffectiveSettingsAsync(ct)).StoreCurrencyCode;
+        return string.IsNullOrWhiteSpace(currencyCode) ? _settings.StoreCurrencyCode : currencyCode;
     }
 
     private static decimal GetLineItemAmountForDiscount(

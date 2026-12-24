@@ -228,6 +228,7 @@
     "failedToLoadSettings": "Không thể tải cài đặt cửa hàng.",
     "failedToSaveSettingsHeadline": "Không thể lưu cài đặt",
     "failedToSaveSettingsUnknown": "Đã xảy ra lỗi không xác định khi lưu cài đặt.",
+    "settingsConflict": "Người khác đã thay đổi các cài đặt này trong khi bạn đang chỉnh sửa: %0%. Chưa có gì được lưu. Hãy lưu lại để dùng giá trị của bạn.",
     "finalEmailDelayHoursDescription": "Số giờ sau email nhắc nhở trước khi gửi email khôi phục cuối cùng.",
     "finalEmailDelayHoursLabel": "Độ trễ email cuối cùng (giờ)",
     "firstEmailDelayHoursDescription": "Số giờ sau khi bỏ dở trước khi gửi email khôi phục đầu tiên.",

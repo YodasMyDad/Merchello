@@ -228,6 +228,7 @@
     "failedToLoadSettings": "Kan winkelinstellingen niet laden.",
     "failedToSaveSettingsHeadline": "Kan instellingen niet opslaan",
     "failedToSaveSettingsUnknown": "Er is een onbekende fout opgetreden bij het opslaan van de instellingen.",
+    "settingsConflict": "Iemand anders heeft deze instellingen gewijzigd terwijl u bezig was: %0%. Er is niets opgeslagen. Sla opnieuw op om uw waarden te gebruiken.",
     "finalEmailDelayHoursDescription": "Uren na de herinnering voordat de laatste herstel-e-mail wordt verzonden.",
     "finalEmailDelayHoursLabel": "Vertraging laatste e-mail (uren)",
     "firstEmailDelayHoursDescription": "Uren na verlaten winkelwagen voordat de eerste herstel-e-mail wordt verzonden.",

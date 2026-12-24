@@ -3,7 +3,7 @@ import type { StoreConfigurationDto } from "@settings/types/store-configuration.
 
 const apiMocks = vi.hoisted(() => ({
   getStoreConfiguration: vi.fn(),
-  saveStoreConfiguration: vi.fn(),
+  changeStoreConfiguration: vi.fn(),
   getDescriptionEditorSettings: vi.fn(),
   getCountries: vi.fn(),
   getCurrencies: vi.fn(),

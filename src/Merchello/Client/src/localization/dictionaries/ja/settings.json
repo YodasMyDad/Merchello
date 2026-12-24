@@ -228,6 +228,7 @@
     "failedToLoadSettings": "ストア設定の読み込みに失敗しました。",
     "failedToSaveSettingsHeadline": "設定の保存に失敗しました",
     "failedToSaveSettingsUnknown": "設定の保存中に不明なエラーが発生しました。",
+    "settingsConflict": "編集中に他のユーザーがこれらの設定を変更しました: %0%。何も保存されていません。ご自身の値を使用するには、もう一度保存してください。",
     "finalEmailDelayHoursDescription": "リマインダーから最終のリカバリーメールが送信されるまでの時間です。",
     "finalEmailDelayHoursLabel": "最終メールの遅延時間（時間）",
     "firstEmailDelayHoursDescription": "離脱から最初のリカバリーメールが送信されるまでの時間です。",

@@ -916,15 +916,8 @@ public class CustomerAccountActivationService(
         var websiteUrl = _settings.Store?.WebsiteUrl;
         if (storeSettingsService != null)
         {
-            try
-            {
-                var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-                websiteUrl = runtime.Merchello.Store?.WebsiteUrl ?? websiteUrl;
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Failed to resolve runtime store settings for customer account activation.");
-            }
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+            websiteUrl = runtime.Merchello.Store?.WebsiteUrl ?? websiteUrl;
         }
 
         var hasEnabledTemplate = false;

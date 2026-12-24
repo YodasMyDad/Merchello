@@ -174,19 +174,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
 
     private MerchelloStoreRuntimeSettings? GetRuntimeSettingsSafeSync()
     {
-        if (_storeSettingsService == null)
-        {
-            return null;
-        }
-
-        try
-        {
-            return _storeSettingsService.TryGetCachedRuntimeSettings();
-        }
-        catch
-        {
-            return null;
-        }
+        return _storeSettingsService?.GetCachedOrReadRuntimeSettings();
     }
 
     public bool IsEnabled => true;
@@ -4068,20 +4056,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
 
     private async Task<MerchelloStoreRuntimeSettings?> GetRuntimeSettingsSafeAsync(CancellationToken ct)
     {
-        if (_storeSettingsService == null)
-        {
-            return null;
-        }
-
-        try
-        {
-            return await _storeSettingsService.GetRuntimeSettingsAsync(ct);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _logger.LogWarning(ex, "Failed to load runtime store settings in UCPProtocolAdapter; falling back to appsettings.");
-            return null;
-        }
+        return _storeSettingsService == null ? null : await _storeSettingsService.GetRuntimeSettingsAsync(ct);
     }
 
     private UcpSettings GetEffectiveUcp(MerchelloStoreRuntimeSettings? runtimeSettings)

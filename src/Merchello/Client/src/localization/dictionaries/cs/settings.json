@@ -228,6 +228,7 @@
     "failedToLoadSettings": "Nepodařilo se načíst nastavení obchodu.",
     "failedToSaveSettingsHeadline": "Nepodařilo se uložit nastavení",
     "failedToSaveSettingsUnknown": "Při ukládání nastavení došlo k neznámé chybě.",
+    "settingsConflict": "Během vašich úprav změnil tato nastavení někdo jiný: %0%. Nic nebylo uloženo. Chcete-li použít své hodnoty, uložte znovu.",
     "finalEmailDelayHoursDescription": "Počet hodin po připomínce před odesláním závěrečného e-mailu pro obnovení.",
     "finalEmailDelayHoursLabel": "Zpoždění závěrečného e-mailu (hodiny)",
     "firstEmailDelayHoursDescription": "Počet hodin od opuštění před odesláním prvního e-mailu pro obnovení.",

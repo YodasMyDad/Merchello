@@ -14,6 +14,7 @@ using Merchello.Core.Email.Models;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.Base;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Helpers;
@@ -62,7 +63,7 @@ public class MjmlHelper : IMjmlHelper
         _defaultCurrencySymbol = fallbackMerchello?.CurrencySymbol ?? "$";
         _websiteUrl = fallbackMerchello?.Store.WebsiteUrl;
 
-        // Try async-preloaded or non-blocking cached DB-backed settings first, then appsettings fallback.
+        // Use the settings that were read for this email. Appsettings only count when no settings service is registered.
         MerchelloStoreRuntimeSettings? runtime = null;
         if (html.ViewContext.HttpContext.Items.TryGetValue(RuntimeSettingsItemKey, out var preloaded) &&
             preloaded is MerchelloStoreRuntimeSettings preloadedSettings)
@@ -71,14 +72,7 @@ public class MjmlHelper : IMjmlHelper
         }
         else if (services.GetService<IMerchelloStoreSettingsService>() is { } storeSettingsService)
         {
-            try
-            {
-                runtime = storeSettingsService.TryGetCachedRuntimeSettings();
-            }
-            catch
-            {
-                // Fall back below.
-            }
+            runtime = storeSettingsService.GetCachedOrReadRuntimeSettings();
         }
 
         if (runtime != null)

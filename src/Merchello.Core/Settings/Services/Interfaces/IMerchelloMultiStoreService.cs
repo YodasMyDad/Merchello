@@ -64,7 +64,8 @@ public interface IMerchelloMultiStoreService
     Task<CrudResult<bool>> ArchiveStoreAsync(Guid storeId, CancellationToken ct = default);
 
     /// <summary>
-    /// Replaces domain and Umbraco site root bindings for a store.
+    /// Replaces all domain and Umbraco site root bindings for a store. Use <see cref="ChangeStoreDomainsAsync"/> when the
+    /// list may be old.
     /// </summary>
     Task<CrudResult<List<MerchelloStoreDomain>>> SetStoreDomainsAsync(
         Guid storeId,
@@ -77,7 +78,8 @@ public interface IMerchelloMultiStoreService
     Task<List<Guid>> GetStoreProductIdsAsync(Guid storeId, CancellationToken ct = default);
 
     /// <summary>
-    /// Updates store catalog restriction mode and assigned ProductRoot IDs.
+    /// Updates store catalog restriction mode and replaces all assigned ProductRoot IDs. Use
+    /// <see cref="ChangeStoreProductsAsync"/> when the list may be old.
     /// </summary>
     Task<CrudResult<bool>> SetStoreProductsAsync(
         Guid storeId,
@@ -91,7 +93,7 @@ public interface IMerchelloMultiStoreService
     Task<List<Guid>> GetProductStoreIdsAsync(Guid productRootId, CancellationToken ct = default);
 
     /// <summary>
-    /// Updates which restricted stores include a ProductRoot.
+    /// Replaces the stores that include a ProductRoot. Use <see cref="ChangeProductStoresAsync"/> when the list may be old.
     /// </summary>
     Task<CrudResult<bool>> SetProductStoreAssignmentsAsync(
         Guid productRootId,
@@ -104,7 +106,8 @@ public interface IMerchelloMultiStoreService
     Task<List<Guid>> GetStoreWarehouseIdsAsync(Guid storeId, CancellationToken ct = default);
 
     /// <summary>
-    /// Updates store warehouse restriction mode and assigned Warehouse IDs.
+    /// Updates store warehouse restriction mode and replaces all assigned Warehouse IDs. Use
+    /// <see cref="ChangeStoreWarehousesAsync"/> when the list may be old.
     /// </summary>
     Task<CrudResult<bool>> SetStoreWarehousesAsync(
         Guid storeId,
@@ -161,4 +164,48 @@ public interface IMerchelloMultiStoreService
         Guid storeId,
         CancellationToken ct = default) =>
         Task.FromResult<List<StoreAssignedProductSummaryDto>>([]);
+
+    /// <summary>
+    /// Changes single store details and leaves the others alone. A field that no longer has its expected value is
+    /// refused with a <see cref="StoreSettingConflictMessage"/>, and a field that needs an administrator with an
+    /// <see cref="AdministratorRequiredMessage"/>.
+    /// </summary>
+    Task<CrudResult<MerchelloStore>> ChangeStoreMetadataAsync(
+        ChangeStoreMetadataParameters parameters,
+        CancellationToken ct = default) =>
+        StoreChangesFallback.ChangeStoreMetadataAsync(this, parameters, ct);
+
+    /// <summary>
+    /// Adds, edits and removes single domain bindings and leaves the others alone. Returns all bindings of the store. A
+    /// binding that somebody else changed is refused with a <see cref="StoreSettingConflictMessage"/> that holds the
+    /// current bindings.
+    /// </summary>
+    Task<CrudResult<List<MerchelloStoreDomain>>> ChangeStoreDomainsAsync(
+        ChangeStoreDomainsParameters parameters,
+        CancellationToken ct = default) =>
+        StoreChangesFallback.ChangeStoreDomainsAsync(this, parameters, ct);
+
+    /// <summary>
+    /// Adds products to and removes products from a store, and leaves all its other products alone.
+    /// </summary>
+    Task<CrudResult<bool>> ChangeStoreProductsAsync(
+        ChangeStoreProductsParameters parameters,
+        CancellationToken ct = default) =>
+        StoreChangesFallback.ChangeStoreProductsAsync(this, parameters, ct);
+
+    /// <summary>
+    /// Adds warehouses to and removes warehouses from a store, and leaves all its other warehouses alone.
+    /// </summary>
+    Task<CrudResult<bool>> ChangeStoreWarehousesAsync(
+        ChangeStoreWarehousesParameters parameters,
+        CancellationToken ct = default) =>
+        StoreChangesFallback.ChangeStoreWarehousesAsync(this, parameters, ct);
+
+    /// <summary>
+    /// Adds a product to stores and removes it from stores, and leaves its other stores alone.
+    /// </summary>
+    Task<CrudResult<bool>> ChangeProductStoresAsync(
+        ChangeProductStoresParameters parameters,
+        CancellationToken ct = default) =>
+        StoreChangesFallback.ChangeProductStoresAsync(this, parameters, ct);
 }
