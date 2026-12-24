@@ -13,6 +13,9 @@ using Merchello.Testing.Builders;
 using Merchello.Tests.ConfigSync;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Moq;
 using Shouldly;
 using Umbraco.Cms.Core;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
@@ -56,6 +59,33 @@ public class MerchelloStoreConfigDeployConnectorTests : IClassFixture<ServiceTes
         await using var db = _fixture.CreateDbContext();
         (await db.Markets.SingleAsync()).PercentageAdjustment.ShouldBe(5.5m);
         (await db.DocumentTemplates.SingleAsync()).Alias.ShouldBe("packing-slip");
+    }
+
+    [Fact]
+    public async Task Import_ReturnsAndLogsTheWarnings()
+    {
+        await AddStoresAsync();
+        await using (var db = _fixture.CreateDbContext())
+        {
+            db.Add(new Core.Markets.Models.Market { StoreId = ReleasedConfigFiles.UkStoreId, Name = "UK", Alias = "uk", CurrencyCode = "GBP", IsDefault = true, IsActive = false });
+            await db.SaveChangesAsync();
+        }
+
+        var log = new List<string>();
+        var logger = new Mock<ILogger<MerchelloStoreConfigDeployConnector>>();
+        logger.Setup(x => x.Log(LogLevel.Warning, It.IsAny<EventId>(), It.IsAny<It.IsAnyType>(), It.IsAny<Exception?>(), It.IsAny<Func<It.IsAnyType, Exception?, string>>()))
+            .Callback(new InvocationAction(i => log.Add($"{i.Arguments[2]}")));
+        using var scope = _fixture.CreateScope();
+        var connector = ActivatorUtilities.CreateInstance<MerchelloStoreConfigDeployConnector>(
+            scope.ServiceProvider,
+            ActivatorUtilities.CreateInstance<StoreConfigSyncService>(scope.ServiceProvider),
+            logger.Object);
+        var package = await connector.ExportPackageJsonAsync();
+
+        (await connector.ImportPackageJsonAsync(package, dryRun: true)).SelectMany(x => x.Warnings).Count().ShouldBe(1);
+        log.ShouldBeEmpty();
+        (await connector.ImportPackageJsonAsync(package)).SelectMany(x => x.Warnings).Count().ShouldBe(1);
+        log.ShouldHaveSingleItem().ShouldContain("'UK' is not active");
     }
 
     /// <summary>A Deploy integration can store artifacts itself, and give them to the connector one by one.</summary>

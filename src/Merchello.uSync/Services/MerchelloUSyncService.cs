@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Xml;
 using System.Xml.Linq;
 using Merchello.Core.ConfigSync.Dtos;
+using Merchello.Core.ConfigSync.Models;
 using Merchello.Core.ConfigSync.Services;
 using Merchello.Core.ConfigSync.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -150,9 +151,14 @@ public class MerchelloUSyncService(
             ? storeContext.BeginScope(targetStore.Id, targetStore.StoreKey, targetStore.IsDefault)
             : null;
 
-        // A dry run goes through ImportAsync too: PreviewDiffAsync does not return the errors.
+        // All rights, whoever clicked: the person who can put files on the server and may use uSync decides what they say.
         var import = await configSyncService.ImportAsync(
-            new ConfigSyncImportRequestDto { Snapshot = snapshot, DryRun = dryRun },
+            new ConfigSyncImportRequestDto
+            {
+                Snapshot = snapshot,
+                DryRun = dryRun,
+                Context = new ConfigSyncImportContext { Source = ConfigSyncImportSources.USync }
+            },
             ct);
         if (!import.Success)
         {

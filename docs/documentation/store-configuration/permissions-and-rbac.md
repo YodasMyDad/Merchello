@@ -59,6 +59,9 @@ Configure permissions under **Users → User Groups → [Group] → Merchello pe
     - **`OrdersExport` (`POST /umbraco/api/v1/orders/export`):** Requires **both** `Merchello.Orders.Read` **AND** `Merchello.Customers.Export` because order exports include customer billing names and addresses.
     - **`AuditExport` (`POST /umbraco/api/v1/audit/export`):** Requires **both** `Merchello.Settings.Read` **AND** `Merchello.Customers.Export` because compliance audit trail exports can contain customer emails and actor IP addresses.
 
+!!! info "Config Sync imports"
+    A Config Sync import needs `Merchello.Settings.Write`. When it changes markets, it needs `Merchello.Catalog.Write` as well. See [Config Sync permissions](../extending/config-sync-and-devops.md#permissions), also for uSync and Umbraco Deploy.
+
 ## Global Resource & PCI Authorization (`GlobalResourceAuthorizationHelper`)
 
 In multi-store installations, [`GlobalResourceAuthorizationHelper`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Authorization/GlobalResourceAuthorizationHelper.cs) enforces fail-closed authorization boundaries beyond single-verb policies:

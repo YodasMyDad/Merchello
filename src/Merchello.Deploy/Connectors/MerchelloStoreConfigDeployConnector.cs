@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Merchello.Core.ConfigSync.Dtos;
+using Merchello.Core.ConfigSync.Models;
 using Merchello.Core.ConfigSync.Services;
 using Merchello.Core.ConfigSync.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -74,7 +75,6 @@ public class MerchelloStoreConfigDeployConnector(
         MerchelloStoreConfigArtifact artifact,
         CancellationToken ct = default)
     {
-        // Not PreviewDiffAsync: it does not return the errors, so a snapshot that cannot be imported would look fine.
         var result = await ProcessAsync(artifact, dryRun: true, ct);
         return result.Success
             ? result.ResultObject ?? new ConfigSyncDiffResultDto { DryRun = true }
@@ -113,11 +113,22 @@ public class MerchelloStoreConfigDeployConnector(
         }
 
         using var scope = store != null ? storeContext.BeginScope(store.Id, store.StoreKey, store.IsDefault) : null;
-        return await configSyncService.ImportAsync(new ConfigSyncImportRequestDto
+        // All rights: Umbraco Deploy has its own permissions for who may deploy to this site.
+        var result = await configSyncService.ImportAsync(new ConfigSyncImportRequestDto
         {
             Snapshot = artifact.Snapshot,
-            DryRun = dryRun
+            DryRun = dryRun,
+            Context = new ConfigSyncImportContext { Source = ConfigSyncImportSources.Deploy }
         }, ct);
+        if (!dryRun)
+        {
+            foreach (var warning in result.ResultObject?.Warnings ?? [])
+            {
+                logger?.LogWarning("Merchello Deploy import for store {StoreKey}: {Warning}", artifact.StoreKey, warning);
+            }
+        }
+
+        return result;
     }
 
     /// <summary>Returns why an artifact must be refused, or null when it is as it was exported.</summary>

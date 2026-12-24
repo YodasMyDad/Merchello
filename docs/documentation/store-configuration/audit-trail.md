@@ -33,7 +33,7 @@ Open **Merchello → Configuration → Developer → Audit Trail** (requires `Me
 | **Discounts & Gift Cards** | Discount created, saved, deleted, code applied/removed; gift card created, activated, redeemed, reloaded, balance adjusted, suspended, cancelled |
 | **Draft Orders & Subscriptions** | Draft order created, converted, expired; subscription created, paused, resumed, cancelled, ended |
 | **Reviews** | Review approved, status changed, deleted *(GDPR erasure scrubs customer-linked review audit rows)* |
-| **Settings, Webhooks, API Keys & MCP** | Store mode & configuration updates, webhook circuit-breaker auto-disables, M2M Admin API key create/update/rotate/revoke/delete, and MCP OAuth/API key/proposal executions |
+| **Settings, Webhooks, API Keys & MCP** | Store mode & configuration updates, configuration imports (Config Sync, uSync and Umbraco Deploy, also failed ones), webhook circuit-breaker auto-disables, M2M Admin API key create/update/rotate/revoke/delete, and MCP OAuth/API key/proposal executions |
 
 !!! note "Automatic Seed-Data & Loop Suppression"
     `AuditTrailHandler` automatically skips while `ISeedDataInstallationState.IsInstalling` is `true` or when `notification.State["MerchelloAuditSuppressed"] == true`. MCP, GDPR, Customer Merge, Marketing Consent, and Account Activation write dedicated compliance rows directly without duplication.

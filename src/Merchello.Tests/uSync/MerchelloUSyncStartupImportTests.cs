@@ -7,6 +7,7 @@ using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Warehouses.Models;
 using Merchello.Testing.Builders;
 using Merchello.Tests.ConfigSync;
 using Merchello.Tests.TestInfrastructure;
@@ -138,6 +139,20 @@ public sealed class MerchelloUSyncStartupImportTests : IClassFixture<ServiceTest
         (await GetStoreAsync())!.DisplayName.ShouldNotBe(ChangedInBackoffice);
         VerifyLogged(LogLevel.Warning, times: 0);
         (await RunHealthCheckAsync()).Status.ShouldBe(HealthCheckStatus.Success);
+    }
+
+    [Fact]
+    public async Task EveryStart_WithoutAStoreButWithTwoWarehouses_ImportsSimpleMode_AndLogsAWarning()
+    {
+        await AddAsync(db => db.Warehouses.AddRange(new Warehouse { Name = "A" }, new Warehouse { Name = "B" }));
+        _options.ImportAtStartup = true;
+
+        await StartSiteAsync();
+
+        (await GetStoreAsync())!.StoreMode.ShouldBe(StoreMode.Simple);
+        (await RunHealthCheckAsync()).Status.ShouldBe(HealthCheckStatus.Success);
+        VerifyLogged(LogLevel.Warning, "uk.json", "2 warehouses", "Advanced Mode");
+        VerifyNoErrorLogged();
     }
 
     [Fact]

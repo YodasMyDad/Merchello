@@ -32,10 +32,63 @@ flowchart LR
 | --- | --- |
 | Store calculation, display & operational settings (currency, gross/net tax, rounding, invoice prefix/template, `HeadlessCatalogRequireApiKey`, checkout, policies, abandoned checkout, invoice reminders, `Reviews`, `Returns`, `BackInStock`, email branding) | Customer records, addresses, emails, or any PII |
 | Tax Groups & Regional Tax Rates | Orders, Invoices, Baskets, Payments, Returns, Reviews, Draft Orders, Gift Cards, Subscriptions |
-| Markets & Country Assignments | Encrypted `ProviderConfiguration.SettingsJson` (API keys, webhook secrets, passwords) |
+| Markets, their countries and their shipping tax setting | Encrypted `ProviderConfiguration.SettingsJson` (API keys, webhook secrets, passwords) |
 | Custom Order Sub-Statuses & Return Reasons | OAuth grants, MCP API keys, Storefront API keys, or Download Token secrets |
-| Document Templates & Email Templates | |
-| Non-secret Provider Metadata (`ProviderKey`, `DisplayName`, `IsEnabled`, `SortOrder`) | |
+| Document Templates & Email Templates, including the names of email attachments | |
+| Non-secret Provider Metadata (`ProviderKey`, `DisplayName`, `IsEnabled`, `SortOrder`), for information only: an import does not use it | |
+
+### Set these by hand on each site
+
+A config file does not carry:
+
+- Price lists, shipping options, warehouses, shipping tax overrides, discounts and provider settings
+- The store's email address, phone number, postal address and website address, and the sender of its emails
+- Which stores exist, their domains, and their users, products and warehouses
+- The store name and logo that shoppers see
+- Who gets access: MCP, and all UCP settings such as the allowed agents
+
+A file has names and media keys, not the files behind them. Deploy your email templates (`.cshtml`), your attachment code and your media in the usual way. When an email template or attachment does not exist on the target site, the preview and the import show a warning. They do not check logos.
+
+### What an import does
+
+- **All or nothing.** When one part of the file has an error, nothing is saved. You see every error at once.
+- **The preview tells the truth.** It runs the same code as the import and only leaves out saving, so it shows the same changes, warnings and errors.
+- **Twice is the same as once.** A second import of the same file changes nothing.
+- **Items are matched by ID, then by alias or name.** Emails are matched by topic and name.
+- **Nothing outside the file is deleted.** Tax groups, markets, statuses, templates, emails and return reasons that are not in the file stay.
+- **The lists inside an item are complete.** Regional tax rates of a tax group and countries of a market that are not in the file are removed. When the whole list (`Rates` or `CountryCodes`) is missing from the item, the target keeps its own list.
+- **Older files work.** A setting that is not in the file stays as it is on the target, also a single setting of the checkout or of an email. A setting that is in the file as `null`, such as a description, is cleared.
+- **A new tax rate needs its percentage.** An existing tax group or regional rate without `taxPercentage` in the file keeps the percentage it has. A new one is refused, and the message names it, because 0% is a real tax rate. In other new items, a missing number gets the same default as in the Backoffice, for example no price adjustment for a market.
+- **"Not set" does not overwrite.** When the source has no currency or default shipping country, the target keeps its own.
+- **The rules of the Backoffice apply.** For example, a store with several warehouses cannot switch to Simple Mode. Only the settings that change are checked, so a site can always import its own export, and an old value that is not valid today does not block another setting. A site that has no store settings yet already runs in Simple Mode, so an import that creates them in Simple Mode is accepted. When the site has several warehouses, a warning then says how to switch to Advanced Mode.
+- **Warnings do not stop an import.** The preview and the result show them, and an import also writes them to the Umbraco log.
+- **Your code hears about it.** Changed tax groups publish `TaxGroupCreatedNotification` or `TaxGroupSavedNotification` after the import. The notifications that can cancel a save (`TaxGroupCreatingNotification`, `TaxGroupSavingNotification`) are not published, because a preview could not show that your code would refuse.
+
+A store has at most one default market, also after an import. When the file marks one, that one becomes the default, also when the file does not say that the old one is no longer the default. When the file or the store has several, one is kept and a warning names it: the one that checkout uses now, when that is possible, so that prices do not change. When the default market is not active, a warning says that checkout then has no default market.
+
+Document templates have one default per kind, by the same rule: the one that the file marks wins, and a warning names the one that is kept when there are several.
+
+### Permissions
+
+An import in the Backoffice or through the REST API needs the same permissions as making the change by hand:
+
+| The file changes | You need |
+| --- | --- |
+| Anything | `Merchello.Settings.Write` |
+| Markets | `Merchello.Catalog.Write` as well |
+| Tax groups | Access to all stores as well |
+| The custom checkout script | To be an Umbraco Administrator |
+
+`Merchello.Catalog.Write` is needed only when a market really changes. The preview needs `Merchello.Settings.Read` and shows a warning for each permission that you lack.
+
+An export needs `Merchello.Settings.Read`. Markets are in it only when you also have `Merchello.Catalog.Read`. Without it, the file says `"leftOut": ["markets"]`, and the preview and the import of that file show a warning. A preview then also says that a market changes, but not how.
+
+!!! note "uSync and Umbraco Deploy do not check Merchello permissions"
+    They often run without a user: at start-up, from the command line or in a deployment. Everyone who can start a uSync import or a deployment, or who can change the files, can therefore change all Merchello settings in them, including tax groups and the checkout script. Give access to uSync, Deploy, your repository and your server only to people who may do that.
+
+### Audit trail
+
+Every import writes one entry to the [audit trail](../store-configuration/audit-trail.md): who, from where (Backoffice, API key, `uSync` or `Deploy`), which store, what changed, and whether it succeeded. Failed imports are there too, with the reason. Previews are not. Requests that are refused before the import starts are not either, such as a file that fails the integrity check.
 
 ### Multi-Store & PCI Import Safeguards
 
@@ -60,7 +113,7 @@ flowchart LR
 1. Open **Merchello → Configuration → Developer → Config Sync** (select a specific store in multi-store setups).
 2. Click **Export Snapshot to Editor** or **Download `.json`** to capture the active store's deterministic snapshot.
 3. On the target environment, paste the JSON or click **Load `.json` File**, then click **Preview Dry-Run Diff**.
-4. Review every `Create`, `Update`, and `Unchanged` row in the diff table before clicking **Apply Import** (gated on `Merchello.Settings.Write`, plus the PCI and multi-store guards above).
+4. Review every `Create`, `Update`, and `Unchanged` row in the diff table before clicking **Apply Import** (see [Permissions](#permissions)).
 
 ## Agency DevOps Setup (`uSync` & `Umbraco Deploy`)
 
@@ -72,7 +125,7 @@ dotnet add package Umbraco.Community.Merchello.uSync
 
 `MerchelloUSyncComposer` automatically registers `IMerchelloUSyncService` and hooks uSync's export, report and import. Whenever you run a uSync export or import, Merchello writes/reads deterministic `{storeKey}.json` + `{storeKey}.config` XML manifests under the matching default folder (`uSync/v17/Merchello/` on `2.x`, `uSync/v18/Merchello/` on `3.x`, and `uSync/v19/Merchello/` on `4.x`; override via `Merchello:uSync:FolderPath`). An import checks `{storeKey}.json` against the SHA-256 hash in `{storeKey}.config` (see [Integrity check](#integrity-check)), and any caller-supplied `folderOverride` is strictly constrained inside `ContentRootPath` to prevent path traversal. On Umbraco 19, uSync appears in its own top-level **Synchronisation** section (and `Umbraco.Community.Merchello.Deploy` `4.x` supports Umbraco Deploy 19).
 
-**See what happened.** Every store file gets its own row under **Merchello store configuration** in uSync's result list, for **Report** and for **Import**. A file that is refused shows **ImportFail**, with the file name, the reason and what to do. The other files are still imported.
+**See what happened.** Every store file gets its own row under **Merchello store configuration** in uSync's result list, for **Report** and for **Import**. A file that is refused shows **ImportFail**, with the file name, the reason and what to do. The other files are still imported. Warnings of an import, such as a missing email template, are in the row and in the Umbraco log.
 
 **Import by hand.** The **Import** button in **Settings → uSync** and the uSync command line always import Merchello's files.
 
@@ -122,7 +175,7 @@ dotnet add package Umbraco.Community.Merchello.Deploy
 
 `MerchelloDeployComposer` registers the `umb://merchello-store-config/{guid}` UDI type with `UdiParser` and provides `IMerchelloDeployConnector` (`ListArtifactUdisAsync`, `GetArtifactAsync`, `ProcessDryRunAsync`, `ProcessAsync`, `ExportPackageJsonAsync`, `ImportPackageJsonAsync`) with deterministic SHA-256 artifact hashing. The same configuration gives the same hash on every server.
 
-`ImportPackageJsonAsync` processes every artifact of the package. When one or more fail, it throws `MerchelloDeployImportException` at the end: `Errors` has one message per failed artifact, and `Results` has the artifacts that succeeded. Let your deployment step fail on this exception.
+`ImportPackageJsonAsync` processes every artifact of the package. When one or more fail, it throws `MerchelloDeployImportException` at the end: `Errors` has one message per failed artifact, and `Results` has the artifacts that succeeded. Read `Warnings` of each result; the Umbraco log has them too. Let your deployment step fail on this exception.
 
 ## Integrity check
 

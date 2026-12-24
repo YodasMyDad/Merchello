@@ -281,6 +281,14 @@ public sealed class MerchelloUSyncLifecycleHandler(
             logger.LogError("Merchello uSync import: {Error}", failure.Error);
         }
 
+        foreach (var file in summary.Files)
+        {
+            foreach (var warning in file.Diff?.Warnings ?? [])
+            {
+                logger.LogWarning("Merchello uSync import of {File}: {Warning}", file.FileName, warning);
+            }
+        }
+
         logger.LogInformation(
             "Merchello uSync imported configuration for {StoreCount} store(s) from {Folder}. Failed files: {FailedCount}.",
             summary.StoresProcessed,
@@ -333,9 +341,10 @@ public sealed class MerchelloUSyncLifecycleHandler(
             return CreateResult(false, file.FileName, ChangeType.ImportFail, file.Error!);
         }
 
+        var warnings = file.Diff is { Warnings.Count: > 0 } diff ? $". Warning: {string.Join(" ", diff.Warnings)}" : string.Empty;
         return file.HasChanges
-            ? CreateResult(true, file.FileName, changeType, $"{file.Diff!.CreateCount} created, {file.Diff.UpdateCount} updated")
-            : CreateResult(true, file.FileName, ChangeType.NoChange, "No changes");
+            ? CreateResult(true, file.FileName, changeType, $"{file.Diff!.CreateCount} created, {file.Diff.UpdateCount} updated{warnings}")
+            : CreateResult(true, file.FileName, ChangeType.NoChange, $"No changes{warnings}");
     }
 
     private static uSyncAction CreateResult(bool success, string name, ChangeType change, string message)

@@ -554,26 +554,10 @@ public class MerchelloStoreSettingsService(
             normalizedStoreKey,
             async (db, store) =>
             {
-                var warehouseQuery = db.Warehouses.AsNoTracking().AsQueryable();
-                if (store.RestrictWarehousesToAssigned)
+                var warehouseIds = await StoreModeRule.GetWarehouseIdsAsync(db, store, ct);
+                if (targetMode == StoreMode.Simple && StoreModeRule.GetSimpleModeError(warehouseIds.Count) is { } modeError)
                 {
-                    var assignedWarehouseIds = await db.MerchelloStoreWarehouses
-                        .AsNoTracking()
-                        .Where(sw => sw.StoreId == store.Id)
-                        .Select(sw => sw.WarehouseId)
-                        .ToListAsync(ct);
-                    warehouseQuery = warehouseQuery.Where(w => assignedWarehouseIds.Contains(w.Id));
-                }
-
-                var warehouseIds = await warehouseQuery
-                    .OrderBy(w => w.DateCreated)
-                    .Select(w => w.Id)
-                    .ToListAsync(ct);
-
-                if (targetMode == StoreMode.Simple && warehouseIds.Count > 1)
-                {
-                    result.AddErrorMessage(
-                        $"Cannot switch to Simple Mode while {warehouseIds.Count} warehouses exist. Consolidate to a single warehouse first.");
+                    result.AddErrorMessage(modeError);
                     return (Store: (MerchelloStore?)null, HasInvoices: false, ShouldSave: false);
                 }
 

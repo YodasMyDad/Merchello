@@ -146,6 +146,7 @@ public class MarketService(
         {
             var saved = await scope.ExecuteWriteWithContextAsync(async db =>
             {
+                await DefaultMarketRule.LockAsync(db, ct);
                 var duplicate = await db.Markets.AnyAsync(
                     m => m.StoreId == storeId && m.Alias == market.Alias,
                     ct);
@@ -155,18 +156,7 @@ public class MarketService(
                     return false;
                 }
 
-                if (market.IsDefault)
-                {
-                    var previousDefaults = await db.Markets
-                        .Where(m => m.StoreId == storeId && m.IsDefault)
-                        .ToListAsync(ct);
-                    foreach (var prev in previousDefaults)
-                    {
-                        prev.IsDefault = false;
-                        prev.DateUpdatedUtc = DateTime.UtcNow;
-                    }
-                }
-
+                await DefaultMarketRule.KeepOneAsync(db, storeId, market.IsDefault ? market.Id : null, noDefaultId: null, ct);
                 db.Markets.Add(market);
 
                 foreach (var code in NormalizeCountryCodes(dto.CountryCodes))
@@ -206,6 +196,7 @@ public class MarketService(
         {
             var updated = await scope.ExecuteWriteWithContextAsync(async db =>
             {
+                await DefaultMarketRule.LockAsync(db, ct);
                 var market = await db.Markets
                     .ApplyStoreScope(storeContext, m => m.StoreId)
                     .Include(m => m.Countries)
@@ -230,19 +221,13 @@ public class MarketService(
                 market.SortOrder = dto.SortOrder;
                 market.DateUpdatedUtc = DateTime.UtcNow;
 
-                if (dto.IsDefault && !market.IsDefault)
-                {
-                    var previousDefaults = await db.Markets
-                        .Where(m => m.StoreId == market.StoreId && m.IsDefault && m.Id != market.Id)
-                        .ToListAsync(ct);
-                    foreach (var prev in previousDefaults)
-                    {
-                        prev.IsDefault = false;
-                        prev.DateUpdatedUtc = DateTime.UtcNow;
-                    }
-                }
-
-                market.IsDefault = dto.IsDefault;
+                var defaultMarketId = await DefaultMarketRule.KeepOneAsync(
+                    db,
+                    market.StoreId,
+                    newDefaultId: dto.IsDefault && !market.IsDefault ? market.Id : null,
+                    noDefaultId: dto.IsDefault ? null : market.Id,
+                    ct);
+                market.IsDefault = dto.IsDefault && defaultMarketId == market.Id;
 
                 if (market.Countries.Count > 0)
                 {

@@ -839,7 +839,7 @@ public class ReturnAdversarialAuditIntegrationTests : IClassFixture<ServiceTestF
         using (_fixture.GetService<IStoreContext>().BeginScope(defaultStore.Id, defaultStore.StoreKey, isDefaultStore: true))
         {
             var snapshot = await _configSyncService.ExportAsync();
-            snapshot.StoreSettings.Returns.ShouldNotBeNull();
+            snapshot.StoreSettings!.Returns.ShouldNotBeNull();
             snapshot.StoreSettings.Returns!.ReturnWindowDays.ShouldBe(45);
             snapshot.StoreSettings.Returns.DefaultRestockingFeePercentage.ShouldBe(12.5m);
             snapshot.ReturnReasons.Select(r => r.Name).ShouldBe(["Gamma", "Alpha", "Beta"]);
@@ -1737,7 +1737,7 @@ public class ReturnAdversarialAuditIntegrationTests : IClassFixture<ServiceTestF
         using (storeContext.BeginScope(storeA.Id, storeA.StoreKey, isDefaultStore: true))
         {
             var snapshot = await _configSyncService.ExportAsync();
-            snapshot.StoreSettings.Returns!.EnableCustomerSelfServiceReturns = true;
+            snapshot.StoreSettings!.Returns!.EnableCustomerSelfServiceReturns = true;
             snapshot.StoreSettings.Returns.AllowRefundResolution = false;
             snapshot.StoreSettings.Returns.AllowStoreCreditResolution = false;
             snapshot.StoreSettings.Returns.AllowExchangeResolution = false;
