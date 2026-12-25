@@ -2,6 +2,7 @@ using Merchello.Core;
 using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Discounts.Models;
+using Merchello.Core.Tax.Models;
 using Shouldly;
 using Xunit;
 
@@ -25,8 +26,30 @@ public class ShownInvoiceChargesTests
     public void DeliveryPricedWithTax_BesideASeparateTaxRow_IsShownWithoutTax()
     {
         var invoice = CreateInvoice(pricesIncludeTax: false, shipping: 12m, fee: 0m, tax: 22m, total: 132m);
+        invoice.ExtendedData[TaxLifecycleExtendedDataKeys.ShippingPricesIncludeTax] = true; // as the checkout stores it
 
         Show(invoice).ShouldBe(new ShownInvoiceCharges(10m, 0m));
+    }
+
+    [Theory]
+    [InlineData(20, 10)]
+    [InlineData(5, 12)] // the difference is not the tax on delivery
+    public void DeliveryOnAnOlderInvoice_IsShownWithoutTax_OnlyWhenTheRateExplainsTheDifference(int shippingTaxRate, int shownShipping)
+    {
+        var invoice = CreateInvoice(pricesIncludeTax: false, shipping: 12m, fee: 0m, tax: 22m, total: 132m);
+        invoice.ExtendedData[Constants.ExtendedDataKeys.EffectiveShippingTaxRate] = shippingTaxRate;
+
+        Show(invoice).ShouldBe(new ShownInvoiceCharges(shownShipping, 0m));
+    }
+
+    [Theory]
+    [InlineData(10, 20, 110)] // from a shop whose prices include tax: the tax row says how much of the total is tax
+    [InlineData(30, 20, 130)]
+    [InlineData(30, 20, 120)] // free delivery as a discount that is not in the discount row
+    [InlineData(10, 20, 120)]
+    public void ImportedInvoiceWhoseRowsDoNotAddUp_ShowsTheDeliveryAsStored(int shipping, int tax, int total)
+    {
+        Show(CreateInvoice(pricesIncludeTax: false, shipping, fee: 0m, tax, total)).ShouldBe(new ShownInvoiceCharges(shipping, 0m));
     }
 
     [Fact]
@@ -84,6 +107,7 @@ public class ShownInvoiceChargesTests
     [InlineData(true, 10, 20, 95)] // imported, with a total that does not follow from the rows
     [InlineData(true, 10, 20, 180)]
     [InlineData(false, 10, 20, 135)]
+    [InlineData(false, 10, 20, 120)] // the total leaves out the delivery
     public void EverythingElse_IsShownAsStored(bool pricesIncludeTax, int shipping, int tax, int total)
     {
         Show(CreateInvoice(pricesIncludeTax, shipping, fee: 0m, tax, total)).ShouldBe(new ShownInvoiceCharges(shipping, 0m));

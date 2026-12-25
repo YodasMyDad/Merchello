@@ -27,6 +27,7 @@ const CANONICAL_CSV_COLUMNS = [
   "BillingCountry",
   "ShippingCountry",
   "PricesIncludeTax",
+  "AdjustmentsAfterTax",
 ];
 
 const apiMocks = vi.hoisted(() => ({

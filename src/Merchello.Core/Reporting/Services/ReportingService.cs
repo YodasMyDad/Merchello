@@ -2145,6 +2145,7 @@ public class ReportingService(
                 var discount = shownPrices?.Discount ?? invoice.Discount;
                 var shipping = shownCharges?.Shipping ?? shippingTotal;
                 var paymentFee = shownCharges?.PaymentFee ?? invoice.PaymentFee ?? 0m;
+                var adjustmentsAfterTax = shownCharges?.AdjustmentsAfterTax ?? 0m;
                 decimal? ToStoreCurrency(decimal shown, decimal stored, decimal? storedInStoreCurrency) => shown == stored
                     ? storedInStoreCurrency
                     : ResolveInvoiceStoreAmount(invoice.CurrencyCode, invoice.StoreCurrencyCode, invoice.PricingExchangeRate, null, shown);
@@ -2161,6 +2162,7 @@ public class ReportingService(
                     PaymentFee = paymentFee,
                     Tax = invoice.Tax,
                     Shipping = shipping,
+                    AdjustmentsAfterTax = adjustmentsAfterTax,
                     Total = invoice.Total,
                     CurrencyCode = invoice.CurrencyCode,
                     StoreCurrencyCode = invoice.StoreCurrencyCode,
@@ -2169,6 +2171,7 @@ public class ReportingService(
                     PaymentFeeInStoreCurrency = ToStoreCurrency(paymentFee, invoice.PaymentFee ?? 0m, invoice.PaymentFeeInStoreCurrency),
                     TaxInStoreCurrency = invoice.TaxInStoreCurrency,
                     ShippingInStoreCurrency = ToStoreCurrency(shipping, shippingTotal, shippingTotalInStoreCurrency),
+                    AdjustmentsAfterTaxInStoreCurrency = ToStoreCurrency(adjustmentsAfterTax, 0m, null),
                     TotalInStoreCurrency = invoice.TotalInStoreCurrency
                 });
             }

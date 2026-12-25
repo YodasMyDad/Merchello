@@ -105,11 +105,14 @@ export interface PortalOrderDetail extends PortalOrderItem {
   pricesIncludeTax?: boolean;
   shipping: number;
   paymentFee?: number;
+  /** Added to the total after tax, such as an amount rounded up for charity. Below zero when it was taken off. */
+  adjustmentsAfterTax?: number;
   formattedSubTotal?: string;
   formattedDiscount?: string;
   formattedShipping?: string;
   formattedPaymentFee?: string;
   formattedTax?: string;
+  formattedAdjustmentsAfterTax?: string;
   selfServiceReturnsEnabled?: boolean;
   canRequestReturn?: boolean;
   billingAddress?: PortalOrderAddress | null;
@@ -4102,6 +4105,16 @@ export class MerchelloAccountPortalElement extends LitElement {
                       <dd class="numeric">${taxFormatted}</dd>
                     </div>
                   `}
+              ${o.adjustmentsAfterTax
+                ? html`
+                    <div class="totals-row">
+                      <dt>${this._t("account.adjustments", "Adjustments")}</dt>
+                      <dd class="numeric">
+                        ${o.formattedAdjustmentsAfterTax ?? formatMoney(o.adjustmentsAfterTax, o.currencyCode, locale)}
+                      </dd>
+                    </div>
+                  `
+                : nothing}
               <div class="totals-row totals-grand">
                 <dt>${this._t("account.total", "Total")}</dt>
                 <dd class="numeric">${totalFormatted}</dd>

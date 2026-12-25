@@ -9,6 +9,7 @@ using Merchello.Core.Discounts.Models;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services;
+using Merchello.Core.Tax.Models;
 using Merchello.Core.Tax.Services;
 using Microsoft.Extensions.Options;
 using Shouldly;
@@ -256,6 +257,8 @@ public class ShownLinePricesTests
             Total = result.Total,
             Orders = [new Order { LineItems = lines, ShippingCost = result.Shipping }]
         };
+        // As the checkout stores it
+        invoice.ExtendedData[TaxLifecycleExtendedDataKeys.ShippingPricesIncludeTax] = shippingIncludesTax;
         if (result.EffectiveShippingTaxRate is { } shippingTaxRate)
         {
             invoice.ExtendedData[Constants.ExtendedDataKeys.EffectiveShippingTaxRate] = shippingTaxRate;

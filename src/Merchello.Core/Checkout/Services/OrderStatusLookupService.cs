@@ -746,6 +746,8 @@ public class OrderStatusLookupService(
             FormattedTax = FormatAmount(invoice.Tax),
             PaymentFee = charges.PaymentFee,
             FormattedPaymentFee = FormatAmount(charges.PaymentFee),
+            AdjustmentsAfterTax = charges.AdjustmentsAfterTax,
+            FormattedAdjustmentsAfterTax = FormatAmount(charges.AdjustmentsAfterTax),
             Total = invoice.Total,
             FormattedTotal = FormatAmount(invoice.Total),
             CurrencyCode = currencyCode,

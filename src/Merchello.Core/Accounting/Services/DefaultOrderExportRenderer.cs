@@ -200,7 +200,8 @@ public class DefaultOrderExportRenderer(
                 ["TrackingNumbers"] = CsvSanitizer.EscapeCsvField(trackingNumbers),
                 ["BillingCountry"] = CsvSanitizer.EscapeCsvField(invoice.BillingAddress?.CountryCode),
                 ["ShippingCountry"] = CsvSanitizer.EscapeCsvField(invoice.ShippingAddress?.CountryCode),
-                ["PricesIncludeTax"] = invoice.PricesIncludeTax ? "true" : "false"
+                ["PricesIncludeTax"] = invoice.PricesIncludeTax ? "true" : "false",
+                ["AdjustmentsAfterTax"] = FormatAmount(charges.AdjustmentsAfterTax, invoice.CurrencyCode)
             };
 
             sb.AppendLine(string.Join(",", selectedColumns.Select(col => columnValues.GetValueOrDefault(col, string.Empty))));
@@ -274,6 +275,7 @@ public class DefaultOrderExportRenderer(
                     new XElement("Shipping", shippingTotal),
                     new XElement("PaymentFee", charges.PaymentFee),
                     new XElement("Tax", invoice.Tax),
+                    new XElement("AdjustmentsAfterTax", charges.AdjustmentsAfterTax),
                     new XElement("Total", invoice.Total),
                     new XElement("PaymentStatus", paymentStatus.Status.ToString()),
                     new XElement("OrderStatus", primaryOrder?.Status.ToString() ?? string.Empty),
@@ -332,6 +334,7 @@ public class DefaultOrderExportRenderer(
                 Shipping = shippingTotal,
                 PaymentFee = charges.PaymentFee,
                 invoice.Tax,
+                charges.AdjustmentsAfterTax,
                 invoice.Total,
                 PaymentStatus = paymentStatus.Status.ToString(),
                 OrderStatus = primaryOrder?.Status.ToString(),

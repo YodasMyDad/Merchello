@@ -18,6 +18,10 @@ public class OrderExportItemDto
     public decimal PaymentFee { get; set; }
     public decimal Tax { get; set; }
     public decimal Shipping { get; set; }
+    /// <summary>
+    /// What was added to the total after tax, such as an amount rounded up for charity. Below zero when it was taken off.
+    /// </summary>
+    public decimal AdjustmentsAfterTax { get; set; }
     public decimal Total { get; set; }
     public string CurrencyCode { get; set; } = string.Empty;
     public string StoreCurrencyCode { get; set; } = string.Empty;
@@ -26,5 +30,6 @@ public class OrderExportItemDto
     public decimal? PaymentFeeInStoreCurrency { get; set; }
     public decimal? TaxInStoreCurrency { get; set; }
     public decimal? ShippingInStoreCurrency { get; set; }
+    public decimal? AdjustmentsAfterTaxInStoreCurrency { get; set; }
     public decimal? TotalInStoreCurrency { get; set; }
 }

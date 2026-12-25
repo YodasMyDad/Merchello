@@ -275,6 +275,14 @@
                         </div>
                     }
 
+                    @if (confirmation.DisplayAdjustmentsAfterTax != 0m)
+                    {
+                        <div class="flex justify-between text-sm">
+                            <span class="text-gray-600">@T("checkout.adjustments", "Adjustments")</span>
+                            <span class="text-gray-900 font-medium">@confirmation.FormattedDisplayAdjustmentsAfterTax</span>
+                        </div>
+                    }
+
                     <div class="flex justify-between items-baseline pt-4 mt-2 border-t border-gray-200">
                         <span class="text-base text-gray-900">@T("checkout.total", "Total")</span>
                         <div class="text-end">

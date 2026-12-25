@@ -8,6 +8,7 @@ using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Authorization;
 using Merchello.Core.Checkout.Services.Interfaces;
+using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Email;
 using Merchello.Core.Email.Attachments;
@@ -28,6 +29,7 @@ using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Models;
 using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Core.Tax.Providers.Models;
+using Merchello.Core.Warehouses.Models;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Merchello.Services;
 using Merchello.Tests.TestInfrastructure;
@@ -43,7 +45,8 @@ namespace Merchello.Tests.Checkout;
 
 /// <summary>
 /// Generated orders of every kind. On each page, document and export the lines must add up to the subtotal and the rows
-/// (subtotal, discount, delivery, payment fee, and tax when it is not in the prices) to the total that was charged.
+/// (subtotal, discount, delivery, payment fee, tax when it is not in the prices, and adjustments after tax) to the total
+/// that was charged.
 /// </summary>
 [Collection("Integration Tests")]
 public class OrderAmountsAddUpTests(ServiceTestFixture fixture) : IClassFixture<ServiceTestFixture>
@@ -90,6 +93,9 @@ public class OrderAmountsAddUpTests(ServiceTestFixture fixture) : IClassFixture<
 
             await store.SaveAsync(basket);
             var invoice = await store.CheckOutAsync(basket);
+            var adjustment = (i % 3) switch { 0 => 25, 1 => -15, _ => 0 } * listUnit;
+            await AdjustAfterTaxAsync(invoice.Id, adjustment);
+            name += $", after tax {adjustment}";
 
             await ShouldAddUpEverywhereAsync(invoice.Id, isDeliveryGross, name);
 
@@ -204,6 +210,20 @@ public class OrderAmountsAddUpTests(ServiceTestFixture fixture) : IClassFixture<
         await ShouldAddUpEverywhereAsync(invoiceId, isDeliveryGross: false, $"gross={pricesIncludeTax}, off the fee {feeDiscount}", deliveryTaxRate: 5m);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PaymentFeeThatWasWaived_IsAlsoShownInTheStoreCurrency(bool pricesIncludeTax)
+    {
+        using var store = await CreateStoreWithFeeAsync(pricesIncludeTax, "EUR");
+        var invoiceId = await CheckOutWithFeeAsync(store, isExempt: false, "EUR", code: null, fee: 5m, feeDiscount: 5m);
+
+        var page = await MapToOrderPageAsync(await LoadAsync(invoiceId));
+        page.PaymentFee.ShouldBe(5m);
+        page.PaymentFeeInStoreCurrency.ShouldBe(4.27m); // 5.00 / 1.17
+        await ShouldAddUpEverywhereAsync(invoiceId, isDeliveryGross: false, $"gross={pricesIncludeTax}");
+    }
+
     /// <summary>
     /// Opening, previewing and saving an order take the discount on the payment fee off once.
     /// </summary>
@@ -283,6 +303,81 @@ public class OrderAmountsAddUpTests(ServiceTestFixture fixture) : IClassFixture<
         new[] { saved.Discount, saved.PaymentFee ?? 0m, saved.Tax, saved.Total }.ShouldBe([right.Discount, right.PaymentFee ?? 0m, right.Tax, right.Total]);
     }
 
+    /// <summary>
+    /// Prices and delivery (12.00) hold the home tax of 20%, and the buyer pays the tax of another country.
+    /// </summary>
+    [Theory]
+    [InlineData(10, true, null)]
+    [InlineData(10, false, null)]
+    [InlineData(10, true, MixedTaxBasisStore.PercentageCode)]
+    [InlineData(10, false, MixedTaxBasisStore.PercentageCode)]
+    [InlineData(5, true, MixedTaxBasisStore.FixedCode)]
+    [InlineData(0, true, null)]
+    [InlineData(0, false, null)]
+    [InlineData(27, true, null)]
+    [InlineData(27, false, MixedTaxBasisStore.PercentageCode)]
+    public async Task SaleToACountryWithAnotherTaxRate_AddsUpToWhatWasCharged(int destinationRate, bool hasFixedDeliveryRate, string? code)
+    {
+        var name = $"to {destinationRate}%, fixed delivery rate={hasFixedDeliveryRate}, {code}";
+        var settings = fixture.GetService<IOptions<MerchelloSettings>>().Value;
+        using var store = await MixedTaxBasisStore.CreateAsync(fixture, "GBP", true, null, 120m, 105m, fixedDiscount: 7m, delivery: 12m);
+        store.SetShippingPricesIncludeTax(true);
+        settings.EnableCrossBorderDynamicVat = true;
+        try
+        {
+            if (hasFixedDeliveryRate)
+            {
+                SetDeliveryTax("HU", ShippingTaxConfigurationResult.FixedRate(destinationRate));
+            }
+            else
+            {
+                SetDeliveryTax("HU", ShippingTaxConfigurationResult.Proportional());
+                SetDeliveryTax("GB", ShippingTaxConfigurationResult.Proportional());
+            }
+
+            await using (var db = fixture.CreateDbContext())
+            {
+                foreach (var group in await db.TaxGroups.ToListAsync())
+                {
+                    db.TaxGroupRates.Add(new TaxGroupRate { TaxGroupId = group.Id, CountryCode = "HU", TaxPercentage = destinationRate });
+                }
+
+                var warehouse = await db.Warehouses.SingleAsync(w => w.Id == store.Warehouse.Id);
+                warehouse.SetServiceRegions([.. warehouse.ServiceRegions, new WarehouseServiceRegion { CountryCode = "HU" }]);
+                await db.SaveChangesAsync();
+            }
+
+            fixture.DbContext.ChangeTracker.Clear();
+            var basket = await store.FillBasketAsync(store.Buyer, 2, 1, code, delivery: 12m);
+            basket.BillingAddress.CountryCode = basket.ShippingAddress.CountryCode = "HU";
+            await fixture.GetService<ICheckoutService>().CalculateBasketAsync(
+                new CalculateBasketParameters { Basket = basket, CountryCode = "HU", ShippingAmountOverride = 12m });
+            var invoice = await store.CheckOutAsync(basket);
+            invoice.Total.ShouldBe(basket.Total, name);
+            var delivery = (await LoadAsync(invoice.Id)).Orders!.Sum(o => o.ShippingCost);
+            if (hasFixedDeliveryRate)
+            {
+                delivery.ShouldBe(12m / 1.2m * (1m + (destinationRate / 100m)), name);
+            }
+            else
+            {
+                delivery.ShouldNotBe(12m, name);
+            }
+
+            await ShouldAddUpEverywhereAsync(invoice.Id, isDeliveryGross: true, name, destinationRate);
+            await SaveWithoutChangesAsync(invoice.Id);
+            await ShouldAddUpEverywhereAsync(invoice.Id, isDeliveryGross: true, $"edited, {name}", destinationRate);
+        }
+        finally
+        {
+            settings.EnableCrossBorderDynamicVat = false;
+        }
+
+        void SetDeliveryTax(string country, ShippingTaxConfigurationResult tax) => fixture.TaxProviderManagerMock
+            .Setup(x => x.GetShippingTaxConfigurationAsync(country, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(tax);
+    }
+
     private async Task<MixedTaxBasisStore> CreateStoreWithFeeAsync(bool pricesIncludeTax, string currency)
     {
         var store = await MixedTaxBasisStore.CreateAsync(
@@ -316,6 +411,22 @@ public class OrderAmountsAddUpTests(ServiceTestFixture fixture) : IClassFixture<
             Request = new EditInvoiceDto { EditReason = "Check" }
         });
         saved.Success.ShouldBeTrue(saved.ErrorMessage);
+        fixture.DbContext.ChangeTracker.Clear();
+    }
+
+    private async Task AdjustAfterTaxAsync(Guid invoiceId, decimal amount)
+    {
+        if (amount == 0m)
+        {
+            return;
+        }
+
+        await using var db = fixture.CreateDbContext();
+        var invoice = await db.Invoices.SingleAsync(i => i.Id == invoiceId);
+        invoice.Total += amount;
+        invoice.ExtendedData = new Dictionary<string, object>(invoice.ExtendedData) { [Merchello.Core.Constants.ExtendedDataKeys.PostTaxAdjustmentsAmount] = amount };
+        db.Entry(invoice).Property(i => i.ExtendedData).IsModified = true;
+        await db.SaveChangesAsync();
         fixture.DbContext.ChangeTracker.Clear();
     }
 
@@ -381,18 +492,18 @@ public class OrderAmountsAddUpTests(ServiceTestFixture fixture) : IClassFixture<
         var order = await MapToOrderPageAsync(invoice);
         var orderPage = new Shown(
             order.Orders.SelectMany(o => o.LineItems).Sum(l => l.CalculatedTotal + l.ChildLineItems.Sum(c => c.CalculatedTotal)),
-            order.SubTotal, order.DiscountTotal, order.ShippingCost, order.PaymentFee ?? 0m, order.Tax, order.Total);
+            order.SubTotal, order.DiscountTotal, order.ShippingCost, order.PaymentFee ?? 0m, order.Tax, order.AdjustmentsAfterTax, order.Total);
         ShouldAddUp(orderPage, invoice, $"order page {name}");
         order.PricesIncludeTax.ShouldBe(isGross);
         order.Discounts.Sum(d => d.Amount).ShouldBe(order.DiscountTotal, name);
 
         var statusPages = fixture.GetService<IOrderStatusLookupService>();
         var status = (await statusPages.GetOrderStatusByTokenAsync(await statusPages.GenerateOrderStatusTokenAsync(invoice)))!;
-        new Shown(status.LineItems.Sum(l => l.DisplayLineTotal), status.SubTotal, status.Discount, status.Shipping, status.PaymentFee, status.Tax, status.Total)
+        new Shown(status.LineItems.Sum(l => l.DisplayLineTotal), status.SubTotal, status.Discount, status.Shipping, status.PaymentFee, status.Tax, status.AdjustmentsAfterTax, status.Total)
             .ShouldBe(orderPage, $"status page {name}");
 
         var account = (await fixture.GetService<ICustomerAccountService>().GetOrderDetailAsync(invoice.CustomerId, invoiceId))!;
-        new Shown(account.LineItems.Sum(l => l.Total), account.SubTotal, account.Discount, account.Shipping, account.PaymentFee, account.Tax, account.Total)
+        new Shown(account.LineItems.Sum(l => l.Total), account.SubTotal, account.Discount, account.Shipping, account.PaymentFee, account.Tax, account.AdjustmentsAfterTax, account.Total)
             .ShouldBe(orderPage, $"account {name}");
 
         await ConfirmationShouldAddUpAsync(invoice, orderPage, isDeliveryGross, deliveryTaxRate, name);
@@ -401,20 +512,26 @@ public class OrderAmountsAddUpTests(ServiceTestFixture fixture) : IClassFixture<
         var exported = JsonNode.Parse(json!.Content)![0]!;
         new Shown(
                 SumGoods(exported["lineItems"]!, "type"),
-                Read(exported, "subTotal"), Read(exported, "discount"), Read(exported, "shipping"), Read(exported, "paymentFee"), Read(exported, "tax"), Read(exported, "total"))
+                Read(exported, "subTotal"), Read(exported, "discount"), Read(exported, "shipping"), Read(exported, "paymentFee"), Read(exported, "tax"), Read(exported, "adjustmentsAfterTax"), Read(exported, "total"))
             .ShouldBe(orderPage, $"export {name}");
 
         var reported = (await fixture.GetService<IReportingService>().GetOrdersForExportAsync(DateTime.UtcNow.AddDays(-1), DateTime.UtcNow.AddDays(1)))
             .Single(o => o.InvoiceNumber == invoice.InvoiceNumber);
-        new Shown(orderPage.Lines, reported.SubTotal, reported.Discount, reported.Shipping, reported.PaymentFee, reported.Tax, reported.Total)
+        new Shown(orderPage.Lines, reported.SubTotal, reported.Discount, reported.Shipping, reported.PaymentFee, reported.Tax, reported.AdjustmentsAfterTax, reported.Total)
             .ShouldBe(orderPage, $"report {name}");
+        if (invoice.CurrencyCode != invoice.StoreCurrencyCode)
+        {
+            new[] { order.SubTotalInStoreCurrency, order.DiscountTotalInStoreCurrency, order.ShippingCostInStoreCurrency, order.PaymentFeeInStoreCurrency, order.AdjustmentsAfterTaxInStoreCurrency }
+                .ShouldBe([reported.SubTotalInStoreCurrency, reported.DiscountInStoreCurrency, reported.ShippingInStoreCurrency, reported.PaymentFeeInStoreCurrency, reported.AdjustmentsAfterTaxInStoreCurrency], $"store currency {name}");
+            (order.AdjustmentsAfterTaxInStoreCurrency is null or 0m).ShouldBe(order.AdjustmentsAfterTax == 0m, name);
+        }
 
         var tool = await new GetOrderMcpTool(fixture.GetService<IInvoiceService>(), fixture.GetService<IPaymentService>())
             .ExecuteAsync(CreateToolContext(), JsonDocument.Parse(JsonSerializer.Serialize(new { invoiceId })).RootElement);
         var answer = JsonNode.Parse(JsonSerializer.Serialize(tool.Data))!;
         new Shown(
                 answer["orders"]!.AsArray().Sum(o => SumGoods(o!["lineItems"]!, "lineItemType")),
-                Read(answer, "subTotal"), Read(answer, "discount"), Read(answer, "shipping"), Read(answer, "paymentFee"), Read(answer, "tax"), Read(answer, "total"))
+                Read(answer, "subTotal"), Read(answer, "discount"), Read(answer, "shipping"), Read(answer, "paymentFee"), Read(answer, "tax"), orderPage.Adjustments, Read(answer, "total")) // it has no field for the adjustments
             .ShouldBe(orderPage, $"assistant {name}");
 
         await EditScreenShouldAddUpAsync(invoice, orderPage, name);
@@ -451,7 +568,7 @@ public class OrderAmountsAddUpTests(ServiceTestFixture fixture) : IClassFixture<
             var page = (await fixture.GetService<IOrderConfirmationService>().GetOrderConfirmationAsync(invoice.Id))!;
             new Shown(
                     page.LineItems.Where(l => l.LineItemType != LineItemType.Discount).Sum(l => l.LineTotal),
-                    page.SubTotal, page.Discount, page.Shipping, page.PaymentFee, page.Tax, page.Total)
+                    page.SubTotal, page.Discount, page.Shipping, page.PaymentFee, page.Tax, page.AdjustmentsAfterTax, page.Total)
                 .ShouldBe(orderPage, $"confirmation {name}");
 
             mapper.EnrichOrderConfirmationDisplay(
@@ -463,7 +580,7 @@ public class OrderAmountsAddUpTests(ServiceTestFixture fixture) : IClassFixture<
             var rows = page.DisplayPricesIncTax
                 ? page.TaxInclusiveDisplaySubTotal - page.TaxInclusiveDisplayDiscount + page.DisplayShipping + page.DisplayPaymentFee
                 : page.DisplaySubTotal - page.DisplayDiscount + page.DisplayShipping + page.DisplayPaymentFee + page.DisplayTax;
-            rows.ShouldBe(page.DisplayTotal, $"confirmation rows, with tax={showWithTax} {name}");
+            (rows + page.DisplayAdjustmentsAfterTax).ShouldBe(page.DisplayTotal, $"confirmation rows, with tax={showWithTax} {name}");
         }
     }
 
@@ -472,7 +589,7 @@ public class OrderAmountsAddUpTests(ServiceTestFixture fixture) : IClassFixture<
         shown.Total.ShouldBe(invoice.Total, name);
         shown.Tax.ShouldBe(invoice.Tax, name);
         shown.Lines.ShouldBe(shown.SubTotal, $"lines: {name}");
-        (shown.SubTotal - shown.Discount + shown.Shipping + shown.Fee + (invoice.PricesIncludeTax ? 0m : shown.Tax)).ShouldBe(shown.Total, $"rows: {name}");
+        (shown.SubTotal - shown.Discount + shown.Shipping + shown.Fee + (invoice.PricesIncludeTax ? 0m : shown.Tax) + shown.Adjustments).ShouldBe(shown.Total, $"rows: {name}");
     }
 
     private static decimal Read(JsonNode node, string property) => node[property]!.GetValue<decimal>();
@@ -525,5 +642,5 @@ public class OrderAmountsAddUpTests(ServiceTestFixture fixture) : IClassFixture<
         RequestId = "amounts"
     };
 
-    private sealed record Shown(decimal Lines, decimal SubTotal, decimal Discount, decimal Shipping, decimal Fee, decimal Tax, decimal Total);
+    private sealed record Shown(decimal Lines, decimal SubTotal, decimal Discount, decimal Shipping, decimal Fee, decimal Tax, decimal Adjustments, decimal Total);
 }

@@ -830,6 +830,13 @@
                                         <dd class="font-medium text-gray-900">@order.FormattedTax</dd>
                                     </div>
                                 }
+                                @if (order.AdjustmentsAfterTax != 0m)
+                                {
+                                    <div class="flex justify-between text-gray-600">
+                                        <dt>@T("checkout.adjustments", "Adjustments")</dt>
+                                        <dd class="font-medium text-gray-900">@order.FormattedAdjustmentsAfterTax</dd>
+                                    </div>
+                                }
                                 <div class="flex justify-between border-t border-gray-200 pt-3 text-base font-semibold text-gray-900">
                                     <dt>@T("checkout.total", "Total")</dt>
                                     <dd>@order.FormattedTotal</dd>

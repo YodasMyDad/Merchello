@@ -47,6 +47,10 @@ public class OrderDetailDto
     /// True when the tax is already part of the prices, so it does not come on top of the subtotal.
     /// </summary>
     public bool PricesIncludeTax { get; set; }
+    /// <summary>
+    /// What was added to the total after tax, such as an amount rounded up for charity. Below zero when it was taken off.
+    /// </summary>
+    public decimal AdjustmentsAfterTax { get; set; }
     public decimal Total { get; set; }
 
     public decimal? SubTotalInStoreCurrency { get; set; }
@@ -54,6 +58,7 @@ public class OrderDetailDto
     public decimal? ShippingCostInStoreCurrency { get; set; }
     public decimal? PaymentFeeInStoreCurrency { get; set; }
     public decimal? TaxInStoreCurrency { get; set; }
+    public decimal? AdjustmentsAfterTaxInStoreCurrency { get; set; }
     public decimal? TotalInStoreCurrency { get; set; }
 
     public decimal AmountPaid { get; set; }

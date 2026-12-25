@@ -106,6 +106,16 @@ public class OrderConfirmationDto
     public string FormattedPaymentFee { get; set; } = "";
 
     /// <summary>
+    /// What was added to the total after tax, such as an amount rounded up for charity. Below zero when it was taken off.
+    /// </summary>
+    public decimal AdjustmentsAfterTax { get; set; }
+
+    /// <summary>
+    /// Formatted adjustments after tax.
+    /// </summary>
+    public string FormattedAdjustmentsAfterTax { get; set; } = "";
+
+    /// <summary>
     /// Order total.
     /// </summary>
     public decimal Total { get; set; }
@@ -186,6 +196,16 @@ public class OrderConfirmationDto
     /// Formatted payment fee in display currency.
     /// </summary>
     public string FormattedDisplayPaymentFee { get; set; } = "";
+
+    /// <summary>
+    /// Adjustments after tax in display currency.
+    /// </summary>
+    public decimal DisplayAdjustmentsAfterTax { get; set; }
+
+    /// <summary>
+    /// Formatted adjustments after tax in display currency.
+    /// </summary>
+    public string FormattedDisplayAdjustmentsAfterTax { get; set; } = "";
 
     /// <summary>
     /// Whether this invoice was tax-exempt (B2B tax exemption).

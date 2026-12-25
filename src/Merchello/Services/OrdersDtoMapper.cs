@@ -180,7 +180,7 @@ public class OrdersDtoMapper(
         var prices = ShownLinePrices.For(invoice, _currencyService);
         var charges = ShownInvoiceCharges.For(invoice, prices, _currencyService);
         decimal? ToStoreCurrency(decimal shown, decimal stored, decimal? storedInStoreCurrency) =>
-            shown == stored || storedInStoreCurrency == null
+            shown == stored
                 ? storedInStoreCurrency
                 : !isMultiCurrency
                     ? shown
@@ -290,12 +290,14 @@ public class OrdersDtoMapper(
             PaymentFee = invoice.PaymentFee == null && charges.PaymentFee == 0m ? null : charges.PaymentFee,
             Tax = invoice.Tax,
             PricesIncludeTax = invoice.PricesIncludeTax,
+            AdjustmentsAfterTax = charges.AdjustmentsAfterTax,
             Total = invoice.Total,
             SubTotalInStoreCurrency = ToStoreCurrency(prices.SubTotal, invoice.SubTotal, invoice.SubTotalInStoreCurrency),
             DiscountTotalInStoreCurrency = ToStoreCurrency(prices.Discount, invoice.Discount, invoice.DiscountInStoreCurrency),
             ShippingCostInStoreCurrency = ToStoreCurrency(charges.Shipping, shippingCost, shippingCostInStoreCurrency),
             PaymentFeeInStoreCurrency = ToStoreCurrency(charges.PaymentFee, invoice.PaymentFee ?? 0m, invoice.PaymentFeeInStoreCurrency),
             TaxInStoreCurrency = invoice.TaxInStoreCurrency,
+            AdjustmentsAfterTaxInStoreCurrency = ToStoreCurrency(charges.AdjustmentsAfterTax, 0m, null),
             TotalInStoreCurrency = invoice.TotalInStoreCurrency,
             AmountPaid = paymentDetails.NetPayment,
             TotalRefunded = paymentDetails.TotalRefunded,

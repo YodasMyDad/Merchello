@@ -176,6 +176,22 @@ export class MerchelloExportModalElement extends UmbModalBaseElement<
             item.storeCurrencyCode
           ),
       },
+      {
+        header: "Adjustments After Tax",
+        accessor: (item) => this._formatCsvAmount(item.adjustmentsAfterTax, item.currencyCode),
+      },
+      {
+        header: "Adjustments After Tax (Store)",
+        // No amount in the store currency although there is an adjustment: not known, so not 0
+        accessor: (item) =>
+          this._formatCsvAmount(
+            item.adjustmentsAfterTaxInStoreCurrency ??
+              (item.currencyCode === item.storeCurrencyCode || item.adjustmentsAfterTax === 0
+                ? item.adjustmentsAfterTax
+                : null),
+            item.storeCurrencyCode
+          ),
+      },
     ];
 
     // Generate and download CSV

@@ -372,12 +372,15 @@ export interface OrderDetailDto {
   tax: number;
   /** Whether the tax is already part of the prices, so it does not come on top of the subtotal */
   pricesIncludeTax?: boolean;
+  /** Added to the total after tax, such as an amount rounded up for charity. Below zero when it was taken off. */
+  adjustmentsAfterTax?: number;
   total: number;
   subTotalInStoreCurrency?: number | null;
   discountTotalInStoreCurrency?: number | null;
   shippingCostInStoreCurrency?: number | null;
   paymentFeeInStoreCurrency?: number | null;
   taxInStoreCurrency?: number | null;
+  adjustmentsAfterTaxInStoreCurrency?: number | null;
   totalInStoreCurrency?: number | null;
   amountPaid: number;
   totalRefunded?: number;
@@ -1252,6 +1255,8 @@ export interface OrderExportItemDto {
   paymentFee: number;
   tax: number;
   shipping: number;
+  /** Added to the total after tax, such as an amount rounded up for charity. Below zero when it was taken off. */
+  adjustmentsAfterTax: number;
   total: number;
   currencyCode: string;
   storeCurrencyCode: string;
@@ -1260,6 +1265,7 @@ export interface OrderExportItemDto {
   paymentFeeInStoreCurrency: number | null;
   taxInStoreCurrency: number | null;
   shippingInStoreCurrency: number | null;
+  adjustmentsAfterTaxInStoreCurrency: number | null;
   totalInStoreCurrency: number | null;
 }
 

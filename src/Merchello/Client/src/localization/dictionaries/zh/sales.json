@@ -217,6 +217,7 @@
     "issueRefund": "发起退款",
     "managePayments": "管理付款",
     "paymentFee": "支付手续费",
+    "adjustments": "调整",
     "totalStore": "总计（商店币种）",
     "paidNet": "实付净额",
     "paidStore": "已付（商店币种）",

@@ -75,6 +75,7 @@ public static class DocumentTemplateTokenCatalog
         "TrackingNumbers",
         "BillingCountry",
         "ShippingCountry",
-        "PricesIncludeTax"
+        "PricesIncludeTax",
+        "AdjustmentsAfterTax"
     ];
 }

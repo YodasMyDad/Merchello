@@ -12,6 +12,8 @@ export interface CsvColumn<T> {
 
 const CSV_CONTROL_PREFIX_REGEX = /^[\t\r\n]/;
 const CSV_FORMULA_TRIGGER_REGEX = /^[=+\-@]/;
+// An amount below zero is no formula, and has to stay a number that can be added up
+const CSV_NEGATIVE_NUMBER_REGEX = /^-\d+(\.\d+)?$/;
 
 /**
  * Escape a value for CSV format.
@@ -30,7 +32,7 @@ function escapeValue(value: string | number | null | undefined): string {
   // including leading control characters (\t, \r, \n) and leading whitespace before =, +, -, @
   if (
     CSV_CONTROL_PREFIX_REGEX.test(stringValue) ||
-    CSV_FORMULA_TRIGGER_REGEX.test(stringValue.trimStart())
+    (CSV_FORMULA_TRIGGER_REGEX.test(stringValue.trimStart()) && !CSV_NEGATIVE_NUMBER_REGEX.test(stringValue))
   ) {
     stringValue = `'${stringValue}`;
   }

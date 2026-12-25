@@ -2971,6 +2971,18 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                     </span>
                   </div>
                 ` : nothing}
+                ${order.adjustmentsAfterTax ? html`
+                  <div class="summary-row">
+                    <span>${localizeTerm(this, "merchelloOrders_adjustments", "Adjustments")}</span>
+                    <span></span>
+                    <span>
+                      ${formatCurrency(order.adjustmentsAfterTax, order.currencyCode, order.currencySymbol)}
+                      ${order.adjustmentsAfterTaxInStoreCurrency != null && order.storeCurrencyCode !== order.currencyCode
+                        ? html`<small class="store-equiv-inline">(${formatCurrency(order.adjustmentsAfterTaxInStoreCurrency, order.storeCurrencyCode, order.storeCurrencySymbol)})</small>`
+                        : nothing}
+                    </span>
+                  </div>
+                ` : nothing}
                 <div class="summary-row total">
                   <span>${localizeTerm(this, "merchelloCommon_total", "Total")}</span>
                   <span></span>

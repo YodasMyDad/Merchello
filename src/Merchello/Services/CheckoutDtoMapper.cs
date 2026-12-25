@@ -717,6 +717,7 @@ public class CheckoutDtoMapper(
         confirmation.DisplaySubTotal = confirmation.SubTotal;
         confirmation.DisplayShipping = confirmation.Shipping;
         confirmation.DisplayPaymentFee = confirmation.PaymentFee;
+        confirmation.DisplayAdjustmentsAfterTax = confirmation.AdjustmentsAfterTax;
         confirmation.DisplayTax = confirmation.Tax;
         confirmation.DisplayDiscount = confirmation.Discount;
 
@@ -724,6 +725,7 @@ public class CheckoutDtoMapper(
         confirmation.FormattedDisplaySubTotal = currencyService.FormatWithSymbol(confirmation.DisplaySubTotal, symbol, decimalPlaces);
         confirmation.FormattedDisplayShipping = currencyService.FormatWithSymbol(confirmation.DisplayShipping, symbol, decimalPlaces);
         confirmation.FormattedDisplayPaymentFee = currencyService.FormatWithSymbol(confirmation.DisplayPaymentFee, symbol, decimalPlaces);
+        confirmation.FormattedDisplayAdjustmentsAfterTax = currencyService.FormatWithSymbol(confirmation.DisplayAdjustmentsAfterTax, symbol, decimalPlaces);
         confirmation.FormattedDisplayTax = currencyService.FormatWithSymbol(confirmation.DisplayTax, symbol, decimalPlaces);
         confirmation.FormattedDisplayDiscount = currencyService.FormatWithSymbol(confirmation.DisplayDiscount, symbol, decimalPlaces);
 
@@ -790,14 +792,14 @@ public class CheckoutDtoMapper(
             }
         }
 
-        // Use centralized reconciliation method (excluding payment fee from subtotal reconciliation)
+        // Use centralized reconciliation method (excluding payment fee and adjustments after tax from subtotal reconciliation)
         var taxInclusiveSubTotal = DisplayCurrencyExtensions.ReconcileTaxInclusiveSubTotal(
             rawTaxInclusiveSubTotal,
             productItemCount,
             confirmation.DisplayTotal,
             taxInclusiveShipping,
             taxInclusiveDiscount,
-            confirmation.DisplayPaymentFee);
+            confirmation.DisplayPaymentFee + confirmation.DisplayAdjustmentsAfterTax);
 
         confirmation.TaxInclusiveDisplaySubTotal = taxInclusiveSubTotal;
         confirmation.FormattedTaxInclusiveDisplaySubTotal = currencyService.FormatWithSymbol(taxInclusiveSubTotal, symbol, decimalPlaces);

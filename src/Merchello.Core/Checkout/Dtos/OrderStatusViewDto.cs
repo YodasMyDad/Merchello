@@ -38,6 +38,11 @@ public class OrderStatusViewDto
     public string FormattedTax { get; set; } = string.Empty;
     public decimal PaymentFee { get; set; }
     public string FormattedPaymentFee { get; set; } = string.Empty;
+    /// <summary>
+    /// What was added to the total after tax, such as an amount rounded up for charity. Below zero when it was taken off.
+    /// </summary>
+    public decimal AdjustmentsAfterTax { get; set; }
+    public string FormattedAdjustmentsAfterTax { get; set; } = string.Empty;
     public decimal Total { get; set; }
     public string FormattedTotal { get; set; } = string.Empty;
     public string CurrencyCode { get; set; } = string.Empty;

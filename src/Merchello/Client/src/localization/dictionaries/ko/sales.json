@@ -217,6 +217,7 @@
     "issueRefund": "환불 처리",
     "managePayments": "결제 관리",
     "paymentFee": "결제 수수료",
+    "adjustments": "조정",
     "totalStore": "합계 (스토어 통화)",
     "paidNet": "결제액 (순액)",
     "paidStore": "결제액 (스토어 통화)",

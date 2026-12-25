@@ -44,6 +44,7 @@ const DEFAULT_CSV_EXPORT_COLUMNS = [
   "BillingCountry",
   "ShippingCountry",
   "PricesIncludeTax",
+  "AdjustmentsAfterTax",
 ];
 
 const CSV_PRESET_ACCOUNTING =

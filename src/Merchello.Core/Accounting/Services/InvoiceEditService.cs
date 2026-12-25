@@ -548,6 +548,7 @@ public partial class InvoiceEditService(
             tax,
             total - editPostTaxDelta,
             calcResult.EffectiveShippingTaxRate,
+            editShippingPricesIncludeTax,
             currencyService);
 
         // Extract order-level discounts for display
@@ -1767,6 +1768,7 @@ public partial class InvoiceEditService(
                 tax,
                 total - InvoicePostTaxAdjustmentHelper.GetPostTaxAdjustmentsDelta(invoice, currencyService),
                 effectiveShippingTaxRate,
+                previewShippingPricesIncludeTax,
                 currencyService);
 
             foreach (var item in virtualLineItems)

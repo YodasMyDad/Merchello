@@ -17,7 +17,8 @@ namespace Merchello.Core.Accounting.Helpers;
 /// <item>an invoice with a separate tax row shows delivery without the tax that is already in that row.</item>
 /// </list>
 /// A payment fee that was discounted is shown before its discount, because the discount row holds that discount.
-/// All other invoices are shown exactly as they are stored. Nothing here changes what is stored or charged.
+/// All other invoices are shown exactly as they are stored, also when their rows do not add up: an imported total can leave
+/// delivery out, or come from a shop with other tax settings. Nothing here changes what is stored or charged.
 /// </summary>
 /// <param name="Shipping">The delivery to show.</param>
 /// <param name="PaymentFee">The payment fee to show.</param>
@@ -48,6 +49,7 @@ internal sealed record ShownInvoiceCharges(decimal Shipping, decimal PaymentFee)
                 invoice.Tax,
                 invoice.Total - adjustments,
                 GetShippingTaxRate(invoice),
+                InvoiceTaxShippingHelper.ResolveLockedInvoiceShippingPricesIncludeTax(invoice.ExtendedData, storeShippingPricesIncludeTax: false),
                 currencyService);
         return charges with { AdjustmentsAfterTax = adjustments };
     }
@@ -57,6 +59,7 @@ internal sealed record ShownInvoiceCharges(decimal Shipping, decimal PaymentFee)
     /// </summary>
     /// <param name="total">The total without adjustments that were made after tax, which are not part of these rows.</param>
     /// <param name="shippingTaxRate">The tax rate on delivery, when known.</param>
+    /// <param name="shippingIncludesTax">True when the delivery price is known to include tax.</param>
     public static ShownInvoiceCharges For(
         ShownLinePrices prices,
         bool pricesIncludeTax,
@@ -65,6 +68,7 @@ internal sealed record ShownInvoiceCharges(decimal Shipping, decimal PaymentFee)
         decimal tax,
         decimal total,
         decimal? shippingTaxRate,
+        bool shippingIncludesTax,
         ICurrencyService? currencyService)
     {
         currencyService ??= DefaultCurrencies;
@@ -84,7 +88,10 @@ internal sealed record ShownInvoiceCharges(decimal Shipping, decimal PaymentFee)
 
         if (gap < 0m)
         {
-            return shipping + gap < 0m ? stored : beforeDiscount with { Shipping = shipping + gap };
+            // Delivery is never all tax: then the total leaves the delivery out
+            return shipping + gap > 0m && (shippingIncludesTax || IsTaxInShipping(-gap))
+                ? beforeDiscount with { Shipping = shipping + gap }
+                : stored;
         }
 
         if (shipping <= 0m)
@@ -94,6 +101,11 @@ internal sealed record ShownInvoiceCharges(decimal Shipping, decimal PaymentFee)
 
         var shippingTax = paymentFee <= 0m ? gap : SplitOffShippingTax(gap, shipping, paymentFee, prices, shippingTaxRate, currencyService);
         return new ShownInvoiceCharges(shipping + shippingTax, beforeDiscount.PaymentFee + gap - shippingTax);
+
+        // Older invoices do not say whether delivery includes tax, but most have its rate
+        bool IsTaxInShipping(decimal amount) =>
+            shippingTaxRate is > 0m and { } rate &&
+            Math.Abs(shipping - (shipping / (1m + (rate / 100m))) - amount) <= currencyService.FromMinorUnits(1, prices.CurrencyCode);
     }
 
     /// <summary>
