@@ -38,5 +38,14 @@ public interface IMjmlHelper
         LineItemsTable(items, invoice?.CurrencyCode, invoice?.CurrencySymbol);
 
     IHtmlContent AbandonedCartItems(IEnumerable<AbandonedCheckoutLineItemSnapshot>? items);
+
+    /// <summary>
+    /// The items of an abandoned cart, followed by the rows that lead to its total.
+    /// </summary>
+    IHtmlContent AbandonedCartItems(
+        IEnumerable<AbandonedCheckoutLineItemSnapshot>? items,
+        IEnumerable<AbandonedCartTotalRow>? totalRows) =>
+        AbandonedCartItems(items);
+
     IHtmlContent UpsellSuggestions(MerchelloNotification notification);
 }

@@ -621,6 +621,14 @@ public class CustomEmailCopyRenderer(
             sb.AppendLine("      </tr>");
         }
 
+        foreach (var row in abandoned.TotalRows)
+        {
+            sb.AppendLine("      <tr>");
+            sb.AppendLine($"        <td colspan=\"2\" style=\"padding: 5px 0;\">{HtmlEncode(row.Label)}</td>");
+            sb.AppendLine($"        <td style=\"padding: 5px 0; text-align: right;\">{HtmlEncode(row.FormattedAmount)}</td>");
+            sb.AppendLine("      </tr>");
+        }
+
         sb.AppendLine("    </mj-table>");
         sb.AppendLine("  </mj-column>");
         sb.AppendLine("</mj-section>");

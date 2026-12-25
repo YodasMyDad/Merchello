@@ -19,4 +19,7 @@ public class CheckoutRecoveryStatusViewModel(
     public string StatusCode { get; } = statusCode;
     public string Heading { get; } = heading;
     public string Message { get; } = message;
+
+    /// <summary>Where the customer signs in, when that is what the page asks for.</summary>
+    public string? SignInUrl { get; init; }
 }

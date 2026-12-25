@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net.Mail;
 using System.Text.Json;
+using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.BackInStock.Dtos;
 using Merchello.Core.BackInStock.Factories;
 using Merchello.Core.BackInStock.Models;
@@ -22,6 +23,7 @@ using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Storefront.Models;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -43,7 +45,8 @@ public class BackInStockService(
     IStoreContext? storeContext = null,
     IMerchelloMultiStoreService? multiStoreService = null,
     IProductBundleService? productBundleService = null,
-    IMediaUrlResolver? mediaUrlResolver = null) : IBackInStockService
+    IMediaUrlResolver? mediaUrlResolver = null,
+    ITaxService? taxService = null) : IBackInStockService
 {
     private const string UnsubscribeProtectorPurpose = "Merchello.BackInStock.Unsubscribe.v1";
     private const int MaxNotificationAttempts = 3;
@@ -502,6 +505,21 @@ public class BackInStockService(
         var currencyCode = string.IsNullOrWhiteSpace(runtimeSettings.Merchello.StoreCurrencyCode)
             ? "USD"
             : runtimeSettings.Merchello.StoreCurrencyCode;
+        var currency = currencyService.GetCurrency(currencyCode);
+
+        // The price that somebody who opens the shop sees first
+        var displayContext = new StorefrontDisplayContext(
+            currencyCode,
+            currency.Symbol,
+            currency.DecimalPlaces,
+            ExchangeRate: 1m,
+            currencyCode,
+            DisplayPricesIncTax: runtimeSettings.Merchello.DisplayPricesIncTax || runtimeSettings.Merchello.PricesIncludeTax,
+            TaxCountryCode: runtimeSettings.Merchello.DefaultShippingCountry ?? Constants.FallbackCountryCode,
+            TaxRegionCode: null)
+        {
+            CatalogPricesIncludeTax = runtimeSettings.Merchello.PricesIncludeTax
+        };
 
         var totalNotified = 0;
 
@@ -534,7 +552,9 @@ public class BackInStockService(
                 continue;
             }
 
-            var effectivePrice = product.GetEffectiveSalePricing(nowUtc).EffectivePrice;
+            var effectivePrice = taxService != null
+                ? (await product.GetDisplayPriceAsync(displayContext, taxService, currencyService, ct)).Amount
+                : product.GetEffectiveSalePricing(nowUtc).EffectivePrice;
             var formattedPrice = currencyService.FormatAmount(effectivePrice, currencyCode);
             var productName = product.ProductRoot.RootName ?? product.Name ?? "Product";
             var variantName = string.Equals(product.Name, productName, StringComparison.OrdinalIgnoreCase)

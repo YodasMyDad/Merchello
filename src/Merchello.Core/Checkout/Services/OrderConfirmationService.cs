@@ -271,16 +271,6 @@ public class OrderConfirmationService(
             }
         }
 
-        string? paymentMethod = null;
-        if (invoice.Payments != null)
-        {
-            var successfulPayment = invoice.Payments.FirstOrDefault(p => p.PaymentSuccess);
-            if (successfulPayment != null)
-            {
-                paymentMethod = successfulPayment.PaymentMethod ?? successfulPayment.PaymentProviderAlias;
-            }
-        }
-
         var isTaxEstimated = false;
         if (invoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.TaxIsEstimated, out var isTaxEstimatedValue))
         {
@@ -300,7 +290,14 @@ public class OrderConfirmationService(
             ? reasonValue.UnwrapJsonElement()?.ToString()
             : null;
 
-        var paymentStatus = ResolvePaymentStatus(invoice, currencyCode);
+        var paymentDetails = paymentService?.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+        {
+            Payments = invoice.Payments ?? [],
+            InvoiceTotal = invoice.Total,
+            CurrencyCode = currencyCode
+        });
+        var paymentStatus = paymentDetails?.Status ?? ResolvePaymentStatus(invoice);
+        var shownPayments = ShownPayments.For(invoice, paymentDetails, amount => currencyService.FormatAmount(amount, currencyCode));
         var isRefunded = paymentStatus == InvoicePaymentStatus.Refunded;
 
         // Populate instant digital download links only for active, fully paid invoices
@@ -433,7 +430,11 @@ public class OrderConfirmationService(
             ShippingPricesIncludeTax = shippingPricesIncludeTax,
 
             Shipments = shipments,
-            PaymentMethod = paymentMethod,
+            PaymentMethod = shownPayments.PaymentMethod,
+            Payments = shownPayments.Payments,
+            AmountDue = shownPayments.AmountDue,
+            FormattedAmountDue = currencyService.FormatAmount(shownPayments.AmountDue, currencyCode),
+            PurchaseOrder = invoice.PurchaseOrder,
             HasDigitalProducts = hasDigitalLineItems || downloadLinks.Count > 0,
             DownloadLinks = downloadLinks,
 
@@ -468,19 +469,8 @@ public class OrderConfirmationService(
         return runtime.Merchello;
     }
 
-    private InvoicePaymentStatus ResolvePaymentStatus(Invoice invoice, string currencyCode)
+    private static InvoicePaymentStatus ResolvePaymentStatus(Invoice invoice)
     {
-        if (paymentService != null)
-        {
-            var paymentDetails = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
-            {
-                Payments = invoice.Payments ?? [],
-                InvoiceTotal = invoice.Total,
-                CurrencyCode = currencyCode
-            });
-            return paymentDetails.Status;
-        }
-
         if (invoice.Total <= 0m)
         {
             return invoice.Payments?.Any(p => p.PaymentSuccess) == true

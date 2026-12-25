@@ -25,6 +25,9 @@ using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Storefront.Models;
+using Merchello.Core.Tax.Providers.Interfaces;
+using Merchello.Core.Tax.Providers.Models;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -45,7 +48,8 @@ public class AbandonedCheckoutService(
     IDataProtectionProvider? dataProtectionProvider = null,
     IStoreContext? storeContext = null,
     IMerchelloMultiStoreService? multiStoreService = null,
-    AuditTrailEntryFactory? auditTrailEntryFactory = null) : IAbandonedCheckoutService
+    AuditTrailEntryFactory? auditTrailEntryFactory = null,
+    ITaxProviderManager? taxProviderManager = null) : IAbandonedCheckoutService
 {
     public const string LineItemsSnapshotExtendedDataKey = "LineItemsSnapshotJson";
     private const string UnsubscribeProtectorPurpose = "Merchello.AbandonedCheckout.Unsubscribe.v1";
@@ -1781,6 +1785,8 @@ public class AbandonedCheckoutService(
         bool isTopicConfigured,
         CancellationToken ct)
     {
+        await ShowPricesOfCheckoutAsync(checkout, notification, ct);
+
         // A store that has nothing set up keeps every checkout due forever, so its checkouts are not written to each time.
         // Only a custom handler can send this stage then, and it is counted afterwards.
         if (!isTopicConfigured)
@@ -1806,6 +1812,51 @@ public class AbandonedCheckoutService(
         }
 
         return true;
+    }
+
+    private async Task ShowPricesOfCheckoutAsync(
+        AbandonedCheckout checkout,
+        CheckoutAbandonedNotificationBase notification,
+        CancellationToken ct)
+    {
+        if (currencyService == null || checkout.Basket is not { } basket)
+        {
+            return;
+        }
+
+        var (storeCode, _) = await ResolveStoreCurrencyAsync(ct);
+        if (currencyService.Round(basket.Total, storeCode) != (checkout.BasketTotalInStoreCurrency ?? checkout.BasketTotal))
+        {
+            return; // The total in this email is of an earlier state of the basket
+        }
+
+        var merchello = _storeSettingsService != null
+            ? (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello
+            : _merchelloSettings;
+        var currency = currencyService.GetCurrency(string.IsNullOrWhiteSpace(checkout.CurrencyCode) ? storeCode : checkout.CurrencyCode);
+        var (countryCode, regionCode) = (basket.ShippingAddress.CountryCode ?? string.Empty, basket.ShippingAddress.CountyState.RegionCode);
+        var shippingTax = taxProviderManager != null && countryCode.Length > 0
+            ? await taxProviderManager.GetShippingTaxConfigurationAsync(countryCode, regionCode, ct)
+            : null;
+        AbandonedCartPrices.Apply(
+            notification,
+            basket,
+            new StorefrontDisplayContext(
+                currency.Code,
+                currency.Symbol,
+                currency.DecimalPlaces,
+                ResolveLineItemConversionRate(checkout),
+                storeCode,
+                DisplayPricesIncTax: merchello.DisplayPricesIncTax || merchello.PricesIncludeTax,
+                countryCode,
+                regionCode,
+                IsShippingTaxable: shippingTax?.Mode != ShippingTaxMode.NotTaxed,
+                ShippingTaxRate: shippingTax?.Mode == ShippingTaxMode.FixedRate ? shippingTax.Rate : null)
+            {
+                CatalogPricesIncludeTax = merchello.PricesIncludeTax,
+                ShippingPricesIncludeTax = merchello.ShippingPricesIncludeTax
+            },
+            currencyService);
     }
 
     private static bool WasDispatched(CheckoutAbandonedNotificationBase notification) =>

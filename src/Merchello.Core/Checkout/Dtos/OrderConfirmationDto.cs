@@ -371,5 +371,22 @@ public class OrderConfirmationDto
     /// True when any order on this invoice is Click &amp; Collect local pickup.
     /// </summary>
     public bool IsLocalPickup { get; set; }
+
+    /// <summary>
+    /// The successful payments of this order, oldest first.
+    /// </summary>
+    public List<ShownPaymentDto> Payments { get; set; } = [];
+
+    /// <summary>
+    /// What the customer still has to pay after <see cref="Payments"/>. Zero when nothing is asked for any more.
+    /// </summary>
+    public decimal AmountDue { get; set; }
+
+    public string FormattedAmountDue { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The customer's purchase order number, when the order was placed with one.
+    /// </summary>
+    public string? PurchaseOrder { get; set; }
 }
 

@@ -4652,12 +4652,16 @@ public class InvoiceService(
         if (saved)
         {
             // Publish post-persistence notifications strictly after scope completion and outside per-invoice lock
+            var isReplacedByCheckout = parameters.Reason == LatePaymentHandler.CheckoutDetailsChangedReason;
             try
             {
                 foreach (var (order, oldStatus) in cancelledOrders)
                 {
                     await notificationPublisher.PublishAsync(
-                        new OrderStatusChangedNotification(order, oldStatus, OrderStatus.Cancelled, order.CancellationReason),
+                        new OrderStatusChangedNotification(order, oldStatus, OrderStatus.Cancelled, order.CancellationReason)
+                        {
+                            SuppressCustomerMessages = isReplacedByCheckout
+                        },
                         cancellationToken);
                 }
 
@@ -4666,7 +4670,10 @@ public class InvoiceService(
                     if (invoiceMarkedCancelled)
                     {
                         await notificationPublisher.PublishAsync(
-                            new InvoiceCancelledNotification(cancelledInvoice, parameters.Reason, result.ResultObject),
+                            new InvoiceCancelledNotification(cancelledInvoice, parameters.Reason, result.ResultObject)
+                            {
+                                SuppressCustomerMessages = isReplacedByCheckout
+                            },
                             cancellationToken);
                     }
 

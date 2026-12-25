@@ -149,7 +149,14 @@ public class EmailNotificationHandler(
         => ProcessEmailsForStoreAsync(Constants.EmailTopics.InvoiceDeleted, notification, notification.Invoice.Id, "Invoice", notification.Invoice.StoreId, ct);
 
     public Task HandleAsync(InvoiceCancelledNotification notification, CancellationToken ct)
-        => ProcessEmailsForStoreAsync(Constants.EmailTopics.OrderCancelled, notification, notification.Invoice.Id, "Invoice", notification.Invoice.StoreId, ct);
+    {
+        if (notification.SuppressCustomerMessages)
+        {
+            return Task.CompletedTask;
+        }
+
+        return ProcessEmailsForStoreAsync(Constants.EmailTopics.OrderCancelled, notification, notification.Invoice.Id, "Invoice", notification.Invoice.StoreId, ct);
+    }
 
     public Task HandleAsync(InvoiceReminderNotification notification, CancellationToken ct)
         => ProcessEmailsForStoreAsync(Constants.EmailTopics.InvoiceReminder, notification, notification.Invoice.Id, "Invoice", notification.Invoice.StoreId, ct);

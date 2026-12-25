@@ -16,6 +16,7 @@ using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Services.Interfaces;
+using Merchello.Filters;
 using Merchello.Routing;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Http;
@@ -330,6 +331,7 @@ public class DraftOrderCheckoutController(
     [HttpGet("{storePrefix}/checkout/draft/{token}")]
     [HttpGet("{storePrefix1}/{storePrefix2}/checkout/draft/{token}")]
     [ApiExplorerSettings(IgnoreApi = true)]
+    [TypeFilter(typeof(LinkStatusPageFilter), Arguments = [false])]
     public async Task<IActionResult> HostedDraftLanding(string token, CancellationToken ct = default)
     {
         ApplySensitiveTokenHeaders();
@@ -402,6 +404,7 @@ public class DraftOrderCheckoutController(
     [HttpPost("{storePrefix}/checkout/draft/{token}")]
     [HttpPost("{storePrefix1}/{storePrefix2}/checkout/draft/{token}")]
     [ApiExplorerSettings(IgnoreApi = true)]
+    [TypeFilter(typeof(LinkStatusPageFilter), Arguments = [false])]
     public async Task<IActionResult> HostedDraftLandingPost(string token, CancellationToken ct = default)
     {
         ApplySensitiveTokenHeaders();

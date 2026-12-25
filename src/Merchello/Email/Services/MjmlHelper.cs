@@ -674,7 +674,12 @@ public class MjmlHelper : IMjmlHelper
         return new HtmlString(sb.ToString());
     }
 
-    public IHtmlContent AbandonedCartItems(IEnumerable<AbandonedCheckoutLineItemSnapshot>? items)
+    public IHtmlContent AbandonedCartItems(IEnumerable<AbandonedCheckoutLineItemSnapshot>? items) =>
+        AbandonedCartItems(items, totalRows: null);
+
+    public IHtmlContent AbandonedCartItems(
+        IEnumerable<AbandonedCheckoutLineItemSnapshot>? items,
+        IEnumerable<AbandonedCartTotalRow>? totalRows)
     {
         var itemList = items?.ToList();
         if (itemList is not { Count: > 0 })
@@ -734,6 +739,14 @@ public class MjmlHelper : IMjmlHelper
             sb.AppendLine("        </td>");
             sb.AppendLine($"        <td style=\"padding: 10px 0; text-align: center;\">{item.Quantity}</td>");
             sb.AppendLine($"        <td style=\"padding: 10px 0; text-align: right;\">{HtmlEncode(priceText)}</td>");
+            sb.AppendLine("      </tr>");
+        }
+
+        foreach (var row in totalRows ?? [])
+        {
+            sb.AppendLine("      <tr>");
+            sb.AppendLine($"        <td colspan=\"2\" style=\"padding: 5px 0;\">{HtmlEncode(row.Label)}</td>");
+            sb.AppendLine($"        <td style=\"padding: 5px 0; text-align: right;\">{HtmlEncode(row.FormattedAmount)}</td>");
             sb.AppendLine("      </tr>");
         }
 

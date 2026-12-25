@@ -54,7 +54,7 @@ Links persist in `merchelloDownloadLinks` (`DownloadUrl` computed dynamically fr
 
 | Method | Endpoint | Description |
 | --- | --- | --- |
-| `GET` | `/api/merchello/downloads/{token}` | Streams file (explicit member auth returning JSON `401`, `[EnableRateLimiting("downloads")]`) |
+| `GET` | `/api/merchello/downloads/{token}` | Streams file (explicit member auth returning JSON `401`; a browser gets a page of the shop with the same status code and a link to `/account` to sign in, `[EnableRateLimiting("downloads")]`) |
 | `GET` | `/api/merchello/downloads/customer?includeExpired=false` | Authenticated customer's downloads |
 | `GET` | `/api/merchello/downloads/invoice/{invoiceId}` | Invoice downloads (verifies ownership; `GET /api/merchello/checkout/confirmation/{invoiceId}` also includes `downloads`) |
 

@@ -22,4 +22,10 @@ public class InvoiceCancelledNotification(Accounting.Models.Invoice invoice, str
     /// Gets the number of orders that were cancelled.
     /// </summary>
     public int CancelledOrderCount { get; } = cancelledOrderCount;
+
+    /// <summary>
+    /// Whether handlers must not send the customer a message about this. False by default. Merchello sets it when checkout
+    /// itself replaces an unpaid invoice, because the shopper is still ordering.
+    /// </summary>
+    public bool SuppressCustomerMessages { get; init; }
 }

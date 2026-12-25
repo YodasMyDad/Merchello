@@ -335,11 +335,18 @@ else
                             <p class="text-sm text-gray-900 break-words">@confirmation.CustomerEmail</p>
                         </div>
 
-                        @if (!string.IsNullOrEmpty(confirmation.PaymentMethod))
+                        @if (!string.IsNullOrEmpty(confirmation.PaymentMethod) || !string.IsNullOrEmpty(confirmation.PurchaseOrder))
                         {
                             <div class="min-w-0">
                                 <h4 class="text-sm font-medium text-gray-500 mb-1">@T("checkout.paymentMethod", "Payment method")</h4>
-                                <p class="text-sm text-gray-900 break-words">@confirmation.PaymentMethod</p>
+                                @if (!string.IsNullOrEmpty(confirmation.PaymentMethod))
+                                {
+                                    <p class="text-sm text-gray-900 break-words">@confirmation.PaymentMethod</p>
+                                }
+                                @if (!string.IsNullOrEmpty(confirmation.PurchaseOrder))
+                                {
+                                    <p class="text-sm text-gray-900 break-words">@T("checkout.purchaseOrder", "Purchase order"): @confirmation.PurchaseOrder</p>
+                                }
                             </div>
                         }
                     </div>

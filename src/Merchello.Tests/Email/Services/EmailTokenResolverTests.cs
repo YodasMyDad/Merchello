@@ -1,4 +1,5 @@
 using Merchello.Core;
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Email.Models;
@@ -6,6 +7,7 @@ using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Locality.Factories;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.Invoice;
+using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -29,6 +31,22 @@ public class EmailTokenResolverTests : IClassFixture<ServiceTestFixture>
     {
         _tokenResolver = fixture.GetService<IEmailTokenResolver>();
         _invoiceFactory = new InvoiceFactory(fixture.GetService<ICurrencyService>());
+    }
+
+    /// <summary>A subject says what the order pages say, not the name in the code.</summary>
+    [Fact]
+    public void ResolveTokens_Status_ReadsAsWords()
+    {
+        var model = new EmailModel<OrderStatusChangedNotification>
+        {
+            Notification = new OrderStatusChangedNotification(new Order { Id = Guid.NewGuid() }, OrderStatus.OnHold, OrderStatus.ReadyToFulfill),
+            Store = new EmailStoreContext(),
+            Configuration = new EmailConfiguration()
+        };
+
+        _tokenResolver.ResolveTokens("Now {{newStatus}}, was {{oldStatus}}", model)
+            .ShouldBe($"Now {OrderStatus.ReadyToFulfill.ToLabel()}, was {OrderStatus.OnHold.ToLabel()}");
+        OrderStatus.ReadyToFulfill.ToLabel().ShouldBe("Ready to Fulfill");
     }
 
     #region Simple Token Resolution Tests

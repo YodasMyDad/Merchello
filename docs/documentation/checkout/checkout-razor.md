@@ -128,7 +128,7 @@ To add trust badges, notices, or promo banners without rebuilding the checkout U
     | `OrderLookup.cshtml` | `/checkout/order-lookup` | `OrderLookupViewModel` |
     | `OrderStatus.cshtml` | `/checkout/order-status/{token}` | `OrderStatusPageViewModel` |
     | `RecoveryContinue.cshtml` | `/checkout/recover/{token}` (valid link) | `CheckoutRecoveryStatusViewModel` |
-    | `RecoveryStatus.cshtml` | `/checkout/recover/{token}` (error/expired status) | `CheckoutRecoveryStatusViewModel` |
+    | `RecoveryStatus.cshtml` | `/checkout/recover/{token}` (error/expired status), and in a browser also a payment link (`/checkout/draft/{token}`) or download link (`/api/merchello/downloads/{token}`) that does not work. `SignInUrl` is set when the customer has to sign in | `CheckoutRecoveryStatusViewModel` |
     | `RecoveryUnsubscribe.cshtml` | `/checkout/recovery/unsubscribe` | `CheckoutRecoveryUnsubscribeViewModel` |
     | `ResetPassword.cshtml` | `/checkout/reset-password` | `PasswordResetViewModel` |
     | `ActivateAccount.cshtml` | `/account/activate` | `AccountActivationViewModel` |

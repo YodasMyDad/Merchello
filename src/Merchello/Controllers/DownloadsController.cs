@@ -6,6 +6,7 @@ using Merchello.Core.DigitalProducts.Services.Parameters;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Filters;
 using Merchello.Services;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -22,7 +23,7 @@ namespace Merchello.Controllers;
 /// <summary>
 /// API controller for secure digital product downloads.
 /// Enforces Umbraco member authentication explicitly so headless/SPA clients receive 401 JSON
-/// rather than an HTML login redirect.
+/// rather than an HTML login redirect. A browser that opens a download link gets a page of the shop instead.
 /// </summary>
 [ApiController]
 [Route("api/merchello/downloads")]
@@ -46,6 +47,7 @@ public class DownloadsController(
     /// </summary>
     [HttpGet("{token}")]
     [EnableRateLimiting("downloads")]
+    [TypeFilter(typeof(LinkStatusPageFilter), Arguments = [true])]
     public async Task<IActionResult> Download(string token, CancellationToken ct)
     {
         var member = await memberManager.GetCurrentMemberAsync();
