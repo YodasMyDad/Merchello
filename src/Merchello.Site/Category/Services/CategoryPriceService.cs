@@ -51,7 +51,7 @@ public class CategoryPriceService(
 
         // Most shops have one tax rate for a location and one price per product. Then the price range is enough.
         // Otherwise it matters which products are in the collection.
-        HashSet<decimal> rates = [];
+        HashSet<(decimal TaxRate, decimal? HomeTaxRate)> rates = [];
         if (displayContext.DisplayPricesIncTax)
         {
             var allTaxGroups = await taxService.GetTaxGroups(cancellationToken);
@@ -70,8 +70,8 @@ public class CategoryPriceService(
         }
 
         // With mixed rates no single one fits, so tax stays inside the prices on the scale
-        var taxRate = rates.Count == 1 ? rates.First() : 0m;
-        var multiplier = displayContext.GetCatalogPriceDisplayMultiplier(taxRate);
+        var (taxRate, homeTaxRate) = rates.Count == 1 ? rates.First() : (0m, null);
+        var multiplier = displayContext.GetCatalogPriceDisplayMultiplier(taxRate, false, homeTaxRate);
         var followsCards = products.Count > 0;
 
         async Task<List<decimal>> GetPricesAsync(List<CategoryProduct> cards) => followsCards
@@ -96,7 +96,7 @@ public class CategoryPriceService(
                 cancellationToken)));
         }
 
-        return new CategoryPriceScale(prices.Min(), prices.Max(), taxRate);
+        return new CategoryPriceScale(prices.Min(), prices.Max(), taxRate, homeTaxRate);
     }
 
     /// <summary>
@@ -115,7 +115,7 @@ public class CategoryPriceService(
         var shownPrices = await GetShownPricesAsync(products, displayContext, cancellationToken);
 
         // The same sum as the slider makes for the figures next to its thumbs
-        var multiplier = displayContext.GetCatalogPriceDisplayMultiplier(scale.TaxRate);
+        var multiplier = displayContext.GetCatalogPriceDisplayMultiplier(scale.TaxRate, false, scale.HomeTaxRate);
         decimal? ToShownPrice(decimal? value) => value.HasValue
             ? Math.Round(value.Value * multiplier, displayContext.DecimalPlaces, MidpointRounding.AwayFromZero)
             : null;
@@ -257,19 +257,24 @@ public class CategoryPriceService(
         return ordered;
     }
 
-    private async Task<HashSet<decimal>> GetRatesAsync(
+    /// <summary>The different tax rates of these tax groups, each with the home rate that it replaces.</summary>
+    private async Task<HashSet<(decimal TaxRate, decimal? HomeTaxRate)>> GetRatesAsync(
         IEnumerable<Guid> taxGroupIds,
         StorefrontDisplayContext displayContext,
         CancellationToken cancellationToken)
     {
-        HashSet<decimal> rates = [];
+        HashSet<(decimal TaxRate, decimal? HomeTaxRate)> rates = [];
         foreach (var taxGroupId in taxGroupIds)
         {
-            rates.Add(await taxService.GetApplicableRateAsync(
+            var taxRate = await taxService.GetApplicableRateAsync(
                 taxGroupId,
                 displayContext.TaxCountryCode,
                 displayContext.TaxRegionCode,
-                cancellationToken));
+                cancellationToken);
+            var homeTaxRate = displayContext.CatalogPricesIncludeTax
+                ? await displayContext.GetCrossBorderHomeTaxRateAsync(taxGroupId, taxService, cancellationToken)
+                : null;
+            rates.Add((taxRate, homeTaxRate));
         }
 
         return rates;

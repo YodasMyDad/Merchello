@@ -7,6 +7,7 @@ using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Models;
+using Merchello.Core.Tax.Services;
 
 namespace Merchello.Widgets;
 
@@ -279,7 +280,18 @@ public static class StorefrontWidgetPriceResolver
         decimal taxAmount;
         bool includesTax;
 
-        if (resolved.PricesIncludeTax)
+        var homeTaxRate = resolved.PricesIncludeTax
+            ? await displayContext.GetCrossBorderHomeTaxRateAsync(product.ProductRoot?.TaxGroupId, taxService, ct)
+            : null;
+        if (CrossBorderTax.Applies(homeTaxRate, taxRate))
+        {
+            (finalAmount, finalCompareAt, includesTax) = ReplaceHomeTax(
+                resolvedAmount, resolvedCompareAt, displayContext.DisplayPricesIncTax, homeTaxRate.Value, taxRate, effectiveCurrencyCode, currencyService);
+            taxAmount = includesTax
+                ? CrossBorderTax.Convert(resolvedAmount, homeTaxRate.Value, taxRate, currencyService, effectiveCurrencyCode).Tax
+                : 0m;
+        }
+        else if (resolved.PricesIncludeTax)
         {
             if (displayContext.DisplayPricesIncTax || taxRate <= 0m)
             {
@@ -424,6 +436,9 @@ public static class StorefrontWidgetPriceResolver
             }
         }
 
+        var homeTaxRate = resolvedTiers.Any(t => t.PricesIncludeTax)
+            ? await displayContext.GetCrossBorderHomeTaxRateAsync(product.ProductRoot?.TaxGroupId, taxService, ct)
+            : null;
         var displayTiers = new List<ProductDisplayPriceTier>(resolvedTiers.Count);
         foreach (var tier in resolvedTiers)
         {
@@ -443,7 +458,9 @@ public static class StorefrontWidgetPriceResolver
                 }
             }
 
-            var (finalAmount, finalCompareAt, includesTax) = ApplyDisplayTaxAdjustment(
+            var (finalAmount, finalCompareAt, includesTax) = tier.PricesIncludeTax && CrossBorderTax.Applies(homeTaxRate, taxRate)
+                ? ReplaceHomeTax(tier.UnitPrice, tier.CompareAtPrice, displayContext.DisplayPricesIncTax, homeTaxRate.Value, taxRate, effectiveCurrencyCode, currencyService)
+                : ApplyDisplayTaxAdjustment(
                 tier.UnitPrice,
                 tier.CompareAtPrice,
                 tier.PricesIncludeTax,
@@ -485,6 +502,27 @@ public static class StorefrontWidgetPriceResolver
         }
 
         return displayTiers;
+    }
+
+    private static (decimal FinalAmount, decimal? FinalCompareAt, bool IncludesTax) ReplaceHomeTax(
+        decimal resolvedAmount,
+        decimal? resolvedCompareAt,
+        bool displayPricesIncTax,
+        decimal homeTaxRate,
+        decimal taxRate,
+        string currencyCode,
+        ICurrencyService currencyService)
+    {
+        return (
+            Replace(resolvedAmount),
+            resolvedCompareAt.HasValue ? Replace(resolvedCompareAt.Value) : null,
+            displayPricesIncTax && taxRate > 0m);
+
+        decimal Replace(decimal amount)
+        {
+            var (net, _, gross) = CrossBorderTax.Convert(amount, homeTaxRate, taxRate, currencyService, currencyCode);
+            return displayPricesIncTax ? gross : net;
+        }
     }
 
     private static (decimal FinalAmount, decimal? FinalCompareAt, bool IncludesTax) ApplyDisplayTaxAdjustment(

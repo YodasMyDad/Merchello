@@ -302,7 +302,7 @@ public class CheckoutDtoMapper(
                     var rawDisplayRecurring = hasPresentmentRecurring
                         ? li.GetSubscriptionRecurringPresentmentUnitAmount()!.Value
                         : recurringStoreUnit * effectiveContext.ExchangeRate;
-                    rawDisplayRecurring = li.ToContainerAmount(rawDisplayRecurring, lineContext.CatalogPricesIncludeTax);
+                    rawDisplayRecurring = li.ToContainerAmount(rawDisplayRecurring * li.GetDestinationTaxFactor(), lineContext.CatalogPricesIncludeTax);
                     if (lineContext.DisplayPricesIncTax && !lineContext.CatalogPricesIncludeTax && li.IsTaxable && li.TaxRate > 0m)
                     {
                         rawDisplayRecurring *= 1m + (li.TaxRate / 100m);
@@ -428,8 +428,7 @@ public class CheckoutDtoMapper(
                 }
 
                 var displayDiscountAmount = li.GetDisplayDiscountTotal(
-                    discountContext.ForLine(linkedItem, basket, isTaxExemptBasket), currencyService, applicableTaxRate,
-                    linkedItem: linkedItem, subTotal: basket.SubTotal);
+                    basket, discountContext.ForLine(linkedItem, basket, isTaxExemptBasket), currencyService, applicableTaxRate, linkedItem);
                 var hasPromotionalId = Guid.TryParse(discountIdObj.UnwrapJsonElement()?.ToString(), out var discountId)
                     && discountId != Guid.Empty;
                 var parsedDiscountId = hasPromotionalId ? discountId : li.Id;

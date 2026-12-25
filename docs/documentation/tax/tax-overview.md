@@ -28,7 +28,7 @@ Merchello models product tax using **Tax Groups**, geographic **Tax Group Rates*
 
 ## Tax Groups and Geographic Rates
 
-A **Tax Group** defines a product tax category (`Id`, `Name`, fallback `TaxPercentage` `0`–`100`) managed under **Merchello → Configuration → Providers → Tax → Manual Tax Rates → Configure** (Product tab) and assigned on `ProductRoot.TaxGroupId`.
+A **Tax Group** defines a product tax category (`Id`, `Name`, fallback `TaxPercentage` `0`–`100`, with up to four decimals such as New York City's `8.875`) managed under **Merchello → Configuration → Providers → Tax → Manual Tax Rates → Configure** (Product tab) and assigned on `ProductRoot.TaxGroupId`.
 
 !!! warning "Preserve `TaxGroupId` end-to-end"
     `TaxGroupId` must flow unchanged from `ProductRoot` → basket `LineItem` → order `LineItem` → `TaxableLineItem` sent to tax providers. Avalara, Stripe Tax, and TaxJar rely on it to resolve mapped product tax codes.
@@ -72,7 +72,7 @@ Configure under **Merchello → Configuration → Store Settings → General & P
 - **Gross Base Pricing (`PricesIncludeTax = true`):** Enter retail VAT-inclusive prices directly (e.g., `£19.99` @ 20% VAT). `ITaxCalculationService` backs out tax penny-accurately (`net = Round(gross / (1 + rate))`, `tax = gross - net` → Net `£16.66` + VAT `£3.33` = `£19.99`), applies discounts to gross before VAT back-out, and backs out proportional shipping VAT when `ShippingPricesIncludeTax = true`.
 - **Both Kinds in One Basket:** A price list can have its own **Tax inclusion override**. Each line keeps the setting of the place its price came from, so trade prices without VAT and retail prices with VAT are both taxed correctly in one basket, invoice, refund and report. Such a basket or invoice counts as tax-inclusive: its subtotal and order discounts include tax. A fixed discount of `£10` then takes `£10` off the price with VAT.
 - **B2B Tax-Exempt VAT Stripping:** For `Customer.TaxExempt = true` on a gross catalog, embedded home VAT is stripped first (`net = Round(gross / (1 + homeRate))`, `tax = 0`) so exempt buyers pay true net (`£16.67` on a `£20.00` 20%-VAT item).
-- **Cross-Border Dynamic VAT (`EnableCrossBorderDynamicVat`):** Strips home VAT (`HomeTaxCountryCode`) and re-applies destination VAT (EU OSS/IOSS).
+- **Cross-Border Dynamic VAT (`EnableCrossBorderDynamicVat`):** Strips home VAT (`HomeTaxCountryCode`) and re-applies destination VAT (EU OSS/IOSS). Product pages, the catalogue API, the cart, checkout, confirmation pages and invoices all show the price with the destination's VAT: `£120.00` at 20% is `£127.00` for a shopper in Hungary (27%). A home rate of `0%` counts as a price without tax, so the destination's tax is added to it. A shopper in the home country always pays the price that is shown: where the tax differs per state or province, the tax of their region is taken out of that price. The same holds everywhere with `TaxCalculationSource = Origin`: prices are not converted, and the tax of the warehouse's address is taken out of them. Views of your own that call `GetDisplayPriceAdjustment` or `GetCatalogPriceDisplayMultiplier` must pass `homeTaxRate` (from `GetCrossBorderHomeTaxRateAsync`).
 - **Origin vs. Destination Tax (`TaxCalculationSource`):** Switch between destination-based (default) and warehouse origin-based tax.
 
 Example for a **£100.00** stored net price at **20% VAT**:

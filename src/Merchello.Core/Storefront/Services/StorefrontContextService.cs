@@ -1,5 +1,6 @@
 using System.Globalization;
 using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
@@ -11,6 +12,7 @@ using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
@@ -21,6 +23,7 @@ using Merchello.Core.Storefront.Models;
 using Merchello.Core.Storefront.Services.Parameters;
 using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Core.Tax.Providers.Interfaces;
+using Merchello.Core.Tax.Services;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Parameters;
 using Microsoft.AspNetCore.Http;
@@ -1263,9 +1266,11 @@ public class StorefrontContextService(
         var displayPricesIncTax = _settings.DisplayPricesIncTax;
         var catalogPricesIncludeTax = _settings.PricesIncludeTax;
         var shippingPricesIncludeTax = _settings.ShippingPricesIncludeTax;
+        var crossBorderHomeTaxCountryCode = _settings.GetCrossBorderHomeTaxCountryCode();
         if (_storeSettingsService != null)
         {
             var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(ct);
+            crossBorderHomeTaxCountryCode = runtime.Merchello.GetCrossBorderHomeTaxCountryCode();
             displayPricesIncTax = runtime.Merchello.DisplayPricesIncTax;
             catalogPricesIncludeTax = runtime.Merchello.PricesIncludeTax;
             shippingPricesIncludeTax = runtime.Merchello.ShippingPricesIncludeTax;
@@ -1281,6 +1286,11 @@ public class StorefrontContextService(
             }
         }
 
+        var homeShippingTaxRate = shippingPricesIncludeTax && CrossBorderTax.ReplacesHomeTax(crossBorderHomeTaxCountryCode, countryCode)
+            ? HomeShippingTaxRateHelper.ResolveHomeShippingTaxRate(
+                await taxProviderManager.GetShippingTaxConfigurationAsync(crossBorderHomeTaxCountryCode, null, ct))
+            : null;
+
         return new StorefrontDisplayContext(
             currencyContext.CurrencyCode,
             currencyContext.CurrencySymbol,
@@ -1294,7 +1304,11 @@ public class StorefrontContextService(
             ShippingTaxRate: shippingTaxRate,
             ShippingTaxMode: shippingTaxConfiguration.Mode,
             CatalogPricesIncludeTax: catalogPricesIncludeTax,
-            ShippingPricesIncludeTax: shippingPricesIncludeTax);
+            ShippingPricesIncludeTax: shippingPricesIncludeTax)
+        {
+            CrossBorderHomeTaxCountryCode = crossBorderHomeTaxCountryCode,
+            CrossBorderHomeShippingTaxRate = homeShippingTaxRate
+        };
     }
 
     private async Task<MerchelloSettings> GetEffectiveSettingsAsync(CancellationToken ct)

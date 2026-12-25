@@ -398,6 +398,7 @@ internal static class QuoteTax
         copy.LineItemType = line.LineItemType;
         copy.TaxGroupId = line.TaxGroupId;
         copy.CopyPricesIncludeTaxFrom(line);
+        copy.CopyReplacedHomeTaxRateFrom(line);
         return copy;
     }
 

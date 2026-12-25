@@ -203,6 +203,7 @@ public class CategoryController(
             SliderMin = sliderMin,
             SliderMax = sliderMax,
             PriceFilterTaxRate = priceScale.TaxRate,
+            PriceFilterHomeTaxRate = priceScale.HomeTaxRate,
             OrderBy = orderBy,
             CurrentPage = normalizedPage,
             PageSize = PageSize,

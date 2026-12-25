@@ -258,7 +258,11 @@ public class CheckoutProtocolStateService(
                 var lineGrossDisplayAmount = li.PresentmentUnitPriceOverride.HasValue
                     ? currencyService.Round(li.ToContainerAmount(li.PresentmentUnitPriceOverride.Value * li.Quantity, pricesIncludeTax), currencyCode)
                     : ConvertAmountForDisplay(li.ToContainerAmount(li.Amount * li.Quantity, pricesIncludeTax), currencyCode, storeCurrencyCode, displayRate);
-                var lineDiscount = linkedDiscountsByLineItemId.GetValueOrDefault(li.Id);
+                var lineDiscount = linkedDiscountsByLineItemId.GetValueOrDefault(li.Id) * li.GetDestinationTaxFactor();
+
+                // The totals hold the destination's tax, so the lines do too
+                unitDisplayAmount = li.ToDestinationAmount(unitDisplayAmount, currencyService, currencyCode);
+                lineGrossDisplayAmount = li.ToDestinationAmount(lineGrossDisplayAmount, currencyService, currencyCode);
 
                 var unitPriceMinor = ToMinorUnits(unitDisplayAmount, currencyCode);
                 var subtotalMinor = ToMinorUnits(lineGrossDisplayAmount, currencyCode);
@@ -444,7 +448,7 @@ public class CheckoutProtocolStateService(
                 var resolvedStoreAmount = li.ToContainerDiscountAmount(
                     DisplayCurrencyExtensions.ResolveDiscountAmount(li, linkedItem, basket.SubTotal),
                     linkedItem,
-                    pricesIncludeTax);
+                    pricesIncludeTax) * li.GetDiscountTaxFactor(linkedItem, basket.LineItems, pricesIncludeTax);
                 totalStoreAmount += resolvedStoreAmount;
 
                 var allocMinor = ToMinorUnits(

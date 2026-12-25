@@ -1270,6 +1270,48 @@ public class TaxJarTaxProviderTests
         result.ErrorMessage.ShouldContain("12s");
     }
 
+    /// <summary>After a refusal nothing is recorded. After a server error or a time-out nobody knows.</summary>
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest, true)]
+    [InlineData(HttpStatusCode.RequestTimeout, false)]
+    [InlineData(HttpStatusCode.InternalServerError, false)]
+    public async Task LifecycleOperations_OnlyAClientErrorIsARefusal(HttpStatusCode status, bool isRefused)
+    {
+        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(status, """{ "error": "Error", "detail": "No." }""")));
+        await harness.Provider.ConfigureAsync(CreateValidConfig(overrides: new Dictionary<string, string> { ["recordTransactions"] = "true" }));
+
+        TaxTransactionLifecycleResult[] results =
+        [
+            await harness.Provider.CommitTransactionAsync(new TaxTransactionCommitRequest
+            {
+                InvoiceId = Guid.NewGuid(),
+                InvoiceNumber = "INV-9",
+                TransactionId = "INV-9",
+                CurrencyCode = "USD",
+                ShippingAddress = CreateAddress("US", "CA")
+            }),
+            await harness.Provider.VoidTransactionAsync(new TaxTransactionVoidRequest
+            {
+                InvoiceId = Guid.NewGuid(),
+                InvoiceNumber = "INV-9",
+                TransactionId = "INV-9"
+            }),
+            await harness.Provider.RefundTransactionAsync(new TaxTransactionRefundRequest
+            {
+                InvoiceId = Guid.NewGuid(),
+                InvoiceNumber = "INV-9",
+                OriginalTransactionId = "INV-9",
+                RefundReference = "INV-9-refund-1",
+                CurrencyCode = "USD",
+                RefundAmount = 25m,
+                OriginalInvoiceTotal = 100m,
+                ShippingAddress = CreateAddress("US", "CA")
+            })
+        ];
+
+        results.ShouldAllBe(r => !r.Success && r.IsRefused == isRefused);
+    }
+
     [Fact]
     public async Task LifecycleOperations_WhenRecordTransactionsEnabled_ReportsOrdersUpsertDeletesAndRefunds()
     {

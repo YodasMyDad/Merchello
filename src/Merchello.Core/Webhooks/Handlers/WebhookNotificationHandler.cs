@@ -1270,8 +1270,8 @@ public class WebhookNotificationHandler(
     #region Rich Payload Builders
 
     /// <summary>
-    /// Adds what a receiver needs when an invoice holds prices with and without tax: whether <c>Amount</c> includes tax,
-    /// and the prices as the invoice's totals show them. Other invoices leave these fields out.
+    /// Adds what a receiver needs when an invoice holds prices with and without tax, or prices with another country's tax: whether
+    /// <c>Amount</c> includes tax, and the prices as the invoice's totals show them. Other invoices leave these fields out.
     /// </summary>
     private static object AddDisplayPrices(
         object linePayload,
@@ -1279,7 +1279,7 @@ public class WebhookNotificationHandler(
         Accounting.Models.Invoice? invoice,
         ShownLinePrices? prices)
     {
-        if (invoice == null || prices is not { IsMixed: true })
+        if (invoice == null || prices is not { NeedsDisplayPrices: true })
         {
             return linePayload;
         }

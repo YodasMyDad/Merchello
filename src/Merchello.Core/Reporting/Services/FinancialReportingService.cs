@@ -1848,8 +1848,9 @@ public class FinancialReportingService(
                 var lineGrossList = new List<(TaxLineItemProjection Line, decimal Gross)>(productLines.Count);
                 foreach (var line in productLines)
                 {
-                    var lineGross = ToReporting(line.AmountInStoreCurrency, line.Amount) * line.Quantity * lineTaxBases[lineGrossList.Count].AddedTaxFactor;
-                    lineGrossList.Add((line, lineGross));
+                    var lineGross = ToReportingLineTotal(
+                        inv.CurrencyCode, invStoreCurrency, inv.PricingExchangeRate, line.Amount, line.Quantity, ToReporting(line.AmountInStoreCurrency, line.Amount), fx);
+                    lineGrossList.Add((line, lineGross * lineTaxBases[lineGrossList.Count].AddedTaxFactor));
                 }
 
                 var allocatedDiscounts = AllocateLineDiscounts(lineGrossList, lineTaxBases, productDiscountLines, productDiscount, inv, invStoreCurrency, fx);
@@ -2152,6 +2153,11 @@ public class FinancialReportingService(
                 }
             }
 
+            if (IsForeignCurrency(inv.CurrencyCode, invStoreCurrency) || IsForeignCurrency(invStoreCurrency, reportingCurrency))
+            {
+                ReconcileConvertedNetSales(invoiceBucketContributions, invTotal - invTax, reportingCurrency);
+            }
+
             // Add positive sales contributions only for invoices created within [start, end]
             if (raw.PeriodInvoiceIds.Contains(inv.Id))
             {
@@ -2361,6 +2367,69 @@ public class FinancialReportingService(
         return (shippingDiscount, paymentFeeDiscount, productDiscounts);
     }
 
+    private static bool IsForeignCurrency(string? currencyCode, string otherCurrencyCode) =>
+        !string.IsNullOrWhiteSpace(currencyCode) &&
+        !string.Equals(currencyCode, otherCurrencyCode, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The total of a line in the reporting currency. Of a foreign price the whole line is converted, not one unit times
+    /// the quantity: the rounding of a single unit would count once for each. Not rounded.
+    /// </summary>
+    private static decimal ToReportingLineTotal(
+        string? currencyCode,
+        string invoiceStoreCurrency,
+        decimal? pricingExchangeRate,
+        decimal unitAmount,
+        int quantity,
+        decimal convertedUnitAmount,
+        ReportingCurrencyConverter fx)
+    {
+        decimal amountInStoreCurrency;
+        if (!IsForeignCurrency(currencyCode, invoiceStoreCurrency))
+        {
+            amountInStoreCurrency = unitAmount * quantity;
+        }
+        else if (pricingExchangeRate is > 0m)
+        {
+            amountInStoreCurrency = unitAmount * quantity * pricingExchangeRate.Value;
+        }
+        else
+        {
+            return convertedUnitAmount * quantity;
+        }
+
+        return fx.GetRate(invoiceStoreCurrency) is { } storeToReportingConversionRate
+            ? amountInStoreCurrency * storeToReportingConversionRate
+            : convertedUnitAmount * quantity;
+    }
+
+    /// <summary>
+    /// Every amount of a foreign invoice is converted and rounded on its own, so its parts can miss its total by a few
+    /// minor units. The largest part takes the difference. A larger one has another cause, such as an adjustment after
+    /// tax, and stays.
+    /// </summary>
+    private void ReconcileConvertedNetSales(
+        List<(TaxBucketKey Key, decimal Net, decimal Taxable, decimal Exempt, decimal Tax)> contributions,
+        decimal netTotal,
+        string reportingCurrency)
+    {
+        var difference = RoundCurrency(netTotal - contributions.Sum(c => c.Net), reportingCurrency);
+        var tolerance = currencyService.FromMinorUnits(contributions.Count + 2, reportingCurrency);
+        if (difference == 0m || contributions.Count == 0 || Math.Abs(difference) > tolerance)
+        {
+            return;
+        }
+
+        var index = contributions.IndexOf(contributions.MaxBy(c => c.Net));
+        var largest = contributions[index];
+        contributions[index] = largest with
+        {
+            Net = largest.Net + difference,
+            Taxable = largest.Taxable == 0m ? 0m : largest.Taxable + difference,
+            Exempt = largest.Exempt == 0m ? 0m : largest.Exempt + difference
+        };
+    }
+
     /// <summary>
     /// Scales lines down to what was charged when tax was taken out of the prices for a tax-exempt buyer, or worked out
     /// again for another country. Lines priced without tax are not scaled: an exempt buyer only skips the tax added to them.
@@ -2372,6 +2441,12 @@ public class FinancialReportingService(
         decimal adjustedSubTotal,
         bool isExempt)
     {
+        // Where the destination's tax replaced the home tax, each line has its own ratio.
+        if (!isExempt && lineTaxBases.Any(basis => basis.DestinationTaxFactor != 1m))
+        {
+            return lineTaxBases.Select(basis => basis.DestinationTaxFactor).ToArray();
+        }
+
         var ratios = Enumerable.Repeat(1m, lineTaxBases.Length).ToArray();
         if (!inv.PricesIncludeTax || inv.AdjustedSubTotal >= inv.SubTotal || inv.SubTotal <= 0m)
         {
@@ -2571,7 +2646,9 @@ public class FinancialReportingService(
                 .ToArray();
             foreach (var line in productLines)
             {
-                var gross = ToReporting(line.AmountInStoreCurrency, line.Amount) * line.Quantity * lineTaxBases[lineGrossList.Count].AddedTaxFactor;
+                var gross = ToReportingLineTotal(
+                    inv.CurrencyCode, invStoreCurrency, inv.PricingExchangeRate, line.Amount, line.Quantity, ToReporting(line.AmountInStoreCurrency, line.Amount), fx)
+                    * lineTaxBases[lineGrossList.Count].AddedTaxFactor;
                 var cost = ToReporting(line.CostInStoreCurrency, line.Cost) * line.Quantity;
                 lineGrossList.Add((line, gross, cost));
             }
@@ -4594,7 +4671,8 @@ public class FinancialReportingService(
 
     /// <param name="PricesIncludeTax">Whether the line was priced with tax.</param>
     /// <param name="AddedTaxFactor">Takes the line's amount to the terms of its invoice. 1 unless they differ.</param>
-    private sealed record LineTaxBasis(bool PricesIncludeTax, decimal AddedTaxFactor)
+    /// <param name="DestinationTaxFactor">Puts the destination's tax in the place of the home tax. 1 unless it was replaced.</param>
+    private sealed record LineTaxBasis(bool PricesIncludeTax, decimal AddedTaxFactor, decimal DestinationTaxFactor)
     {
         public static LineTaxBasis Create(
             Dictionary<string, object>? extendedData,
@@ -4608,7 +4686,8 @@ public class FinancialReportingService(
                 pricesIncludeTax,
                 invoicePricesIncludeTax && !pricesIncludeTax
                     ? LineItemTaxBasisExtensions.GetTaxFactor(lineItemType, isTaxable, taxRate)
-                    : 1m);
+                    : 1m,
+                LineItemCrossBorderTaxExtensions.GetDestinationTaxFactor(extendedData, taxRate));
         }
     }
 

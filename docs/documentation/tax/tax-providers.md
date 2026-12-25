@@ -98,6 +98,29 @@ Real-time tax via TaxJar SmartCalcs REST API v2 (`x-api-version: 2022-01-24`) wi
 
 - **Validation, USD conversion & behavior:** `ValidateConfigurationAsync()` calls `GET /v2/categories` and best-effort inspects `GET /v2/nexus/regions` (surfacing a warning if zero nexus regions are configured). Because TaxJar API v2 is USD-denominated, non-USD calculations, order commits, and refunds automatically convert via `IExchangeRateCache` (`currencyCode → USD`) and fail closed if no USD exchange rate is available. Forwards warehouse `OriginAddress` and `customer_id`, supports optional `taxjar:exemption_type` overrides, backs out embedded home VAT when `PricesIncludeTax`/`ShippingPricesIncludeTax = true` (including net-weighted shipping fallback and line-level discounts), parses US, Canadian (`gst`/`pst`/`qst`), and EU/AU (`country_tax_rate`/`country_tax_collectable`) breakdowns, formats `429` rate-limit responses with `Retry-After` guidance, and reconciles `TotalTax` to `tax.amount_to_collect`.
 
+## When the Provider Does Not Answer
+
+With transaction recording on, a sale, change, refund or cancellation can fail at the provider, for example by a timeout. The order goes on as normal and Merchello:
+
+1. Marks the invoice and adds a staff note to it.
+2. Sends it again after 5 minutes, 15 minutes, 1 hour, 4 hours, 12 hours and then once a day.
+3. Stops after 12 attempts. A last staff note then asks you to correct the records at the provider. The reason of every failure is in the log.
+
+A request without an answer may have been recorded all the same. So Merchello first repeats exactly that request, with the same reference and amount, also when the order has changed since. The provider then records it only once. After its answer Merchello sends the difference: the change of the sale and then its refunds in order, or the cancellation. Until then nothing else is sent for that invoice. If the provider never answers, the last staff note tells you which sale, refund or cancellation to look for there, with its amount and reference. The next change of the invoice makes Merchello try again.
+
+When the provider answers that a request is not valid, it has recorded nothing. Merchello then sends the amounts of the order as they are at the next attempt.
+
+While the order is on hold, or while the provider is switched off, nothing can be sent. Merchello then looks again every hour, and this does not count as an attempt. Every attempt compares the order with what the provider has confirmed, so an order that was cancelled or refunded in the meantime ends up right.
+
+The sale at the provider, less its refunds, ends at what you keep:
+
+- A refund of money that the customer paid above the invoice total, for example after you lowered the order, is not sent. The provider already has the lower amount. When a refund goes further than that, only the part below the invoice total is sent.
+- When you raise a paid order, the higher amount is sent once the customer has paid the rest.
+- When you lower a partly paid order to what was paid, the sale is sent then.
+- A provider cannot take a refund back. When the customer pays again after a refund that was sent, or you change the tax of such an order, a staff note asks you to correct the sale at the provider.
+
+An order that is on hold and partly refunded is recorded when it is released: the sale first, then the refund.
+
 ## `ITaxProvider`, `ITaxTransactionLifecycleProvider` & `TaxProviderBase` Helpers
 
 Extend `TaxProviderBase` to add a custom engine (`ExtensionManager` auto-discovers it), and optionally implement `ITaxTransactionLifecycleProvider` to participate in post-payment commit, cancellation void, and refund reporting:
@@ -107,7 +130,7 @@ Extend `TaxProviderBase` to add a custom engine (`ExtensionManager` auto-discove
 | `CalculateOrderTaxAsync()` | Required. Calculates line item and shipping tax for `TaxCalculationRequest` (including optional `OriginAddress`). |
 | `GetShippingTaxConfigurationAsync()` | Optional (defaults to `ProviderCalculated`). Returns shipping tax mode per location. |
 | `ValidateConfigurationAsync()` | Optional (defaults to valid). Tests credentials via `POST /tax-providers/{alias}/test`. |
-| `CommitTransactionAsync()` / `VoidTransactionAsync()` / `RefundTransactionAsync()` | Optional (`ITaxTransactionLifecycleProvider`). Invoked by `TaxTransactionLifecycleHandler` on paid, cancelled, and refunded invoices. |
+| `CommitTransactionAsync()` / `VoidTransactionAsync()` / `RefundTransactionAsync()` | Optional (`ITaxTransactionLifecycleProvider`). Invoked by `TaxTransactionLifecycleHandler` on paid, cancelled, and refunded invoices. Return `Failed(...)` or throw when it is not certain that the provider recorded the change: it is then sent again with the same references, so a change that the provider already has must return `Succeeded(...)`. |
 | `GetConfigurationFieldsAsync()` / `ConfigureAsync()` | Declares backoffice fields and receives saved `TaxProviderConfiguration`. |
 | `GetConfigValue` / `GetRequiredConfigValue` / `GetConfigBool` / `GetConfigInt` | Typed config accessors on `TaxProviderBase`. |
 | `GetTaxCodeForTaxGroup(taxGroupId)` / `GetShippingTaxCode()` | Lock-free lookup of pre-parsed `taxGroupMappings` and `shippingTaxCode`. |

@@ -278,11 +278,11 @@ public class ExchangeRateCache(
             }
         }
 
-        return new ExchangeRateSnapshot(
-            snapshot.ProviderAlias,
-            snapshot.BaseCurrency.ToUpperInvariant(),
-            normalizedRates,
-            snapshot.TimestampUtc);
+        return snapshot with
+        {
+            BaseCurrency = snapshot.BaseCurrency.ToUpperInvariant(),
+            Rates = normalizedRates
+        };
     }
 
     private sealed class MultiCurrencySnapshotEnvelope
@@ -387,13 +387,12 @@ public class ExchangeRateCache(
             return null;
         }
 
-        if (!string.IsNullOrWhiteSpace(preferredBaseCurrency) &&
-            map.TryGetValue(preferredBaseCurrency.Trim().ToUpperInvariant(), out var exact))
-        {
-            return exact;
-        }
+        var loaded = !string.IsNullOrWhiteSpace(preferredBaseCurrency) &&
+                     map.TryGetValue(preferredBaseCurrency.Trim().ToUpperInvariant(), out var exact)
+            ? exact
+            : map.Values.OrderByDescending(s => s.Snapshot.TimestampUtc).First();
 
-        return map.Values.OrderByDescending(s => s.Snapshot.TimestampUtc).First();
+        return (loaded.Snapshot with { FetchedAtUtc = loaded.FetchedAtUtc }, loaded.FetchedAtUtc);
     }
 
     private async Task PersistSnapshotToDatabaseAsync(ExchangeRateSnapshot snapshot, CancellationToken cancellationToken)
@@ -440,10 +439,11 @@ public class ExchangeRateCache(
                 // store currencies (e.g. USD + EUR) do not overwrite each other's snapshot.
                 var fetchedAtUtc = DateTime.UtcNow;
                 var existingMap = ParseSnapshotsMap(targetSetting.LastRatesJson, targetSetting.LastFetchedAt);
-                existingMap[snapshot.BaseCurrency] = (snapshot, fetchedAtUtc);
+                var fetchedSnapshot = snapshot with { FetchedAtUtc = fetchedAtUtc };
+                existingMap[snapshot.BaseCurrency] = (fetchedSnapshot, fetchedAtUtc);
 
                 var serialized = existingMap.Count == 1
-                    ? JsonSerializer.Serialize(snapshot)
+                    ? JsonSerializer.Serialize(fetchedSnapshot)
                     : JsonSerializer.Serialize(new MultiCurrencySnapshotEnvelope
                     {
                         SnapshotsByBaseCurrency = existingMap.ToDictionary(x => x.Key, x => x.Value.Snapshot),

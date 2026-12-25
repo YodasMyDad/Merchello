@@ -31,6 +31,7 @@ using Merchello.Core.Payments.Providers.Stripe;
 using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -4136,7 +4137,7 @@ public partial class CheckoutExpressPaymentService(
         var roundingMode = effectiveSettings.OrderRoundingMode;
         var pricesIncludeTax = basket.GetPricesIncludeTax(effectiveSettings.PricesIncludeTax);
         var shippingPricesIncludeTax = InvoiceTaxShippingHelper.ResolveBasketShippingPricesIncludeTax(basket, effectiveSettings);
-        var enableCrossBorderDynamicVat = effectiveSettings.EnableCrossBorderDynamicVat;
+        var enableCrossBorderDynamicVat = effectiveSettings.ReplacesHomeTax(shippingCountryCode);
         var (isTaxExempt, taxExemptionNumber) = await ResolveExpressTaxExemptionAsync(basket, cancellationToken);
 
         var convertedItems = new List<LineItem>(basket.LineItems.Count);

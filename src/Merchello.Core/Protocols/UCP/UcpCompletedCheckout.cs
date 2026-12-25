@@ -148,7 +148,9 @@ internal static class UcpCompletedCheckout
 
     private static CheckoutLineItemState MapLine(LineItem line, string currency, ICurrencyService? currencyService)
     {
-        var total = ToMinorUnits(line.Amount * line.Quantity, currency, currencyService);
+        // The totals hold the destination's tax, so the lines do too
+        var unitPrice = ToDestinationAmount(line.Amount);
+        var total = ToMinorUnits(ToDestinationAmount(line.Amount * line.Quantity), currency, currencyService);
         return new CheckoutLineItemState
         {
             LineItemId = line.Id.ToString(),
@@ -157,10 +159,13 @@ internal static class UcpCompletedCheckout
             Sku = line.Sku ?? string.Empty,
             Name = line.Name ?? string.Empty,
             Quantity = line.Quantity,
-            UnitPrice = ToMinorUnits(line.Amount, currency, currencyService),
+            UnitPrice = ToMinorUnits(unitPrice, currency, currencyService),
             LineTotal = total,
             FinalTotal = total
         };
+
+        decimal ToDestinationAmount(decimal amount) =>
+            currencyService == null ? amount : line.ToDestinationAmount(amount, currencyService, currency);
     }
 
     private static long ToMinorUnits(decimal amount, string currency, ICurrencyService? currencyService) =>

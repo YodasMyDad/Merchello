@@ -266,14 +266,14 @@ internal static class GdprDataManifest
         ("AdjustedOrderShippingCost AppliedPriceAdjustments ApplyAfterTax DiscountCategory DiscountCode DiscountEnteredAmount DiscountEnteredIncludesTax DiscountId DiscountName DiscountValue " +
          "DiscountValueType EffectiveShippingTaxRate HomeTaxRates IsNonTaxReducingDiscount IsTaxExempt LinePricesIncludeTax MerchelloAutoAddedByUpsellRule MerchelloUpsellImpressions " +
          "PaymentFeeMethodAlias PaymentFeeProviderAlias PostTaxAdjustmentsAmount PresentmentPriceOverrideCurrency PriceAdjusterAlias " +
-         "PromotionalDiscountValue PromotionalDiscountValueType RawOrderShippingCost Reason ShippingPricesIncludeTax ShippingPricesIncludeTaxOverride " +
+         "PromotionalDiscountValue PromotionalDiscountValueType RawOrderShippingCost Reason ReplacedHomeTaxRate ReplacesHomeTax ShippingPricesIncludeTax ShippingPricesIncludeTaxOverride " +
          "CheckoutBasketHash TaxGroupId TaxGroupName VisibleToCustomer TaxableShippingDiscountAmount DiscountRewardType IsGoogleAutoDiscount GoogleAutoDiscountOfferId " +
          "GoogleAutoDiscountCode Shopify:LineitemDiscount Shopify:LineitemFulfillmentStatus",
             "How the price was worked out, part of the financial record."),
-        ("TaxEstimationReason TaxIsEstimated TaxProviderAlias TaxProviderAmendmentSequence TaxProviderCommittedAtUtc TaxProviderCommittedFingerprint " +
-         "TaxProviderCoveredTotal TaxProviderNetShipping TaxProviderReconciliationRequired TaxProviderRecordedTransactionId TaxProviderRefundedPaymentIds " +
+        ("TaxEstimationReason TaxIsEstimated TaxProviderAlias TaxProviderAmendmentSequence TaxProviderAmendmentVoidedTransactionId TaxProviderCommittedAmounts TaxProviderCommittedAtUtc TaxProviderCommittedFingerprint " +
+         "TaxProviderCoveredTotal TaxProviderNetShipping TaxProviderOpenRequest TaxProviderPaidInPart TaxProviderReconciliationRequired TaxProviderRecordedTransactionId TaxProviderRefundedPaymentIds TaxProviderRetryAttempts TaxProviderRetryAtUtc TaxProviderReturnedTotal " +
          "TaxProviderShippingTax TaxProviderTotalTax TaxProviderTransactionId TaxProviderVoidedAtUtc taxCode taxjar:exemption_type",
-            "The tax record. The fingerprint is made of amounts and the tax provider's reference only."),
+            "The tax record. The fingerprint is made of amounts and the tax provider's reference only. An open request has amounts, references and the names of the goods."),
         ("CancelledByExpirationJob CheckoutPaymentMethodAlias CheckoutPaymentProviderAlias DraftOrderId DraftOrderNumber InvoiceReminder:LastOverdueSent " +
          "InvoiceReminder:LastSent InvoiceReminder:OverdueCount LastPaymentFailure LatePaymentAfterExpiration LatePaymentHold LatePaymentReceivedUtc " +
          "LatePaymentUnreservedStock Merchello:PendingCaptures Merchello:ProcessedDisputeEvents Merchello:ProcessedFailureWebhooks NotificationsPublished PaymentAttempts PaymentCaptureAttempts PaymentGatewayReferences PaymentLink:Amount PaymentLink:CreatedAt PaymentLink:Currency " +

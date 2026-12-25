@@ -49,9 +49,9 @@ public class UcpOrderMapper(ICurrencyService currencyService) : IUcpOrderMapper
 
             var unitPriceMinor = currencyService.ToMinorUnits(li.Amount, currency);
             var subtotalMinor = currencyService.ToMinorUnits(li.Amount * activeQty, currency);
-            // Only sent when the order holds prices with and without tax.
-            long? displayPriceMinor = prices.IsMixed ? currencyService.ToMinorUnits(prices.UnitPrice(li), currency) : null;
-            long? displaySubtotalMinor = prices.IsMixed && activeQty > 0 ? currencyService.ToMinorUnits(prices.LineTotal(li), currency) : null;
+            // Only sent when the stored prices do not all add up the way the totals do.
+            long? displayPriceMinor = prices.NeedsDisplayPrices ? currencyService.ToMinorUnits(prices.UnitPrice(li), currency) : null;
+            long? displaySubtotalMinor = prices.NeedsDisplayPrices && activeQty > 0 ? currencyService.ToMinorUnits(prices.LineTotal(li), currency) : null;
 
             var imageUrl = li.ExtendedData.TryGetValue("ImageUrl", out var imgObj)
                 ? imgObj.UnwrapJsonElement()?.ToString()

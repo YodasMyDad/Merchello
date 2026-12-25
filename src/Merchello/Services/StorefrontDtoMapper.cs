@@ -276,8 +276,7 @@ public class StorefrontDtoMapper(
                 }
 
                 var displayDiscountAbs = li.GetDisplayDiscountTotal(
-                    effectiveContext.ForLine(linkedItem, basket, isTaxExemptBasket), currencyService, applicableTaxRate,
-                    linkedItem: linkedItem, subTotal: basket.SubTotal);
+                    basket, effectiveContext.ForLine(linkedItem, basket, isTaxExemptBasket), currencyService, applicableTaxRate, linkedItem);
                 displayLineTotal = -displayDiscountAbs;
                 displayUnitPrice = li.Quantity > 0
                     ? -currencyService.Round(displayDiscountAbs / li.Quantity, displayContext.CurrencyCode)
@@ -349,7 +348,7 @@ public class StorefrontDtoMapper(
                 var rawDisplayRecurring = hasPresentmentRecurring
                     ? li.GetSubscriptionRecurringPresentmentUnitAmount()!.Value
                     : recurringStoreUnit * effectiveContext.ExchangeRate;
-                rawDisplayRecurring = li.ToContainerAmount(rawDisplayRecurring, lineContext.CatalogPricesIncludeTax);
+                rawDisplayRecurring = li.ToContainerAmount(rawDisplayRecurring * li.GetDestinationTaxFactor(), lineContext.CatalogPricesIncludeTax);
                 if (lineContext.DisplayPricesIncTax && !lineContext.CatalogPricesIncludeTax && li.IsTaxable && li.TaxRate > 0m)
                 {
                     rawDisplayRecurring *= 1m + (li.TaxRate / 100m);

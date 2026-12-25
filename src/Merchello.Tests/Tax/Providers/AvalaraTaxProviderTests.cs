@@ -928,6 +928,86 @@ public class AvalaraTaxProviderTests
         doc.RootElement.GetProperty("refundTransactionCode").GetString().ShouldBe("INV-5003-refund-1");
     }
 
+    /// <summary>After a refusal nothing is recorded. After a server error or a time-out nobody knows.</summary>
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest, true)]
+    [InlineData(HttpStatusCode.RequestTimeout, false)]
+    [InlineData(HttpStatusCode.InternalServerError, false)]
+    public async Task LifecycleOperations_OnlyAClientErrorIsARefusal(HttpStatusCode status, bool isRefused)
+    {
+        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(status, """{ "error": { "code": "ValidationException", "message": "No." } }""")));
+        await harness.Provider.ConfigureAsync(CreateValidConfig(
+            companyCode: "ACME",
+            overrides: new Dictionary<string, string> { ["commitTransactions"] = "true" }));
+
+        TaxTransactionLifecycleResult[] results =
+        [
+            await harness.Provider.CommitTransactionAsync(new TaxTransactionCommitRequest
+            {
+                InvoiceId = Guid.NewGuid(),
+                InvoiceNumber = "INV-9",
+                TransactionId = "INV-9",
+                CurrencyCode = "USD",
+                ShippingAddress = CreateAddress("US", "CA")
+            }),
+            await harness.Provider.VoidTransactionAsync(new TaxTransactionVoidRequest
+            {
+                InvoiceId = Guid.NewGuid(),
+                InvoiceNumber = "INV-9",
+                TransactionId = "INV-9"
+            }),
+            await harness.Provider.RefundTransactionAsync(new TaxTransactionRefundRequest
+            {
+                InvoiceId = Guid.NewGuid(),
+                InvoiceNumber = "INV-9",
+                OriginalTransactionId = "INV-9",
+                RefundReference = "INV-9-refund-1",
+                CurrencyCode = "USD",
+                RefundAmount = 25m,
+                OriginalInvoiceTotal = 100m,
+                ShippingAddress = CreateAddress("US", "CA")
+            })
+        ];
+
+        results.ShouldAllBe(r => !r.Success && r.IsRefused == isRefused);
+    }
+
+    /// <summary>The code belongs to one refund: Avalara has it when the answer to an earlier attempt was lost.</summary>
+    [Theory]
+    [InlineData("DuplicateEntry", true)]
+    [InlineData("ValidationException", false)]
+    public async Task RefundTransactionAsync_WhenAvalaraRefuses_OnlyADuplicateCountsAsRecorded(string errorCode, bool isRecorded)
+    {
+        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(
+            HttpStatusCode.BadRequest,
+            $$"""{ "error": { "code": "{{errorCode}}", "message": "Refused." } }""")));
+        await harness.Provider.ConfigureAsync(CreateValidConfig(
+            companyCode: "ACME",
+            overrides: new Dictionary<string, string> { ["commitTransactions"] = "true" }));
+
+        var result = await harness.Provider.RefundTransactionAsync(new TaxTransactionRefundRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            InvoiceNumber = "INV-5004",
+            OriginalTransactionId = "INV-5004",
+            RefundReference = "INV-5004-refund-1",
+            CurrencyCode = "USD",
+            RefundAmount = 25m,
+            OriginalInvoiceTotal = 100m
+        });
+
+        result.Success.ShouldBe(isRecorded);
+        result.Skipped.ShouldBeFalse();
+        if (isRecorded)
+        {
+            result.TransactionId.ShouldBe("INV-5004-refund-1");
+        }
+        else
+        {
+            result.ErrorMessage!.ShouldContain(errorCode);
+        }
+    }
+
     #endregion
 
     private static TaxCalculationRequest CreateTaxRequest(string countryCode, string? regionCode)

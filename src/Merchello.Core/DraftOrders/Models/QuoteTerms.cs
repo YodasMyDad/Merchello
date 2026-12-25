@@ -1,4 +1,5 @@
 using Merchello.Core.DraftOrders.Helpers;
+using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 
 namespace Merchello.Core.DraftOrders.Models;
@@ -40,6 +41,12 @@ internal sealed record QuoteTerms
     /// <summary>Whether the quoted delivery charge includes tax.</summary>
     public bool ShippingPricesIncludeTax { get; init; }
 
+    /// <summary>
+    /// Whether the quote replaced the home tax in its prices with that of the destination, or null when that is not known.
+    /// Its lines are shown on the same basis, also after the setting changed.
+    /// </summary>
+    public bool? ReplacesHomeTax { get; init; }
+
     /// <summary>The delivery option the merchant chose, or null when they only typed a charge.</summary>
     public Guid? ShippingOptionId { get; init; }
 
@@ -74,6 +81,10 @@ internal sealed record QuoteTerms
         RegionCode = draft.ShippingAddress.CountyState?.RegionCode ?? draft.BillingAddress.CountyState?.RegionCode,
         DeliveryRegionCode = draft.ShippingAddress.CountyState?.RegionCode,
         ShippingPricesIncludeTax = settings.ShippingPricesIncludeTax,
+        ReplacesHomeTax = draft.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.ReplacesHomeTax, out var value) &&
+                          bool.TryParse(value.UnwrapJsonElement()?.ToString(), out var replacesHomeTax)
+            ? replacesHomeTax
+            : null,
         ShippingOptionId = draft.SelectedShippingOptionId is { } id && id != Guid.Empty ? id : null,
         Lines = draft.LineItems
             .OrderBy(line => line.SortOrder)

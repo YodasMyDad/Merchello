@@ -9,4 +9,7 @@ namespace Merchello.Site.Category.Models;
 /// The one tax rate of the collection. 0 when the scale needs no tax on top: prices are shown without tax, or the
 /// collection mixes rates and tax is already inside the values on the scale.
 /// </param>
-public record CategoryPriceScale(decimal Min, decimal Max, decimal TaxRate);
+/// <param name="HomeTaxRate">
+/// The home tax rate that cross-border dynamic VAT replaces with <paramref name="TaxRate"/>, or null when it does not.
+/// </param>
+public record CategoryPriceScale(decimal Min, decimal Max, decimal TaxRate, decimal? HomeTaxRate = null);

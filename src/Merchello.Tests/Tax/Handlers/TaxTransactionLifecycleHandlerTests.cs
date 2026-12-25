@@ -1137,6 +1137,55 @@ public class TaxTransactionLifecycleHandlerTests : IClassFixture<ServiceTestFixt
             ignoreOrder: true);
     }
 
+    [Fact]
+    public async Task PaymentCreated_HomeRateOfZero_CommitsThePriceAndTheTaxAddedToIt()
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var taxGroup = builder.CreateTaxGroup("No VAT at home", 0m);
+        _fixture.DbContext.TaxGroupRates.Add(new TaxGroupRate { TaxGroupId = taxGroup.Id, CountryCode = "HU", TaxPercentage = 27m });
+        var invoice = builder.CreateInvoice(total: 127m);
+        invoice.CurrencyCode = "GBP";
+        invoice.PricesIncludeTax = true;
+        invoice.SubTotal = 100m;
+        invoice.AdjustedSubTotal = 127m;
+        invoice.Tax = 27m;
+        invoice.ShippingAddress.CountryCode = "HU";
+        invoice.ExtendedData[Constants.ExtendedDataKeys.TaxProviderAlias] = "stripe-tax";
+        invoice.ExtendedData[Constants.ExtendedDataKeys.TaxProviderTransactionId] = "taxcalc_zero";
+        var order = builder.CreateOrder(invoice);
+        foreach (var amount in new[] { 60m, 40m })
+        {
+            builder.CreateLineItem(order, amount: amount, taxRate: 27m).TaxGroupId = taxGroup.Id;
+        }
+
+        await builder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var lifecycleProvider = new StubLifecycleTaxProvider("stripe-tax", recordedTxId: "tax_zero");
+        var handler = new TaxTransactionLifecycleHandler(
+            _invoiceService,
+            Mock.Of<IPaymentService>(x =>
+                x.GetInvoicePaymentStatusAsync(invoice.Id, It.IsAny<CancellationToken>()) == Task.FromResult(InvoicePaymentStatus.Paid)),
+            CreateProviderManagerMock(lifecycleProvider).Object,
+            _scopeProvider,
+            _currencyService,
+            NullLogger<TaxTransactionLifecycleHandler>.Instance,
+            storeSettingsService: Mock.Of<IMerchelloStoreSettingsService>(x =>
+                x.GetRuntimeSettingsAsync(It.IsAny<CancellationToken>()) == Task.FromResult(new MerchelloStoreRuntimeSettings
+                {
+                    Merchello = new MerchelloSettings { StoreCurrencyCode = "GBP", PricesIncludeTax = true, EnableCrossBorderDynamicVat = true, HomeTaxCountryCode = "GB" }
+                })),
+            taxService: _fixture.GetService<ITaxService>());
+
+        await handler.HandleAsync(
+            new PaymentCreatedNotification(new Payment { Id = Guid.NewGuid(), InvoiceId = invoice.Id, Amount = 127m, PaymentSuccess = true, PaymentType = PaymentType.Payment }),
+            CancellationToken.None);
+
+        lifecycleProvider.CommitRequests.ShouldHaveSingleItem().LineItems
+            .Select(li => (li.UnitPrice, li.Discount, li.TaxAmount))
+            .ShouldBe([(60m, 0m, 16.20m), (40m, 0m, 10.80m)], ignoreOrder: true);
+    }
+
     private sealed class StubLifecycleTaxProvider(
         string alias,
         string? recordedTxId = null,

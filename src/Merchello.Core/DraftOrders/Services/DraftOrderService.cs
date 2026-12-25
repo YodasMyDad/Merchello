@@ -2314,6 +2314,11 @@ public class DraftOrderService(
         draft.Tax = draft.TaxExempt ? 0m : totals.Tax;
         draft.Total = totals.Total;
 
+        draft.ExtendedData = new Dictionary<string, object>(draft.ExtendedData ?? [])
+        {
+            [Constants.ExtendedDataKeys.ReplacesHomeTax] = runtime?.Merchello.ReplacesHomeTax(countryCode) ?? false
+        };
+
         return digitalProductIds;
     }
 
@@ -2372,7 +2377,7 @@ public class DraftOrderService(
             : null;
         var shippingPricesIncludeTax = runtime?.Merchello.ShippingPricesIncludeTax ?? false;
         var roundingMode = runtime?.Merchello.OrderRoundingMode ?? Core.Settings.Models.OrderRoundingMode.Default;
-        var enableCrossBorderDynamicVat = runtime?.Merchello.EnableCrossBorderDynamicVat ?? false;
+        var enableCrossBorderDynamicVat = runtime?.Merchello.ReplacesHomeTax(countryCode) ?? false;
         var homeCountry = !string.IsNullOrWhiteSpace(runtime?.Merchello.HomeTaxCountryCode)
             ? runtime!.Merchello.HomeTaxCountryCode!
             : defaultCountry;

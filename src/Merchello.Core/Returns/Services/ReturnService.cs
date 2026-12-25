@@ -3829,9 +3829,10 @@ public class ReturnService(
                     effectiveVatRate = homeRate;
                 }
 
+                // Where the home tax was replaced by the destination's, the buyer paid the line with that tax
                 paidLineTotal = isInvoiceTaxExempt && li.IsTaxable && effectiveVatRate > 0m
                     ? currencyService.Round(discountedLine / (1m + (effectiveVatRate / 100m)), invoice.CurrencyCode)
-                    : currencyService.Round(discountedLine, invoice.CurrencyCode);
+                    : currencyService.Round(li.ToDestinationAmount(discountedLine, currencyService, invoice.CurrencyCode), invoice.CurrencyCode);
             }
             else
             {

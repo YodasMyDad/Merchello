@@ -2251,7 +2251,10 @@ public class SubscriptionService(
             var storeCurrency = runtime?.Merchello.StoreCurrencyCode ?? "USD";
             // The price keeps the basis it was sold with, also when the store or its price list changed since then
             var pricesIncludeTax = initialPricesIncludeTax ?? runtime?.Merchello.PricesIncludeTax ?? false;
-            var enableCrossBorderDynamicVat = runtime?.Merchello.EnableCrossBorderDynamicVat ?? false;
+            // Between two regions of the home country a price that includes tax stays the same
+            var enableCrossBorderDynamicVat = runtime != null &&
+                (runtime.Merchello.ReplacesHomeTax(priorShippingAddress?.CountryCode) ||
+                 runtime.Merchello.ReplacesHomeTax(normalizedAddress.CountryCode));
             var terms = existing.GetRenewalShipping() is { Mode: RenewalShippingMode.Charged } charged ? charged : null;
 
             // The correction of a name or a street. Whatever the merchant did to the delivery options since the sale, the
@@ -2294,7 +2297,7 @@ public class SubscriptionService(
                     if (!IsManualProvider(existing.PaymentProviderAlias))
                     {
                         result.AddErrorMessage(
-                            $"Changing the shipping address to a different tax jurisdiction ({previousTaxRate:0.##}% to {newTaxRate:0.##}%) is not supported on '{existing.PaymentProviderAlias}' subscriptions because the recurring gateway plan cannot be repriced automatically. Please cancel and resubscribe with the new shipping address.");
+                            $"Changing the shipping address to a different tax jurisdiction ({previousTaxRate:0.####}% to {newTaxRate:0.####}%) is not supported on '{existing.PaymentProviderAlias}' subscriptions because the recurring gateway plan cannot be repriced automatically. Please cancel and resubscribe with the new shipping address.");
                         return result;
                     }
 
@@ -3372,11 +3375,7 @@ public class SubscriptionService(
         }
 
         // With cross-border VAT, a price abroad holds the tax of the destination and not the store's own
-        var homeCountry = !string.IsNullOrWhiteSpace(runtime?.Merchello.HomeTaxCountryCode)
-            ? runtime.Merchello.HomeTaxCountryCode
-            : defaultCountry;
-        var hasForeignTax = runtime?.Merchello.EnableCrossBorderDynamicVat == true &&
-            !string.Equals(taxCountry, homeCountry, StringComparison.OrdinalIgnoreCase);
+        var hasForeignTax = runtime?.Merchello.ReplacesHomeTax(taxCountry) == true;
 
         Subscription? renewedSub = null;
         Invoice? renewalInvoice = null;

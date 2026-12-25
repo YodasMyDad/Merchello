@@ -192,10 +192,11 @@
             Context.RequestAborted);
     var includesTax = selectedDisplayPrice.IncludesTax;
     var effectiveTaxRate = selectedDisplayPrice.TaxRate > 0 ? selectedDisplayPrice.TaxRate : taxRate;
+    var homeTaxRate = await displayContext.GetCrossBorderHomeTaxRateAsync(productRoot.TaxGroupId, TaxService, Context.RequestAborted);
     var ssrDisplayPrice = selectedDisplayPrice.Amount;
     var ssrDisplayPreviousPrice = selectedDisplayPrice.CompareAtAmount
         ?? (Model.OnSale && Model.PreviousPrice.HasValue
-            ? DisplayPriceExtensions.GetDisplayPriceAdjustment(Model.PreviousPrice.Value, displayContext, effectiveTaxRate, CurrencyService)
+            ? DisplayPriceExtensions.GetDisplayPriceAdjustment(Model.PreviousPrice.Value, displayContext, effectiveTaxRate, CurrencyService, homeTaxRate)
             : (decimal?)null);
     var priceFormat = $"N{selectedDisplayPrice.DecimalPlaces}";
     var selectedPriceTiers = variantPriceTiers.GetValueOrDefault(viewModel.SelectedVariant.Id) ?? [];
@@ -306,7 +307,7 @@
             var variantTaxRate = variantPrice.TaxRate > 0 ? variantPrice.TaxRate : effectiveTaxRate;
             var variantDisplayPreviousPrice = variantPrice.CompareAtAmount
                 ?? (variantSale.IsOnSale && variantSale.CompareAtPrice.HasValue
-                    ? DisplayPriceExtensions.GetDisplayPriceAdjustment(variantSale.CompareAtPrice.Value, displayContext, variantTaxRate, CurrencyService)
+                    ? DisplayPriceExtensions.GetDisplayPriceAdjustment(variantSale.CompareAtPrice.Value, displayContext, variantTaxRate, CurrencyService, homeTaxRate)
                     : (decimal?)null);
             var variantIsOnSale = variantSale.IsOnSale || (variantDisplayPreviousPrice.HasValue && variantDisplayPreviousPrice.Value > variantDisplayPrice);
             var tiers = (variantPriceTiers.GetValueOrDefault(v.Id) ?? [])
@@ -338,7 +339,11 @@
                 .ToList();
 
             var sellingPlanTaxFactor = 1m;
-            if (variantTaxRate > 0m)
+            if (homeTaxRate.HasValue && displayContext.CatalogPricesIncludeTax)
+            {
+                sellingPlanTaxFactor = displayContext.GetCatalogPriceDisplayMultiplier(variantTaxRate, false, homeTaxRate) / displayContext.ExchangeRate;
+            }
+            else if (variantTaxRate > 0m)
             {
                 if (!displayContext.CatalogPricesIncludeTax && includesTax)
                 {
@@ -468,7 +473,8 @@
                             v.PriceAdjustment,
                             displayContext,
                             effectiveTaxRate,
-                            CurrencyService);
+                            CurrencyService,
+                            homeTaxRate);
                         return new
                         {
                             id = v.Id.ToString(),
@@ -696,6 +702,7 @@
                 ["SelectedDisplayPrice"] = selectedDisplayPrice,
                 ["IncludesTax"] = includesTax,
                 ["TaxRate"] = effectiveTaxRate,
+                ["HomeTaxRate"] = homeTaxRate,
                 ["SsrTrackStock"] = ssrTrackStock,
                 ["SsrTotalStock"] = ssrTotalStock,
                 ["SsrCanShipToLocation"] = ssrCanShipToLocation,

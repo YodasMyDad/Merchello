@@ -8,6 +8,7 @@ using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Models;
+using Merchello.Core.Tax.Services;
 
 namespace Merchello.Core.Checkout.Extensions;
 
@@ -135,6 +136,17 @@ public static class DisplayCurrencyExtensions
                 (effectiveStoreSubTotal, effectiveStoreDiscount) = (prices.SubTotal, prices.Discount);
             }
         }
+        else if (!isTaxExemptBasket && basket.LineItems.Any(li => li.GetReplacedHomeTaxRate().HasValue))
+        {
+            // The stored subtotal holds the home country's tax, the total holds the destination's.
+            var prices = ShownLinePrices.For(
+                basket,
+                effectiveCatalogPricesIncludeTax,
+                isTaxExempt: false,
+                string.IsNullOrWhiteSpace(displayContext.StoreCurrencyCode) ? displayContext.CurrencyCode : displayContext.StoreCurrencyCode,
+                currencyService);
+            (effectiveStoreSubTotal, effectiveStoreDiscount) = (prices.SubTotal, prices.Discount);
+        }
 
         var baseResult = GetDisplayAmounts(
             basket.Total,
@@ -155,8 +167,9 @@ public static class DisplayCurrencyExtensions
             productItemsForOverride.Count > 0 &&
             productItemsForOverride.Any(li => HasMatchingPresentmentOverride(li, effectiveContext.CurrencyCode)))
         {
-            var exactDisplaySubTotal = productItemsForOverride.Sum(li =>
-                HasMatchingPresentmentOverride(li, effectiveContext.CurrencyCode)
+            var exactDisplaySubTotal = productItemsForOverride.Sum(li => li.GetReplacedHomeTaxRate().HasValue
+                ? li.GetDisplayLineItemTotal(effectiveContext, currencyService)
+                : HasMatchingPresentmentOverride(li, effectiveContext.CurrencyCode)
                     ? currencyService.Round(li.ToContainerAmount(li.PresentmentUnitPriceOverride!.Value * li.Quantity, effectiveCatalogPricesIncludeTax), effectiveContext.CurrencyCode)
                     : currencyService.Round(li.ToContainerAmount(li.Amount * li.Quantity, effectiveCatalogPricesIncludeTax) * effectiveContext.ExchangeRate, effectiveContext.CurrencyCode));
             var subTotalDelta = exactDisplaySubTotal - baseResult.SubTotal;
@@ -447,6 +460,11 @@ public static class DisplayCurrencyExtensions
         StorefrontDisplayContext displayContext,
         ICurrencyService currencyService)
     {
+        if (lineItem.GetReplacedHomeTaxRate().HasValue)
+        {
+            return GetDisplayAmountWithDestinationTax(lineItem, lineItem.Quantity, displayContext, currencyService);
+        }
+
         var isTaxableProduct = lineItem.LineItemType != LineItemType.GiftCard && lineItem.IsTaxable && lineItem.TaxRate > 0;
         if (HasMatchingPresentmentOverride(lineItem, displayContext.CurrencyCode))
         {
@@ -479,6 +497,11 @@ public static class DisplayCurrencyExtensions
         StorefrontDisplayContext displayContext,
         ICurrencyService currencyService)
     {
+        if (lineItem.GetReplacedHomeTaxRate().HasValue)
+        {
+            return GetDisplayAmountWithDestinationTax(lineItem, 1, displayContext, currencyService);
+        }
+
         var isTaxableProduct = lineItem.LineItemType != LineItemType.GiftCard && lineItem.IsTaxable && lineItem.TaxRate > 0;
         if (HasMatchingPresentmentOverride(lineItem, displayContext.CurrencyCode))
         {
@@ -500,6 +523,25 @@ public static class DisplayCurrencyExtensions
         }
 
         return currencyService.Round(amount * displayContext.ExchangeRate, displayContext.CurrencyCode);
+    }
+
+    /// <summary>
+    /// The price of a line whose home tax is replaced by the destination's, as the totals count it.
+    /// </summary>
+    private static decimal GetDisplayAmountWithDestinationTax(
+        LineItem lineItem,
+        int quantity,
+        StorefrontDisplayContext displayContext,
+        ICurrencyService currencyService)
+    {
+        var unitPrice = HasMatchingPresentmentOverride(lineItem, displayContext.CurrencyCode)
+            ? lineItem.PresentmentUnitPriceOverride!.Value
+            : lineItem.Amount * displayContext.ExchangeRate;
+        var amount = lineItem.ToDestinationAmount(
+            currencyService.Round(unitPrice * quantity, displayContext.CurrencyCode), currencyService, displayContext.CurrencyCode);
+        return displayContext.CatalogPricesIncludeTax || displayContext.DisplayPricesIncTax
+            ? amount
+            : currencyService.Round(amount / TaxMultiplier(lineItem.TaxRate), displayContext.CurrencyCode);
     }
 
     public static bool HasMatchingPresentmentOverride(this LineItem lineItem, string? targetCurrencyCode)
@@ -653,6 +695,23 @@ public static class DisplayCurrencyExtensions
     }
 
     /// <summary>
+    /// The same for a discount in a basket. Where a line's home tax is replaced by the destination's, the discount is
+    /// worth more or less in the same proportion.
+    /// </summary>
+    internal static decimal GetDisplayDiscountTotal(
+        this LineItem discountItem,
+        Basket basket,
+        StorefrontDisplayContext displayContext,
+        ICurrencyService currencyService,
+        decimal? linkedItemTaxRate,
+        LineItem? linkedItem)
+    {
+        var amount = discountItem.GetDisplayDiscountTotal(displayContext, currencyService, linkedItemTaxRate, linkedItem, basket.SubTotal);
+        var factor = discountItem.GetDiscountTaxFactor(linkedItem, basket.LineItems, displayContext.CatalogPricesIncludeTax);
+        return factor == 1m ? amount : currencyService.Round(amount * factor, displayContext.CurrencyCode);
+    }
+
+    /// <summary>
     /// Resolve the actual monetary discount amount from a discount line item.
     /// For percentage discounts, Amount stores the percentage (e.g., -10 for 10% off),
     /// so we must calculate the monetary amount from the linked product's price.
@@ -698,6 +757,20 @@ public static class DisplayCurrencyExtensions
     {
         var rate = displayContext.ExchangeRate;
         var currency = displayContext.CurrencyCode;
+
+        var destinationTaxRate = displayContext.IsShippingTaxable ? displayContext.ShippingTaxRate : 0m;
+        if (displayContext.ShippingPricesIncludeTax &&
+            !ratesIncludeTax &&
+            destinationTaxRate.HasValue &&
+            CrossBorderTax.Applies(displayContext.CrossBorderHomeShippingTaxRate, destinationTaxRate.Value))
+        {
+            return CrossBorderTax.ConvertShipping(
+                currencyService.Round(cost * rate, currency),
+                displayContext.CrossBorderHomeShippingTaxRate.Value,
+                destinationTaxRate.Value,
+                currencyService,
+                currency);
+        }
 
         if (displayContext.DisplayPricesIncTax &&
             !displayContext.ShippingPricesIncludeTax &&

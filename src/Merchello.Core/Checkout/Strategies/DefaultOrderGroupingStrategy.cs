@@ -7,6 +7,7 @@ using Merchello.Core.Checkout.Strategies.Models;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shipping.Extensions;
 using Merchello.Core.Shipping.Models;
@@ -279,7 +280,7 @@ public class DefaultOrderGroupingStrategy(
             orderGroups,
             context,
             storeCurrencyCode,
-            effectiveSettings.EnableCrossBorderDynamicVat,
+            effectiveSettings.ReplacesHomeTax(context.ShippingAddress.CountryCode),
             homeTaxRatesByGroup);
 
         // Apply per-warehouse flat-rate exclusions and markup overrides consistently with ShippingQuoteService.

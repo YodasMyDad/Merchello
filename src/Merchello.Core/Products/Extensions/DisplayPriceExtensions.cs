@@ -2,6 +2,7 @@ using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Models;
+using Merchello.Core.Tax.Services;
 
 namespace Merchello.Core.Products.Extensions;
 
@@ -46,7 +47,17 @@ public static class DisplayPriceExtensions
         decimal? displayCompareAtPrice;
         decimal taxAmount;
 
-        if (displayContext.CatalogPricesIncludeTax)
+        var homeTaxRate = displayContext.CatalogPricesIncludeTax
+            ? await displayContext.GetCrossBorderHomeTaxRateAsync(product.ProductRoot?.TaxGroupId, taxService, ct)
+            : null;
+        if (CrossBorderTax.Applies(homeTaxRate, taxRate))
+        {
+            (displayPrice, taxAmount) = ReplaceHomeTax(netPrice * displayContext.ExchangeRate, displayContext, homeTaxRate.Value, taxRate, currencyService);
+            displayCompareAtPrice = netCompareAtPrice.HasValue
+                ? ReplaceHomeTax(netCompareAtPrice.Value * displayContext.ExchangeRate, displayContext, homeTaxRate.Value, taxRate, currencyService).Price
+                : null;
+        }
+        else if (displayContext.CatalogPricesIncludeTax)
         {
             priceWithTax = displayContext.DisplayPricesIncTax || taxRate <= 0m
                 ? netPrice
@@ -117,9 +128,30 @@ public static class DisplayPriceExtensions
         decimal priceAdjustment,
         StorefrontDisplayContext displayContext,
         decimal taxRate,
-        ICurrencyService currencyService)
+        ICurrencyService currencyService) =>
+        GetDisplayPriceAdjustment(priceAdjustment, displayContext, taxRate, currencyService, homeTaxRate: null);
+
+    /// <summary>
+    /// The same, with the rate from <see cref="GetCrossBorderHomeTaxRateAsync"/>.
+    /// </summary>
+    /// <param name="priceAdjustment">The price adjustment, in the terms of the catalog's prices</param>
+    /// <param name="displayContext">The storefront display context</param>
+    /// <param name="taxRate">The applicable tax rate percentage</param>
+    /// <param name="currencyService">Currency service for rounding</param>
+    /// <param name="homeTaxRate">The home tax rate to replace, or null</param>
+    public static decimal GetDisplayPriceAdjustment(
+        decimal priceAdjustment,
+        StorefrontDisplayContext displayContext,
+        decimal taxRate,
+        ICurrencyService currencyService,
+        decimal? homeTaxRate)
     {
         if (priceAdjustment == 0) return 0;
+
+        if (displayContext.CatalogPricesIncludeTax && CrossBorderTax.Applies(homeTaxRate, taxRate))
+        {
+            return ReplaceHomeTax(priceAdjustment * displayContext.ExchangeRate, displayContext, homeTaxRate.Value, taxRate, currencyService).Price;
+        }
 
         decimal adjustedAmount;
         if (displayContext.CatalogPricesIncludeTax)
@@ -146,8 +178,24 @@ public static class DisplayPriceExtensions
     public static decimal GetCatalogPriceDisplayMultiplier(
         this StorefrontDisplayContext displayContext,
         decimal taxRate,
-        bool hasMixedTaxRates = false)
+        bool hasMixedTaxRates = false) =>
+        displayContext.GetCatalogPriceDisplayMultiplier(taxRate, hasMixedTaxRates, homeTaxRate: null);
+
+    /// <summary>
+    /// The same, with the rate from <see cref="GetCrossBorderHomeTaxRateAsync"/>.
+    /// </summary>
+    public static decimal GetCatalogPriceDisplayMultiplier(
+        this StorefrontDisplayContext displayContext,
+        decimal taxRate,
+        bool hasMixedTaxRates,
+        decimal? homeTaxRate)
     {
+        if (displayContext.CatalogPricesIncludeTax && !hasMixedTaxRates && CrossBorderTax.Applies(homeTaxRate, taxRate))
+        {
+            var netMultiplier = displayContext.ExchangeRate / (1m + (homeTaxRate.Value / 100m));
+            return displayContext.DisplayPricesIncTax ? netMultiplier * (1m + (taxRate / 100m)) : netMultiplier;
+        }
+
         decimal taxMultiplier;
         if (displayContext.CatalogPricesIncludeTax)
         {
@@ -163,5 +211,31 @@ public static class DisplayPriceExtensions
         }
 
         return taxMultiplier * displayContext.ExchangeRate;
+    }
+
+    /// <summary>
+    /// Returns the home tax rate inside catalog prices when cross-border dynamic VAT replaces it, or null.
+    /// </summary>
+    public static async Task<decimal?> GetCrossBorderHomeTaxRateAsync(
+        this StorefrontDisplayContext displayContext,
+        Guid? taxGroupId,
+        ITaxService taxService,
+        CancellationToken ct = default) =>
+        CrossBorderTax.ReplacesHomeTax(displayContext.CrossBorderHomeTaxCountryCode, displayContext.TaxCountryCode) &&
+        taxGroupId is { } id &&
+        id != Guid.Empty
+            ? await taxService.GetApplicableRateAsync(id, displayContext.CrossBorderHomeTaxCountryCode, null, ct)
+            : null;
+
+    private static (decimal Price, decimal Tax) ReplaceHomeTax(
+        decimal displayAmount,
+        StorefrontDisplayContext displayContext,
+        decimal homeTaxRate,
+        decimal taxRate,
+        ICurrencyService currencyService)
+    {
+        var (net, tax, gross) = CrossBorderTax.Convert(
+            currencyService.Round(displayAmount, displayContext.CurrencyCode), homeTaxRate, taxRate, currencyService, displayContext.CurrencyCode);
+        return displayContext.DisplayPricesIncTax ? (gross, tax) : (net, 0m);
     }
 }

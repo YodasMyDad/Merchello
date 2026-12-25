@@ -99,7 +99,7 @@
                 }
                 @if (Model.ShowTaxNote && dp.IncludesTax)
                 {
-                    <span class="product-card-tax-note">inc. @dp.TaxRate.ToString("0.##", CultureInfo.InvariantCulture)% tax</span>
+                    <span class="product-card-tax-note">inc. @dp.TaxRate.ToString("0.####", CultureInfo.InvariantCulture)% tax</span>
                 }
             </div>
         }

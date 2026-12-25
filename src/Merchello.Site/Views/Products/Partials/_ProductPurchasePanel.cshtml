@@ -17,7 +17,7 @@
     var taxRate = (decimal)(ViewData["TaxRate"] ?? 0m);
     var incTaxRateTemplate = (ViewData["IncTaxRateTemplate"] as string) is { Length: > 0 } tmpl ? tmpl : "inc. {0}% tax";
     var ssrTaxNote = taxRate > 0m
-        ? string.Format(CultureInfo.InvariantCulture, incTaxRateTemplate, taxRate.ToString("0.##", CultureInfo.InvariantCulture))
+        ? string.Format(CultureInfo.InvariantCulture, incTaxRateTemplate, taxRate.ToString("0.####", CultureInfo.InvariantCulture))
         : "";
     var ssrTrackStock = (bool)(ViewData["SsrTrackStock"] ?? false);
     var ssrTotalStock = (int)(ViewData["SsrTotalStock"] ?? 0);
@@ -454,7 +454,7 @@
 
                 @foreach (var option in Model.AddOnOptions.OrderBy(o => o.SortOrder))
                 {
-                    @await Component.InvokeAsync("ProductAddonSelector", new { option = option, taxRate = taxRate })
+                    @await Component.InvokeAsync("ProductAddonSelector", new { option = option, taxRate = taxRate, homeTaxRate = ViewData["HomeTaxRate"] as decimal? })
                 }
             </div>
         }

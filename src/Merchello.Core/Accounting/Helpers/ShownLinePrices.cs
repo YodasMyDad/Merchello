@@ -163,6 +163,12 @@ internal sealed class ShownLinePrices
     /// </summary>
     public bool IsRestated { get; }
 
+    /// <summary>
+    /// True when webhooks and shopping agents need the prices shown beside the stored ones: the invoice holds prices with
+    /// and without tax, or lines whose home tax was replaced by the destination's.
+    /// </summary>
+    public bool NeedsDisplayPrices => IsMixed || (!_isTaxExempt && _lines.Any(li => li.GetReplacedHomeTaxRate().HasValue));
+
     public decimal SubTotal { get; }
 
     public string CurrencyCode => _currencyCode;
@@ -235,7 +241,7 @@ internal sealed class ShownLinePrices
                 adjustedSubTotal,
                 shipping,
                 homeTaxRates,
-                homeTaxRates != null,
+                homeTaxRates != null || lineItems.Any(li => li.GetReplacedHomeTaxRate().HasValue),
                 paymentFeeDiscount ?? PaymentFeeDiscountHelper.GetTakenOff(lineItems, discount)),
             currencyCode,
             currencyService);
@@ -255,7 +261,7 @@ internal sealed class ShownLinePrices
             isTaxExempt,
             basket.SubTotal,
             basket.Discount,
-            basket.AdjustedSubTotal,
+            basket.AdjustedSubTotal - Math.Max(0m, basket.AppliedPriceAdjustments.Where(a => !a.IsPostTax).Sum(a => a.Amount)),
             basket.Shipping,
             homeTaxRates: null,
             currencyCode,
@@ -343,10 +349,12 @@ internal sealed class ShownLinePrices
             return 1m / (_isTaxExempt ? homeFactor : destinationFactor);
         }
 
-        return _isTaxTakenOut && homeFactor != 1m ? destinationFactor / homeFactor : 1m;
+        // A recorded rate of 0 is known: the tax of the destination was added to the price
+        return _isTaxTakenOut && (homeFactor != 1m || line.GetReplacedHomeTaxRate().HasValue) ? destinationFactor / homeFactor : 1m;
     }
 
     private decimal? GetHomeTaxRate(LineItem line) =>
+        line.GetReplacedHomeTaxRate() is { } replaced ? replaced :
         line.TaxGroupId is { } taxGroupId && _homeTaxRates != null && _homeTaxRates.TryGetValue(taxGroupId, out var rate) ? rate : null;
 
     private decimal ToContainerTotal(LineItem line) =>

@@ -371,7 +371,7 @@ export class MerchelloTaxRateModalElement extends UmbModalBaseElement<
                 id="taxPercentage"
                 label=${localizeTerm(this, "merchelloTax_taxRateAria", "Tax rate")}
                 type="number"
-                step="0.01"
+                step="0.0001"
                 min="0"
                 max="100"
                 .value=${this._taxPercentage.toString()}

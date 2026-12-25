@@ -22,6 +22,7 @@ using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Search.Models;
 using Merchello.Core.Search.Providers.BuiltIn;
 using Merchello.Core.Search.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -34,6 +35,7 @@ using Merchello.Core.Subscriptions.Extensions;
 using Merchello.Core.Subscriptions.Helpers;
 using Merchello.Core.Subscriptions.Models;
 using Merchello.Core.Subscriptions.Services.Interfaces;
+using Merchello.Core.Tax.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
@@ -1040,6 +1042,14 @@ public class StorefrontCatalogService(
                         destinationTaxRate: destTaxRate,
                         homeTaxRate: homeTaxRate)
                     : 0m;
+                if (resolved.IncludesTax &&
+                    pricingCtx.BaseStorePricesIncludeTax &&
+                    await GetReplacedHomeTaxRateAsync(root.TaxGroupId, pricingCtx, ct) is { } replacedHomeTaxRate)
+                {
+                    var planTaxRate = await GetApplicableTaxRateAsync(root.TaxGroupId, pricingCtx, ct);
+                    effectiveSellingPlanExchangeRate *= (1m + (planTaxRate / 100m)) / (1m + (replacedHomeTaxRate / 100m));
+                }
+
                 foreach (var plan in activeSellingPlans)
                 {
                     var requiresStoreCurrencyFx =
@@ -1163,6 +1173,7 @@ public class StorefrontCatalogService(
         }
 
         var optionTaxRate = await GetApplicableTaxRateAsync(root.TaxGroupId, pricingCtx, ct);
+        var optionHomeTaxRate = await GetReplacedHomeTaxRateAsync(root.TaxGroupId, pricingCtx, ct);
 
         return new CatalogProductDetailDto
         {
@@ -1247,6 +1258,7 @@ public class StorefrontCatalogService(
                             v.PriceAdjustment,
                             optionFxRate ?? 1m,
                             optionTaxRate,
+                            optionHomeTaxRate,
                             pricingCtx.StorePricesIncludeTax,
                             pricingCtx.DisplayPricesIncTax,
                             detailCurrency.Code);
@@ -2291,6 +2303,7 @@ public class StorefrontCatalogService(
         decimal priceAdjustment,
         decimal fxRate,
         decimal taxRate,
+        decimal? homeTaxRate,
         bool sourcePricesIncludeTax,
         bool displayPricesIncTax,
         string targetCurrency)
@@ -2298,6 +2311,12 @@ public class StorefrontCatalogService(
         if (priceAdjustment == 0m)
         {
             return 0m;
+        }
+
+        if (sourcePricesIncludeTax && CrossBorderTax.Applies(homeTaxRate, taxRate))
+        {
+            return ReplaceHomeTax(
+                currencyService.Round(priceAdjustment * fxRate, targetCurrency), displayPricesIncTax, homeTaxRate.Value, taxRate, targetCurrency);
         }
 
         decimal taxAdjusted;
@@ -2379,6 +2398,7 @@ public class StorefrontCatalogService(
         }
 
         var taxRate = await GetApplicableTaxRateAsync(taxGroupId, pricingCtx, ct);
+        var homeTaxRate = await GetReplacedHomeTaxRateAsync(taxGroupId, pricingCtx, ct);
         var result = new List<CatalogProductPriceTierDto>(resolvedTiers.Count);
         string? firstTierCurrencyCode = null;
 
@@ -2395,6 +2415,7 @@ public class StorefrontCatalogService(
                 tier.PricesIncludeTax,
                 pricingCtx.DisplayPricesIncTax,
                 taxRate,
+                homeTaxRate,
                 effectiveCurrencyCode);
 
             var referenceUnitPrice = result.Count > 0
@@ -2437,8 +2458,19 @@ public class StorefrontCatalogService(
         bool sourcePricesIncludeTax,
         bool displayPricesIncTax,
         decimal taxRate,
+        decimal? homeTaxRate,
         string currencyCode)
     {
+        if (sourcePricesIncludeTax && CrossBorderTax.Applies(homeTaxRate, taxRate))
+        {
+            return (
+                ReplaceHomeTax(resolvedPrice, displayPricesIncTax, homeTaxRate.Value, taxRate, currencyCode),
+                resolvedCompareAt.HasValue
+                    ? ReplaceHomeTax(resolvedCompareAt.Value, displayPricesIncTax, homeTaxRate.Value, taxRate, currencyCode)
+                    : null,
+                displayPricesIncTax && taxRate > 0m);
+        }
+
         if (sourcePricesIncludeTax)
         {
             if (displayPricesIncTax || taxRate <= 0m)
@@ -2515,6 +2547,7 @@ public class StorefrontCatalogService(
             resolved.PricesIncludeTax,
             pricingCtx.DisplayPricesIncTax,
             taxRate,
+            await GetReplacedHomeTaxRateAsync(taxGroupId, pricingCtx, ct),
             effectiveCurrencyCode);
         return (price, compareAt, includesTax, effectiveCurrencyCode, resolved.PriceListId.HasValue);
     }
@@ -2574,6 +2607,7 @@ public class StorefrontCatalogService(
             resolvedPricesIncludeTax,
             pricingCtx.DisplayPricesIncTax,
             taxRate,
+            await GetReplacedHomeTaxRateAsync(taxGroupId, pricingCtx, ct),
             effectiveCurrencyCode);
         return (price, compareAt, includesTax, effectiveCurrencyCode, hasPriceListOverride);
     }
@@ -2649,6 +2683,26 @@ public class StorefrontCatalogService(
         return rate;
     }
 
+    /// <summary>
+    /// The home tax rate inside prices with tax, when checkout replaces it by the destination's. Null otherwise.
+    /// </summary>
+    private async Task<decimal?> GetReplacedHomeTaxRateAsync(
+        Guid? taxGroupId,
+        PricingContext pricingCtx,
+        CancellationToken ct) =>
+        pricingCtx.ReplacesHomeTax &&
+        taxService != null &&
+        taxGroupId is { } id &&
+        id != Guid.Empty
+            ? await GetHomeTaxRateAsync(id, pricingCtx, ct)
+            : null;
+
+    private decimal ReplaceHomeTax(decimal price, bool displayPricesIncTax, decimal homeTaxRate, decimal taxRate, string currencyCode)
+    {
+        var (net, _, gross) = CrossBorderTax.Convert(price, homeTaxRate, taxRate, currencyService, currencyCode);
+        return displayPricesIncTax ? gross : net;
+    }
+
     private async Task<PricingContext> ResolvePricingContextAsync(
         string? requestedCurrencyCode,
         string? requestedCountryCode,
@@ -2660,6 +2714,7 @@ public class StorefrontCatalogService(
         var storePricesIncludeTax = false;
         var baseStorePricesIncludeTax = false;
         var homeTaxCountryCode = Constants.FallbackCountryCode;
+        string? replacedHomeTaxCountryCode = null;
         var showStockLevels = false;
 
         if (storeSettingsService != null)
@@ -2673,6 +2728,7 @@ public class StorefrontCatalogService(
             homeTaxCountryCode = !string.IsNullOrWhiteSpace(runtime.Merchello.HomeTaxCountryCode)
                 ? runtime.Merchello.HomeTaxCountryCode
                 : (runtime.Merchello.DefaultShippingCountry ?? Constants.FallbackCountryCode);
+            replacedHomeTaxCountryCode = runtime.Merchello.GetCrossBorderHomeTaxCountryCode();
             showStockLevels = runtime.Merchello.ShowStockLevels;
         }
 
@@ -2803,6 +2859,7 @@ public class StorefrontCatalogService(
             storePricesIncludeTax,
             baseStorePricesIncludeTax,
             homeTaxCountryCode,
+            CrossBorderTax.ReplacesHomeTax(replacedHomeTaxCountryCode, effectiveCountryCode),
             showStockLevels,
             segmentIds,
             memberGroupKeys,
@@ -2855,6 +2912,7 @@ public class StorefrontCatalogService(
         bool StorePricesIncludeTax,
         bool BaseStorePricesIncludeTax,
         string HomeTaxCountryCode,
+        bool ReplacesHomeTax,
         bool ShowStockLevels,
         IReadOnlyList<Guid>? CustomerSegmentIds,
         IReadOnlyList<Guid>? MemberGroupKeys,

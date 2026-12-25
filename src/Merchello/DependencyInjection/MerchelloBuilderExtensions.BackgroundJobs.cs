@@ -27,6 +27,7 @@ internal static partial class MerchelloBuilderExtensions
     {
         builder.Services.AddHostedService<StartupRecoveryJob>();
         builder.Services.AddHostedService<ExchangeRateRefreshJob>();
+        builder.Services.AddHostedService<Core.Tax.Services.TaxTransactionRetryJob>();
         builder.Services.AddHostedService<DiscountStatusJob>();
         builder.Services.AddHostedService<UpsellStatusJob>();
         builder.Services.AddHostedService<OutboundDeliveryJob>();

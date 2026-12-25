@@ -1,3 +1,4 @@
+using System.Globalization;
 using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Email.Interfaces;
@@ -75,7 +76,7 @@ public class OrderLineItemsCsvAttachment(
                 CsvAttachmentHelper.FormatCurrency(prices?.UnitPrice(item) ?? item.Amount, currencySymbol, decimalPlaces),
                 CsvAttachmentHelper.FormatCurrency(LineTotal(item), currencySymbol, decimalPlaces),
                 currencyCode,
-                CsvAttachmentHelper.FormatNumber(isTaxExempt ? 0m : item.TaxRate, 2),
+                (isTaxExempt ? 0m : item.TaxRate).ToString("0.00##", CultureInfo.InvariantCulture),
                 item.IsTaxable ? "Yes" : "No"
             }).ToList();
 

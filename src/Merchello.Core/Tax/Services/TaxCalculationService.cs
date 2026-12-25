@@ -233,9 +233,7 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
             var embeddedHomeRate = item.HomeTaxRate ?? (input.HomeTaxRate is > 0m ? input.HomeTaxRate : null);
 
             if (input.EnableCrossBorderDynamicVat &&
-                embeddedHomeRate.HasValue &&
-                embeddedHomeRate.Value > 0m &&
-                embeddedHomeRate.Value != destinationRate)
+                CrossBorderTax.Applies(embeddedHomeRate, destinationRate))
             {
                 // Cross-border dynamic VAT: strip home VAT to base NET, then apply destination VAT
                 var baseNetUnrounded = effectiveAmount / (1m + (embeddedHomeRate.Value / 100m));
@@ -263,11 +261,8 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
                 }
                 else
                 {
-                    var baseNet = currencyService.Round(baseNetUnrounded, currencyCode);
-                    var destTax = destinationRate > 0m
-                        ? currencyService.Round(destTaxUnrounded, currencyCode)
-                        : 0m;
-                    var adjustedGross = currencyService.Round(baseNet + destTax, currencyCode);
+                    var (_, destTax, adjustedGross) = CrossBorderTax.Convert(
+                        effectiveAmount, embeddedHomeRate.Value, destinationRate, currencyService, currencyCode);
                     grossSubtotalAdjustment += adjustedGross - effectiveAmount;
                     lineItemTax += destTax;
                 }
@@ -322,7 +317,7 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
             }
             else
             {
-                shippingHomeRate = CalculateProportionalHomeShippingRate(input);
+                shippingHomeRate = CalculateProportionalHomeShippingRate(input) ?? 0m;
             }
 
             if (shippingHomeRate > 0m)
@@ -369,9 +364,10 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
                 }
             }
 
-            if (shippingHomeRate > 0m && shippingHomeRate != destShippingRate)
+            // A home rate of 0 means that the delivery price holds no tax. Only an unknown one is taken for the destination's.
+            if (CrossBorderTax.Applies(shippingHomeRate, destShippingRate))
             {
-                var baseNetShipping = currencyService.Round(input.ShippingAmount / (1m + (shippingHomeRate / 100m)), currencyCode);
+                var baseNetShipping = currencyService.Round(input.ShippingAmount / (1m + (shippingHomeRate.Value / 100m)), currencyCode);
                 rawShippingTax = destShippingRate > 0m ? baseNetShipping * (destShippingRate / 100m) : 0m;
                 shippingTax = roundingMode == OrderRoundingMode.Total
                     ? rawShippingTax
@@ -749,8 +745,9 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
     /// <summary>
     /// Computes the net-weighted proportional home tax rate across ALL sellable items
     /// (including zero-rated and non-taxable items at 0%), matching destination proportional shipping math.
+    /// Null when there is nothing to weigh, such as an order of free items.
     /// </summary>
-    private static decimal CalculateProportionalHomeShippingRate(OrderTaxInput input)
+    private static decimal? CalculateProportionalHomeShippingRate(OrderTaxInput input)
     {
         var allItems = input.TaxableItems;
         var totalWeight = allItems.Sum(i =>
@@ -763,7 +760,7 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
 
         if (totalWeight <= 0m)
         {
-            return 0m;
+            return null;
         }
 
         var weightedSum = allItems.Sum(i =>

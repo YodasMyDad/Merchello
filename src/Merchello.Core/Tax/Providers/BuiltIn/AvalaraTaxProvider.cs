@@ -532,7 +532,7 @@ public class AvalaraTaxProvider(
                 return TaxTransactionLifecycleResult.Succeeded(transactionCode);
             }
 
-            return TaxTransactionLifecycleResult.Failed($"Avalara commit failed ({errorCode}): {message}");
+            return ToLifecycleFailure(ex, $"Avalara commit failed ({errorCode}): {message}");
         }
         catch (Exception ex)
         {
@@ -591,7 +591,7 @@ public class AvalaraTaxProvider(
                 return TaxTransactionLifecycleResult.Succeeded(transactionCode);
             }
 
-            return TaxTransactionLifecycleResult.Failed($"Avalara void failed ({errorCode}): {message}");
+            return ToLifecycleFailure(ex, $"Avalara void failed ({errorCode}): {message}");
         }
         catch (Exception ex)
         {
@@ -640,7 +640,7 @@ public class AvalaraTaxProvider(
             {
                 if (effectiveBaseTotal <= 0m)
                 {
-                    return TaxTransactionLifecycleResult.Failed(
+                    return TaxTransactionLifecycleResult.Refused(
                         "Cannot compute Avalara partial refund percentage without a positive OriginalInvoiceTotal.");
                 }
 
@@ -669,13 +669,24 @@ public class AvalaraTaxProvider(
         {
             var errorCode = ex.error?.error?.code?.ToString() ?? string.Empty;
             var message = ex.error?.error?.message ?? "Unknown Avalara refund error";
-            return TaxTransactionLifecycleResult.Failed($"Avalara refund failed ({errorCode}): {message}");
+
+            // The code belongs to one refund payment, so an earlier attempt has recorded it
+            if (string.Equals(errorCode, "DuplicateEntry", StringComparison.OrdinalIgnoreCase))
+            {
+                return TaxTransactionLifecycleResult.Succeeded(refundCode);
+            }
+            return ToLifecycleFailure(ex, $"Avalara refund failed ({errorCode}): {message}");
         }
         catch (Exception ex)
         {
             return TaxTransactionLifecycleResult.Failed($"Avalara refund failed: {ex.Message}");
         }
     }
+
+    private static TaxTransactionLifecycleResult ToLifecycleFailure(AvaTaxError ex, string errorMessage) =>
+        TaxProviderHttpStatus.IsRefusal(ex.statusCode)
+            ? TaxTransactionLifecycleResult.Refused(errorMessage)
+            : TaxTransactionLifecycleResult.Failed(errorMessage);
 
     private AvaTaxClient CreateAvaTaxClient(AvalaraConfig config)
     {

@@ -373,8 +373,7 @@ public class ExchangeRateProvidersApiController(
             return NotFound("No exchange rate snapshot available.");
         }
 
-        // Get the active provider's setting for LastFetchedAt
-        var activeProvider = await providerManager.GetActiveProviderAsync(cancellationToken);
+
 
         var dto = new ExchangeRateSnapshotDto
         {
@@ -382,7 +381,8 @@ public class ExchangeRateProvidersApiController(
             BaseCurrency = snapshot.BaseCurrency,
             Rates = snapshot.Rates,
             TimestampUtc = snapshot.TimestampUtc,
-            LastFetchedAt = activeProvider?.Setting?.LastFetchedAt
+            // Of this base currency. The provider's own setting is shared by stores with other currencies
+            LastFetchedAt = snapshot.FetchedAtUtc
         };
 
         return Ok(dto);

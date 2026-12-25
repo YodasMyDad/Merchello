@@ -1,0 +1,141 @@
+using Merchello.Core.Data;
+using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Services;
+using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Tax.Handlers;
+using Merchello.Core.Tax.Models;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Umbraco.Cms.Core.Services;
+using Umbraco.Cms.Core.Sync;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
+
+namespace Merchello.Core.Tax.Services;
+
+/// <summary>
+/// Sends sales, changes, refunds and cancellations again that the tax provider did not record when they happened.
+/// </summary>
+public class TaxTransactionRetryJob(
+    IServiceScopeFactory serviceScopeFactory,
+    ISeedDataInstallationState seedDataInstallationState,
+    IRuntimeState runtimeState,
+    ILogger<TaxTransactionRetryJob> logger,
+    IServerRoleAccessor? serverRoleAccessor = null) : BackgroundService
+{
+    private const int MaxInvoicesPerRun = 50;
+
+    /// <summary>
+    /// Every failed attempt updates the invoice, and attempts are at most a day apart. The rest is for a site that was off.
+    /// </summary>
+    private static readonly TimeSpan MaxAge = TimeSpan.FromDays(60);
+
+    private readonly TimeSpan _checkInterval = TimeSpan.FromMinutes(5);
+    private readonly TimeSpan _initialDelay = TimeSpan.FromMinutes(3);
+
+    protected override Task ExecuteAsync(CancellationToken stoppingToken)
+        => HostedServiceRuntimeGate.RunIsolatedAsync(ExecuteCoreAsync, stoppingToken);
+
+    private async Task ExecuteCoreAsync(CancellationToken stoppingToken)
+    {
+        if (!await HostedServiceRuntimeGate.WaitForSchedulingNodeAsync(
+                runtimeState,
+                serverRoleAccessor,
+                logger,
+                nameof(TaxTransactionRetryJob),
+                stoppingToken))
+        {
+            return;
+        }
+
+        try
+        {
+            await Task.Delay(_initialDelay, stoppingToken);
+            using var timer = new PeriodicTimer(_checkInterval);
+            do
+            {
+                try
+                {
+                    if (!seedDataInstallationState.IsInstalling &&
+                        HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(TaxTransactionRetryJob)))
+                    {
+                        await RetryDueInvoicesAsync(stoppingToken);
+                    }
+                }
+                catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+                {
+                    logger.LogError(ex, "Error retrying tax provider transactions.");
+                }
+            }
+            while (await timer.WaitForNextTickAsync(stoppingToken));
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            // The site is stopping
+        }
+    }
+
+    internal async Task RetryDueInvoicesAsync(CancellationToken cancellationToken)
+    {
+        var due = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+            () => GetDueInvoicesAsync(DateTime.UtcNow, cancellationToken),
+            logger,
+            "load invoices with tax provider transactions to retry",
+            cancellationToken);
+
+        foreach (var (invoiceId, storeId) in due)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                using var scope = serviceScopeFactory.CreateScope();
+                var storeContext = scope.ServiceProvider.GetService<IStoreContext>();
+                var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(
+                    storeId,
+                    scope.ServiceProvider.GetService<IMerchelloMultiStoreService>(),
+                    cancellationToken);
+                using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+
+                var handler = ActivatorUtilities.CreateInstance<TaxTransactionLifecycleHandler>(scope.ServiceProvider);
+                if (await handler.RetryAsync(invoiceId, cancellationToken))
+                {
+                    logger.LogInformation("The tax provider's records of invoice {InvoiceId} are up to date again.", invoiceId);
+                }
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                logger.LogError(ex, "Error retrying the tax provider transaction of invoice {InvoiceId}.", invoiceId);
+            }
+        }
+    }
+
+    [CrossStoreQuery("One job retries the invoices of all stores, each inside the scope of its own store.")]
+    private async Task<List<(Guid InvoiceId, Guid? StoreId)>> GetDueInvoicesAsync(DateTime nowUtc, CancellationToken cancellationToken)
+    {
+        using var serviceScope = serviceScopeFactory.CreateScope();
+        var scopeProvider = serviceScope.ServiceProvider.GetRequiredService<IEFCoreScopeProvider<MerchelloDbContext>>();
+        var updatedSince = nowUtc - MaxAge;
+
+        using var scope = scopeProvider.CreateScope();
+        var candidates = await scope.ExecuteWithContextAsync(async db =>
+            await db.Invoices
+                .FromSqlRaw(
+                    "SELECT * FROM merchelloInvoices WHERE ExtendedData LIKE {0}",
+                    $"%\"{TaxLifecycleExtendedDataKeys.RetryAtUtc}\"%")
+                .AsNoTracking()
+                .Where(i => i.DateUpdated >= updatedSince)
+                .Select(i => new { i.Id, i.StoreId, i.ExtendedData })
+                .ToListAsync(cancellationToken));
+        scope.Complete();
+
+        return candidates
+            .Select(i => (i.Id, i.StoreId, RetryAtUtc: TaxTransactionRetrySchedule.GetRetryAtUtc(i.ExtendedData)))
+            .Where(i => i.RetryAtUtc <= nowUtc)
+            .OrderBy(i => i.RetryAtUtc)
+            .Take(MaxInvoicesPerRun)
+            .Select(i => (i.Id, i.StoreId))
+            .ToList();
+    }
+}

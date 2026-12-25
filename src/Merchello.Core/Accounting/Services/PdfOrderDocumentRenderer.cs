@@ -2503,7 +2503,7 @@ public partial class PdfOrderDocumentRenderer(
     /// The tax charged on a line. An exempt buyer pays none, but the line keeps the rate of its product.
     /// </summary>
     private static string FormatTaxRate(LineItem line, bool isTaxExempt) =>
-        line.IsTaxable && !isTaxExempt ? $"{line.TaxRate:0.##}%" : "0%";
+        line.IsTaxable && !isTaxExempt ? $"{line.TaxRate:0.####}%" : "0%";
 
     private static string Truncate(string value, int maxLength)
     {

@@ -10,7 +10,7 @@ import type { TaxGroupModalData, TaxGroupModalValue } from "@tax/modals/tax-grou
 import { MERCHELLO_TAX_RATE_MODAL } from "@tax/modals/tax-rate-modal.token.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import type { TaxGroupRateDto } from "@tax/types/tax.types.js";
-import { formatNumber } from "@shared/utils/formatting.js";
+import { formatTaxRate } from "@shared/utils/formatting.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import "@shared/components/load-error.element.js";
 import { localizeTerm } from "@localization/utils/localize.js";
@@ -312,7 +312,7 @@ export class MerchelloTaxGroupModalElement extends UmbModalBaseElement<
                           localizeTerm(this, "merchelloTax_allRegions", "All regions")}
                         </uui-table-cell>
                         <uui-table-cell style="text-align: right">
-                          ${formatNumber(rate.taxPercentage, 2)}%
+                          ${formatTaxRate(rate.taxPercentage, 2)}%
                         </uui-table-cell>
                         <uui-table-cell>
                           <div class="rate-actions">
@@ -398,7 +398,7 @@ export class MerchelloTaxGroupModalElement extends UmbModalBaseElement<
               type="number"
               min="0"
               max="100"
-              step="0.01"
+              step="0.0001"
               .value=${this._taxPercentage}
               @input=${(e: Event) => (this._taxPercentage = (e.target as HTMLInputElement).value)}
               placeholder=${localizeTerm(this, "merchelloTax_taxPercentagePlaceholder", "e.g., 20")}

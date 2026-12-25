@@ -61,15 +61,15 @@ public class SqlServerConfigImportTests(SqlServerFixture sqlServer)
         var snapshot = new StoreConfigSnapshotDto
         {
             StoreSettings = null,
-            TaxGroups = [new ConfigSyncTaxGroupDto { Name = "Standard", TaxPercentage = 19.255m, Rates = null }]
+            TaxGroups = [new ConfigSyncTaxGroupDto { Name = "Standard", TaxPercentage = 19.25555m, Rates = null }]
         };
 
-        (await ImportAsync(services, snapshot)).Warnings.Single().ShouldContain("19.255 is stored as 19.26");
+        (await ImportAsync(services, snapshot)).Warnings.Single().ShouldContain("19.25555 is stored as 19.2556");
 
         var second = await ImportAsync(services, snapshot);
         second.UpdateCount.ShouldBe(0);
         await using var check = services.CreateDbContext();
-        (await check.TaxGroups.SingleAsync()).TaxPercentage.ShouldBe(19.26m);
+        (await check.TaxGroups.SingleAsync()).TaxPercentage.ShouldBe(19.2556m);
     }
 
     private static async Task<ConfigSyncDiffResultDto> ImportAsync(ServiceTestFixture services, StoreConfigSnapshotDto snapshot)

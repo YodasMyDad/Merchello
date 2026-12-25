@@ -19,6 +19,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -163,6 +164,30 @@ public class CategoryPageTests
         var (chosen, _) = ShownRange(filtered, filtered.MinPrice!.Value, filtered.SliderMax);
         filtered.Products.TotalItems.ShouldBe(all.Values.Count(p => p >= chosen));
         filtered.Products.TotalItems.ShouldBeInRange(1, 4);
+    }
+
+    [Fact]
+    public async Task Slider_HomeTaxReplacedByTheDestinations_FollowsTheCards()
+    {
+        var collection = await SeedAsync((20m, 5, 120m));
+        var taxGroup = await _fixture.DbContext.TaxGroups.SingleAsync();
+        _fixture.DbContext.TaxGroupRates.Add(new TaxGroupRate { TaxGroupId = taxGroup.Id, CountryCode = "HU", TaxPercentage = 27m });
+        await _fixture.DbContext.SaveChangesAsync();
+        var context = Display(displayIncTax: true, catalogIncTax: true) with
+        {
+            TaxCountryCode = "HU",
+            CrossBorderHomeTaxCountryCode = "GB"
+        };
+
+        var page = await OpenAsync(collection, context);
+        var cards = await ShownPricesAsync(page.Products.Items, context);
+        cards.Values.Min().ShouldBe(127m);
+        ShownRange(page, page.SliderMin, page.SliderMax).Min.ShouldBe(127m);
+
+        var filtered = await OpenAsync(collection, context, minPrice: 122m);
+        var (chosen, _) = ShownRange(filtered, filtered.MinPrice!.Value, filtered.SliderMax);
+        filtered.Products.TotalItems.ShouldBe(cards.Values.Count(p => p >= chosen));
+        filtered.Products.TotalItems.ShouldBe(3);
     }
 
     [Fact]
@@ -448,7 +473,7 @@ public class CategoryPageTests
     private static (decimal Min, decimal Max) ShownRange(CategoryPageViewModel page, decimal min, decimal max)
     {
         var context = page.DisplayContext!;
-        var multiplier = context.GetCatalogPriceDisplayMultiplier(page.PriceFilterTaxRate, page.PriceFilterHasMixedTax);
+        var multiplier = context.GetCatalogPriceDisplayMultiplier(page.PriceFilterTaxRate, page.PriceFilterHasMixedTax, page.PriceFilterHomeTaxRate);
         return (
             Math.Round(min * multiplier, context.DecimalPlaces, MidpointRounding.AwayFromZero),
             Math.Round(max * multiplier, context.DecimalPlaces, MidpointRounding.AwayFromZero));

@@ -20,6 +20,7 @@ using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Protocols.UCP;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -447,7 +448,9 @@ public class BasketCalculationService(
             shippingPricesIncludeTax = parsedShippingPricesIncludeTaxOverride;
         }
 
-        var enableCrossBorderDynamicVat = effectiveSettings.EnableCrossBorderDynamicVat;
+        var enableCrossBorderDynamicVat = isTaxAsQuoted && quote?.ReplacesHomeTax is { } wasReplaced
+            ? wasReplaced
+            : effectiveSettings.ReplacesHomeTax(resolvedCountryCode);
         basket.PricesIncludeTax = pricesIncludeTax;
 
         var taxableLineItems = LineItemTaxCalculationExtensions.BuildDiscountedTaxableLineItems(
@@ -605,6 +608,8 @@ public class BasketCalculationService(
                 ApplyProviderLineResultsToLineItems(basket.LineItems, orchestrationResult.ProviderResult.LineResults);
             }
 
+            basket.LineItems.RecordReplacedHomeTaxRates(enableCrossBorderDynamicVat && !isTaxExempt, pricesIncludeTax, homeTaxRatesByGroup);
+
             // Keep centralized discount/subtotal/gross-VAT-stripping logic, while tax total is provider-authoritative.
             // Pass EnableCrossBorderDynamicVat=false so centralized TaxCalculationService never strips shipping VAT
             // when IsShippingTaxable is false (we handle dynamic VAT adjustments cleanly against provider totals below).
@@ -756,6 +761,8 @@ public class BasketCalculationService(
             : shippingTaxConfiguration.Mode == ShippingTaxMode.FixedRate
                 ? shippingTaxConfiguration.Rate
                 : null;
+
+        basket.LineItems.RecordReplacedHomeTaxRates(enableCrossBorderDynamicVat && !isTaxExempt, pricesIncludeTax, homeTaxRatesByGroup);
 
         // First calculate pre-fee totals so percentage payment fees compute against the exact payable total
         CalculateLineItemsResult CalculateWithoutFee(bool isDeliveryTaxable, decimal? deliveryTaxRate) =>

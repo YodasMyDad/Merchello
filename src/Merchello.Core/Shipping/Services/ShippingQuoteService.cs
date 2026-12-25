@@ -931,7 +931,7 @@ public class ShippingQuoteService(
             basket,
             storeCurrencyCode,
             _currencyService,
-            effectiveSettings.EnableCrossBorderDynamicVat,
+            effectiveSettings.ReplacesHomeTax(countryCode),
             homeTaxRatesByGroup);
 
         var request = new ShippingQuoteRequest

@@ -97,6 +97,35 @@ public class ExchangeRateCacheFreshnessTests : IClassFixture<ServiceTestFixture>
         _fetches["USD"].ShouldBe(0);
     }
 
+    [Fact]
+    public async Task GetSnapshot_GivesTheFetchTimeOfItsOwnBaseCurrency()
+    {
+        await CreateCache("USD").GetSnapshotAsync();
+        await CreateCache("EUR").GetSnapshotAsync();
+        await AgeAsync("USD", TimeSpan.FromMinutes(30));
+
+        var dollars = await CreateCache("USD").GetSnapshotAsync();
+        var euros = await CreateCache("EUR").GetSnapshotAsync();
+
+        dollars!.FetchedAtUtc!.Value.ShouldBe(DateTime.UtcNow.AddMinutes(-30), TimeSpan.FromMinutes(5));
+        euros!.FetchedAtUtc!.Value.ShouldBe(DateTime.UtcNow, TimeSpan.FromMinutes(5));
+    }
+
+    [Fact]
+    public async Task GetSnapshot_WithASharedFetchTimeFromAnEarlierVersion_GivesNoFetchTime()
+    {
+        await SaveRowAsync(JsonSerializer.Serialize(new
+        {
+            SnapshotsByBaseCurrency = new Dictionary<string, ExchangeRateSnapshot>
+            {
+                ["USD"] = CreateSnapshot("USD", 7m),
+                ["EUR"] = CreateSnapshot("EUR", 8m)
+            }
+        }));
+
+        (await CreateCache("EUR", isProviderDown: true).GetSnapshotAsync())!.FetchedAtUtc.ShouldBeNull();
+    }
+
     private ExchangeRateCache CreateCache(string storeCurrency, bool isProviderDown = false)
     {
         var provider = new Mock<IExchangeRateProvider>();

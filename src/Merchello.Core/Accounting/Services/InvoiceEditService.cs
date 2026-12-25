@@ -489,7 +489,7 @@ public partial class InvoiceEditService(
         var editPricesIncludeTax = invoice.PricesIncludeTax;
         var editShippingPricesIncludeTax = InvoiceTaxShippingHelper.ResolveInvoiceShippingPricesIncludeTax(invoice, effectiveSettings);
         var editRoundingMode = effectiveSettings.OrderRoundingMode;
-        var editDynamicVat = effectiveSettings.EnableCrossBorderDynamicVat;
+        var editDynamicVat = effectiveSettings.ReplacesHomeTax(invoice.ShippingAddress?.CountryCode);
         var editPaymentFee = PaymentFeeDiscountHelper.GetStoredFeeBeforeDiscount(invoice, allLineItems, shippingTotal);
         var editHomeRates = await ResolveHomeTaxRatesByGroupAsync(
             allLineItems, editPricesIncludeTax, editShippingPricesIncludeTax, effectiveSettings, cancellationToken);
@@ -1502,7 +1502,7 @@ public partial class InvoiceEditService(
             var previewPricesIncludeTax = invoice.PricesIncludeTax;
             var previewShippingPricesIncludeTax = InvoiceTaxShippingHelper.ResolveInvoiceShippingPricesIncludeTax(invoice, previewSettings);
             var previewRoundingMode = previewSettings.OrderRoundingMode;
-            var previewDynamicVat = previewSettings.EnableCrossBorderDynamicVat;
+            var previewDynamicVat = previewSettings.ReplacesHomeTax(invoice.ShippingAddress?.CountryCode);
             var previewTaxSource = previewSettings.TaxCalculationSource;
             var previewOriginAddress = await ResolveOriginTaxAddressAsync(
                 orders.FirstOrDefault(o => o.WarehouseId != Guid.Empty)?.WarehouseId ?? previewRuntime?.DefaultWarehouseId,
@@ -5111,7 +5111,7 @@ public partial class InvoiceEditService(
         var pricesIncludeTax = invoice.PricesIncludeTax;
         var shippingPricesIncludeTax = InvoiceTaxShippingHelper.ResolveInvoiceShippingPricesIncludeTax(invoice, effectiveSettings);
         var roundingMode = effectiveSettings.OrderRoundingMode;
-        var enableCrossBorderDynamicVat = effectiveSettings.EnableCrossBorderDynamicVat;
+        var enableCrossBorderDynamicVat = effectiveSettings.ReplacesHomeTax(invoice.ShippingAddress?.CountryCode);
         var rawOrderShippings = InvoiceTaxShippingHelper.ResolveRawOrderShippingCosts(orders);
         var shippingTotal = currencyService.Round(rawOrderShippings.Sum(), currencyCode);
         var taxableShippingTotal = (!isTaxExempt || shippingPricesIncludeTax) && shippingTotal > 0
@@ -5222,6 +5222,7 @@ public partial class InvoiceEditService(
                 ApplyProviderLineResultsToLineItems(allLineItems, orchestrationResult.ProviderResult.LineResults);
             }
 
+            allLineItems.RecordReplacedHomeTaxRates(enableCrossBorderDynamicVat && !isTaxExempt, pricesIncludeTax, homeTaxRatesByGroup);
             var baseResult = lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
             {
                 LineItems = allLineItems,
@@ -5378,6 +5379,7 @@ public partial class InvoiceEditService(
                 : null;
         }
 
+        allLineItems.RecordReplacedHomeTaxRates(enableCrossBorderDynamicVat && !isTaxExempt, pricesIncludeTax, homeTaxRatesByGroup);
         var calcResult = lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
         {
             LineItems = allLineItems,

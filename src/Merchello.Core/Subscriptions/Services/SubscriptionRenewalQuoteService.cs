@@ -10,6 +10,7 @@ using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -414,7 +415,7 @@ public class SubscriptionRenewalQuoteService(
                 : price;
         }
 
-        var stripsHomeTax = context.IsTaxExempt || context.Settings.EnableCrossBorderDynamicVat;
+        var stripsHomeTax = context.IsTaxExempt || context.Settings.ReplacesHomeTax(context.Address?.CountryCode);
         if (!stripsHomeTax)
         {
             return price with { TaxIncluded = taxRate > 0m };
@@ -422,8 +423,7 @@ public class SubscriptionRenewalQuoteService(
 
         var homeTaxRate = line.TaxGroupId is { } taxGroupId && taxGroupId != Guid.Empty && taxService != null
             ? await taxService.GetApplicableRateAsync(taxGroupId, GetHomeCountry(context.Settings), null, ct)
-            : 0m;
-        homeTaxRate = homeTaxRate > 0m ? homeTaxRate : taxRate;
+            : taxRate;
         price = price with { HomeTaxRate = homeTaxRate };
         if (context.IsTaxExempt)
         {
@@ -470,7 +470,7 @@ public class SubscriptionRenewalQuoteService(
         };
 
         decimal? homeTaxRate = null;
-        if (context.ShippingPricesIncludeTax && (context.IsTaxExempt || context.Settings.EnableCrossBorderDynamicVat))
+        if (context.ShippingPricesIncludeTax && (context.IsTaxExempt || context.Settings.ReplacesHomeTax(context.Address?.CountryCode)))
         {
             homeTaxRate = HomeShippingTaxRateHelper.ResolveHomeShippingTaxRate(
                 await taxProviderManager.GetShippingTaxConfigurationAsync(GetHomeCountry(context.Settings), null, ct));
@@ -496,7 +496,7 @@ public class SubscriptionRenewalQuoteService(
                 ShippingPricesIncludeTax = context.ShippingPricesIncludeTax,
                 IsShippingTaxable = isTaxable,
                 ShippingTaxRate = fixedTaxRate,
-                EnableCrossBorderDynamicVat = context.Settings.EnableCrossBorderDynamicVat,
+                EnableCrossBorderDynamicVat = context.Settings.ReplacesHomeTax(context.Address?.CountryCode),
                 HomeTaxRate = homeTaxRate,
                 IsTaxExempt = context.IsTaxExempt
             },

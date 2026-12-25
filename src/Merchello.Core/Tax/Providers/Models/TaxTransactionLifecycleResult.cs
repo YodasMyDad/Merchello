@@ -27,6 +27,12 @@ public class TaxTransactionLifecycleResult : IResult
     /// </summary>
     public string? ErrorMessage { get; init; }
 
+    /// <summary>
+    /// True when the provider certainly recorded nothing, for example because it answered that the request is not valid.
+    /// Leave it false after a timeout or a server error: Merchello then sends exactly the same request again.
+    /// </summary>
+    public bool IsRefused { get; init; }
+
     public static TaxTransactionLifecycleResult Succeeded(string? transactionId = null) => new()
     {
         Success = true,
@@ -45,5 +51,11 @@ public class TaxTransactionLifecycleResult : IResult
         Success = false,
         Skipped = false,
         ErrorMessage = errorMessage
+    };
+
+    public static TaxTransactionLifecycleResult Refused(string errorMessage) => new()
+    {
+        ErrorMessage = errorMessage,
+        IsRefused = true
     };
 }

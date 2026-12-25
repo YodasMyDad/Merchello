@@ -34,7 +34,7 @@
             <span>Price</span>
             @if (Model.IncludesTax)
             {
-                <span class="filter-section-note">inc. @Model.TaxRate.ToString("0.##")% tax</span>
+                <span class="filter-section-note">inc. @Model.TaxRate.ToString("0.####")% tax</span>
             }
             else if (Model.HasMixedTaxRates)
             {

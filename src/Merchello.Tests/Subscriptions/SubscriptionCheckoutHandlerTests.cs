@@ -250,6 +250,7 @@ public class SubscriptionCheckoutHandlerTests : IClassFixture<ServiceTestFixture
         var deInvoice = dataBuilder.CreateInvoice(deCustomer.Email, 119m, deCustomer);
         deInvoice.CurrencyCode = "GBP";
         deInvoice.PricesIncludeTax = true;
+        deInvoice.ShippingAddress.CountryCode = "DE";
         var deOrder = dataBuilder.CreateOrder(deInvoice, warehouse, shippingOption, OrderStatus.Pending);
         var deLine = dataBuilder.CreateLineItem(deOrder, product, quantity: 1, amount: 120m, taxRate: 19m);
         deLine.IsTaxable = true;
@@ -316,5 +317,60 @@ public class SubscriptionCheckoutHandlerTests : IClassFixture<ServiceTestFixture
 
         capturedParams[1].UnitAmount.ShouldBe(119.00m);
         capturedParams[1].TaxIncludedInRenewalAmount.ShouldBe(true);
+    }
+
+    [Fact]
+    public async Task HomeRateOfZero_RenewsAtThePriceWithTheDestinationTaxAdded()
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var taxGroup = builder.CreateTaxGroup("No VAT at home", 0m);
+        _fixture.DbContext.TaxGroupRates.Add(new TaxGroupRate { TaxGroupId = taxGroup.Id, CountryCode = "HU", TaxPercentage = 27m });
+        var warehouse = builder.CreateWarehouse("Main", "GB");
+        var product = builder.CreateProduct("Plan", builder.CreateProductRoot("Plan", taxGroup), price: 100m);
+        var customer = builder.CreateCustomer("hu-sub@example.com");
+        var invoice = builder.CreateInvoice(customer.Email, 127m, customer);
+        invoice.CurrencyCode = "GBP";
+        invoice.PricesIncludeTax = true;
+        invoice.ShippingAddress.CountryCode = "HU";
+        var order = builder.CreateOrder(invoice, warehouse, builder.CreateShippingOption("Standard", warehouse, fixedCost: 0m), OrderStatus.Pending);
+        var line = builder.CreateLineItem(order, product, quantity: 1, amount: 100m, taxRate: 27m);
+        line.TaxRate = 27m;
+        line.TaxGroupId = taxGroup.Id;
+        line.ExtendedData[Constants.ExtendedDataKeys.IsSubscription] = true;
+        await builder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        CreateSubscriptionParameters? created = null;
+        var subscriptions = new Mock<ISubscriptionService>();
+        subscriptions
+            .Setup(s => s.CreateSubscriptionAsync(It.IsAny<CreateSubscriptionParameters>(), It.IsAny<CancellationToken>()))
+            .Callback<CreateSubscriptionParameters, CancellationToken>((p, _) => created = p)
+            .ReturnsAsync(new CrudResult<Subscription> { ResultObject = new Subscription() });
+        var settings = Mock.Of<IMerchelloStoreSettingsService>(s =>
+            s.GetRuntimeSettingsAsync(It.IsAny<CancellationToken>()) == Task.FromResult(new MerchelloStoreRuntimeSettings
+            {
+                Merchello = new MerchelloSettings
+                {
+                    StoreCurrencyCode = "GBP",
+                    PricesIncludeTax = true,
+                    EnableCrossBorderDynamicVat = true,
+                    HomeTaxCountryCode = "GB",
+                    DefaultShippingCountry = "GB"
+                }
+            }));
+
+        await new SubscriptionCheckoutHandler(
+                _invoiceService,
+                subscriptions.Object,
+                _scopeProvider,
+                NullLogger<SubscriptionCheckoutHandler>.Instance,
+                currencyService: _currencyService,
+                taxService: _taxService,
+                storeSettingsService: settings)
+            .HandleAsync(
+                new PaymentCreatedNotification(new Payment { Id = Guid.NewGuid(), InvoiceId = invoice.Id, Amount = 127m, PaymentSuccess = true, PaymentProviderAlias = "stripe" }),
+                CancellationToken.None);
+
+        created.ShouldNotBeNull().UnitAmount.ShouldBe(127m);
     }
 }

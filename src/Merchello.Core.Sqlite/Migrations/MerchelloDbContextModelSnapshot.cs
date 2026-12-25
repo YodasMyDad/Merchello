@@ -535,7 +535,7 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<decimal>("TaxRate")
-                        .HasPrecision(5, 2)
+                        .HasPrecision(7, 4)
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
@@ -922,7 +922,7 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<decimal>("TaxPercentage")
-                        .HasPrecision(5, 2)
+                        .HasPrecision(7, 4)
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
@@ -956,7 +956,7 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<decimal>("TaxPercentage")
-                        .HasPrecision(5, 2)
+                        .HasPrecision(7, 4)
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");

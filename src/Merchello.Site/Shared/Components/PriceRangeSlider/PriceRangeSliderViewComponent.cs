@@ -14,7 +14,8 @@ public class PriceRangeSliderViewComponent(IStorefrontContextService storefrontC
         decimal? selectedMax,
         decimal taxRate = 0m,
         bool hasMixedTaxRates = false,
-        StorefrontDisplayContext? displayContext = null)
+        StorefrontDisplayContext? displayContext = null,
+        decimal? homeTaxRate = null)
     {
         var resolvedContext = displayContext ?? await storefrontContext.GetDisplayContextAsync();
 
@@ -31,7 +32,7 @@ public class PriceRangeSliderViewComponent(IStorefrontContextService storefrontC
         };
 
         var includesTax = resolvedContext.DisplayPricesIncTax && !hasMixedTaxRates && taxRate > 0;
-        var displayMultiplier = resolvedContext.GetCatalogPriceDisplayMultiplier(taxRate, hasMixedTaxRates);
+        var displayMultiplier = resolvedContext.GetCatalogPriceDisplayMultiplier(taxRate, hasMixedTaxRates, homeTaxRate);
 
         var displayRangeMin = Math.Round(normalizedMin * displayMultiplier, resolvedContext.DecimalPlaces, MidpointRounding.AwayFromZero);
         var displayRangeMax = Math.Round(normalizedMax * displayMultiplier, resolvedContext.DecimalPlaces, MidpointRounding.AwayFromZero);

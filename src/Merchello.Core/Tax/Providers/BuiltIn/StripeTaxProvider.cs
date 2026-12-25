@@ -576,7 +576,7 @@ public class StripeTaxProvider(
         catch (StripeException ex)
         {
             var errorMessage = ex.StripeError?.Message ?? ex.Message;
-            return TaxTransactionLifecycleResult.Failed($"Stripe Tax transaction recording failed: {errorMessage}");
+            return ToLifecycleFailure(ex, $"Stripe Tax transaction recording failed: {errorMessage}");
         }
         catch (Exception ex)
         {
@@ -635,7 +635,7 @@ public class StripeTaxProvider(
         catch (StripeException ex)
         {
             var errorMessage = ex.StripeError?.Message ?? ex.Message;
-            return TaxTransactionLifecycleResult.Failed($"Stripe Tax transaction void/reversal failed: {errorMessage}");
+            return ToLifecycleFailure(ex, $"Stripe Tax transaction void/reversal failed: {errorMessage}");
         }
         catch (Exception ex)
         {
@@ -714,13 +714,22 @@ public class StripeTaxProvider(
         catch (StripeException ex)
         {
             var errorMessage = ex.StripeError?.Message ?? ex.Message;
-            return TaxTransactionLifecycleResult.Failed($"Stripe Tax reversal failed: {errorMessage}");
+            return ToLifecycleFailure(ex, $"Stripe Tax reversal failed: {errorMessage}");
         }
         catch (Exception ex)
         {
             return TaxTransactionLifecycleResult.Failed($"Stripe Tax reversal failed: {ex.Message}");
         }
     }
+
+    /// <summary>
+    /// Stripe refuses a request with a 4xx status. An idempotency error tells that there was an earlier request, not what
+    /// became of it.
+    /// </summary>
+    internal static TaxTransactionLifecycleResult ToLifecycleFailure(StripeException ex, string errorMessage) =>
+        TaxProviderHttpStatus.IsRefusal(ex.HttpStatusCode) && ex.StripeError?.Type != "idempotency_error"
+            ? TaxTransactionLifecycleResult.Refused(errorMessage)
+            : TaxTransactionLifecycleResult.Failed(errorMessage);
 
     /// <summary>
     /// Converts a decimal amount to Stripe's smallest currency unit, honoring Stripe-specific

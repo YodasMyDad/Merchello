@@ -35,7 +35,8 @@
     {
         priceMultiplier = vm.DisplayContext.GetCatalogPriceDisplayMultiplier(
             vm.PriceFilterTaxRate,
-            vm.PriceFilterHasMixedTax);
+            vm.PriceFilterHasMixedTax,
+            vm.PriceFilterHomeTaxRate);
     }
 
     string FormatChipPrice(decimal storePrice)
@@ -128,7 +129,8 @@
                                         selectedMax = vm.MaxPrice,
                                         taxRate = vm.PriceFilterTaxRate,
                                         hasMixedTaxRates = vm.PriceFilterHasMixedTax,
-                                        displayContext = vm.DisplayContext
+                                        displayContext = vm.DisplayContext,
+                                        homeTaxRate = vm.PriceFilterHomeTaxRate
                                     })
                                 }
 

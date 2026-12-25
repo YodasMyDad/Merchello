@@ -269,7 +269,7 @@ internal static class ShippingGroupMetricsHelper
             return (strippedNet, 0m);
         }
 
-        if (enableCrossBorderDynamicVat && homeRate > 0m && homeRate != destRate)
+        if (enableCrossBorderDynamicVat && homeRate != destRate)
         {
             var baseNet = RoundCurrency(roundedGross / (1m + (homeRate / 100m)), storeCurrencyCode, currencyService);
             var dynamicTax = destRate > 0m

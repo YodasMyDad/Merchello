@@ -9,6 +9,7 @@ using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.ProductFeeds.Services.Interfaces;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Helpers;
@@ -195,7 +196,7 @@ internal sealed class ProductFeedCatalogPipeline(
             ? await marketService.ResolveMarketForCountryAsync(feed.CountryCode, cancellationToken)
             : null;
         var shippingPricesIncludeTax = market?.ShippingPricesIncludeTax ?? effectiveMerchello.ShippingPricesIncludeTax;
-        var enableCrossBorderDynamicVat = effectiveMerchello.EnableCrossBorderDynamicVat;
+        var enableCrossBorderDynamicVat = effectiveMerchello.GetCrossBorderHomeTaxCountryCode() != null;
         var homeTaxCountryCode = !string.IsNullOrWhiteSpace(effectiveMerchello.HomeTaxCountryCode)
             ? effectiveMerchello.HomeTaxCountryCode.Trim().ToUpperInvariant()
             : (!string.IsNullOrWhiteSpace(effectiveMerchello.DefaultShippingCountry)

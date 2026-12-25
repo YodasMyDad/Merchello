@@ -5,7 +5,7 @@ import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
-import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
+import { formatCurrency, formatNumber, formatTaxRate } from "@shared/utils/formatting.js";
 import type { TaxGroupDto } from "@tax/types/tax.types.js";
 import type { WarehouseListDto } from "@warehouses/types/warehouses.types.js";
 import {
@@ -1665,7 +1665,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                             ${localizeTerm(this, "merchelloImportExport_autoDefaultTaxGroupOption", "Auto (Store default tax group)")}
                           </option>
                           ${this._taxGroups.map(
-                            (tg) => html`<option value=${tg.id} ?selected=${opts.defaultTaxGroupId === tg.id}>${tg.name} (${formatNumber(tg.taxPercentage, 1)}%)</option>`
+                            (tg) => html`<option value=${tg.id} ?selected=${opts.defaultTaxGroupId === tg.id}>${tg.name} (${formatTaxRate(tg.taxPercentage, 1)}%)</option>`
                           )}
                         </select>
                       </div>
@@ -2144,7 +2144,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                             <uui-table-row>
                               <uui-table-cell>${p.sku}</uui-table-cell>
                               <uui-table-cell>${formatCurrency(p.sourcePrice)}</uui-table-cell>
-                              <uui-table-cell>${formatNumber(p.taxRatePercent, 1)}%</uui-table-cell>
+                              <uui-table-cell>${formatTaxRate(p.taxRatePercent, 1)}%</uui-table-cell>
                               <uui-table-cell><strong>${formatCurrency(p.storedNetPrice)}</strong></uui-table-cell>
                             </uui-table-row>
                           `

@@ -558,7 +558,7 @@ public class TaxJarTaxProvider(
 
         if (string.IsNullOrWhiteSpace(request.ShippingAddress?.CountryCode))
         {
-            return TaxTransactionLifecycleResult.Failed("Shipping address country code is required to report an order transaction to TaxJar.");
+            return TaxTransactionLifecycleResult.Refused("Shipping address country code is required to report an order transaction to TaxJar.");
         }
 
         var transactionId = FormatTaxJarTransactionId(NullIfWhiteSpace(request.TransactionId) ?? request.InvoiceNumber);
@@ -572,7 +572,7 @@ public class TaxJarTaxProvider(
         if (!fxSuccess)
         {
             _logger?.LogWarning("TaxJar order reporting aborted for {CurrencyCode}: {Error}", currencyCode, fxError);
-            return TaxTransactionLifecycleResult.Failed(fxError!);
+            return TaxTransactionLifecycleResult.Refused(fxError!);
         }
 
         var origin = ResolveOriginAddress(config, request.OriginAddress);
@@ -665,7 +665,7 @@ public class TaxJarTaxProvider(
 
             if (!response.IsSuccessStatusCode)
             {
-                return TaxTransactionLifecycleResult.Failed(FormatErrorMessage(response, responseBody));
+                return ToLifecycleFailure(response, responseBody);
             }
 
             var created = JsonSerializer.Deserialize<TaxJarOrderTransactionResponse>(responseBody, JsonOptions);
@@ -714,7 +714,7 @@ public class TaxJarTaxProvider(
             }
 
             var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
-            return TaxTransactionLifecycleResult.Failed(FormatErrorMessage(response, responseBody));
+            return ToLifecycleFailure(response, responseBody);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -752,7 +752,7 @@ public class TaxJarTaxProvider(
         if (!fxSuccess)
         {
             _logger?.LogWarning("TaxJar refund reporting aborted for {CurrencyCode}: {Error}", currencyCode, fxError);
-            return TaxTransactionLifecycleResult.Failed(fxError!);
+            return TaxTransactionLifecycleResult.Refused(fxError!);
         }
 
         var origin = ResolveOriginAddress(config, request.OriginAddress);
@@ -804,7 +804,7 @@ public class TaxJarTaxProvider(
 
             if (!response.IsSuccessStatusCode)
             {
-                return TaxTransactionLifecycleResult.Failed(FormatErrorMessage(response, responseBody));
+                return ToLifecycleFailure(response, responseBody);
             }
 
             var created = JsonSerializer.Deserialize<TaxJarRefundTransactionResponse>(responseBody, JsonOptions);
@@ -818,6 +818,14 @@ public class TaxJarTaxProvider(
         {
             return TaxTransactionLifecycleResult.Failed($"TaxJar refund reporting failed: {ex.Message}");
         }
+    }
+
+    private static TaxTransactionLifecycleResult ToLifecycleFailure(HttpResponseMessage response, string responseBody)
+    {
+        var errorMessage = FormatErrorMessage(response, responseBody);
+        return TaxProviderHttpStatus.IsRefusal(response.StatusCode)
+            ? TaxTransactionLifecycleResult.Refused(errorMessage)
+            : TaxTransactionLifecycleResult.Failed(errorMessage);
     }
 
     private async Task EnrichWithNexusRegionsAsync(

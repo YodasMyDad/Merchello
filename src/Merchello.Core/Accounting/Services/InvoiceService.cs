@@ -1498,7 +1498,7 @@ public class InvoiceService(
                         products,
                         storeCurrency,
                         currencyService,
-                        effectiveShippingSettings.EnableCrossBorderDynamicVat,
+                        effectiveShippingSettings.ReplacesHomeTax(checkoutSession.ShippingAddress.CountryCode),
                         shippingHomeTaxRatesByGroup);
                     var resolvedShippingCost = CalculateShippingCost(
                         shippingOption,
@@ -6076,7 +6076,9 @@ public class InvoiceService(
         invoice.AlignPricesIncludeTax(allLineItems, currencyService);
         var pricesIncludeTax = invoice.PricesIncludeTax;
         var shippingPricesIncludeTax = ResolveInvoiceShippingPricesIncludeTax(invoice, effectiveSettings);
-        var enableCrossBorderDynamicVat = effectiveSettings.EnableCrossBorderDynamicVat;
+        var enableCrossBorderDynamicVat = isTaxAsQuoted && quote?.ReplacesHomeTax is { } wasReplaced
+            ? wasReplaced
+            : effectiveSettings.ReplacesHomeTax(countryCode);
 
         var taxableLineItems = LineItemTaxCalculationExtensions.BuildDiscountedTaxableLineItems(
             allLineItems,
@@ -6189,6 +6191,7 @@ public class InvoiceService(
                 ApplyProviderLineResultsToLineItems(allLineItems, orchestrationResult.ProviderResult.LineResults);
             }
 
+            allLineItems.RecordReplacedHomeTaxRates(enableCrossBorderDynamicVat && !isTaxExempt, pricesIncludeTax, homeTaxRatesByGroup);
             var baseResult = lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
             {
                 LineItems = allLineItems,
@@ -6351,6 +6354,7 @@ public class InvoiceService(
                 : null;
         }
 
+        allLineItems.RecordReplacedHomeTaxRates(enableCrossBorderDynamicVat && !isTaxExempt, pricesIncludeTax, homeTaxRatesByGroup);
         CalculateLineItemsResult Calculate(List<LineItem> lineItems, bool isDeliveryTaxable, decimal? deliveryTaxRate) =>
             lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
             {
