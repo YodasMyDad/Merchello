@@ -58,6 +58,8 @@ public class UcpWebhookDeliveryService(
     private const int BatchSize = 100;
     private const int MaxErrorMessageLength = 2_000;
 
+    private const string InvoiceType = "Invoice";
+
     private readonly WebhookSettings _webhookSettings = webhookSettings.Value;
 
     /// <inheritdoc />
@@ -79,54 +81,23 @@ public class UcpWebhookDeliveryService(
         DateTime? readAtPosition = null,
         CancellationToken ct = default)
     {
-        var isStored = false;
-        List<WaitingUcpEvent> waiting = [];
-        await TransientDatabaseRetry.ExecuteAsync(async () =>
+        bool isStored;
+        List<WaitingUcpEvent> waiting;
+        try
         {
-            using var scope = efCoreScopeProvider.CreateScope();
-            isStored = await scope.ExecuteWriteWithContextAsync(async db =>
-            {
-                await LockEventsOfOrderAsync(db, invoice.Id, ct);
-
-                // An earlier try can have been stored although it reported an error.
-                if (await db.OutboundDeliveries.AnyAsync(d => d.Id == deliveryId, ct))
-                {
-                    return true;
-                }
-
-                var lastPosition = await GetPositionAsync(db, invoice.Id, ct);
-                if (lastPosition > readAtPosition)
-                {
-                    return false;
-                }
-
-                waiting = await GetWaitingAsync(EventsOfOrder(db, invoice.Id), ct);
-
-                // The clock of this server can be behind the server that stored the last event.
-                var now = DateTime.UtcNow;
-                db.OutboundDeliveries.Add(new OutboundDelivery
-                {
-                    Id = deliveryId,
-                    StoreId = invoice.StoreId ?? storeContext?.GetStampStoreId(),
-                    DeliveryType = OutboundDeliveryType.UcpWebhook,
-                    ConfigurationId = Guid.Empty,
-                    Topic = eventType,
-                    EntityId = invoice.Id,
-                    EntityType = "Invoice",
-                    TargetUrl = targetUrl,
-                    RequestBody = payload,
-                    Status = OutboundDeliveryStatus.Pending,
-                    AttemptNumber = 0,
-                    DateCreated = lastPosition >= now ? lastPosition.AddTicks(1) : now
-                });
-
-                // The insert comes last. Reading after it would make this transaction wait for others that wait for it.
-                await db.SaveChangesAsync(ct);
-                return true;
-            });
-            scope.Complete();
-        }, logger, $"Storing UCP webhook {deliveryId}", ct);
-
+            (isStored, waiting) = await StoreAsync(deliveryId, invoice, eventType, targetUrl, payload, readAtPosition, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && !HostedServiceRuntimeGate.IsTransientSqliteLockException(ex))
+        {
+            // Usually other servers that store events of this order for longer than we may hold up the caller.
+            await new UcpKeptEvents(efCoreScopeProvider, storeContext, logger).KeepAsync(
+                deliveryId,
+                new UcpEventSource(eventType, InvoiceId: invoice.Id),
+                invoice.StoreId ?? storeContext?.GetStampStoreId(),
+                ct);
+            logger.LogWarning(ex, "UCP webhook {DeliveryId} for order {InvoiceId} is kept; the background job adds its content and sends it", deliveryId, invoice.Id);
+            return true;
+        }
         if (!isStored)
         {
             return false;
@@ -153,6 +124,67 @@ public class UcpWebhookDeliveryService(
         }
 
         return true;
+    }
+
+    private async Task<(bool IsStored, List<WaitingUcpEvent> Waiting)> StoreAsync(
+        Guid deliveryId,
+        Invoice invoice,
+        string eventType,
+        string targetUrl,
+        string payload,
+        DateTime? readAtPosition,
+        CancellationToken ct)
+    {
+        var isStored = false;
+        List<WaitingUcpEvent> waiting = [];
+        await TransientDatabaseRetry.ExecuteAsync(async () =>
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            isStored = await scope.ExecuteWriteWithContextAsync(async db =>
+            {
+                // An earlier try can have been stored although it reported an error, or without its content. Nobody else uses
+                // this ID, so a new event is looked for before the lock, and other events of the order do not wait for that.
+                await LimitWaitForLocksAsync(db, ct);
+                var isKnown = await db.OutboundDeliveries.AnyAsync(d => d.Id == deliveryId, ct);
+                await LockEventsOfOrderAsync(db, invoice.Id, ct);
+
+                // The jobs of two servers can complete the same event.
+                var earlierTry = isKnown ? await db.OutboundDeliveries.FirstOrDefaultAsync(d => d.Id == deliveryId, ct) : null;
+                if (earlierTry?.EntityType == InvoiceType)
+                {
+                    return true;
+                }
+
+                var lastPosition = await GetPositionAsync(db, invoice.Id, ct);
+                if (lastPosition > readAtPosition)
+                {
+                    return false;
+                }
+
+                waiting = await GetWaitingAsync(EventsOfOrder(db, invoice.Id), ct);
+
+                // The clock of this server can be behind the server that stored the last event.
+                var now = DateTime.UtcNow;
+                var delivery = earlierTry ?? db.OutboundDeliveries.Add(new OutboundDelivery { Id = deliveryId }).Entity;
+                delivery.StoreId = invoice.StoreId ?? storeContext?.GetStampStoreId();
+                delivery.DeliveryType = OutboundDeliveryType.UcpWebhook;
+                delivery.ConfigurationId = Guid.Empty;
+                delivery.Topic = eventType;
+                delivery.EntityId = invoice.Id;
+                delivery.EntityType = InvoiceType;
+                delivery.TargetUrl = targetUrl;
+                delivery.RequestBody = payload;
+                delivery.Status = OutboundDeliveryStatus.Pending;
+                delivery.AttemptNumber = 0;
+                delivery.DateCreated = lastPosition >= now ? lastPosition.AddTicks(1) : now;
+
+                // The write comes last. Reading after it would make this transaction wait for others that wait for it.
+                await db.SaveChangesAsync(ct);
+                return true;
+            });
+            scope.Complete();
+        }, logger, $"Storing UCP webhook {deliveryId}", ct);
+        return (isStored, waiting);
     }
 
     /// <inheritdoc />
@@ -262,14 +294,23 @@ public class UcpWebhookDeliveryService(
     {
         if (OrderRowLock.IsSqlServer(db))
         {
-            // Also limits the wait of the insert. The connection pool resets it.
-            await db.Database.ExecuteSqlRawAsync("SET LOCK_TIMEOUT 5000", ct);
             await db.Database.ExecuteSqlAsync(
                 $"""
                 DECLARE @result int, @resource nvarchar(255) = {$"merchello:ucp-events:{invoiceId:N}"};
                 EXEC @result = sp_getapplock @Resource = @resource, @LockMode = 'Exclusive', @LockOwner = 'Transaction';
                 IF @result < 0 THROW 51000, 'Another server is still storing an event of this order.', 1;
                 """, ct);
+        }
+    }
+
+    /// <summary>
+    /// Limits every wait of the transaction that follows, the insert too. The connection pool resets it.
+    /// </summary>
+    private static async Task LimitWaitForLocksAsync(MerchelloDbContext db, CancellationToken ct)
+    {
+        if (OrderRowLock.IsSqlServer(db))
+        {
+            await db.Database.ExecuteSqlRawAsync("SET LOCK_TIMEOUT 5000", ct);
         }
     }
 
@@ -307,7 +348,7 @@ public class UcpWebhookDeliveryService(
             waiting = await scope.ExecuteWithContextAsync(async db => await GetWaitingAsync(
                 OutboundDeliveryRows.NotBeingWritten(db)
                     .ApplyStoreScope(storeContext, d => d.StoreId)
-                    .Where(d => d.DeliveryType == OutboundDeliveryType.UcpWebhook), ct));
+                    .Where(d => d.DeliveryType == OutboundDeliveryType.UcpWebhook && d.EntityType == InvoiceType), ct));
             scope.Complete();
         }, logger, "Finding UCP webhooks to send", ct);
         return waiting;
@@ -415,6 +456,7 @@ public class UcpWebhookDeliveryService(
                 var stored = await db.OutboundDeliveries
                     .Where(d => d.Id == deliveryId &&
                                 d.DeliveryType == OutboundDeliveryType.UcpWebhook &&
+                                d.EntityType == InvoiceType &&
                                 (d.Status == OutboundDeliveryStatus.Pending ||
                                  (d.Status == OutboundDeliveryStatus.Retrying && d.NextRetryUtc <= now)))
                     .Select(d => new { d.EntityId, d.DateCreated, d.Status, d.AttemptNumber })

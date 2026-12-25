@@ -290,6 +290,8 @@ public static class Constants
 
         // Payment lifecycle & invoice expiration markers
         public const string NotificationsPublished = "NotificationsPublished";
+        /// <summary>The payment method took the order without a payment, as a purchase order. A number alone says nothing: it is saved before.</summary>
+        public const string AcceptedWithoutPayment = "AcceptedWithoutPayment";
 
         /// <summary>
         /// The invoice was fully paid, and a change to the order then raised its total.

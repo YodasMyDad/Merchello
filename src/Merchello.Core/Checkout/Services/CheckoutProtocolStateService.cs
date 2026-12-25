@@ -11,6 +11,7 @@ using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Protocols;
 using Merchello.Core.Protocols.Models;
+using Merchello.Core.Protocols.UCP;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Helpers;
@@ -36,7 +37,9 @@ public class CheckoutProtocolStateService(
     ICurrencyService currencyService,
     IOptions<MerchelloSettings> settings,
     ILogger<CheckoutProtocolStateService> logger,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : ICheckoutProtocolStateService
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IPresentmentTotalsService? presentmentTotalsService = null,
+    IBasketCalculationService? basketCalculationService = null) : ICheckoutProtocolStateService
 {
     private readonly MerchelloSettings _settings = settings.Value;
 
@@ -106,22 +109,23 @@ public class CheckoutProtocolStateService(
         var requestedCurrencyCode = string.IsNullOrWhiteSpace(basket.Currency)
             ? effectiveStoreCurrency
             : basket.Currency.Trim().ToUpperInvariant();
-        var (currencyCode, displayRate) = await ResolveDisplayRateAsync(requestedCurrencyCode, effectiveStoreCurrency, cancellationToken);
+        var (currencyCode, pricingRate) = await ResolvePricingRateAsync(requestedCurrencyCode, effectiveStoreCurrency, cancellationToken);
 
         var effectivePricesIncludeTax = basket.GetPricesIncludeTax(effectiveSettings.PricesIncludeTax);
-        var lineItems = MapLineItems(basket, currencyCode, effectiveStoreCurrency, displayRate, effectivePricesIncludeTax);
+        var lineItems = MapLineItems(basket, currencyCode, effectiveStoreCurrency, pricingRate, effectivePricesIncludeTax);
         var effectiveShippingPricesIncludeTax = InvoiceTaxShippingHelper.ResolveBasketShippingPricesIncludeTax(
             basket,
             effectiveSettings);
         var totals = MapTotals(
             basket,
+            await CalculateTotalsAsync(basket, session, orderGroups, currencyCode, effectiveStoreCurrency, pricingRate, cancellationToken),
             lineItems,
             currencyCode,
             effectiveStoreCurrency,
-            displayRate,
+            pricingRate,
             effectivePricesIncludeTax,
             effectiveShippingPricesIncludeTax);
-        var discounts = MapDiscounts(basket, currencyCode, effectiveStoreCurrency, displayRate, effectivePricesIncludeTax);
+        var discounts = MapDiscounts(basket, currencyCode, effectiveStoreCurrency, pricingRate, effectivePricesIncludeTax);
 
         var isTerminal = status is ProtocolSessionStatuses.Completed or ProtocolSessionStatuses.Canceled;
         var storePathPrefix = StoreUrlHelper.ExtractPathPrefix(effectiveSettings.Store?.WebsiteUrl);
@@ -139,7 +143,7 @@ public class CheckoutProtocolStateService(
             ShippingAddress = MapAddress(basket.ShippingAddress),
             ShippingSameAsBilling = session.ShippingSameAsBilling,
             Discounts = discounts,
-            Fulfillment = MapFulfillment(basket, orderGroups, session, currencyCode, effectiveStoreCurrency, displayRate),
+            Fulfillment = MapFulfillment(basket, orderGroups, session, currencyCode, effectiveStoreCurrency, pricingRate),
             Totals = totals,
             Messages = messages,
             ContinueUrl = isTerminal ? null : $"{storePathPrefix}/checkout/{basketId}",
@@ -243,7 +247,7 @@ public class CheckoutProtocolStateService(
         Basket basket,
         string currencyCode,
         string storeCurrencyCode,
-        decimal displayRate,
+        decimal pricingRate,
         bool pricesIncludeTax)
     {
         var linkedDiscountsByLineItemId = CalculateLinkedDiscountsByLineItemId(basket, pricesIncludeTax);
@@ -254,10 +258,12 @@ public class CheckoutProtocolStateService(
             {
                 var unitDisplayAmount = li.PresentmentUnitPriceOverride.HasValue
                     ? currencyService.Round(li.ToContainerAmount(li.PresentmentUnitPriceOverride.Value, pricesIncludeTax), currencyCode)
-                    : ConvertAmountForDisplay(li.ToContainerAmount(li.Amount, pricesIncludeTax), currencyCode, storeCurrencyCode, displayRate);
-                var lineGrossDisplayAmount = li.PresentmentUnitPriceOverride.HasValue
-                    ? currencyService.Round(li.ToContainerAmount(li.PresentmentUnitPriceOverride.Value * li.Quantity, pricesIncludeTax), currencyCode)
-                    : ConvertAmountForDisplay(li.ToContainerAmount(li.Amount * li.Quantity, pricesIncludeTax), currencyCode, storeCurrencyCode, displayRate);
+                    : ConvertAmountForDisplay(li.ToContainerAmount(li.Amount, pricesIncludeTax), currencyCode, storeCurrencyCode, pricingRate);
+                // An invoice converts the price of one and multiplies it, so the lines add up to its subtotal
+                var lineGrossDisplayAmount = li.PresentmentUnitPriceOverride.HasValue ||
+                                             !string.Equals(currencyCode, storeCurrencyCode, StringComparison.OrdinalIgnoreCase)
+                    ? currencyService.Round(unitDisplayAmount * li.Quantity, currencyCode)
+                    : li.ToContainerAmount(li.Amount * li.Quantity, pricesIncludeTax);
                 var lineDiscount = linkedDiscountsByLineItemId.GetValueOrDefault(li.Id) * li.GetDestinationTaxFactor();
 
                 // The totals hold the destination's tax, so the lines do too
@@ -266,7 +272,7 @@ public class CheckoutProtocolStateService(
 
                 var unitPriceMinor = ToMinorUnits(unitDisplayAmount, currencyCode);
                 var subtotalMinor = ToMinorUnits(lineGrossDisplayAmount, currencyCode);
-                var discountMinor = ToMinorUnits(ConvertAmountForDisplay(lineDiscount, currencyCode, storeCurrencyCode, displayRate), currencyCode);
+                var discountMinor = ToMinorUnits(ConvertAmountForDisplay(lineDiscount, currencyCode, storeCurrencyCode, pricingRate), currencyCode);
                 var finalTotalMinor = Math.Max(0L, subtotalMinor - discountMinor);
 
                 return new CheckoutLineItemState
@@ -408,7 +414,7 @@ public class CheckoutProtocolStateService(
         Basket basket,
         string currencyCode,
         string storeCurrencyCode,
-        decimal displayRate,
+        decimal pricingRate,
         bool pricesIncludeTax)
     {
         var productItems = basket.LineItems
@@ -452,7 +458,7 @@ public class CheckoutProtocolStateService(
                 totalStoreAmount += resolvedStoreAmount;
 
                 var allocMinor = ToMinorUnits(
-                    Math.Abs(ConvertAmountForDisplay(resolvedStoreAmount, currencyCode, storeCurrencyCode, displayRate)),
+                    Math.Abs(ConvertAmountForDisplay(resolvedStoreAmount, currencyCode, storeCurrencyCode, pricingRate)),
                     currencyCode);
 
                 if (allocMinor <= 0)
@@ -490,7 +496,7 @@ public class CheckoutProtocolStateService(
             }
 
             var totalMinor = ToMinorUnits(
-                Math.Abs(ConvertAmountForDisplay(totalStoreAmount, currencyCode, storeCurrencyCode, displayRate)),
+                Math.Abs(ConvertAmountForDisplay(totalStoreAmount, currencyCode, storeCurrencyCode, pricingRate)),
                 currencyCode);
 
             // Enforce UCP invariant: sum(allocations[].amount) == applied.amount
@@ -567,8 +573,11 @@ public class CheckoutProtocolStateService(
         CheckoutSession? session,
         string currency,
         string storeCurrencyCode,
-        decimal displayRate)
+        decimal pricingRate)
     {
+        // Abroad and without tax, a delivery price with home tax in it costs something else than the shop entered
+        var enteredShipping = PresentmentTotalsService.GetStoreShipping(basket).Shipping;
+        var shippingFactor = enteredShipping > 0m && basket.Shipping > 0m ? basket.Shipping / enteredShipping : 1m;
         var hasShippingAddress = !string.IsNullOrWhiteSpace(basket.ShippingAddress.CountryCode);
         if ((orderGroups?.Groups == null || orderGroups.Groups.Count == 0) && !hasShippingAddress)
         {
@@ -621,7 +630,7 @@ public class CheckoutProtocolStateService(
                             OptionId = opt.SelectionKey,
                             Title = opt.Name,
                             Description = opt.DeliveryTimeDescription,
-                            Amount = ToMinorUnits(ConvertAmountForDisplay(opt.Cost, currency, storeCurrencyCode, displayRate), currency),
+                            Amount = ToMinorUnits(ConvertAmountForDisplay(opt.Cost * shippingFactor, currency, storeCurrencyCode, pricingRate), currency),
                             Currency = currency,
                             EstimatedDeliveryDays = opt.DaysTo > 0 ? opt.DaysTo : null
                         }).ToList()
@@ -631,37 +640,112 @@ public class CheckoutProtocolStateService(
         };
     }
 
+    /// <summary>
+    /// What the shopper pays, as the invoice will say it. The tax and the rounding of an invoice are worked out in the
+    /// currency of the shopper, so amounts in the store currency must not simply be converted.
+    /// </summary>
+    private async Task<PresentmentTotals> CalculateTotalsAsync(
+        Basket basket,
+        CheckoutSession session,
+        OrderGroupingResult? orderGroups,
+        string currency,
+        string storeCurrency,
+        decimal pricingRate,
+        CancellationToken ct)
+    {
+        if (!string.Equals(currency, storeCurrency, StringComparison.OrdinalIgnoreCase) &&
+            presentmentTotalsService != null)
+        {
+            var (shipping, taxableShipping) = PresentmentTotalsService.GetStoreShipping(basket);
+            return await presentmentTotalsService.CalculateAsync(
+                new PresentmentTotalsParameters
+                {
+                    Basket = basket,
+                    ShippingAmount = shipping,
+                    TaxableShippingAmount = taxableShipping,
+                    ShippingCountryCode = basket.ShippingAddress.CountryCode,
+                    ShippingRegionCode = basket.ShippingAddress.CountyState?.RegionCode,
+                    PresentmentCurrency = currency,
+                    StoreCurrency = storeCurrency,
+                    PricingRate = pricingRate,
+                    OrderShipping = await GetOrderShippingAsync(orderGroups, session, ct)
+                },
+                ct);
+        }
+
+        decimal Convert(decimal amount) => ConvertAmountForDisplay(amount, currency, storeCurrency, pricingRate);
+        var shown = Convert(basket.Shipping);
+        return new PresentmentTotals(Convert(basket.SubTotal), Convert(basket.Discount), shown, shown, 0m, Convert(basket.Tax), Convert(basket.Total),
+            Convert(basket.ResolveAdjustmentsAfterTax()));
+    }
+
+    private async Task<List<OrderShippingAmount>?> GetOrderShippingAsync(
+        OrderGroupingResult? orderGroups,
+        CheckoutSession session,
+        CancellationToken ct)
+    {
+        if (basketCalculationService == null || orderGroups is not { Success: true, Groups.Count: > 1 })
+        {
+            return null;
+        }
+
+        var providerRatesIncludeTax = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        List<OrderShippingAmount> amounts = [];
+        foreach (var group in orderGroups.Groups)
+        {
+            var key = session.SelectedShippingOptions.GetValueOrDefault(group.GroupId) ?? group.SelectedShippingOptionId;
+            if (group.AvailableShippingOptions.FirstOrDefault(o => string.Equals(o.SelectionKey, key, StringComparison.OrdinalIgnoreCase))
+                is { Cost: > 0m } selected)
+            {
+                amounts.Add(new OrderShippingAmount(
+                    selected.Cost,
+                    IsTaxable: !await basketCalculationService.DoesShippingProviderIncludeTaxAsync(selected.ProviderKey, providerRatesIncludeTax, ct)));
+            }
+        }
+
+        return amounts;
+    }
+
     private CheckoutTotalsState MapTotals(
         Basket basket,
+        PresentmentTotals totals,
         IReadOnlyList<CheckoutLineItemState> mappedLineItems,
         string currency,
         string storeCurrencyCode,
-        decimal displayRate,
+        decimal pricingRate,
         bool pricesIncludeTax,
         bool shippingPricesIncludeTax)
     {
-        var hasPresentmentOverrides = basket.LineItems.Any(li =>
-            li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon &&
-            li.PresentmentUnitPriceOverride.HasValue);
-        var subtotalMinor = hasPresentmentOverrides
-            ? mappedLineItems.Sum(li => li.LineTotal)
-            : ToMinorUnits(ConvertAmountForDisplay(basket.SubTotal, currency, storeCurrencyCode, displayRate), currency);
+        var (subTotal, discount) = (totals.SubTotal, totals.Discount);
+        if (basket.LineItems.Any(li => li.GetReplacedHomeTaxRate().HasValue))
+        {
+            // These hold the home country's tax. The lines and the total hold the destination's.
+            var prices = ShownLinePrices.For(basket, pricesIncludeTax, basket.IsTaxExempt, storeCurrencyCode, currencyService);
+            subTotal = ConvertAmountForDisplay(prices.SubTotal, currency, storeCurrencyCode, pricingRate);
+            discount = ConvertAmountForDisplay(prices.Discount, currency, storeCurrencyCode, pricingRate);
+        }
+
+        var subtotalMinor = ToMinorUnits(subTotal, currency);
         var itemsDiscountMinor = mappedLineItems.Sum(li => li.DiscountAmount);
-        var totalDiscountMinor = ToMinorUnits(ConvertAmountForDisplay(basket.Discount, currency, storeCurrencyCode, displayRate), currency);
+        var totalDiscountMinor = ToMinorUnits(discount, currency);
         var orderLevelDiscountMinor = Math.Max(0L, totalDiscountMinor - itemsDiscountMinor);
-        var shippingMinor = ToMinorUnits(ConvertAmountForDisplay(basket.Shipping, currency, storeCurrencyCode, displayRate), currency);
-        var feeMinor = ToMinorUnits(ConvertAmountForDisplay(basket.PaymentFee ?? 0m, currency, storeCurrencyCode, displayRate), currency);
-        var taxMinor = ToMinorUnits(ConvertAmountForDisplay(basket.Tax, currency, storeCurrencyCode, displayRate), currency);
-        var totalMinor = ToMinorUnits(ConvertAmountForDisplay(basket.Total, currency, storeCurrencyCode, displayRate), currency);
+        var shippingMinor = ToMinorUnits(totals.Shipping, currency);
+        var feeMinor = ToMinorUnits(ConvertAmountForDisplay(basket.PaymentFee ?? 0m, currency, storeCurrencyCode, pricingRate), currency);
+        var taxMinor = ToMinorUnits(totals.Tax, currency);
+        var totalMinor = ToMinorUnits(totals.Total, currency);
 
         // Enforce UCP v2026-08-25 accounting identity without double-taxing tax-inclusive (gross) baskets:
         // subtotal + (-items_discount) + (-discount) + fulfillment + fee + tax == total
         var computedSum = subtotalMinor - itemsDiscountMinor - orderLevelDiscountMinor + shippingMinor + feeMinor + taxMinor;
-        if ((pricesIncludeTax || shippingPricesIncludeTax) && computedSum > totalMinor)
+        var (adjustmentMinor, totalBeforeMinor) = AdjustmentAfterTax.TakeOff(
+            ToMinorUnits(totals.AdjustmentAfterTax, currency),
+            totalMinor,
+            pricesIncludeTax ? computedSum - taxMinor : computedSum);
+        if ((pricesIncludeTax || shippingPricesIncludeTax) && computedSum > totalBeforeMinor)
         {
             // Under tax-inclusive pricing, separate embedded shipping VAT from embedded product VAT so
             // fulfillment reflects net shipping and subtotal reflects net goods.
-            var excess = computedSum - totalMinor;
+            var excess = computedSum - totalBeforeMinor;
             if (shippingPricesIncludeTax && shippingMinor > 0)
             {
                 long embeddedShippingVat;
@@ -697,23 +781,19 @@ public class CheckoutProtocolStateService(
             computedSum = subtotalMinor - itemsDiscountMinor - orderLevelDiscountMinor + shippingMinor + feeMinor + taxMinor;
         }
 
-        var roundingDrift = totalMinor - computedSum;
-        if (roundingDrift != 0)
+        // The total is what is charged. The parts are rounded each, so they carry the difference.
+        var roundingDrift = totalBeforeMinor - computedSum;
+        if (taxMinor > 0 && taxMinor + roundingDrift >= 0)
         {
-            // Reconcile minor-unit multi-currency rounding drift onto total so line sum is exact
-            // while keeping component lines consistent with line_items[].totals.
-            if (Math.Abs(roundingDrift) <= 2 && !string.Equals(currency, storeCurrencyCode, StringComparison.OrdinalIgnoreCase))
-            {
-                totalMinor = Math.Max(0L, computedSum);
-            }
-            else if (taxMinor > 0 && taxMinor + roundingDrift >= 0)
-            {
-                taxMinor += roundingDrift;
-            }
-            else
-            {
-                totalMinor = Math.Max(0L, computedSum);
-            }
+            taxMinor += roundingDrift;
+        }
+        else if (roundingDrift > 0)
+        {
+            subtotalMinor += roundingDrift;
+        }
+        else
+        {
+            orderLevelDiscountMinor -= roundingDrift;
         }
 
         // Per totals.json: ALWAYS emit exactly one subtotal and exactly one total
@@ -747,6 +827,7 @@ public class CheckoutProtocolStateService(
             breakdown.Add(new CheckoutTotalBreakdown { Label = "Tax", Amount = taxMinor, Type = "tax" });
         }
 
+        AdjustmentAfterTax.AddRow(breakdown, adjustmentMinor);
         breakdown.Add(new CheckoutTotalBreakdown { Label = "Total", Amount = totalMinor, Type = "total" });
 
         return new CheckoutTotalsState
@@ -757,6 +838,7 @@ public class CheckoutProtocolStateService(
             Fulfillment = shippingMinor,
             Fee = feeMinor,
             Tax = taxMinor,
+            Adjustment = adjustmentMinor,
             Total = totalMinor,
             Currency = currency,
             Breakdown = breakdown
@@ -863,7 +945,7 @@ public class CheckoutProtocolStateService(
         return messages;
     }
 
-    private async Task<(string EffectiveCurrencyCode, decimal DisplayRate)> ResolveDisplayRateAsync(
+    private async Task<(string EffectiveCurrencyCode, decimal PricingRate)> ResolvePricingRateAsync(
         string currencyCode,
         string effectiveStoreCurrency,
         CancellationToken cancellationToken)
@@ -873,10 +955,16 @@ public class CheckoutProtocolStateService(
             return (effectiveStoreCurrency, 1m);
         }
 
+        // The rate that the invoice will use. The other direction is rounded on its own and gives other cents.
+        if (await exchangeRateCache.GetRateQuoteAsync(currencyCode, effectiveStoreCurrency, cancellationToken) is { Rate: > 0m } quote)
+        {
+            return (currencyCode, quote.Rate);
+        }
+
         var rate = await exchangeRateCache.GetRateAsync(effectiveStoreCurrency, currencyCode, cancellationToken);
         if (rate is > 0m)
         {
-            return (currencyCode, rate.Value);
+            return (currencyCode, 1m / rate.Value);
         }
 
         logger.LogWarning(
@@ -891,14 +979,14 @@ public class CheckoutProtocolStateService(
         decimal storeAmount,
         string currencyCode,
         string storeCurrencyCode,
-        decimal displayRate)
+        decimal pricingRate)
     {
         if (string.Equals(currencyCode, storeCurrencyCode, StringComparison.OrdinalIgnoreCase))
         {
             return storeAmount;
         }
 
-        return currencyService.Round(storeAmount * displayRate, currencyCode);
+        return currencyService.ConvertToPresentmentCurrency(storeAmount, pricingRate, currencyCode);
     }
 
     private long ToMinorUnits(decimal amount, string currencyCode) => currencyService.ToMinorUnits(amount, currencyCode);

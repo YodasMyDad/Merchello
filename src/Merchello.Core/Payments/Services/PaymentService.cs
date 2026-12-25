@@ -442,6 +442,8 @@ public partial class PaymentService(
 
             // Inside the per-invoice lock, ensure concurrent requests cannot charge an already-settled invoice
             Guid? invoiceStoreId = null;
+            string? invoiceCurrency = null;
+            var isInvoiceKnown = false;
             if (request.InvoiceId != Guid.Empty)
             {
                 var payableError = await CheckInvoicePayableInsideLockAsync(request.InvoiceId, cancellationToken);
@@ -455,13 +457,35 @@ public partial class PaymentService(
                 }
 
                 using var storeLookupScope = efCoreScopeProvider.CreateScope();
-                invoiceStoreId = await storeLookupScope.ExecuteWithContextAsync(async db =>
+                var knownInvoice = await storeLookupScope.ExecuteWithContextAsync(async db =>
                     await db.Invoices
                         .AsNoTracking()
                         .Where(i => i.Id == request.InvoiceId)
-                        .Select(i => i.StoreId)
+                        .Select(i => new { i.StoreId, i.CurrencyCode })
                         .FirstOrDefaultAsync(cancellationToken));
                 storeLookupScope.Complete();
+                isInvoiceKnown = knownInvoice != null;
+                invoiceStoreId = knownInvoice?.StoreId;
+                invoiceCurrency = knownInvoice?.CurrencyCode;
+            }
+
+            var (currency, currencyError) = PaymentCurrency.Resolve(request.CurrencyCode, invoiceCurrency, isInvoiceKnown);
+            if (currency == null)
+            {
+                logger.LogError("Blocking payment attempt for invoice {InvoiceId}: {Reason}", request.InvoiceId, currencyError);
+                if (request.IsConfirmation)
+                {
+                    // The customer was at the gateway already, so the money may have moved
+                    return CreateUnconfirmedResult(request, PaymentResult.TransientFailure(currencyError!));
+                }
+
+                result.AddErrorMessage(currencyError!);
+                return result;
+            }
+
+            if (!string.Equals(request.CurrencyCode, currency, StringComparison.Ordinal))
+            {
+                request = Clone(request, request.InvoiceId, request.IdempotencyKey, currency);
             }
 
             var processStoreScopeTarget = invoiceStoreId.HasValue
@@ -539,7 +563,7 @@ public partial class PaymentService(
             var providerRequest = claim.GatewayInvoiceId == request.InvoiceId &&
                                   string.Equals(gatewayKey, request.IdempotencyKey, StringComparison.Ordinal)
                 ? request
-                : CloneForGateway(request, claim.GatewayInvoiceId, gatewayKey);
+                : Clone(request, claim.GatewayInvoiceId, gatewayKey, currency);
             var answer = await GatewayCallBudget.RunAsync(
                 token => registeredProvider.Provider.ProcessPaymentAsync(providerRequest, token),
                 message => PaymentResult.TransientFailure(message),
@@ -592,6 +616,8 @@ public partial class PaymentService(
                     idempotencyService.CachePaymentResult(idempotencyKey, paymentResult);
                     hasProcessingMarker = false;
                 }
+
+                await MarkAcceptedWithoutPaymentAsync(request.InvoiceId);
 
                 logger.LogInformation(
                     "Skipping payment recording for invoice {InvoiceId} via {Provider} (SkipPaymentRecording=true)",
@@ -724,6 +750,39 @@ public partial class PaymentService(
         }
     }
 
+    /// <summary>
+    /// Records that the order stands although nothing was paid. When the process stops before the order is announced, a job
+    /// can tell it from an order that was refused.
+    /// </summary>
+    private async Task MarkAcceptedWithoutPaymentAsync(Guid invoiceId)
+    {
+        try
+        {
+            await TransientDatabaseRetry.ExecuteAsync(async () =>
+            {
+                using var scope = efCoreScopeProvider.CreateScope();
+                await scope.ExecuteWriteWithContextAsync(async db =>
+                {
+                    await OrderRowLock.AcquireInvoiceAsync(db, invoiceId, CancellationToken.None);
+                    if (await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoiceId, CancellationToken.None) is { } invoice)
+                    {
+                        invoice.ExtendedData = new Dictionary<string, object>(invoice.ExtendedData)
+                        {
+                            [Constants.ExtendedDataKeys.AcceptedWithoutPayment] = true
+                        };
+                        await db.SaveChangesAsync(CancellationToken.None);
+                    }
+                });
+                scope.Complete();
+            }, logger, $"Marking invoice {invoiceId} as accepted", CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            // The caller announces the order now. Only a process that stops before that would need the mark.
+            logger.LogError(ex, "Invoice {InvoiceId} was accepted without a payment, but that could not be recorded.", invoiceId);
+        }
+    }
+
     private CrudResult<Payment> CreateUnconfirmedResult(ProcessPaymentRequest request, PaymentResult paymentResult)
     {
         var result = new CrudResult<Payment>
@@ -802,12 +861,13 @@ public partial class PaymentService(
             .ToList();
     }
 
-    private static ProcessPaymentRequest CloneForGateway(
+    private static ProcessPaymentRequest Clone(
         ProcessPaymentRequest request,
-        Guid gatewayInvoiceId,
-        string? normalizedIdempotencyKey) => new()
+        Guid invoiceId,
+        string? idempotencyKey,
+        string currencyCode) => new()
     {
-        InvoiceId = gatewayInvoiceId,
+        InvoiceId = invoiceId,
         ProviderAlias = request.ProviderAlias,
         MethodAlias = request.MethodAlias,
         SessionId = request.SessionId,
@@ -820,9 +880,9 @@ public partial class PaymentService(
         CustomerName = request.CustomerName,
         Metadata = request.Metadata,
         IsTestMode = request.IsTestMode,
-        IdempotencyKey = normalizedIdempotencyKey,
+        IdempotencyKey = idempotencyKey,
         CustomerId = request.CustomerId,
-        CurrencyCode = request.CurrencyCode,
+        CurrencyCode = currencyCode,
         ReturnUrl = request.ReturnUrl,
         CancelUrl = request.CancelUrl,
         Description = request.Description,

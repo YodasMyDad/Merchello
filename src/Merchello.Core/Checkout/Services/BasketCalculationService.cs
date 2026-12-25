@@ -1396,6 +1396,20 @@ public class BasketCalculationService(
     }
 
     /// <summary>
+    /// What the chosen delivery options cost when the basket was calculated, before any tax adjustment. Null when the
+    /// delivery in the basket is only an estimate.
+    /// </summary>
+    internal static decimal? GetSelectedShipping(Basket basket)
+    {
+        var protectedData = basket.GetProtectedExtendedData();
+        return bool.TryParse(protectedData.GetValueOrDefault(Constants.ExtendedDataKeys.RawQuotedShippingIsExplicitSelection), out var isExplicit) &&
+               isExplicit &&
+               TryGetProtectedDecimal(protectedData, Constants.ExtendedDataKeys.RawQuotedShippingAmount, out var shipping)
+            ? shipping
+            : null;
+    }
+
+    /// <summary>
     /// True when the basket was calculated with this payment method, so that its fee is in the total.
     /// </summary>
     internal static bool IsPaymentMethodSelected(Basket basket, string providerAlias, string methodAlias)

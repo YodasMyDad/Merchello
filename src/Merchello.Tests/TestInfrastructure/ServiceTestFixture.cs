@@ -674,7 +674,9 @@ public class ServiceTestFixture : IDisposable
         services.AddScoped<IDiscountRuleProviderRegistry, DiscountRuleProviderRegistry>();
         services.AddScoped<IDiscountEngine, DiscountEngine>();
         services.AddScoped<IBuyXGetYCalculator, BuyXGetYCalculator>();
-        services.AddScoped<IPriceAdjusterPipeline, PriceAdjusterPipeline>();
+        services.AddScoped<PriceAdjusterPipeline>();
+        services.AddScoped<IPriceAdjusterPipeline>(sp =>
+            new PipelineWithAmountAfterTax(sp.GetRequiredService<PriceAdjusterPipeline>(), () => AmountAfterTax));
         services.AddScoped<IGiftCardService, GiftCardService>();
         services.AddScoped<IPurchasedGiftCardService, PurchasedGiftCardService>();
         services.AddSingleton<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(
@@ -861,6 +863,7 @@ public class ServiceTestFixture : IDisposable
         services.AddScoped<IBasketCalculationService, BasketCalculationService>();
         services.AddScoped<IOrderConfirmationService, OrderConfirmationService>();
         services.AddScoped<IOrderStatusLookupService, OrderStatusLookupService>();
+        services.AddScoped<IPresentmentTotalsService, PresentmentTotalsService>();
         services.AddScoped<ICheckoutProtocolStateService, CheckoutProtocolStateService>();
         services.AddScoped<ICheckoutService, CheckoutService>();
         services.AddScoped(sp => new Lazy<ICheckoutService>(() => sp.GetRequiredService<ICheckoutService>()));
@@ -1161,12 +1164,16 @@ public class ServiceTestFixture : IDisposable
         options.AddInterceptors(_maxLengthInterceptor);
     }
 
+    /// <summary>What an amount adjuster of the shop adds to every total after tax, in store currency. 0 means none.</summary>
+    public decimal AmountAfterTax { get; set; }
+
     /// <summary>
     /// Resets all configurable mocks to their default state.
     /// Call this in test constructors or IAsyncLifetime.InitializeAsync for isolation.
     /// </summary>
     public void ResetMocks()
     {
+        AmountAfterTax = 0m;
         SiteHandlers.Clear();
 
         // Reset exchange rate cache to default 1:1 rates

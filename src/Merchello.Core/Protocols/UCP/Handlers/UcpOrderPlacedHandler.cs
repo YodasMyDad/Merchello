@@ -23,7 +23,9 @@ public class UcpOrderPlacedHandler(
     /// <inheritdoc />
     public async Task HandleAsync(InvoiceAggregateChangedNotification notification, CancellationToken cancellationToken)
     {
-        if (notification.ChangeType != AggregateChangeType.Created ||
+        // A request of the agent that announces the order completes the session by itself, and tells who the agent is
+        if (ProtocolExecutionContext.IsProtocolExecution ||
+            notification.ChangeType != AggregateChangeType.Created ||
             notification.Source != AggregateChangeSource.Invoice ||
             !string.Equals(notification.Invoice.Source?.Type, Constants.InvoiceSources.Ucp, StringComparison.OrdinalIgnoreCase) ||
             !Guid.TryParse(notification.Invoice.Source!.SessionId, out var sessionId) ||

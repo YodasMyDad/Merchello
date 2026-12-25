@@ -92,7 +92,7 @@ public class UcpDynamicFulfillmentTests : IClassFixture<ServiceTestFixture>
     }
 
     [Fact]
-    public async Task SingleDynamicOption_IsAutoSelectedDuringComplete()
+    public async Task SingleDynamicOption_IsSelectedBeforeTheAgentPays()
     {
         ConfigureDynamicQuotes("DYN-SINGLE", "Single Dynamic", 9.00m);
         ConfigureManualProviderForCheckout(PaymentResultStatus.Pending);
@@ -107,7 +107,7 @@ public class UcpDynamicFulfillmentTests : IClassFixture<ServiceTestFixture>
         var sessionId = ExtractSessionId(createResponse.Data);
         var sessionBeforeComplete = await _adapter.GetSessionAsync(sessionId, agentIdentity);
         var (groupId, dynamicOptionId) = ExtractFirstDynamicOption(sessionBeforeComplete.Data);
-        ExtractSelectedOptionId(sessionBeforeComplete.Data, groupId).ShouldBeNull();
+        ExtractSelectedOptionId(sessionBeforeComplete.Data, groupId).ShouldBe(dynamicOptionId);
 
         var completeResponse = await _adapter.CompleteSessionAsync(sessionId, BuildCompleteRequest("DYN-AUTOSELECT"), agentIdentity);
 
@@ -321,7 +321,7 @@ public class UcpDynamicFulfillmentTests : IClassFixture<ServiceTestFixture>
                         Type = "form",
                         AdditionalProperties = new Dictionary<string, JsonElement>
                         {
-                            ["reference"] = JsonSerializer.SerializeToElement(reference)
+                            ["purchaseOrderNumber"] = JsonSerializer.SerializeToElement(reference)
                         }
                     }
                 }

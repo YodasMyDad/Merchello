@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.Protocols.Models;
@@ -46,6 +47,19 @@ public static class AgentBasket
         var data = basket.GetProtectedExtendedData();
         data[Constants.ExtendedDataKeys.CheckoutChannel] = ProtocolAliases.Ucp;
         basket.SetProtectedExtendedData(data);
+    }
+
+    /// <summary>On a line: the protocol of the agent that added it.</summary>
+    internal const string LineProtocolKey = "UcpProtocol";
+
+    /// <summary>On a line: the agent that added it.</summary>
+    internal const string LineAgentKey = "UcpAgentId";
+
+    /// <summary>Makes a copy of an agent's line an ordinary one.</summary>
+    internal static void ForgetAgent(LineItem copy)
+    {
+        copy.ExtendedData.Remove(LineProtocolKey);
+        copy.ExtendedData.Remove(LineAgentKey);
     }
 
     /// <summary>

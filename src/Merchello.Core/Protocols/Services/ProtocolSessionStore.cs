@@ -61,10 +61,13 @@ public class ProtocolSessionStore(
     public async Task<ProtocolSession> UpsertAsync(ProtocolSession session, CancellationToken ct = default)
     {
         session.UpdatedAtUtc = DateTimeOffset.UtcNow;
+        var (status, invoiceId) = (session.Status, session.InvoiceId);
 
         const int maxRetries = 3;
         for (var attempt = 0; attempt < maxRetries; attempt++)
         {
+            // The attempt before may have taken over a claim that has ended since
+            (session.Status, session.InvoiceId) = (status, invoiceId);
             try
             {
                 using var scope = efCoreScopeProvider.CreateScope();
@@ -269,7 +272,9 @@ public class ProtocolSessionStore(
 
     public async Task ReleaseCompletionClaimAsync(Guid id, string restoreStatus, CancellationToken ct = default)
     {
-        var effectiveStatus = string.IsNullOrWhiteSpace(restoreStatus)
+        // A request that read the session while somebody else was paying remembers that payment, which has ended since
+        var effectiveStatus = string.IsNullOrWhiteSpace(restoreStatus) ||
+                              restoreStatus is ProtocolSessionStatuses.CompleteInProgress or ProtocolSessionStatuses.BuyerIsPaying
             ? ProtocolSessionStatuses.ReadyForComplete
             : restoreStatus;
         var now = DateTimeOffset.UtcNow;
@@ -414,6 +419,21 @@ public class ProtocolSessionStore(
                     .SetProperty(x => x.Status, ProtocolSessionStatuses.Canceled)
                     .SetProperty(x => x.StateJson, stateJson)
                     .SetProperty(x => x.UpdatedAtUtc, now)
+                    .SetProperty(x => x.ConcurrencyStamp, newStamp), ct));
+        scope.Complete();
+        return updatedRows == 1;
+    }
+
+    public async Task<bool> TryUpdateStateAsync(ProtocolSession read, string stateJson, CancellationToken ct = default)
+    {
+        var newStamp = Guid.NewGuid().ToString();
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var updatedRows = await scope.ExecuteWriteWithContextAsync(async db =>
+            await db.ProtocolSessions
+                .Where(x => x.Id == read.Id && x.ConcurrencyStamp == read.ConcurrencyStamp)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(x => x.StateJson, stateJson)
                     .SetProperty(x => x.ConcurrencyStamp, newStamp), ct));
         scope.Complete();
         return updatedRows == 1;

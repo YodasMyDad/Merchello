@@ -4,8 +4,11 @@ using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Products.Models;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Services.Interfaces;
+using Merchello.Core.Accounting.Models;
 using Merchello.Tests.Payments.Providers;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.EntityFrameworkCore;
@@ -38,6 +41,7 @@ public class WalletTotalCurrencyTests : IClassFixture<ServiceTestFixture>, IDisp
     public void Dispose()
     {
         _express.ForgetCurrency();
+        _fixture.AmountAfterTax = 0m;
         GC.SuppressFinalize(this);
     }
 
@@ -52,6 +56,20 @@ public class WalletTotalCurrencyTests : IClassFixture<ServiceTestFixture>, IDisp
         await Shopper.StartCheckoutAsync(price: price, taxRate: taxRate);
         await Shopper.ChangeQuantityAsync(quantity);
         UseCurrency(currency, rate, decimals);
+
+        await ShouldChargeWhatTheSheetShowsAsync();
+    }
+
+    /// <summary>The shop rounds the total up for charity or takes a credit off, after tax.</summary>
+    [Theory]
+    [InlineData("USD", 1, 2, 3)]
+    [InlineData("EUR", 1.07, 2, 3)]
+    [InlineData("EUR", 1.07, 2, -4)]
+    public async Task ShopChangesTheTotal_TheSheetShowsIt(string currency, decimal rate, int decimals, decimal amount)
+    {
+        UseCurrency(currency, rate, decimals);
+        _fixture.AmountAfterTax = amount;
+        await Shopper.StartCheckoutAsync(currency);
 
         await ShouldChargeWhatTheSheetShowsAsync();
     }
@@ -71,6 +89,55 @@ public class WalletTotalCurrencyTests : IClassFixture<ServiceTestFixture>, IDisp
         UseCurrency(currency, rate, decimals);
 
         await ShouldChargeWhatTheSheetShowsAsync();
+    }
+
+    /// <summary>
+    /// Prices and delivery hold the tax of the shop's own country, with two rates, and the shopper is abroad. The home tax in
+    /// the delivery is a mix of both rates.
+    /// </summary>
+    [Theory]
+    [InlineData("USD", 1, 2)]
+    [InlineData("EUR", 1.1713716762, 2)]
+    [InlineData("JPY", 0.0067, 0)]
+    public async Task ShopperAbroad_TheOrderCostsWhatTheSheetShows(string currency, decimal rate, int decimals)
+    {
+        var settings = _fixture.GetService<IMerchelloStoreSettingsService>().GetRuntimeSettings().Merchello;
+        var previous = (settings.PricesIncludeTax, settings.ShippingPricesIncludeTax, settings.EnableCrossBorderDynamicVat, settings.HomeTaxCountryCode);
+        try
+        {
+            (settings.PricesIncludeTax, settings.ShippingPricesIncludeTax, settings.EnableCrossBorderDynamicVat, settings.HomeTaxCountryCode) =
+                (true, true, true, "US");
+            var builder = _fixture.CreateDataBuilder();
+            var warehouse = builder.CreateWarehouse("Main", "US");
+            builder.AddServiceRegion(warehouse, "GB");
+            builder.CreateShippingOption("Standard", warehouse, fixedCost: 12m);
+            List<Product> products = [];
+            foreach (var (homeRate, price) in new[] { (20m, 120m), (5m, 84m) })
+            {
+                var tax = builder.CreateTaxGroup($"Tax {homeRate}", homeRate);
+                _fixture.DbContext.TaxGroupRates.Add(new TaxGroupRate { TaxGroupId = tax.Id, CountryCode = "GB", TaxPercentage = 27m });
+                var root = builder.CreateProductRoot($"Hat {homeRate}", tax);
+                products.Add(builder.CreateProduct($"Hat {homeRate}", root, price));
+                builder.AddWarehouseToProductRoot(root, warehouse);
+                builder.CreateProductWarehouse(products[^1], warehouse, stock: 5, trackStock: true);
+            }
+
+            await builder.SaveChangesAsync();
+            await Shopper.StartCheckoutAsync(products[0]);
+            var checkout = _fixture.GetService<ICheckoutService>();
+            var basket = (await checkout.GetBasket(new GetBasketParameters())).ShouldNotBeNull();
+            await checkout.AddToBasketAsync(basket, checkout.CreateLineItem(products[1], 1), "GB");
+            await checkout.SaveBasketAsync(new SaveBasketParameters { Basket = basket });
+            _fixture.DbContext.ChangeTracker.Clear();
+            await Shopper.SaveAddressAsync();
+            UseCurrency(currency, rate, decimals);
+
+            await ShouldChargeWhatTheSheetShowsAsync();
+        }
+        finally
+        {
+            (settings.PricesIncludeTax, settings.ShippingPricesIncludeTax, settings.EnableCrossBorderDynamicVat, settings.HomeTaxCountryCode) = previous;
+        }
     }
 
     /// <summary>
