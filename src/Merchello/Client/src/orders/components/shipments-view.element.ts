@@ -18,6 +18,7 @@ import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 import { localizeFulfilmentStatusLabel } from "@orders/utils/order-localization.js";
+import { getShippingWarningState } from "@orders/utils/shipping-warning.utils.js";
 
 // Import shared components
 import "@shared/components/line-item-identity.element.js";
@@ -51,6 +52,7 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
   @state() private _isUpdatingStatus: boolean = false;
   @state() private _deletingShipmentId: string | null = null;
   @state() private _hasOutstandingBalance: boolean = false;
+  @state() private _isRefundedInFull: boolean = false;
   @state() private _paymentStatusDisplay: string = "";
   @state() private _balanceDue: number = 0;
   @state() private _currencyCode: string = "";
@@ -132,10 +134,11 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
   }
 
   private _syncPaymentState(order: OrderDetailDto | undefined): void {
-    const balanceDue = order?.balanceDue ?? 0;
-    this._hasOutstandingBalance = !order?.isCancelled && balanceDue > 0;
+    const { hasOutstandingBalance, isRefundedInFull } = getShippingWarningState(order);
+    this._hasOutstandingBalance = hasOutstandingBalance;
+    this._isRefundedInFull = isRefundedInFull;
     this._paymentStatusDisplay = order?.paymentStatusDisplay ?? "";
-    this._balanceDue = balanceDue;
+    this._balanceDue = order?.balanceDue ?? 0;
     this._currencyCode = order?.currencyCode ?? "";
     this._currencySymbol = order?.currencySymbol ?? "";
     this._isCancelled = order?.isCancelled ?? false;
@@ -149,6 +152,7 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
       data: {
         invoiceId: this._invoiceId,
         hasOutstandingBalance: this._hasOutstandingBalance,
+        isRefundedInFull: this._isRefundedInFull,
         paymentStatusDisplay: this._paymentStatusDisplay,
         balanceDue: this._balanceDue,
         currencyCode: this._currencyCode,
@@ -979,6 +983,18 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderOutstandingPaymentWarning(): unknown {
+    if (this._isRefundedInFull) {
+      return html`
+        <div class="payment-warning" role="status" aria-live="polite">
+          <uui-icon name="icon-alert"></uui-icon>
+          <div class="payment-warning-content">
+            <strong>${localizeTerm(this, "merchelloOrders_orderRefundedInFull", "This order was refunded in full")}</strong>
+            <p>${localizeTerm(this, "merchelloOrders_shippingActionsAvailable", "Shipping actions are available for this order.")}</p>
+          </div>
+        </div>
+      `;
+    }
+
     if (!this._hasOutstandingBalance) {
       return nothing;
     }

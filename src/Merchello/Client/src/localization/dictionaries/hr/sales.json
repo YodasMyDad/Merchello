@@ -455,6 +455,7 @@
     "unableToCopyTracking": "Nije moguće kopirati broj za praćenje",
     "paymentOutstandingHeading": "Nepodmireno plaćanje",
     "invoiceNotFullyPaid": "Ovaj račun nije u cijelosti plaćen.",
+    "orderRefundedInFull": "Iznos ove narudžbe vraćen je u cijelosti",
     "shippingActionsAvailable": "Za ovu narudžbu dostupne su radnje dostave.",
     "canStillCreateShipments": "I dalje možete stvarati pošiljke.",
     "noOrderDataAvailable": "Nema dostupnih podataka o narudžbi",

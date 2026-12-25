@@ -455,6 +455,7 @@
     "unableToCopyTracking": "Não foi possível copiar o número de seguimento",
     "paymentOutstandingHeading": "Pagamento pendente",
     "invoiceNotFullyPaid": "Esta fatura não está totalmente paga.",
+    "orderRefundedInFull": "Esta encomenda foi totalmente reembolsada",
     "shippingActionsAvailable": "Estão disponíveis ações de envio para esta encomenda.",
     "canStillCreateShipments": "Ainda pode criar envios.",
     "noOrderDataAvailable": "Não existem dados da encomenda disponíveis",

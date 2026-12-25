@@ -41,6 +41,7 @@ import {
 } from "@orders/modals/custom-status-modal.token.js";
 import { followModal } from "@orders/utils/follow-modal.js";
 import { describeRefusals } from "@orders/utils/delete-refusals.utils.js";
+import { getShippingWarningState } from "@orders/utils/shipping-warning.utils.js";
 import { MERCHELLO_MANUAL_PAYMENT_MODAL } from "@orders/modals/manual-payment-modal.token.js";
 import { MERCHELLO_CREATE_RETURN_MODAL } from "@returns/modals/create-return-modal.token.js";
 import { ReturnType, type ReturnListItemDto } from "@returns/types/return.types.js";
@@ -617,11 +618,10 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     if (!this._order || !this.#modalManager) return;
 
     const orderId = this._order.id;
-    const hasOutstandingBalance = this._order.balanceDue > 0;
     const modal = this.#modalManager.open(this, MERCHELLO_FULFILLMENT_MODAL, {
       data: {
         invoiceId: orderId,
-        hasOutstandingBalance,
+        ...getShippingWarningState(this._order),
         paymentStatusDisplay: this._order.paymentStatusDisplay,
         balanceDue: this._order.balanceDue,
         currencyCode: this._order.currencyCode,

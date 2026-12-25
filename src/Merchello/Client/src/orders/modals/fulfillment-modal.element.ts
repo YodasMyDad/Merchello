@@ -967,6 +967,18 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
   }
 
   private _renderOutstandingPaymentWarning(): unknown {
+    if (this.data?.isRefundedInFull) {
+      return html`
+        <div class="payment-warning" role="status" aria-live="polite">
+          <uui-icon name="icon-alert"></uui-icon>
+          <div class="payment-warning-content">
+            <strong>${localizeTerm(this, "merchelloOrders_orderRefundedInFull", "This order was refunded in full")}</strong>
+            <p>${localizeTerm(this, "merchelloOrders_canStillCreateShipments", "You can still create shipments.")}</p>
+          </div>
+        </div>
+      `;
+    }
+
     if (!this.data?.hasOutstandingBalance) {
       return nothing;
     }

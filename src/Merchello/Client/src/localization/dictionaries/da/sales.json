@@ -455,6 +455,7 @@
     "unableToCopyTracking": "Kunne ikke kopiere sporingsnummer",
     "paymentOutstandingHeading": "Udestående betaling",
     "invoiceNotFullyPaid": "Denne faktura er ikke betalt fuldt ud.",
+    "orderRefundedInFull": "Denne ordre er refunderet fuldt ud",
     "shippingActionsAvailable": "Forsendelseshandlinger er tilgængelige for denne ordre.",
     "canStillCreateShipments": "Du kan stadig oprette forsendelser.",
     "noOrderDataAvailable": "Ingen ordredata tilgængelige",

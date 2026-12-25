@@ -582,8 +582,8 @@ public class BackorderPromotionService(
             // Money that staff pay back from a paid order does not stop its delivery, also when it waits for stock. After a
             // late payment staff often pay back a missing item, so that order must be settled without it first.
             return LatePaymentHandler.WasHeldForLatePayment(order)
-                ? statusDetails.BalanceDue <= 0m
-                : statusDetails.TotalPaid >= invoice.Total;
+                ? statusDetails.NetPayment >= invoice.Total
+                : statusDetails.BalanceDue <= 0m;
         }
 
         // Fallback when IPaymentService is unavailable in isolated unit tests:

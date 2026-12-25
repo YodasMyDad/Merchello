@@ -16,6 +16,8 @@ description: Issue full or partial gateway refunds, record manual refunds in the
 !!! warning "What a refund does (and does not) do"
     A refund records a negative child `Payment` row, updates invoice payment status and balance due, logs a timeline event, and fires `PaymentRefundedNotification` (emails `payment.refunded`/`invoice.refunded`, webhook `invoice.refunded`). It does **not** restock inventory or cancel shipments/3PL orders—adjust those separately.
 
+**Is the refunded money due again?** That is decided when the refund is made. If the order asked for nothing at that moment, the customer does not owe the refund, and a later change of the order asks only for what was added. If the order still had a balance due, the refund is added to it. Refunds from before this rule count as not owed when the payments together cover the total, until the order is changed or refunded again.
+
 **Backoffice flow:** Open **Merchello → Sales → Orders → [Order]**, click **Refund** on a payment, select **Provider** or **Manual Refund**, enter a full or partial amount/percentage (previewed via `PreviewRefundAsync`), supply the required **Reason**, and confirm.
 
 ## Provider Refund Support (All 18 Providers)

@@ -455,6 +455,7 @@
     "unableToCopyTracking": "Nelze zkopírovat sledovací číslo",
     "paymentOutstandingHeading": "Neuhrazená platba",
     "invoiceNotFullyPaid": "Tato faktura není zcela uhrazena.",
+    "orderRefundedInFull": "Tato objednávka byla plně refundována",
     "shippingActionsAvailable": "Pro tuto objednávku jsou k dispozici akce odeslání.",
     "canStillCreateShipments": "Zásilky však můžete stále vytvářet.",
     "noOrderDataAvailable": "Nejsou k dispozici žádná data objednávky",

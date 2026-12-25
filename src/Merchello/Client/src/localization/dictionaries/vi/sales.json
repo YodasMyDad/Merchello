@@ -455,6 +455,7 @@
     "unableToCopyTracking": "Không thể sao chép mã vận đơn",
     "paymentOutstandingHeading": "Chưa thanh toán đủ",
     "invoiceNotFullyPaid": "Hóa đơn này chưa được thanh toán đầy đủ.",
+    "orderRefundedInFull": "Đơn hàng này đã được hoàn tiền toàn bộ",
     "shippingActionsAvailable": "Các thao tác vận chuyển khả dụng cho đơn hàng này.",
     "canStillCreateShipments": "Bạn vẫn có thể tạo lô hàng.",
     "noOrderDataAvailable": "Không có dữ liệu đơn hàng",

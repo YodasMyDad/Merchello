@@ -455,6 +455,7 @@
     "unableToCopyTracking": "Impossibile copiare il numero di tracciamento",
     "paymentOutstandingHeading": "Pagamento in sospeso",
     "invoiceNotFullyPaid": "Questa fattura non è stata pagata per intero.",
+    "orderRefundedInFull": "Questo ordine è stato rimborsato per intero",
     "shippingActionsAvailable": "Le azioni di spedizione sono disponibili per questo ordine.",
     "canStillCreateShipments": "Puoi comunque creare delle spedizioni.",
     "noOrderDataAvailable": "Nessun dato dell'ordine disponibile",

@@ -22,6 +22,8 @@ using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Factories;
+using Merchello.Core.Payments.Services;
+using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -553,8 +555,11 @@ public partial class UnsentPaidOrderTests
     private async Task RefundAsync(Guid orderId, decimal amount)
     {
         var payment = await PaymentOfAsync(orderId);
-        _fixture.DbContext.Payments.Add(_fixture.GetService<PaymentFactory>().CreateRefund(
-            payment, amount, "Customer asked", $"refund-{Guid.NewGuid():N}", payment.CurrencyCode, payment.CurrencyCode, null, isPartialRefund: amount < payment.Amount));
+        var refund = _fixture.GetService<PaymentFactory>().CreateRefund(
+            payment, amount, "Customer asked", $"refund-{Guid.NewGuid():N}", payment.CurrencyCode, payment.CurrencyCode, null, isPartialRefund: amount < payment.Amount);
+        var invoice = await _fixture.DbContext.Invoices.SingleAsync(i => i.Id == payment.InvoiceId);
+        await RefundedMoney.KeepAsync(_fixture.DbContext, _fixture.GetService<IPaymentService>(), invoice, refund, CancellationToken.None);
+        _fixture.DbContext.Payments.Add(refund);
         await _fixture.DbContext.SaveChangesAsync();
         _fixture.DbContext.ChangeTracker.Clear();
     }

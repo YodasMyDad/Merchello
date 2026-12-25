@@ -455,6 +455,7 @@
     "unableToCopyTracking": "無法複製追蹤編號",
     "paymentOutstandingHeading": "尚有未付款項",
     "invoiceNotFullyPaid": "此發票尚未全額付款。",
+    "orderRefundedInFull": "此訂單已全額退款",
     "shippingActionsAvailable": "此訂單可使用出貨操作。",
     "canStillCreateShipments": "您仍可建立出貨單。",
     "noOrderDataAvailable": "沒有可用的訂單資料",

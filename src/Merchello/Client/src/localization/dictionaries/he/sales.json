@@ -455,6 +455,7 @@
     "unableToCopyTracking": "לא ניתן להעתיק את מספר המעקב",
     "paymentOutstandingHeading": "יתרת תשלום פתוחה",
     "invoiceNotFullyPaid": "חשבונית זו לא שולמה במלואה.",
+    "orderRefundedInFull": "הזמנה זו זוכתה במלואה",
     "shippingActionsAvailable": "פעולות משלוח זמינות עבור הזמנה זו.",
     "canStillCreateShipments": "עדיין ניתן ליצור משלוחים.",
     "noOrderDataAvailable": "אין נתוני הזמנה זמינים",

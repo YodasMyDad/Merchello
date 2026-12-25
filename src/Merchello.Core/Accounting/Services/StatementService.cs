@@ -750,7 +750,7 @@ public class StatementService(
         });
 
         var hasCredit = status.CreditDue > 0m;
-        if (!hasCredit && InvoiceBalanceRule.IsSettled(status, invoice.Total))
+        if (!hasCredit && InvoiceBalanceRule.IsSettled(status))
         {
             return 0m;
         }
@@ -827,7 +827,7 @@ public class StatementService(
                     StoreCurrencyCode = invoiceStoreCurrency
                 });
 
-                if (InvoiceBalanceRule.IsSettled(paymentStatus, invoice.Total)) continue;
+                if (InvoiceBalanceRule.IsSettled(paymentStatus)) continue;
 
                 outstandingInvoices.Add(MapOutstandingInvoice(invoice, paymentStatus, now));
             }
@@ -967,7 +967,7 @@ public class StatementService(
                     StoreCurrencyCode = invoiceStoreCurrency
                 });
 
-                if (InvoiceBalanceRule.IsSettled(paymentStatus, invoice.Total)) continue;
+                if (InvoiceBalanceRule.IsSettled(paymentStatus)) continue;
 
                 // Never count an amount that cannot be converted into the store currency 1:1.
                 if (!CanConvertToReportingCurrency(invoice, invoiceStoreCurrency, fx))
@@ -1086,7 +1086,13 @@ public class StatementService(
                         : 0.0,
                     ChargebackAmount = p.PaymentType == PaymentType.Chargeback
                         ? Math.Abs((double)p.Amount)
-                        : 0.0
+                        : 0.0,
+                    RefundNotOwed = p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund
+                        ? (double?)p.AuthorizedAmount ?? 0.0
+                        : 0.0,
+                    OlderRefunds = (p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund) && p.AuthorizedAmount == null
+                        ? 1
+                        : 0
                 })
                 .GroupBy(p => p.InvoiceId)
                 .Select(g => new
@@ -1094,7 +1100,9 @@ public class StatementService(
                     InvoiceId = g.Key,
                     TotalPaid = g.Sum(x => x.PaidAmount),
                     TotalRefunded = g.Sum(x => x.RefundAmount),
-                    TotalChargedBack = g.Sum(x => x.ChargebackAmount)
+                    TotalChargedBack = g.Sum(x => x.ChargebackAmount),
+                    RefundsNotOwed = g.Sum(x => x.RefundNotOwed),
+                    OlderRefunds = g.Sum(x => x.OlderRefunds)
                 });
 
             var outstandingQuery =
@@ -1105,9 +1113,11 @@ public class StatementService(
                 let totalRefunded = (double?)pt.TotalRefunded ?? 0.0
                 let totalChargedBack = (double?)pt.TotalChargedBack ?? 0.0
                 let netPaid = totalPaid - totalRefunded - totalChargedBack
+                let refundsNotOwed = (double?)pt.RefundsNotOwed ?? 0.0
+                let hasOlderRefunds = ((int?)pt.OlderRefunds ?? 0) > 0
                 where (double)i.Total > eps &&
                       totalChargedBack <= eps &&
-                      totalPaid < (double)i.Total - eps &&
+                      (hasOlderRefunds ? totalPaid : netPaid + refundsNotOwed) < (double)i.Total - eps &&
                       !(totalRefunded > eps && netPaid <= eps)
                 select i;
 

@@ -161,10 +161,10 @@ public class OrdersDtoMapperBalanceStatusTests : IClassFixture<ServiceTestFixtur
         dto.BalanceDue.ShouldBe(0m);
     }
 
-    /// <summary>The order page asks for what the statement asks for. The amount itself stays: staff can record it.</summary>
+    /// <summary>The order page asks for what the statement asks for. Staff can still record a payment for what was refunded.</summary>
     [Theory]
-    [InlineData(80, 30, 30, "Balanced", "", false)]
-    [InlineData(100, 50, 30, "Balanced", "", false)]
+    [InlineData(80, 30, 0, "Balanced", "", false)]
+    [InlineData(100, 50, 0, "Balanced", "", false)]
     [InlineData(80, 0, 0, "Balanced", "", false)]
     [InlineData(50, 0, 30, "Underpaid", "Balance Due", true)]
     [InlineData(50, 20, 50, "Underpaid", "Balance Due", true)]
@@ -179,7 +179,7 @@ public class OrdersDtoMapperBalanceStatusTests : IClassFixture<ServiceTestFixtur
         (dto.BalanceStatus, dto.BalanceStatusCssClass, dto.BalanceStatusLabel).ShouldBe((status, status.ToLowerInvariant(), label));
         (dto.IsOverdue, row.IsOverdue).ShouldBe((isOverdue, isOverdue));
         (dto.BalanceDue, row.BalanceDue).ShouldBe((balanceDue, balanceDue));
-        dto.CanRecordPayment.ShouldBe(balanceDue > 0);
+        dto.CanRecordPayment.ShouldBe(paid - refunded < 80);
     }
 
     [Fact]

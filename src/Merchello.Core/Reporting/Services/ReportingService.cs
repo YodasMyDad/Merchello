@@ -1598,7 +1598,13 @@ public class ReportingService(
                             : 0.0,
                         ChargebackAmount = p.PaymentType == PaymentType.Chargeback
                             ? Math.Abs((double)p.Amount)
-                            : 0.0
+                            : 0.0,
+                        RefundNotOwed = p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund
+                            ? (double?)p.AuthorizedAmount ?? 0.0
+                            : 0.0,
+                        OlderRefunds = (p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund) && p.AuthorizedAmount == null
+                            ? 1
+                            : 0
                     })
                     .GroupBy(p => p.InvoiceId)
                     .Select(g => new
@@ -1606,7 +1612,9 @@ public class ReportingService(
                         InvoiceId = g.Key,
                         TotalPaid = g.Sum(x => x.PaidAmount),
                         TotalRefunded = g.Sum(x => x.RefundAmount),
-                        TotalChargedBack = g.Sum(x => x.ChargebackAmount)
+                        TotalChargedBack = g.Sum(x => x.ChargebackAmount),
+                        RefundsNotOwed = g.Sum(x => x.RefundNotOwed),
+                        OlderRefunds = g.Sum(x => x.OlderRefunds)
                     });
 
                 var scopedInvoices = db.Invoices
@@ -1622,7 +1630,9 @@ public class ReportingService(
                     let totalRefunded = (double?)pt.TotalRefunded ?? 0.0
                     let totalChargedBack = (double?)pt.TotalChargedBack ?? 0.0
                     let netPaid = totalPaid - totalRefunded - totalChargedBack
-                    where (totalPaid - totalChargedBack) < (double)i.Total - eps &&
+                    let refundsNotOwed = (double?)pt.RefundsNotOwed ?? 0.0
+                    let hasOlderRefunds = ((int?)pt.OlderRefunds ?? 0) > 0
+                    where (hasOlderRefunds ? totalPaid - totalChargedBack : netPaid + refundsNotOwed) < (double)i.Total - eps &&
                           !(totalRefunded > eps && netPaid <= eps) &&
                           !(totalChargedBack > eps && netPaid <= eps)
                     select new OutstandingCandidateProjection(
@@ -1713,7 +1723,7 @@ public class ReportingService(
                 StoreCurrencyCode = invoiceStoreCurrency
             });
 
-            if (InvoiceBalanceRule.IsSettled(paymentStatus, invoice.Total))
+            if (InvoiceBalanceRule.IsSettled(paymentStatus))
             {
                 continue;
             }

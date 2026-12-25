@@ -455,6 +455,7 @@
     "unableToCopyTracking": "تعذر نسخ رقم التتبع",
     "paymentOutstandingHeading": "دفعة مستحقة",
     "invoiceNotFullyPaid": "هذه الفاتورة غير مسددة بالكامل.",
+    "orderRefundedInFull": "تم استرداد مبلغ هذا الطلب بالكامل",
     "shippingActionsAvailable": "إجراءات الشحن متاحة لهذا الطلب.",
     "canStillCreateShipments": "لا يزال بإمكانك إنشاء شحنات.",
     "noOrderDataAvailable": "لا تتوفر بيانات للطلب",

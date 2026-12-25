@@ -108,8 +108,19 @@ public class Payment
 
     /// <summary>
     /// Original authorized amount before capture (preserved for partial capture auditing).
+    /// On a refund: the part of it that the customer does not owe again.
     /// </summary>
     public decimal? AuthorizedAmount { get; set; }
+
+    /// <summary>
+    /// For a refund: the part of it that the customer does not owe again. Null for a refund of an older version. Kept in
+    /// <see cref="AuthorizedAmount"/>, which a refund does not need for anything else.
+    /// </summary>
+    internal decimal? RefundNotOwed
+    {
+        get => AuthorizedAmount;
+        set => AuthorizedAmount = value;
+    }
 
     /// <summary>
     /// UTC timestamp when an authorized payment was captured.

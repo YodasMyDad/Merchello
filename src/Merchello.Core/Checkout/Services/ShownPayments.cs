@@ -34,7 +34,7 @@ internal sealed record ShownPayments(List<ShownPaymentDto> Payments, string? Pay
         var methods = string.Join(", ", payments.Select(p => p.Label).Where(l => l.Length > 0).Distinct());
 
         // An approved amount that the shop has yet to capture is not asked for again
-        var isSettled = invoice.IsCancelled || status == null || InvoiceBalanceRule.IsSettled(status, invoice.Total);
+        var isSettled = invoice.IsCancelled || status == null || InvoiceBalanceRule.IsSettled(status);
         return new ShownPayments(
             payments,
             methods.Length > 0 ? methods : null,

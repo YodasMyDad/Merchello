@@ -455,6 +455,7 @@
     "unableToCopyTracking": "Det gick inte att kopiera spårningsnummer",
     "paymentOutstandingHeading": "Utestående betalning",
     "invoiceNotFullyPaid": "Den här fakturan är inte betald i sin helhet.",
+    "orderRefundedInFull": "Den här ordern har återbetalats i sin helhet",
     "shippingActionsAvailable": "Leveransåtgärder är tillgängliga för den här beställningen.",
     "canStillCreateShipments": "Du kan fortfarande skapa leveranser.",
     "noOrderDataAvailable": "Inga beställningsdata tillgängliga",

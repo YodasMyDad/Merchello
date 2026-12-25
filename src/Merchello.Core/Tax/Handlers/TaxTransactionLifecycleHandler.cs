@@ -64,6 +64,7 @@ public class TaxTransactionLifecycleHandler(
       INotificationAsyncHandler<InvoiceAggregateChangedNotification>,
       INotificationAsyncHandler<InvoiceCancelledNotification>,
       INotificationAsyncHandler<PaymentRefundedNotification>,
+      INotificationAsyncHandler<PaymentRefundFailedNotification>,
       INotificationAsyncHandler<ReturnRefundedNotification>
 {
     private static readonly ConcurrentDictionary<Guid, InvoiceLockEntry> InvoiceLocks = new();
@@ -196,6 +197,13 @@ public class TaxTransactionLifecycleHandler(
                     IsMade: true,
                     notification.RefundReason),
                 cancellationToken),
+            cancellationToken);
+
+    /// <summary>Without the refund, an item that was added after it can be paid already. That item is then still to be recorded.</summary>
+    public Task HandleAsync(PaymentRefundFailedNotification notification, CancellationToken cancellationToken)
+        => RunAsync(
+            notification.RefundPayment.InvoiceId,
+            () => AmendCommittedInvoiceIfNeededAsync(notification.RefundPayment.InvoiceId, cancellationToken),
             cancellationToken);
 
     public async Task HandleAsync(ReturnRefundedNotification notification, CancellationToken cancellationToken)
@@ -1483,13 +1491,13 @@ public class TaxTransactionLifecycleHandler(
                 return CommitOutcome.NotRecorded;
             }
 
-            // Paid in full and partly refunded since, for example while the order was on hold
+            // Refunded after it was paid, for example while the order was on hold
             if (isRefunded)
             {
                 var payments = invoice.Payments?.ToList()
                     ?? (await paymentService.GetPaymentsForInvoiceAsync(invoice.Id, cancellationToken))?.ToList()
                     ?? [];
-                if (ResolvePaymentTotals(invoice, payments).TotalPaid < invoice.Total)
+                if (HasBalanceDue(invoice, payments))
                 {
                     return CommitOutcome.NotPaidInFull;
                 }

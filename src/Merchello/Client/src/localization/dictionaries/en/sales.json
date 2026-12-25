@@ -455,6 +455,7 @@
     "unableToCopyTracking": "Unable to copy tracking number",
     "paymentOutstandingHeading": "Payment outstanding",
     "invoiceNotFullyPaid": "This invoice is not fully paid.",
+    "orderRefundedInFull": "This order was refunded in full",
     "shippingActionsAvailable": "Shipping actions are available for this order.",
     "canStillCreateShipments": "You can still create shipments.",
     "noOrderDataAvailable": "No order data available",

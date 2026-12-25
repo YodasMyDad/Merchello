@@ -149,9 +149,10 @@ internal sealed class PaidOrderSubmission(
             scope.Complete();
         }
 
-        // The same rule as for the payment itself. A full refund has its own record on the order, see UnsentOrder.
+        // Money that was paid back since can be for an item that is missing, so staff decide, also when nothing is due. A full
+        // refund has its own record on the order, see UnsentOrder.
         isLeftAlone |= await paymentService.GetInvoicePaymentStatusDetailsAsync(invoiceId, CancellationToken.None)
-            is { Status: InvoicePaymentStatus.PartiallyRefunded, BalanceDue: > 0m };
+            is { Status: InvoicePaymentStatus.PartiallyRefunded } status && status.BalanceDue + status.RefundedNotOwed > 0m;
 
         List<Order> due = [];
         foreach (var order in candidates.Where(IsDue))

@@ -455,6 +455,7 @@
     "unableToCopyTracking": "Takip numarası kopyalanamadı",
     "paymentOutstandingHeading": "Ödenmemiş bakiye",
     "invoiceNotFullyPaid": "Bu faturanın tamamı henüz ödenmemiş.",
+    "orderRefundedInFull": "Bu siparişin tamamı iade edildi",
     "shippingActionsAvailable": "Bu sipariş için gönderi işlemleri kullanılabilir.",
     "canStillCreateShipments": "Yine de gönderi oluşturabilirsiniz.",
     "noOrderDataAvailable": "Sipariş verisi bulunmuyor",

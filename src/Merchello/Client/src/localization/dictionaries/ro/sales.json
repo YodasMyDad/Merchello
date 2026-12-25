@@ -455,6 +455,7 @@
     "unableToCopyTracking": "Nu s-a putut copia numărul de urmărire",
     "paymentOutstandingHeading": "Plată restantă",
     "invoiceNotFullyPaid": "Această factură nu este achitată integral.",
+    "orderRefundedInFull": "Această comandă a fost rambursată integral",
     "shippingActionsAvailable": "Acțiunile de expediere sunt disponibile pentru această comandă.",
     "canStillCreateShipments": "Poți crea în continuare expedieri.",
     "noOrderDataAvailable": "Nu există date disponibile pentru comandă",

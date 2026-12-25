@@ -455,6 +455,7 @@
     "unableToCopyTracking": "Sendungsnummer konnte nicht kopiert werden",
     "paymentOutstandingHeading": "Zahlung ausstehend",
     "invoiceNotFullyPaid": "Diese Rechnung ist nicht vollständig bezahlt.",
+    "orderRefundedInFull": "Diese Bestellung wurde vollständig erstattet",
     "shippingActionsAvailable": "Für diese Bestellung sind Versandaktionen verfügbar.",
     "canStillCreateShipments": "Sie können weiterhin Sendungen erstellen.",
     "noOrderDataAvailable": "Keine Bestelldaten verfügbar",

@@ -2270,7 +2270,10 @@ public partial class PaymentService(
         var providerRoundingTolerance = totalRefunded == 0m && totalChargedBack == 0m
             ? GetProviderCurrencyRoundingTolerance(paymentList, currencyCode, _currencyService)
             : 0m;
-        var rawBalanceDue = Math.Max(0m, invoiceTotal - netPayment);
+        var refundedNotOwed = Math.Min(
+            RefundedMoney.GetNotOwed(paymentList, totalPaid, netPayment, parameters.InvoiceTotalBefore ?? invoiceTotal),
+            Math.Max(0m, invoiceTotal - netPayment));
+        var rawBalanceDue = Math.Max(0m, invoiceTotal - netPayment - refundedNotOwed);
         var settledByProviderRounding = providerRoundingTolerance > 0m &&
                                         netPayment > 0m &&
                                         rawBalanceDue > 0m &&
@@ -2361,6 +2364,12 @@ public partial class PaymentService(
                     storeTotalChargedBack = _currencyService.Round(chargedBackStoreAmounts.Sum(a => Math.Abs(a!.Value)), storeCurrencyCode);
                     storeNetPayment = storeTotalPaid - storeTotalRefunded - storeTotalChargedBack;
                     storeBalanceDue = Math.Max(0m, storeInvoiceTotal - storeNetPayment.Value);
+                    if (refundedNotOwed > 0m)
+                    {
+                        // The same share of what is open as in the currency of the invoice
+                        storeBalanceDue = _currencyService.Round(storeBalanceDue.Value * balanceDue / (balanceDue + refundedNotOwed), storeCurrencyCode);
+                    }
+
                     storeCreditDue = _currencyService.Round(Math.Max(0m, storeNetPayment.Value - storeInvoiceTotal), storeCurrencyCode);
                 }
             }
@@ -2415,6 +2424,7 @@ public partial class PaymentService(
             TotalChargedBack = totalChargedBack,
             NetPayment = netPayment,
             BalanceDue = balanceDue,
+            RefundedNotOwed = refundedNotOwed,
             CreditDue = creditDue,
             TotalPaidInStoreCurrency = storeTotalPaid,
             TotalAuthorizedInStoreCurrency = storeTotalAuthorized,
@@ -2975,6 +2985,7 @@ public partial class PaymentService(
                         RefundAttempts.Save(invoice, answered with { State = RefundAttemptState.RecordedByStaff, RefundId = refundPayment.Id });
                     }
 
+                    await RefundedMoney.KeepAsync(db, this, invoice, refundPayment, cancellationToken);
                     db.Payments.Add(refundPayment);
                     await db.SaveChangesAsync(cancellationToken);
 
@@ -3275,7 +3286,7 @@ public partial class PaymentService(
             return "This invoice has been refunded and cannot accept new payments.";
         }
 
-        if (WasPaidInFull(details, state.Total) ||
+        if (WasPaidInFull(details) ||
             details.Status == InvoicePaymentStatus.Paid &&
             (state.Total > 0m || state.Payments.Count > 0))
         {
@@ -3295,8 +3306,8 @@ public partial class PaymentService(
     /// <summary>
     /// Whether the order was paid and staff gave part of the money back. Checkout must not charge that part again.
     /// </summary>
-    internal static bool WasPaidInFull(PaymentStatusDetails details, decimal invoiceTotal) =>
-        details.Status == InvoicePaymentStatus.PartiallyRefunded && details.TotalPaid >= invoiceTotal;
+    internal static bool WasPaidInFull(PaymentStatusDetails details) =>
+        details.Status == InvoicePaymentStatus.PartiallyRefunded && details.BalanceDue <= 0m;
 
     private async Task<Payment?> QuerySinglePaymentAsync(
         Func<IQueryable<Payment>, IQueryable<Payment>> queryBuilder,
@@ -4654,6 +4665,7 @@ public partial class PaymentService(
                         NoteMadeAfterAll(invoice, refundPayment, parameters.ProviderAlias);
                     }
 
+                    await RefundedMoney.KeepAsync(db, this, invoice, refundPayment, cancellationToken);
                     db.Payments.Add(refundPayment);
                     try
                     {

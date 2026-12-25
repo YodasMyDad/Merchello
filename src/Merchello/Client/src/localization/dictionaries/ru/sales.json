@@ -455,6 +455,7 @@
     "unableToCopyTracking": "Не удалось скопировать трек-номер",
     "paymentOutstandingHeading": "Ожидается оплата",
     "invoiceNotFullyPaid": "Этот счёт оплачен не полностью.",
+    "orderRefundedInFull": "Средства за этот заказ возвращены полностью",
     "shippingActionsAvailable": "Для этого заказа доступны действия по отправке.",
     "canStillCreateShipments": "Вы всё ещё можете создавать отправления.",
     "noOrderDataAvailable": "Нет данных о заказе",

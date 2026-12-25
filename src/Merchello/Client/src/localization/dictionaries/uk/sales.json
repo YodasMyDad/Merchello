@@ -455,6 +455,7 @@
     "unableToCopyTracking": "Не вдалося скопіювати трек-номер",
     "paymentOutstandingHeading": "Оплата не завершена",
     "invoiceNotFullyPaid": "Цей рахунок сплачено не повністю.",
+    "orderRefundedInFull": "Кошти за це замовлення повернено повністю",
     "shippingActionsAvailable": "Дії доставки доступні для цього замовлення.",
     "canStillCreateShipments": "Ви все одно можете створювати відправлення.",
     "noOrderDataAvailable": "Немає даних про замовлення",

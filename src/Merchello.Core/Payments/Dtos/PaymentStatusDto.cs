@@ -65,8 +65,8 @@ public class PaymentStatusDto
 
     /// <summary>
     /// Balance status classification based on BalanceDue and CreditDue.
-    /// Values: "Underpaid" (BalanceDue > 0), "Overpaid" (CreditDue > 0), "Balanced" (neither, or a refund on a paid
-    /// invoice leaves a BalanceDue: that is not asked for again).
+    /// Values: "Underpaid" (BalanceDue > 0), "Overpaid" (CreditDue > 0), "Balanced" (neither). Money that was
+    /// refunded on a paid invoice is not asked for again, so it is not in BalanceDue.
     /// Calculated by backend to ensure consistency - frontend should use this instead of local amount comparisons.
     /// </summary>
     public string BalanceStatus { get; set; } = "Balanced";

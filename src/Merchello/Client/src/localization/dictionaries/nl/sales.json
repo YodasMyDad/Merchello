@@ -455,6 +455,7 @@
     "unableToCopyTracking": "Kan trackingnummer niet kopiëren",
     "paymentOutstandingHeading": "Openstaande betaling",
     "invoiceNotFullyPaid": "Deze factuur is niet volledig betaald.",
+    "orderRefundedInFull": "Deze bestelling is volledig terugbetaald",
     "shippingActionsAvailable": "Verzendacties zijn beschikbaar voor deze bestelling.",
     "canStillCreateShipments": "Je kunt nog steeds zendingen aanmaken.",
     "noOrderDataAvailable": "Geen bestelgegevens beschikbaar",

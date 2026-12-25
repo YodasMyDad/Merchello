@@ -3,6 +3,7 @@ using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -93,6 +94,7 @@ public class PaymentLinkLifecycleHandler(
             if (details != null)
             {
                 shouldDeactivate = details.Status == InvoicePaymentStatus.Paid ||
+                                   PaymentService.WasPaidInFull(details) ||
                                    (details.TotalAuthorized > 0m && details.TotalAuthorized >= details.BalanceDue);
             }
             else
