@@ -11,6 +11,7 @@ using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
+using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.Email.Dtos;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Models;
@@ -1001,6 +1002,12 @@ public class AbandonedCheckoutService(
                     return null;
                 }
 
+                if (await GetQuoteProblemAsync(db, existingBasket, ct) is { } quoteProblem)
+                {
+                    result.AddErrorMessage(quoteProblem);
+                    return null;
+                }
+
                 // Apply address/currency snapshots in-memory only (read-only preview — no DB mutation or status flip)
                 RestoreAddressAndCurrencySnapshots(abandoned, existingBasket);
                 return existingBasket;
@@ -1075,6 +1082,12 @@ public class AbandonedCheckoutService(
                     return null;
                 }
 
+                if (await GetQuoteProblemAsync(db, existingBasket, ct) is { } quoteProblem)
+                {
+                    result.AddErrorMessage(quoteProblem);
+                    return null;
+                }
+
                 // Restore addresses and currency from the abandoned checkout snapshot
                 RestoreAddressAndCurrencySnapshots(abandoned, existingBasket);
 
@@ -1112,6 +1125,12 @@ public class AbandonedCheckoutService(
 
         return result;
     }
+
+    private static async Task<string?> GetQuoteProblemAsync(MerchelloDbContext db, Basket basket, CancellationToken ct) =>
+        QuotedBasket.IsQuote(basket)
+            ? QuoteAvailability.GetProblem(
+                await db.DraftOrders.AsNoTracking().FirstOrDefaultAsync(d => d.Id == QuotedBasket.GetDraftOrderId(basket), ct))
+            : null;
 
     public async Task<AbandonedCheckoutUnsubscribeResult> UnsubscribeAsync(string token, CancellationToken ct = default)
     {

@@ -912,6 +912,11 @@ describe("Payment & Express Adapters", () => {
     directContainer.id = "direct-form-container";
     document.body.appendChild(directContainer);
     const host = new PaymentHost();
+    const customer = host.getCustomerContext();
+    host.setCallbacks({
+      getVaultSettings: () => ({ savePaymentMethod: false, setAsDefaultMethod: false }),
+      getCustomerContext: () => ({ ...customer, quoteTotal: 112 }),
+    });
     await host.handlePaymentFlow({
       success: true,
       providerAlias: "manual",
@@ -923,6 +928,7 @@ describe("Payment & Express Adapters", () => {
     expect(directSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         idempotencyKey: "pay-direct-5",
+        quoteTotalShown: 112,
       }),
     );
 

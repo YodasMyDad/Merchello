@@ -82,6 +82,7 @@ export interface PaymentCustomerContext {
   billingPhoneRequired: boolean;
   acceptedTerms?: boolean;
   acceptedRecurringBilling?: boolean;
+  quoteTotal?: number | null;
 }
 
 export interface PaymentAdapterConfig {

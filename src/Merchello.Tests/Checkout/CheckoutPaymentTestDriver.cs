@@ -231,14 +231,15 @@ internal sealed class CheckoutPaymentTestDriver
         return result.ResultObject.ShouldNotBeNull();
     }
 
-    internal async Task<PaymentSessionResultDto> OpenPaymentFormAsync(string providerAlias = "stripe")
+    internal async Task<PaymentSessionResultDto> OpenPaymentFormAsync(string providerAlias = "stripe", decimal? quoteTotalShown = null)
     {
         var result = await _orchestration.InitiatePaymentAsync(new InitiatePaymentDto
         {
             ProviderAlias = providerAlias,
             MethodAlias = "cards",
             ReturnUrl = "/checkout/return",
-            CancelUrl = "/checkout/cancel"
+            CancelUrl = "/checkout/cancel",
+            QuoteTotalShown = quoteTotalShown
         });
         _fixture.DbContext.ChangeTracker.Clear();
         return result.Payload.ShouldBeOfType<PaymentSessionResultDto>();

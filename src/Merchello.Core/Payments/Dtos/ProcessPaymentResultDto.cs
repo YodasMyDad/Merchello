@@ -59,6 +59,11 @@ public class ProcessPaymentResultDto
     public string? Status { get; set; }
 
     /// <summary>
+    /// Checkout translation key for the error message. Null when the message has no translation.
+    /// </summary>
+    public string? ErrorMessageKey { get; set; }
+
+    /// <summary>
     /// Whether nothing was charged for this idempotency key and nothing will be. Only then does paying again need a new
     /// key. In all other failures keep the key: a new one could charge the shopper twice.
     /// </summary>

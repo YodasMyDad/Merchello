@@ -509,6 +509,20 @@ public class CheckoutSavedPaymentService(
                 return CreateBasketChangedResult(request.InvoiceId ?? Guid.Empty);
             }
 
+            // After 3D Secure the money may be taken, so nothing is refused here then
+            if (string.IsNullOrWhiteSpace(request.ConfirmedPaymentIntentId) &&
+                await QuoteTotalGuard.GetChangeAsync(
+                    currentBasket, session, checkoutSessionService, currencyService, cancellationToken, totalOnPage: request.QuoteTotalShown) is { } totalChange)
+            {
+                return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    Status = UnconfirmedPaymentResults.NotChargedStatus,
+                    ErrorMessage = totalChange,
+                    ErrorMessageKey = QuoteTotalGuard.MessageKey
+                });
+            }
+
             if (partiallyPaidBasketInvoice != null)
             {
                 // Never mint a second invoice while split-tender money sits on this one: pay its balance due or stop.
@@ -537,7 +551,8 @@ public class CheckoutSavedPaymentService(
             }
             else
             {
-                invoice = await invoiceService.GetUnpaidInvoiceForBasketAsync(currentBasket.Id, cancellationToken)
+                invoice = CheckoutInvoicePricingParityHelper.ForThisBuyer(
+                        await invoiceService.GetUnpaidInvoiceForBasketAsync(currentBasket.Id, cancellationToken), currentBasket, session)
                     ?? await FindInvoiceOfUnclearAttemptAsync(currentBasket, session, request.IdempotencyKey, cancellationToken);
                 if (invoice != null &&
                     guardService.ValidateInvoicePaymentMethodParity(invoice, savedMethod.ProviderAlias, resolvedSavedMethodAlias) != null)
@@ -704,7 +719,7 @@ public class CheckoutSavedPaymentService(
                 session,
                 redeemedGiftCards,
                 customer.Id,
-                cancellationToken);
+                cancellationToken).UnlessCancelledAsync(invoiceService, invoiceId);
             if (!gcOutcome.Success)
             {
                 await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(

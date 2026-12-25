@@ -330,6 +330,71 @@ public class CheckoutSessionService(
     }
 
     /// <inheritdoc />
+    public async Task SaveQuoteTotalShownAsync(Guid basketId, decimal total, CancellationToken ct = default)
+    {
+        var checkoutSession = await GetSessionAsync(basketId, ct);
+        if (checkoutSession.QuoteTotalShown != total)
+        {
+            checkoutSession.QuoteTotalShown = total;
+            checkoutSession.QuoteTotalRefusedAtUtc = null;
+            await SaveSessionAsync(basketId, checkoutSession, ct);
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task SaveQuoteTotalInWalletAsync(Guid basketId, decimal total, string destination, CancellationToken ct = default)
+    {
+        var checkoutSession = await GetSessionAsync(basketId, ct);
+        if (checkoutSession.QuoteTotalInWallet != total || checkoutSession.QuoteWalletDestination != destination)
+        {
+            checkoutSession.QuoteWalletRefusedAtUtc = null;
+        }
+
+        checkoutSession.QuoteTotalInWallet = total;
+        checkoutSession.QuoteWalletDestination = destination;
+        await SaveSessionAsync(basketId, checkoutSession, ct);
+    }
+
+    /// <inheritdoc />
+    public async Task SaveQuotePageShownAsync(Guid basketId, CancellationToken ct = default)
+    {
+        var checkoutSession = await GetSessionAsync(basketId, ct);
+        if (!checkoutSession.IsQuotePageShown)
+        {
+            checkoutSession.IsQuotePageShown = true;
+            await SaveSessionAsync(basketId, checkoutSession, ct);
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task SaveQuoteTotalRefusedAsync(
+        Guid basketId, decimal total, string? walletDestination, CancellationToken ct = default)
+    {
+        var checkoutSession = await GetSessionAsync(basketId, ct);
+        var now = DateTime.UtcNow;
+
+        // The second request of one press keeps the time of the first answer: the buyer may have pressed again since
+        if (walletDestination != null)
+        {
+            var isNamed = checkoutSession.QuoteTotalInWallet == total && checkoutSession.QuoteWalletDestination == walletDestination;
+            checkoutSession.QuoteWalletRefusedAtUtc = isNamed ? checkoutSession.QuoteWalletRefusedAtUtc ?? now : now;
+            checkoutSession.QuoteTotalInWallet = total;
+            checkoutSession.QuoteWalletDestination = walletDestination;
+        }
+        else
+        {
+            checkoutSession.QuoteTotalRefusedAtUtc = checkoutSession.QuoteTotalShown == total ? checkoutSession.QuoteTotalRefusedAtUtc ?? now : now;
+            checkoutSession.QuoteTotalShown = total;
+            checkoutSession.IsQuotePageShown = true;
+        }
+
+        await SaveSessionAsync(basketId, checkoutSession, ct);
+    }
+
+    /// <inheritdoc />
+    public DateTime? PaymentArrivedAtUtc => PaymentArrival.Get(httpContextAccessor.HttpContext);
+
+    /// <inheritdoc />
     public async Task SaveSelectedPaymentMethodAsync(
         Guid basketId,
         string? providerAlias,
@@ -556,6 +621,12 @@ public class CheckoutSessionService(
         RemovedAutoAddUpsells = [.. source.RemovedAutoAddUpsells],
         SelectedPaymentProviderAlias = source.SelectedPaymentProviderAlias,
         SelectedPaymentMethodAlias = source.SelectedPaymentMethodAlias,
+        QuoteTotalShown = source.QuoteTotalShown,
+        QuoteTotalRefusedAtUtc = source.QuoteTotalRefusedAtUtc,
+        QuoteTotalInWallet = source.QuoteTotalInWallet,
+        QuoteWalletDestination = source.QuoteWalletDestination,
+        QuoteWalletRefusedAtUtc = source.QuoteWalletRefusedAtUtc,
+        IsQuotePageShown = source.IsQuotePageShown,
         ActiveExpressOrderId = source.ActiveExpressOrderId,
         ActiveExpressOrderProvider = source.ActiveExpressOrderProvider,
         CustomerNote = source.CustomerNote,

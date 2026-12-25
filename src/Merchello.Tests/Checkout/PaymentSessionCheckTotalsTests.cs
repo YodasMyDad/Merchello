@@ -2,6 +2,7 @@ using Merchello.Controllers;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Interfaces;
+using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.DraftOrders.Dtos;
 using Merchello.Core.DraftOrders.Services.Interfaces;
 using Merchello.Core.DraftOrders.Services.Parameters;
@@ -134,6 +135,8 @@ public class PaymentSessionCheckTotalsTests(ServiceTestFixture fixture) : IClass
         };
         (await link.StartDraftCheckout(token)).ShouldBeOfType<OkObjectResult>();
         await _shopper.SaveAddressAsync();
+        var basket = await fixture.GetService<ICheckoutService>().GetBasket(new GetBasketParameters());
+        await _shopper.Sessions.SaveQuoteTotalShownAsync(basket!.Id, 645m); // The page
 
         var session = await _shopper.OpenPaymentFormAsync();
         session.Success.ShouldBeTrue(session.ErrorMessage);

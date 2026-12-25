@@ -2,6 +2,7 @@ using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -38,7 +39,7 @@ internal static class CustomerTaxExemption
 
         // Enforce GuestCheckoutPolicy.GuestOnly consistently with InvoiceService: physical baskets
         // under GuestOnly never apply ambient Umbraco member TaxExempt status.
-        if (storeSettingsService != null && !protectedData.ContainsKey(Constants.ExtendedDataKeys.DraftOrderId))
+        if (storeSettingsService != null && !QuotedBasket.IsQuote(basket))
         {
             var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
             if (runtimeSettings.Checkout.GuestCheckoutPolicy == GuestCheckoutPolicy.GuestOnly &&

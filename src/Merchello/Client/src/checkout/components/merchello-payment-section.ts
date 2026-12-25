@@ -214,6 +214,21 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
             `
           : nothing}
 
+        ${s.basket.formattedChangedQuoteTax
+          ? html`
+              <div role="status" data-quote-tax-notice class="checkout-notice checkout-notice--info mb-3">
+                ${noticeIcons.info}
+                <p>
+                  ${this.engine.t(
+                    "checkout.quoteTaxChanged",
+                    "Your order goes to a different country or region than this quote was made for, so its tax is now {0}. Only the tax has changed.",
+                    s.basket.formattedChangedQuoteTax,
+                  )}
+                </p>
+              </div>
+            `
+          : nothing}
+
         ${isZeroTotal
           ? html`
               <div role="status" class="checkout-notice checkout-notice--success">

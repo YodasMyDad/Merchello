@@ -5,6 +5,7 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Localization.Services.Interfaces;
 using Merchello.Core.Markets.Services.Interfaces;
@@ -103,10 +104,7 @@ public class StorefrontApiController(
 
     private async Task<bool> IsActiveBasketDraftLockedAsync(CancellationToken ct)
     {
-        var existingBasket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
-        return existingBasket != null &&
-               existingBasket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.DraftOrderId, out var draftVal) &&
-               !string.IsNullOrWhiteSpace(draftVal);
+        return QuotedBasket.IsQuote(await checkoutService.GetBasket(new GetBasketParameters(), ct));
     }
 
     /// <summary>

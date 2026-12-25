@@ -35,4 +35,10 @@ public class ProcessSavedPaymentMethodDto
     /// Optional provider payment intent/transaction ID confirmed on-session after a 3DS / SCA RequiresAction challenge.
     /// </summary>
     public string? ConfirmedPaymentIntentId { get; set; }
+
+    /// <summary>
+    /// The <c>quoteTotal</c> of the basket that the page shows. A quote is only paid when its total is still this one.
+    /// Optional: without it the last total that this browser was sent counts.
+    /// </summary>
+    public decimal? QuoteTotalShown { get; set; }
 }

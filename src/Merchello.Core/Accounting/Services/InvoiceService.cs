@@ -386,29 +386,30 @@ public class InvoiceService(
         // Also enforce single-active-invoice ownership on DraftOrder.ConvertedInvoiceId so concurrent tabs/devices
         // cannot double-invoice or double-charge a single draft payment link.
         DraftOrder? linkedDraft = null;
+        QuoteTerms? quote = null;
+        var isTaxAsQuoted = false;
         Guid? expectedPriorDraftInvoiceId = null;
         Guid? priorUnpaidDraftInvoiceId = null;
         if (linkedDraftOrderId.HasValue && draftOrderService != null)
         {
             linkedDraft = await draftOrderService.GetByIdAsync(linkedDraftOrderId.Value, cancellationToken);
-            if (linkedDraft == null ||
-                linkedDraft.Status is not (DraftOrderStatus.Open or DraftOrderStatus.LinkSent))
+            var quoteProblem = QuoteAvailability.GetProblem(linkedDraft);
+            if (linkedDraft == null || quoteProblem != null)
             {
-                result.AddErrorMessage("This draft order quote is no longer active or has already been completed.");
-                return result;
-            }
-
-            if (linkedDraft.PaymentLinkExpiresAtUtc.HasValue && linkedDraft.PaymentLinkExpiresAtUtc.Value <= DateTime.UtcNow)
-            {
-                result.AddErrorMessage("This draft order quote has expired. Please request a new quote.");
+                result.AddErrorMessage(quoteProblem!);
                 return result;
             }
 
             if (!DraftOrderQuoteFingerprint.BasketMatchesDraftQuote(basket, linkedDraft))
             {
-                result.AddErrorMessage("This draft order quote has been updated since checkout started. Please reload your payment link to review the latest total.");
+                result.AddErrorMessage(QuoteAvailability.ChangedMessage);
                 return result;
             }
+
+            quote = QuotedBasket.GetTerms(basket) ?? QuoteTerms.From(linkedDraft, runtimeSettings?.Merchello ?? _settings);
+            isTaxAsQuoted = await QuoteTax.PrepareInvoiceAsync(
+                basket, quote, checkoutSession.ShippingAddress, taxService, taxProviderManager, cancellationToken);
+            basketProtectedData = basket.GetProtectedExtendedData();
 
             expectedPriorDraftInvoiceId = linkedDraft.ConvertedInvoiceId;
             if (expectedPriorDraftInvoiceId.HasValue && expectedPriorDraftInvoiceId.Value != Guid.Empty)
@@ -597,6 +598,11 @@ public class InvoiceService(
                 Tax = basket.Tax,
                 Total = basket.Total
             };
+
+        if (quote != null)
+        {
+            QuoteDelivery.Apply(quote, shippingResult, currencyService);
+        }
 
         if (requiresShipping && !shippingResult.Success)
         {
@@ -1900,10 +1906,10 @@ public class InvoiceService(
                 if (linkedDraft != null && basketProtectedData.ContainsKey(Constants.ExtendedDataKeys.DraftShippingAmount))
                 {
                     var quotedDraftShipping = currencyService.Round(Math.Max(0m, linkedDraft.ShippingAmount), presentmentCurrency);
-                    preparedOrders[0].ShippingCost = quotedDraftShipping;
-                    for (var oi = 1; oi < preparedOrders.Count; oi++)
+                    foreach (var preparedOrder in preparedOrders)
                     {
-                        preparedOrders[oi].ShippingCost = 0m;
+                        preparedOrder.ShippingCost = preparedOrder == preparedOrders[0] ? quotedDraftShipping : 0m;
+                        preparedOrder.DeliveryDateSurcharge = null;
                     }
                 }
 
@@ -1934,6 +1940,10 @@ public class InvoiceService(
                             pricingQuote,
                             presentmentCurrency);
                         orderDiscountLine.OrderId = preparedOrders[0].Id;
+                        if (quote != null && QuotedBasket.IsQuoteDiscount(discountLineItem))
+                        {
+                            orderDiscountLine.Amount = -quote.Discount;
+                        }
                         if (discountLineItem.OriginalAmount.HasValue)
                         {
                             orderDiscountLine.OriginalAmount = ConvertToPresentmentCurrency(
@@ -1981,7 +1991,9 @@ public class InvoiceService(
                             cancellationToken,
                             db: null,
                             skipExternalTaxProvider: true,
-                            preloadedOriginAddress: preloadedOriginAddress);
+                            preloadedOriginAddress: preloadedOriginAddress,
+                            quote: quote,
+                            isTaxAsQuoted: isTaxAsQuoted);
                         if (!string.IsNullOrWhiteSpace(preFeeError))
                         {
                             result.AddErrorMessage(preFeeError);
@@ -2025,7 +2037,7 @@ public class InvoiceService(
 
                 // Calculate pre-adjuster invoice totals first OUTSIDE any write scope/locks so IPriceAdjusters
                 // receive clean pre-adjuster amounts and external tax HTTP / shipping tax config calls never hold SQLite locks.
-                var hasPriceAdjusterPipeline = priceAdjusterPipeline != null && preparedOrders.Count > 0 && preparedOrders[0].LineItems != null;
+                var hasPriceAdjusterPipeline = priceAdjusterPipeline != null && quote == null && preparedOrders.Count > 0 && preparedOrders[0].LineItems != null;
                 if (preparationSucceeded)
                 {
                     var initialRecalcError = await RecalculateInvoiceTotalsAsync(
@@ -2034,7 +2046,9 @@ public class InvoiceService(
                         cancellationToken,
                         db: null,
                         skipExternalTaxProvider: hasPriceAdjusterPipeline,
-                        preloadedOriginAddress: preloadedOriginAddress);
+                        preloadedOriginAddress: preloadedOriginAddress,
+                        quote: quote,
+                        isTaxAsQuoted: isTaxAsQuoted);
                     if (!string.IsNullOrWhiteSpace(initialRecalcError))
                     {
                         result.AddErrorMessage(initialRecalcError);
@@ -2142,7 +2156,7 @@ public class InvoiceService(
                 }
 
                 // Run post-tax IAmountAdjuster pipeline after totals calculation (e.g., charity round-up, tender credit)
-                if (preparationSucceeded && priceAdjusterPipeline != null)
+                if (preparationSucceeded && priceAdjusterPipeline != null && quote == null)
                 {
                     var postAdjusterCtx = new PriceAdjusterContext
                     {
@@ -2172,6 +2186,17 @@ public class InvoiceService(
 
                 if (preparationSucceeded)
                 {
+                    if (quote != null && !isTaxAsQuoted && QuoteTax.DescribeChange(quote, preparedInvoice, currencyService) is { } taxChange)
+                    {
+                        preparedInvoice.Notes.Add(new InvoiceNote
+                        {
+                            DateCreated = DateTime.UtcNow,
+                            Author = "System",
+                            VisibleToCustomer = false,
+                            Description = taxChange
+                        });
+                    }
+
                     if (appliedPriceAdjustments.Count > 0)
                     {
                         preparedInvoice.ExtendedData["AppliedPriceAdjustments"] = JsonSerializer.Serialize(appliedPriceAdjustments);
@@ -2202,8 +2227,15 @@ public class InvoiceService(
                 await invoiceNumberLock.WaitAsync(cancellationToken);
                 try
                 {
+                    var lostToAnotherWrite = false;
                     for (var attempt = 0; attempt < MaxInvoiceNumberRetryAttempts; attempt++)
                     {
+                        if (lostToAnotherWrite)
+                        {
+                            lostToAnotherWrite = false;
+                            await Task.Delay(Random.Shared.Next(20, 100) * attempt, cancellationToken);
+                        }
+
                         using var scope = efCoreScopeProvider.CreateScope();
                         try
                         {
@@ -2417,6 +2449,15 @@ public class InvoiceService(
                                             result.AddErrorMessage("This draft order is already being checked out or has been completed. Please refresh and try again.");
                                             return (null, [], []);
                                         }
+
+                                        // The claim locks the draft, so staff on another server cannot change it any more. They can have since it was read.
+                                        var claimedDraft = await db.DraftOrders.AsNoTracking().Include(d => d.LineItems)
+                                            .FirstAsync(d => d.Id == linkedDraftOrderId.Value, cancellationToken);
+                                        if (!DraftOrderQuoteFingerprint.BasketMatchesDraftQuote(basket, claimedDraft))
+                                        {
+                                            result.AddErrorMessage(QuoteAvailability.ChangedMessage);
+                                            return (null, [], []);
+                                        }
                                     }
 
                                     if (supersededIds.Count > 0)
@@ -2459,6 +2500,23 @@ public class InvoiceService(
                             if (attempt == MaxInvoiceNumberRetryAttempts - 1)
                             {
                                 result.AddErrorMessage("Unable to generate a unique invoice number due to concurrent updates. Please try again.");
+                                break;
+                            }
+                        }
+                        catch (Exception ex) when (!scopeCommitted && (ex is DbUpdateConcurrencyException || TransientDatabaseRetry.IsSqlServerDeadlock(ex)))
+                        {
+                            // Staff, or the job for unpaid orders, changed the draft or an earlier invoice of this basket. Nothing was saved.
+                            logger.LogWarning(
+                                ex,
+                                "Creating the invoice of basket {BasketId} lost to another write (attempt {Attempt}/{MaxAttempts}). Retrying on a fresh scope.",
+                                basket.Id,
+                                attempt + 1,
+                                MaxInvoiceNumberRetryAttempts);
+                            lostToAnotherWrite = true;
+
+                            if (attempt == MaxInvoiceNumberRetryAttempts - 1)
+                            {
+                                result.AddErrorMessage("Your order was changed at the same moment. Please try again.");
                                 break;
                             }
                         }
@@ -2844,11 +2902,16 @@ public class InvoiceService(
         }
 
         DraftOrder? activeDraftHold = null;
-        Guid? effectivePriorDraftInvoiceId = priorDraftInvoiceId;
-        List<Invoice> staleInvoices;
+        List<Invoice> staleInvoices = [];
 
-        using (var scope = efCoreScopeProvider.CreateScope())
+        // On SQL Server this can lose a deadlock to staff who save or delete the draft at the same moment
+        await TransientDatabaseRetry.ExecuteAsync(
+            ReadAsync, logger, $"Reading the reservations of basket {basketId}", cancellationToken, retriesSqliteLocks: false);
+
+        async Task ReadAsync()
         {
+            var effectivePriorDraftInvoiceId = priorDraftInvoiceId;
+            using var scope = efCoreScopeProvider.CreateScope();
             (activeDraftHold, staleInvoices) = await scope.ExecuteWithContextAsync(async db =>
             {
                 DraftOrder? draft = null;
@@ -5911,7 +5974,9 @@ public class InvoiceService(
         CancellationToken ct,
         MerchelloDbContext? db = null,
         bool skipExternalTaxProvider = false,
-        Address? preloadedOriginAddress = null)
+        Address? preloadedOriginAddress = null,
+        QuoteTerms? quote = null,
+        bool isTaxAsQuoted = false)
     {
         var runtimeSettings = await GetEffectiveRuntimeSettingsAsync(ct);
         var effectiveSettings = runtimeSettings?.Merchello ?? _settings;
@@ -5924,7 +5989,9 @@ public class InvoiceService(
         var allLineItems = orders.SelectMany(o => o.LineItems ?? []).ToList();
         var rawOrderShippings = InvoiceTaxShippingHelper.ResolveRawOrderShippingCosts(orders);
         var shippingTotal = currencyService.Round(rawOrderShippings.Sum(), currencyCode);
-        var taxableShippingTotal = shippingTotal > 0
+        var taxableShippingTotal = quote != null
+            ? shippingTotal
+            : shippingTotal > 0
             ? await GetTaxableShippingTotalAsync(invoice, shippingTotal, ct)
             : 0m;
 
@@ -6015,7 +6082,7 @@ public class InvoiceService(
             : providerShippingBase;
         var taxExtendedData = ExtractTaxProviderExtendedData(invoice);
 
-        var orchestrationResult = !skipExternalTaxProvider && taxOrchestrationService != null
+        var orchestrationResult = !skipExternalTaxProvider && !isTaxAsQuoted && taxOrchestrationService != null
             ? await taxOrchestrationService.CalculateAsync(
                 new TaxOrchestrationRequest
                 {
@@ -6227,22 +6294,27 @@ public class InvoiceService(
                 : null;
         }
 
-        var calcResult = lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
-        {
-            LineItems = allLineItems,
-            ShippingAmount = shippingTotal,
-            TaxableShippingAmount = isTaxExempt && !shippingPricesIncludeTax ? 0m : taxableShippingTotal,
-            CurrencyCode = currencyCode,
-            IsShippingTaxable = !isTaxExempt && isShippingTaxable,
-            ShippingTaxRate = isTaxExempt ? 0m : shippingTaxRate,
-            IsTaxExempt = isTaxExempt,
-            RoundingMode = roundingMode,
-            PricesIncludeTax = pricesIncludeTax,
-            ShippingPricesIncludeTax = shippingPricesIncludeTax,
-            EnableCrossBorderDynamicVat = enableCrossBorderDynamicVat,
-            HomeTaxRate = homeTaxRate,
-            HomeTaxRatesByGroup = homeTaxRatesByGroup
-        });
+        CalculateLineItemsResult Calculate(List<LineItem> lineItems, bool isDeliveryTaxable, decimal? deliveryTaxRate) =>
+            lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
+            {
+                LineItems = lineItems,
+                ShippingAmount = shippingTotal,
+                TaxableShippingAmount = isTaxExempt && !shippingPricesIncludeTax ? 0m : taxableShippingTotal,
+                CurrencyCode = currencyCode,
+                IsShippingTaxable = !isTaxExempt && isDeliveryTaxable,
+                ShippingTaxRate = isTaxExempt ? 0m : deliveryTaxRate,
+                IsTaxExempt = isTaxExempt,
+                RoundingMode = roundingMode,
+                PricesIncludeTax = pricesIncludeTax,
+                ShippingPricesIncludeTax = shippingPricesIncludeTax,
+                EnableCrossBorderDynamicVat = enableCrossBorderDynamicVat,
+                HomeTaxRate = homeTaxRate,
+                HomeTaxRatesByGroup = homeTaxRatesByGroup
+            });
+
+        var calcResult = quote != null && isTaxAsQuoted
+            ? QuoteTax.CalculateInvoice(quote, allLineItems, pricesIncludeTax, isShippingTaxable, shippingTaxRate, currencyService, Calculate)
+            : Calculate(allLineItems, isShippingTaxable, shippingTaxRate);
 
         var postTaxDelta = InvoicePostTaxAdjustmentHelper.GetPostTaxAdjustmentsDelta(invoice, currencyService);
         invoice.SubTotal = calcResult.SubTotal;
@@ -8826,11 +8898,11 @@ public class InvoiceService(
             }
         }
 
-        // Abort invoice creation if any non-deleted, non-cancelled invoice for this basket is already paid,
+        // Abort invoice creation if any non-deleted, non-cancelled invoice for this basket or draft order is already paid,
         // confirmed via Purchase Order, or has published confirmation notifications — never mint a second order for a settled basket.
         foreach (var existing in staleInvoices)
         {
-            if (basketId.HasValue && existing.BasketId == basketId)
+            if ((basketId.HasValue && existing.BasketId == basketId) || existing.Id == extraInvoiceIdToSupersede)
             {
                 var isSettledOrConfirmed =
                     HasSuccessfulPayment(existing.Payments) ||
@@ -8841,7 +8913,7 @@ public class InvoiceService(
                 {
                     logger.LogWarning(
                         "Blocking duplicate invoice creation for basket {BasketId}: invoice {InvoiceId} is already paid or confirmed.",
-                        basketId.Value,
+                        basketId,
                         existing.Id);
                     return ([], [], alreadyCheckedOut);
                 }

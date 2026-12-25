@@ -72,6 +72,11 @@ internal static class PaymentAttempts
     internal static bool HasOpen(Invoice invoice) => Read(invoice).Any(a => a is { MayBeCharged: true, IsReleased: false });
 
     /// <summary>
+    /// As <see cref="HasOpen"/>, but also when the shopper was warned and pays again: the money can still come.
+    /// </summary>
+    internal static bool HasUnclear(Invoice invoice) => Read(invoice).Any(a => a.MayBeCharged);
+
+    /// <summary>
     /// Whether another payment than the one with this key may still be charged without the shopper knowing. Staff looked up
     /// an unsettled one before they cancelled its invoice.
     /// </summary>

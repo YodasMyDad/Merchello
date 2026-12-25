@@ -16,6 +16,7 @@ Public JSON APIs for server-rendered and headless storefronts: baskets, location
 | Cookie / Header | Purpose |
 | --- | --- |
 | `MerchBasketId` | `HttpOnly` guest basket cookie (30-day sliding expiry); automatically merged on sign-in. Suffixed with `_{storeKey}` (e.g. `MerchBasketId_uk`) on non-default stores in multi-store setups. |
+| `MerchOwnBasketId` | `HttpOnly`. Remembers a guest's own cart while a [draft order](../orders/draft-orders-and-quotes.md) is in `MerchBasketId`, so the cart comes back when the quote is paid or cleared. Suffixed with `_{storeKey}` on non-default stores. |
 | `Merchello.ShippingCountry` / `ShippingRegion` | ISO alpha-2 country and optional region code (drives tax display, warehouse eligibility, default currency). Suffixed with `_{storeKey}` on non-default stores. |
 | `Merchello.Currency` | Explicit display currency override (stored basket amounts always stay in **store currency**; display amounts calculate on-the-fly). Suffixed with `_{storeKey}` on non-default stores. |
 | `Merchello.PendingDiscount` | Captures a shareable discount link code (`/discount/{code}` or `?discount=`) so it auto-applies as soon as an eligible item enters the basket (cleared once applied; suffixed with `_{storeKey}` on non-default stores). |

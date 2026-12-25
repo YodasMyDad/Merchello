@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Linq.Expressions;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Helpers;
@@ -213,54 +214,11 @@ public class DraftOrderService(
                 return result;
             }
 
-            // Block editing a draft that already has an active or paid checkout invoice;
-            // capture any stale unpaid payment-free checkout invoice to cancel on update.
-            Guid? staleUnpaidCheckoutInvoiceId = null;
-            List<(Guid ProductId, Guid WarehouseId, int Quantity)> staleInvoiceReservationsToRelease = [];
-            if (existing.ConvertedInvoiceId.HasValue)
+            // Tell staff before anything is worked out. The write asks again, because the buyer can order in between.
+            if (await GetCheckoutProblemAsync(existing, ct) is { } earlyProblem)
             {
-                Invoice? activeCheckoutInv;
-                using (var priorCheckScope = efCoreScopeProvider.CreateScope())
-                {
-                    activeCheckoutInv = await priorCheckScope.ExecuteWithContextAsync(async db =>
-                        await db.Invoices
-                            .AsNoTracking()
-                            .Include(i => i.Payments)
-                            .Include(i => i.Orders!)
-                                .ThenInclude(o => o.LineItems)
-                            .AsSplitQuery()
-                            .FirstOrDefaultAsync(i => i.Id == existing.ConvertedInvoiceId.Value && !i.IsDeleted && !i.IsCancelled, ct));
-                    priorCheckScope.Complete();
-                }
-
-                if (activeCheckoutInv != null)
-                {
-                    var hasFulfilledOrders = (activeCheckoutInv.Orders ?? [])
-                        .Any(o => o.Status is OrderStatus.Shipped or OrderStatus.PartiallyShipped or OrderStatus.Completed);
-                    if (hasFulfilledOrders ||
-                        GetConvertedInvoicePaymentState(activeCheckoutInv) != DraftOrderCheckoutPaymentState.None)
-                    {
-                        result.AddErrorMessage("Cannot edit a draft order that already has an active payment in progress or has been completed.");
-                        return result;
-                    }
-
-                    staleUnpaidCheckoutInvoiceId = activeCheckoutInv.Id;
-                    foreach (var order in activeCheckoutInv.Orders ?? [])
-                    {
-                        if (order.WarehouseId == Guid.Empty)
-                        {
-                            continue;
-                        }
-
-                        foreach (var li in order.LineItems ?? [])
-                        {
-                            if (li.ProductId.HasValue && li.Quantity > 0 && li.LineItemType == LineItemType.Product)
-                            {
-                                staleInvoiceReservationsToRelease.Add((li.ProductId.Value, order.WarehouseId, li.Quantity));
-                            }
-                        }
-                    }
-                }
+                result.AddErrorMessage(earlyProblem);
+                return result;
             }
 
             var (storeCurrency, _, defaultCountry) = await ResolveStoreDefaultsAsync(ct);
@@ -306,11 +264,7 @@ public class DraftOrderService(
                 {
                     if (hadExistingHold)
                     {
-                        var (restored, _) = await ReserveDraftInventoryAsync(existing, [], CancellationToken.None);
-                        if (restored)
-                        {
-                            await RestoreReserveInventoryFlagAsync(existing.Id, existing.ReserveInventoryUntilUtc);
-                        }
+                        await RestoreInventoryHoldAsync(existing);
                     }
 
                     result.AddErrorMessage(reserveError ?? "Unable to hold inventory for the updated draft order.");
@@ -321,18 +275,29 @@ public class DraftOrderService(
             }
 
             DraftOrder? updated = null;
+            string? problem = null;
+            List<StockHold> staleReservations = [];
             try
             {
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
                     updated = await scope.ExecuteWriteWithContextAsync(async db =>
                     {
-                        var tracked = await db.DraftOrders
-                            .ApplyStoreScope(storeContext, d => d.StoreId)
-                            .Include(d => d.LineItems)
-                            .AsSplitQuery()
-                            .FirstOrDefaultAsync(d => d.Id == id, ct);
+                        var (tracked, checkoutInvoice, checkoutProblem) = await DraftOrderCheckoutGuard.LockAsync(
+                            db,
+                            db.DraftOrders.ApplyStoreScope(storeContext, d => d.StoreId).Include(d => d.LineItems).AsSplitQuery(),
+                            existing,
+                            GetConvertedInvoicePaymentState,
+                            cancelsInvoice: true,
+                            ct);
                         if (tracked == null)
+                        {
+                            return null;
+                        }
+
+                        var isStillOpen = tracked.Status is not (DraftOrderStatus.Completed or DraftOrderStatus.Cancelled);
+                        problem = checkoutProblem ?? (isStillOpen ? null : $"Cannot edit a draft order in {tracked.Status} status.");
+                        if (problem != null)
                         {
                             return null;
                         }
@@ -371,22 +336,10 @@ public class DraftOrderService(
                             db.DraftOrderLineItems.Add(li);
                         }
 
-                        if (staleUnpaidCheckoutInvoiceId.HasValue)
+                        if (checkoutInvoice != null)
                         {
-                            var staleInv = await db.Invoices
-                                .FirstOrDefaultAsync(i => i.Id == staleUnpaidCheckoutInvoiceId.Value && !i.IsDeleted && !i.IsCancelled, ct);
-                            if (staleInv != null)
-                            {
-                                staleInv.IsCancelled = true;
-                                staleInv.CancellationReason = "Draft order quote updated";
-                                staleInv.DateCancelled = DateTime.UtcNow;
-                                staleInv.DateUpdated = DateTime.UtcNow;
-                            }
-
-                            if (tracked.ConvertedInvoiceId == staleUnpaidCheckoutInvoiceId.Value)
-                            {
-                                tracked.ConvertedInvoiceId = null;
-                            }
+                            staleReservations = await CancelCheckoutInvoiceAsync(db, checkoutInvoice, "Draft order quote updated", ct);
+                            tracked.ConvertedInvoiceId = null;
                         }
 
                         await db.SaveChangesAsync(ct);
@@ -405,25 +358,7 @@ public class DraftOrderService(
                 throw;
             }
 
-            if (updated != null && staleInvoiceReservationsToRelease.Count > 0)
-            {
-                foreach (var (productId, warehouseId, quantity) in staleInvoiceReservationsToRelease)
-                {
-                    try
-                    {
-                        await inventoryService.ReleaseReservationAsync(productId, warehouseId, quantity, CancellationToken.None);
-                    }
-                    catch (Exception ex)
-                    {
-                        logger.LogWarning(
-                            ex,
-                            "Failed to release reservation on cancelled stale draft invoice {InvoiceId} for product {ProductId}",
-                            staleUnpaidCheckoutInvoiceId,
-                            productId);
-                    }
-                }
-            }
-
+            await ReleaseReservationsAsync(existing, staleReservations);
             if (updated == null)
             {
                 if (reservedNewHold)
@@ -431,7 +366,12 @@ public class DraftOrderService(
                     await ReleaseDraftInventoryAsync(computedWorking, CancellationToken.None);
                 }
 
-                result.AddErrorMessage("Draft order not found.");
+                if (hadExistingHold)
+                {
+                    await RestoreInventoryHoldAsync(existing);
+                }
+
+                result.AddErrorMessage(problem ?? "Draft order not found.");
                 return result;
             }
 
@@ -439,19 +379,86 @@ public class DraftOrderService(
             return result;
         }, ct);
 
-    public async Task<DraftOrder?> GetByIdAsync(Guid id, CancellationToken ct = default)
+    private async Task RestoreInventoryHoldAsync(DraftOrder draft)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        var draft = await scope.ExecuteWithContextAsync(async db =>
-            await db.DraftOrders
-                .AsNoTracking()
-                .ApplyStoreScope(storeContext, d => d.StoreId)
-                .Include(d => d.LineItems.OrderBy(li => li.SortOrder))
-                .AsSplitQuery()
-                .FirstOrDefaultAsync(d => d.Id == id, ct));
-        scope.Complete();
-        return draft;
+        var (reserved, _) = await ReserveDraftInventoryAsync(draft, [], CancellationToken.None);
+        if (reserved && !await TryRestoreReserveInventoryFlagAsync(draft))
+        {
+            await ReleaseDraftInventoryAsync(draft, CancellationToken.None);
+        }
     }
+
+    /// <summary>
+    /// Why the draft order cannot be changed because its buyer ordered it or is paying for it, or null.
+    /// </summary>
+    private async Task<string?> GetCheckoutProblemAsync(DraftOrder draft, CancellationToken ct)
+    {
+        if (draft.ConvertedInvoiceId is not { } invoiceId)
+        {
+            return null;
+        }
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var invoice = await scope.ExecuteWithContextAsync(async db =>
+            await db.Invoices
+                .AsNoTracking()
+                .Include(i => i.Payments)
+                .Include(i => i.Orders)
+                .AsSplitQuery()
+                .FirstOrDefaultAsync(i => i.Id == invoiceId, ct));
+        scope.Complete();
+        return DraftOrderCheckoutGuard.GetProblem(invoice, GetConvertedInvoicePaymentState(invoice), cancelsInvoice: true, DateTime.UtcNow);
+    }
+
+    /// <summary>
+    /// Cancels the unpaid order that the buyer's checkout made, so that it cannot be paid any more.
+    /// </summary>
+    /// <returns>The stock it held, to give back once the write is saved.</returns>
+    private static async Task<List<StockHold>> CancelCheckoutInvoiceAsync(
+        MerchelloDbContext db, Invoice invoice, string reason, CancellationToken ct)
+    {
+        invoice.IsCancelled = true;
+        invoice.CancellationReason = reason;
+        invoice.DateCancelled = DateTime.UtcNow;
+        invoice.DateUpdated = DateTime.UtcNow;
+        List<StockHold> reservations = [];
+        foreach (var order in (invoice.Orders ?? []).Where(x => x.WarehouseId != Guid.Empty && x.Status != OrderStatus.Cancelled))
+        {
+            // Checkout reserves nothing for an order without a product to deliver, also when the API put a product in a custom line
+            var unreservedLineIds = order.ShippingProviderKey is "custom" or "digital" or "giftcard"
+                ? (order.LineItems ?? []).Where(x => x.LineItemType != LineItemType.Product).Select(x => x.Id).ToHashSet()
+                : [];
+            var items = await InvoiceService.CollectOrderStockReleasesAsync(db, order, ct);
+            reservations.AddRange(items
+                .Where(x => !unreservedLineIds.Contains(x.LineItemId))
+                .Select(x => new StockHold(x.ProductId, x.WarehouseId, x.Quantity)));
+        }
+
+        return reservations;
+    }
+
+    private async Task ReleaseReservationsAsync(DraftOrder draft, List<StockHold> reservations)
+    {
+        foreach (var (productId, warehouseId, quantity) in reservations)
+        {
+            try
+            {
+                await inventoryService.ReleaseReservationAsync(productId, warehouseId, quantity, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(
+                    ex,
+                    "Failed to release the reservation of cancelled invoice {InvoiceId} of draft order {DraftNumber} for product {ProductId}",
+                    draft.ConvertedInvoiceId,
+                    draft.DraftNumber,
+                    productId);
+            }
+        }
+    }
+
+    public Task<DraftOrder?> GetByIdAsync(Guid id, CancellationToken ct = default) =>
+        ReadAsync(d => d.Id == id, ct);
 
     public async Task<DraftOrder?> GetByTokenAsync(string token, CancellationToken ct = default)
     {
@@ -461,15 +468,33 @@ public class DraftOrderService(
         }
 
         var trimmed = token.Trim();
-        using var scope = efCoreScopeProvider.CreateScope();
-        var draft = await scope.ExecuteWithContextAsync(async db =>
-            await db.DraftOrders
-                .AsNoTracking()
-                .ApplyStoreScope(storeContext, d => d.StoreId)
-                .Include(d => d.LineItems.OrderBy(li => li.SortOrder))
-                .AsSplitQuery()
-                .FirstOrDefaultAsync(d => d.PaymentLinkToken == trimmed, ct));
-        scope.Complete();
+        return await ReadAsync(d => d.PaymentLinkToken == trimmed, ct);
+    }
+
+    /// <summary>
+    /// Reads a draft order with its lines. On SQL Server that can lose a deadlock to staff who save or delete the lines at
+    /// the same moment, and the buyer must not get an error for it.
+    /// </summary>
+    private async Task<DraftOrder?> ReadAsync(Expression<Func<DraftOrder, bool>> isWanted, CancellationToken ct)
+    {
+        DraftOrder? draft = null;
+        await TransientDatabaseRetry.ExecuteAsync(
+            async () =>
+            {
+                using var scope = efCoreScopeProvider.CreateScope();
+                draft = await scope.ExecuteWithContextAsync(async db =>
+                    await db.DraftOrders
+                        .AsNoTracking()
+                        .ApplyStoreScope(storeContext, d => d.StoreId)
+                        .Include(d => d.LineItems.OrderBy(li => li.SortOrder))
+                        .AsSplitQuery()
+                        .FirstOrDefaultAsync(isWanted, ct));
+                scope.Complete();
+            },
+            logger,
+            "Reading a draft order",
+            ct,
+            retriesSqliteLocks: false);
         return draft;
     }
 
@@ -531,9 +556,14 @@ public class DraftOrderService(
         return paged;
     }
 
-    public async Task<CrudResult<DraftPaymentLinkResultDto>> GeneratePaymentLinkAsync(
+    public Task<CrudResult<DraftPaymentLinkResultDto>> GeneratePaymentLinkAsync(
         GenerateDraftPaymentLinkParameters parameters,
-        CancellationToken ct = default)
+        CancellationToken ct = default) =>
+        DraftOrderLocks.ExecuteLockedAsync(parameters.DraftOrderId, () => GeneratePaymentLinkLockedAsync(parameters, ct), ct);
+
+    private async Task<CrudResult<DraftPaymentLinkResultDto>> GeneratePaymentLinkLockedAsync(
+        GenerateDraftPaymentLinkParameters parameters,
+        CancellationToken ct)
     {
         var result = new CrudResult<DraftPaymentLinkResultDto>();
         var expiryMinutes = Math.Clamp(parameters.ExpiryMinutes <= 0 ? 1440 : parameters.ExpiryMinutes, 5, 43200);
@@ -541,30 +571,16 @@ public class DraftOrderService(
         var token = draftOrderFactory.GeneratePaymentLinkToken();
         var relativePath = $"/checkout/draft/{token}";
 
-        // Look up the draft's owning store in a short read scope first so we can resolve that store's WebsiteUrl
-        // (preserving any path prefix like /uk) outside any open EFCoreScope.
-        Guid? draftStoreId;
-        bool draftFound;
-        using (var readScope = efCoreScopeProvider.CreateScope())
-        {
-            var lookup = await readScope.ExecuteWithContextAsync(async db =>
-                await db.DraftOrders
-                    .AsNoTracking()
-                    .ApplyStoreScope(storeContext, d => d.StoreId)
-                    .Where(d => d.Id == parameters.DraftOrderId)
-                    .Select(d => new { d.StoreId })
-                    .FirstOrDefaultAsync(ct));
-            readScope.Complete();
-            draftFound = lookup != null;
-            draftStoreId = lookup?.StoreId;
-        }
-
-        if (!draftFound)
+        // Read the draft first, to resolve the WebsiteUrl of its store (with a path prefix like /uk) outside any open
+        // EFCoreScope.
+        var existing = await GetByIdAsync(parameters.DraftOrderId, ct);
+        if (existing == null)
         {
             result.AddErrorMessage("Draft order not found.");
             return result;
         }
 
+        var draftStoreId = existing.StoreId;
         var storeWebsiteUrl = await ResolveDraftStoreWebsiteUrlAsync(draftStoreId, ct);
         var hasStorePathPrefix = !string.IsNullOrEmpty(StoreUrlHelper.ExtractPathPrefix(storeWebsiteUrl));
         var isSecondaryStoreDraft = draftStoreId.HasValue && storeContext is { IsDefaultStore: false };
@@ -579,11 +595,13 @@ public class DraftOrderService(
         {
             var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
-                var tracked = await db.DraftOrders
-                    .ApplyStoreScope(storeContext, d => d.StoreId)
-                    .Include(d => d.LineItems)
-                    .AsSplitQuery()
-                    .FirstOrDefaultAsync(d => d.Id == parameters.DraftOrderId, ct);
+                var (tracked, _, checkoutProblem) = await DraftOrderCheckoutGuard.LockAsync(
+                    db,
+                    db.DraftOrders.ApplyStoreScope(storeContext, d => d.StoreId).Include(d => d.LineItems).AsSplitQuery(),
+                    existing,
+                    GetConvertedInvoicePaymentState,
+                    cancelsInvoice: false,
+                    ct);
 
                 if (tracked == null)
                 {
@@ -594,6 +612,12 @@ public class DraftOrderService(
                 if (tracked.Status is DraftOrderStatus.Completed or DraftOrderStatus.Cancelled)
                 {
                     result.AddErrorMessage($"Cannot generate a payment link for a draft order in {tracked.Status} status.");
+                    return false;
+                }
+
+                if (checkoutProblem != null)
+                {
+                    result.AddErrorMessage(checkoutProblem);
                     return false;
                 }
 
@@ -1451,20 +1475,31 @@ public class DraftOrderService(
                 return result;
             }
 
-            await ReleaseInventoryHoldInternalAsync(existing, ct);
-
+            var hadHold = false;
+            List<StockHold> staleReservations = [];
             using (var scope = efCoreScopeProvider.CreateScope())
             {
                 await scope.ExecuteWriteWithContextAsync(async db =>
                 {
-                    var tracked = await db.DraftOrders
-                        .ApplyStoreScope(storeContext, d => d.StoreId)
-                        .FirstOrDefaultAsync(d => d.Id == id, ct);
+                    var (tracked, checkoutInvoice, checkoutProblem) = await DraftOrderCheckoutGuard.LockAsync(
+                        db, db.DraftOrders.ApplyStoreScope(storeContext, d => d.StoreId), existing, GetConvertedInvoicePaymentState, cancelsInvoice: true, ct);
                     if (tracked == null)
                     {
                         return false;
                     }
 
+                    if (checkoutProblem != null || tracked.Status == DraftOrderStatus.Completed)
+                    {
+                        result.AddErrorMessage(checkoutProblem ?? "Completed draft orders cannot be cancelled.");
+                        return false;
+                    }
+
+                    if (checkoutInvoice != null)
+                    {
+                        staleReservations = await CancelCheckoutInvoiceAsync(db, checkoutInvoice, "Draft order cancelled", ct);
+                    }
+
+                    hadHold = tracked.ReserveInventory;
                     tracked.Status = DraftOrderStatus.Cancelled;
                     tracked.PaymentLinkToken = null;
                     tracked.PaymentLinkUrl = null;
@@ -1478,6 +1513,12 @@ public class DraftOrderService(
                 scope.Complete();
             }
 
+            if (hadHold)
+            {
+                await ReleaseDraftInventoryAsync(existing, CancellationToken.None);
+            }
+
+            await ReleaseReservationsAsync(existing, staleReservations);
             return result;
         }, ct);
 
@@ -1559,26 +1600,49 @@ public class DraftOrderService(
                 return result;
             }
 
-            await ReleaseInventoryHoldInternalAsync(existing, ct);
-
-            using var scope = efCoreScopeProvider.CreateScope();
-            var deleted = await scope.ExecuteWriteWithContextAsync(async db =>
+            var hadHold = false;
+            List<StockHold> staleReservations = [];
+            using (var scope = efCoreScopeProvider.CreateScope())
             {
-                var tracked = await db.DraftOrders
-                    .ApplyStoreScope(storeContext, d => d.StoreId)
-                    .Include(d => d.LineItems)
-                    .FirstOrDefaultAsync(d => d.Id == id, ct);
-                if (tracked == null)
+                result.ResultObject = await scope.ExecuteWriteWithContextAsync(async db =>
                 {
-                    return false;
-                }
+                    var (tracked, checkoutInvoice, checkoutProblem) = await DraftOrderCheckoutGuard.LockAsync(
+                        db,
+                        db.DraftOrders.ApplyStoreScope(storeContext, d => d.StoreId).Include(d => d.LineItems).AsSplitQuery(),
+                        existing,
+                        GetConvertedInvoicePaymentState,
+                        cancelsInvoice: true,
+                        ct);
+                    if (tracked == null)
+                    {
+                        return false;
+                    }
 
-                db.DraftOrders.Remove(tracked);
-                await db.SaveChangesAsync(ct);
-                return true;
-            });
-            scope.Complete();
-            result.ResultObject = deleted;
+                    if (checkoutProblem != null || tracked.Status == DraftOrderStatus.Completed)
+                    {
+                        result.AddErrorMessage(checkoutProblem ?? "Completed draft orders cannot be deleted.");
+                        return false;
+                    }
+
+                    if (checkoutInvoice != null)
+                    {
+                        staleReservations = await CancelCheckoutInvoiceAsync(db, checkoutInvoice, "Draft order deleted", ct);
+                    }
+
+                    hadHold = tracked.ReserveInventory;
+                    db.DraftOrders.Remove(tracked);
+                    await db.SaveChangesAsync(ct);
+                    return true;
+                });
+                scope.Complete();
+            }
+
+            if (hadHold)
+            {
+                await ReleaseDraftInventoryAsync(existing, CancellationToken.None);
+            }
+
+            await ReleaseReservationsAsync(existing, staleReservations);
             return result;
         }, ct);
 
@@ -1634,6 +1698,11 @@ public class DraftOrderService(
             {
                 DraftOrder? expiredLinkDraft = null;
                 DraftOrder? holdToRelease = null;
+                var read = await GetByIdAsync(draftId, ct);
+                if (read == null)
+                {
+                    return null;
+                }
 
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
@@ -1643,7 +1712,10 @@ public class DraftOrderService(
                         DraftOrder? linkSnapshot = null;
                         DraftOrder? holdSnapshot = null;
 
-                        if (linkSet.Contains(draftId))
+                        // A buyer who is paying when the link expires finishes the order
+                        var (_, _, checkoutProblem) = await DraftOrderCheckoutGuard.LockAsync(
+                            db, db.DraftOrders.AsNoTracking().ApplyStoreScope(storeContext, d => d.StoreId), read, GetConvertedInvoicePaymentState, cancelsInvoice: false, ct);
+                        if (linkSet.Contains(draftId) && checkoutProblem == null)
                         {
                             var linkRows = await db.DraftOrders
                                 .ApplyStoreScope(storeContext, d => d.StoreId)
@@ -2414,22 +2486,32 @@ public class DraftOrderService(
         return (true, null);
     }
 
-    private async Task RestoreReserveInventoryFlagAsync(Guid draftId, DateTime? holdUntilUtc)
+    /// <summary>
+    /// Marks the stock as held by the draft again, unless its buyer went to pay since it was read: on another server that
+    /// can happen at any moment, and the order has reserved the stock for itself then.
+    /// </summary>
+    private async Task<bool> TryRestoreReserveInventoryFlagAsync(DraftOrder draft)
     {
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWriteWithContextAsync(async db =>
+            var restored = await scope.ExecuteWriteWithContextAsync(async db =>
                 await db.DraftOrders
-                    .Where(d => d.Id == draftId)
+                    .Where(d => d.Id == draft.Id &&
+                                d.ConvertedInvoiceId == draft.ConvertedInvoiceId &&
+                                !d.ReserveInventory &&
+                                d.Status != DraftOrderStatus.Completed &&
+                                d.Status != DraftOrderStatus.Cancelled)
                     .ExecuteUpdateAsync(s => s
                         .SetProperty(d => d.ReserveInventory, true)
-                        .SetProperty(d => d.ReserveInventoryUntilUtc, holdUntilUtc), CancellationToken.None));
+                        .SetProperty(d => d.ReserveInventoryUntilUtc, draft.ReserveInventoryUntilUtc), CancellationToken.None));
             scope.Complete();
+            return restored > 0;
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Unable to restore inventory hold flag on draft {DraftId}", draftId);
+            logger.LogWarning(ex, "Unable to restore inventory hold flag on draft {DraftId}", draft.Id);
+            return false;
         }
     }
 
@@ -2631,4 +2713,6 @@ public class DraftOrderService(
         address.Country = source.Country;
         return address;
     }
+
+    private sealed record StockHold(Guid ProductId, Guid WarehouseId, int Quantity);
 }

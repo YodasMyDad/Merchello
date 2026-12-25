@@ -22,6 +22,7 @@ using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Discounts.Services.Interfaces;
+using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.GiftCards.Dtos;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Parameters;
@@ -711,6 +712,7 @@ public class CheckoutApiController(
                     savedShippingAddress.CountryCode,
                     savedShippingAddress.CountyState?.RegionCode,
                     resolvedCurrency?.CurrencyCode ?? activeSavedBasket.Currency);
+                QuotedBasket.KeepCurrency(activeSavedBasket, storefrontContext);
             }
         }
 
@@ -916,8 +918,7 @@ public class CheckoutApiController(
             });
         }
 
-        if (basket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.DraftOrderId, out var draftVal) &&
-            !string.IsNullOrWhiteSpace(draftVal))
+        if (QuotedBasket.IsQuote(basket))
         {
             return BadRequest(new ApplyDiscountResponseDto
             {
@@ -1063,8 +1064,7 @@ public class CheckoutApiController(
             });
         }
 
-        var isDraftLocked = basket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.DraftOrderId, out var draftVal) &&
-            !string.IsNullOrWhiteSpace(draftVal);
+        var isDraftLocked = QuotedBasket.IsQuote(basket);
 
         var runtimeCheckout = _storeSettingsService != null
             ? (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Checkout
@@ -1449,15 +1449,7 @@ public class CheckoutApiController(
             });
         }
 
-        if (basket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.DraftOrderId, out var draftLock) &&
-            !string.IsNullOrWhiteSpace(draftLock))
-        {
-            return BadRequest(new InitializeCheckoutResponseDto
-            {
-                Success = false,
-                Message = "This checkout session is locked to a quoted draft order. Fulfillment mode cannot be changed."
-            });
-        }
+        QuotedBasket.KeepCurrency(basket, storefrontContext);
 
         // Only pre-sync basket currency when the shopper explicitly selected a currency cookie;
         // otherwise let InitializeCheckoutAsync resolve the new country's currency and Market/PriceList first.
@@ -1508,7 +1500,7 @@ public class CheckoutApiController(
                 ? checkoutDtoMapper.MapOrderGroupsToDto(
                     errorResult.GroupingResult,
                     errorResult.AutoSelectedShippingOptions,
-                    errorDisplayContext,
+                    errorDisplayContext.ForQuote(errorResult.Basket),
                     errorResult.Basket.EffectiveShippingTaxRate)
                 : [];
 
@@ -1555,7 +1547,7 @@ public class CheckoutApiController(
         var shippingGroups = checkoutDtoMapper.MapOrderGroupsToDto(
             initResult.GroupingResult,
             initResult.AutoSelectedShippingOptions,
-            displayContext,
+            displayContext.ForQuote(activeInitBasket),
             activeInitBasket.EffectiveShippingTaxRate);
         var initPickupLocations = checkoutDtoMapper.MapPickupLocationsToDto(
             initResult.GroupingResult.AvailablePickupLocations,
@@ -1568,10 +1560,12 @@ public class CheckoutApiController(
             : displayContext with { ShippingTaxRate = activeInitBasket.EffectiveShippingTaxRate };
 
         // Apply same tax-inclusive logic to combined shipping total for consistency
-        var displayCombinedShippingTotal = DisplayCurrencyExtensions.GetDisplayShippingOptionCost(
-            initResult.CombinedShippingTotal,
-            effectiveContext,
-            currencyService);
+        var displayCombinedShippingTotal = QuotedBasket.IsQuote(activeInitBasket)
+            ? activeInitBasket.GetDisplayAmounts(effectiveContext, currencyService).Shipping
+            : DisplayCurrencyExtensions.GetDisplayShippingOptionCost(
+                initResult.CombinedShippingTotal,
+                effectiveContext,
+                currencyService);
 
         var initBasketDto = AttachPendingDiscountCode(await checkoutDtoMapper.MapBasketToDtoAsync(activeInitBasket, displayContext, ct));
         return Ok(new InitializeCheckoutResponseDto
@@ -1627,8 +1621,7 @@ public class CheckoutApiController(
             });
         }
 
-        if (basket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.DraftOrderId, out var draftLock) &&
-            !string.IsNullOrWhiteSpace(draftLock))
+        if (QuotedBasket.IsQuote(basket))
         {
             return BadRequest(new InitializeCheckoutResponseDto
             {
@@ -1790,7 +1783,7 @@ public class CheckoutApiController(
         var shippingGroups = checkoutDtoMapper.MapOrderGroupsToDto(
             groupingResult,
             session.SelectedShippingOptions,
-            displayContext,
+            displayContext.ForQuote(basket),
             basket.EffectiveShippingTaxRate,
             session.SelectedDeliveryDates);
 
@@ -1851,8 +1844,7 @@ public class CheckoutApiController(
 
         var requestedSelections = request.Selections ?? [];
 
-        if (basket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.DraftOrderId, out var draftLockVal) &&
-            !string.IsNullOrWhiteSpace(draftLockVal) &&
+        if (QuotedBasket.IsQuote(basket) &&
             requestedSelections.Values.Any(Core.Shipping.Extensions.SelectionKeyExtensions.IsLocalPickup))
         {
             return BadRequest(new SelectShippingResponseDto
@@ -1924,7 +1916,7 @@ public class CheckoutApiController(
             ShippingGroups = checkoutDtoMapper.MapOrderGroupsToDto(
                 updatedGroupingResult,
                 updatedSession.SelectedShippingOptions,
-                displayContext,
+                displayContext.ForQuote(updatedBasket),
                 updatedBasket.EffectiveShippingTaxRate,
                 updatedSession.SelectedDeliveryDates),
             Warnings = saveResult.Messages
@@ -1951,8 +1943,7 @@ public class CheckoutApiController(
             });
         }
 
-        if (basket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.DraftOrderId, out var draftVal) &&
-            !string.IsNullOrWhiteSpace(draftVal))
+        if (QuotedBasket.IsQuote(basket))
         {
             return BadRequest(new ApplyDiscountResponseDto
             {
@@ -2470,6 +2461,12 @@ public class CheckoutApiController(
                 _settings.Cookies,
                 HttpContext,
                 httpOnly: true));
+        Response.Cookies.Delete(
+            StorefrontCookieHelper.ResolveCookieName(QuotedBasket.OwnCartCookie, storeContext),
+            StorefrontCookieHelper.BuildDeleteOptions(
+                _settings.Cookies,
+                HttpContext,
+                httpOnly: true));
         HttpContext.Items.Remove("merchello:Basket");
         logger.LogInformation("Member signed out during checkout");
         return Ok(new { success = true });
@@ -2946,6 +2943,11 @@ public class CheckoutApiController(
             !await abandonedCheckoutService.HasValidBasketAsync(abandonedCheckout.BasketId.Value, ct))
         {
             return Ok(new { valid = false, message = "The basket for this checkout no longer exists." });
+        }
+
+        if (await abandonedCheckoutService.ValidateRecoveryTokenAsync(token, ct) is { ResultObject: null } refused)
+        {
+            return Ok(new { valid = false, message = refused.Messages.FirstOrDefault()?.Message });
         }
 
         var formattedRecoveryTotal = !string.IsNullOrWhiteSpace(abandonedCheckout.CurrencyCode)

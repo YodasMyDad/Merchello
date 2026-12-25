@@ -2,6 +2,7 @@ using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.Locality.Models;
 
 namespace Merchello.Services;
@@ -38,6 +39,19 @@ internal static class CheckoutInvoicePricingParityHelper
 
         return BasketInvoiceAmountComparer.FeeAndDiscountMatch(pricedBasket, invoice) ? null : PricingMismatchMessage;
     }
+
+    /// <summary>
+    /// The unpaid invoice of the basket, unless the basket is a quote and the invoice is not what this browser is about to
+    /// pay. Another browser that has the same quote open can have made it, for its own address.
+    /// </summary>
+    internal static Invoice? ForThisBuyer(Invoice? invoice, Basket basket, CheckoutSession session) =>
+        invoice == null ||
+        !QuotedBasket.IsQuote(basket) ||
+        (ValidateBasketInvoiceJurisdictionAndTotalsParity(invoice, basket, session) == null &&
+         QuoteBuyer.AreSame(invoice.BillingAddress, session.BillingAddress) &&
+         QuoteBuyer.AreSame(invoice.ShippingAddress, session.ShippingAddress))
+            ? invoice
+            : null;
 
     /// <summary>
     /// Defense-in-depth parity guard for ANY basket-backed checkout invoice (including invoices stamped
@@ -97,11 +111,15 @@ internal static class CheckoutInvoicePricingParityHelper
             }
         }
 
+        if (QuotedBasket.IsQuote(currentBasket))
+        {
+            // The prices of a quote never change, but its tax follows the destination
+            return QuoteTax.HasTaxOf(currentBasket, invoice) ? null : AddressOrTotalsChangedMessage;
+        }
+
         // If the basket was modified/recalculated after this invoice was created, require the same amounts
         // (allowing only currency rounding) so stale invoices cannot be charged.
-        var isDraftLocked = currentBasket.GetProtectedExtendedData().ContainsKey(Core.Constants.ExtendedDataKeys.DraftOrderId);
-        if (!isDraftLocked &&
-            currentBasket.DateUpdated > invoice.DateCreated &&
+        if (currentBasket.DateUpdated > invoice.DateCreated &&
             currentBasket.LineItems.Count > 0 &&
             (currentBasket.SubTotal > 0m || currentBasket.Total > 0m) &&
             !BasketInvoiceAmountComparer.AmountsMatch(currentBasket, invoice))

@@ -26,6 +26,7 @@ namespace Merchello.Controllers;
 [MapToApi(Core.Constants.StorefrontApiName)]
 [AllowAnonymous]
 [ServiceFilter(typeof(CheckoutExceptionFilter))]
+[RecordPaymentArrival]
 public class CheckoutPaymentsApiController(
     ICheckoutPaymentsOrchestrationService checkoutPaymentsOrchestrationService,
     IOptions<MerchelloSettings>? merchelloSettings = null,

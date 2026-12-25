@@ -6,6 +6,7 @@ using Merchello.Core.Customers.Dtos;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.GiftCards.Extensions;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.Locality.Dtos;
@@ -369,9 +370,7 @@ public class CustomerAccountService(
         }
 
         var basket = await checkoutService.GetBasket(new GetBasketParameters { CustomerId = customerId }, ct);
-        if (basket != null &&
-            basket.GetProtectedExtendedData().TryGetValue(Constants.ExtendedDataKeys.DraftOrderId, out var draftVal) &&
-            !string.IsNullOrWhiteSpace(draftVal))
+        if (QuotedBasket.IsQuote(basket))
         {
             return new CustomerReorderResultDto
             {

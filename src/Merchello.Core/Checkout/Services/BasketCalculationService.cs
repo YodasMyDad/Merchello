@@ -11,6 +11,8 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.DraftOrders.Helpers;
+using Merchello.Core.DraftOrders.Models;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Markets.Models;
@@ -67,7 +69,48 @@ public class BasketCalculationService(
         CancellationToken cancellationToken = default)
     {
         var basket = parameters.Basket;
+        if (QuotedBasket.GetTerms(basket) is not { } quote)
+        {
+            await CalculateAsync(parameters, quote: null, isTaxAsQuoted: false, cancellationToken);
+            return;
+        }
+
+        // A quote is calculated in its own currency, like its invoice, so the two agree to the penny
+        var countryCode = !string.IsNullOrWhiteSpace(parameters.CountryCode) ? parameters.CountryCode : basket.ShippingAddress.CountryCode;
+        var regionCode = !string.IsNullOrWhiteSpace(parameters.RegionCode) ? parameters.RegionCode : basket.ShippingAddress.CountyState?.RegionCode;
+        var isTaxAsQuoted = await QuoteTax.IsAsQuotedAsync(
+            basket, quote, countryCode, regionCode, taxService, taxProviderManager, cancellationToken);
+        var storeCurrencyCode = (await GetEffectiveSettingsAsync(cancellationToken)).StoreCurrencyCode;
+        QuoteTax.ToQuoteCurrency(basket, quote);
+        try
+        {
+            var shippingTaxRate = await CalculateAsync(parameters, quote, isTaxAsQuoted, cancellationToken);
+            QuoteTax.ToStoreCurrency(
+                basket, quote, isTaxAsQuoted, countryCode, regionCode, shippingTaxRate, currencyService, storeCurrencyCode);
+        }
+        catch
+        {
+            QuotedBasket.LinesToStoreCurrency(basket, quote, currencyService, storeCurrencyCode);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Calculates the basket, a quote in the currency of the quote.
+    /// </summary>
+    /// <returns>The tax rate of the delivery charge in percent, or null when it is not taxed.</returns>
+    private async Task<decimal?> CalculateAsync(
+        CalculateBasketParameters parameters,
+        QuoteTerms? quote,
+        bool isTaxAsQuoted,
+        CancellationToken cancellationToken)
+    {
+        var basket = parameters.Basket;
         var countryCode = parameters.CountryCode;
+        if (quote != null && string.IsNullOrWhiteSpace(countryCode) && !string.IsNullOrWhiteSpace(basket.ShippingAddress.CountryCode))
+        {
+            countryCode = basket.ShippingAddress.CountryCode;
+        }
 
         // When no sellable items remain, reset all totals and short-circuit.
         var hasSellableItems = basket.LineItems.Any(li =>
@@ -92,7 +135,7 @@ public class BasketCalculationService(
             basket.AppliedPriceAdjustments = [];
             basket.Errors = basket.Errors.Where(e => !e.IsShippingError).ToList();
             ClearRawShippingMetadata(basket);
-            return;
+            return null;
         }
 
         // Resolve country code from settings if not provided
@@ -143,7 +186,12 @@ public class BasketCalculationService(
         }
 
         // Resolve location-specific tax rates for basket line items
-        if (taxService != null && !string.IsNullOrWhiteSpace(taxCountryCode))
+        if (quote != null)
+        {
+            await QuoteTax.SetLineRatesAsync(
+                basket, quote, isTaxAsQuoted, taxCountryCode, taxStateCode, taxService, cancellationToken);
+        }
+        else if (taxService != null && !string.IsNullOrWhiteSpace(taxCountryCode))
         {
             await ResolveLineItemTaxRatesAsync(
                 basket.LineItems, taxCountryCode, taxStateCode, cancellationToken);
@@ -163,19 +211,20 @@ public class BasketCalculationService(
         var contextMatches = !string.IsNullOrEmpty(storedContextSignature) &&
                              string.Equals(storedContextSignature, currentContextSignature, StringComparison.Ordinal);
 
-        decimal draftLockedShipping = 0m;
-        var hasDraftShippingOverride =
-            protectedData.ContainsKey(Constants.ExtendedDataKeys.DraftOrderId) &&
-            TryGetProtectedDecimal(protectedData, Constants.ExtendedDataKeys.DraftShippingAmount, out draftLockedShipping);
-        var effectiveShippingOverride = hasDraftShippingOverride
-            ? draftLockedShipping
-            : parameters.ShippingAmountOverride;
+        var effectiveShippingOverride = QuotedBasket.GetShippingAmount(basket) ?? parameters.ShippingAmountOverride;
 
         decimal shippingCost;
         decimal taxableShippingCost;
         bool isExplicitShippingSelection;
 
-        if (effectiveShippingOverride.HasValue)
+        if (quote != null)
+        {
+            basket.AvailableShippingQuotes = [];
+            shippingCost = quote.Shipping;
+            taxableShippingCost = quote.Shipping;
+            isExplicitShippingSelection = true;
+        }
+        else if (effectiveShippingOverride.HasValue)
         {
             // Shipping was already resolved via order grouping (multi-warehouse aware) or locked by a Draft Order.
             // Do not call single-basket GetQuotesAsync here: its cross-product option intersection
@@ -296,7 +345,7 @@ public class BasketCalculationService(
             }
         }
 
-        var currencyCode = effectiveSettings.StoreCurrencyCode;
+        var currencyCode = quote?.CurrencyCode ?? effectiveSettings.StoreCurrencyCode;
 
         var providerCountryCode = countryCode ?? basket.ShippingAddress.CountryCode;
         var taxShippingAddress = BuildTaxAddressForBasket(basket, providerCountryCode, stateCode);
@@ -314,7 +363,7 @@ public class BasketCalculationService(
         // Resolve active Market first; discard deactivated/deleted bound markets and fall back to active country market / store defaults.
         Market? activeMarket = null;
         var boundMarketWasDeactivated = false;
-        if (marketService != null)
+        if (marketService != null && quote == null)
         {
             if (basket.MarketId.HasValue)
             {
@@ -360,7 +409,9 @@ public class BasketCalculationService(
 
         // Lines without a record of their own, such as add-ons, are priced like the market or store. In a basket saved
         // before lines had records, they follow what was set for the whole basket.
-        var defaultPricesIncludeTax = basket.LineItems.HasOwnTaxBasis() && (activeMarket != null || !basket.MarketId.HasValue)
+        var defaultPricesIncludeTax = quote != null
+            ? basket.LineItems.Any(li => li.GetPricesIncludeTax(effectiveSettings.PricesIncludeTax))
+            : basket.LineItems.HasOwnTaxBasis() && (activeMarket != null || !basket.MarketId.HasValue)
             ? activeMarket?.PricesIncludeTax ?? effectiveSettings.PricesIncludeTax
             : basket.ReadPricesIncludeTaxOverride() ??
               (basket.MarketId.HasValue ? basket.PricesIncludeTax : effectiveSettings.PricesIncludeTax);
@@ -368,7 +419,14 @@ public class BasketCalculationService(
 
         // Honor active Market.ShippingPricesIncludeTax and snapshot onto basket
         var shippingPricesIncludeTax = effectiveSettings.ShippingPricesIncludeTax;
-        if (marketService != null)
+        if (quote != null)
+        {
+            // What the merchant quoted includes tax or not, whatever market the buyer moves to
+            shippingPricesIncludeTax = quote.ShippingPricesIncludeTax;
+            protectedData[Constants.ExtendedDataKeys.ShippingPricesIncludeTaxOverride] = shippingPricesIncludeTax ? "true" : "false";
+            basket.SetProtectedExtendedData(protectedData);
+        }
+        else if (marketService != null)
         {
             if (activeMarket?.ShippingPricesIncludeTax.HasValue == true)
             {
@@ -467,6 +525,7 @@ public class BasketCalculationService(
             effectivePaymentProviderAlias,
             effectivePaymentMethodAlias,
             cancellationToken);
+        var paymentFeeToStoreRate = quote?.ToStoreRate ?? 1m;
 
         // When EnableCrossBorderDynamicVat or IsTaxExempt is active with gross catalog/shipping prices, strip embedded
         // home VAT before calling external providers so Avalara/StripeTax/TaxJar calculate destination tax or record
@@ -493,7 +552,7 @@ public class BasketCalculationService(
             };
         }
 
-        var orchestrationResult = taxOrchestrationService != null
+        var orchestrationResult = taxOrchestrationService != null && !isTaxAsQuoted
             ? await taxOrchestrationService.CalculateAsync(
                 new TaxOrchestrationRequest
                 {
@@ -628,6 +687,7 @@ public class BasketCalculationService(
                 taxCountryCode,
                 taxStateCode,
                 currencyCode,
+                paymentFeeToStoreRate,
                 cancellationToken);
 
             // Apply PaymentFeeReward discounts if present on basket
@@ -662,6 +722,12 @@ public class BasketCalculationService(
             basket.TaxEstimationReason = orchestrationResult.ProviderResult.IsEstimated
                 ? orchestrationResult.ProviderResult.EstimationReason
                 : null;
+            if (quote != null)
+            {
+                basket.AppliedPriceAdjustments = [];
+                return basket.EffectiveShippingTaxRate;
+            }
+
             PersistRawShippingMetadata(
                 basket,
                 protectedData,
@@ -671,7 +737,7 @@ public class BasketCalculationService(
                 currentContextSignature,
                 isExplicitShippingSelection);
             await ApplyAdjusterPipelineAsync(basket, currencyCode, resolvedCountryCode, stateCode, isTaxExempt, pricesIncludeTax, cancellationToken);
-            return;
+            return null;
         }
 
         var shippingTaxConfiguration = isTaxExempt
@@ -691,26 +757,31 @@ public class BasketCalculationService(
                 : null;
 
         // First calculate pre-fee totals so percentage payment fees compute against the exact payable total
-        var preFeeCalcResult = lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
-        {
-            LineItems = basket.LineItems,
-            ShippingAmount = shippingCost,
-            TaxableShippingAmount = isTaxExempt && !shippingPricesIncludeTax ? 0m : taxableShippingCost,
-            CurrencyCode = currencyCode,
-            IsShippingTaxable = isShippingTaxable,
-            ShippingTaxRate = shippingTaxRate,
-            IsTaxExempt = isTaxExempt,
-            RoundingMode = roundingMode,
-            PricesIncludeTax = pricesIncludeTax,
-            ShippingPricesIncludeTax = shippingPricesIncludeTax,
-            EnableCrossBorderDynamicVat = enableCrossBorderDynamicVat,
-            HomeTaxRate = homeTaxRate,
-            HomeTaxRatesByGroup = homeTaxRatesByGroup
-        });
+        CalculateLineItemsResult CalculateWithoutFee(bool isDeliveryTaxable, decimal? deliveryTaxRate) =>
+            lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
+            {
+                LineItems = basket.LineItems,
+                ShippingAmount = shippingCost,
+                TaxableShippingAmount = isTaxExempt && !shippingPricesIncludeTax ? 0m : taxableShippingCost,
+                CurrencyCode = currencyCode,
+                IsShippingTaxable = isDeliveryTaxable,
+                ShippingTaxRate = deliveryTaxRate,
+                IsTaxExempt = isTaxExempt,
+                RoundingMode = roundingMode,
+                PricesIncludeTax = pricesIncludeTax,
+                ShippingPricesIncludeTax = shippingPricesIncludeTax,
+                EnableCrossBorderDynamicVat = enableCrossBorderDynamicVat,
+                HomeTaxRate = homeTaxRate,
+                HomeTaxRatesByGroup = homeTaxRatesByGroup
+            });
+
+        var preFeeCalcResult = quote != null && isTaxAsQuoted
+            ? QuoteTax.Calculate(quote, pricesIncludeTax, isShippingTaxable, shippingTaxRate, CalculateWithoutFee)
+            : CalculateWithoutFee(isShippingTaxable, shippingTaxRate);
 
         var preFeeTotal = preFeeCalcResult.Total;
 
-        var computedFee = ComputePaymentFeeAmount(paymentFeeConfig, preFeeTotal, currencyCode);
+        var computedFee = ComputePaymentFeeAmount(paymentFeeConfig, preFeeTotal, currencyCode, paymentFeeToStoreRate);
         var calcResult = preFeeCalcResult;
         var resolvedPaymentFeeTax = 0m;
         if (computedFee > 0m)
@@ -723,25 +794,27 @@ public class BasketCalculationService(
                 isFeeTaxable = feeTaxRate > 0m;
             }
 
-            calcResult = lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
-            {
-                LineItems = basket.LineItems,
-                ShippingAmount = shippingCost,
-                TaxableShippingAmount = isTaxExempt && !shippingPricesIncludeTax ? 0m : taxableShippingCost,
-                CurrencyCode = currencyCode,
-                IsShippingTaxable = isShippingTaxable,
-                ShippingTaxRate = shippingTaxRate,
-                IsTaxExempt = isTaxExempt,
-                RoundingMode = roundingMode,
-                PaymentFeeAmount = computedFee,
-                IsPaymentFeeTaxable = isFeeTaxable,
-                PaymentFeeTaxRate = feeTaxRate,
-                PricesIncludeTax = pricesIncludeTax,
-                ShippingPricesIncludeTax = shippingPricesIncludeTax,
-                EnableCrossBorderDynamicVat = enableCrossBorderDynamicVat,
-                HomeTaxRate = homeTaxRate,
-                HomeTaxRatesByGroup = homeTaxRatesByGroup
-            });
+            calcResult = isTaxAsQuoted
+                ? preFeeCalcResult.WithPaymentFee(computedFee, currencyService.Round(computedFee * (feeTaxRate / 100m), currencyCode))
+                : lineItemService.CalculateFromLineItems(new CalculateLineItemsParameters
+                {
+                    LineItems = basket.LineItems,
+                    ShippingAmount = shippingCost,
+                    TaxableShippingAmount = isTaxExempt && !shippingPricesIncludeTax ? 0m : taxableShippingCost,
+                    CurrencyCode = currencyCode,
+                    IsShippingTaxable = isShippingTaxable,
+                    ShippingTaxRate = shippingTaxRate,
+                    IsTaxExempt = isTaxExempt,
+                    RoundingMode = roundingMode,
+                    PaymentFeeAmount = computedFee,
+                    IsPaymentFeeTaxable = isFeeTaxable,
+                    PaymentFeeTaxRate = feeTaxRate,
+                    PricesIncludeTax = pricesIncludeTax,
+                    ShippingPricesIncludeTax = shippingPricesIncludeTax,
+                    EnableCrossBorderDynamicVat = enableCrossBorderDynamicVat,
+                    HomeTaxRate = homeTaxRate,
+                    HomeTaxRatesByGroup = homeTaxRatesByGroup
+                });
 
             if (isFeeTaxable && calcResult.PaymentFee > 0m)
             {
@@ -763,6 +836,15 @@ public class BasketCalculationService(
         basket.TaxEstimationReason = orchestrationResult.IsEstimated
             ? orchestrationResult.EstimationReason
             : null;
+        if (quote != null)
+        {
+            // Nothing the shop adds to its prices belongs on a quote
+            basket.AppliedPriceAdjustments = [];
+            return isTaxAsQuoted
+                ? calcResult.EffectiveShippingTaxRate
+                : isShippingTaxable ? shippingTaxRate ?? calcResult.EffectiveShippingTaxRate : null;
+        }
+
         PersistRawShippingMetadata(
             basket,
             protectedData,
@@ -772,6 +854,7 @@ public class BasketCalculationService(
             currentContextSignature,
             isExplicitShippingSelection);
         await ApplyAdjusterPipelineAsync(basket, currencyCode, resolvedCountryCode, stateCode, isTaxExempt, pricesIncludeTax, cancellationToken);
+        return null;
     }
 
     private async Task ApplyAdjusterPipelineAsync(
@@ -1167,7 +1250,8 @@ public class BasketCalculationService(
     private decimal ComputePaymentFeeAmount(
         PaymentMethodSetting? feeConfig,
         decimal preFeePayableTotal,
-        string currencyCode)
+        string currencyCode,
+        decimal toStoreRate)
     {
         if (feeConfig == null || feeConfig.FeeType == PaymentFeeType.None || !feeConfig.FeeAmount.HasValue || feeConfig.FeeAmount.Value <= 0m)
         {
@@ -1181,7 +1265,7 @@ public class BasketCalculationService(
 
         return feeConfig.FeeType switch
         {
-            PaymentFeeType.FixedAmount => currencyService.Round(feeConfig.FeeAmount.Value, currencyCode),
+            PaymentFeeType.FixedAmount => currencyService.Round(feeConfig.FeeAmount.Value / toStoreRate, currencyCode),
             PaymentFeeType.Percentage => currencyService.Round(preFeePayableTotal * (feeConfig.FeeAmount.Value / 100m), currencyCode),
             _ => 0m
         };
@@ -1194,9 +1278,10 @@ public class BasketCalculationService(
         string taxCountryCode,
         string? taxStateCode,
         string currencyCode,
+        decimal toStoreRate,
         CancellationToken ct)
     {
-        var paymentFee = ComputePaymentFeeAmount(feeConfig, preFeePayableTotal, currencyCode);
+        var paymentFee = ComputePaymentFeeAmount(feeConfig, preFeePayableTotal, currencyCode, toStoreRate);
         if (paymentFee <= 0m)
         {
             return (0m, 0m);

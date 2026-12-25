@@ -688,6 +688,7 @@ export class PaymentHost implements PaymentHostApi {
                 idempotencyKey: submitOptions?.idempotencyKey,
                 acceptedTerms: submitOptions?.acceptedTerms ?? ctx.acceptedTerms,
                 acceptedRecurringBilling: submitOptions?.acceptedRecurringBilling ?? ctx.acceptedRecurringBilling,
+                quoteTotalShown: ctx.quoteTotal,
               }),
             submitOptions,
           );

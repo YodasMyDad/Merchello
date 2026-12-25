@@ -189,6 +189,9 @@ export interface ExpressProcessResponse {
   redirectUrl?: string;
   hasPostPurchaseOffers?: boolean;
   errorMessage?: string;
+  errorMessageKey?: string | null;
+  /** The total for the address in the wallet, when the shopper had not seen it. */
+  formattedTotal?: string | null;
   message?: string;
 }
 
@@ -762,6 +765,7 @@ export class CheckoutApiClient {
       savePaymentMethod?: boolean;
       acceptedTerms?: boolean;
       acceptedRecurringBilling?: boolean;
+      quoteTotalShown?: number | null;
     },
     signal?: AbortSignal,
   ): Promise<PaymentSessionResultDto> {
@@ -780,6 +784,7 @@ export class CheckoutApiClient {
       confirmedPaymentIntentId?: string | null;
       acceptedTerms?: boolean;
       acceptedRecurringBilling?: boolean;
+      quoteTotalShown?: number | null;
     },
     signal?: AbortSignal,
   ): Promise<ProcessPaymentResultDto & ApiFailureInfo> {
@@ -803,6 +808,7 @@ export class CheckoutApiClient {
       idempotencyKey?: string;
       acceptedTerms?: boolean;
       acceptedRecurringBilling?: boolean;
+      quoteTotalShown?: number | null;
     },
     signal?: AbortSignal,
   ): Promise<ProcessPaymentResultDto> {

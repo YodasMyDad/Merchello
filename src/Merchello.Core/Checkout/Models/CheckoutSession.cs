@@ -117,6 +117,40 @@ public class CheckoutSession
     public List<AppliedGiftCardSessionItem> AppliedGiftCards { get; set; } = [];
 
     /// <summary>
+    /// The total of a quote that this browser was shown last, in the currency of the quote. The buyer is never charged
+    /// another one without seeing it first. Null for a basket that is not a quote.
+    /// </summary>
+    public decimal? QuoteTotalShown { get; set; }
+
+    /// <summary>
+    /// When a refused payment named <see cref="QuoteTotalShown"/>, or null when a page showed it. A payment that was on its
+    /// way before that, such as the second request of a double click, comes from a buyer who had not seen it yet.
+    /// </summary>
+    public DateTime? QuoteTotalRefusedAtUtc { get; set; }
+
+    /// <summary>
+    /// The total of a quote that this browser's express wallet was given last, for the address in the wallet. The page has
+    /// a total of its own, for the address on the page.
+    /// </summary>
+    public decimal? QuoteTotalInWallet { get; set; }
+
+    /// <summary>
+    /// The country and region that <see cref="QuoteTotalInWallet"/> is for.
+    /// </summary>
+    public string? QuoteWalletDestination { get; set; }
+
+    /// <summary>
+    /// As <see cref="QuoteTotalRefusedAtUtc"/>, for <see cref="QuoteTotalInWallet"/>.
+    /// </summary>
+    public DateTime? QuoteWalletRefusedAtUtc { get; set; }
+
+    /// <summary>
+    /// Whether this browser loaded a page with the amounts of its quote, and not only sent a step of a page that can still
+    /// show amounts from before an upgrade.
+    /// </summary>
+    public bool IsQuotePageShown { get; set; }
+
+    /// <summary>
     /// Active express checkout provider order ID created for this checkout session (e.g., PayPal Express order ID).
     /// Used to bind server-side order patch mutations to the caller's own session.
     /// </summary>

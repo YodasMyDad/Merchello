@@ -4,6 +4,7 @@ using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Models;
@@ -50,6 +51,12 @@ public static class DisplayCurrencyExtensions
     {
         if (basket == null)
             return new DisplayAmounts(0, 0, 0, 0, 0);
+
+        // A quote is shown in its own currency, without converting, so it costs what the merchant quoted
+        if (QuoteTax.ForDisplay(basket, displayContext) is { } quote)
+        {
+            return quote.Basket.GetDisplayAmounts(quote.Context, currencyService);
+        }
 
         // Detect tax-exempt baskets (either transient flag, protected flag, or taxable lines zeroed out to Tax == 0)
         var protectedData = basket.GetProtectedExtendedData();

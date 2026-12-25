@@ -165,6 +165,9 @@ export interface CheckoutBasketDto {
   total: number;
   isTaxEstimated: boolean;
   taxEstimationReason?: string | null;
+  formattedChangedQuoteTax?: string | null;
+  /** What the buyer of a quote pays, or null for another basket. Goes back to the server with the payment. */
+  quoteTotal?: number | null;
   formattedSubTotal: string;
   formattedDiscount: string;
   formattedAdjustedSubTotal: string;
@@ -375,6 +378,8 @@ export interface ProcessPaymentResultDto {
   redirectUrl?: string | null;
   hasPostPurchaseOffers?: boolean;
   errorMessage?: string | null;
+  /** Translation key for errorMessage. */
+  errorMessageKey?: string | null;
   error?: string | null;
   isFieldValidationError?: boolean;
   actionRequired?: {

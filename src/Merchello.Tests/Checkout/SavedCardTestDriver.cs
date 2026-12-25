@@ -73,14 +73,15 @@ internal sealed class SavedCardTestDriver
         return card;
     }
 
-    internal async Task<ProcessPaymentResultDto> PayAsync(SavedPaymentMethod card, string key, Guid? invoiceId = null)
+    internal async Task<ProcessPaymentResultDto> PayAsync(SavedPaymentMethod card, string key, Guid? invoiceId = null, decimal? quoteTotalShown = null)
     {
         var result = await _checkout.ShouldNotBeNull().ProcessSavedPaymentAsync(new ProcessSavedPaymentMethodDto
         {
             SavedPaymentMethodId = card.Id,
             InvoiceId = invoiceId,
             IdempotencyKey = key,
-            AcceptedTerms = true
+            AcceptedTerms = true,
+            QuoteTotalShown = quoteTotalShown
         });
         _fixture.DbContext.ChangeTracker.Clear();
         return result.Payload.ShouldBeOfType<ProcessPaymentResultDto>();

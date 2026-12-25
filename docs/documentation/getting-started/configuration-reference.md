@@ -113,7 +113,7 @@ Opt-in ASP.NET Core forwarded-header middleware so rate limiting, audit logging,
 
 | Setting | Default | Description |
 | --- | --- | --- |
-| `SameSite` | `null` | Overrides `SameSite` across `MerchBasketId`, `Merchello.ShippingCountry`, `Merchello.ShippingRegion`, `Merchello.Currency`, `Merchello.ConfirmationToken`, `merchello_gad`, and ASP.NET Core session cookie (`"None"` enforces `Secure = true`). |
+| `SameSite` | `null` | Overrides `SameSite` across `MerchBasketId`, `MerchOwnBasketId`, `Merchello.ShippingCountry`, `Merchello.ShippingRegion`, `Merchello.Currency`, `Merchello.ConfirmationToken`, `merchello_gad`, and ASP.NET Core session cookie (`"None"` enforces `Secure = true`). |
 | `Domain` / `Path` | `null` / `"/"` | Optional shared subdomain cookie domain (e.g. `".example.com"`) and path. |
 
 ## Checkout, Abandoned Cart, Cache & Exchange Rates

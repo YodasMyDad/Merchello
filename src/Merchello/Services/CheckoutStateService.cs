@@ -11,6 +11,7 @@ using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Discounts.Services.Interfaces;
+using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.Locality.Factories;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
@@ -214,9 +215,7 @@ public class CheckoutStateService(
         var requiresShipping = guardService.BasketRequiresShipping(basket);
         var isDigitalOnly = hasDigitalProducts && !requiresShipping;
 
-        var isDraftLockedBasket = basket.GetProtectedExtendedData()
-            .TryGetValue(Core.Constants.ExtendedDataKeys.DraftOrderId, out var draftLockVal) &&
-            !string.IsNullOrWhiteSpace(draftLockVal);
+        var isDraftLockedBasket = QuotedBasket.IsQuote(basket);
 
         List<ShippingGroupDto> shippingGroups = [];
         List<CheckoutShippingOptionDto> pickupLocations = [];
@@ -258,7 +257,7 @@ public class CheckoutStateService(
                 shippingGroups = checkoutDtoMapper.MapOrderGroupsToDto(
                     groupingResult,
                     session.SelectedShippingOptions,
-                    displayContext,
+                    displayContext.ForQuote(basket),
                     basket.EffectiveShippingTaxRate,
                     session.SelectedDeliveryDates);
             }
@@ -284,6 +283,11 @@ public class CheckoutStateService(
         }
 
         var basketDto = await checkoutDtoMapper.MapBasketToDtoAsync(basket, displayContext, ct);
+        if (isDraftLockedBasket)
+        {
+            await checkoutSessionService.SaveQuotePageShownAsync(basket.Id, ct);
+        }
+
         var billingAddress = checkoutDtoMapper.MapAddressToDto(
             HasAnyAddressContent(session.BillingAddress) ? session.BillingAddress : basket.BillingAddress);
         var shippingAddress = checkoutDtoMapper.MapAddressToDto(

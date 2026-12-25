@@ -9,6 +9,7 @@ using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Customers.Services;
 using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Parameters;
 using Merchello.Core.Notifications.CheckoutNotifications;
@@ -1556,6 +1557,17 @@ public class CheckoutPaymentsOrchestrationService(
                 request.ProviderAlias,
                 resolvedMethodAlias,
                 cancellationToken);
+
+            if (await QuoteTotalGuard.GetChangeAsync(
+                    basket, session, checkoutSessionService, currencyService, cancellationToken, totalOnPage: request.QuoteTotalShown) is { } totalChange)
+            {
+                return CheckoutApiResult.BadRequest(new PaymentSessionResultDto
+                {
+                    Success = false,
+                    ErrorMessage = totalChange,
+                    ErrorMessageKey = QuoteTotalGuard.MessageKey
+                });
+            }
         }
 
         // Serialize invoice resolution, creation, and redirect gift-card redemption per basket
@@ -1592,7 +1604,8 @@ public class CheckoutPaymentsOrchestrationService(
         // Check for an existing reusable unpaid invoice BEFORE stock availability check
         // so the customer's own unpaid reservation on the last remaining unit does not lock them out on retry.
         Invoice? existingUnpaidInvoice = !deferInvoiceForDirectForm
-            ? await invoiceService.GetUnpaidInvoiceForBasketAsync(basket.Id, cancellationToken)
+            ? CheckoutInvoicePricingParityHelper.ForThisBuyer(
+                await invoiceService.GetUnpaidInvoiceForBasketAsync(basket.Id, cancellationToken), basket, session)
             : null;
         if (existingUnpaidInvoice != null &&
             guardService.ValidateInvoicePaymentMethodParity(existingUnpaidInvoice, request.ProviderAlias, resolvedMethodAlias) != null)
@@ -1718,7 +1731,7 @@ public class CheckoutPaymentsOrchestrationService(
                     session,
                     redirectRedeemedGiftCards,
                     authCustomerId,
-                    cancellationToken);
+                    cancellationToken).UnlessCancelledAsync(invoiceService, invoice.Id);
                 if (!gcOutcome.Success)
                 {
                     await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
@@ -2600,7 +2613,7 @@ public class CheckoutPaymentsOrchestrationService(
                 gcSession,
                 redeemedGiftCards,
                 authCustomerId,
-                cancellationToken);
+                cancellationToken).UnlessCancelledAsync(invoiceService, invoice.Id);
             if (!gcOutcome.Success)
             {
                 await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
@@ -3241,10 +3254,11 @@ public class CheckoutPaymentsOrchestrationService(
                 if (poCustomer != null && (poCustomer.MemberKey.HasValue || poCustomer.HasAccountTerms))
                 {
                     var currentMember = await memberManager.GetCurrentMemberAsync();
+                    // The basket of a quote stays the merchant's, also after the buyer signs in. The sign-in proves who pays.
                     var isVerifiedPoOwner = currentMember != null &&
                         poCustomer.MemberKey.HasValue &&
                         poCustomer.MemberKey.Value == currentMember.Key &&
-                        currentBasket.CustomerId == poCustomer.Id;
+                        (currentBasket.CustomerId == poCustomer.Id || QuotedBasket.IsQuote(currentBasket));
 
                     if (!isVerifiedPoOwner)
                     {
@@ -3344,6 +3358,12 @@ public class CheckoutPaymentsOrchestrationService(
             resolvedMethodAlias,
             cancellationToken);
 
+        if (await QuoteTotalGuard.GetChangeAsync(
+                currentBasket, session, checkoutSessionService, currencyService, cancellationToken, totalOnPage: request.QuoteTotalShown) is { } directTotalChange)
+        {
+            return CreateTotalChangedResult(directTotalChange);
+        }
+
         if (request.InvoiceId.HasValue && request.InvoiceId.Value != Guid.Empty)
         {
             invoice = await invoiceService.GetInvoiceAsync(request.InvoiceId.Value, cancellationToken);
@@ -3402,7 +3422,8 @@ public class CheckoutPaymentsOrchestrationService(
         }
         else
         {
-            invoice = await invoiceService.GetUnpaidInvoiceForBasketAsync(currentBasket.Id, cancellationToken);
+            invoice = CheckoutInvoicePricingParityHelper.ForThisBuyer(
+                await invoiceService.GetUnpaidInvoiceForBasketAsync(currentBasket.Id, cancellationToken), currentBasket, session);
             if (invoice != null &&
                 guardService.ValidateInvoicePaymentMethodParity(invoice, request.ProviderAlias, resolvedMethodAlias) != null)
             {
@@ -3559,7 +3580,7 @@ public class CheckoutPaymentsOrchestrationService(
                 session,
                 directRedeemedGiftCards,
                 authCustomerId,
-                cancellationToken);
+                cancellationToken).UnlessCancelledAsync(invoiceService, invoice.Id);
             if (!gcOutcome.Success)
             {
                 await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
@@ -4218,6 +4239,11 @@ public class CheckoutPaymentsOrchestrationService(
             });
         }
 
+        if (await QuoteTotalGuard.GetChangeAsync(currentBasket, session, checkoutSessionService, currencyService, cancellationToken) is { } zeroTotalChange)
+        {
+            return CreateTotalChangedResult(zeroTotalChange);
+        }
+
         // Sync display currency
         var currencyCtx = await storefrontContextService.GetCurrencyContextAsync(cancellationToken);
         if (currencyCtx != null && !string.IsNullOrWhiteSpace(currencyCtx.CurrencyCode))
@@ -4231,7 +4257,8 @@ public class CheckoutPaymentsOrchestrationService(
         }
 
         // Check for reusable unpaid invoice or validate stock before creating invoice
-        var existingUnpaidInvoice = await invoiceService.GetUnpaidInvoiceForBasketAsync(currentBasket.Id, cancellationToken);
+        var existingUnpaidInvoice = CheckoutInvoicePricingParityHelper.ForThisBuyer(
+            await invoiceService.GetUnpaidInvoiceForBasketAsync(currentBasket.Id, cancellationToken), currentBasket, session);
         Invoice invoice;
         if (existingUnpaidInvoice != null && existingUnpaidInvoice.Total == 0m)
         {
@@ -4342,7 +4369,7 @@ public class CheckoutPaymentsOrchestrationService(
                     session,
                     redeemed,
                     authCustomerId,
-                    cancellationToken);
+                    cancellationToken).UnlessCancelledAsync(invoiceService, invoice.Id);
                 if (!gcOutcome.Success || gcOutcome.RemainingBalanceDue > 0m)
                 {
                     await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
@@ -4415,6 +4442,16 @@ public class CheckoutPaymentsOrchestrationService(
                     Success = false,
                     InvoiceId = invoice.Id,
                     ErrorMessage = errorMsg
+                });
+            }
+
+            if (await OrderCancelledWhilePaying.IsCancelledAsync(invoiceService, invoice.Id))
+            {
+                return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    InvoiceId = invoice.Id,
+                    ErrorMessage = OrderCancelledWhilePaying.Message
                 });
             }
 
@@ -4575,6 +4612,8 @@ public class CheckoutPaymentsOrchestrationService(
                 {
                     return CheckoutApiResult.BadRequest("No items in basket.");
                 }
+
+                QuoteBuyer.UseIn(currentBasket, session);
             }
 
             var shippingOverride = currentBasket.Shipping > 0m || !guardService.BasketRequiresShipping(currentBasket)
@@ -4920,6 +4959,15 @@ public class CheckoutPaymentsOrchestrationService(
         return CheckoutInvoicePricingParityHelper.ValidateUnstampedInvoicePricing(invoice, currentBasket);
     }
 
+    private static CheckoutApiResult CreateTotalChangedResult(string message) =>
+        CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+        {
+            Success = false,
+            Status = UnconfirmedPaymentResults.NotChargedStatus,
+            ErrorMessage = message,
+            ErrorMessageKey = QuoteTotalGuard.MessageKey
+        });
+
     private async Task SyncSubmittedPaymentMethodAsync(
         Basket basket,
         CheckoutSession session,
@@ -4958,6 +5006,7 @@ public class CheckoutPaymentsOrchestrationService(
                     return;
                 }
                 currentBasket = reloaded;
+                QuoteBuyer.UseIn(currentBasket, session);
             }
 
             var shippingOverride = currentBasket.Shipping > 0m || !guardService.BasketRequiresShipping(currentBasket)

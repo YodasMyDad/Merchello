@@ -7,6 +7,7 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Checkout.Strategies.Models;
+using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Products.Services.Interfaces;
@@ -56,6 +57,10 @@ public class CheckoutDtoMapper(
         var dto = MapBasketToDto(basket, displayContext);
         await PopulateLineItemImagesAsync(dto.LineItems, ct);
         await PopulateRenewalTotalsAsync(basket, dto.LineItems, ct);
+        if (checkoutSessionService != null && QuotedBasket.GetTerms(basket)?.Payable is { } payable)
+        {
+            await checkoutSessionService.SaveQuoteTotalShownAsync(basket.Id, payable.Total, ct);
+        }
 
         // Enrich checkout line items with live backorder / pre-order disclosure before payment
         if (basket.LineItems.Any(li => li.ProductId.HasValue))
@@ -381,7 +386,12 @@ public class CheckoutDtoMapper(
             ? (basket.PaymentFeeTax / basket.PaymentFee!.Value) * 100m
             : 0m;
 
-        var appliedDiscounts = basket.LineItems
+        // A quote is shown in its own currency, without converting
+        var quote = QuoteTax.ForDisplay(basket, effectiveContext);
+        var discountContext = quote is { } shown
+            ? effectiveContext with { ExchangeRate = shown.Context.ExchangeRate, StoreCurrencyCode = shown.Context.StoreCurrencyCode }
+            : effectiveContext;
+        var appliedDiscounts = (quote?.Basket ?? basket).LineItems
             .Where(li => li.LineItemType == LineItemType.Discount)
             .Select(li =>
             {
@@ -418,7 +428,7 @@ public class CheckoutDtoMapper(
                 }
 
                 var displayDiscountAmount = li.GetDisplayDiscountTotal(
-                    effectiveContext.ForLine(linkedItem, basket, isTaxExemptBasket), currencyService, applicableTaxRate,
+                    discountContext.ForLine(linkedItem, basket, isTaxExemptBasket), currencyService, applicableTaxRate,
                     linkedItem: linkedItem, subTotal: basket.SubTotal);
                 var hasPromotionalId = Guid.TryParse(discountIdObj.UnwrapJsonElement()?.ToString(), out var discountId)
                     && discountId != Guid.Empty;
@@ -455,9 +465,9 @@ public class CheckoutDtoMapper(
         // Get display amounts with proper tax-inclusive calculations
         var displayAmounts = basket.GetDisplayAmounts(effectiveContext, currencyService);
         var storePaymentFee = basket.PaymentFee ?? 0m;
-        var displayPaymentFee = storePaymentFee > 0m
+        var displayPaymentFee = quote?.Basket.PaymentFee ?? (storePaymentFee > 0m
             ? currencyService.Round(storePaymentFee * exchangeRate, displayCurrencyCode)
-            : 0m;
+            : 0m);
 
         return new CheckoutBasketDto
         {
@@ -474,6 +484,10 @@ public class CheckoutDtoMapper(
             Total = basket.Total,
             IsTaxEstimated = basket.IsTaxEstimated,
             TaxEstimationReason = basket.TaxEstimationReason,
+            FormattedChangedQuoteTax = QuoteTax.GetChangedTax(basket) is { } changedTax
+                ? currencyService.FormatWithSymbol(changedTax, displayCurrencySymbol, displayDecimalPlaces)
+                : null,
+            QuoteTotal = QuotedBasket.GetTerms(basket)?.Payable?.Total,
             FormattedSubTotal = currencyService.FormatWithSymbol(basket.SubTotal, storeCurrencySymbol, storeDecimalPlaces),
             FormattedDiscount = currencyService.FormatWithSymbol(basket.Discount, storeCurrencySymbol, storeDecimalPlaces),
             FormattedAdjustedSubTotal = currencyService.FormatWithSymbol(basket.AdjustedSubTotal, storeCurrencySymbol, storeDecimalPlaces),

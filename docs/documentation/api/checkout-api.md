@@ -29,7 +29,7 @@ End-to-end JSON API for custom and headless checkouts: state snapshots, basket t
 
 Send `Content-Type: application/json` on `POST` calls and `credentials: "include"` (`withCredentials: true`) on every request:
 
-- **Cookies:** `MerchBasketId` (`HttpOnly`, guest basket, merged on sign-in), ASP.NET Core session cookie (`CheckoutSession`: shipping selections, 30-min server-quoted rates, applied gift cards, active `InvoiceId`), `Merchello.ShippingCountry` / `ShippingRegion` / `Currency`, `Merchello.ConfirmationToken` (`HttpOnly`, `SameSite=Strict`, Data Protection-signed receipt/post-purchase token).
+- **Cookies:** `MerchBasketId` (`HttpOnly`, guest basket, merged on sign-in), `MerchOwnBasketId` (`HttpOnly`, the guest's own basket while they pay a draft order), ASP.NET Core session cookie (`CheckoutSession`: shipping selections, 30-min server-quoted rates, applied gift cards, active `InvoiceId`), `Merchello.ShippingCountry` / `ShippingRegion` / `Currency`, `Merchello.ConfirmationToken` (`HttpOnly`, `SameSite=Strict`, Data Protection-signed receipt/post-purchase token).
 - **Cross-origin SPAs:** set `"Merchello:Cookies": { "SameSite": "None" }` (enforces `Secure = true` & aligns `SessionOptions.Cookie`) and CORS with explicit origins + `.AllowCredentials()` ([Headless & SPA Guide](../getting-started/headless-spa-guide.md)).
 
 ```text
@@ -53,7 +53,7 @@ Send `Content-Type: application/json` on `POST` calls and `credentials: "include
 | Method | Route | Contract & Notes |
 | --- | --- | --- |
 | `GET` | `/state` | Single-call `CheckoutStateDto` (basket, shippingGroups, addresses, payment/saved methods, express & lookup config, upsells). Query: `countryCode`, `regionCode`, `postalCode`, `includePaymentOptions=true`, `includeUpsells=true`. |
-| `GET` | `/basket` | `CheckoutBasketDto`: `id`, `isEmpty`, `lineItems[]`, store totals (`subTotal`, `discount`, `adjustedSubTotal`, `tax`, `shipping`, `total`, `currency`, `currencySymbol`), display totals (`displayTotal`, `formattedDisplayTotal`, `displayCurrencyCode`, `displayCurrencySymbol`, `exchangeRate`, `displayPricesIncTax`), `billingAddress`, `shippingAddress`, `appliedDiscounts[]`, `errors[]`. |
+| `GET` | `/basket` | `CheckoutBasketDto`: `id`, `isEmpty`, `lineItems[]`, store totals (`subTotal`, `discount`, `adjustedSubTotal`, `tax`, `shipping`, `total`, `currency`, `currencySymbol`), display totals (`displayTotal`, `formattedDisplayTotal`, `displayCurrencyCode`, `displayCurrencySymbol`, `exchangeRate`, `displayPricesIncTax`), `billingAddress`, `shippingAddress`, `appliedDiscounts[]`, `errors[]`. `formattedChangedQuoteTax` is only set for a [quote](../orders/draft-orders-and-quotes.md) that goes to another country or region than quoted: the new tax, to tell the buyer about before they pay. |
 | `GET` | `/shipping/countries`, `/shipping/regions/{countryCode}` | `CountryDto[]` (`code`, `name`) / `RegionDto[]` (`countryCode`, `regionCode`, `name`) filtered by warehouse service regions. |
 | `GET` | `/billing/countries`, `/billing/regions/{countryCode}` | Unrestricted `CountryDto[]` / `RegionDto[]`. |
 | `GET` | `/saved-addresses` | `CustomerAddressDto[]` for signed-in member's customer (empty array for guests). |
@@ -122,14 +122,17 @@ await fetch('/api/merchello/checkout/shipping', {
 | `POST` | `/validate-reset-token` | `{ email, token }` | `{ isValid, errorMessage }` |
 | `POST` | `/reset-password` | `{ email, token, newPassword }` | Completes reset (`400` if empty) → `ResetPasswordResultDto` |
 | `POST` | `/capture-email` / `/capture-address` | `{ email }` / `SaveAddressesRequestDto` | Early abandoned-cart capture (`capture-address` saves `isPartial: true` without recalculation) |
-| `GET` | `/recover/{token}` | — | Restores basket, sets `MerchBasketId`, checks stock/shipping → `{ success, message, basket, hasUnavailableItems, unavailableItems }` (`404`/`503`) |
-| `GET` | `/recover/{token}/validate` | — | Validates without restoring → `{ valid, basketTotal, formattedTotal, itemCount, customerEmail }` |
+| `GET` | `/recover/{token}` | — | Restores basket, sets `MerchBasketId`, checks stock/shipping → `{ success, message, basket, hasUnavailableItems, unavailableItems }` (`404`/`503`). Fails with a message for a quote that was cancelled, expired or paid |
+| `GET` | `/recover/{token}/validate` | — | Validates without restoring → `{ valid, basketTotal, formattedTotal, itemCount, customerEmail }`. `valid` is `false` for a quote that was cancelled, expired or paid |
 | `POST` | `/recover/unsubscribe` | `RecoveryUnsubscribeRequestDto` | Unsubscribes customer from recovery emails using signed token |
-| `GET` / `POST` | `/draft/{token}`, `/draft/{token}/start` | — | Preview draft-order quote / hydrate basket & session to start checkout (`DraftOrderCheckoutController`; hosted page `GET /checkout/draft/{token}`) |
+| `GET` / `POST` | `/draft/{token}`, `/draft/{token}/start` | — | Preview draft-order quote / hydrate basket & session to start checkout. `410` with `{ error, errorKey }` while an earlier payment is being confirmed, for example `checkout.paymentInFlight`. In a browser that did not make that payment: `410` with only `error`, until the payment is settled (`DraftOrderCheckoutController`; hosted page `GET /checkout/draft/{token}`) |
 
 ---
 
 ## Payments, Express Checkout & Confirmation
+
+!!! note "A quote whose total changed"
+    `/pay`, `/process-direct-payment`, `/process-saved-payment` and `/complete-free-order` answer `400` with `errorMessageKey: "checkout.totalChangedPayAgain"` when the total of a [quote](../orders/draft-orders-and-quotes.md) is not the one this session was shown last, or when the session ended and nobody knows what was shown. Nothing was charged. Get `/state`, show the new total, and let the buyer pay again. Send `quoteTotalShown` (optional) with the first three: the `basket.quoteTotal` that your page shows. The quote is then only paid when its total is still that one, also when another tab of the same browser saw a newer total. `/express` answers `200` with `success: false`, the same `errorMessageKey`, and `formattedTotal` for the address in the wallet.
 
 | Method | Route | Contract & Notes |
 | --- | --- | --- |

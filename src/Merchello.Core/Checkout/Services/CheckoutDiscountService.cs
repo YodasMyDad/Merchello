@@ -12,6 +12,7 @@ using Merchello.Core.Discounts.Extensions;
 using Merchello.Core.Discounts.Models;
 using Merchello.Core.Discounts.Services;
 using Merchello.Core.Discounts.Services.Interfaces;
+using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Notifications.CheckoutNotifications;
 using Merchello.Core.Notifications.Interfaces;
@@ -45,6 +46,7 @@ public class CheckoutDiscountService(
     ICurrencyService? currencyService = null) : ICheckoutDiscountService
 {
     private const int MAX_DISCOUNT_CODE_ATTEMPTS_PER_MINUTE = 5;
+    private const string QuoteLockedMessage = "This checkout session is locked to a quoted draft order. Discounts cannot be modified.";
     private static readonly TimeSpan DiscountCodeRateLimitWindow = TimeSpan.FromMinutes(1);
 
     private readonly MerchelloSettings _settings = settings.Value;
@@ -56,6 +58,11 @@ public class CheckoutDiscountService(
     {
         var result = new CrudResult<Basket>();
         var basket = parameters.Basket;
+        if (QuotedBasket.IsQuote(basket))
+        {
+            result.AddErrorMessage(QuoteLockedMessage);
+            return result;
+        }
 
         var effectiveSettings = await GetEffectiveSettingsAsync(cancellationToken);
         var currencyCode = effectiveSettings.StoreCurrencyCode;
@@ -301,6 +308,11 @@ public class CheckoutDiscountService(
         var name = parameters.Name;
         var reason = parameters.Reason;
         var countryCode = parameters.CountryCode;
+        if (QuotedBasket.IsQuote(basket))
+        {
+            basket.Errors = [new BasketError { Message = QuoteLockedMessage }];
+            return;
+        }
 
         var currencyCode = await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
         var errors = lineItemService.AddDiscountLineItem(new AddDiscountLineItemParameters
@@ -338,6 +350,12 @@ public class CheckoutDiscountService(
         string? countryCode = null,
         CancellationToken cancellationToken = default)
     {
+        if (QuotedBasket.IsQuote(basket))
+        {
+            basket.Errors.Add(new BasketError { Message = QuoteLockedMessage, RelatedLineItemId = discountLineItemId });
+            return;
+        }
+
         // Find the discount line item BEFORE removing to get discount info for notification
         var discountLineItem = basket.LineItems.FirstOrDefault(li =>
             li.Id == discountLineItemId && li.LineItemType == LineItemType.Discount);
@@ -391,6 +409,11 @@ public class CheckoutDiscountService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<Basket>();
+        if (QuotedBasket.IsQuote(basket))
+        {
+            result.AddErrorMessage(QuoteLockedMessage);
+            return result;
+        }
 
         if (discountEngine == null || discountService == null)
         {
@@ -540,7 +563,7 @@ public class CheckoutDiscountService(
         Basket basket,
         CancellationToken cancellationToken = default)
     {
-        if (discountEngine == null)
+        if (discountEngine == null || QuotedBasket.IsQuote(basket))
         {
             return [];
         }
@@ -570,6 +593,17 @@ public class CheckoutDiscountService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<Basket>();
+
+        // Every checkout step ends here, so this is where a quote is protected from the store's promotions
+        if (QuotedBasket.IsQuote(basket))
+        {
+            await checkoutService.Value.CalculateBasketAsync(
+                new CalculateBasketParameters { Basket = basket, CountryCode = countryCode },
+                cancellationToken);
+            basket.DateUpdated = DateTime.UtcNow;
+            result.ResultObject = basket;
+            return result;
+        }
 
         if (discountEngine == null)
         {
@@ -840,6 +874,11 @@ public class CheckoutDiscountService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<Basket>();
+        if (QuotedBasket.IsQuote(basket))
+        {
+            result.AddErrorMessage(QuoteLockedMessage);
+            return result;
+        }
 
         // Find ALL discount line items with matching discount ID (multi-SKU / BuyXGetY discounts create multiple lines)
         var matchingDiscountLines = basket.LineItems
@@ -1121,7 +1160,7 @@ public class CheckoutDiscountService(
             protectedData.TryGetValue(Constants.ExtendedDataKeys.CheckoutChannel, out var rawChannel) &&
             !string.IsNullOrWhiteSpace(rawChannel)
                 ? rawChannel.Trim().ToLowerInvariant()
-                : protectedData.ContainsKey(Constants.ExtendedDataKeys.DraftOrderId)
+                : QuotedBasket.IsQuote(basket)
                     ? Constants.InvoiceSources.Draft
                     : Constants.InvoiceSources.Web;
         var selectedShippingOptionsList = selectedShippingOptionIds.ToList();

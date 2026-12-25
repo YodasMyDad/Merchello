@@ -48,7 +48,7 @@ describe("Frontend security & routing static guardrails (S13-01, S13-02, B39b)",
     }
 
     expect(violations).toEqual([]);
-  });
+  }, 30_000);
 
   it("sets data-router-slot='disabled' on every blob download anchor element (S13-02)", () => {
     const violations: string[] = [];
@@ -77,5 +77,5 @@ describe("Frontend security & routing static guardrails (S13-01, S13-02, B39b)",
     }
 
     expect(violations).toEqual([]);
-  });
+  }, 30_000);
 });

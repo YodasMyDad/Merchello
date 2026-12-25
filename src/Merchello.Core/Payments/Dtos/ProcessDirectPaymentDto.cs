@@ -41,4 +41,10 @@ public class ProcessDirectPaymentDto
     /// Whether the customer authorized recurring billing (enforced server-side when basket contains subscriptions).
     /// </summary>
     public bool? AcceptedRecurringBilling { get; set; }
+
+    /// <summary>
+    /// The <c>quoteTotal</c> of the basket that the page shows. A quote is only paid when its total is still this one.
+    /// Optional: without it the last total that this browser was sent counts.
+    /// </summary>
+    public decimal? QuoteTotalShown { get; set; }
 }

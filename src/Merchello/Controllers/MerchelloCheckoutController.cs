@@ -11,6 +11,7 @@ using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.AddressLookup.Services.Interfaces;
 using Merchello.Core.Discounts.Services.Interfaces;
+using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
@@ -612,6 +613,8 @@ public class MerchelloCheckoutController(
             }
         }
 
+        QuotedBasket.KeepCurrency(basket, storefrontContext);
+
         // Get full display context AFTER checkout initialization so currency and tax-inclusive settings are in sync
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
         var displayCurrencyCode = displayContext.CurrencyCode;
@@ -625,7 +628,7 @@ public class MerchelloCheckoutController(
             shippingGroups = checkoutDtoMapper.MapOrderGroupsToDto(
                 initPayload.GroupingResult,
                 initPayload.AutoSelectedShippingOptions,
-                displayContext,
+                displayContext.ForQuote(basket),
                 basket.EffectiveShippingTaxRate,
                 session?.SelectedDeliveryDates);
             pickupLocations = checkoutDtoMapper.MapPickupLocationsToDto(
@@ -1045,6 +1048,20 @@ public class MerchelloCheckoutController(
     {
         string Localize(string key, string fallback) =>
             localizedStrings.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val) ? val : fallback;
+
+        if (message == QuoteAvailability.ExpiredMessage)
+        {
+            return ("quote-expired",
+                Localize("checkout.recoveryQuoteExpiredHeading", "This quote has expired"),
+                Localize("checkout.recoveryQuoteExpiredMessage", "The prices in this quote are no longer valid. Contact us if you would like a new quote."));
+        }
+
+        if (message == QuoteAvailability.UnavailableMessage)
+        {
+            return ("quote-unavailable",
+                Localize("checkout.recoveryQuoteUnavailableHeading", "This quote is no longer available"),
+                Localize("checkout.recoveryQuoteUnavailableMessage", "This quote has been withdrawn. Contact us if you would like a new quote."));
+        }
 
         if (message.Contains("expired", StringComparison.OrdinalIgnoreCase))
         {

@@ -27,6 +27,13 @@ export class MerchelloShippingSectionElement extends LightDomElement {
     // Non-shipping orders (digital-only, gift-card-only, non-shippable custom items) skip shipping selection,
     // but must still surface stock/availability errors.
     if (!s.requiresShipping) {
+      // A quote with only bespoke items can have a delivery charge, which the order summary shows. Buyers of a
+      // download are always told how they get it.
+      const isDeliveryCharged = s.basket.displayShipping > 0 && !s.hasDigitalProducts;
+      if (isDeliveryCharged && !scopedError && stockErrors.length === 0) {
+        return nothing;
+      }
+
       return html`
         <section class="checkout-section" aria-labelledby="checkout-shipping-heading">
           <div class="checkout-section-header">
@@ -42,29 +49,33 @@ export class MerchelloShippingSectionElement extends LightDomElement {
                   stockErrors,
                 )
               : nothing}
-            <div class="checkout-notice checkout-notice--success">
-              <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
-              </svg>
-              <div>
-                <p class="font-semibold">
-                  ${s.hasDigitalProducts
-                    ? this.engine.t("checkout.instantDigitalDelivery", "Instant digital delivery")
-                    : this.engine.t("checkout.noShippingRequired", "No shipping required")}
-                </p>
-                <p class="mt-0.5 text-[0.8125rem] text-green-800">
-                  ${s.hasDigitalProducts
-                    ? this.engine.t(
-                        "checkout.instantDigitalDeliveryBody",
-                        "No shipping required. Your download links will be ready immediately on your order confirmation page and sent by email.",
-                      )
-                    : this.engine.t(
-                        "checkout.noShippingRequiredBody",
-                        "Your order does not require physical shipping and will be delivered electronically upon confirmation.",
-                      )}
-                </p>
-              </div>
-            </div>
+            ${isDeliveryCharged
+              ? nothing
+              : html`
+                  <div class="checkout-notice checkout-notice--success">
+                    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
+                    </svg>
+                    <div>
+                      <p class="font-semibold">
+                        ${s.hasDigitalProducts
+                          ? this.engine.t("checkout.instantDigitalDelivery", "Instant digital delivery")
+                          : this.engine.t("checkout.noShippingRequired", "No shipping required")}
+                      </p>
+                      <p class="mt-0.5 text-[0.8125rem] text-green-800">
+                        ${s.hasDigitalProducts
+                          ? this.engine.t(
+                              "checkout.instantDigitalDeliveryBody",
+                              "No shipping required. Your download links will be ready immediately on your order confirmation page and sent by email.",
+                            )
+                          : this.engine.t(
+                              "checkout.noShippingRequiredBody",
+                              "Your order does not require physical shipping and will be delivered electronically upon confirmation.",
+                            )}
+                      </p>
+                    </div>
+                  </div>
+                `}
           </div>
         </section>
       `;

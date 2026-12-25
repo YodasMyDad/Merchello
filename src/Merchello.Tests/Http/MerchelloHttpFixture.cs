@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -54,6 +55,7 @@ public sealed class MerchelloHttpFixture : IAsyncLifetime
         FolderPrefix + TestDatabaseName.Create(Process.GetCurrentProcess())[TestDatabaseName.Prefix.Length..]);
     private WebApplication? _app;
     private string? _sqlServerConnectionString;
+    private long _lastClientAddress = 10;
 
     public IServiceProvider Services => (_app ?? throw new InvalidOperationException("The site has not started.")).Services;
 
@@ -130,9 +132,16 @@ public sealed class MerchelloHttpFixture : IAsyncLifetime
         await WaitUntilReadyAsync();
     }
 
-    /// <summary>Creates a client that keeps cookies, like one browser. It is not signed in.</summary>
-    public HttpClient CreateClient() =>
-        new(new CookieContainerHandler(_app!.GetTestServer().CreateHandler())) { BaseAddress = new Uri("https://localhost") };
+    /// <summary>
+    /// Creates a client that keeps cookies, like one browser. It is not signed in. It has an IP address of its own, so
+    /// the rate limits do not count the requests of other tests.
+    /// </summary>
+    public HttpClient CreateClient()
+    {
+        var address = new IPAddress(Interlocked.Increment(ref _lastClientAddress));
+        var handler = _app!.GetTestServer().CreateHandler(context => context.Connection.RemoteIpAddress = address);
+        return new HttpClient(new CookieContainerHandler(handler)) { BaseAddress = new Uri("https://localhost") };
+    }
 
     /// <summary>
     /// Creates a client that behaves like the checkout script: it keeps cookies and sends the header that the CSRF

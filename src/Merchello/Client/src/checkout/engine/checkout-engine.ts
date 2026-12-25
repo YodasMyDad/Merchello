@@ -68,6 +68,9 @@ const PAYMENT_CONTAINER_IDS: Record<number, string> = {
 /** Longer than a normal 3D Secure or wallet approval. Only then does the page offer to stop waiting. */
 const STUCK_PAYMENT_DELAY_MS = 60_000;
 
+/** The server also refuses a payment with this key, when the total is not the one this page showed. */
+const TOTAL_CHANGED_KEY = "checkout.totalChangedPayAgain";
+
 function getReturnUrl(): string {
   return `${window.location.origin}${resolveCheckoutBaseUrl()}/return`;
 }
@@ -3440,6 +3443,7 @@ export class CheckoutEngine extends EventTarget {
           savePaymentMethod: this._state.savePaymentMethod,
           acceptedTerms: this._state.acceptedTerms,
           acceptedRecurringBilling: this._state.acceptedRecurringBilling,
+          quoteTotalShown: this._state.basket.quoteTotal,
         }),
       );
 
@@ -3468,6 +3472,13 @@ export class CheckoutEngine extends EventTarget {
             });
           }
           return null;
+        }
+        if (session.errorMessageKey === TOTAL_CHANGED_KEY) {
+          // The server now knows that this page shows the new total, so the next try gets a session
+          await this.refreshStateFromServer();
+          return requestId === this._paymentInitRequestId && !this._isDisposed && !this._isSubmittingOrRedirecting()
+            ? this.initializeSelectedPaymentForm(this._getTotalChangedMessage())
+            : null;
         }
         this._patch({
           phase: this._isSubmittingOrRedirecting() ? this._state.phase : "idle",
@@ -4225,9 +4236,11 @@ export class CheckoutEngine extends EventTarget {
           );
         }
         this._savedDeliveryEdits = deliveryEdit;
-        if (shippingResult.basket) {
-          this._patch({ basket: shippingResult.basket });
-        }
+        // Both, so the delivery card and the summary show the same charge when the tax or the rate changed
+        this._patch({
+          ...(shippingResult.basket ? { basket: shippingResult.basket } : {}),
+          ...(shippingResult.shippingGroups?.length ? { shippingGroups: shippingResult.shippingGroups } : {}),
+        });
       }
 
       // 2.25. Persist any pending order notes, delivery instructions, or gift message before payment
@@ -4270,6 +4283,7 @@ export class CheckoutEngine extends EventTarget {
         }
 
         if (!freeResult.success) {
+          await this._refuseIfTotalChanged(freeResult);
           throw new Error(freeResult.errorMessage || this.t("checkout.completeFreeOrderError", "Unable to complete free order."));
         }
 
@@ -4297,6 +4311,7 @@ export class CheckoutEngine extends EventTarget {
               idempotencyKey,
               acceptedTerms: this._state.acceptedTerms,
               acceptedRecurringBilling: this._state.acceptedRecurringBilling,
+              quoteTotalShown: this._state.basket.quoteTotal,
             }),
           tracking,
         );
@@ -4344,6 +4359,7 @@ export class CheckoutEngine extends EventTarget {
 
         if (!savedResult.success) {
           this._throwIfUnconfirmed(savedResult);
+          await this._refuseIfTotalChanged(savedResult);
           throw new Error(savedResult.errorMessage || savedResult.error || this.t("checkout.paymentFailedMessage", "Payment failed."));
         }
 
@@ -4370,9 +4386,11 @@ export class CheckoutEngine extends EventTarget {
           savePaymentMethod: this._state.savePaymentMethod,
           acceptedTerms: this._state.acceptedTerms,
           acceptedRecurringBilling: this._state.acceptedRecurringBilling,
+          quoteTotalShown: this._state.basket.quoteTotal,
         });
         this._stopIfGivenUp(attempt);
         if (!session.success) {
+          await this._refuseIfTotalChanged(session);
           throw new Error(
             this._getSessionError(session) || this.t("checkout.initiatePaymentError", "Unable to initiate payment."),
           );
@@ -4422,6 +4440,7 @@ export class CheckoutEngine extends EventTarget {
       if (!paymentResult.success) {
         this._stopIfGivenUp(attempt);
         this._throwIfUnconfirmed(paymentResult);
+        await this._refuseIfTotalChanged(paymentResult);
         const msg =
           paymentResult.errorMessage ||
           paymentResult.error ||
@@ -4630,6 +4649,17 @@ export class CheckoutEngine extends EventTarget {
     this._isShippingQuoteHeld = this._state.requiresShipping && !this.isLocalPickup;
   }
 
+  /**
+   * The server does not charge a quote when its total is not the one this page showed, for example because the same
+   * quote is open in another browser. Shows the new total, so the next press agrees to it.
+   */
+  private async _refuseIfTotalChanged(result: { errorMessageKey?: string | null }): Promise<void> {
+    if (result.errorMessageKey === TOTAL_CHANGED_KEY) {
+      await this._reloadOrderChangedElsewhere();
+      throw new PaymentRefusedError(() => this._getTotalChangedMessage(), true);
+    }
+  }
+
   /** Runs in the same step as the charge, so nothing can change in between. */
   private _refuseUnsavedChanges(): void {
     if (this._hasUnsavedChanges()) {
@@ -4807,11 +4837,11 @@ export class CheckoutEngine extends EventTarget {
     this._paymentFormNotice = "";
   }
 
-  private _getTotalChangedMessage(): string {
+  private _getTotalChangedMessage(total?: string | null): string {
     return this.t(
-      "checkout.totalChangedPayAgain",
+      TOTAL_CHANGED_KEY,
       "Your order total is now {0}. You haven't been charged. Please check it, then press Pay again.",
-      this._getAmountDue().formatted,
+      total || this._getAmountDue().formatted,
     );
   }
 
@@ -5156,6 +5186,7 @@ export class CheckoutEngine extends EventTarget {
       billingPhoneRequired: s.isBillingPhoneRequired,
       acceptedTerms: s.acceptedTerms,
       acceptedRecurringBilling: s.acceptedRecurringBilling,
+      quoteTotal: s.basket.quoteTotal,
     };
   }
 
@@ -5293,10 +5324,14 @@ export class CheckoutEngine extends EventTarget {
         };
       }
 
-      const errorMessage =
+      let errorMessage =
         result.errorMessage ||
         result.message ||
         this.t("checkout.expressPaymentFailed", "Express payment failed. Please try again.");
+      if (result.errorMessageKey === TOTAL_CHANGED_KEY) {
+        errorMessage = this._getTotalChangedMessage(result.formattedTotal);
+        await this._reloadOrderChangedElsewhere();
+      }
       this._expressError = errorMessage;
       this._patch({ generalError: errorMessage });
       return { success: false, errorMessage };

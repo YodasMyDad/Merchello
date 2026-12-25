@@ -400,7 +400,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                   `
                 : nothing}
 
-              ${s.requiresShipping
+              ${s.requiresShipping || b.displayShipping > 0
                 ? html`
                     <div class="flex justify-between">
                       <span class="text-gray-600">
