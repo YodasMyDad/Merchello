@@ -19,6 +19,7 @@ using Merchello.Core.Markets.Models;
 using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Protocols.UCP;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -989,7 +990,8 @@ public class BasketCalculationService(
         string? countryCode,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(countryCode))
+        // The agent chose the currency of its checkout, and shows it to the buyer.
+        if (string.IsNullOrWhiteSpace(countryCode) || AgentBasket.IsAgentBasket(basket))
         {
             return;
         }
@@ -1495,6 +1497,16 @@ public class BasketCalculationService(
             protectedData.Remove(Constants.ExtendedDataKeys.EffectiveShippingTaxRate);
         }
         basket.SetProtectedExtendedData(protectedData);
+    }
+
+    /// <summary>
+    /// True when the basket was calculated with this payment method, so that its fee is in the total.
+    /// </summary>
+    internal static bool IsPaymentMethodSelected(Basket basket, string providerAlias, string methodAlias)
+    {
+        var protectedData = basket.GetProtectedExtendedData();
+        return string.Equals(protectedData.GetValueOrDefault("SelectedPaymentProviderAlias"), providerAlias, StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(protectedData.GetValueOrDefault("SelectedPaymentMethodAlias"), methodAlias, StringComparison.OrdinalIgnoreCase);
     }
 
     private static void ClearRawShippingMetadata(Basket basket)

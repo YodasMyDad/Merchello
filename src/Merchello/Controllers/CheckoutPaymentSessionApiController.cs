@@ -20,11 +20,13 @@ namespace Merchello.Controllers;
 [MapToApi(Core.Constants.StorefrontApiName)]
 [AllowAnonymous]
 [ServiceFilter(typeof(CheckoutExceptionFilter))]
+[AgentCheckoutContext]
 public class CheckoutPaymentSessionApiController(
     ICheckoutPaymentsOrchestrationService checkoutPaymentsOrchestrationService,
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IRateLimiter? rateLimiter = null,
-    ICorsPolicyProvider? corsPolicyProvider = null) : ControllerBase
+    ICorsPolicyProvider? corsPolicyProvider = null,
+    IAgentCheckoutPaymentStarter? agentCheckoutPaymentStarter = null) : ControllerBase
 {
     private const int MaxRequestsPerMinute = 30;
 
@@ -53,6 +55,31 @@ public class CheckoutPaymentSessionApiController(
         return Ok(checkoutPaymentsOrchestrationService is ICheckoutPaymentSessionCheckService checkService
             ? await checkService.CheckPaymentSessionAsync(request, cancellationToken)
             : new CheckPaymentSessionResultDto { IsCurrent = true });
+    }
+
+    /// <summary>
+    /// Call it when the buyer of an agent's checkout (<c>isAgentCheckout</c>) presses Pay for the first time, before anything
+    /// is saved or a payment session is opened. Until then the page only shows that checkout. When
+    /// <c>isTotalChanged</c> is true, show the new total and let the buyer press Pay again.
+    /// </summary>
+    [HttpPost("start")]
+    [ProducesResponseType<StartCheckoutPaymentResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<CheckPaymentSessionResultDto>(StatusCodes.Status429TooManyRequests)]
+    public async Task<IActionResult> StartPayment(CancellationToken cancellationToken = default)
+    {
+        if (await StorefrontCsrfValidator.ValidateAsync(HttpContext, storeSettingsService, corsPolicyProvider, cancellationToken) is { } csrfError)
+        {
+            return csrfError;
+        }
+
+        if (RefuseTooMany("payment-start") is { } tooMany)
+        {
+            return tooMany;
+        }
+
+        return Ok(agentCheckoutPaymentStarter == null
+            ? new StartCheckoutPaymentResultDto { Success = true }
+            : await agentCheckoutPaymentStarter.StartAsync(cancellationToken));
     }
 
     /// <summary>

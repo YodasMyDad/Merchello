@@ -95,7 +95,8 @@ public class UcpMultiCurrencyIntegrationTests : IClassFixture<ServiceTestFixture
             {
                 FirstName = "Fx",
                 LastName = "Buyer",
-                Email = "fx-checkout@example.com"
+                Email = "fx-checkout@example.com",
+                PhoneNumber = "+12125550100"
             },
             Fulfillment = new UcpFulfillmentRequestDto
             {
@@ -168,7 +169,7 @@ public class UcpMultiCurrencyIntegrationTests : IClassFixture<ServiceTestFixture
                     new UcpPaymentInstrumentDto
                     {
                         Id = "instr_1",
-                        HandlerId = "manual:manual",
+                        HandlerId = "manual:purchaseorder",
                         Type = "form",
                         Credential = new UcpPaymentCredentialDto
                         {
@@ -214,8 +215,8 @@ public class UcpMultiCurrencyIntegrationTests : IClassFixture<ServiceTestFixture
         [
             new PaymentMethodDefinition
             {
-                Alias = "manual",
-                DisplayName = "Manual Payment",
+                Alias = "purchaseorder",
+                DisplayName = "Purchase Order",
                 IntegrationType = PaymentIntegrationType.DirectForm,
                 MethodType = PaymentMethodTypes.Manual
             }
@@ -254,8 +255,8 @@ public class UcpMultiCurrencyIntegrationTests : IClassFixture<ServiceTestFixture
                 new PaymentMethodDto
                 {
                     ProviderAlias = "manual",
-                    MethodAlias = "manual",
-                    DisplayName = "Manual Payment",
+                    MethodAlias = "purchaseorder",
+                    DisplayName = "Purchase Order",
                     IntegrationType = PaymentIntegrationType.DirectForm,
                     MethodType = PaymentMethodTypes.Manual,
                     ShowInCheckout = true

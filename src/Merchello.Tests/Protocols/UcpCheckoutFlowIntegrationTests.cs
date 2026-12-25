@@ -27,6 +27,7 @@ public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
         _fixture = fixture;
         _fixture.ResetDatabase();
         _fixture.MockHttpContext.ClearSession();
+        _fixture.OfferPurchaseOrderInCheckout();
         _adapter = fixture.GetService<ICommerceProtocolAdapter>();
         _checkoutService = fixture.GetService<ICheckoutService>();
     }
@@ -66,7 +67,8 @@ public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
             {
                 FirstName = "John",
                 LastName = "Doe",
-                Email = "checkout-flow-test@example.com"
+                Email = "checkout-flow-test@example.com",
+                PhoneNumber = "+12125550100"
             },
             Fulfillment = BuildShippingFulfillment("John", "Doe", "123 Main Street", "New York", "NY", "10001", "US")
         };
@@ -163,7 +165,8 @@ public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
             {
                 FirstName = "Jane",
                 LastName = "Doe",
-                Email = "ready-for-complete@example.com"
+                Email = "ready-for-complete@example.com",
+                PhoneNumber = "+12125550100"
             },
             Fulfillment = BuildShippingFulfillment("Jane", "Doe", "456 Oak Avenue", "London", null, "SW1A 1AA", "GB")
         };
@@ -252,7 +255,8 @@ public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
             {
                 FirstName = "Test",
                 LastName = "User",
-                Email = "missing-handler@example.com"
+                Email = "missing-handler@example.com",
+                PhoneNumber = "+12125550100"
             },
             Fulfillment = BuildShippingFulfillment("Test", "User", "123 Test St", "London", null, "SW1A 1AA", "GB")
         };
@@ -399,7 +403,7 @@ public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
 
         var updateRequest = new UcpUpdateSessionRequestDto
         {
-            Buyer = new UcpBuyerInfoDto { Email = "" },
+            Buyer = new UcpBuyerInfoDto { Email = "", PhoneNumber = "+12125550100" },
             Fulfillment = BuildShippingFulfillment("Test", "User", "123 Test St", "London", null, "SW1A 1AA", "GB")
         };
 
@@ -459,7 +463,8 @@ public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
             {
                 FirstName = "John",
                 LastName = "Doe",
-                Email = "address-test@example.com"
+                Email = "address-test@example.com",
+                PhoneNumber = "+12125550100"
             },
             Fulfillment = BuildShippingFulfillment("Jane", "Doe", "456 Other St", "Manchester", null, "M1 1AA", "GB"),
             Payment = new UcpPaymentRequestDto
@@ -469,7 +474,7 @@ public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
                     new UcpPaymentInstrumentDto
                     {
                         Id = "instr_billing",
-                        HandlerId = "manual:manual",
+                        HandlerId = "manual:purchaseorder",
                         Type = "form",
                         BillingAddress = new UcpAddressDto
                         {

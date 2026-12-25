@@ -8,7 +8,7 @@ import {
   resolveCheckoutBaseUrl,
   resolveCheckoutRedirectUrl,
 } from "../api/checkout-api.js";
-import { checkPaymentSession, getPaymentHold, releasePaymentHold } from "../api/payment-session-check.js";
+import { checkPaymentSession, getPaymentHold, releasePaymentHold, startCheckoutPayment } from "../api/payment-session-check.js";
 import type {
   CheckoutPaymentOptionsDto,
   AddressDto,
@@ -278,6 +278,8 @@ export class CheckoutEngine extends EventTarget {
   private _hasGivenUpPayment = false;
   private readonly _paymentAttempts = new PaymentAttempts();
   private _isReleasingHold = false;
+  private _hasBuyerStarted = false;
+  private _isStartingBuyerPayment = false;
   private _holdRequestId = 0;
   private _wasPaying = false;
   /** Changes when a payment starts or is given up, so a late answer cannot disturb the next one. */
@@ -423,6 +425,7 @@ export class CheckoutEngine extends EventTarget {
       hasDigitalProducts: dto.hasDigitalProducts,
       requiresShipping,
       isDigitalOnly: dto.isDigitalOnly,
+      isAgentCheckout: dto.isAgentCheckout === true,
       hasActiveCodeDiscounts: dto.hasActiveCodeDiscounts,
       isBillingPhoneRequired: dto.billingPhoneRequired,
       guestCheckoutPolicy: normalizedGuestPolicy,
@@ -653,8 +656,16 @@ export class CheckoutEngine extends EventTarget {
     return !this._state.basket.isEmpty && (this._state.basket.total <= 0 || this._state.isFullyCoveredByGiftCards);
   }
 
+  /**
+   * True while the checkout of an agent is only shown. Whoever has its link may just look, and the agent can still pay it,
+   * so nothing is saved and no payment session is opened by itself. The first press on Pay ends that.
+   */
+  public get isWaitingForBuyer(): boolean {
+    return this._state.isAgentCheckout && !this._hasBuyerStarted;
+  }
+
   public get isWidgetOwnedSubmit(): boolean {
-    if (this.isZeroTotalOrder) return false;
+    if (this.isZeroTotalOrder || this.isWaitingForBuyer) return false;
     const method = this.selectedPaymentMethod;
     if (!method || method.integrationType !== IntegrationType.Widget) {
       return false;
@@ -865,6 +876,7 @@ export class CheckoutEngine extends EventTarget {
       s.isShippingLoading ||
       s.isPaymentLoading ||
       this._isReleasingHold ||
+      this._isStartingBuyerPayment ||
       s.isApplyingDiscount ||
       s.isApplyingGiftCard ||
       Boolean(s.removingDiscountId || s.removingGiftCardId || s.removingLineItemId) ||
@@ -943,6 +955,11 @@ export class CheckoutEngine extends EventTarget {
   }
 
   public canInitializePaymentForm(method: PaymentMethodDto | null = this.selectedPaymentMethod): boolean {
+    return this.hasDetailsForPaymentForm(method) && (!this.isWaitingForBuyer || this._isDeferredDirectForm(method));
+  }
+
+  /** Whether the shopper has filled in everything the payment form needs. */
+  public hasDetailsForPaymentForm(method: PaymentMethodDto | null = this.selectedPaymentMethod): boolean {
     if (this.isZeroTotalOrder || this.showInterstitial || this.isPaymentGivenUp) {
       return false;
     }
@@ -1093,7 +1110,9 @@ export class CheckoutEngine extends EventTarget {
       void this.loadSavedAddresses();
     }
 
-    await this._applyDefaultCheckedOrderBumps();
+    if (!this._state.isAgentCheckout) {
+      await this._applyDefaultCheckedOrderBumps();
+    }
   }
 
   public dispose(): void {
@@ -1378,7 +1397,9 @@ export class CheckoutEngine extends EventTarget {
       // Signing in can merge the member's saved basket into this one, which drops the server-side
       // shipping selection. Re-quote first (re-applying the customer's current choice) so the
       // selected method and the totals shown can never disagree.
-      if (this._state.requiresShipping && this._state.shippingAddress.countryCode) {
+      // Their own basket is not merged into the checkout of an agent, and somebody else is the buyer from here on.
+      this._hasBuyerStarted = false;
+      if (!this.isWaitingForBuyer && this._state.requiresShipping && this._state.shippingAddress.countryCode) {
         await this.recalculateShipping();
       }
       await this.refreshStateFromServer();
@@ -1407,11 +1428,12 @@ export class CheckoutEngine extends EventTarget {
       const blankShipping = mergeAddressDto(null, this._defaultCountry, this._defaultRegion);
       const blankBilling = mergeAddressDto(null, this._defaultCountry, this._defaultRegion);
       this._hasTouchedAcceptsMarketing = false;
+      this._hasBuyerStarted = false;
       this._patch({
         email: "",
         acceptsMarketing: false,
-        shippingAddress: blankShipping,
-        billingAddress: blankBilling,
+        // The addresses of an agent's checkout are not the member's
+        ...(this._state.isAgentCheckout ? {} : { shippingAddress: blankShipping, billingAddress: blankBilling }),
         isLoggedIn: false,
         memberEmail: null,
         savedAddresses: [],
@@ -2893,7 +2915,7 @@ export class CheckoutEngine extends EventTarget {
 
   /** A signed-in customer who has not typed a delivery address yet starts from their default saved one. */
   private async _prefillDefaultShippingAddress(): Promise<void> {
-    if (!this._state.requiresShipping || this.isLocalPickup) {
+    if (!this._state.requiresShipping || this.isLocalPickup || this.isWaitingForBuyer) {
       return;
     }
 
@@ -3219,7 +3241,7 @@ export class CheckoutEngine extends EventTarget {
     providerAlias: string | null | undefined,
     methodAlias: string | null | undefined,
   ): Promise<void> {
-    if (typeof this._api.selectPaymentMethod !== "function") {
+    if (typeof this._api.selectPaymentMethod !== "function" || this.isWaitingForBuyer) {
       return;
     }
     try {
@@ -3401,7 +3423,7 @@ export class CheckoutEngine extends EventTarget {
     try {
       // Ensure email is captured when valid so backend can initialize provider customer/session cleanly
       const trimmedEmail = this._state.email.trim();
-      if (isValidEmail(trimmedEmail) && trimmedEmail !== this._lastCapturedEmail) {
+      if (isValidEmail(trimmedEmail) && trimmedEmail !== this._lastCapturedEmail && !this.isWaitingForBuyer) {
         const captureRes = await this._enqueueBasketWrite(() => this._api.captureEmail(trimmedEmail));
         if (captureRes.success) {
           this._lastCapturedEmail = trimmedEmail;
@@ -4048,6 +4070,7 @@ export class CheckoutEngine extends EventTarget {
       return;
     }
 
+    const agreed = this._getAmountDue();
     const errors = this._collectContactAndAddressErrors();
     if (Object.keys(errors).length > 0) {
       const errorCount = Object.keys(errors).length;
@@ -4089,13 +4112,78 @@ export class CheckoutEngine extends EventTarget {
       this.announce(
         this.t("checkout.accountCreatedEnterPayment", "Account created. Enter your payment details to complete your order."),
       );
-      await this.initializeSelectedPaymentForm();
+      if (this.isWaitingForBuyer) {
+        await this._startBuyerPayment(agreed);
+      } else {
+        await this.initializeSelectedPaymentForm();
+      }
     } catch {
       this._patch({
         isPaymentFormInitializing: false,
         paymentError: this.t("checkout.saveAddressesError", "Unable to save addresses."),
       });
     }
+  }
+
+  /**
+   * The buyer of an agent's checkout presses Pay for the first time: from here the agent cannot pay, and the prices and
+   * tax are theirs when they are signed in.
+   * @returns Whether the payment can go on at once. Not when the total has changed, or a payment form must be filled in.
+   */
+  private async _startBuyerPayment(agreed: AmountDue): Promise<boolean> {
+    if (this._isStartingBuyerPayment) {
+      return false;
+    }
+    this._isStartingBuyerPayment = true;
+    this._patch({ paymentError: null, generalError: "" });
+    try {
+      const started = await this._enqueueBasketWrite(() => startCheckoutPayment());
+      if (!started.success) {
+        const message = this._translateReason(started.errorMessage ?? this._getCheckFailedMessage(), started.errorMessageKey);
+        this._patch({ paymentError: message });
+        this.announce(message);
+        return false;
+      }
+
+      this._hasBuyerStarted = true;
+      if (this._state.requiresShipping && !this.isLocalPickup) {
+        const quote = await this._enqueueBasketWrite(() => this._api.initialize(this._buildShippingQuotePayload()));
+        if (quote.success) {
+          this._applyShippingQuote(quote);
+        }
+      }
+      const method = this.selectedPaymentMethod ?? this.selectedSavedMethod;
+      if (method) {
+        await this._syncSelectedPaymentMethodFee(
+          method.providerAlias,
+          "integrationType" in method ? method.methodAlias : resolveSavedMethodAlias(method),
+        );
+      }
+      await this.refreshStateFromServer();
+    } catch {
+      this._hasBuyerStarted = false;
+      const message = this._getCheckFailedMessage();
+      this._patch({ paymentError: message });
+      this.announce(message);
+      return false;
+    } finally {
+      this._isStartingBuyerPayment = false;
+      this._notify();
+    }
+
+    const due = this._getAmountDue();
+    const message =
+      due.amount !== agreed.amount || due.currency !== agreed.currency ? this._getTotalChangedMessage() : null;
+    if (message) {
+      this._patch({ paymentError: message });
+      this.announce(message);
+    }
+    const method = this.selectedPaymentMethod;
+    if (method && !this._isDeferredDirectForm(method) && this.canInitializePaymentForm(method)) {
+      await this.initializeSelectedPaymentForm(message);
+      return false;
+    }
+    return !message;
   }
 
   public async submitOrder(): Promise<void> {
@@ -4132,6 +4220,10 @@ export class CheckoutEngine extends EventTarget {
             : this.t("checkout.fixFormErrorsPlural", "Please fix {0} form errors before continuing.", errorCount)
           : this._state.generalError || this.t("checkout.completeRequiredFields", "Please complete all required fields."),
       );
+      return;
+    }
+
+    if (this.isWaitingForBuyer && !(await this._startBuyerPayment(agreed))) {
       return;
     }
 
@@ -5117,6 +5209,7 @@ export class CheckoutEngine extends EventTarget {
         hasDigitalProducts: dto.hasDigitalProducts,
         requiresShipping,
         isDigitalOnly: dto.isDigitalOnly,
+        isAgentCheckout: dto.isAgentCheckout === true,
         hasActiveCodeDiscounts: dto.hasActiveCodeDiscounts,
         showGiftCardInput: dto.showGiftCardInput ?? this._state.showGiftCardInput,
         isBillingPhoneRequired: dto.billingPhoneRequired,

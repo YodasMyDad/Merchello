@@ -44,6 +44,28 @@ export async function checkPaymentSession(session: PaymentSessionResultDto): Pro
   };
 }
 
+export interface StartCheckoutPaymentResultDto {
+  success: boolean;
+  /** True when the buyer now has to pay another amount than the page showed. */
+  isTotalChanged: boolean;
+  errorMessage?: string | null;
+  errorMessageKey?: string | null;
+}
+
+/** Tells the server that the buyer of an agent's checkout starts to pay it. Rejects when there is no clear answer. */
+export async function startCheckoutPayment(): Promise<StartCheckoutPaymentResultDto> {
+  const response = await fetchWithTimeout(
+    "/api/merchello/checkout/payment-session/start",
+    { method: "POST", headers: { "Content-Type": "application/json", "X-Requested-With": "fetch" }, body: "{}" },
+    15000,
+  );
+  const result = (await response.json().catch(() => null)) as Partial<StartCheckoutPaymentResultDto> | null;
+  if (!result || (!response.ok && !result.errorMessage)) {
+    throw new Error(`Starting the payment failed with status ${response.status}`);
+  }
+  return { ...result, success: response.ok && result.success === true, isTotalChanged: result.isTotalChanged === true };
+}
+
 export interface PaymentHoldDto {
   /** True when an earlier payment stops this basket from being charged. */
   isHeld: boolean;

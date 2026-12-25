@@ -17,6 +17,16 @@ public interface ICheckoutInvoiceService
     Task<PaymentHold?> GetPaymentHoldAsync(Guid basketId, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Whether it is certain that nothing was charged for this basket and nothing can still be. Unlike
+    /// <see cref="GetPaymentHoldAsync"/> it does not matter how long ago a payment without an answer was started.
+    /// </summary>
+    /// <param name="basketId">The basket.</param>
+    /// <param name="noInvoiceSinceUtc">When set, an invoice that was made since then also makes it uncertain.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    Task<bool> HasNoPaymentAsync(Guid basketId, DateTime? noInvoiceSinceUtc = null, CancellationToken cancellationToken = default) =>
+        Task.FromResult(false);
+
+    /// <summary>
     /// Lets a shopper pay again although an earlier payment was never confirmed, and leaves a staff note. Does nothing
     /// while <see cref="PaymentHold.CanPayAnotherWay"/> is false. Money that still arrives is recorded as usual.
     /// </summary>

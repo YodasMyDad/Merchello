@@ -7,6 +7,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Extensions;
+using Merchello.Core.Protocols.UCP;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services;
@@ -63,6 +64,7 @@ namespace Merchello.Controllers;
 [ApiExplorerSettings(GroupName = Core.Constants.StorefrontApiName)]
 [MapToApi(Core.Constants.StorefrontApiName)]
 [ServiceFilter(typeof(CheckoutExceptionFilter))]
+[AgentCheckoutContext]
 public class CheckoutApiController(
     ICheckoutService checkoutService,
     ICheckoutSessionService checkoutSessionService,
@@ -670,11 +672,14 @@ public class CheckoutApiController(
             });
         }
 
+        var addressEmail = await ResolveEmailAsync(request.Email, basket, ct);
+
         // Delegate to service (handles address mapping, calculation, DB save, and session updates)
         var result = await checkoutService.SaveAddressesAsync(new SaveAddressesParameters
         {
             Basket = basket,
-            Email = await ResolveEmailAsync(request.Email, basket, ct),
+            Email = addressEmail.Email,
+            IsEmailOfMember = addressEmail.IsOfMember,
             BillingAddress = request.BillingAddress,
             ShippingAddress = request.ShippingAddress,
             ShippingSameAsBilling = request.ShippingSameAsBilling,
@@ -1464,6 +1469,7 @@ public class CheckoutApiController(
             }, ct);
         }
 
+        var initEmail = await ResolveEmailAsync(request.Email, basket, ct);
         var result = await checkoutService.InitializeCheckoutAsync(new InitializeCheckoutParameters
         {
             Basket = basket,
@@ -1471,7 +1477,8 @@ public class CheckoutApiController(
             StateCode = resolvedStateCode,
             PostalCode = request.PostalCode,
             AutoSelectShipping = request.AutoSelectShipping,
-            Email = await ResolveEmailAsync(request.Email, basket, ct),
+            Email = initEmail.Email,
+            IsEmailOfMember = initEmail.IsOfMember,
             PreviousShippingSelections = request.PreviousShippingSelections
         }, ct);
 
@@ -2621,10 +2628,15 @@ public class CheckoutApiController(
             return BadRequest(new { success = false, message = "No items in basket." });
         }
 
-        var email = await ResolveEmailAsync(request.Email.Trim(), basket, ct);
+        var (email, isEmailOfMember) = await ResolveEmailAsync(request.Email.Trim(), basket, ct);
 
         // Save email to checkout session for payment initialization
         await checkoutSessionService.SaveEmailAsync(basket.Id, email, ct);
+
+        if (AgentBasket.KeepsEmail(basket, isEmailOfMember))
+        {
+            return Ok(new { success = true });
+        }
 
         // Save email to basket for persistence across sessions (reload & re-apply on concurrent basket edits)
         const int maxConcurrencyRetries = 3;
@@ -2695,10 +2707,12 @@ public class CheckoutApiController(
             }
 
             var previousCurrency = basket.Currency;
+            var addressEmail = await ResolveEmailAsync(request.Email, basket, ct);
             var result = await checkoutService.SaveAddressesAsync(new SaveAddressesParameters
             {
                 Basket = basket,
-                Email = await ResolveEmailAsync(request.Email, basket, ct),
+                Email = addressEmail.Email,
+                IsEmailOfMember = addressEmail.IsOfMember,
                 BillingAddress = request.BillingAddress,
                 ShippingAddress = request.ShippingAddress,
                 ShippingSameAsBilling = request.ShippingSameAsBilling,
@@ -3039,21 +3053,21 @@ public class CheckoutApiController(
     /// For authenticated members (outside strict GuestOnly mode), returns the member's email (defense in depth).
     /// For guests and strict GuestOnly checkouts, returns the request email as-is.
     /// </summary>
-    private async Task<string> ResolveEmailAsync(string? requestEmail, Basket? basket, CancellationToken ct)
+    private async Task<(string Email, bool IsOfMember)> ResolveEmailAsync(string? requestEmail, Basket? basket, CancellationToken ct)
     {
         if (await IsGuestOnlyCheckoutAsync(basket, ct: ct))
         {
-            return requestEmail ?? "";
+            return (requestEmail ?? "", false);
         }
 
         if (memberManager != null && memberManager.IsLoggedIn())
         {
             var member = await memberManager.GetCurrentMemberAsync();
             if (member != null && !string.IsNullOrWhiteSpace(member.Email))
-                return member.Email;
+                return (member.Email, true);
         }
 
-        return requestEmail ?? "";
+        return (requestEmail ?? "", false);
     }
 
     private async Task<bool> IsGuestOnlyCheckoutAsync(

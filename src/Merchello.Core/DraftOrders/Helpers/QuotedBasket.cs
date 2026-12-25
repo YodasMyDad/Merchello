@@ -6,6 +6,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Factories;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.DraftOrders.Models;
+using Merchello.Core.Protocols.UCP;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Helpers;
@@ -246,8 +247,8 @@ public static class QuotedBasket
     }
 
     /// <summary>
-    /// Remembers a guest's own cart when a quote takes its place in the basket cookie, so the cart comes back when the
-    /// quote is paid or cleared. A signed-in customer's cart is found by their account.
+    /// Remembers a guest's own cart when a quote or the checkout of an agent takes its place in the basket cookie, so the cart
+    /// comes back when that is paid or cleared. A signed-in customer's cart is found by their account.
     /// </summary>
     /// <param name="basket">The basket this browser had, or null.</param>
     /// <param name="httpContext">The current request.</param>
@@ -259,7 +260,7 @@ public static class QuotedBasket
         StorefrontCookieSettings? cookies,
         IStoreContext? storeContext)
     {
-        if (basket is not { CustomerId: null, LineItems.Count: > 0 } || IsQuote(basket))
+        if (basket is not { CustomerId: null, LineItems.Count: > 0 } || IsQuote(basket) || AgentBasket.IsAgentBasket(basket))
         {
             return;
         }

@@ -63,6 +63,12 @@ public class ProtocolSessionStateData
     public bool Ap2Required { get; set; }
 
     /// <summary>
+    /// What the agent's profile says about the agent, such as its webhook URL. Kept for the order of a buyer who pays on
+    /// the checkout page.
+    /// </summary>
+    public Dictionary<string, object>? SourceMetadata { get; set; }
+
+    /// <summary>
     /// Cached canonical response JSON for terminal states (completed/canceled) so subsequent GET requests
     /// return the final checkout representation even after the working basket is deleted.
     /// </summary>

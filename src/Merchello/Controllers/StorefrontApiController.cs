@@ -12,6 +12,7 @@ using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.ProductFeeds.Dtos;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
+using Merchello.Core.Protocols.UCP;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Extensions;
@@ -767,7 +768,8 @@ public class StorefrontApiController(
 
         // Refresh shipping country/region, Market pricing, tax basis, and totals even when currency is unchanged (e.g. FR -> DE)
         var activeBasket = conversionResult.ResultObject ?? await checkoutService.GetBasket(new GetBasketParameters(), ct);
-        if (activeBasket != null)
+        // (the country and currency of an agent's checkout are not the visitor's choice).
+        if (activeBasket != null && !AgentBasket.IsAgentBasket(activeBasket))
         {
             // Prune any session gift cards denominated in a different currency so checkout state stays clean
             if (checkoutSessionService != null)

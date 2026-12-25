@@ -85,7 +85,8 @@ public partial class CheckoutExpressPaymentService(
     IWarehouseService? warehouseService = null,
     ICheckoutDiscountService? checkoutDiscountService = null,
     ISubscriptionService? subscriptionService = null,
-    IStoreContext? storeContext = null) : ICheckoutExpressPaymentService
+    IStoreContext? storeContext = null,
+    IAgentCheckoutPaymentStarter? agentCheckoutPaymentStarter = null) : ICheckoutExpressPaymentService
 {
     private const int CompensationLockStripes = 64;
     private static readonly SemaphoreSlim[] ExpressCompensationLocks = CreateCompensationLockStripes();
@@ -526,6 +527,21 @@ public partial class CheckoutExpressPaymentService(
                 Success = false,
                 ErrorMessage = "No items in basket."
             });
+        }
+
+        // When the wallet already took the money, the payment was started with its session
+        if (agentCheckoutPaymentStarter != null && !IsPreConfirmedExpressToken(request.ProviderAlias, request.PaymentToken))
+        {
+            if (await agentCheckoutPaymentStarter.RefuseAsync(cancellationToken) is { } refusal)
+            {
+                return CheckoutApiResult.BadRequest(new ExpressCheckoutResponseDto
+                {
+                    Success = false,
+                    ErrorMessage = refusal.ErrorMessage
+                });
+            }
+
+            basket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken) ?? basket;
         }
 
         // Serialize concurrent express, standard, saved-card, and direct checkout attempts per basket

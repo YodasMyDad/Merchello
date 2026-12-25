@@ -455,7 +455,8 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
       s.expressConfig.amount <= 0 ||
       s.isFullyCoveredByGiftCards ||
       this.engine.hasSubscriptionItems ||
-      this.engine.isLocalPickup
+      this.engine.isLocalPickup ||
+      (this.engine.isWaitingForBuyer && s.isLoggedIn) // A wallet would show a total that is not the member's yet
     ) {
       return nothing;
     }

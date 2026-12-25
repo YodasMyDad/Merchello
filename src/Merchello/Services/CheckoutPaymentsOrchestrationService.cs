@@ -65,7 +65,8 @@ public class CheckoutPaymentsOrchestrationService(
     ICurrencyService? currencyService = null,
     IBasketCalculationService? basketCalculationService = null,
     IStatementService? statementService = null,
-    ISubscriptionService? subscriptionService = null) : ICheckoutPaymentsOrchestrationService, ICheckoutPaymentSessionCheckService
+    ISubscriptionService? subscriptionService = null,
+    IAgentCheckoutPaymentStarter? agentCheckoutPaymentStarter = null) : ICheckoutPaymentsOrchestrationService, ICheckoutPaymentSessionCheckService
 {
     private const string AlreadyCompletedMessage = "This order has already been completed.";
     private const string AlreadyCompletedMessageKey = "checkout.recoveryCompletedHeading";
@@ -1491,6 +1492,21 @@ public class CheckoutPaymentsOrchestrationService(
                     Success = false,
                     ErrorMessage = validation.ErrorMessage
                 });
+            }
+
+            if (agentCheckoutPaymentStarter != null)
+            {
+                if (await agentCheckoutPaymentStarter.RefuseAsync(cancellationToken) is { } refusal)
+                {
+                    return CheckoutApiResult.BadRequest(new PaymentSessionResultDto
+                    {
+                        Success = false,
+                        ErrorMessage = refusal.ErrorMessage,
+                        ErrorMessageKey = refusal.ErrorMessageKey
+                    });
+                }
+
+                basket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken) ?? basket;
             }
         }
 

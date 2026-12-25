@@ -87,6 +87,12 @@ public class CheckoutStateDto
     public bool IsDigitalOnly { get; set; }
 
     /// <summary>
+    /// Whether an agent made this checkout and the buyer opened its link. The page only shows it until the buyer presses
+    /// Pay, see <c>POST /payment-session/start</c>: whoever has the link may just look, and the agent can still pay.
+    /// </summary>
+    public bool IsAgentCheckout { get; set; }
+
+    /// <summary>
     /// Whether the current shopper is signed in as an Umbraco member.
     /// </summary>
     public bool IsLoggedIn { get; set; }

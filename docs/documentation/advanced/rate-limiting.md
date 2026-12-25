@@ -7,7 +7,7 @@ description: How Merchello protects downloads, UCP, MCP OAuth, checkout sign-in,
 Merchello layers two rate-limiting mechanisms to protect storefront, checkout, webhook, MCP, and protocol endpoints:
 
 1. **ASP.NET Core Rate Limiter policies (`"downloads"`, `"ucp"`, `"mcp-oauth"`, `"mcp"`):** fixed-window HTTP middleware policies registered in [`MerchelloBuilderExtensions.Host.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Host.cs) (`app.UseRateLimiter()` runs at the start of `UmbracoPipelineFilter.PostPipeline`, after `UseRouting` and `UseAuthentication` so `[EnableRateLimiting]` metadata and `HttpContext.User` are visible, and before `MerchelloStoreContextMiddleware`; `RejectionStatusCode = 429`).
-2. **`IRateLimiter` (`AtomicRateLimiter`):** singleton in-memory per-key limiter registered in [`MerchelloBuilderExtensions.Services.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Services.cs) across **63** guarded rate-limit checks (**73** `TryAcquire` call sites across **36** controllers, middleware components, and services).
+2. **`IRateLimiter` (`AtomicRateLimiter`):** singleton in-memory per-key limiter registered in [`MerchelloBuilderExtensions.Services.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Services.cs) across **65** guarded rate-limit checks (**75** `TryAcquire` call sites across **38** controllers, middleware components, and services).
 
 ## ASP.NET Core Rate Limiter Policies
 
@@ -57,7 +57,7 @@ public interface IRateLimiter
 - **`AtomicRateLimiter`:** manages a bounded `ConcurrentDictionary<string, RateLimitBucket>` (`MaxBuckets = 50_000`) with per-bucket locks (fixed window per key, zero global contention) and a 5-minute cleanup timer.
 - **In-memory scope:** buckets live per host instance in multi-node deployments (see [Rate Limiting v2 roadmap](../planned/planned-features.md)).
 
-### Built-In `IRateLimiter` Call Sites (64 Checks / 74 Calls Across 37 Classes)
+### Built-In `IRateLimiter` Call Sites (65 Checks / 75 Calls Across 38 Classes)
 
 | Flow | Component(s) | Key Pattern(s) | Limit |
 | --- | --- | --- | --- |
@@ -77,6 +77,7 @@ public interface IRateLimiter
 | Account portal, vault & lifecycle | `CustomerAccountApiController`, `StorefrontSavedPaymentMethodsController`, `CustomerAccountActivationController`, `CustomerMarketingConsentController` | `account-mutation-ip:{ip}`, `account:{action}:{customerId}`, `vault:{bucket}:{cust,ip}:*`, `marketing-confirm:{ip}` | Account `60/min/IP` + per-action limits; vault `15/min/customer` & `30/min/IP`; activation `20/min` GET & `10/min` POST |
 | Upsell analytics batching | `StorefrontUpsellController` | `upsell-events:{ip}` | `60/min/IP` (`429`) |
 | Inbound webhooks | `WebhookSecurityService`, `FulfilmentWebhookController` | `webhook_rate_{provider}_{ip}`, `fulfilment_webhook_rate_{provider}_{ip}` | `60/min` payment & `120/min` fulfilment per provider/IP (`429`) |
+| UCP checkout links | `UcpCheckoutLinkController` | `ucp-checkout-link:{ip}` | `20/min/IP` (`429`) |
 | UCP & Built-in MCP server | `UCPProtocolAdapter`, `McpOAuthService`, `McpRequestAuthenticator`, `McpJsonRpcDispatcher` | Agent rate bucket, DCR IP, per-credential RPM, daily quota | `20` DCR/hr/IP, configurable per-credential RPM (`60`) & daily tool quota (`2000`) |
 
 ## Custom Usage Example

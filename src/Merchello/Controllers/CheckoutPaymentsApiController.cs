@@ -26,13 +26,15 @@ namespace Merchello.Controllers;
 [MapToApi(Core.Constants.StorefrontApiName)]
 [AllowAnonymous]
 [ServiceFilter(typeof(CheckoutExceptionFilter))]
+[AgentCheckoutContext]
 [RecordPaymentArrival]
 public class CheckoutPaymentsApiController(
     ICheckoutPaymentsOrchestrationService checkoutPaymentsOrchestrationService,
     IOptions<MerchelloSettings>? merchelloSettings = null,
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IRateLimiter? rateLimiter = null,
-    ICorsPolicyProvider? corsPolicyProvider = null) : ControllerBase
+    ICorsPolicyProvider? corsPolicyProvider = null,
+    IAgentCheckoutPaymentStarter? agentCheckoutPaymentStarter = null) : ControllerBase
 {
     private const int MaxPaymentRequestsPerMinute = 30;
     private static readonly TimeSpan PaymentRateLimitWindow = TimeSpan.FromMinutes(1);
@@ -131,6 +133,11 @@ public class CheckoutPaymentsApiController(
             return TooManyPaymentRequests();
         }
 
+        if (await RefuseAgentCheckoutAsync(cancellationToken) is { } refusal)
+        {
+            return refusal;
+        }
+
         return ToActionResult(await checkoutPaymentsOrchestrationService.ProcessDirectPaymentAsync(request, cancellationToken));
     }
 
@@ -201,6 +208,11 @@ public class CheckoutPaymentsApiController(
             return TooManyPaymentRequests();
         }
 
+        if (await RefuseAgentCheckoutAsync(cancellationToken) is { } refusal)
+        {
+            return refusal;
+        }
+
         return ToActionResult(await checkoutPaymentsOrchestrationService.CreateExpressPaymentIntentAsync(
             request,
             cancellationToken));
@@ -217,6 +229,11 @@ public class CheckoutPaymentsApiController(
         if (!TryAcquirePaymentRateLimit("widget-create"))
         {
             return TooManyPaymentRequests();
+        }
+
+        if (await RefuseAgentCheckoutAsync(cancellationToken) is { } refusal)
+        {
+            return refusal;
         }
 
         return ToActionResult(await checkoutPaymentsOrchestrationService.CreateWidgetOrderAsync(
@@ -435,6 +452,11 @@ public class CheckoutPaymentsApiController(
             return TooManyPaymentRequests();
         }
 
+        if (await RefuseAgentCheckoutAsync(cancellationToken) is { } refusal)
+        {
+            return refusal;
+        }
+
         return ToActionResult(await checkoutPaymentsOrchestrationService.ProcessSavedPaymentAsync(
             request,
             cancellationToken));
@@ -455,6 +477,11 @@ public class CheckoutPaymentsApiController(
         if (!TryAcquirePaymentRateLimit("free-order"))
         {
             return TooManyPaymentRequests();
+        }
+
+        if (await RefuseAgentCheckoutAsync(cancellationToken) is { } refusal)
+        {
+            return refusal;
         }
 
         return ToActionResult(await checkoutPaymentsOrchestrationService.CompleteZeroTotalCheckoutAsync(
@@ -522,6 +549,16 @@ public class CheckoutPaymentsApiController(
         var result = rateLimiter.TryAcquire($"checkout-pay:{bucket}:{ip}", MaxPaymentRequestsPerMinute, PaymentRateLimitWindow);
         return result.IsAllowed;
     }
+
+    /// <summary>
+    /// For every action that charges the current basket, after its other checks. When that is the checkout of an agent and
+    /// somebody is signed in who is not its customer yet, they become it here, and see the total that is theirs before they
+    /// pay it.
+    /// </summary>
+    private async Task<IActionResult?> RefuseAgentCheckoutAsync(CancellationToken cancellationToken) =>
+        agentCheckoutPaymentStarter != null && await agentCheckoutPaymentStarter.RefuseAsync(cancellationToken) is { } refusal
+            ? BadRequest(refusal)
+            : null;
 
     private IActionResult TooManyPaymentRequests() =>
         StatusCode(StatusCodes.Status429TooManyRequests, new ProcessPaymentResultDto

@@ -414,6 +414,7 @@ public class ServiceTestFixture : IDisposable
         RegisterNotificationHandler<FulfilmentCancellationHandler>(services);
         RegisterNotificationHandler<AbandonedCheckoutConversionHandler>(services);
         RegisterNotificationHandler<UcpOrderWebhookHandler>(services);
+        RegisterNotificationHandler<UcpOrderPlacedHandler>(services);
         RegisterNotificationHandler<UpsellEmailEnrichmentHandler>(services);
         RegisterNotificationHandler<UpsellConversionHandler>(services);
         RegisterNotificationHandler<AutoAddUpsellHandler>(services);
@@ -1031,6 +1032,22 @@ public class ServiceTestFixture : IDisposable
             .Setup(x => x.GetStandardPaymentMethodsAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(Array.Empty<PaymentMethodDto>());
     }
+
+    /// <summary>
+    /// Gives the shop a payment method in its checkout that an AI agent can use too. Without one, each agent session
+    /// needs the buyer on the checkout page.
+    /// </summary>
+    public void OfferPurchaseOrderInCheckout() =>
+        _paymentProviderManagerMock
+            .Setup(x => x.GetCheckoutPaymentMethodsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new PaymentMethodDto
+            {
+                ProviderAlias = "manual",
+                MethodAlias = "purchaseorder",
+                DisplayName = "Purchase Order",
+                IntegrationType = PaymentIntegrationType.DirectForm,
+                ShowInCheckout = true
+            }]);
 
     /// <summary>
     /// Resets the database to a clean state for test isolation.

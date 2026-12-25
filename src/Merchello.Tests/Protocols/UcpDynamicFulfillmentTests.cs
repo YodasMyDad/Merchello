@@ -163,8 +163,8 @@ public class UcpDynamicFulfillmentTests : IClassFixture<ServiceTestFixture>
         [
             new PaymentMethodDefinition
             {
-                Alias = "manual",
-                DisplayName = "Manual Payment",
+                Alias = "purchaseorder",
+                DisplayName = "Purchase Order",
                 IntegrationType = PaymentIntegrationType.DirectForm,
                 MethodType = PaymentMethodTypes.Manual
             }
@@ -204,8 +204,8 @@ public class UcpDynamicFulfillmentTests : IClassFixture<ServiceTestFixture>
                 new PaymentMethodDto
                 {
                     ProviderAlias = "manual",
-                    MethodAlias = "manual",
-                    DisplayName = "Manual Payment",
+                    MethodAlias = "purchaseorder",
+                    DisplayName = "Purchase Order",
                     IntegrationType = PaymentIntegrationType.DirectForm,
                     MethodType = PaymentMethodTypes.Manual,
                     ShowInCheckout = true
@@ -275,7 +275,8 @@ public class UcpDynamicFulfillmentTests : IClassFixture<ServiceTestFixture>
         {
             FirstName = "Dynamic",
             LastName = "Buyer",
-            Email = email
+            Email = email,
+            PhoneNumber = "+12125550100"
         },
         Fulfillment = new UcpFulfillmentRequestDto
         {
@@ -313,7 +314,7 @@ public class UcpDynamicFulfillmentTests : IClassFixture<ServiceTestFixture>
                 new UcpPaymentInstrumentDto
                 {
                     Id = "instr_1",
-                    HandlerId = "manual:manual",
+                    HandlerId = "manual:purchaseorder",
                     Type = "form",
                     Credential = new UcpPaymentCredentialDto
                     {

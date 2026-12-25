@@ -56,7 +56,10 @@ using Merchello.Core.Locality.Services.Interfaces;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
+using Merchello.Core.Protocols;
 using Merchello.Core.Protocols.Models;
+using Merchello.Core.Protocols.Services;
+using Merchello.Core.Protocols.UCP;
 using Merchello.Core.Shared.Providers;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
@@ -106,7 +109,7 @@ public class CheckoutService(
     IShippingProviderManager? shippingProviderManager = null,
     IOrderAttributionService? orderAttributionService = null,
     ISellingPlanService? sellingPlanService = null,
-    ITaxService? taxService = null) : ICheckoutService
+    ITaxService? taxService = null) : ICheckoutService, IAgentCheckoutBuyerService
 {
     private static readonly HashSet<string> ReservedExtendedDataKeys = new(
         typeof(Constants.ExtendedDataKeys)
@@ -492,8 +495,8 @@ public class CheckoutService(
             ? parsedId
             : null;
 
-        // A quote took the place of this guest's own cart in the basket cookie. Once the quote is paid or cleared, the
-        // cart comes back.
+        // A quote or the checkout of an agent took the place of this guest's own cart in the basket cookie. Once that is
+        // paid or cleared, the cart comes back.
         var ownCartCookieName = StorefrontCookieHelper.ResolveCookieName(QuotedBasket.OwnCartCookie, storeContext);
         var returnsToOwnCart = false;
         if (Guid.TryParse(httpContext?.Request.Cookies[ownCartCookieName], out var ownCartId) &&
@@ -555,6 +558,7 @@ public class CheckoutService(
                             await db.Baskets
                                 .AsNoTracking()
                                 .ApplyStoreScope(storeContext, b => b.StoreId)
+                                .Where(AgentBasket.IsOwnBasket)
                                 .Where(QuotedBasket.IsOrdinary)
                                 .OrderByDescending(b => b.DateUpdated)
                                 .FirstOrDefaultAsync(b => b.CustomerId == candidateCustomerId.Value, cancellationToken));
@@ -582,6 +586,7 @@ public class CheckoutService(
                 {
                     // A quote is never the customer's own cart: only the payment link opens it
                     userBasket = await scopedBaskets
+                        .Where(AgentBasket.IsOwnBasket)
                         .Where(QuotedBasket.IsOrdinary)
                         .OrderByDescending(b => b.DateUpdated)
                         .FirstOrDefaultAsync(b => b.CustomerId == resolvedCustomerId, cancellationToken);
@@ -591,6 +596,24 @@ public class CheckoutService(
                 {
                     anonBasket = await scopedBaskets
                         .FirstOrDefaultAsync(b => b.Id == parsedCookieBasketId.Value, cancellationToken);
+                }
+
+                // The checkout of an agent stays one basket for everyone with its link, see below, until its session ends.
+                if (AgentBasket.IsAgentBasket(anonBasket))
+                {
+                    var agentSession = await db.ProtocolSessions
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(x => x.Id == anonBasket!.Id, cancellationToken);
+                    if (agentSession != null && AgentBasket.IsOpen(agentSession))
+                    {
+                        return anonBasket;
+                    }
+
+                    anonBasket = await scopedBaskets
+                        .Where(AgentBasket.IsOwnBasket)
+                        .FirstOrDefaultAsync(b => b.Id == ownCartId, cancellationToken);
+                    parsedCookieBasketId = anonBasket?.Id;
+                    returnsToOwnCart = anonBasket != null;
                 }
 
                 // Never allow an unauthenticated caller OR a different authenticated customer to read, claim,
@@ -632,6 +655,14 @@ public class CheckoutService(
                     httpOnly: true));
         }
 
+        // The checkout of an agent is only read here. Whoever looks at it must not change what the agent pays; the buyer is
+        // linked when they start to pay, see LinkBuyerAsync.
+        if (AgentBasket.IsAgentBasket(basket))
+        {
+            httpContext?.Items[BasketCacheKey] = basket;
+            return basket;
+        }
+
         // Only acquire a promoted SQLite write scope when an anonymous basket actually needs linking/merging into a member basket.
         if (needsMerge && resolvedCustomerId.HasValue && parsedCookieBasketId.HasValue)
         {
@@ -641,6 +672,7 @@ public class CheckoutService(
                 var scopedBaskets = db.Baskets.ApplyStoreScope(storeContext, b => b.StoreId);
 
                 var trackedUserBasket = await scopedBaskets
+                    .Where(AgentBasket.IsOwnBasket)
                     .Where(QuotedBasket.IsOrdinary)
                     .OrderByDescending(b => b.DateUpdated)
                     .FirstOrDefaultAsync(b => b.CustomerId == resolvedCustomerId, cancellationToken);
@@ -869,6 +901,176 @@ public class CheckoutService(
         }
 
         return basket;
+    }
+
+    /// <summary>
+    /// Puts the destination that the checkout starts with on the basket.
+    /// </summary>
+    /// <returns>True when the country changed.</returns>
+    private static bool ApplyDestination(Basket basket, InitializeCheckoutParameters parameters)
+    {
+        // Patch ONLY country/region (and email if provided) on existing ShippingAddress
+        // so previously saved Name, Company, AddressOne, TownCity, PostalCode, Phone are preserved.
+        var shippingCountryChanged = !string.Equals(
+            basket.ShippingAddress.CountryCode,
+            parameters.CountryCode,
+            StringComparison.OrdinalIgnoreCase);
+
+        basket.ShippingAddress.CountryCode = parameters.CountryCode;
+        if (shippingCountryChanged)
+        {
+            basket.ShippingAddress.Country = null;
+            basket.ShippingAddress.CountyState = !string.IsNullOrEmpty(parameters.StateCode)
+                ? new CountyState { RegionCode = parameters.StateCode }
+                : new CountyState();
+        }
+        else if (!string.IsNullOrEmpty(parameters.StateCode))
+        {
+            basket.ShippingAddress.CountyState ??= new CountyState();
+            if (!string.Equals(
+                    basket.ShippingAddress.CountyState.RegionCode,
+                    parameters.StateCode,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                basket.ShippingAddress.CountyState.Name = null;
+                basket.ShippingAddress.CountyState.RegionCode = parameters.StateCode;
+            }
+        }
+
+        if (parameters.PostalCode != null)
+        {
+            basket.ShippingAddress.PostalCode = string.IsNullOrWhiteSpace(parameters.PostalCode)
+                ? null
+                : parameters.PostalCode.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(parameters.Email) && !AgentBasket.KeepsEmail(basket, parameters.IsEmailOfMember))
+        {
+            basket.ShippingAddress.Email = parameters.Email;
+        }
+
+        if (string.IsNullOrWhiteSpace(basket.BillingAddress.CountryCode))
+        {
+            basket.BillingAddress.CountryCode = parameters.CountryCode;
+        }
+
+        return shippingCountryChanged;
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> IsLinkedToBuyerAsync(Basket basket, CancellationToken cancellationToken = default) =>
+        basket.CustomerId == await ResolveBuyerOfAgentAsync(basket, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<AgentCheckoutBuyerChange> LinkBuyerAsync(Guid basketId, CancellationToken cancellationToken = default) =>
+        await SetBuyerOfAgentAsync(basketId, ResolveBuyerOfAgentAsync, canSaveAsync: null, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<AgentCheckoutBuyerChange> UnlinkBuyerAsync(Guid basketId, CancellationToken cancellationToken = default) =>
+        await SetBuyerOfAgentAsync(
+            basketId,
+            static (_, _) => Task.FromResult<Guid?>(null),
+            db => PaymentClaims.HoldOffClaimsAsync(db, basketId, cancellationToken),
+            cancellationToken);
+
+    /// <summary>
+    /// The customer who is signed in now. With guest checkout only, that counts just for items that need an account.
+    /// </summary>
+    private async Task<Guid?> ResolveBuyerOfAgentAsync(Basket basket, CancellationToken cancellationToken) =>
+        await IsGuestOnlyCheckoutPolicyAsync(cancellationToken) && !await BasketRequiresMemberAccountAsync(basket, cancellationToken)
+            ? null
+            : await ResolveAuthenticatedCustomerIdAsync(httpContextAccessor.HttpContext, cancellationToken);
+
+    /// <summary>
+    /// Gives an agent's basket to a customer, or to nobody, with the prices, tax and discounts that belong to that.
+    /// </summary>
+    private async Task<AgentCheckoutBuyerChange> SetBuyerOfAgentAsync(
+        Guid basketId,
+        Func<Basket, CancellationToken, Task<Guid?>> resolveCustomerIdAsync,
+        Func<MerchelloDbContext, Task<bool>>? canSaveAsync,
+        CancellationToken cancellationToken)
+    {
+        const int maxAttempts = 3;
+        for (var attempt = 1; ; attempt++)
+        {
+            var basket = await GetBasketByIdAsync(new GetBasketByIdParameters { BasketId = basketId }, cancellationToken);
+            if (basket == null || !AgentBasket.IsAgentBasket(basket))
+            {
+                return new AgentCheckoutBuyerChange(basket, IsChanged: false, IsTotalChanged: false);
+            }
+
+            var customerId = await resolveCustomerIdAsync(basket, cancellationToken);
+            if (basket.CustomerId == customerId)
+            {
+                return new AgentCheckoutBuyerChange(basket, IsChanged: false, IsTotalChanged: false);
+            }
+
+            var previousTotal = basket.Total;
+            basket.CustomerId = customerId;
+            basket = await RepriceForCustomerAsync(basket, cancellationToken);
+            basket.DateUpdated = DateTime.UtcNow;
+            try
+            {
+                if (await SaveBasketAsync(basket, canSaveAsync, cancellationToken))
+                {
+                    return new AgentCheckoutBuyerChange(basket, IsChanged: true, IsTotalChanged: basket.Total != previousTotal);
+                }
+
+                var stored = await GetBasketByIdAsync(new GetBasketByIdParameters { BasketId = basketId }, cancellationToken);
+                return new AgentCheckoutBuyerChange(stored, IsChanged: false, IsTotalChanged: false);
+            }
+            catch (DbUpdateConcurrencyException) when (attempt < maxAttempts)
+            {
+                logger.LogDebug("Basket {BasketId} changed while its customer was being set (attempt {Attempt}).", basketId, attempt);
+            }
+        }
+    }
+
+    private async Task<Basket> RepriceForCustomerAsync(Basket basket, CancellationToken cancellationToken)
+    {
+        var settings = await GetEffectiveSettingsAsync(cancellationToken);
+        var countryCode = !string.IsNullOrWhiteSpace(basket.ShippingAddress.CountryCode)
+            ? basket.ShippingAddress.CountryCode
+            : settings.DefaultShippingCountry ?? Constants.FallbackCountryCode;
+
+        // A frozen price may be the special price of the previous customer
+        var products = basket.LineItems.Where(li => li.LineItemType == LineItemType.Product).ToList();
+        foreach (var product in products)
+        {
+            product.FrozenUnitPrice = null;
+            product.PriceFrozenAtUtc = null;
+        }
+
+        await RefreshBasketLineItemPricesAsync(basket, cancellationToken);
+        if (settings.FreezeBasketPrices && priceFreezerService != null)
+        {
+            foreach (var product in products.Where(li => li.ProductId.HasValue && !li.FrozenUnitPrice.HasValue))
+            {
+                priceFreezerService.FreezePrice(product, product.Amount);
+            }
+        }
+
+        var (rawShipping, rawTaxableShipping) = GetStoredRawShippingOverrides(basket);
+        await CalculateBasketAsync(new CalculateBasketParameters
+        {
+            Basket = basket,
+            CountryCode = countryCode,
+            RegionCode = basket.ShippingAddress.CountyState?.RegionCode,
+            ShippingAmountOverride = rawShipping,
+            TaxableShippingAmountOverride = rawTaxableShipping
+        }, cancellationToken);
+        if (checkoutDiscountService == null)
+        {
+            return basket;
+        }
+
+        var refreshed = await checkoutDiscountService.Value.RefreshPromotionalDiscountsAsync(
+            basket,
+            countryCode,
+            rawShipping,
+            rawTaxableShipping,
+            cancellationToken);
+        return refreshed.ResultObject ?? basket;
     }
 
     /// <summary>
@@ -2539,6 +2741,12 @@ public class CheckoutService(
         // Get the current basket
         var basket = await GetBasket(new GetBasketParameters(), cancellationToken);
 
+        // The agent decides about the currency of its checkout. The visitor's choice is for the shop's own pages.
+        if (AgentBasket.IsAgentBasket(basket))
+        {
+            return result;
+        }
+
         // If basket is empty or null, currency is validated and nothing to mutate on basket
         if (basket == null || basket.LineItems.Count == 0)
         {
@@ -2725,7 +2933,10 @@ public class CheckoutService(
         EnsureBasketCurrencyParameters parameters,
         CancellationToken cancellationToken = default)
     {
-        if (QuotedBasket.IsQuote(parameters.Basket))
+        if (QuotedBasket.IsQuote(parameters.Basket) ||
+            (!string.IsNullOrEmpty(parameters.Basket.Currency) &&
+             AgentBasket.IsAgentBasket(parameters.Basket) &&
+             !ProtocolExecutionContext.IsProtocolExecution))
         {
             return parameters.Basket;
         }
@@ -3144,7 +3355,7 @@ public class CheckoutService(
                             QuoteBuyer.UseIn(updatedBasket, existingPartialSession);
                             previousShippingCountry = updatedBasket.ShippingAddress.CountryCode;
 
-                            if (!string.IsNullOrWhiteSpace(parameters.Email))
+                            if (!string.IsNullOrWhiteSpace(parameters.Email) && !AgentBasket.KeepsEmail(updatedBasket, parameters.IsEmailOfMember))
                             {
                                 updatedBasket.BillingAddress.Email = parameters.Email.Trim();
                                 hasChanges = true;
@@ -3277,17 +3488,18 @@ public class CheckoutService(
 
                     var session = await checkoutSessionService.GetSessionAsync(updatedBasket.Id, cancellationToken);
                     var effectiveAcceptsMarketing = parameters.AcceptsMarketing;
+                    var keepsEmailOfAgent = AgentBasket.KeepsEmail(updatedBasket, parameters.IsEmailOfMember);
                     await checkoutSessionService.SaveAddressesAsync(new SaveSessionAddressesParameters
                     {
                         BasketId = updatedBasket.Id,
-                        Billing = updatedBasket.BillingAddress,
-                        Shipping = updatedBasket.ShippingAddress,
+                        Billing = keepsEmailOfAgent ? WithEmail(updatedBasket.BillingAddress, parameters.Email) : updatedBasket.BillingAddress,
+                        Shipping = keepsEmailOfAgent ? WithEmail(updatedBasket.ShippingAddress, parameters.Email) : updatedBasket.ShippingAddress,
                         SameAsBilling = !isPickupPartialSession && parameters.ShippingSameAsBilling,
                         AcceptsMarketing = effectiveAcceptsMarketing,
                         PreservePickupShippingAddress = isPickupPartialSession
                     }, cancellationToken);
 
-                    if (abandonedCheckoutService != null && !string.IsNullOrWhiteSpace(updatedBasket.BillingAddress.Email))
+                    if (abandonedCheckoutService != null && !keepsEmailOfAgent && !string.IsNullOrWhiteSpace(updatedBasket.BillingAddress.Email))
                     {
                         await abandonedCheckoutService.TrackCheckoutActivityAsync(
                             updatedBasket,
@@ -3505,8 +3717,17 @@ public class CheckoutService(
 
                         // Update basket addresses
                         QuoteBuyer.UseIn(fullUpdatedBasket, existingFullSession);
-                        fullUpdatedBasket.BillingAddress = billingAddress;
-                        fullUpdatedBasket.ShippingAddress = shippingAddress;
+                        if (AgentBasket.KeepsEmail(fullUpdatedBasket, parameters.IsEmailOfMember))
+                        {
+                            var emailOfAgent = fullUpdatedBasket.BillingAddress.Email;
+                            fullUpdatedBasket.BillingAddress = WithEmail(billingAddress, emailOfAgent);
+                            fullUpdatedBasket.ShippingAddress = WithEmail(shippingAddress, emailOfAgent);
+                        }
+                        else
+                        {
+                            fullUpdatedBasket.BillingAddress = billingAddress;
+                            fullUpdatedBasket.ShippingAddress = shippingAddress;
+                        }
 
                         fullUpdatedBasket.ConcurrencyStamp = Guid.NewGuid().ToString();
                         await db.SaveChangesAsync(cancellationToken);
@@ -3635,7 +3856,9 @@ public class CheckoutService(
                     cancellationToken);
 
                 // Track checkout activity for abandoned cart recovery (creates record on first email capture)
-                if (abandonedCheckoutService != null && !string.IsNullOrWhiteSpace(parameters.Email))
+                if (abandonedCheckoutService != null &&
+                    !string.IsNullOrWhiteSpace(parameters.Email) &&
+                    !AgentBasket.KeepsEmail(fullUpdatedBasket, parameters.IsEmailOfMember))
                 {
                     await abandonedCheckoutService.TrackCheckoutActivityAsync(
                         fullUpdatedBasket,
@@ -3725,6 +3948,7 @@ public class CheckoutService(
 
                                     if (customer != null &&
                                         customer.MemberKey == memberKey &&
+                                        !AgentBasket.IsAgentBasket(fullUpdatedBasket) && // Linked when they start to pay
                                         fullUpdatedBasket.CustomerId != customer.Id)
                                     {
                                         fullUpdatedBasket.CustomerId = customer.Id;
@@ -3791,6 +4015,14 @@ public class CheckoutService(
         return result;
     }
 
+    private static Locality.Models.Address WithEmail(Locality.Models.Address address, string? email)
+    {
+        var copy = new Locality.Models.Address();
+        CopyAddress(address, copy);
+        copy.Email = email;
+        return copy;
+    }
+
     private Locality.Models.Address MapDtoToAddress(AddressDto dto)
     {
         var address = addressFactory.CreateAddress(
@@ -3810,9 +4042,18 @@ public class CheckoutService(
     }
 
     /// <inheritdoc />
-    public async Task SaveBasketAsync(SaveBasketParameters parameters, CancellationToken cancellationToken = default)
+    public async Task SaveBasketAsync(SaveBasketParameters parameters, CancellationToken cancellationToken = default) =>
+        await SaveBasketAsync(parameters.Basket, canSaveAsync: null, cancellationToken);
+
+    /// <summary>
+    /// Saves a basket, unless <paramref name="canSaveAsync"/>, which runs first in the same transaction, says no.
+    /// </summary>
+    /// <returns>Whether the basket was saved.</returns>
+    private async Task<bool> SaveBasketAsync(
+        Basket basket,
+        Func<MerchelloDbContext, Task<bool>>? canSaveAsync,
+        CancellationToken cancellationToken)
     {
-        var basket = parameters.Basket;
         basket.StoreId ??= storeContext?.GetStampStoreId();
         if (!QuotedBasket.IsQuote(basket))
         {
@@ -3824,8 +4065,13 @@ public class CheckoutService(
         {
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+                var isSaved = await scope.ExecuteWriteWithContextAsync(async db =>
                 {
+                    if (canSaveAsync != null && !await canSaveAsync(db))
+                    {
+                        return false;
+                    }
+
                     var freshBasket = await db.Baskets.FirstOrDefaultAsync(b => b.Id == basket.Id, cancellationToken);
                     if (freshBasket != null)
                     {
@@ -3851,6 +4097,10 @@ public class CheckoutService(
                     return true;
                 });
                 scope.Complete();
+                if (!isSaved)
+                {
+                    return false;
+                }
             }
 
             if (basketCreated)
@@ -3862,6 +4112,7 @@ public class CheckoutService(
 
             // Update per-request cache
             if (httpContextAccessor.HttpContext != null) httpContextAccessor.HttpContext.Items[BasketCacheKey] = basket;
+            return true;
         }
         catch (DbUpdateConcurrencyException ex)
         {
@@ -4451,6 +4702,12 @@ public class CheckoutService(
                 // causes "The Scope being disposed is not the Ambient Scope" errors. Splitting
                 // into separate scope phases avoids this.
                 var shippingCountryChangedInit = false;
+                if (parameters.IsPreview)
+                {
+                    updatedBasket = await GetBasketByIdAsync(new GetBasketByIdParameters { BasketId = basketId }, cancellationToken);
+                    shippingCountryChangedInit = updatedBasket != null && ApplyDestination(updatedBasket, parameters);
+                }
+                else
                 {
                     using var loadScope = efCoreScopeProvider.CreateScope();
                     await loadScope.ExecuteWriteWithContextAsync<bool>(async db =>
@@ -4459,53 +4716,7 @@ public class CheckoutService(
                         if (updatedBasket == null) return false;
 
                         QuoteBuyer.UseIn(updatedBasket, session);
-
-                        // Patch ONLY country/region (and email if provided) on existing ShippingAddress
-                        // so previously saved Name, Company, AddressOne, TownCity, PostalCode, Phone are preserved.
-                        var shippingCountryChanged = !string.Equals(
-                            updatedBasket.ShippingAddress.CountryCode,
-                            parameters.CountryCode,
-                            StringComparison.OrdinalIgnoreCase);
-                        shippingCountryChangedInit = shippingCountryChanged;
-
-                        updatedBasket.ShippingAddress.CountryCode = parameters.CountryCode;
-                        if (shippingCountryChanged)
-                        {
-                            updatedBasket.ShippingAddress.Country = null;
-                            updatedBasket.ShippingAddress.CountyState = !string.IsNullOrEmpty(parameters.StateCode)
-                                ? new CountyState { RegionCode = parameters.StateCode }
-                                : new CountyState();
-                        }
-                        else if (!string.IsNullOrEmpty(parameters.StateCode))
-                        {
-                            updatedBasket.ShippingAddress.CountyState ??= new CountyState();
-                            if (!string.Equals(
-                                    updatedBasket.ShippingAddress.CountyState.RegionCode,
-                                    parameters.StateCode,
-                                    StringComparison.OrdinalIgnoreCase))
-                            {
-                                updatedBasket.ShippingAddress.CountyState.Name = null;
-                                updatedBasket.ShippingAddress.CountyState.RegionCode = parameters.StateCode;
-                            }
-                        }
-
-                        if (parameters.PostalCode != null)
-                        {
-                            updatedBasket.ShippingAddress.PostalCode = string.IsNullOrWhiteSpace(parameters.PostalCode)
-                                ? null
-                                : parameters.PostalCode.Trim();
-                        }
-
-                        if (!string.IsNullOrWhiteSpace(parameters.Email))
-                        {
-                            updatedBasket.ShippingAddress.Email = parameters.Email;
-                        }
-
-                        if (string.IsNullOrWhiteSpace(updatedBasket.BillingAddress.CountryCode))
-                        {
-                            updatedBasket.BillingAddress.CountryCode = parameters.CountryCode;
-                        }
-
+                        shippingCountryChangedInit = ApplyDestination(updatedBasket, parameters);
                         updatedBasket.DateUpdated = DateTime.UtcNow;
 
                         updatedBasket.ConcurrencyStamp = Guid.NewGuid().ToString();
@@ -4726,11 +4937,12 @@ public class CheckoutService(
                         updatedBasket.ShippingAddress.CountryCode,
                         StringComparison.OrdinalIgnoreCase);
 
+                var keepsEmailOfAgent = AgentBasket.KeepsEmail(updatedBasket, parameters.IsEmailOfMember);
                 await checkoutSessionService.SaveAddressesAsync(new SaveSessionAddressesParameters
                 {
                     BasketId = updatedBasket.Id,
-                    Billing = updatedBasket.BillingAddress,
-                    Shipping = updatedBasket.ShippingAddress,
+                    Billing = keepsEmailOfAgent ? WithEmail(updatedBasket.BillingAddress, parameters.Email) : updatedBasket.BillingAddress,
+                    Shipping = keepsEmailOfAgent ? WithEmail(updatedBasket.ShippingAddress, parameters.Email) : updatedBasket.ShippingAddress,
                     SameAsBilling = preserveSameAsBilling,
                     AcceptsMarketing = session.AcceptsMarketing
                 }, cancellationToken);
@@ -4777,23 +4989,26 @@ public class CheckoutService(
                 }
 
                 // ── Phase 3 (scope): Save calculated basket back to DB ──
+                if (!parameters.IsPreview)
                 {
-                    using var saveScope = efCoreScopeProvider.CreateScope();
-                    await saveScope.ExecuteWriteWithContextAsync<bool>(async db =>
+                    using (var saveScope = efCoreScopeProvider.CreateScope())
                     {
-                        db.Baskets.Update(updatedBasket);
-                        updatedBasket.ConcurrencyStamp = Guid.NewGuid().ToString();
-                        await db.SaveChangesAsync(cancellationToken);
-                        return true;
-                    });
-                    saveScope.Complete();
-                }
+                        await saveScope.ExecuteWriteWithContextAsync<bool>(async db =>
+                        {
+                            db.Baskets.Update(updatedBasket);
+                            updatedBasket.ConcurrencyStamp = Guid.NewGuid().ToString();
+                            await db.SaveChangesAsync(cancellationToken);
+                            return true;
+                        });
+                        saveScope.Complete();
+                    }
 
-                if (httpContextAccessor.HttpContext != null) httpContextAccessor.HttpContext.Items[BasketCacheKey] = updatedBasket;
+                    if (httpContextAccessor.HttpContext != null) httpContextAccessor.HttpContext.Items[BasketCacheKey] = updatedBasket;
 
-                if (abandonedCheckoutService != null && !string.IsNullOrWhiteSpace(parameters.Email))
-                {
-                    await abandonedCheckoutService.TrackCheckoutActivityAsync(updatedBasket, parameters.Email, cancellationToken);
+                    if (abandonedCheckoutService != null && !keepsEmailOfAgent && !string.IsNullOrWhiteSpace(parameters.Email))
+                    {
+                        await abandonedCheckoutService.TrackCheckoutActivityAsync(updatedBasket, parameters.Email, cancellationToken);
+                    }
                 }
 
                 result.ResultObject = new InitializeCheckoutResult
@@ -5188,6 +5403,7 @@ public class CheckoutService(
                 updatedBasket.DateUpdated = DateTime.UtcNow;
 
                 // ── Phase 3 (write scope): Persist basket ──
+                if (!parameters.IsPreview)
                 {
                     using var saveScope = efCoreScopeProvider.CreateScope();
                     await saveScope.ExecuteWriteWithContextAsync<bool>(async db =>
@@ -5200,7 +5416,7 @@ public class CheckoutService(
                     saveScope.Complete();
                 }
 
-                if (httpContextAccessor.HttpContext != null)
+                if (!parameters.IsPreview && httpContextAccessor.HttpContext != null)
                 {
                     httpContextAccessor.HttpContext.Items[BasketCacheKey] = updatedBasket;
                 }
@@ -5742,7 +5958,11 @@ public class CheckoutService(
                 ? basket.ShippingAddress.CountryCode
                 : effectiveSettings.DefaultShippingCountry);
         var customProps = CustomAndProtectedPropertiesExtensions.DeserializeStringDictionary(lineItem.CustomPropertiesJson);
-        var (segmentIds, memberGroupKeys, memberGroupNames) = await ResolvePricingAudienceAsync(basket.CustomerId, ct);
+        // A member who only has the link of an agent's checkout open does not bring their own prices into it
+        var isForeignMember = !basket.CustomerId.HasValue && AgentBasket.IsAgentBasket(basket);
+        var (segmentIds, memberGroupKeys, memberGroupNames) = isForeignMember
+            ? (null, null, null)
+            : await ResolvePricingAudienceAsync(basket.CustomerId, ct);
         var effectiveMarketId = forceCountryResolution && !string.IsNullOrWhiteSpace(resolvedCountry)
             ? null
             : basket.MarketId;

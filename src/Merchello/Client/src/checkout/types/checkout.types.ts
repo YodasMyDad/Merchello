@@ -592,6 +592,8 @@ export interface CheckoutStateDto {
   hasDigitalProducts: boolean;
   requiresShipping: boolean;
   isDigitalOnly: boolean;
+  /** An agent made this checkout. The page changes nothing about it until the buyer presses Pay. */
+  isAgentCheckout?: boolean;
   isLoggedIn: boolean;
   memberEmail?: string | null;
   hasActiveCodeDiscounts: boolean;
@@ -705,6 +707,7 @@ export interface CheckoutEngineState {
   hasDigitalProducts: boolean;
   requiresShipping: boolean;
   isDigitalOnly: boolean;
+  isAgentCheckout: boolean;
   hasActiveCodeDiscounts: boolean;
   isBillingPhoneRequired: boolean;
   guestCheckoutPolicy: "AllowGuest" | "RequireAccount" | "GuestOnly";

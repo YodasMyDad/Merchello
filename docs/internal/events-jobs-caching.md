@@ -51,7 +51,8 @@ All notifications carry `State` (`Dictionary<string, object>`) for passing data 
 | 2250 | `AutoAddRemovalTracker` | `BasketItemRemovedNotification` (tracks customer-removed auto-add items before `2300`) |
 | 2250 | `MerchelloAutomateNotificationBridgeHandler` | Optional `Merchello.Automate` bridge (45 triggers); short-circuits on `!Enabled`, `IsInstalling`, `IsSuppressed`, or `!HasSubscribersAsync`; never rethrows |
 | 2300 | `AutoAddUpsellHandler` | `BasketItem{Added,QuantityChanged,Removed}` (auto-adds upsell items / removes orphaned triggers) |
-| 3000 | `UcpOrderWebhookHandler` | `OrderStatusChanged`, `Shipment{Created,StatusChanged,Saved}`, `PaymentRefunded` (signed UCP agent webhooks) |
+| 3000 | `UcpOrderPlacedHandler` | `InvoiceAggregateChanged` (completes the agent's session when the buyer or a late payment placed the order) |
+| 3000 | `UcpOrderWebhookHandler` | `ProtocolSessionCompleted` (`order.created`), `OrderStatusChanged`, `Shipment{Created,StatusChanged,Saved}`, `PaymentRefunded` (signed UCP agent webhooks) |
 
 ### Notification Families (`src/Merchello.Core/Notifications/`)
 Authoritative classes live under `src/Merchello.Core/Notifications/` (`✓` = cancelable; standard CRUD = `Creating✓/Created`, `Saving✓/Saved`, `Deleting✓/Deleted`):

@@ -15,6 +15,7 @@ using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.Locality.Factories;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Protocols.UCP;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
@@ -450,6 +451,7 @@ public class CheckoutStateService(
             HasDigitalProducts = hasDigitalProducts,
             RequiresShipping = requiresShipping,
             IsDigitalOnly = isDigitalOnly,
+            IsAgentCheckout = AgentBasket.IsAgentBasket(basket),
             IsLoggedIn = isLoggedIn,
             MemberEmail = currentMember?.Email,
             HasActiveCodeDiscounts = hasActiveCodeDiscounts,

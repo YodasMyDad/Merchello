@@ -105,7 +105,7 @@ public class MyNotificationComposer : IComposer
 | `2200` | Webhooks, analytics & waitlist | `WebhookNotificationHandler` (**75** notifications across **73** webhook topics), `UpsellConversionHandler`, `BackInStockTriggerHandler` (signals restock waitlist alerts on `StockAdjusted`/`StockReleased`) |
 | `2250` | Bridges & tracking | `AutoAddRemovalTracker` (tracks removed auto-add upsells), `MerchelloAutomateNotificationBridgeHandler` *(optional [`Umbraco.Community.Merchello.Automate`](../automation/index.md))* |
 | `2300` | Auto-add upsells | `AutoAddUpsellHandler` (auto-adds upsell items on `BasketItemAdded`) |
-| `3000` | Commerce protocols | `UcpOrderWebhookHandler` (ES256-signed UCP order/shipment webhooks) |
+| `3000` | Commerce protocols | `UcpOrderWebhookHandler` (ES256-signed UCP order/shipment webhooks), `UcpOrderPlacedHandler` (completes an agent's session when the buyer paid) |
 
 ### Key Lifecycle Sequences
 

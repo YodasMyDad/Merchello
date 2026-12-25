@@ -1,9 +1,14 @@
+using System.Text.Json;
 using Merchello.Core.Data;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Locality.Services.Interfaces;
 using Merchello.Core.ProductFeeds.Services;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Protocols;
+using Merchello.Core.Protocols.Authentication;
+using Merchello.Core.Protocols.Interfaces;
+using Merchello.Core.Protocols.UCP.Dtos.Catalog;
 using Merchello.Core.Search.Models;
 using Merchello.Core.Search.Providers.BuiltIn;
 using Merchello.Core.Search.Providers.Interfaces;
@@ -30,7 +35,7 @@ using Xunit;
 namespace Merchello.Tests.Storefront;
 
 /// <summary>
-/// The product page, category pages, search, the search index and the feeds call a product in stock exactly when
+/// The product page, category pages, search, the search index, the feeds and the catalogue for agents call a product in stock exactly when
 /// checkout sells it.
 /// </summary>
 [Collection("Integration Tests")]
@@ -95,6 +100,9 @@ public class AvailabilityAcrossTheShopTests : IClassFixture<ServiceTestFixture>
             all.Hits.Count().ShouldBe(variants.Count);
             ShouldAgree(all.Hits.Where(h => h.InStock).Select(h => h.Name), $"label of {provider.GetType().Name}");
         }
+
+        // The catalogue for agents
+        ShouldAgree(await GetAvailableToAgentsAsync(), "agent catalogue");
 
         if (!isRestrictedStore)
         {
@@ -164,6 +172,7 @@ public class AvailabilityAcrossTheShopTests : IClassFixture<ServiceTestFixture>
         (await CreateStorefront().GetProductsAvailabilityAsync([variant]))[variant.Id].HasStock.ShouldBeFalse();
         (await GetCategoryAsync("name-asc", inStockOnly: true)).Select(p => p.Name).Order().ShouldBe(SellableFromMain);
         (await GetCategoryAsync("name-asc", inStockOnly: false)).Where(p => p.InStock).Select(p => p.Name).Order().ShouldBe(SellableFromMain);
+        (await GetAvailableToAgentsAsync()).Order().ShouldBe(SellableFromMain);
     }
 
     [Fact]
@@ -198,6 +207,24 @@ public class AvailabilityAcrossTheShopTests : IClassFixture<ServiceTestFixture>
     private async Task<List<CatalogProductSummaryDto>> GetCategoryAsync(string sort, bool inStockOnly) =>
         (await _fixture.GetService<IStorefrontCatalogService>().GetProductsAsync(
             new CatalogQueryParameters { Page = 1, PageSize = 50, InStockOnly = inStockOnly, SortBy = sort })).Items.ToList();
+
+    private async Task<List<string>> GetAvailableToAgentsAsync()
+    {
+        var response = await _fixture.GetService<ICommerceProtocolAdapter>().SearchCatalogAsync(
+            new UcpCatalogSearchRequestDto { Pagination = new UcpCatalogPaginationRequestDto { Limit = 50 } },
+            new AgentIdentity
+            {
+                AgentId = "https://agent.example.com/profile",
+                Protocol = ProtocolAliases.Ucp,
+                ProtocolVersion = ProtocolVersions.CurrentUcpVersion,
+                Capabilities = [UcpCapabilityNames.CatalogSearch]
+            });
+        response.Success.ShouldBeTrue(response.Error?.Message);
+        return JsonSerializer.SerializeToElement(response.Data).GetProperty("products").EnumerateArray()
+            .Where(p => p.GetProperty("variants")[0].GetProperty("availability").GetProperty("available").GetBoolean())
+            .Select(p => p.GetProperty("title").GetString()!)
+            .ToList();
+    }
 
     private async Task<List<string>> GetIndexedAsInStockAsync()
     {

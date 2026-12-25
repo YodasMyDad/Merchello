@@ -54,6 +54,11 @@ using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
+using Merchello.Core.Protocols;
+using Merchello.Core.Protocols.Models;
+using Merchello.Core.Protocols.Services;
+using Merchello.Core.Protocols.Services.Interfaces;
+using Merchello.Core.Protocols.UCP;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -119,7 +124,8 @@ public class InvoiceService(
     IDraftOrderService? draftOrderService = null,
     IPriceFreezerService? priceFreezerService = null,
     ISellingPlanService? sellingPlanService = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : IInvoiceService, ICheckoutInvoiceService, IInvoiceDeletionService
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IProtocolSessionStore? protocolSessionStore = null) : IInvoiceService, ICheckoutInvoiceService, IInvoiceDeletionService
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -248,21 +254,86 @@ public class InvoiceService(
                     purchaseOrder,
                     suppressNotifications);
 
+        var isPaidByBuyer = protocolSessionStore != null &&
+                            !IsAgentOrder(source) &&
+                            AgentBasket.IsAgentBasket(basket);
+
         // The invoice's customer is set on the basket while discounts are evaluated. Put the basket's own customer back
         // afterwards: a guest who typed a member's email must not own a basket that looks like that member's.
         var basketCustomerId = basket.CustomerId;
         try
         {
-            return await BasketCheckoutLocks.ExecuteLockedAsync(
+            return await BasketCheckoutLocks.ExecuteLockedAsync<CrudResult<Invoice>>(
                 basket.Id,
-                ExecuteWithDraftLock,
+                isPaidByBuyer ? ExecuteForBuyerOfAgent : ExecuteWithDraftLock,
                 cancellationToken);
         }
         finally
         {
             basket.CustomerId = basketCustomerId;
         }
+
+        async Task<CrudResult<Invoice>> ExecuteForBuyerOfAgent()
+        {
+            // Every payment on the checkout page starts here, so this is where the agent stops being able to pay.
+            var (claim, isRefused) = await PaymentClaims.ClaimForBuyerAsync(protocolSessionStore!, this, basket.Id, cancellationToken);
+            if (isRefused)
+            {
+                var refused = new CrudResult<Invoice>();
+                refused.AddErrorMessage(LatePaymentHandler.PaymentInFlightMessage);
+                return refused;
+            }
+
+            if (claim == null)
+            {
+                return await ExecuteWithDraftLock();
+            }
+
+            source = claim.Source;
+            if (string.IsNullOrWhiteSpace(checkoutSession.MarketingConsentSource))
+            {
+                checkoutSession.MarketingConsentSource = Constants.MarketingConsentSources.Checkout;
+            }
+
+            Invoice? invoice = null;
+            try
+            {
+                var created = await ExecuteWithDraftLock();
+                invoice = created.Success ? created.ResultObject : null;
+                return created;
+            }
+            finally
+            {
+                await EndBuyerClaimAsync(claim, invoice);
+            }
+        }
     }
+
+    /// <summary>
+    /// The buyer keeps the session once there is an invoice to pay. Without one the agent can pay again.
+    /// </summary>
+    private async Task EndBuyerClaimAsync(BuyerCheckoutClaim claim, Invoice? invoice)
+    {
+        try
+        {
+            if (invoice != null)
+            {
+                await protocolSessionStore!.SetBuyerInvoiceAsync(claim, invoice.Id, CancellationToken.None);
+            }
+            else
+            {
+                await protocolSessionStore!.ReleaseBuyerClaimAsync(claim, CancellationToken.None);
+            }
+        }
+        catch (Exception ex)
+        {
+            // The claim stays: the agent cannot pay, and the buyer still can.
+            logger.LogError(ex, "Failed to update the agent session {SessionId} after creating its invoice.", claim.SessionId);
+        }
+    }
+
+    private static bool IsAgentOrder(InvoiceSource? source) =>
+        string.Equals(source?.Type, Constants.InvoiceSources.Ucp, StringComparison.OrdinalIgnoreCase);
 
     private async Task<Customer?> ResolveMemberLinkedCustomerAsync(Guid? customerId, CancellationToken cancellationToken)
     {
@@ -4010,6 +4081,25 @@ public class InvoiceService(
                 cancellationToken));
         scope.Complete();
         return LatePaymentHandler.GetPaymentHold(invoices, DateTime.UtcNow);
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> HasNoPaymentAsync(
+        Guid basketId,
+        DateTime? noInvoiceSinceUtc = null,
+        CancellationToken cancellationToken = default)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var invoices = await scope.ExecuteWithContextAsync(async db =>
+            await LatePaymentHandler.LoadHoldCandidatesAsync(
+                db,
+                basketId,
+                await LatePaymentHandler.GetInvoiceIdsAsync(db, basketId, invoiceId: null, cancellationToken),
+                cancellationToken));
+        scope.Complete();
+        return LatePaymentHandler.GetPaymentHold(invoices, DateTime.UtcNow) == null &&
+               !PaymentAttempts.HasOtherOpen(invoices, key: string.Empty) &&
+               !invoices.Any(i => i.DateCreated >= noInvoiceSinceUtc);
     }
 
     /// <inheritdoc />
@@ -8607,6 +8697,16 @@ public class InvoiceService(
             logger.LogInformation(
                 "Basket {BasketId} contents do not match invoice {InvoiceId}. Will create new invoice instead.",
                 basketId, invoice.Id);
+            return null;
+        }
+
+        // An invoice that the agent made is not for the buyer: paying a new one claims the session for them first.
+        if (IsAgentOrder(invoice.Source) &&
+            !ProtocolExecutionContext.IsProtocolExecution &&
+            protocolSessionStore != null &&
+            await protocolSessionStore.GetByIdAsync(basketId, cancellationToken) is { } agentSession &&
+            agentSession.Status != ProtocolSessionStatuses.BuyerIsPaying)
+        {
             return null;
         }
 

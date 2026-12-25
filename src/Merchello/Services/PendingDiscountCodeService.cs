@@ -6,6 +6,7 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.DraftOrders.Helpers;
+using Merchello.Core.Protocols.UCP;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Helpers;
@@ -188,6 +189,12 @@ public class PendingDiscountCodeService(
     {
         var pendingCode = GetPendingCode();
         if (string.IsNullOrWhiteSpace(pendingCode))
+        {
+            return null;
+        }
+
+        // The checkout of an agent is not the visitor's own cart: their code waits for that.
+        if (AgentBasket.IsAgentBasket(basket))
         {
             return null;
         }

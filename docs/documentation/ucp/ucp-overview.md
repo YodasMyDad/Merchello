@@ -35,13 +35,55 @@ All discovery and transactional routes enforce the `"ucp"` rate-limit policy (**
 | [`UcpCheckoutSessionsController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/UcpCheckoutSessionsController.cs) | `POST /api/v1/checkout-sessions` | Create session (optional `cart_id` for idempotent conversion) |
 | `UcpCheckoutSessionsController.cs` | `GET /api/v1/checkout-sessions/{sessionId}` | Retrieve state (including terminal `completed`/`canceled` snapshots) |
 | `UcpCheckoutSessionsController.cs` | `PUT /api/v1/checkout-sessions/{sessionId}` | Full replacement of line items, buyer/consent, fulfillment, discounts |
-| `UcpCheckoutSessionsController.cs` | `POST /api/v1/checkout-sessions/{sessionId}/complete` | Process `payment.instruments[]`, verify AP2 mandates if negotiated, return Checkout + `order` |
+| `UcpCheckoutSessionsController.cs` | `POST /api/v1/checkout-sessions/{sessionId}/complete` | Process one `payment.instruments[]` entry of an offered [payment handler](#payment-handlers), verify AP2 mandates if negotiated, return Checkout + `order` |
 | `UcpCheckoutSessionsController.cs` | `POST /api/v1/checkout-sessions/{sessionId}/cancel` | Cancel session (`status: "canceled"`) |
 | [`UcpCartController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/UcpCartController.cs) | `POST /api/v1/carts`, `GET`/`PUT /api/v1/carts/{cartId}`, `POST .../cancel` | Pre-checkout cart lifecycle (cancel returns final pre-deletion state) |
 | [`UcpOrdersController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/UcpOrdersController.cs) | `GET /api/v1/orders/{orderId}` | UCP order (`line_items`, `fulfillment.expectations`, `fulfillment.events`, `adjustments`, `totals`). When an order holds prices with and without tax, each line also has `item.display_price` and `display_subtotal`: the price as the shopper saw it, in minor units. `item.price` and the line `totals` keep the entered price |
-| [`UcpCatalogController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/UcpCatalogController.cs) | `POST /api/v1/catalog/search`, `/lookup`, `/product` | Filtered/cursor-paginated search; batch lookup by ID/SKU/handle (max 50) with `inputs` correlation; interactive `selected`/`preferences` variant narrowing |
+| [`UcpCatalogController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/UcpCatalogController.cs) | `POST /api/v1/catalog/search`, `/lookup`, `/product` | Filtered/cursor-paginated search (`filters.categories` takes a Google category, product type or collection; several mean any of them, and `total_count` counts every match); batch lookup by ID/SKU/handle (max 50) with `inputs` correlation; interactive `selected`/`preferences` variant narrowing. `availability.status` is `in_stock`, `backorder`, `out_of_stock` or `discontinued`, from the same stock rule as the product page |
 
 Session `status` values ([`ProtocolSessionStatuses.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Constants/ProtocolSessionStatuses.cs)): `incomplete`, `requires_escalation`, `ready_for_complete`, `complete_in_progress`, `completed`, `canceled`.
+
+## Payment Handlers
+
+`ucp.payment_handlers` lists only the payment methods with which an agent can finish the payment by itself. A method that first needs a payment session, a redirect or a check in the buyer's browser is not offered. This applies to Stripe, PayPal, WorldPay and the other card gateways: there the buyer pays on the shop's checkout page.
+
+- **Purchase Order** can be offered when it is enabled and shown in the checkout.
+- **Manual Payment** and **Gift Card** are never offered, and `complete` refuses them. Manual Payment records money without taking it, so only staff can use it. The buyer redeems a gift card on the checkout page.
+- A custom provider with a plain form (`DirectForm`, no invoice needed first) is offered. Any provider can decide for itself with [`IAgentPaymentProvider`](../extending/creating-payment-providers.md#companion-capability-interfaces-non-breaking).
+- When a shop has no method for agents, `payment_handlers` is empty and each session is handed to the buyer (see below).
+- **Payment method fee:** an agent pays the same fee as a shopper. Send the chosen handler in `payment.instruments` when creating or updating the session, and the fee is in `totals` (`type: "fee"`). When the fee or total changes only on `complete`, nothing is charged: the answer is `200` with the checkout, its new total and the message code `total_changed`. Complete again to accept the new total.
+
+## Required Fields
+
+An agent must give what the checkout page asks of a shopper: name, email, address, and by default a phone number (**Billing phone required** in Store Settings). Until then the session is `incomplete`, with a message for each missing field: code `missing` and the `path` of the field, such as `$.buyer.phone_number`. `complete` answers `200` with the same messages, and nothing is charged. Without a billing address in `payment.instruments`, the order gets the delivery address.
+
+UCP has no field for a company name. When the shop requires one, the session is handed to the buyer.
+
+## Steps for the Buyer (`requires_escalation`)
+
+An agent buys under the rules of the checkout page. When the buyer has to do something in person, the session has the status `requires_escalation`, a message with one of these codes, and a `continue_url`:
+
+| Message code | Reason |
+| --- | --- |
+| `account_required` | The shop does not allow guest checkout, or the basket holds a digital product or subscription that needs an account |
+| `terms_required` | The buyer must agree to the order terms (**Checkbox required** in Store Settings) |
+| `recurring_billing_consent_required` | The buyer must agree to recurring billing |
+| `payment_method_unavailable` | The shop has no payment method that an agent can use |
+| `missing` | The shop requires a company name |
+| `buyer_is_paying` | The buyer opened the link and has started to pay |
+
+`complete` then answers `200` with the checkout, the same messages and the link, as UCP `2026-08-25` asks. Nothing is charged. Always read `status`: only `completed` means that there is an order. As in earlier versions, `400` remains for an unknown payment handler, a declined payment, and a checkout without an email address, a delivery destination, a delivery option or enough stock.
+
+The `continue_url` (`/ucp/checkout/{token}`) opens the basket, addresses, delivery choice and currency of the session on the shop's checkout page. The link is valid for 6 hours and each answer has a new one. Everyone with the link sees the buyer's basket, name, address, email and phone number, so the agent must give it only to the buyer. The link cannot be guessed, stops working when the order is placed or the session ends, and is not passed on to other sites. The pages behind it are not cached or indexed. Merchello does not log it, but your web server's own access log has the path.
+
+- **One basket:** the agent and the buyer share it. The link always opens the same basket, also when it is opened again, in another browser, or by a buyer who is signed in.
+- **Looking at it changes nothing for the agent.** The session keeps its buyer, currency, fee, delivery method and total, also when the visitor is signed in, until the visitor changes something on the page.
+- **A signed-in buyer** gets their own prices and tax, and the order in their account, when they press **Pay**. If that changes the total, the page shows the new total first and charges only after another press. If nothing was charged and the agent pays after all, the order has the agent's buyer and total again.
+- **The visitor's own basket comes back** when the agent's order is paid. For a guest it is remembered in the cookie `MerchOwnBasketId`. Outside the checkout the visitor keeps their own currency and country the whole time.
+- **Only one of them pays.** Once the buyer has started to pay, `complete` no longer charges and `cancel` answers `409`. When it is certain after 15 minutes that no payment was begun, for example because the server restarted, both can pay again. After an order was made for the buyer, only the buyer can finish this checkout, or the agent makes a new one. While the agent's payment is in progress or its outcome is unknown, the link shows that it is no longer active.
+- **The agent hears of the order.** When the buyer has paid, `GET` answers `completed` with the `order`, and the agent gets the `order.created` webhook. The order has the source `ucp`.
+
+A link that is expired, canceled or already used shows a page in the layout and language of the shop. A shop with its own checkout (`EnableCheckout: false`) gets the link `/checkout/{sessionId}` instead.
 
 ## Security, Signatures, Idempotency & Durable State
 
@@ -62,7 +104,7 @@ Session `status` values ([`ProtocolSessionStatuses.cs`](https://github.com/Yodas
 
 - **Adapter framework:** `ExtensionManager` discovers [`ICommerceProtocolAdapter`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Interfaces/ICommerceProtocolAdapter.cs); [`ICommerceProtocolManager`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/Interfaces/ICommerceProtocolManager.cs) handles discovery, manifest caching, and negotiation.
 - **Testing:** `GET /.well-known/ucp-test-agent/{agentId}` (Development only) returns a simulated `v2026-08-25` profile using store signing keys; backoffice flow testing uses `/umbraco/api/v1/ucp-test/*` ([`UcpTestApiController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/UcpTestApiController.cs), [`IUcpFlowTestService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/UCP/Services/Interfaces/IUcpFlowTestService.cs)).
-- **UCP order webhooks:** separate from standard [outbound webhooks](../webhooks/webhooks-overview.md), [`UcpOrderWebhookHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/UCP/Handlers/UcpOrderWebhookHandler.cs) (priority `3000`) listens to `OrderStatusChangedNotification`, `ShipmentCreatedNotification`, `ShipmentStatusChangedNotification`, `ShipmentSavedNotification`, and `PaymentRefundedNotification` for `Invoice.Source.Type == "ucp"`, maps orders via [`IUcpOrderMapper`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/UCP/Services/Interfaces/IUcpOrderMapper.cs), and stores the event. It is then POSTed to the agent's SSRF-validated HTTPS webhook URL as an RFC 9421 + `Content-Digest` signed payload with Standard Webhooks headers (`Webhook-Id`, `Webhook-Timestamp`, `UCP-Agent`). A slow agent does not hold up the shopper or staff. Failed events are retried by [`OutboundDeliveryJob`](../background-jobs/background-jobs.md) with the `Merchello:Webhooks` retry settings: each attempt has the same `Webhook-Id` and a new timestamp and signature. Events of one order arrive in order. After three failed attempts an event gives way to a later event of the same order, which carries the newer state.
+- **UCP order webhooks:** separate from standard [outbound webhooks](../webhooks/webhooks-overview.md), [`UcpOrderWebhookHandler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/UCP/Handlers/UcpOrderWebhookHandler.cs) (priority `3000`) listens to `ProtocolSessionCompletedNotification` (`order.created`, sent once for each order, whether the agent or the buyer paid), `OrderStatusChangedNotification`, `ShipmentCreatedNotification`, `ShipmentStatusChangedNotification`, `ShipmentSavedNotification`, and `PaymentRefundedNotification` for `Invoice.Source.Type == "ucp"`, maps orders via [`IUcpOrderMapper`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Protocols/UCP/Services/Interfaces/IUcpOrderMapper.cs), and stores the event. When the order cannot be read or the event cannot be stored, the job tries again. A new order and a delivered shipment always have the same event ID. The event is then POSTed to the agent's SSRF-validated HTTPS webhook URL as an RFC 9421 + `Content-Digest` signed payload with Standard Webhooks headers (`Webhook-Id`, `Webhook-Timestamp`, `UCP-Agent`). A slow agent does not hold up the shopper or staff. Failed events are retried by [`OutboundDeliveryJob`](../background-jobs/background-jobs.md) with the `Merchello:Webhooks` retry settings: each attempt has the same `Webhook-Id` and a new timestamp and signature. Events of one order arrive in order. After three failed attempts an event gives way to a later event of the same order, which carries the newer state.
 
 ## Related Topics
 

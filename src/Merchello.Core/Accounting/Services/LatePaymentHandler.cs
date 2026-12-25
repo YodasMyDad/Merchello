@@ -31,7 +31,7 @@ internal static class LatePaymentHandler
     /// </summary>
     internal static readonly TimeSpan PayAnotherWayDelay = TimeSpan.FromMinutes(15);
 
-    private const string PaymentInFlightMessage =
+    internal const string PaymentInFlightMessage =
         "Your earlier payment is still being processed, so please don't pay again. We'll email you as soon as it's confirmed. If that takes longer than 15 minutes, you can come back here and pay another way.";
 
     private const string PaymentUnconfirmedMessage =

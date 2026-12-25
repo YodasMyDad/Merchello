@@ -3,6 +3,7 @@ using System.Text.Json;
 using Merchello.Core;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
+using Merchello.Core.Protocols.UCP;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
@@ -38,6 +39,7 @@ public class OrderAttributionService(
         "/order-status/",
         "/draft/",
         "/recover/",
+        UcpCheckoutLink.Path,
         "/submit/",
         "/activate/",
         "/confirm/",

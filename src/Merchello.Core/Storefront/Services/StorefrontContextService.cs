@@ -55,6 +55,7 @@ public class StorefrontContextService(
     private const string ShippingCountryOverrideKeyPrefix = "merchello:ShippingCountryOverride";
     private const string ShippingRegionOverrideKeyPrefix = "merchello:ShippingRegionOverride";
     private const string CurrencyOverrideKeyPrefix = "merchello:CurrencyOverride";
+    private const string RequestOnlyKeyPrefix = "merchello:RequestOnlyContext";
 
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -231,6 +232,11 @@ public class StorefrontContextService(
             httpContext.Items.Remove(shippingRegionOverrideKey);
         }
 
+        if (IsRequestOnly(httpContext))
+        {
+            return;
+        }
+
         var cookieOptions = StorefrontCookieHelper.BuildAppendOptions(
             _settings.Cookies,
             httpContext,
@@ -259,6 +265,27 @@ public class StorefrontContextService(
             : countryCurrencyMapping.GetCurrencyForCountry(countryCode);
         SetCurrency(currencyCode);
     }
+
+    public void UseForThisRequest(string currencyCode, string? countryCode, string? regionCode)
+    {
+        var httpContext = httpContextAccessor.HttpContext;
+        if (httpContext == null || !IsValidCurrencyCode(currencyCode)) return;
+
+        httpContext.Items[ScopeKey(RequestOnlyKeyPrefix)] = true;
+        httpContext.Items[ScopeKey(CurrencyOverrideKeyPrefix)] = currencyCode.Trim().ToUpperInvariant();
+        if (!string.IsNullOrWhiteSpace(countryCode))
+        {
+            httpContext.Items[ScopeKey(ShippingCountryOverrideKeyPrefix)] = countryCode.Trim().ToUpperInvariant();
+            httpContext.Items[ScopeKey(ShippingRegionOverrideKeyPrefix)] = string.IsNullOrWhiteSpace(regionCode)
+                ? null
+                : regionCode.Trim().ToUpperInvariant();
+        }
+
+        httpContext.Items.Remove(ScopeKey(ShippingLocationCacheKeyPrefix));
+        httpContext.Items.Remove(ScopeKey(DisplayContextCacheKeyPrefix));
+    }
+
+    private bool IsRequestOnly(HttpContext httpContext) => httpContext.Items.ContainsKey(ScopeKey(RequestOnlyKeyPrefix));
 
     public async Task<StorefrontCurrency> ResolveCurrencyForCountryAsync(string countryCode, CancellationToken ct = default)
     {
@@ -298,7 +325,7 @@ public class StorefrontContextService(
     public void SetCurrency(string currencyCode)
     {
         var httpContext = httpContextAccessor.HttpContext;
-        if (httpContext == null || !IsValidCurrencyCode(currencyCode)) return;
+        if (httpContext == null || !IsValidCurrencyCode(currencyCode) || IsRequestOnly(httpContext)) return;
         var normalizedCurrencyCode = currencyCode.Trim().ToUpperInvariant();
 
         // Keep same-request reads consistent and invalidate derived context cache.

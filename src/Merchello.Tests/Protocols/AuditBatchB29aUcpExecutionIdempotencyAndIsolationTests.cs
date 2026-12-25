@@ -187,7 +187,7 @@ public class AuditBatchB29aUcpExecutionIdempotencyAndIsolationTests
                     Quantity = 1
                 }
             ],
-            Buyer = new UcpBuyerInfoDto { FirstName = "Jane", LastName = "Doe", Email = "jane@example.com" },
+            Buyer = new UcpBuyerInfoDto { FirstName = "Jane", LastName = "Doe", Email = "jane@example.com", PhoneNumber = "+12125550100" },
             Fulfillment = new UcpFulfillmentRequestDto
             {
                 Methods =

@@ -87,6 +87,13 @@ public class UcpWebhookDeliveryService(
             isStored = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 await LockEventsOfOrderAsync(db, invoice.Id, ct);
+
+                // An earlier try can have been stored although it reported an error.
+                if (await db.OutboundDeliveries.AnyAsync(d => d.Id == deliveryId, ct))
+                {
+                    return true;
+                }
+
                 var lastPosition = await GetPositionAsync(db, invoice.Id, ct);
                 if (lastPosition > readAtPosition)
                 {

@@ -62,7 +62,8 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
       !isDeferredDirectForm &&
       !s.paymentSession &&
       !s.isPaymentFormInitializing &&
-      !this.engine.canInitializePaymentForm(selectedMethod);
+      !this.engine.canInitializePaymentForm(selectedMethod) &&
+      !(this.engine.isWaitingForBuyer && this.engine.hasDetailsForPaymentForm(selectedMethod));
     // Account-required order with nobody signed in: the form cannot load yet, and the fix is one explicit step.
     const needsAccountPrompt = needsDetailsPrompt && this.engine.isPaymentFormWaitingForAccount;
     const hasDirectFormFields = !isDirectForm || (s.paymentSession?.formFields?.length ?? 0) > 0;

@@ -402,7 +402,7 @@ public class UcpOrderMapper(ICurrencyService currencyService) : IUcpOrderMapper
         };
     }
 
-    private static bool IsDigitalLineItem(LineItem li)
+    internal static bool IsDigitalLineItem(LineItem li)
     {
         if (!li.ExtendedData.TryGetValue("IsDigital", out var val))
         {

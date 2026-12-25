@@ -164,12 +164,6 @@ public class CheckoutProtocolStateService(
         OrderGroupingResult? orderGroups,
         IReadOnlyList<CheckoutMessageState> messages)
     {
-        // Once an invoice has been created and payment is still pending/in-progress
-        if (session.InvoiceId.HasValue)
-        {
-            return ProtocolSessionStatuses.CompleteInProgress;
-        }
-
         // Per UCP v2026-08-25: any requires_buyer_input or requires_buyer_review error escalates to requires_escalation
         if (messages.Any(m =>
                 string.Equals(m.Type, ProtocolMessageTypes.Error, StringComparison.OrdinalIgnoreCase) &&
@@ -177,6 +171,12 @@ public class CheckoutProtocolStateService(
                  string.Equals(m.Severity, ProtocolMessageSeverities.RequiresBuyerReview, StringComparison.OrdinalIgnoreCase))))
         {
             return ProtocolSessionStatuses.RequiresEscalation;
+        }
+
+        // Once an invoice has been created and payment is still pending/in-progress
+        if (session.InvoiceId.HasValue)
+        {
+            return ProtocolSessionStatuses.CompleteInProgress;
         }
 
         // Any error message (including recoverable validation/stock/shipping/completeness errors) -> incomplete

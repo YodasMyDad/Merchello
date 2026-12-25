@@ -155,6 +155,7 @@ public class QuotedBasketHttpTests(MerchelloHttpFixture site) : IAsyncLifetime
         ["POST checkout/worldpay/3ds-return"] = "Settles an invoice",
         ["POST checkout/opayo/3ds-return"] = "Settles an invoice",
         ["POST checkout/payment-session/vault"] = "Only decides whether a card is saved",
+        ["POST checkout/payment-session/start"] = "Only for the checkout of an agent, which is never a quote",
         ["POST checkout/post-purchase/{invoiceId:guid}/preview"] = "Adds to a paid invoice",
         ["POST checkout/post-purchase/{invoiceId:guid}/add"] = "Adds to a paid invoice",
         ["POST checkout/post-purchase/{invoiceId:guid}/skip"] = "Adds to a paid invoice",

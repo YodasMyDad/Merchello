@@ -599,6 +599,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<ICheckoutPaymentGuardService, CheckoutPaymentGuardService>();
         builder.Services.AddScoped<ICheckoutExpressPaymentService, CheckoutExpressPaymentService>();
         builder.Services.AddScoped<ICheckoutSavedPaymentService, CheckoutSavedPaymentService>();
+        builder.Services.AddScoped<IAgentCheckoutPaymentStarter, AgentCheckoutPaymentStarter>();
         builder.Services.AddScoped<ICheckoutPaymentsOrchestrationService, CheckoutPaymentsOrchestrationService>();
         builder.Services.AddScoped<ICheckoutStateService, CheckoutStateService>();
         builder.Services.AddScoped<IOrdersDtoMapper, OrdersDtoMapper>();

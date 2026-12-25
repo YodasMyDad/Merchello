@@ -5,6 +5,7 @@ using Merchello.Core.Checkout.Extensions;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Payments.Dtos;
+using Merchello.Core.Protocols.UCP;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
@@ -28,6 +29,7 @@ using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Models;
 using Merchello.Routing;
 using Umbraco.Extensions;
+using Merchello.Filters;
 using Merchello.Services;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
@@ -50,6 +52,7 @@ namespace Merchello.Controllers;
 /// take priority over the built-in Merchello RCL views.
 /// Automatically invoked via Umbraco's route hijacking when ContentType.Alias = "MerchelloCheckout".
 /// </summary>
+[AgentCheckoutContext]
 public class MerchelloCheckoutController(
     ILogger<MerchelloCheckoutController> logger,
     ICompositeViewEngine compositeViewEngine,
@@ -492,7 +495,9 @@ public class MerchelloCheckoutController(
         // Determine default country and matching state/region together to prevent cross-country state mismatches
         // and preserve saved/recovered basket shipping countries when no explicit storefront country cookie is set.
         var storefrontLocation = await storefrontContext.GetShippingLocationAsync(ct);
-        var hasExplicitStorefrontCookie = Request.Cookies.ContainsKey(ShippingCountryCookieName);
+        // Showing the checkout of an agent changes nothing about it: whoever has the link may only want to look.
+        var isAgentCheckout = AgentBasket.IsAgentBasket(basket);
+        var hasExplicitStorefrontCookie = !isAgentCheckout && Request.Cookies.ContainsKey(ShippingCountryCookieName);
         var hasExplicitCurrencyCookie = Request.Cookies.ContainsKey(CurrencyCookieName);
 
         string defaultCountryCode;
@@ -538,6 +543,7 @@ public class MerchelloCheckoutController(
 
         // Clean stale basket email for authenticated members before checkout initialization
         if (isLoggedIn
+            && !isAgentCheckout
             && !string.IsNullOrWhiteSpace(currentMember!.Email)
             && basket.BillingAddress != null
             && !string.Equals(basket.BillingAddress.Email, currentMember.Email, StringComparison.OrdinalIgnoreCase))
@@ -566,7 +572,8 @@ public class MerchelloCheckoutController(
                         Basket = basket,
                         Session = session,
                         FulfillmentMode = "pickup",
-                        PickupWarehouseId = session.SelectedPickupWarehouseId
+                        PickupWarehouseId = session.SelectedPickupWarehouseId,
+                        IsPreview = isAgentCheckout
                     }, ct);
             }
             else
@@ -579,6 +586,8 @@ public class MerchelloCheckoutController(
                         StateCode = defaultStateCode,
                         AutoSelectShipping = true,
                         Email = effectiveEmail,
+                        IsEmailOfMember = isLoggedIn,
+                        IsPreview = isAgentCheckout,
                         // Reloading or returning to /checkout must keep the shipping methods the customer already
                         // chose; auto-select only fills in shipments that have no valid choice yet.
                         PreviousShippingSelections = session?.SelectedShippingOptions is { Count: > 0 } savedSelections

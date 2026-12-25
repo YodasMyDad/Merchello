@@ -990,7 +990,7 @@ public class StorefrontCatalogService(
             variantIncludesTax.Add(resolved.IncludesTax);
             detailCurrencyCode ??= resolved.CurrencyCode;
             var variantCurrency = ResolveCurrencyMetadata(resolved.CurrencyCode, pricingCtx);
-            var (inStock, availableStock, allowBackorder, isBackorderAvailable) = await ComputeVariantStockAsync(root, variant, allowedWarehouseIds, ct);
+            var (inStock, availableStock, allowBackorder, isBackorderAvailable) = await ComputeVariantStockAsync(root, variant, allowedWarehouseIds, productBundleService, ct);
             var priceTiers = preResolved != null
                 ? await MapResolvedPriceTiersAsync(preResolved.PriceTiers, root.TaxGroupId, resolved.Price, resolved.CurrencyCode, pricingCtx, ct)
                 : await ResolvePriceTiersAsync(variant, root.TaxGroupId, resolved.Price, resolved.CurrencyCode, pricingCtx, ct);
@@ -2078,7 +2078,7 @@ public class StorefrontCatalogService(
         foreach (var variant in root.Products)
         {
             var (variantInStock, _, variantAllowsBackorder, variantBackorderAvailable) =
-                await ComputeVariantStockAsync(root, variant, allowedWarehouseIds, ct);
+                await ComputeVariantStockAsync(root, variant, allowedWarehouseIds, productBundleService, ct);
             if (variantInStock)
             {
                 inStock = true;
@@ -2189,10 +2189,14 @@ public class StorefrontCatalogService(
         options is { Count: > 0 } &&
         options.Any(o => !o.IsVariant && (o.IsRequired || o.InputType != OptionInputType.Select));
 
-    private async Task<(bool InStock, int? AvailableStock, bool AllowBackorder, bool IsBackorderAvailable)> ComputeVariantStockAsync(
+    /// <summary>
+    /// Whether shoppers can buy a variant now. The catalogue for agents asks this too, so that both say the same.
+    /// </summary>
+    internal static async Task<(bool InStock, int? AvailableStock, bool AllowBackorder, bool IsBackorderAvailable)> ComputeVariantStockAsync(
         ProductRoot root,
         Product variant,
         HashSet<Guid>? allowedWarehouseIds,
+        IProductBundleService? productBundleService,
         CancellationToken ct)
     {
         if (root.IsDigitalProduct)

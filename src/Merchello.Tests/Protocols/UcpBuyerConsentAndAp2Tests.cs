@@ -163,7 +163,7 @@ public class UcpBuyerConsentAndAp2Tests : IClassFixture<ServiceTestFixture>
             {
                 Currency = "USD",
                 LineItems = [new UcpLineItemRequestDto { Item = new UcpItemInfoDto { Id = product.Id.ToString(), Title = product.Name, Price = 2500 }, Quantity = 1 }],
-                Buyer = new UcpBuyerInfoDto { FirstName = "Ap2", LastName = "Buyer", Email = "ap2@example.com" },
+                Buyer = new UcpBuyerInfoDto { FirstName = "Ap2", LastName = "Buyer", Email = "ap2@example.com", PhoneNumber = "+12125550100" },
                 Fulfillment = new UcpFulfillmentRequestDto
                 {
                     Methods =
@@ -232,7 +232,7 @@ public class UcpBuyerConsentAndAp2Tests : IClassFixture<ServiceTestFixture>
                         new UcpPaymentInstrumentDto
                         {
                             Id = "instr_1",
-                            HandlerId = "manual:manual",
+                            HandlerId = "manual:purchaseorder",
                             Type = "form",
                             Credential = new UcpPaymentCredentialDto { Type = "form" }
                         }
@@ -256,7 +256,7 @@ public class UcpBuyerConsentAndAp2Tests : IClassFixture<ServiceTestFixture>
         providerMock.Setup(p => p.Metadata).Returns(new PaymentProviderMetadata { Alias = "manual", DisplayName = "Manual Payment" });
         providerMock.Setup(p => p.GetAvailablePaymentMethods()).Returns(
         [
-            new PaymentMethodDefinition { Alias = "manual", DisplayName = "Manual Payment", IntegrationType = PaymentIntegrationType.DirectForm, MethodType = PaymentMethodTypes.Manual }
+            new PaymentMethodDefinition { Alias = "purchaseorder", DisplayName = "Purchase Order", IntegrationType = PaymentIntegrationType.DirectForm, MethodType = PaymentMethodTypes.Manual }
         ]);
         providerMock
             .Setup(p => p.ProcessPaymentAsync(It.IsAny<ProcessPaymentRequest>(), It.IsAny<CancellationToken>()))
@@ -267,7 +267,7 @@ public class UcpBuyerConsentAndAp2Tests : IClassFixture<ServiceTestFixture>
         _fixture.PaymentProviderManagerMock.Setup(x => x.GetEnabledProvidersAsync(It.IsAny<CancellationToken>())).ReturnsAsync([registered]);
         _fixture.PaymentProviderManagerMock.Setup(x => x.GetCheckoutPaymentMethodsAsync(It.IsAny<CancellationToken>())).ReturnsAsync(
         [
-            new PaymentMethodDto { ProviderAlias = "manual", MethodAlias = "manual", DisplayName = "Manual Payment", IntegrationType = PaymentIntegrationType.DirectForm, MethodType = PaymentMethodTypes.Manual, ShowInCheckout = true }
+            new PaymentMethodDto { ProviderAlias = "manual", MethodAlias = "purchaseorder", DisplayName = "Purchase Order", IntegrationType = PaymentIntegrationType.DirectForm, MethodType = PaymentMethodTypes.Manual, ShowInCheckout = true }
         ]);
         _fixture.PaymentProviderManagerMock.Setup(x => x.GetExpressCheckoutMethodsAsync(It.IsAny<CancellationToken>())).ReturnsAsync([]);
 

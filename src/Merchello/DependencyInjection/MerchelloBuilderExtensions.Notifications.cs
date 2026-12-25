@@ -27,6 +27,7 @@ using Merchello.Core.Notifications.Return;
 using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Payments.Handlers;
 using Merchello.Core.Products.Handlers;
+using Merchello.Core.Protocols.Notifications;
 using Merchello.Core.Protocols.UCP.Handlers;
 using Merchello.Core.Returns.Handlers;
 using Merchello.Core.Seo.Handlers;
@@ -321,6 +322,8 @@ internal static partial class MerchelloBuilderExtensions
         // =====================================================
         // UCP Protocol Handlers
         // =====================================================
+        builder.AddNotificationAsyncHandler<Core.Notifications.Aggregate.InvoiceAggregateChangedNotification, UcpOrderPlacedHandler>();
+        builder.AddNotificationAsyncHandler<ProtocolSessionCompletedNotification, UcpOrderWebhookHandler>();
         builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, UcpOrderWebhookHandler>();
         builder.AddNotificationAsyncHandler<ShipmentCreatedNotification, UcpOrderWebhookHandler>();
         builder.AddNotificationAsyncHandler<ShipmentSavedNotification, UcpOrderWebhookHandler>();

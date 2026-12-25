@@ -18,7 +18,7 @@ public interface IUcpWebhookDeliveryService
     /// <summary>
     /// Stores an event and tries to send it straight away, within the time limit of the current request.
     /// </summary>
-    /// <param name="deliveryId">The event ID. The agent sees the same ID on every attempt.</param>
+    /// <param name="deliveryId">The event ID. The agent sees the same ID on every attempt. An ID that is already stored is not stored again.</param>
     /// <param name="invoice">The invoice of the UCP order.</param>
     /// <param name="eventType">The event type, e.g. order.shipped.</param>
     /// <param name="targetUrl">The agent's webhook URL.</param>

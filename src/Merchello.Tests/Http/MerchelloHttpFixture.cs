@@ -24,6 +24,7 @@ using Umbraco.Cms.Core.Security;
 using Umbraco.Cms.Core.Services;
 using Umbraco.Cms.Core.Strings;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
+using Umbraco.Cms.Web.Common.Controllers;
 using Umbraco.Extensions;
 using Xunit;
 using File = System.IO.File;
@@ -116,7 +117,8 @@ public sealed class MerchelloHttpFixture : IAsyncLifetime
         builder.WebHost.UseTestServer();
         builder.CreateUmbracoBuilder().AddBackOffice().AddWebsite().AddComposers().AddMerchello().Build();
         // A web project gets Umbraco's own controllers from its build; this host has to name them.
-        builder.Services.AddControllers().AddApplicationPart(typeof(ManagementApiControllerBase).Assembly);
+        builder.Services.AddControllers().AddApplicationPart(typeof(ManagementApiControllerBase).Assembly)
+            .AddApplicationPart(typeof(RenderController).Assembly);
 
         RemoveBackgroundJobs(builder.Services);
 

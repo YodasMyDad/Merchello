@@ -246,6 +246,17 @@ public class UcpWebhookDeliveryTests
     }
 
     [Fact]
+    public async Task EventStoredByATryThatReportedAnError_IsNotStoredAgain()
+    {
+        var id = await QueueAsync("order.shipped");
+
+        (await _service.QueueAsync(id, _invoice, "order.shipped", AgentUrl, "{}")).ShouldBeTrue();
+        await _service.ProcessPendingAsync();
+
+        SentEventIds().ShouldBe([id.ToString()]);
+    }
+
+    [Fact]
     public async Task DeadlockWhileSavingTheResult_DoesNotSendTheEventAgain()
     {
         var interceptor = new DeadlockOnDeliveryUpdate(() => _agent.ReceivedRequests.Count > 0);

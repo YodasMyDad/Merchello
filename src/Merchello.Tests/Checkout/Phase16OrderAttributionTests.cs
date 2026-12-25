@@ -165,6 +165,21 @@ public class Phase16OrderAttributionTests : IClassFixture<ServiceTestFixture>
         preserved.LandingPage.ShouldBe("/products/merino-hoodie");
     }
 
+    [Theory]
+    [InlineData("/ucp/checkout/CfDJ8secret")]
+    [InlineData("/uk/ucp/checkout/CfDJ8secret")]
+    public void CaptureFromHttpContext_LinkToAnAgentsCheckout_IsNotKept(string path)
+    {
+        var (service, ctx, _) = CreateAttributionService(new EphemeralDataProtectionProvider());
+        ctx.Request.Method = HttpMethods.Get;
+        ctx.Request.Path = path;
+        ctx.Request.QueryString = new QueryString("?utm_source=assistant");
+
+        service.CaptureFromHttpContext().ShouldBeTrue();
+
+        service.GetCurrentAttribution()!.LandingPage.ShouldBeNull();
+    }
+
     [Fact]
     public void CaptureFromHttpContext_LastNonDirectTouchReplacesPreviousCampaignWithoutLeakingOldClickId()
     {
