@@ -3332,7 +3332,7 @@ export const MerchelloApi = {
     try {
       const headers = await getHeaders();
       const baseUrl = apiConfig.baseUrl || '';
-      const response = await fetch(`${baseUrl}${API_BASE}/customers/export`, {
+      const response = await apiFetch(`${baseUrl}${API_BASE}/customers/export`, {
         method: 'POST',
         credentials: apiConfig.credentials,
         headers,
@@ -3522,7 +3522,7 @@ export const MerchelloApi = {
       delete requestHeaders['Content-Type'];
       delete requestHeaders['content-type'];
       const baseUrl = apiConfig.baseUrl || '';
-      const response = await fetch(`${baseUrl}${API_BASE}/customer-segments/${segmentId}/export`, {
+      const response = await apiFetch(`${baseUrl}${API_BASE}/customer-segments/${segmentId}/export`, {
         method: 'GET',
         credentials: apiConfig.credentials,
         headers: requestHeaders,

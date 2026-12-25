@@ -3755,7 +3755,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_expressCheckoutLayoutDescription",
               "Control how express checkout wallet buttons (Apple Pay, Google Pay, PayPal, Link) are arranged on the checkout page.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
+            property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown.Single"
             ?readonly=${!canWriteSettings}
             .config=${this._getExpressCheckoutLayoutConfig()}>
           </umb-property>
