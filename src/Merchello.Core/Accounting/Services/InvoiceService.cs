@@ -30,6 +30,8 @@ using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
+using Merchello.Core.DigitalProducts.Extensions;
+using Merchello.Core.DigitalProducts.Services;
 using Merchello.Core.Discounts.Models;
 using Merchello.Core.Discounts.Services;
 using Merchello.Core.Discounts.Services.Interfaces;
@@ -433,10 +435,13 @@ public class InvoiceService(
         // Remember which customer the basket belongs to before matching by email
         var priorBasketCustomerId = basket.CustomerId;
 
+        // The order keeps the digital parts that its bundles have now
+        await BundleDigitalParts.MarkAsync(efCoreScopeProvider, basket.LineItems, cancellationToken);
+
         // Under GuestCheckoutPolicy.GuestOnly (for non-digital, non-subscription baskets), ignore any ambient
         // Umbraco member session so guest-only checkout never silently grants member tax exemption or account terms.
         var hasDigitalOrSubscriptionItems = basket.LineItems.Any(li =>
-            IsDigitalLineItem(li) || IsSubscriptionLineItem(li));
+            li.IncludesDownload() || IsSubscriptionLineItem(li));
         var isEffectiveGuestOnly =
             runtimeSettings?.Checkout.GuestCheckoutPolicy == GuestCheckoutPolicy.GuestOnly &&
             !hasDigitalOrSubscriptionItems &&

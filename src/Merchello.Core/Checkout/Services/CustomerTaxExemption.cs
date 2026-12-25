@@ -2,6 +2,7 @@ using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.DigitalProducts.Extensions;
 using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -63,7 +64,7 @@ internal static class CustomerTaxExemption
     private static bool HasDigitalOrSubscriptionLineItems(Basket basket) =>
         basket.LineItems.Any(li =>
             IsBooleanExtendedFlag(li, Constants.ExtendedDataKeys.IsSubscription) ||
-            IsBooleanExtendedFlag(li, "IsDigital"));
+            li.IncludesDownload());
 
     private static bool IsBooleanExtendedFlag(LineItem lineItem, string key)
     {

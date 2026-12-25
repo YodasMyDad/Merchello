@@ -23,6 +23,7 @@ using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Customers.Services;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
+using Merchello.Core.DigitalProducts.Extensions;
 using Merchello.Core.Discounts.Services.Interfaces;
 using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.GiftCards.Dtos;
@@ -3187,10 +3188,7 @@ public class CheckoutApiController(
         (unwrapped is true || (unwrapped is string s && bool.TryParse(s, out var parsed) && parsed));
 
     private static bool HasDigitalLineItem(Invoice? invoice) =>
-        invoice?.Orders?.SelectMany(o => o.LineItems ?? []).Any(li =>
-            li.ExtendedData.TryGetValue("IsDigital", out var value) &&
-            value.UnwrapJsonElement() is var unwrapped &&
-            (unwrapped is true || (unwrapped is string s && bool.TryParse(s, out var parsed) && parsed))) == true;
+        invoice?.Orders?.SelectMany(o => o.LineItems ?? []).Any(li => li.IncludesDownload()) == true;
 
     /// <summary>
     /// Returns saved billing/shipping addresses for the signed-in Umbraco Member so checkout can pre-fill addresses.

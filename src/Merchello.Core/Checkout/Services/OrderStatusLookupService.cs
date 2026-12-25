@@ -7,6 +7,7 @@ using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
+using Merchello.Core.DigitalProducts.Extensions;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Payments.Models;
@@ -637,6 +638,7 @@ public class OrderStatusLookupService(
         var hasDigitalProducts = orders.Any(o =>
             string.Equals(o.ShippingProviderKey, "digital", StringComparison.OrdinalIgnoreCase)) ||
             orders.SelectMany(o => o.LineItems ?? []).Any(li =>
+                li.IncludesDownload() ||
                 li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsPhysicalProduct, out var phys) &&
                 string.Equals(phys.UnwrapJsonElement()?.ToString(), "false", StringComparison.OrdinalIgnoreCase));
 

@@ -7,6 +7,7 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.DigitalProducts.Extensions;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers;
@@ -763,7 +764,7 @@ public class CheckoutPaymentGuardService(
             return !precomputedHasDigitalProducts.Value;
         }
 
-        if (invoice?.Orders?.SelectMany(o => o.LineItems ?? []).Any(IsDigitalLineItem) == true)
+        if (invoice?.Orders?.SelectMany(o => o.LineItems ?? []).Any(li => li.IncludesDownload()) == true)
         {
             return false;
         }

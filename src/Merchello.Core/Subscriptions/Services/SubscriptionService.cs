@@ -17,6 +17,7 @@ using Merchello.Core.Customers.Services;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.DigitalProducts.Notifications;
+using Merchello.Core.DigitalProducts.Services;
 using Merchello.Core.DigitalProducts.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Services.Parameters;
 using Merchello.Core.ExchangeRates.Helpers;
@@ -3133,6 +3134,8 @@ public class SubscriptionService(
         decimal preloadedTaxRate = 0m;
         bool preloadedTaxExempt = false;
         bool preloadedIsDigital = false;
+        bool preloadedIsBundle = false;
+        Guid preloadedProductId = Guid.Empty;
         string? subCurrencyCheck = null;
         Address? preloadedBillingAddress = null;
         Address? preloadedShippingAddress = null;
@@ -3316,6 +3319,8 @@ public class SubscriptionService(
                                  !OrderPlacedWithoutAccount.IsMarked(priorInvoice.ExtendedData) ||
                                  InvoiceTaxShippingHelper.IsInvoiceTaxExempt(priorInvoice.ExtendedData)),
                     IsDigital = subRow.Product?.ProductRoot?.IsDigitalProduct ?? false,
+                    IsBundle = subRow.Product?.IsBundle ?? false,
+                    subRow.ProductId,
                     TaxGroupId = subRow.Product?.ProductRoot?.TaxGroupId,
                     Sku = subRow.Product?.Sku,
                     Cost = subRow.Product?.CostOfGoods ?? 0m,
@@ -3359,6 +3364,8 @@ public class SubscriptionService(
             subCurrencyCheck = meta.CurrencyCode;
             preloadedTaxExempt = meta.TaxExempt;
             preloadedIsDigital = meta.IsDigital;
+            preloadedIsBundle = meta.IsBundle;
+            preloadedProductId = meta.ProductId;
             preloadedTaxGroupId = meta.TaxGroupId;
             preloadedSku = meta.Sku;
             preloadedCost = meta.Cost;
@@ -3415,6 +3422,11 @@ public class SubscriptionService(
         {
             preloadedTaxRate = await taxService.GetApplicableRateAsync(preloadedTaxGroupId.Value, taxCountry, taxRegion, ct);
         }
+
+        // Every period sells the bundle as it is at that time, like its stock, so a renewal gets a record of its own
+        var digitalParts = preloadedIsBundle
+            ? await BundleDigitalParts.LoadAsync(efCoreScopeProvider, [preloadedProductId], ct)
+            : [];
 
         // Recalculate physical renewal shipping cost for the subscription's current shipping address
         decimal? preloadedRenewalShippingStoreCost = null;
@@ -3940,6 +3952,7 @@ public class SubscriptionService(
                                     isDigitalProduct: preloadedIsDigital,
                                     amountInStoreCurrency: unitAmtInStoreCurrency,
                                     costInStoreCurrency: preloadedCost);
+                                BundleDigitalParts.Record(renewalLine, digitalParts);
 
                                 renewalOrder.LineItems = [renewalLine];
                                 if (paid.HoldReason != null && !preloadedIsDigital)
@@ -4132,28 +4145,9 @@ public class SubscriptionService(
             // Post-commit fulfilment & digital delivery run in separate short scopes so they never roll back the paid renewal invoice
             if (preloadedIsDigital)
             {
-                if (digitalProductService != null && paid.StartsPeriod)
+                if (paid.StartsPeriod)
                 {
-                    try
-                    {
-                        var linksResult = await digitalProductService.CreateDownloadLinksWithStatusAsync(
-                            new CreateDownloadLinksParameters { InvoiceId = renewalInvoice.Id },
-                            CancellationToken.None);
-                        if (linksResult.Success && linksResult.ResultObject is { CreatedNewLinks: true, Links.Count: > 0 } created)
-                        {
-                            await PublishNotificationSafeAsync(
-                                new DigitalProductDeliveredNotification(renewalInvoice, created.Links),
-                                nameof(DigitalProductDeliveredNotification));
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        logger.LogError(
-                            ex,
-                            "Failed to generate digital download links for renewal invoice {InvoiceId} of subscription {SubscriptionId}.",
-                            renewalInvoice.Id,
-                            renewedSub.Id);
-                    }
+                    await DeliverRenewalDownloadsAsync(renewalInvoice, renewedSub.Id);
                 }
             }
             else if (renewalOrderId != Guid.Empty && renewalWarehouseId != Guid.Empty)
@@ -4248,6 +4242,12 @@ public class SubscriptionService(
                 }
             }
 
+            // After the stock check: an order that it put on hold gets its downloads when the hold ends
+            if (preloadedIsBundle && !preloadedIsDigital && paid.StartsPeriod)
+            {
+                await DeliverRenewalDownloadsAsync(renewalInvoice, renewedSub.Id);
+            }
+
             if (confirmedWithdrawn != null)
             {
                 await LogConfirmedWithdrawnAsync(renewedSub, confirmedWithdrawn);
@@ -4261,6 +4261,35 @@ public class SubscriptionService(
 
         result.ResultObject = renewedSub;
         return result;
+    }
+
+    private async Task DeliverRenewalDownloadsAsync(Invoice renewalInvoice, Guid subscriptionId)
+    {
+        if (digitalProductService == null)
+        {
+            return;
+        }
+
+        try
+        {
+            var linksResult = await digitalProductService.CreateDownloadLinksWithStatusAsync(
+                new CreateDownloadLinksParameters { InvoiceId = renewalInvoice.Id },
+                CancellationToken.None);
+            if (linksResult.Success && linksResult.ResultObject is { CreatedNewLinks: true, Links.Count: > 0 } created)
+            {
+                await PublishNotificationSafeAsync(
+                    new DigitalProductDeliveredNotification(renewalInvoice, created.Links),
+                    nameof(DigitalProductDeliveredNotification));
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(
+                ex,
+                "Failed to generate digital download links for renewal invoice {InvoiceId} of subscription {SubscriptionId}.",
+                renewalInvoice.Id,
+                subscriptionId);
+        }
     }
 
     private static void AddStaffNote(Invoice invoice, string text, DateTime now) =>

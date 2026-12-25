@@ -14,6 +14,7 @@ using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
+using Merchello.Core.DigitalProducts.Services;
 using Merchello.Core.DraftOrders.Dtos;
 using Merchello.Core.DraftOrders.Factories;
 using Merchello.Core.DraftOrders.Helpers;
@@ -1230,6 +1231,12 @@ public partial class DraftOrderService(
                     matchedByEmail = resolvedEmail;
                 }
 
+                // The order keeps the digital parts that its bundles have now
+                var digitalParts = await BundleDigitalParts.LoadAsync(
+                    efCoreScopeProvider,
+                    draft.LineItems.Select(li => li.ProductId).OfType<Guid>(),
+                    ct);
+
                 // The database may have matched the record of somebody else, with almost the same address: its terms are not used
                 var buyer = matchedByEmail == null || EmailAddressMatch.IsSame(customer?.Email, matchedByEmail) ? customer : null;
 
@@ -1455,6 +1462,7 @@ public partial class DraftOrderService(
                                         item.IsTaxable,
                                         item.TaxRate);
                                     li.ProductId = item.ProductId;
+                                    BundleDigitalParts.Record(li, digitalParts);
                                     li.LineItemType = item.LineItemType;
                                     li.TaxGroupId = item.TaxGroupId;
                                     li.CopyPricesIncludeTaxFrom(item);

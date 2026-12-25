@@ -131,14 +131,11 @@ public class DigitalProductService(
             readScope.Complete();
         }
 
-        var existingKeys = existingLinks
-            .Select(l => (l.LineItemId, MediaId: l.MediaId?.Trim() ?? string.Empty))
-            .ToHashSet();
-
         var buildResult = await BuildDownloadLinksForInvoiceAsync(
             parameters.InvoiceId,
             parameters.ExpiryDaysOverride,
-            existingKeys,
+            existingLinks,
+            replaceExisting: false,
             ordersUnderReview,
             ct);
 
@@ -576,11 +573,23 @@ public class DigitalProductService(
         var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(invoiceStoreId, multiStoreService, ct);
         using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
 
+        List<DownloadLink> existingLinks;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            existingLinks = await readScope.ExecuteWithContextAsync(async db =>
+                await db.DownloadLinks
+                    .AsNoTracking()
+                    .Where(l => l.InvoiceId == parameters.InvoiceId)
+                    .ToListAsync(ct));
+            readScope.Complete();
+        }
+
         // Validate configuration and build replacement links BEFORE deleting any existing links
         var buildResult = await BuildDownloadLinksForInvoiceAsync(
             parameters.InvoiceId,
             parameters.NewExpiryDays,
-            existingKeys: null,
+            existingLinks,
+            replaceExisting: true,
             ordersToSkip: [],
             ct);
 
@@ -632,11 +641,25 @@ public class DigitalProductService(
 
         await PopulateDownloadUrlsAsync(newLinks, ct);
         result.ResultObject = newLinks;
-        result.Messages.Add(new ResultMessage
+        var lostCount = CountLostFiles(existingLinks, newLinks);
+        if (lostCount > 0)
         {
-            ResultMessageType = ResultMessageType.Success,
-            Message = $"Regenerated {newLinks.Count} download link(s)"
-        });
+            logger.LogWarning(
+                "Regenerating the download links of invoice {InvoiceId} left the buyer with {Count} file(s) less than before",
+                parameters.InvoiceId, lostCount);
+            result.AddWarningMessage(
+                $"Regenerated {newLinks.Count} download link(s), but the buyer has {lostCount} file(s) less than before. " +
+                "Check the files of the digital products on this order.");
+        }
+        else
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                ResultMessageType = ResultMessageType.Success,
+                Message = $"Regenerated {newLinks.Count} download link(s)"
+            });
+        }
+
         if (waitingCount > 0)
         {
             result.AddWarningMessage(
@@ -646,10 +669,37 @@ public class DigitalProductService(
         return result;
     }
 
+    /// <summary>
+    /// How many files the buyer loses, counted per order line. A file that the merchant replaced by another is not lost.
+    /// </summary>
+    private static int CountLostFiles(List<DownloadLink> oldLinks, List<DownloadLink> newLinks)
+    {
+        var newCounts = newLinks.CountBy(l => l.LineItemId).ToDictionary();
+        return oldLinks
+            .DistinctBy(GetLinkKey)
+            .CountBy(l => l.LineItemId)
+            .Sum(old => Math.Max(0, old.Value - newCounts.GetValueOrDefault(old.Key)));
+    }
+
+    private static (Guid LineItemId, string MediaId) GetLinkKey(DownloadLink link) =>
+        (link.LineItemId, link.MediaId?.Trim() ?? string.Empty);
+
+    /// <summary>
+    /// The number of days a link was made for. 0 means that it never expires.
+    /// </summary>
+    private static int GetExpiryDays(DownloadLink link) =>
+        link.ExpiresUtc is { } expires ? Math.Max(1, (int)Math.Round((expires - link.DateCreated).TotalDays)) : 0;
+
+    /// <summary>
+    /// Makes the links that an invoice should have, without saving them.
+    /// </summary>
+    /// <param name="existingLinks">The links that the invoice has now.</param>
+    /// <param name="replaceExisting">True to make new links for the files of the existing links too, false to leave those out.</param>
     private async Task<CrudResult<List<DownloadLink>>> BuildDownloadLinksForInvoiceAsync(
         Guid invoiceId,
         int? expiryDaysOverride,
-        HashSet<(Guid LineItemId, string MediaId)>? existingKeys,
+        List<DownloadLink> existingLinks,
+        bool replaceExisting,
         HashSet<Guid> ordersToSkip,
         CancellationToken ct)
     {
@@ -706,32 +756,43 @@ public class DigitalProductService(
                 products[id] = product.ProductRoot;
         }
 
+        // A line says which digital products were in its bundle when it was sold. Older orders and imports have no such
+        // record: they get the parts that the bundle has now, once.
+        var recordedPartIds = lineItems
+            .Select(li => (li.Id, PartIds: BundleDigitalParts.GetRecordedIds(li)))
+            .Where(x => x.PartIds != null)
+            .ToDictionary(x => x.Id, x => x.PartIds!);
+        var recordedParts = await BundleDigitalParts.LoadRecordedAsync(efCoreScopeProvider, recordedPartIds.Values.SelectMany(ids => ids), ct);
+        var currentParts = await BundleDigitalParts.LoadAsync(
+            efCoreScopeProvider,
+            lineItems.Where(li => !recordedPartIds.ContainsKey(li.Id)).Select(li => li.ProductId).OfType<Guid>(),
+            ct);
+
+        // Two parts of one bundle can hold the same file. The buyer gets it once.
+        var linkKeys = replaceExisting ? [] : existingLinks.Select(GetLinkKey).ToHashSet();
+        var linksByLine = existingLinks.ToLookup(l => l.LineItemId);
+
         var linkSpecs = new List<(Guid LineItemId, string MediaId, int? ExpiryDays, int? MaxDownloads)>();
-        foreach (var lineItem in lineItems.Where(li => li.ProductId.HasValue))
+        foreach (var lineItem in lineItems)
         {
-            if (!products.TryGetValue(lineItem.ProductId!.Value, out var product))
-                continue;
-
-            if (!product.IsDigitalProduct)
-                continue;
-
-            var fileIds = product.GetDigitalFileIds();
-            if (fileIds.Count == 0)
-                continue;
-
-            var expiryDays = expiryDaysOverride ?? product.GetDownloadLinkExpiryDays();
-            // Preserve null (use store default) vs explicit 0 (unlimited) vs positive cap
-            var maxDownloads = product.GetConfiguredMaxDownloadsPerLink();
-
-            foreach (var mediaId in fileIds)
+            var (digitalProducts, isAsSold) = GetDigitalProducts(lineItem);
+            var deliveredLinks = linksByLine[lineItem.Id].ToList();
+            // Without knowing what was sold, the files that the buyer already has are the best answer
+            var deliveredKeys = isAsSold || deliveredLinks.Count == 0 ? null : deliveredLinks.Select(GetLinkKey).ToHashSet();
+            foreach (var product in digitalProducts)
             {
-                var normalizedMediaId = mediaId?.Trim() ?? string.Empty;
-                if (existingKeys != null && existingKeys.Contains((lineItem.Id, normalizedMediaId)))
-                {
-                    continue;
-                }
+                AddFiles(lineItem, product, deliveredKeys);
+            }
 
-                linkSpecs.Add((lineItem.Id, mediaId!, expiryDays, maxDownloads));
+            var hasMissingPart = recordedPartIds.GetValueOrDefault(lineItem.Id)?.Any(id => !recordedParts.ContainsKey(id)) == true;
+            if (deliveredKeys == null && !hasMissingPart)
+            {
+                continue;
+            }
+
+            foreach (var link in deliveredLinks.Where(l => linkKeys.Add(GetLinkKey(l))))
+            {
+                linkSpecs.Add((lineItem.Id, link.MediaId, expiryDaysOverride ?? GetExpiryDays(link), link.MaxDownloads ?? 0));
             }
         }
 
@@ -780,6 +841,39 @@ public class DigitalProductService(
 
         result.ResultObject = links;
         return result;
+
+        // The product itself and the digital parts of a bundle, each with its own files and limits, and whether that is
+        // what the buyer paid for
+        (List<ProductRoot> Products, bool IsAsSold) GetDigitalProducts(LineItem lineItem)
+        {
+            var productId = lineItem.ProductId ?? Guid.Empty;
+            var product = products.GetValueOrDefault(productId);
+            List<ProductRoot> own = product is { IsDigitalProduct: true } ? [product] : [];
+            if (recordedPartIds.TryGetValue(lineItem.Id, out var partIds))
+            {
+                return ([.. own, .. partIds.Select(id => recordedParts.GetValueOrDefault(id)).OfType<ProductRoot>()], true);
+            }
+
+            return currentParts.TryGetValue(productId, out var parts)
+                ? ([.. own, .. parts], false)
+                : (own, own.Count > 0);
+        }
+
+        void AddFiles(LineItem lineItem, ProductRoot product, HashSet<(Guid LineItemId, string MediaId)>? allowedKeys)
+        {
+            var expiryDays = expiryDaysOverride ?? product.GetDownloadLinkExpiryDays();
+            // Preserve null (use store default) vs explicit 0 (unlimited) vs positive cap
+            var maxDownloads = product.GetConfiguredMaxDownloadsPerLink();
+
+            foreach (var mediaId in product.GetDigitalFileIds())
+            {
+                var key = (lineItem.Id, mediaId?.Trim() ?? string.Empty);
+                if (allowedKeys?.Contains(key) != false && linkKeys.Add(key))
+                {
+                    linkSpecs.Add((lineItem.Id, mediaId!, expiryDays, maxDownloads));
+                }
+            }
+        }
     }
 
     private async Task<List<DownloadLink>> GetDownloadLinksAsync(

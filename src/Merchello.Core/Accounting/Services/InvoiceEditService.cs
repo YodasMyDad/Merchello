@@ -14,6 +14,7 @@ using Merchello.Core.Checkout.Strategies.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
+using Merchello.Core.DigitalProducts.Services;
 using Merchello.Core.Discounts.Models;
 using Merchello.Core.DraftOrders.Models;
 using Merchello.Core.Discounts.Services;
@@ -6512,6 +6513,7 @@ public partial class InvoiceEditService(
             extendedData: parentExtendedData,
             unitPriceOverride: unitPrice,
             originalAmountOverride: unitPrice);
+        await BundleDigitalParts.MarkAsync(efCoreScopeProvider, [parentLineItem], cancellationToken);
         parentLineItem.SetPricesIncludeTax(addedPrice.PricesIncludeTax);
         parentLineItem.Cost = ConvertStoreToPresentmentCurrency(invoice, product.CostOfGoods, currencyCode, effectiveStoreCurrency);
 

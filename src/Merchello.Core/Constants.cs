@@ -226,6 +226,8 @@ public static class Constants
 
         // Digital products
         public const string IsDigital = "IsDigital";
+        public const string HasDigitalPart = "HasDigitalPart";                  // On a line: a bundle that is sent, with a download in it
+        public const string DigitalPartIds = "DigitalPartIds";                  // On a line: JSON array of the digital products (roots) in the bundle when it was sold
         public const string DigitalDeliveryMethod = "DigitalDeliveryMethod";    // "InstantDownload" or "EmailDelivered"
         public const string DigitalFileIds = "DigitalFileIds";                  // JSON array of Umbraco Media IDs
         public const string DownloadLinkExpiryDays = "DownloadLinkExpiryDays";  // int as string, 0 = unlimited

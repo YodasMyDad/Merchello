@@ -37,6 +37,19 @@ flowchart LR
 | **`PrePacked`** | `0` | Kits already boxed on the shelf under their own barcode | Tracks stock directly on the bundle SKU's own `ProductWarehouse` rows. |
 | **`ExplodeComponents`** | `1` | Kits picked on demand from individual component bins | Computes available quantity live from component stock across warehouses, atomically reserves/allocates/releases components via `IInventoryService`, and explodes pick lines onto Packing Slips & 3PL payloads. |
 
+### Digital Parts
+
+A component can be a [digital product](digital-products.md). In both modes the buyer gets its files the way they would if they bought it alone: download links and the delivery email when the order is paid, with the expiry and download limit of that digital product.
+
+- The buyer needs a customer account, as for any digital product.
+- The order still has to be sent. It is not completed when it is paid.
+- Optional components are not delivered.
+- An order remembers which digital products the bundle had when it was sold. If you change the bundle later, earlier buyers keep what they bought and do not get what you added. The files, expiry and download limit are those the digital product has when the links are made, so a new edition of a file also reaches earlier buyers when you regenerate their links.
+- Each subscription renewal sells the bundle as it is at that renewal.
+- Orders without this record, such as older or imported orders, get the digital components that the bundle has when their first links are made. After that, they keep those files.
+
+Inside an **Explode Components** bundle, a digital product needs no stock and no warehouse: only the physical parts decide how many you can sell, and only they are reserved, sent to a fulfilment provider and taken from stock. A bundle with only digital parts goes by its own stock record, like any other product.
+
 ## Merchant Setup (Backoffice First)
 
 1. Open any product under **Merchello → Catalog & Marketing → Products** (select the target variant if the product has multiple variants) and scroll to **Product Bundle & Kit Configuration**.
@@ -57,10 +70,6 @@ flowchart LR
 - Duplicate component IDs are deduplicated by summing quantities; entries with `Quantity <= 0` are dropped.
 - Direct self-inclusion (`ComponentProductId == productId`) and indirect cycles (`A -> B -> A`, checked via BFS) are rejected with clear validation messages.
 - Bundles can be nested up to `16` levels deep, with at most `2048` different **Explode Components** bundles in one bundle. Ordinary components do not count. A larger bundle is refused with an error, never cut short.
-
-### Digital Parts
-
-A digital product inside an **Explode Components** bundle needs no stock and no warehouse: only the physical parts decide how many you can sell, and only they are reserved, sent to a fulfilment provider and taken from stock. A bundle with only digital parts goes by its own stock record, like any other product.
 
 ## Developer Usage (C# & Admin API)
 

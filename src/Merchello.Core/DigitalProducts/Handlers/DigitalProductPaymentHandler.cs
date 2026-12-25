@@ -3,6 +3,7 @@ using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.DigitalProducts.Extensions;
 using Merchello.Core.DigitalProducts.Notifications;
+using Merchello.Core.DigitalProducts.Services;
 using Merchello.Core.DigitalProducts.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Services.Parameters;
 using Merchello.Core.Notifications;
@@ -199,7 +200,10 @@ public class DigitalProductPaymentHandler(
     private async Task<bool> ShouldSendDeliveryNotificationAsync(Invoice invoice, CancellationToken ct)
     {
         // Check if any digital product has files
-        var lineItems = invoice.Orders?.SelectMany(o => o.LineItems ?? []) ?? [];
+        var lineItems = invoice.Orders?.SelectMany(o => o.LineItems ?? []).ToList() ?? [];
+        if (lineItems.Any(li => BundleDigitalParts.GetRecordedIds(li) is { Count: > 0 }))
+            return true;
+
         var productIds = lineItems
             .Where(li => li.ProductId.HasValue)
             .Select(li => li.ProductId!.Value)
@@ -210,14 +214,14 @@ public class DigitalProductPaymentHandler(
             return false;
 
         // Load products (variants) with their ProductRoot - EFCore scopes are not thread-safe
-        var productRoots = new List<ProductRoot?>();
+        var products = new List<Product?>();
         foreach (var id in productIds)
         {
-            var product = await productService.GetProduct(
-                new GetProductParameters { ProductId = id, IncludeProductRoot = true }, ct);
-            productRoots.Add(product?.ProductRoot);
+            products.Add(await productService.GetProduct(
+                new GetProductParameters { ProductId = id, IncludeProductRoot = true }, ct));
         }
 
-        return productRoots.Any(p => p != null && p.IsDigitalProduct && p.HasDigitalFiles());
+        // New links on an order with a bundle can be those of its digital parts
+        return products.Any(p => p != null && (p.IsBundle || p.ProductRoot is { IsDigitalProduct: true } root && root.HasDigitalFiles()));
     }
 }

@@ -60,6 +60,7 @@ public sealed class RegenerateDownloadLinksAction(
                 return FailFromCrudResult(context, result, $"Failed to regenerate download links for invoice {invoiceId}.");
             }
 
+            LogWarnings(context, result);
             var links = result.ResultObject;
             var earliestExpiry = links
                 .Where(l => l.ExpiresUtc.HasValue)

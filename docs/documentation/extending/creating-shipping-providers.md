@@ -124,7 +124,7 @@ public class AcmeShippingProvider(ICurrencyService currencyService) : ShippingPr
 - **10-minute `shipping-quote:` cache:** Tagged `Constants.CacheTags.ShippingQuotes` and auto-invalidated by `ShippingProviderManager` on save/toggle/delete; save the provider or clear cache when testing manual markup edits.
 - **Failed answers are kept for 30 seconds:** If your provider throws or returns only `Errors`, the same request does not call it again for 30 seconds. Saving the provider resets this.
 - **Say when your carrier is down:** Set `ShippingRateQuote.Outage` on a failed answer when the carrier has a problem: `Unavailable` (connection error or HTTP 5xx), `TimedOut` or `RateLimited` (HTTP 429). After two outages in a row, Merchello skips the carrier for all shoppers of that store for 30 seconds. `Unavailable` only counts when it took 3 seconds or more. Leave `Outage` empty when the carrier refused one request, for example because of a wrong postcode. If `ct` runs out, or your provider throws one of the HTTP or time-out exceptions, Merchello sees that by itself.
-- **`Errors` go to the log:** Shoppers see a neutral text instead, so you can put the carrier's own message there. The Backoffice **Test** modal shows it to staff.
+- **Who sees `Errors`:** With `UsesLiveRates = true` they go to the log and shoppers see a neutral text, so you can put the carrier's own message there. With `UsesLiveRates = false` shoppers can see them as they are, like *"No shipping options available for all items to GB."* from Flat Rate. Write those for shoppers, and never put an exception message or an API response there. The Backoffice **Test** modal shows `Errors` to staff in both cases.
 
 ## Reference Implementations & Contracts
 

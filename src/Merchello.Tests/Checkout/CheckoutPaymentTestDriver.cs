@@ -17,6 +17,7 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -48,8 +49,10 @@ internal sealed class CheckoutPaymentTestDriver
     private readonly CheckoutPaymentsOrchestrationService _orchestration;
     private int _sessionCount;
 
-    internal CheckoutPaymentTestDriver(ServiceTestFixture fixture, IMerchelloStoreSettingsService? storeSettings = null)
+    internal CheckoutPaymentTestDriver(
+        ServiceTestFixture fixture, IMerchelloStoreSettingsService? storeSettings = null, IMemberManager? members = null)
     {
+        members ??= Mock.Of<IMemberManager>();
         _fixture = fixture;
         _fixture.ResetDatabase();
         _fixture.ResetMocks();
@@ -83,7 +86,7 @@ internal sealed class CheckoutPaymentTestDriver
             Mock.Of<IPostPurchaseUpsellService>(),
             Mock.Of<IMediaService>(),
             new MediaUrlGeneratorCollection(() => []),
-            Mock.Of<IMemberManager>(),
+            members,
             fixture.MockHttpContext,
             NullLogger<CheckoutPaymentGuardService>.Instance,
             storeSettingsService: storeSettings);
@@ -97,7 +100,7 @@ internal sealed class CheckoutPaymentTestDriver
             fixture.GetService<ICustomerService>(),
             fixture.GetService<IStorefrontContextService>(),
             Mock.Of<IMerchelloNotificationPublisher>(),
-            Mock.Of<IMemberManager>(),
+            members,
             fixture.MockHttpContext,
             guard,
             Express.Object,
@@ -137,7 +140,11 @@ internal sealed class CheckoutPaymentTestDriver
         builder.AddWarehouseToProductRoot(root, warehouse);
         builder.CreateProductWarehouse(product, warehouse, stock: 5, trackStock: true);
         await builder.SaveChangesAsync();
+        await StartCheckoutAsync(product, currency);
+    }
 
+    internal async Task StartCheckoutAsync(Product product, string currency = "USD")
+    {
         var basket = _checkout.CreateBasket(currency, currency);
         await _checkout.AddToBasketAsync(basket, _checkout.CreateLineItem(product, 1), "GB");
         await _checkout.SaveBasketAsync(new SaveBasketParameters { Basket = basket });
@@ -150,7 +157,8 @@ internal sealed class CheckoutPaymentTestDriver
     /// <summary>
     /// Saves the shopper's details and picks delivery again, as the checkout page does.
     /// </summary>
-    internal async Task SaveAddressAsync(string postcode = Postcode, string email = Email, string street = "1 High Street")
+    internal async Task SaveAddressAsync(
+        string postcode = Postcode, string email = Email, string street = "1 High Street", string? password = null)
     {
         var basket = await GetBasketAsync();
         var address = new AddressDto
@@ -170,7 +178,8 @@ internal sealed class CheckoutPaymentTestDriver
             Email = email,
             BillingAddress = address,
             ShippingAddress = address,
-            ShippingSameAsBilling = true
+            ShippingSameAsBilling = true,
+            Password = password
         });
         saved.ResultObject.ShouldNotBeNull(saved.Messages.FirstOrDefault()?.Message);
 

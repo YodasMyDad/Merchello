@@ -57,6 +57,8 @@ using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Customers.Services;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
+using Merchello.Core.DigitalProducts.Extensions;
+using Merchello.Core.DigitalProducts.Services;
 using Merchello.Core.Protocols;
 using Merchello.Core.Protocols.Models;
 using Merchello.Core.Protocols.Services;
@@ -224,6 +226,8 @@ public class CheckoutService(
                 }
             }
         }
+
+        await BundleDigitalParts.MarkAsync(efCoreScopeProvider, [newLineItem], cancellationToken);
 
         // Resolve Market / Fixed Price List / dynamic IProductPricingResolver unit price before freezing or adding
         if (newLineItem.LineItemType == LineItemType.Product && newLineItem.ProductId.HasValue)
@@ -1481,6 +1485,8 @@ public class CheckoutService(
             }
             return;
         }
+
+        await BundleDigitalParts.MarkAsync(efCoreScopeProvider, [parameters.ItemToAdd], cancellationToken);
 
         // 1. Resolve authenticated customer and get existing basket info (may be from session with stale ConcurrencyStamp).
         // Under GuestCheckoutPolicy.GuestOnly, avoid binding physical baskets to an ambient host-site Umbraco member;
@@ -5809,6 +5815,16 @@ public class CheckoutService(
             }
         }
 
+        // A bundle with a digital part is sent like any product, and gives a download as well
+        var bundleIds = variants?.Where(v => v.IsBundle).Select(v => v.Id).ToHashSet() ?? [];
+        var bundleLines = basket.LineItems
+            .Where(li => li.ProductId is { } id && bundleIds.Contains(id) || li.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.DigitalPartIds))
+            .ToList();
+        if (await BundleDigitalParts.MarkAsync(efCoreScopeProvider, bundleLines, cancellationToken))
+        {
+            hasDigital = true;
+        }
+
         return hasDigital;
     }
 
@@ -7942,13 +7958,9 @@ public class CheckoutService(
             return true;
         }
 
-        if (lineItem.ExtendedData.TryGetValue("IsDigital", out var isDigitalVal))
+        if (lineItem.IncludesDownload())
         {
-            var unwrapped = isDigitalVal.UnwrapJsonElement();
-            if (unwrapped is true || (unwrapped is string s && bool.TryParse(s, out var parsed) && parsed))
-            {
-                return true;
-            }
+            return true;
         }
 
         if (lineItem.ProductId.HasValue)

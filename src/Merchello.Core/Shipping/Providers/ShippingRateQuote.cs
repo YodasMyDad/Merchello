@@ -10,8 +10,9 @@ public record ShippingRateQuote
     public IReadOnlyCollection<ShippingServiceLevel> ServiceLevels { get; init; } = [];
     public IDictionary<string, string>? ExtendedProperties { get; init; }
     /// <summary>
-    /// Why there are no rates, in the carrier's own words. Merchello writes them to the log and shows shoppers a text of
-    /// its own.
+    /// Why there are no rates. From a live-rate provider (<see cref="ProviderConfigCapabilities.UsesLiveRates"/>) these can
+    /// be the carrier's own words: Merchello writes them to the log and shows shoppers a text of its own. From any other
+    /// provider shoppers can see them as they are, so write them for shoppers.
     /// </summary>
     public IReadOnlyCollection<string> Errors { get; init; } = [];
 

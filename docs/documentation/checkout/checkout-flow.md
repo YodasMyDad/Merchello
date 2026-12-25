@@ -202,7 +202,7 @@ Merchello wraps Umbraco's member system (`IMemberManager`, `IMemberSignInManager
 - **Guest Checkout Policy (`Merchello → Store Settings → Checkout → Flow & Recovery`):** Choose **`AllowGuest`** (default — shoppers can check out as guests or optionally sign in / create an account), **`RequireAccount`** (server-enforced across all payment paths), or **`GuestOnly`** (hides sign-in and account-creation prompts, blocks checkout sign-in/sign-out/account-creation/password-reset/card-vaulting server-side, and decouples standard orders from any active Umbraco Member session—ideal for sites with an existing Umbraco Members area). Digital products and recurring subscriptions still require an authenticated account regardless of policy.
 
 !!! warning "Digital products & subscriptions require an account"
-    When a basket contains any digital product (`CheckoutViewModel.HasDigitalProducts = true`) or recurring subscription item, guest checkout is disabled. Enforced server-side via `ICheckoutService.BasketHasDigitalProductsAsync()` and `ICheckoutPaymentGuardService` across checkout initialization and all payment paths.
+    When a basket contains any digital product, also as a component of a bundle (`CheckoutViewModel.HasDigitalProducts = true`), or recurring subscription item, guest checkout is disabled. Enforced server-side via `ICheckoutService.BasketHasDigitalProductsAsync()` and `ICheckoutPaymentGuardService` across checkout initialization and all payment paths.
 
 ### Authentication Endpoints (`/api/merchello/checkout`)
 
