@@ -456,6 +456,7 @@
     "paymentOutstandingHeading": "Udestående betaling",
     "invoiceNotFullyPaid": "Denne faktura er ikke betalt fuldt ud.",
     "orderRefundedInFull": "Denne ordre er refunderet fuldt ud",
+    "refundedOrderAddedItems": "Varer, du tilføjer her, kan ikke opkræves på denne ordre. Opret en ny ordre til dem.",
     "shippingActionsAvailable": "Forsendelseshandlinger er tilgængelige for denne ordre.",
     "canStillCreateShipments": "Du kan stadig oprette forsendelser.",
     "noOrderDataAvailable": "Ingen ordredata tilgængelige",

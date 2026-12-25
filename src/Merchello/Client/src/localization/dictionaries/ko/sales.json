@@ -456,6 +456,7 @@
     "paymentOutstandingHeading": "미결제 금액 있음",
     "invoiceNotFullyPaid": "이 청구서는 전액 결제되지 않았습니다.",
     "orderRefundedInFull": "이 주문은 전액 환불되었습니다",
+    "refundedOrderAddedItems": "여기에 추가한 항목은 이 주문에서 결제받을 수 없습니다. 새 주문을 생성하세요.",
     "shippingActionsAvailable": "이 주문에 대해 배송 작업을 수행할 수 있습니다.",
     "canStillCreateShipments": "배송을 계속 생성할 수 있습니다.",
     "noOrderDataAvailable": "사용 가능한 주문 데이터가 없습니다",

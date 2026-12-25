@@ -456,6 +456,7 @@
     "paymentOutstandingHeading": "Pagamento pendente",
     "invoiceNotFullyPaid": "Esta fatura não está totalmente paga.",
     "orderRefundedInFull": "Esta encomenda foi totalmente reembolsada",
+    "refundedOrderAddedItems": "Os artigos que adicionar aqui não podem ser cobrados nesta encomenda. Crie uma nova encomenda para eles.",
     "shippingActionsAvailable": "Estão disponíveis ações de envio para esta encomenda.",
     "canStillCreateShipments": "Ainda pode criar envios.",
     "noOrderDataAvailable": "Não existem dados da encomenda disponíveis",

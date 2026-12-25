@@ -456,6 +456,7 @@
     "paymentOutstandingHeading": "未払いの支払いがあります",
     "invoiceNotFullyPaid": "この請求書は全額支払い済みではありません。",
     "orderRefundedInFull": "この注文は全額返金済みです",
+    "refundedOrderAddedItems": "ここで追加した商品の代金は、この注文では請求できません。新しい注文を作成してください。",
     "shippingActionsAvailable": "この注文では配送操作が可能です。",
     "canStillCreateShipments": "配送を引き続き作成できます。",
     "noOrderDataAvailable": "注文データがありません",

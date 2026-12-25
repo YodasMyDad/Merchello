@@ -56,6 +56,7 @@ describe("warning before an order is shipped", () => {
     balanceDue: 0,
     paymentStatus: InvoicePaymentStatus.Refunded,
     paymentStatusDisplay: "Refunded",
+    canRecordPayment: false,
     isCancelled: false,
     currencyCode: "USD",
     currencySymbol: "$",
@@ -74,7 +75,8 @@ describe("warning before an order is shipped", () => {
     return [getWarning(view), getWarning(modal)];
   }
 
-  it("says that a refunded order was refunded, without an amount", () => {
+  it.each([0, 9])("says that a refunded order was refunded, without an amount, also with an item added later (%s)", (balanceDue) => {
+    changed = { ...order, balanceDue };
     for (const warning of getWarnings()) {
       expect(warning).toContain("This order was refunded in full");
       expect(warning).not.toContain("$");

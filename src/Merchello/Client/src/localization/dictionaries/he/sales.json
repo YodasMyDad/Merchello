@@ -456,6 +456,7 @@
     "paymentOutstandingHeading": "יתרת תשלום פתוחה",
     "invoiceNotFullyPaid": "חשבונית זו לא שולמה במלואה.",
     "orderRefundedInFull": "הזמנה זו זוכתה במלואה",
+    "refundedOrderAddedItems": "לא ניתן לחייב על פריטים שמוסיפים כאן במסגרת הזמנה זו. יש ליצור עבורם הזמנה חדשה.",
     "shippingActionsAvailable": "פעולות משלוח זמינות עבור הזמנה זו.",
     "canStillCreateShipments": "עדיין ניתן ליצור משלוחים.",
     "noOrderDataAvailable": "אין נתוני הזמנה זמינים",

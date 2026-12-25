@@ -456,6 +456,7 @@
     "paymentOutstandingHeading": "Ödenmemiş bakiye",
     "invoiceNotFullyPaid": "Bu faturanın tamamı henüz ödenmemiş.",
     "orderRefundedInFull": "Bu siparişin tamamı iade edildi",
+    "refundedOrderAddedItems": "Buraya eklediğiniz ürünler bu siparişte tahsil edilemez. Bunlar için yeni bir sipariş oluşturun.",
     "shippingActionsAvailable": "Bu sipariş için gönderi işlemleri kullanılabilir.",
     "canStillCreateShipments": "Yine de gönderi oluşturabilirsiniz.",
     "noOrderDataAvailable": "Sipariş verisi bulunmuyor",
