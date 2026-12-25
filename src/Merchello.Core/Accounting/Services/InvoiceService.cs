@@ -4238,9 +4238,10 @@ public class InvoiceService(
                     hasChanges = true;
                 }
 
-                if (!CheckoutService.CheckoutAddressesMatch(invoice.ShippingAddress, shippingAddress))
+                var deliveryAddress = InvoiceDeliveryAddress.For(invoice, shippingAddress);
+                if (!CheckoutService.CheckoutAddressesMatch(invoice.ShippingAddress, deliveryAddress))
                 {
-                    invoice.ShippingAddress = CloneAddress(shippingAddress);
+                    invoice.ShippingAddress = CloneAddress(deliveryAddress);
                     hasChanges = true;
                 }
 
@@ -4298,7 +4299,7 @@ public class InvoiceService(
         await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
             await OrderRowLock.AcquireInvoiceAsync(db, invoiceId, cancellationToken);
-            var invoice = await db.Invoices.FirstOrDefaultAsync(
+            var invoice = await db.Invoices.Include(i => i.Orders).FirstOrDefaultAsync(
                 i => i.Id == invoiceId && !i.IsDeleted && !i.IsCancelled,
                 cancellationToken);
             if (invoice == null || !update(invoice))

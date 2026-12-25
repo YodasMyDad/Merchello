@@ -328,8 +328,58 @@ public class ShopPayPaymentProviderTests
         query.ShouldNotContain("$paymentRequest");
         query.ShouldNotContain("paymentRequest:");
         var vars = doc.RootElement.GetProperty("variables");
-        vars.GetProperty("sourceIdentifier").GetString().ShouldBe(invoiceId.ToString());
+        vars.GetProperty("sourceIdentifier").GetString().ShouldStartWith($"{invoiceId}-");
         vars.TryGetProperty("paymentRequest", out _).ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// Shopify: a source identifier "must be unique for each session". A shopper who tries again gets a new session for the
+    /// same invoice, and the order of either one must lead back to that invoice.
+    /// </summary>
+    [Fact]
+    public async Task EachSessionOfAnInvoice_HasItsOwnSourceIdentifier_ThatLeadsBackToTheInvoice()
+    {
+        List<string> sent = [];
+        var provider = CreateProvider(new StubHttpMessageHandler(async (request, ct) =>
+        {
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            var variables = body.RootElement.GetProperty("variables");
+            if (variables.TryGetProperty("id", out _))
+            {
+                return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, $$$"""{"data":{"order":{"id":"gid://shopify/Order/1","sourceIdentifier":"{{{sent[^1]}}}"} } }""");
+            }
+
+            sent.Add(variables.GetProperty("sourceIdentifier").GetString()!);
+            return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, $$$"""
+                {"data":{"shopPayPaymentRequestSessionCreate":{"shopPayPaymentRequestSession":{"token":"t{{{sent.Count}}}","sourceIdentifier":"{{{sent[^1]}}}","checkoutUrl":"https://shop.app/1"},"userErrors":[]} } }
+                """);
+        }));
+        await provider.ConfigureAsync(CreateConfig(adminAccessToken: "shpat_admin_123"));
+        var invoiceId = Guid.NewGuid();
+
+        for (var i = 1; i <= 2; i++)
+        {
+            var session = await provider.CreatePaymentSessionAsync(new PaymentRequest
+            {
+                InvoiceId = invoiceId, Amount = 10m, Currency = "USD", Description = "Order", ReturnUrl = "https://store.example/r", CancelUrl = "https://store.example/c"
+            });
+            session.SdkConfiguration!["sourceIdentifier"].ShouldBe(sent[^1]);
+        }
+
+        sent.Distinct().Count().ShouldBe(2);
+        // The second one is what an earlier version sent
+        foreach (var source in new[] { sent[0], invoiceId.ToString() })
+        {
+            (await SendAsync("orders/paid", $$"""{"id":1,"source_identifier":"{{source}}","total_price":"10.00","currency":"USD"}""")).InvoiceId.ShouldBe(invoiceId);
+        }
+
+        // This refund does not say where the order came from, so the order is looked up
+        (await SendAsync("refunds/create", """{"id":2,"order_id":1,"transactions":[{"id":3,"kind":"refund","status":"success","amount":"5.00","currency":"USD"}]}"""))
+            .InvoiceId.ShouldBe(invoiceId);
+        (await SendAsync("orders/paid", """{"id":1,"source_identifier":"1234-12-1000","total_price":"10.00","currency":"USD"}""")).InvoiceId.ShouldBeNull();
+
+        Task<WebhookProcessingResult> SendAsync(string topic, string payload) =>
+            provider.ProcessWebhookAsync(payload, new Dictionary<string, string> { ["X-Shopify-Topic"] = topic, ["X-Shopify-Webhook-Id"] = Guid.NewGuid().ToString() });
     }
 
     [Fact]

@@ -128,6 +128,44 @@ public class PaymentSessionCheckTests(ServiceTestFixture fixture) : IClassFixtur
     }
 
     /// <summary>
+    /// The delivery address of the invoice is the shop's. The shopper's own details in it follow what the shopper enters.
+    /// </summary>
+    [Fact]
+    public async Task AnOrderToCollect_KeepsTheNameOfTheShop_WhenTheShopperPays()
+    {
+        await _shopper.StartCheckoutAsync();
+        await _shopper.ChoosePickupAsync(await _shopper.AddPickupShopAsync("First Shop", "1 King Street"));
+        var session = await _shopper.OpenPaymentFormAsync();
+        (await DeliveryAsync(session)).ShouldBe(("First Shop", "1 King Street", "Test Shopper"));
+
+        // The page saves everything before the first attempt to pay
+        await _shopper.SaveAddressAsync(name: "Other Name");
+        (await DeliveryAsync(session)).ShouldBe(("First Shop", "1 King Street", "Other Name"));
+
+        await _shopper.CaptureAddressAsync(name: "Third Name");
+        (await _shopper.CheckAsync(session)).IsCurrent.ShouldBeTrue();
+        (await DeliveryAsync(session)).ShouldBe(("First Shop", "1 King Street", "Third Name"));
+    }
+
+    [Fact]
+    public async Task AnOrderToCollect_KeepsItsInvoice_AfterTheFirstTryToPay()
+    {
+        await _shopper.StartCheckoutAsync();
+        await _shopper.ChoosePickupAsync(await _shopper.AddPickupShopAsync("First Shop", "1 King Street"));
+        var session = await _shopper.OpenPaymentFormAsync();
+
+        (await _shopper.CheckAsync(session)).IsCurrent.ShouldBeTrue();
+        (await DeliveryAsync(session)).ShouldBe(("First Shop", "1 King Street", "Test Shopper"));
+        (await _shopper.OpenPaymentFormAsync()).InvoiceId.ShouldBe(session.InvoiceId);
+    }
+
+    private async Task<(string?, string?, string?)> DeliveryAsync(PaymentSessionResultDto session)
+    {
+        var address = (await _shopper.LoadAsync(session.InvoiceId!.Value)).ShippingAddress;
+        return (address.Company, address.AddressOne, address.Name);
+    }
+
+    /// <summary>
     /// The page takes a refusal of type Redirect that names a provider as "this method is now a redirect", and hides it.
     /// </summary>
     [Fact]

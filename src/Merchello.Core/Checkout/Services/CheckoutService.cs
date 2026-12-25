@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Factories;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
@@ -6559,9 +6560,11 @@ public partial class CheckoutService(
                     .LogErrorMessages(logger);
             }
 
-            if (session.ShippingAddress != null && !CheckoutAddressesMatch(invoice.ShippingAddress, session.ShippingAddress))
+            if (session.ShippingAddress != null &&
+                InvoiceDeliveryAddress.For(invoice, session.ShippingAddress) is var deliveryAddress &&
+                !CheckoutAddressesMatch(invoice.ShippingAddress, deliveryAddress))
             {
-                (await invoiceService.UpdateShippingAddressAsync(invoiceId, session.ShippingAddress, cancellationToken))
+                (await invoiceService.UpdateShippingAddressAsync(invoiceId, deliveryAddress, cancellationToken))
                     .LogErrorMessages(logger);
             }
         }

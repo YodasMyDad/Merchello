@@ -234,7 +234,7 @@ public class ProductDataSyncProcessor(
                     result.ItemsSkipped++;
                     AddIssue(run, handle, problem);
                 }
-                else if (match.RootId == null && run.HasSkuOfAnotherProduct(group.Rows, null))
+                else if (match.RootId == null && run.HasSkuOfAProduct(group.Rows))
                 {
                     run.WaitingForSku.Add((handle, group.Rows[0].RowNumber, () => CreateProductAsync(run, handle, group.Rows, ct)));
                 }
@@ -292,7 +292,7 @@ public class ProductDataSyncProcessor(
             }
         }
 
-        // The new products and variants can need a SKU that a waiting variant gives up, and the other way round
+        // The new products can need a SKU that a waiting variant gives up, and the other way round
         await SaveWaitingVariantsAsync(canWait: run.WaitingForSku.Count > 0);
         foreach (var (handle, rowNumber, save) in run.WaitingForSku)
         {
@@ -822,12 +822,7 @@ public class ProductDataSyncProcessor(
             syncedCount += await SyncVariantAsync(run, handle, root, variant, canWait: true, ct) ? 1 : 0;
         }
 
-        if (update.NewVariantRows.Count > 0 &&
-            (run.HasSkuOfAnotherProduct(update.NewVariantRows, root.Id) || run.VariantsWaitingForSku.Any(w => w.Root.Id == root.Id)))
-        {
-            run.WaitingForSku.Add((handle, update.NewVariantRows[0].RowNumber, async () => (0, await SaveNewVariantsAsync())));
-        }
-        else if (update.NewVariantRows.Count > 0)
+        if (update.NewVariantRows.Count > 0)
         {
             syncedCount += await SaveNewVariantsAsync();
         }
@@ -1465,6 +1460,7 @@ public class ProductDataSyncProcessor(
         var variantOptions = ProductExportCells.OptionColumns(root);
         var matchedVariantIds = new HashSet<Guid>();
         var savedVariantIds = new HashSet<Guid>();
+        var waitingCount = 0;
         var stockWarehouseId = isNewProduct ? run.DefaultWarehouseId : await ChooseStockWarehouseAsync(root.Id, run.DefaultWarehouseId, ct);
         List<(DataSyncMappedRow Row, Product Variant)> matches = [];
 
@@ -1536,6 +1532,20 @@ public class ProductDataSyncProcessor(
             }
 
             var updateRes = await productService.UpdateVariant(root.Id, variant.Id, updateDto, ct);
+            if (!updateRes.Success && sku != null && !isNewProduct)
+            {
+                // It is in the shop already, so only its SKU can wait until another variant gives that up
+                updateDto.Sku = null;
+                updateRes = await productService.UpdateVariant(root.Id, variant.Id, updateDto, ct);
+                if (updateRes.Success)
+                {
+                    var skuUpdate = new ProductVariantUpdate(row, variant);
+                    skuUpdate.Edit().Sku = sku;
+                    run.VariantsWaitingForSku.Add((handle, root, skuUpdate));
+                    waitingCount++;
+                }
+            }
+
             if (updateRes.Success)
             {
                 savedVariantIds.Add(variant.Id);
@@ -1558,7 +1568,8 @@ public class ProductDataSyncProcessor(
             }, ct);
         }
 
-        return savedVariantIds.Count;
+        // A variant that waits counts when it has its SKU
+        return savedVariantIds.Count - waitingCount;
     }
 
     /// <summary>

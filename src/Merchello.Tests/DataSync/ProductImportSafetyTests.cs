@@ -383,6 +383,37 @@ public class ProductImportSafetyTests : IClassFixture<ServiceTestFixture>
         before.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
     }
 
+    /// <summary>
+    /// The new variant is in the shop before the import knows whether another product gives the SKU up. The import can also be
+    /// stopped before that.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ANewVariant_ThatWaitsForItsSku_HasThePriceAndStockOfTheFile(bool isGivenUp)
+    {
+        await SeedAwkwardCatalogAsync();
+        await SeedProductAsync("TAKEN");
+        var csv =
+            "Handle,Option1 Name,Option1 Value,Option2 Name,Option2 Value,Variant SKU,Variant Price,Variant Inventory Tracker,Variant Inventory Qty\n" +
+            "full,\"Colour, main\",Green,Size,S,TAKEN,13.50,merchello,4\n" +
+            $"taken,,,,,{(isGivenUp ? "GIVEN-UP" : "TAKEN")},10,,\n";
+
+        var issues = await ImportDirectlyAsync(csv, async () => (await NewVariantsForSaleAsync()).ShouldBe([(13.5m, 4, false)]));
+
+        issues.Select(i => i.Code).ShouldBe(isGivenUp ? [] : ["update_variant_failed"]);
+        (await NewVariantsForSaleAsync()).ShouldBe([(13.5m, 4, isGivenUp)]);
+
+        async Task<List<(decimal, int, bool)>> NewVariantsForSaleAsync()
+        {
+            await using var db = _fixture.CreateDbContext();
+            var variants = await db.Products.AsNoTracking().Include(p => p.ProductWarehouses)
+                .Where(p => p.ProductRoot.RootUrl == "shop/men/full" && p.AvailableForPurchase && !p.Sku!.StartsWith("FULL-RED") && !p.Sku.StartsWith("FULL-BLUE"))
+                .ToListAsync();
+            return variants.Select(v => (v.Price, v.ProductWarehouses.Sum(w => w.Stock), v.Sku == "TAKEN")).ToList();
+        }
+    }
+
     private async Task ImportTwiceWithoutIssuesAsync(string csv)
     {
         var run = await _runner.ImportAsync(DataSyncEntityType.Products, csv);
@@ -639,11 +670,11 @@ public class ProductImportSafetyTests : IClassFixture<ServiceTestFixture>
         var (_, third) = await SeedProductAsync("LIVE-3", stock: 10);
         const string csv = "Handle,Variant SKU,Variant Inventory Qty\nlive-1,LIVE-1,6\nlive-2,LIVE-2,30\nlive-3,LIVE-3,10\n";
 
-        await ImportDirectlyAsync(csv, async () =>
+        (await ImportDirectlyAsync(csv, async () =>
         {
             await SetStockAsync(second, 7); // three sold after the import started
             await SetStockAsync(third, 9);
-        });
+        })).ShouldBeEmpty();
 
         (await StockAsync(first)).Stock.ShouldBe(6);
         (await StockAsync(second)).Stock.ShouldBe(27);
@@ -1146,7 +1177,7 @@ public class ProductImportSafetyTests : IClassFixture<ServiceTestFixture>
     /// <summary>
     /// Runs the processor itself, to do something after the first product was imported.
     /// </summary>
-    private async Task ImportDirectlyAsync(string csv, Func<Task> afterFirstProduct)
+    private async Task<List<DataSyncIssue>> ImportDirectlyAsync(string csv, Func<Task> afterFirstProduct)
     {
         _fixture.DbContext.ChangeTracker.Clear();
         var processor = _fixture.GetService<IEnumerable<IDataSyncEntityProcessor>>().OfType<ProductDataSyncProcessor>().Single();
@@ -1157,7 +1188,7 @@ public class ProductImportSafetyTests : IClassFixture<ServiceTestFixture>
             Run = new DataSyncRun { Id = Guid.NewGuid() },
             Document = document,
             Options = new DataSyncImportOptionsDto(),
-            TargetToSourceMap = new Dictionary<string, string> { ["Handle"] = "Handle", ["VariantSku"] = "Variant SKU", ["VariantInventoryQty"] = "Variant Inventory Qty" },
+            TargetToSourceMap = csv.Split('\n')[0].Split(',').ToDictionary(h => h.Replace(" ", "").Replace("SKU", "Sku")),
             ReportProgressAsync = async (_, _) =>
             {
                 if (!isDone)
@@ -1167,7 +1198,7 @@ public class ProductImportSafetyTests : IClassFixture<ServiceTestFixture>
                 }
             }
         });
-        result.Issues.ShouldBeEmpty();
+        return result.Issues;
     }
 
     /// <summary>

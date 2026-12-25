@@ -38,13 +38,13 @@ internal sealed class ProductImportRun
     public required ILookup<string, Guid> SkuOwners { get; init; }
 
     /// <summary>
-    /// New products and new variants with a SKU that another product had. They are made after the last product, because
-    /// that product can give the SKU up.
+    /// New products with a SKU that another product had. They are made after the last product, because that product can give
+    /// the SKU up.
     /// </summary>
     public List<(string Handle, int RowNumber, Func<Task<(int LocalizedImages, int VariantsSynced)>> Save)> WaitingForSku { get; } = [];
 
-    public bool HasSkuOfAnotherProduct(IEnumerable<DataSyncMappedRow> rows, Guid? productRootId) =>
-        rows.Select(r => r.Get("VariantSku")).OfType<string>().Any(sku => SkuOwners[sku.Trim()].Any(id => id != productRootId));
+    public bool HasSkuOfAProduct(IEnumerable<DataSyncMappedRow> rows) =>
+        rows.Select(r => r.Get("VariantSku")).OfType<string>().Any(sku => SkuOwners[sku.Trim()].Any());
 
     public void AddMarketPrice(ProductMarketPriceUpdate price)
     {

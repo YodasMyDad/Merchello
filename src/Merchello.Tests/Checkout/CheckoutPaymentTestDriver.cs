@@ -158,12 +158,12 @@ internal sealed class CheckoutPaymentTestDriver
     /// Saves the shopper's details and picks delivery again, as the checkout page does.
     /// </summary>
     internal async Task SaveAddressAsync(
-        string postcode = Postcode, string email = Email, string street = "1 High Street", string? password = null)
+        string postcode = Postcode, string email = Email, string street = "1 High Street", string? password = null, string name = "Test Shopper")
     {
         var basket = await GetBasketAsync();
         var address = new AddressDto
         {
-            Name = "Test Shopper",
+            Name = name,
             AddressOne = street,
             TownCity = "London",
             PostalCode = postcode,

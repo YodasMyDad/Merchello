@@ -443,9 +443,7 @@ public partial class ShopPayPaymentProvider(
         {
             var currency = request.Currency.Trim().ToUpperInvariant();
             var locale = NormalizeLocale(request.Locale);
-            var sourceIdentifier = request.InvoiceId != Guid.Empty
-                ? request.InvoiceId.ToString()
-                : Guid.NewGuid().ToString();
+            var sourceIdentifier = BuildSourceIdentifier(request.InvoiceId);
 
             // 2026-10 schema: shopPayPaymentRequestSessionCreate accepts sourceIdentifier only
             var graphQlRequest = new ShopPayGraphQlRequest
@@ -1606,14 +1604,7 @@ public partial class ShopPayPaymentProvider(
                     return (null, null);
                 }
 
-                Guid? resolvedInvoiceId = null;
-                var sourceIdentifier = GetStringProperty(orderElement, "sourceIdentifier");
-                if (!string.IsNullOrWhiteSpace(sourceIdentifier) &&
-                    Guid.TryParse(sourceIdentifier.Trim(), out var parsedSourceGuid))
-                {
-                    resolvedInvoiceId = parsedSourceGuid;
-                }
-
+                var resolvedInvoiceId = ReadSourceIdentifier(GetStringProperty(orderElement, "sourceIdentifier"));
                 if (!resolvedInvoiceId.HasValue &&
                     orderElement.TryGetProperty("customAttributes", out var attrsElement) &&
                     attrsElement.ValueKind == JsonValueKind.Array)
@@ -1715,6 +1706,30 @@ public partial class ShopPayPaymentProvider(
             : $"{prefix}{trimmed}";
     }
 
+    /// <summary>
+    /// The invoice ID and a random part, because Shopify wants another identifier for each session, also when the shopper
+    /// tries to pay the same invoice again.
+    /// </summary>
+    private static string BuildSourceIdentifier(Guid invoiceId) =>
+        invoiceId == Guid.Empty ? Guid.NewGuid().ToString() : $"{invoiceId}-{Guid.NewGuid().ToString("N")[..12]}";
+
+    /// <summary>
+    /// The invoice of a source identifier. Earlier versions sent only the invoice ID.
+    /// </summary>
+    private static Guid? ReadSourceIdentifier(string? sourceIdentifier)
+    {
+        const int guidLength = 36;
+        var value = sourceIdentifier?.Trim() ?? string.Empty;
+        if (Guid.TryParse(value, out var invoiceId))
+        {
+            return invoiceId;
+        }
+
+        return value.Length > guidLength && value[guidLength] == '-' && Guid.TryParseExact(value[..guidLength], "D", out invoiceId)
+            ? invoiceId
+            : null;
+    }
+
     private static Guid? ExtractInvoiceId(
         List<ShopPayNoteAttribute>? noteAttributes,
         string? sourceIdentifier,
@@ -1734,17 +1749,16 @@ public partial class ShopPayPaymentProvider(
                      string.Equals(normalizedName, "invoice_id", StringComparison.OrdinalIgnoreCase) ||
                      string.Equals(normalizedName, "source_identifier", StringComparison.OrdinalIgnoreCase) ||
                      string.Equals(normalizedName, "merchello_invoice_id", StringComparison.OrdinalIgnoreCase)) &&
-                    Guid.TryParse(attr.Value.Trim(), out var parsedNoteGuid))
+                    ReadSourceIdentifier(attr.Value) is { } noteInvoiceId)
                 {
-                    return parsedNoteGuid;
+                    return noteInvoiceId;
                 }
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(sourceIdentifier) &&
-            Guid.TryParse(sourceIdentifier.Trim(), out var parsedSourceGuid))
+        if (ReadSourceIdentifier(sourceIdentifier) is { } sourceInvoiceId)
         {
-            return parsedSourceGuid;
+            return sourceInvoiceId;
         }
 
         if (!string.IsNullOrWhiteSpace(checkoutToken) &&
