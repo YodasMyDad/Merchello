@@ -51,7 +51,7 @@ Core `Umbraco.Community.Merchello` has **zero runtime dependency** on Umbraco Au
 | `Umbraco.Community.Merchello.Automate` | Target | Umbraco CMS | `Umbraco.Automate.Core` |
 | --- | --- | --- | --- |
 | **`2.x`** | `net10.0` | `[17.6.0, 18.0.0)` | `[17.6.0, 18.0.0)` |
-| **`3.x`** | `net10.0` | `[18.0.0, 19.0.0)` | `[18.6.0, 19.0.0)` |
+| **`3.x`** | `net10.0` | `[18.1.0, 19.0.0)` | `[18.6.0, 19.0.0)` |
 | **`4.x`** | `net11.0` | `[19.0.0, 20.0.0)` | `[19.0.0, 20.0.0)` |
 
 === "Umbraco 17 LTS (Merchello 2.x)"
