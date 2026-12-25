@@ -1,6 +1,6 @@
 ---
 title: Solution & Repository Layout
-description: Contributor and architect map of the 15 Merchello solution projects (11 NuGet packages) across v17/main (2.x, .NET 10), v18/main (3.x, .NET 10), and v19/main (4.x, .NET 11), 49 Merchello.Core feature folders, 42 parity EF Core migrations, and Merchello web/client build outputs.
+description: Contributor and architect map of the 15 Merchello solution projects (11 NuGet packages) across v17/main (2.x, .NET 10), v18/main (3.x, .NET 10), and v19/main (4.x, .NET 11), 49 Merchello.Core feature folders, 45 parity EF Core migrations, and Merchello web/client build outputs.
 ---
 
 # Solution & Repository Layout
@@ -14,7 +14,7 @@ description: Contributor and architect map of the 15 Merchello solution projects
 | Project | Role |
 | --- | --- |
 | [Merchello.Core](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Core) | Domain models, `MerchelloDbContext` (**99** `DbSet<T>`s / **101** database tables), services, **58** singleton domain entity factories (**60** singleton factories incl. 2 helpers), providers, notifications, and hosted jobs. Zero web/UI coupling. |
-| [Merchello.Core.Sqlite](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Core.Sqlite) & [Merchello.Core.SqlServer](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Core.SqlServer) | Dual-provider EF Core migrations (**42 parity migrations** each) and auto-composers. |
+| [Merchello.Core.Sqlite](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Core.Sqlite) & [Merchello.Core.SqlServer](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Core.SqlServer) | Dual-provider EF Core migrations (**45 parity migrations** each) and auto-composers. |
 | [Merchello](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello) | Web RCL: `Startup.AddMerchello()`, modular DI extensions, controllers, virtual routing, Razor checkout/email/widget views, SignalR hubs, Backoffice + Checkout + Storefront Widgets UI. |
 | [Merchello.AI](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.AI) | Optional `Umbraco.Community.Merchello.AI`: **8** entity adapters, **28** RBAC Copilot tools, **7** scopes, `MerchelloKnowledgeSet`, 28-language localization. |
 | [Merchello.Automate](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Automate) | Optional `Umbraco.Community.Merchello.Automate`: **45** store-aware triggers, **32** actions, notification bridge, RBAC authorizer. |

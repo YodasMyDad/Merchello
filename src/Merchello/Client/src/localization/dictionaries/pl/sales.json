@@ -456,6 +456,7 @@
     "paymentOutstandingHeading": "Oczekująca płatność",
     "invoiceNotFullyPaid": "Ta faktura nie jest w pełni opłacona.",
     "orderRefundedInFull": "Płatność za to zamówienie została w całości zwrócona",
+    "refundedOrderAddedItems": "Za pozycje dodane tutaj nie można pobrać płatności w ramach tego zamówienia. Utwórz dla nich nowe zamówienie.",
     "shippingActionsAvailable": "Dla tego zamówienia dostępne są akcje wysyłki.",
     "canStillCreateShipments": "Nadal możesz tworzyć przesyłki.",
     "noOrderDataAvailable": "Brak dostępnych danych zamówienia",

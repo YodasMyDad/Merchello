@@ -130,6 +130,20 @@ describe("prices in the edit order window", () => {
     await vi.waitFor(() => expect(summary(modal)).toMatch(/Adjustments -£1\.25 .*Total £108\.75/));
   });
 
+  it.each([true, false])("says that added items cannot be charged on an order that was refunded in full (%s)", async (isRefundedInFull) => {
+    mocks.api.getTaxGroups.mockResolvedValue({ data: [] });
+    mocks.api.getInvoiceForEdit.mockResolvedValue({ data: invoiceForExemptBuyer });
+    mocks.api.previewInvoiceEdit.mockResolvedValue({ data: { ...invoiceForExemptBuyer, warnings: [], lineItems: [] } });
+    const modal = new MerchelloEditOrderModalElement();
+    modal.data = { invoiceId: "inv-1", isRefundedInFull };
+    document.body.append(modal);
+    await vi.waitFor(() => expect(modal.shadowRoot!.querySelector(".line-item")).not.toBeNull());
+
+    const notice = modal.shadowRoot!.querySelector(".payment-impact-banner.refunded")?.textContent ?? "";
+    expect(notice.includes("This order was refunded in full")).toBe(isRefundedInFull);
+    expect(notice.includes("cannot be charged on this order")).toBe(isRefundedInFull);
+  });
+
   it("shows gift cards, but does not let staff change them", async () => {
     mocks.api.getTaxGroups.mockResolvedValue({ data: [] });
     mocks.api.getInvoiceForEdit.mockResolvedValue({ data: invoiceForExemptBuyer });

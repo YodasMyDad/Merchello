@@ -3,6 +3,8 @@ using Merchello.Core;
 using Merchello.Core.Checkout;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services;
+using Merchello.Core.Checkout.Services.Interfaces;
+using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Data;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Notifications.CheckoutNotifications;
@@ -56,8 +58,43 @@ public class RecoveryEmailPricesTests(ServiceTestFixture fixture) : IClassFixtur
         Read(notification.FormattedTotal).ShouldBe(34.50m);
     }
 
+    [Theory]
+    [InlineData(false, 31.05)]
+    [InlineData(true, 34.50)]
+    public async Task CodeIsTheLastStep_TheTotalIsThatOfTheCart(bool isRemovedAgain, decimal total)
+    {
+        var notification = await SendAsync(
+            showsTax: true, isGross: false, isExempt: false, "GBP", code: null, delivery: 0m,
+            lastStep: async basket =>
+            {
+                var discounts = fixture.GetService<ICheckoutDiscountService>();
+                var changed = await discounts.ApplyDiscountCodeAsync(basket, MixedTaxBasisStore.PercentageCode, "GB");
+                changed.Success.ShouldBeTrue();
+                if (isRemovedAgain)
+                {
+                    await SaveAsync(changed.ResultObject!);
+                    var discount = await fixture.DbContext.Discounts.AsNoTracking().SingleAsync(d => d.Code == MixedTaxBasisStore.PercentageCode);
+                    changed = await discounts.RemovePromotionalDiscountAsync(changed.ResultObject!, discount.Id, "GB");
+                    changed.Success.ShouldBeTrue();
+                }
+
+                await SaveAsync(changed.ResultObject!);
+            });
+
+        notification.BasketTotal.ShouldBe(total);
+        Read(notification.FormattedTotal).ShouldBe(total);
+        (notification.LineItems.Sum(l => l.LineTotal) + notification.TotalRows.Skip(1).Sum(r => Read(r.FormattedAmount))).ShouldBe(total);
+    }
+
+    /// <summary>What the checkout does after a change of the cart.</summary>
+    private async Task SaveAsync(Basket basket)
+    {
+        await fixture.GetService<ICheckoutService>().SaveBasketAsync(new SaveBasketParameters { Basket = basket });
+        fixture.DbContext.ChangeTracker.Clear();
+    }
+
     private async Task<CheckoutAbandonedFirstNotification> SendAsync(
-        bool showsTax, bool isGross, bool isExempt, string currency, string? code, decimal delivery)
+        bool showsTax, bool isGross, bool isExempt, string currency, string? code, decimal delivery, Func<Basket, Task>? lastStep = null)
     {
         using var store = await MixedTaxBasisStore.CreateAsync(fixture, "GBP", isGross, listPricesIncludeTax: null, listPrice: 10m, storePrice: 10m, delivery: delivery);
         var settings = fixture.GetService<IOptions<MerchelloSettings>>();
@@ -85,6 +122,11 @@ public class RecoveryEmailPricesTests(ServiceTestFixture fixture) : IClassFixtur
                 exchangeRateCache: fixture.GetService<IExchangeRateCache>(),
                 taxProviderManager: fixture.TaxProviderManagerMock.Object);
             await service.TrackCheckoutActivityAsync(basket, "trade@example.com");
+            if (lastStep != null)
+            {
+                await lastStep(basket);
+            }
+
             await fixture.DbContext.AbandonedCheckouts.ExecuteUpdateAsync(s => s
                 .SetProperty(c => c.Status, AbandonedCheckoutStatus.Abandoned)
                 .SetProperty(c => c.DateAbandoned, DateTime.UtcNow.AddDays(-1)));

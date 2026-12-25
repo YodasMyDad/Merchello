@@ -419,7 +419,7 @@ All **11 lockstep NuGet packages** target Umbraco 17 LTS (`2.x`, `.NET 10`), Umb
 
     ---
 
-    18 built-in payment gateways, Returns & RMA, Draft Orders & Quote PDFs, Custom Statuses, Composable Discounts & shareable discount links, Multi-Channel Feeds (Google, OpenAI, Meta, TikTok, Pinterest), M2M Admin API Keys, Compliance Audit Trail, and 20-verb RBAC + Refund Caps.
+    18 built-in payment gateways, Returns & RMA, Draft Orders & Quote PDFs, Custom Statuses, Composable Discounts & shareable discount links, Multi-Channel Feeds (Google, OpenAI, Meta, TikTok, Pinterest), M2M Admin API Keys, Compliance Audit Trail, and 22-verb RBAC + Refund Caps.
 
     [Payment Providers](payments/payment-providers.md) · [Returns & RMA](orders/returns-and-rma.md) · [Draft Orders](orders/draft-orders-and-quotes.md) · [Feeds](product-feeds/product-feeds-overview.md) · [Audit Trail](store-configuration/audit-trail.md) · [RBAC](store-configuration/permissions-and-rbac.md)
 

@@ -456,6 +456,7 @@
     "paymentOutstandingHeading": "Neplaćeni iznos",
     "invoiceNotFullyPaid": "Ova faktura nije u potpunosti plaćena.",
     "orderRefundedInFull": "Ova narudžba je u potpunosti refundirana",
+    "refundedOrderAddedItems": "Stavke koje ovdje dodate ne mogu se naplatiti u ovoj narudžbi. Za njih kreirajte novu narudžbu.",
     "shippingActionsAvailable": "Radnje za dostavu su dostupne za ovu narudžbu.",
     "canStillCreateShipments": "I dalje možete kreirati pošiljke.",
     "noOrderDataAvailable": "Nema dostupnih podataka o narudžbi",

@@ -114,7 +114,7 @@ Opt-in ASP.NET Core forwarded-header middleware so rate limiting, audit logging,
 
 | Setting | Default | Description |
 | --- | --- | --- |
-| `SameSite` | `null` | Overrides `SameSite` across `MerchBasketId`, `MerchOwnBasketId`, `Merchello.SetAsideBaskets`, `Merchello.ShippingCountry`, `Merchello.ShippingRegion`, `Merchello.Currency`, `Merchello.ConfirmationToken`, `merchello_gad`, and ASP.NET Core session cookie (`"None"` enforces `Secure = true`). |
+| `SameSite` | `null` | Overrides `SameSite` across `MerchBasketId`, `MerchOwnBasketId`, `Merchello.SetAsideBaskets`, `MerchAgentCheckout`, `Merchello.ShippingCountry`, `Merchello.ShippingRegion`, `Merchello.Currency`, `Merchello.ConfirmationToken`, `merchello_gad`, and ASP.NET Core session cookie (`"None"` enforces `Secure = true`). |
 | `Domain` / `Path` | `null` / `"/"` | Optional shared subdomain cookie domain (e.g. `".example.com"`) and path. |
 
 ## Checkout, Abandoned Cart, Cache & Exchange Rates
@@ -202,4 +202,4 @@ Opt-in ASP.NET Core forwarded-header middleware so rate limiting, audit logging,
 
 - [Headless & SPA Guide](./headless-spa-guide.md) | [Store Settings & Modes](../store-configuration/store-settings.md)
 - [Built-In MCP Server](../ai/mcp-server.md) | [Go-Live Checklist](./go-live-checklist.md) | [Seed Data](./seed-data.md)
-- [Background Jobs](../background-jobs/background-jobs.md): schedules, clustered guards, and tuning for all 31 hosted workers
+- [Background Jobs](../background-jobs/background-jobs.md): schedules, clustered guards, and tuning for all 32 hosted workers

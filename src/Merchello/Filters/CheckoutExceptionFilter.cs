@@ -21,6 +21,15 @@ public class CheckoutExceptionFilter(
         if (path is null || !path.StartsWith("/api/merchello/checkout", StringComparison.OrdinalIgnoreCase))
             return;
 
+        if (context.Exception is OperationCanceledException && context.HttpContext.RequestAborted.IsCancellationRequested)
+        {
+            // The browser broke the request off, so nobody reads the answer
+            logger.LogDebug("The browser broke off {Method} {Path}", request.Method, path);
+            context.Result = new StatusCodeResult(StatusCodes.Status499ClientClosedRequest);
+            context.ExceptionHandled = true;
+            return;
+        }
+
         logger.LogError(context.Exception,
             "Unhandled checkout exception on {Method} {Path} | IP={RemoteIp} | ContentLength={ContentLength}",
             request.Method,

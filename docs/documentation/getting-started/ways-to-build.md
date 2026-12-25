@@ -170,7 +170,7 @@ Every storefront approach above scales cleanly into multi-store, B2B, and multi-
 
     ---
 
-    Migrate products/customers/orders/reviews from Shopify or CSV via DataSync, enforce **20-verb RBAC** & Refund Caps, track changes in the Compliance Audit Trail, issue scoped M2M API Keys, promote zero-secret config with `uSync`/`Deploy`, and run in-memory integration tests.
+    Migrate products/customers/orders/reviews from Shopify or CSV via DataSync, enforce **22-verb RBAC** & Refund Caps, track changes in the Compliance Audit Trail, issue scoped M2M API Keys, promote zero-secret config with `uSync`/`Deploy`, and run in-memory integration tests.
 
     [:octicons-arrow-right-24: DataSync](../products/product-import-export.md) · [RBAC](../store-configuration/permissions-and-rbac.md) · [Audit Trail](../store-configuration/audit-trail.md) · [Config Sync](../extending/config-sync-and-devops.md)
 

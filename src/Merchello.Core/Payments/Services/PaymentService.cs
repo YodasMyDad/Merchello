@@ -1609,7 +1609,7 @@ public partial class PaymentService(
         {
             try
             {
-                await HydratePaymentInvoiceAsync(capturedTransitionPayment, CancellationToken.None);
+                await HydratePaymentInvoiceAsync(capturedTransitionPayment, CancellationToken.None, forceReload: true);
                 var notifyScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(
                     capturedTransitionPayment.Invoice?.StoreId,
                     multiStoreService,
@@ -2751,7 +2751,7 @@ public partial class PaymentService(
         {
             try
             {
-                await HydratePaymentInvoiceAsync(createdPayment, CancellationToken.None);
+                await HydratePaymentInvoiceAsync(createdPayment, CancellationToken.None, forceReload: true);
                 var notifyScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(
                     createdPayment.Invoice?.StoreId,
                     multiStoreService,
@@ -4091,7 +4091,7 @@ public partial class PaymentService(
         {
             try
             {
-                await HydratePaymentInvoiceAsync(capturedPayment, CancellationToken.None);
+                await HydratePaymentInvoiceAsync(capturedPayment, CancellationToken.None, forceReload: true);
                 await notificationPublisher.PublishAsync(
                     new PaymentCapturedNotification(capturedPayment, actualCapturedAmount),
                     CancellationToken.None);
@@ -5865,6 +5865,10 @@ public partial class PaymentService(
         }
     }
 
+    /// <param name="forceReload">
+    /// Replaces an invoice that the payment already has. Entity Framework links the one that was saved with it, which can lack
+    /// the other payments of the invoice, and a receipt would then ask for them again.
+    /// </param>
     private async Task HydratePaymentInvoiceAsync(Payment payment, CancellationToken cancellationToken, bool forceReload = false)
     {
         if ((!forceReload && payment.Invoice != null) || payment.InvoiceId == Guid.Empty)

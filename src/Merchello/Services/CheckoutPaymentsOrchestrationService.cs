@@ -1696,7 +1696,7 @@ public class CheckoutPaymentsOrchestrationService(
                 if (!createResult.Success || createResult.ResultObject == null)
                 {
                     var errorMsg = createResult.Messages.FirstOrDefault()?.Message ?? "Failed to create invoice";
-                    logger.LogError("Invoice creation failed for basket {BasketId}: {Error}", basket.Id, errorMsg);
+                    logger.Log(QuoteAvailability.IsProblem(errorMsg) ? LogLevel.Information : LogLevel.Error, "Invoice creation failed for basket {BasketId}: {Error}", basket.Id, errorMsg);
                     return CheckoutApiResult.BadRequest(new PaymentSessionResultDto { Success = false, ErrorMessage = errorMsg });
                 }
 
@@ -3566,7 +3566,7 @@ public class CheckoutPaymentsOrchestrationService(
             if (!createResult.Success || createResult.ResultObject == null)
             {
                 var errorMsg = createResult.Messages.FirstOrDefault()?.Message ?? "Failed to create invoice";
-                logger.LogError("Invoice creation failed for basket {BasketId}: {Error}", currentBasket.Id, errorMsg);
+                logger.Log(QuoteAvailability.IsProblem(errorMsg) ? LogLevel.Information : LogLevel.Error, "Invoice creation failed for basket {BasketId}: {Error}", currentBasket.Id, errorMsg);
                 return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto { Success = false, ErrorMessage = errorMsg });
             }
 

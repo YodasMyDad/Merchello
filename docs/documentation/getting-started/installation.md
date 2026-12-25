@@ -117,15 +117,15 @@ await app.RunAsync();
 1.  Pass external `pluginAssemblies` to `.AddMerchello(pluginAssemblies)` if custom providers live in assemblies not yet loaded at startup.
 
 !!! info "Shared database: no extra connection string needed"
-    Merchello shares Umbraco's SQLite or SQL Server database via `UseUmbracoDatabaseProvider` and creates its prefixed EF Core tables automatically on first boot.
+    Merchello shares Umbraco's SQLite or SQL Server database via `UseUmbracoDatabaseProvider` and creates its prefixed EF Core tables automatically on first boot. Use SQL Server for a live shop ([why](../advanced/umbraco-ef-core.md#sql-server-for-a-live-shop)).
 
 ??? info "What `AddMerchello()` registers under the hood"
     `AddMerchello()` ([Startup.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Startup.cs)) is idempotent and registers:
 
     - **Database & config:** `MerchelloDbContext` and **18** `IOptions<T>` types (**19** `Configure<T>` bindings across `Merchello:*`, incl. `AuditTrail`, `DataSync`, `Mcp`, `Authorization`, plus `ReverseProxySettings` and `StorefrontCookieSettings` host bindings).
     - **Services, factories & plugins:** Application services, **60** singleton factories (58 domain + 2 helpers), `ExtensionManager` (**18** plugin interfaces), built-in MCP server (OAuth 2.1 + PKCE, scoped API keys, 91 tools, 9 resources, 5 resource templates, 11 prompts, guarded proposals), and SSRF-safe `HttpClient`s.
-    - **Startup & security handlers:** `EnsureAdminSectionAccessHandler`, `EnsureMerchelloPermissionsHandler` (idempotent 20-verb `v1` + `v2` backfill), `RunMerchMigration`, `EnsureBuiltInPaymentProvidersHandler` (enables Manual/Purchase Order), `EnsureDefaultReturnReasonsHandler`, `EnsureProductVendorAndTagsBackfillHandler`, `EnsureProductCollectionSlugBackfillHandler`, `ResetMerchelloStartupStateHandler`, `MerchelloUserGroupPrivilegeGuardHandler`, `InitializeMerchelloDataTypesHandler`, and `LogStoreConfigurationDiagnosticsHandler`.
-    - **Routing, host & jobs:** Optional `ProductContentFinder`/`CheckoutContentFinder` plus `UrlRedirectContentFinder`, `SectionAccessMerchello` + granular RBAC policies, **4** ASP.NET rate limiters (`downloads`, `ucp`, `mcp-oauth`, `mcp`), OpenAPI docs (`merchello`, `merchello-storefront`), SignalR hubs (`MerchelloPresenceHub`, `MerchelloDataSyncHub`), and **29** hosted background jobs (see [Background Jobs](../background-jobs/background-jobs.md)).
+    - **Startup & security handlers:** `EnsureAdminSectionAccessHandler`, `EnsureMerchelloPermissionsHandler` (idempotent backfill of the granular permissions, `v1` to `v3`), `RunMerchMigration`, `EnsureBuiltInPaymentProvidersHandler` (enables Manual/Purchase Order), `EnsureDefaultReturnReasonsHandler`, `EnsureProductVendorAndTagsBackfillHandler`, `EnsureProductCollectionSlugBackfillHandler`, `ResetMerchelloStartupStateHandler`, `MerchelloUserGroupPrivilegeGuardHandler`, `InitializeMerchelloDataTypesHandler`, and `LogStoreConfigurationDiagnosticsHandler`.
+    - **Routing, host & jobs:** Optional `ProductContentFinder`/`CheckoutContentFinder` plus `UrlRedirectContentFinder`, `SectionAccessMerchello` + granular RBAC policies, **4** ASP.NET rate limiters (`downloads`, `ucp`, `mcp-oauth`, `mcp`), OpenAPI docs (`merchello`, `merchello-storefront`), SignalR hubs (`MerchelloPresenceHub`, `MerchelloDataSyncHub`), and **32** hosted background jobs (see [Background Jobs](../background-jobs/background-jobs.md)).
 
 ### Minimal `appsettings.json`
 

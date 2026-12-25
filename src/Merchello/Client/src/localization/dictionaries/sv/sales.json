@@ -456,6 +456,7 @@
     "paymentOutstandingHeading": "Utestående betalning",
     "invoiceNotFullyPaid": "Den här fakturan är inte betald i sin helhet.",
     "orderRefundedInFull": "Den här ordern har återbetalats i sin helhet",
+    "refundedOrderAddedItems": "Artiklar som du lägger till här kan inte debiteras på den här ordern. Skapa en ny order för dem.",
     "shippingActionsAvailable": "Leveransåtgärder är tillgängliga för den här beställningen.",
     "canStillCreateShipments": "Du kan fortfarande skapa leveranser.",
     "noOrderDataAvailable": "Inga beställningsdata tillgängliga",

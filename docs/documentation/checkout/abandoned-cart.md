@@ -73,7 +73,8 @@ public class CustomRecoveryHandler(ILogger<CustomRecoveryHandler> logger)
     {
         // Base (CheckoutAbandonedNotificationBase): AbandonedCheckoutId, BasketId, CustomerEmail,
         // CustomerName, BasketTotal, CurrencyCode, CurrencySymbol, FormattedTotal, RecoveryLink,
-        // UnsubscribeLink, LineItems (List<AbandonedCheckoutLineItemSnapshot>), EmailSequenceNumber (1-3), ItemCount
+        // UnsubscribeLink, LineItems (List<AbandonedCheckoutLineItemSnapshot>), EmailSequenceNumber (1-3), ItemCount, TotalRows
+        // LineItems and FormattedTotal have the prices that the checkout shows. BasketTotal does not.
         n.State["RecoveryHandled"] = true;
         return Task.CompletedTask;
     }

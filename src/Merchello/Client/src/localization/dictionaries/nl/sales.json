@@ -456,6 +456,7 @@
     "paymentOutstandingHeading": "Openstaande betaling",
     "invoiceNotFullyPaid": "Deze factuur is niet volledig betaald.",
     "orderRefundedInFull": "Deze bestelling is volledig terugbetaald",
+    "refundedOrderAddedItems": "Artikelen die u hier toevoegt, kunnen niet via deze bestelling worden afgerekend. Maak er een nieuwe bestelling voor aan.",
     "shippingActionsAvailable": "Verzendacties zijn beschikbaar voor deze bestelling.",
     "canStillCreateShipments": "Je kunt nog steeds zendingen aanmaken.",
     "noOrderDataAvailable": "Geen bestelgegevens beschikbaar",

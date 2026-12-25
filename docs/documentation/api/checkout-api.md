@@ -30,7 +30,7 @@ End-to-end JSON API for custom and headless checkouts: state snapshots, basket t
 
 Send `Content-Type: application/json` on `POST` calls and `credentials: "include"` (`withCredentials: true`) on every request:
 
-- **Cookies:** `MerchBasketId` (`HttpOnly`, guest basket, merged on sign-in), `MerchOwnBasketId` (`HttpOnly`, the guest's own basket while they pay a draft order), `Merchello.SetAsideBaskets` (`HttpOnly`, the guest's other baskets after a recovery link), ASP.NET Core session cookie (`CheckoutSession`: shipping selections, 30-min server-quoted rates, applied gift cards, active `InvoiceId`), `Merchello.ShippingCountry` / `ShippingRegion` / `Currency`, `Merchello.ConfirmationToken` (`HttpOnly`, `SameSite=Strict`, Data Protection-signed receipt/post-purchase token).
+- **Cookies:** `MerchBasketId` (`HttpOnly`, guest basket, merged on sign-in), `MerchOwnBasketId` (`HttpOnly`, the guest's own basket while they pay a draft order or the checkout of an AI agent), `MerchAgentCheckout` (`HttpOnly`, the open checkout of an AI agent), `Merchello.SetAsideBaskets` (`HttpOnly`, the guest's other baskets after a recovery link), ASP.NET Core session cookie (`CheckoutSession`: shipping selections, 30-min server-quoted rates, applied gift cards, active `InvoiceId`), `Merchello.ShippingCountry` / `ShippingRegion` / `Currency`, `Merchello.ConfirmationToken` (`HttpOnly`, `SameSite=Strict`, Data Protection-signed receipt/post-purchase token).
 - **Cross-origin SPAs:** set `"Merchello:Cookies": { "SameSite": "None" }` (enforces `Secure = true` & aligns `SessionOptions.Cookie`) and CORS with explicit origins + `.AllowCredentials()` ([Headless & SPA Guide](../getting-started/headless-spa-guide.md)).
 
 ```text

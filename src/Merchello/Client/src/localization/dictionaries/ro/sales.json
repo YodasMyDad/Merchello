@@ -456,6 +456,7 @@
     "paymentOutstandingHeading": "Plată restantă",
     "invoiceNotFullyPaid": "Această factură nu este achitată integral.",
     "orderRefundedInFull": "Această comandă a fost rambursată integral",
+    "refundedOrderAddedItems": "Articolele adăugate aici nu pot fi încasate prin această comandă. Creează o comandă nouă pentru ele.",
     "shippingActionsAvailable": "Acțiunile de expediere sunt disponibile pentru această comandă.",
     "canStillCreateShipments": "Poți crea în continuare expedieri.",
     "noOrderDataAvailable": "Nu există date disponibile pentru comandă",

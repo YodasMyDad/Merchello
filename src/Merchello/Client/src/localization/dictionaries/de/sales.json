@@ -456,6 +456,7 @@
     "paymentOutstandingHeading": "Zahlung ausstehend",
     "invoiceNotFullyPaid": "Diese Rechnung ist nicht vollständig bezahlt.",
     "orderRefundedInFull": "Diese Bestellung wurde vollständig erstattet",
+    "refundedOrderAddedItems": "Artikel, die Sie hier hinzufügen, können über diese Bestellung nicht berechnet werden. Erstellen Sie dafür eine neue Bestellung.",
     "shippingActionsAvailable": "Für diese Bestellung sind Versandaktionen verfügbar.",
     "canStillCreateShipments": "Sie können weiterhin Sendungen erstellen.",
     "noOrderDataAvailable": "Keine Bestelldaten verfügbar",

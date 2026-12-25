@@ -23,4 +23,8 @@ internal static class QuoteAvailability
             draft.PaymentLinkExpiresAtUtc is { } expires && expires <= DateTime.UtcNow ? ExpiredMessage : null,
         _ => UnavailableMessage
     };
+
+    /// <summary>Whether an order was not made for one of these reasons. The buyer is told why and nothing went wrong.</summary>
+    public static bool IsProblem(string message) =>
+        message is PaidMessage or ExpiredMessage or ChangedMessage or UnavailableMessage;
 }
