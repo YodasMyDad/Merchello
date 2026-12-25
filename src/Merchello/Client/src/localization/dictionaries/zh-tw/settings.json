@@ -1795,6 +1795,8 @@
     "metricOneClickFixes": "一鍵修復",
     "safetyGuardActive": "安全防護已啟用：",
     "safetyGuardMessage": "已暫停未付款結帳發票的自動逾期機制，確保在您檢閱步驟 2 前不會取消升級前的 v1 發票。",
+    "statusUnreadableTitle": "無法讀取升級狀態：",
+    "statusUnreadableMessage": "Merchello 無法從資料庫讀取此網站是否由 v1 升級而來。為安全起見，未付款的結帳發票暫時不會自動逾期。沒有任何內容遭到變更或取消。請檢查資料庫並重新啟動網站；如果此訊息仍然存在，請查看記錄檔。",
     "previousStepAria": "上一步",
     "completeUpgrade": "完成升級",
     "completingUpgrade": "完成中..."

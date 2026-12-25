@@ -1795,6 +1795,8 @@
     "metricOneClickFixes": "Correções em 1 clique",
     "safetyGuardActive": "Proteção de segurança ativa:",
     "safetyGuardMessage": "A expiração automática de faturas de checkout não pagas está pausada para que faturas da v1 anteriores à atualização não possam ser canceladas antes de você revisar a Etapa 2.",
+    "statusUnreadableTitle": "Não é possível ler o status da atualização:",
+    "statusUnreadableMessage": "O Merchello não conseguiu ler no banco de dados se este site foi atualizado da v1. Por precaução, as faturas de checkout não pagas não expiram automaticamente por enquanto. Nada foi alterado nem cancelado. Verifique o banco de dados, reinicie o site e consulte o log se esta mensagem persistir.",
     "previousStepAria": "Etapa anterior",
     "completeUpgrade": "Concluir atualização",
     "completingUpgrade": "Concluindo..."

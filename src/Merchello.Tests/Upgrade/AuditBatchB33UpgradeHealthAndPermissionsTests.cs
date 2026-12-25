@@ -442,7 +442,7 @@ public class AuditBatchB33UpgradeHealthAndPermissionsTests : IClassFixture<Servi
             }
         }
 
-        // 4. RunMerchMigration catches inspection error, still migrates, and NEVER calls RecordFreshV2Install()
+        // 4. RunMerchMigration catches the inspection error, does not migrate (that would remove the proof of a v1 site), and NEVER calls RecordFreshV2Install()
         var throwingProvider = new Mock<IMerchelloMigrationProvider>();
         throwingProvider.SetupGet(p => p.ProviderName).Returns("Microsoft.Data.Sqlite");
         throwingProvider.Setup(p => p.GetAppliedMigrationsAsync(It.IsAny<CancellationToken>()))
@@ -463,7 +463,7 @@ public class AuditBatchB33UpgradeHealthAndPermissionsTests : IClassFixture<Servi
 
         await handler.HandleAsync(new UmbracoApplicationStartedNotification(false), CancellationToken.None);
 
-        throwingProvider.Verify(p => p.MigrateAsync(It.IsAny<CancellationToken>()), Times.Once);
+        throwingProvider.Verify(p => p.MigrateAsync(It.IsAny<CancellationToken>()), Times.Never);
         upgradeStateStore.Verify(s => s.RecordV1UpgradeDetected(It.IsAny<IReadOnlyList<string>>()), Times.Never);
         upgradeStateStore.Verify(s => s.RecordFreshV2Install(), Times.Never);
     }

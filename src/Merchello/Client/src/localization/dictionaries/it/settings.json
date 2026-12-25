@@ -1795,6 +1795,8 @@
     "metricOneClickFixes": "Correzioni in 1 clic",
     "safetyGuardActive": "Protezione di sicurezza attiva:",
     "safetyGuardMessage": "La scadenza automatica delle fatture di checkout non pagate è in pausa affinché le fatture v1 precedenti all'aggiornamento non vengano annullate prima che tu abbia esaminato il Passaggio 2.",
+    "statusUnreadableTitle": "Impossibile leggere lo stato dell'aggiornamento:",
+    "statusUnreadableMessage": "Merchello non è riuscito a leggere dal database se questo sito è stato aggiornato dalla v1. Per precauzione, per ora le fatture di checkout non pagate non scadono automaticamente. Nulla è stato modificato o annullato. Controlla il database, riavvia il sito e consulta il log se questo messaggio rimane.",
     "previousStepAria": "Passaggio precedente",
     "completeUpgrade": "Completa aggiornamento",
     "completingUpgrade": "Completamento..."

@@ -1795,6 +1795,8 @@
     "metricOneClickFixes": "一键修复",
     "safetyGuardActive": "安全保护已激活：",
     "safetyGuardMessage": "未支付结账账单的自动过期已暂停，因此在您检查第 2 步之前，升级前的 v1 账单不会被取消。",
+    "statusUnreadableTitle": "无法读取升级状态：",
+    "statusUnreadableMessage": "Merchello 无法从数据库读取此站点是否从 v1 升级而来。为安全起见，未支付的结账账单暂时不会自动过期。没有任何内容被更改或取消。请检查数据库并重启站点；如果此消息仍然存在，请查看日志。",
     "previousStepAria": "上一步",
     "completeUpgrade": "完成升级",
     "completingUpgrade": "正在完成..."

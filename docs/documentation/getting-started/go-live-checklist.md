@@ -103,6 +103,6 @@ description: Pre-launch production checklist for Merchello stores covering curre
 
     ---
 
-    Schedules and monitoring for all 29 hosted background workers.
+    Schedules and monitoring for all 30 hosted background workers.
 
 </div>

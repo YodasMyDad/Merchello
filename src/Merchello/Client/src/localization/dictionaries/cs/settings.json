@@ -1795,6 +1795,8 @@
     "metricOneClickFixes": "Opravy na 1 kliknutí",
     "safetyGuardActive": "Bezpečnostní ochrana aktivní:",
     "safetyGuardMessage": "Automatická expirace neuhrazených faktur z pokladny je pozastavena, aby nedošlo ke stornování faktur z v1 před kontrolou kroku 2.",
+    "statusUnreadableTitle": "Stav upgradu nelze načíst:",
+    "statusUnreadableMessage": "Merchello nemohlo z databáze zjistit, zda byl tento web upgradován z v1. Neuhrazené faktury z pokladny proto preventivně zatím automaticky neexpirují. Nic nebylo změněno ani stornováno. Zkontrolujte databázi, restartujte web, a pokud tato zpráva zůstane, podívejte se do protokolu.",
     "previousStepAria": "Předchozí krok",
     "completeUpgrade": "Dokončit upgrade",
     "completingUpgrade": "Dokončování..."

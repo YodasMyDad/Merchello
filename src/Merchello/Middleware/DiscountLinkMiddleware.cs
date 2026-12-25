@@ -65,8 +65,10 @@ public class DiscountLinkMiddleware(
             return;
         }
 
+        // The page itself runs outside the try block, so that an error in it is not caught here and the page does not run twice.
         try
         {
+            var isAllowed = true;
             var effectiveRateLimiter = rateLimiter ?? context.RequestServices?.GetService<IRateLimiter>();
             if (effectiveRateLimiter != null)
             {
@@ -75,15 +77,14 @@ public class DiscountLinkMiddleware(
                     $"discount-link:{clientIp}",
                     MaxRequestsPerMinute,
                     RateLimitWindow);
-                if (!limit.IsAllowed)
+                isAllowed = limit.IsAllowed;
+                if (!isAllowed)
                 {
                     logger.LogWarning("Query discount link rate limit exceeded for IP {ClientIp}.", clientIp);
-                    await next(context);
-                    return;
                 }
             }
 
-            if (pendingService.SetPendingCode(rawCode))
+            if (isAllowed && pendingService.SetPendingCode(rawCode))
             {
                 var checkoutService = context.RequestServices?.GetService<ICheckoutService>();
                 if (checkoutService != null)

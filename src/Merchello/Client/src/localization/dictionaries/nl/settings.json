@@ -1795,6 +1795,8 @@
     "metricOneClickFixes": "1-klik-oplossingen",
     "safetyGuardActive": "Veiligheidsbeveiliging actief:",
     "safetyGuardMessage": "Automatisch verlopen van onbetaalde checkout-facturen is gepauzeerd zodat v1-facturen van vóór de upgrade niet worden geannuleerd voordat je Stap 2 hebt beoordeeld.",
+    "statusUnreadableTitle": "Upgradestatus kan niet worden gelezen:",
+    "statusUnreadableMessage": "Merchello kon niet uit de database lezen of deze site is geüpgraded vanaf v1. Uit voorzorg verlopen onbetaalde checkout-facturen voorlopig niet automatisch. Er is niets gewijzigd of geannuleerd. Controleer de database, start de site opnieuw en bekijk het logboek als deze melding blijft staan.",
     "previousStepAria": "Vorige stap",
     "completeUpgrade": "Upgrade afronden",
     "completingUpgrade": "Afronden..."

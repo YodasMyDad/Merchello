@@ -1795,6 +1795,8 @@
     "metricOneClickFixes": "1-klik-rettelser",
     "safetyGuardActive": "Sikkerhedsspærre aktiv:",
     "safetyGuardMessage": "Automatisk udløb af ubetalte checkout-fakturaer er sat på pause, så v1-fakturaer fra før opgraderingen ikke annulleres, før du har gennemgået Trin 2.",
+    "statusUnreadableTitle": "Opgraderingsstatus kan ikke læses:",
+    "statusUnreadableMessage": "Merchello kunne ikke læse i databasen, om dette websted er opgraderet fra v1. For en sikkerheds skyld udløber ubetalte checkout-fakturaer ikke automatisk lige nu. Intet er ændret eller annulleret. Kontrollér databasen, genstart webstedet, og se i loggen, hvis denne meddelelse bliver stående.",
     "previousStepAria": "Forrige trin",
     "completeUpgrade": "Afslut opgradering",
     "completingUpgrade": "Afslutter..."

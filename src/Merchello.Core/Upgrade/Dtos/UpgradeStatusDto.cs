@@ -14,6 +14,12 @@ public class UpgradeStatusDto
     public DateTime? CompletedUtc { get; set; }
     public bool UpgradeDismissed { get; set; }
     public bool LegacyUnpaidInvoiceExpirationPaused { get; set; }
+
+    /// <summary>
+    /// True when the upgrade flags cannot be read from the database. Automatic expiration of unpaid invoices is then paused
+    /// as a precaution, whether or not this site was upgraded from v1.
+    /// </summary>
+    public bool IsUpgradeStateUnreadable { get; set; }
     public int BlockerCount { get; set; }
     public int WarningCount { get; set; }
     public int AutoFixableCount { get; set; }

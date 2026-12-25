@@ -1795,6 +1795,8 @@
     "metricOneClickFixes": "Tek Tıkla Düzeltmeler",
     "safetyGuardActive": "Güvenlik Koruması Etkin:",
     "safetyGuardMessage": "2. Adımı incelemeden önce yükseltme öncesi v1 faturalarının iptal edilmemesi için ödenmemiş ödeme faturalarının otomatik süre dolumu duraklatıldı.",
+    "statusUnreadableTitle": "Yükseltme durumu okunamıyor:",
+    "statusUnreadableMessage": "Merchello, bu sitenin v1'den yükseltilip yükseltilmediğini veritabanından okuyamadı. Önlem olarak, ödenmemiş ödeme faturalarının süresi şimdilik otomatik olarak dolmuyor. Hiçbir şey değiştirilmedi veya iptal edilmedi. Veritabanını kontrol edin, siteyi yeniden başlatın ve bu mesaj kalırsa günlüğe bakın.",
     "previousStepAria": "Önceki Adım",
     "completeUpgrade": "Yükseltmeyi Tamamla",
     "completingUpgrade": "Tamamlanıyor..."

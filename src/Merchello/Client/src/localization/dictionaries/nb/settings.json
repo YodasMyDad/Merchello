@@ -1795,6 +1795,8 @@
     "metricOneClickFixes": "1-klikksrettinger",
     "safetyGuardActive": "Sikkerhetsbeskyttelse aktiv:",
     "safetyGuardMessage": "Automatisk utløp av ubetalte kassefakturaer er satt på pause slik at v1-fakturaer fra før oppgraderingen ikke kan kanselleres før du har gått gjennom trinn 2.",
+    "statusUnreadableTitle": "Oppgraderingsstatus kan ikke leses:",
+    "statusUnreadableMessage": "Merchello kunne ikke lese fra databasen om dette nettstedet er oppgradert fra v1. For sikkerhets skyld utløper ikke ubetalte kassefakturaer automatisk inntil videre. Ingenting er endret eller kansellert. Kontroller databasen, start nettstedet på nytt, og se i loggen hvis denne meldingen blir stående.",
     "previousStepAria": "Forrige trinn",
     "completeUpgrade": "Fullfør oppgradering",
     "completingUpgrade": "Fullfører..."

@@ -1795,6 +1795,8 @@
     "metricOneClickFixes": "Correcciones en 1 clic",
     "safetyGuardActive": "Protección de seguridad activa:",
     "safetyGuardMessage": "La expiración automática de facturas de compra sin pagar está en pausa para que las facturas de la v1 previas a la actualización no puedan cancelarse antes de que revises el paso 2.",
+    "statusUnreadableTitle": "No se puede leer el estado de la actualización:",
+    "statusUnreadableMessage": "Merchello no pudo leer en la base de datos si este sitio se actualizó desde la v1. Como precaución, las facturas de compra sin pagar no caducan automáticamente por ahora. No se ha cambiado ni cancelado nada. Comprueba la base de datos, reinicia el sitio y consulta el registro si este mensaje persiste.",
     "previousStepAria": "Paso anterior",
     "completeUpgrade": "Completar actualización",
     "completingUpgrade": "Completando..."

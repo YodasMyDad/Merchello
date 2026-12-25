@@ -1795,6 +1795,8 @@
     "metricOneClickFixes": "Popravke u 1 klik",
     "safetyGuardActive": "Sigurnosna zaštita aktivna:",
     "safetyGuardMessage": "Automatski istek neplaćenih računa sa naplate je pauziran kako se računi iz v1 prije nadogradnje ne bi mogli otkazati prije nego što pregledate 2. korak.",
+    "statusUnreadableTitle": "Status nadogradnje se ne može pročitati:",
+    "statusUnreadableMessage": "Merchello nije mogao pročitati iz baze podataka da li je ova stranica nadograđena sa v1. Iz predostrožnosti neplaćeni računi sa naplate zasad ne ističu automatski. Ništa nije promijenjeno niti otkazano. Provjerite bazu podataka, ponovo pokrenite stranicu i pogledajte zapisnik ako ova poruka ostane.",
     "previousStepAria": "Prethodni korak",
     "completeUpgrade": "Završi nadogradnju",
     "completingUpgrade": "Završavam..."

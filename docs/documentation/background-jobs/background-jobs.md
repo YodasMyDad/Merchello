@@ -1,10 +1,10 @@
 ---
-description: Inventory, schedules, clustered scheduling-node guards, configuration defaults, and monitoring behavior for all 29 Merchello hosted BackgroundService workers gated by HostedServiceRuntimeGate.
+description: Inventory, schedules, clustered scheduling-node guards, configuration defaults, and monitoring behavior for all 30 Merchello hosted BackgroundService workers gated by HostedServiceRuntimeGate.
 ---
 
 # Background Jobs
 
-Merchello registers **29 hosted `BackgroundService` workers** in [`MerchelloBuilderExtensions.BackgroundJobs.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.BackgroundJobs.cs) (called from [`Startup.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Startup.cs)). All database-accessing workers gate execution through `HostedServiceRuntimeGate`—waiting for Umbraco `RuntimeLevel.Run` (plus an initial migration delay), restricting clustered execution to scheduling nodes (`ServerRole.Single` / `SchedulingPublisher`), skipping cycles during seed-data installation (`ISeedDataInstallationState.IsInstalling`), iterating active stores via `IStoreContext.BeginScope(...)` where store-scoped, and retrying transient SQLite lock contention.
+Merchello registers **30 hosted `BackgroundService` workers** in [`MerchelloBuilderExtensions.BackgroundJobs.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.BackgroundJobs.cs) (called from [`Startup.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Startup.cs)). All database-accessing workers gate execution through `HostedServiceRuntimeGate`—waiting for Umbraco `RuntimeLevel.Run` (plus an initial migration delay), restricting clustered execution to scheduling nodes (`ServerRole.Single` / `SchedulingPublisher`), skipping cycles during seed-data installation (`ISeedDataInstallationState.IsInstalling`), iterating active stores via `IStoreContext.BeginScope(...)` where store-scoped, and retrying transient SQLite lock contention.
 
 ## Clustered / Load-Balanced Execution Guard
 
@@ -14,10 +14,11 @@ Merchello registers **29 hosted `BackgroundService` workers** in [`MerchelloBuil
 - **Replicas (`ServerRole.Subscriber`, `ServerRole.Unknown`):** Stand by without duplicate cycles, re-checking every 10s so failover promotion activates jobs automatically without restarting.
 - **`PresenceCleanupHostedService`** runs per node because SignalR editing presence is in-memory per host instance.
 
-## Job Inventory (29 Workers)
+## Job Inventory (30 Workers)
 
 | Job | Schedule / Interval | Config Section | Responsibility |
 | --- | --- | --- | --- |
+| `StartupRecoveryJob` | Once after `15s`; only when the database migrations failed at start-up: again after `15s` to `5m`, for up to an hour | — | Repeats Merchello's start-up steps after failed database migrations, for example because the database was locked or not reachable yet. After an hour it logs a critical error and stops; solve the cause and restart the site. On a normal start it does nothing |
 | `OutboundDeliveryJob` | `DeliveryIntervalSeconds` (`10s`, min `5s`) | `Merchello:Webhooks`, `Merchello:Email` | Sends pending and retries failed emails, webhooks & UCP order events (isolated, at most 60s each per run); purges expired delivery logs hourly |
 | `FulfilmentPollingJob` | `PollingIntervalMinutes` (`15m`) | `Merchello:Fulfilment` | Polls 3PL providers for order/shipment status updates |
 | `FulfilmentRetryJob` | Fixed `1m` | `Merchello:Fulfilment` | Retries failed 3PL order submissions with configured backoff |

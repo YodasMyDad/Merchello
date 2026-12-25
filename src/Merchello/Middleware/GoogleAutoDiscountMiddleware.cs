@@ -55,22 +55,30 @@ public class GoogleAutoDiscountMiddleware(
                 context.Request.Query.TryGetValue("pv2", out var pv2Values) &&
                 !string.IsNullOrWhiteSpace(pv2Values.ToString()))
             {
-                await HandlePv2TokenAsync(context, productFeedService, autoDiscountService, storeContext, pv2Values.ToString()!);
-                return;
+                if (await TryRedirectForPv2TokenAsync(context, productFeedService, autoDiscountService, storeContext, pv2Values.ToString()!))
+                {
+                    return;
+                }
             }
-
-            // On every request, try to restore from cookie
-            RestoreFromCookie(context, storeContext);
+            else
+            {
+                RestoreFromCookie(context, storeContext);
+            }
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Error in Google auto discount middleware; continuing request pipeline.");
         }
 
+        // Outside the try: an error of the page must reach the error handler, and the page must not run a second time.
         await next(context);
     }
 
-    private async Task HandlePv2TokenAsync(
+    /// <summary>
+    /// Returns true when the token is valid: the discount is then in the cookie, and the response is a redirect to the same
+    /// page without the token. Never runs the rest of the pipeline.
+    /// </summary>
+    private async Task<bool> TryRedirectForPv2TokenAsync(
         HttpContext context,
         IProductFeedService productFeedService,
         IGoogleAutoDiscountService autoDiscountService,
@@ -92,8 +100,7 @@ public class GoogleAutoDiscountMiddleware(
                     logger.LogWarning(
                         "Google auto discount pv2 rate limit exceeded for IP {ClientIp}; skipping token validation.",
                         clientIp);
-                    await next(context);
-                    return;
+                    return false;
                 }
             }
 
@@ -101,8 +108,7 @@ public class GoogleAutoDiscountMiddleware(
             if (merchantIds.Count == 0)
             {
                 logger.LogDebug("No enabled product feeds with auto discount merchant IDs configured.");
-                await next(context);
-                return;
+                return false;
             }
 
             foreach (var merchantId in merchantIds)
@@ -137,7 +143,7 @@ public class GoogleAutoDiscountMiddleware(
                 // Redirect to same URL without pv2 parameter
                 var redirectUrl = BuildUrlWithoutPv2(context.Request);
                 context.Response.Redirect(redirectUrl, permanent: false);
-                return;
+                return true;
             }
 
             logger.LogDebug("Google auto discount JWT did not validate against any configured merchant ID.");
@@ -147,7 +153,7 @@ public class GoogleAutoDiscountMiddleware(
             logger.LogWarning(ex, "Error processing Google auto discount pv2 token; continuing request pipeline.");
         }
 
-        await next(context);
+        return false;
     }
 
     private void RestoreFromCookie(HttpContext context, IStoreContext? storeContext)

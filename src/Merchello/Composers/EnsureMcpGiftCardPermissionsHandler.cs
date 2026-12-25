@@ -10,6 +10,7 @@ using Umbraco.Cms.Core;
 using Umbraco.Cms.Core.Events;
 using Umbraco.Cms.Core.Models.Membership;
 using Umbraco.Cms.Core.Notifications;
+using Umbraco.Cms.Core.Scoping;
 using Umbraco.Cms.Core.Services;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
@@ -28,7 +29,8 @@ public sealed class EnsureMcpGiftCardPermissionsHandler(
     IOptionsMonitor<McpOptions> mcpOptions,
     IRuntimeState runtimeState,
     ILogger<EnsureMcpGiftCardPermissionsHandler> logger,
-    IMerchelloStartupState? startupState = null)
+    IMerchelloStartupState? startupState,
+    ICoreScopeProvider? coreScopeProvider)
     : INotificationAsyncHandler<UmbracoApplicationStartingNotification>,
       INotificationAsyncHandler<UmbracoApplicationStartedNotification>
 {
@@ -40,6 +42,19 @@ public sealed class EnsureMcpGiftCardPermissionsHandler(
         BackfillStateKey,
         [MerchelloPermissions.GiftCards.Manage],
         IsNeededFor);
+
+    /// <summary>Kept for code that constructs this handler. The container uses the other constructor.</summary>
+    public EnsureMcpGiftCardPermissionsHandler(
+        IUserGroupService userGroupService,
+        IKeyValueService keyValueService,
+        IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
+        IOptionsMonitor<McpOptions> mcpOptions,
+        IRuntimeState runtimeState,
+        ILogger<EnsureMcpGiftCardPermissionsHandler> logger,
+        IMerchelloStartupState? startupState = null)
+        : this(userGroupService, keyValueService, efCoreScopeProvider, mcpOptions, runtimeState, logger, startupState, null)
+    {
+    }
 
     public Task HandleAsync(UmbracoApplicationStartingNotification notification, CancellationToken cancellationToken) =>
         notification.RuntimeLevel == RuntimeLevel.Run ? ExecuteAsync(cancellationToken) : Task.CompletedTask;
@@ -87,7 +102,7 @@ public sealed class EnsureMcpGiftCardPermissionsHandler(
             return;
         }
 
-        await new MerchelloPermissionBackfillRunner(userGroupService, keyValueService, logger).RunAsync(Backfill);
+        await new MerchelloPermissionBackfillRunner(userGroupService, keyValueService, logger, coreScopeProvider).RunAsync(Backfill);
     }
 
     private async Task<bool> CanAssistantsProposeChangesAsync(CancellationToken cancellationToken)

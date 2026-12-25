@@ -1795,6 +1795,8 @@
     "metricOneClickFixes": "Remedieri cu 1 clic",
     "safetyGuardActive": "Protecție de siguranță activă:",
     "safetyGuardMessage": "Expirarea automată a facturilor neplătite la finalizarea comenzii este întreruptă, astfel încât facturile v1 dinaintea upgrade-ului să nu poată fi anulate înainte de a revizui Pasul 2.",
+    "statusUnreadableTitle": "Starea upgrade-ului nu poate fi citită:",
+    "statusUnreadableMessage": "Merchello nu a putut citi din baza de date dacă acest site a fost actualizat de la v1. Ca măsură de precauție, facturile neplătite la finalizarea comenzii nu expiră automat deocamdată. Nimic nu a fost modificat sau anulat. Verifică baza de date, repornește site-ul și consultă jurnalul dacă acest mesaj rămâne.",
     "previousStepAria": "Pasul anterior",
     "completeUpgrade": "Finalizează upgrade-ul",
     "completingUpgrade": "Se finalizează..."

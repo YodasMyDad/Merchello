@@ -6,6 +6,7 @@ using Umbraco.Cms.Core;
 using Umbraco.Cms.Core.Events;
 using Umbraco.Cms.Core.Models.Membership;
 using Umbraco.Cms.Core.Notifications;
+using Umbraco.Cms.Core.Scoping;
 using Umbraco.Cms.Core.Services;
 
 namespace Merchello.Composers;
@@ -24,7 +25,8 @@ public sealed class EnsureMerchelloPermissionsHandler(
     IKeyValueService keyValueService,
     IRuntimeState runtimeState,
     ILogger<EnsureMerchelloPermissionsHandler> logger,
-    IMerchelloStartupState? startupState = null)
+    IMerchelloStartupState? startupState,
+    ICoreScopeProvider? coreScopeProvider)
     : INotificationAsyncHandler<UmbracoApplicationStartingNotification>,
       INotificationAsyncHandler<UmbracoApplicationStartedNotification>
 {
@@ -56,6 +58,17 @@ public sealed class EnsureMerchelloPermissionsHandler(
         new("reviews", KeyValueKeyV2, V2Permissions, NeedsV2Backfill),
         new("gift card", KeyValueKeyV3, V3Permissions, NeedsV3Backfill)
     ];
+
+    /// <summary>Kept for code that constructs this handler. The container uses the other constructor.</summary>
+    public EnsureMerchelloPermissionsHandler(
+        IUserGroupService userGroupService,
+        IKeyValueService keyValueService,
+        IRuntimeState runtimeState,
+        ILogger<EnsureMerchelloPermissionsHandler> logger,
+        IMerchelloStartupState? startupState = null)
+        : this(userGroupService, keyValueService, runtimeState, logger, startupState, null)
+    {
+    }
 
     public Task HandleAsync(UmbracoApplicationStartingNotification notification, CancellationToken cancellationToken)
     {
@@ -250,5 +263,5 @@ public sealed class EnsureMerchelloPermissionsHandler(
     private Task<bool> TryBackfillAsync(IUserGroup group) =>
         CreateRunner().TryAddPermissionsAsync(group, MerchelloPermissions.All);
 
-    private MerchelloPermissionBackfillRunner CreateRunner() => new(userGroupService, keyValueService, logger);
+    private MerchelloPermissionBackfillRunner CreateRunner() => new(userGroupService, keyValueService, logger, coreScopeProvider);
 }

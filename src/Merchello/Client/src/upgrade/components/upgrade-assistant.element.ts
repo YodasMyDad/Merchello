@@ -1540,12 +1540,23 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
                 <div class="pause-callout" role="status">
                   <uui-icon name="icon-lock"></uui-icon>
                   <span>
-                    <strong>${localizeTerm(this, "merchelloUpgrade_safetyGuardActive", "Safety Guard Active:")}</strong>
-                    ${localizeTerm(
-                      this,
-                      "merchelloUpgrade_safetyGuardMessage",
-                      "Automatic unpaid checkout invoice expiration is paused so pre-upgrade v1 invoices cannot be cancelled before you review Step 2.",
-                    )}
+                    ${audit.status.isUpgradeStateUnreadable
+                      ? html`
+                          <strong>${localizeTerm(this, "merchelloUpgrade_statusUnreadableTitle", "Upgrade Status Cannot Be Read:")}</strong>
+                          ${localizeTerm(
+                            this,
+                            "merchelloUpgrade_statusUnreadableMessage",
+                            "Merchello could not read from the database whether this site was upgraded from v1. As a precaution, unpaid checkout invoices do not expire automatically for now. Nothing was changed or cancelled. Check the database, restart the site, and look at the log if this message stays.",
+                          )}
+                        `
+                      : html`
+                          <strong>${localizeTerm(this, "merchelloUpgrade_safetyGuardActive", "Safety Guard Active:")}</strong>
+                          ${localizeTerm(
+                            this,
+                            "merchelloUpgrade_safetyGuardMessage",
+                            "Automatic unpaid checkout invoice expiration is paused so pre-upgrade v1 invoices cannot be cancelled before you review Step 2.",
+                          )}
+                        `}
                   </span>
                 </div>
               `
@@ -1807,9 +1818,9 @@ export class MerchelloUpgradeAssistantElement extends UmbElementMixin(LitElement
     }
 
     .error-banner {
-      background: var(--uui-color-danger-standalone, #fff0f0);
+      background: var(--uui-color-surface-alt);
       border: 1px solid var(--uui-color-danger);
-      color: var(--uui-color-danger-emphasis, #8a0000);
+      color: var(--uui-color-text);
     }
 
     .stepper {

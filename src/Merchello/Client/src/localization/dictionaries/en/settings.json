@@ -1795,6 +1795,8 @@
     "metricOneClickFixes": "1-Click Fixes",
     "safetyGuardActive": "Safety Guard Active:",
     "safetyGuardMessage": "Automatic unpaid checkout invoice expiration is paused so pre-upgrade v1 invoices cannot be cancelled before you review Step 2.",
+    "statusUnreadableTitle": "Upgrade Status Cannot Be Read:",
+    "statusUnreadableMessage": "Merchello could not read from the database whether this site was upgraded from v1. As a precaution, unpaid checkout invoices do not expire automatically for now. Nothing was changed or cancelled. Check the database, restart the site, and look at the log if this message stays.",
     "previousStepAria": "Previous Step",
     "completeUpgrade": "Complete Upgrade",
     "completingUpgrade": "Completing..."

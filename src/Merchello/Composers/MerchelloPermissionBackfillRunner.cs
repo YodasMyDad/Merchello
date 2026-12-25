@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core.Models.Membership;
+using Umbraco.Cms.Core.Scoping;
 using Umbraco.Cms.Core.Services;
 
 namespace Merchello.Composers;
@@ -10,7 +11,8 @@ namespace Merchello.Composers;
 internal sealed class MerchelloPermissionBackfillRunner(
     IUserGroupService userGroupService,
     IKeyValueService keyValueService,
-    ILogger logger)
+    ILogger logger,
+    ICoreScopeProvider? coreScopeProvider)
 {
     /// <summary>
     /// Runs one backfill: the full sweep once, and after that only the groups whose update failed.
@@ -141,18 +143,21 @@ internal sealed class MerchelloPermissionBackfillRunner(
         }
 
         using var _ = MerchelloUserGroupPrivilegeGuardHandler.BeginTrustedStartupScope();
-        var updateAttempt = await userGroupService.UpdateAsync(
-            group,
-            Umbraco.Cms.Core.Constants.Security.SuperUserKey);
-
-        if (!updateAttempt.Success)
+        return await StartupUserGroupUpdate.RunAsync(coreScopeProvider, async () =>
         {
-            logger.LogWarning(
-                "Failed to backfill Merchello granular permissions for user group '{GroupAlias}': {Status}",
-                group.Alias,
-                updateAttempt.Status);
-        }
+            var updateAttempt = await userGroupService.UpdateAsync(
+                group,
+                Umbraco.Cms.Core.Constants.Security.SuperUserKey);
 
-        return updateAttempt.Success;
+            if (!updateAttempt.Success)
+            {
+                logger.LogWarning(
+                    "Failed to backfill Merchello granular permissions for user group '{GroupAlias}': {Status}",
+                    group.Alias,
+                    updateAttempt.Status);
+            }
+
+            return updateAttempt.Success;
+        });
     }
 }

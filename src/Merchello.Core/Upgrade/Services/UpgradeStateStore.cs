@@ -70,7 +70,6 @@ public sealed class UpgradeStateStore(
                 return;
             }
 
-            keyValueService.SetValue(DetectedKey, "true");
             keyValueService.SetValue(DetectedUtcKey, DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture));
             keyValueService.SetValue(SourceMigrationsKey, string.Join(",", sourceMigrations));
 
@@ -78,10 +77,15 @@ public sealed class UpgradeStateStore(
             {
                 keyValueService.SetValue(LegacyUnpaidInvoicesAcknowledgedKey, "false");
             }
+
+            // Last, so that a write that fails halfway is done again from the start on the next try.
+            keyValueService.SetValue(DetectedKey, "true");
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Could not persist v1-to-v2 upgrade detection flag in Umbraco key-value store.");
+            // The caller must know: without this flag nothing pauses the job that cancels old unpaid invoices.
+            logger.LogError(ex, "Could not save in Umbraco's key-value store that this site is being upgraded from Merchello v1.");
+            throw;
         }
     }
 
@@ -111,7 +115,9 @@ public sealed class UpgradeStateStore(
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Could not mark legacy unpaid invoices as acknowledged in Umbraco key-value store.");
+            // The job stays paused, so staff must not be told that it runs again.
+            logger.LogError(ex, "Could not save the decision about legacy unpaid invoices in Umbraco's key-value store. Automatic expiration of unpaid invoices stays paused.");
+            throw;
         }
     }
 
@@ -126,7 +132,8 @@ public sealed class UpgradeStateStore(
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Could not mark v1-to-v2 upgrade as completed in Umbraco key-value store.");
+            logger.LogError(ex, "Could not save in Umbraco's key-value store that the v1-to-v2 upgrade is completed.");
+            throw;
         }
     }
 
@@ -152,8 +159,10 @@ public sealed class UpgradeStateStore(
         }
         catch (Exception ex)
         {
-            logger.LogDebug(ex, "Could not read unpaid invoice expiration pause flag; defaulting to not paused.");
-            return false;
+            // An invoice that was cancelled by mistake does not come back, and a pause does no harm. The job asks again every
+            // minute, so it goes on by itself as soon as the flags can be read.
+            logger.LogWarning(ex, "Could not read from Umbraco's key-value store whether automatic expiration of unpaid invoices is paused after a v1-to-v2 upgrade. Treating it as paused until the flags can be read; no action is needed.");
+            return true;
         }
     }
 

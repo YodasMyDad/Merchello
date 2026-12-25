@@ -1795,6 +1795,8 @@
     "metricOneClickFixes": "Sửa lỗi 1 nhấp chuột",
     "safetyGuardActive": "Cơ chế bảo vệ an toàn đang bật:",
     "safetyGuardMessage": "Tính năng tự động hết hạn hóa đơn thanh toán chưa trả đang được tạm dừng để các hóa đơn v1 trước khi nâng cấp không bị hủy trước khi bạn xem xét Bước 2.",
+    "statusUnreadableTitle": "Không thể đọc trạng thái nâng cấp:",
+    "statusUnreadableMessage": "Merchello không thể đọc từ cơ sở dữ liệu liệu trang này có được nâng cấp từ v1 hay không. Để đề phòng, các hóa đơn thanh toán chưa trả tạm thời không tự động hết hạn. Không có gì bị thay đổi hoặc bị hủy. Hãy kiểm tra cơ sở dữ liệu, khởi động lại trang và xem nhật ký nếu thông báo này vẫn còn.",
     "previousStepAria": "Bước trước",
     "completeUpgrade": "Hoàn tất nâng cấp",
     "completingUpgrade": "Đang hoàn tất..."

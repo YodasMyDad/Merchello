@@ -15,6 +15,7 @@ namespace Merchello.Core.Caching.Services;
 public class CacheService : ICacheService
 {
     private const int DefaultMaxTrackedKeys = 50_000;
+    private const string LoadingSuffix = "|loading";
     private static readonly TimeSpan PruneInterval = TimeSpan.FromMinutes(1);
     private static readonly IComparer<DateTime> DescendingDateTimeComparer =
         Comparer<DateTime>.Create(static (a, b) => b.CompareTo(a));
@@ -28,6 +29,7 @@ public class CacheService : ICacheService
     private readonly Dictionary<string, HashSet<string>> _keyToTags = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, KeyTagMeta> _keyMeta = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, KeyLockEntry> _keyLocks = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string[]> _loadingKeyTags = new(StringComparer.Ordinal);
     private DateTime _lastPruneUtc = DateTime.UtcNow;
     private long _metaVersion;
     private long _tagRegistrationWrites;
@@ -65,6 +67,19 @@ public class CacheService : ICacheService
     {
         public readonly SemaphoreSlim Semaphore = new(1, 1);
         public int RefCount;
+
+        /// <summary>The latest load that was started, running or not.</summary>
+        public volatile Load? Started;
+
+        /// <summary>The latest load that gave a result. Only for the holder of the semaphore.</summary>
+        public Load? Finished;
+    }
+
+    /// <summary>One run of a factory. While it runs, this object is in the cache as a marker, see LoadAsync.</summary>
+    private sealed class Load(int number)
+    {
+        public int Number { get; } = number;
+        public object? Result { get; set; }
     }
 
     /// <inheritdoc />
@@ -89,6 +104,12 @@ public class CacheService : ICacheService
         var lockEntry = AcquireKeyLockEntry(key);
         try
         {
+            // Under constant invalidations no load is stored. So that the callers do not load one after another then, each
+            // takes the result of a load that is new enough for it: the running one if nothing was invalidated since that
+            // started, or else the next one. So a caller waits for two loads at most.
+            var started = lockEntry.Started;
+            var firstUsableLoad = started is null ? 1 : IsStillLoading(key, started) ? started.Number : started.Number + 1;
+
             await lockEntry.Semaphore.WaitAsync(cancellationToken);
             try
             {
@@ -99,14 +120,12 @@ public class CacheService : ICacheService
                     return secondHit;
                 }
 
-                var created = await factory(cancellationToken);
-                if (created is not null)
+                if (lockEntry.Finished is { Result: T shared } finished && finished.Number >= firstUsableLoad)
                 {
-                    _appCaches.RuntimeCache.Insert(key, () => created, timeout, isSliding: false);
-                    RegisterTags(key, tags, timeout, isCacheMiss: true);
+                    return shared;
                 }
 
-                return created;
+                return await LoadAsync(key, lockEntry, factory, timeout, tags as IReadOnlyCollection<string> ?? tags?.ToList(), cancellationToken);
             }
             finally
             {
@@ -119,6 +138,61 @@ public class CacheService : ICacheService
         }
     }
 
+    /// <summary>
+    /// Runs the factory and stores its result, unless the entry was invalidated in the meantime: the factory may have read
+    /// the data before the change that caused the invalidation.
+    /// <para>
+    /// A marker in the same cache shows this. Umbraco clears by the start of the key, so everything that clears the key also
+    /// clears the marker: a key, a prefix, a pattern or a message from another server. Only a clear by tag needs help, see
+    /// <see cref="RemoveTrackedTagKeysLocally"/>.
+    /// </para>
+    /// </summary>
+    private async Task<T> LoadAsync<T>(
+        string key,
+        KeyLockEntry lockEntry,
+        Func<CancellationToken, Task<T>> factory,
+        TimeSpan timeout,
+        IReadOnlyCollection<string>? tags,
+        CancellationToken cancellationToken)
+    {
+        var loadingKey = key + LoadingSuffix;
+        var load = new Load((lockEntry.Started?.Number ?? 0) + 1);
+        _loadingKeyTags[key] = tags?.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).ToArray() ?? [];
+        _appCaches.RuntimeCache.Insert(loadingKey, () => load);
+        lockEntry.Started = load;
+        try
+        {
+            var created = await factory(cancellationToken);
+            load.Result = created;
+            lockEntry.Finished = load;
+            if (created is null || !IsStillLoading(key, load))
+            {
+                return created;
+            }
+
+            _appCaches.RuntimeCache.Insert(key, () => created, timeout, isSliding: false);
+            RegisterTags(key, tags, timeout, isCacheMiss: true);
+
+            // Checked again after the insert: a clear before it did not see the entry, and a clear after it removes the entry.
+            if (!IsStillLoading(key, load))
+            {
+                RemoveKeyMappings(key);
+                _appCaches.RuntimeCache.Clear(key);
+            }
+
+            return created;
+        }
+        finally
+        {
+            _loadingKeyTags.TryRemove(key, out _);
+            _appCaches.RuntimeCache.Clear(loadingKey);
+        }
+    }
+
+    /// <summary>True while the load runs and nothing invalidated its key since it started.</summary>
+    private bool IsStillLoading(string key, Load load) =>
+        ReferenceEquals(_appCaches.RuntimeCache.Get(key + LoadingSuffix), load);
+
     /// <inheritdoc />
     public Task RemoveAsync(string key, CancellationToken cancellationToken = default)
     {
@@ -127,8 +201,8 @@ public class CacheService : ICacheService
             return Task.CompletedTask;
         }
 
-        _appCaches.RuntimeCache.ClearByKey(key);
         RemoveKeyMappings(key);
+        _appCaches.RuntimeCache.ClearByKey(key);
         TryBroadcastKeyClear(key);
         return Task.CompletedTask;
     }
@@ -210,6 +284,15 @@ public class CacheService : ICacheService
 
     private List<string> RemoveTrackedTagKeysLocally(string normalizedTag)
     {
+        // Entries that are being loaded have no tags in the index yet. Must come before the index is read.
+        foreach (var (key, loadingTags) in _loadingKeyTags)
+        {
+            if (ContainsTrimmedIgnoreCase(loadingTags, normalizedTag))
+            {
+                _appCaches.RuntimeCache.Clear(key + LoadingSuffix);
+            }
+        }
+
         List<(string Key, long? Version)> keysToRemove;
 
         lock (_tagLock)

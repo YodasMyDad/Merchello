@@ -1795,6 +1795,8 @@
     "metricOneClickFixes": "ワンクリック修正",
     "safetyGuardActive": "セーフティガード有効:",
     "safetyGuardMessage": "ステップ 2 を確認する前にアップグレード前の v1 請求書がキャンセルされないよう、未払いチェックアウト請求書の自動有効期限切れは一時停止されています。",
+    "statusUnreadableTitle": "アップグレード状態を読み取れません:",
+    "statusUnreadableMessage": "このサイトが v1 からアップグレードされたかどうかを、Merchello がデータベースから読み取れませんでした。念のため、未払いチェックアウト請求書は当面自動的に期限切れになりません。変更またはキャンセルされたものはありません。データベースを確認し、サイトを再起動してください。このメッセージが消えない場合はログを確認してください。",
     "previousStepAria": "前のステップ",
     "completeUpgrade": "アップグレードを完了",
     "completingUpgrade": "完了処理中..."

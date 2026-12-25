@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Merchello.Core.Accounting.Models;
@@ -23,10 +24,12 @@ using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Reflection;
 using Merchello.Core.Shared.Security;
+using Merchello.Core.Shared.Services;
 using Merchello.Core.Shipping.Providers.Interfaces;
 using Merchello.Core.Tax.Providers;
 using Merchello.Core.Tax.Providers.Interfaces;
 using Merchello.Core.Upgrade.Dtos;
+using Merchello.Core.Upgrade.Models;
 using Merchello.Core.Upgrade.Services.Interfaces;
 using Merchello.Core.Webhooks.Models.Enums;
 using Merchello.Core.Webhooks.Services;
@@ -73,11 +76,25 @@ public sealed class UpgradeAssistantService(
     private readonly IProviderSettingsProtector _settingsProtector =
         providerSettingsProtector ?? new PassthroughProviderSettingsProtector();
 
+    /// <summary>How long the dashboard waits for the saved flags before it says that they cannot be read.</summary>
+    internal TimeSpan StateReadLimit { get; init; } = TimeSpan.FromSeconds(5);
+
     public async Task<UpgradeStatusDto> GetStatusAsync(CancellationToken ct = default)
     {
-        var state = upgradeStateStore.GetState();
+        var (state, isJobPaused) = await ReadStateAsync(ct);
         var isFreshV2Install = !state.IsV1UpgradeDetected && state.IsFreshV2Install;
-        var isJobPaused = upgradeStateStore.IsLegacyUnpaidInvoiceExpirationPaused();
+
+        // Without an audit, because that reads the same database.
+        if (IsStateUnreadable(state, isJobPaused))
+        {
+            return new UpgradeStatusDto
+            {
+                TargetVersionLabel = GetMerchelloAssemblyVersion(),
+                LegacyUnpaidInvoiceExpirationPaused = true,
+                IsUpgradeStateUnreadable = true,
+                ShouldShowUpgradeBanner = true,
+            };
+        }
 
         // Fast path: fresh v2 installs and completed upgrades never show the wizard or banner,
         // so return status directly without scanning database tables or host views.
@@ -153,6 +170,51 @@ public sealed class UpgradeAssistantService(
         return audit.Status;
     }
 
+    /// <summary>
+    /// Only an upgrade from v1 pauses the job. So a pause without such an upgrade means that the store could not read its flags.
+    /// </summary>
+    private static bool IsStateUnreadable(UpgradeStateSnapshot state, bool isJobPaused) =>
+        isJobPaused && !state.IsV1UpgradeDetected;
+
+    /// <summary>
+    /// Umbraco's key-value service has no time limit of its own: a locked row makes it wait for the 30 seconds of the
+    /// database command. So the flags are read next to this request, and without them the answer is "cannot be read".
+    /// </summary>
+    private async Task<(UpgradeStateSnapshot State, bool IsJobPaused)> ReadStateAsync(CancellationToken ct)
+    {
+        var unreadable = (State: new UpgradeStateSnapshot(), IsJobPaused: true);
+        var limit = StateReadLimit;
+        var elapsed = Stopwatch.StartNew();
+        var result = unreadable;
+
+        // Isolated, so that the read does not join a database scope of this request.
+        var read = HostedServiceRuntimeGate.RunIsolatedAsync(
+            _ =>
+            {
+                var state = upgradeStateStore.GetState();
+                if (elapsed.Elapsed < limit)
+                {
+                    result = (state, upgradeStateStore.IsLegacyUnpaidInvoiceExpirationPaused());
+                }
+
+                return Task.CompletedTask;
+            },
+            CancellationToken.None);
+
+        try
+        {
+            await read.WaitAsync(limit, ct);
+            return result;
+        }
+        catch (TimeoutException)
+        {
+            logger.LogWarning(
+                "The saved state of the v1-to-v2 upgrade could not be read within {Seconds} seconds. The umbracoKeyValue table is probably locked.",
+                limit.TotalSeconds);
+            return unreadable;
+        }
+    }
+
     public Task<UpgradeAuditReportDto> RunAuditAsync(CancellationToken ct = default) =>
         RunAuditCoreAsync(hydrateAllLegacyUnpaidInvoices: true, ct);
 
@@ -160,7 +222,7 @@ public sealed class UpgradeAssistantService(
         bool hydrateAllLegacyUnpaidInvoices,
         CancellationToken ct)
     {
-        var state = upgradeStateStore.GetState();
+        var (state, isJobPaused) = await ReadStateAsync(ct);
         var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
         var inspection = await environmentInspector.InspectAsync(ct);
         var merchelloSettings = merchelloOptions.CurrentValue;
@@ -355,7 +417,7 @@ public sealed class UpgradeAssistantService(
         };
 
         // 3. Legacy unpaid checkout invoices summary
-        var isJobPaused = upgradeStateStore.IsLegacyUnpaidInvoiceExpirationPaused();
+        var isStateUnreadable = IsStateUnreadable(state, isJobPaused);
         var legacyUnpaidSummary = new UpgradeLegacyUnpaidInvoicesSummaryDto
         {
             Count = hydrateAllLegacyUnpaidInvoices
@@ -392,7 +454,9 @@ public sealed class UpgradeAssistantService(
         // --- Step 2: Settings, Secrets & Unpaid Invoices ---
         checks.Add(BuildAppSettingsMigrationCheck(settingsMigration));
         checks.Add(BuildPlaintextSecretsCheck(plaintextSecrets));
-        checks.Add(BuildLegacyUnpaidInvoicesCheck(legacyUnpaidSummary, state.IsV1UpgradeDetected && !state.UpgradeCompleted));
+        checks.Add(isStateUnreadable
+            ? BuildUnreadableStateCheck()
+            : BuildLegacyUnpaidInvoicesCheck(legacyUnpaidSummary, state.IsV1UpgradeDetected && !state.UpgradeCompleted));
 
         // --- Step 3: Security & Providers ---
         checks.Add(BuildDownloadTokenSecretCheck(hasDigitalProducts, merchelloSettings.DownloadTokenSecret));
@@ -421,7 +485,8 @@ public sealed class UpgradeAssistantService(
         var shouldShowBanner = !shouldShowWizard &&
                                !state.UpgradeCompleted &&
                                !isFreshV2Install &&
-                               ((state.IsV1UpgradeDetected && (blockerCount > 0 || warningCount > 0 || isJobPaused || state.UpgradeDismissed)) ||
+                               (isStateUnreadable ||
+                                (state.IsV1UpgradeDetected && (blockerCount > 0 || warningCount > 0 || isJobPaused || state.UpgradeDismissed)) ||
                                 (isPotentialLegacyUpgrade && blockerCount > 0 && !state.UpgradeDismissed));
 
         var status = new UpgradeStatusDto
@@ -435,6 +500,7 @@ public sealed class UpgradeAssistantService(
             CompletedUtc = state.CompletedUtc,
             UpgradeDismissed = state.UpgradeDismissed,
             LegacyUnpaidInvoiceExpirationPaused = isJobPaused,
+            IsUpgradeStateUnreadable = isStateUnreadable,
             BlockerCount = blockerCount,
             WarningCount = warningCount,
             AutoFixableCount = autoFixableCount,
@@ -792,7 +858,18 @@ public sealed class UpgradeAssistantService(
             }
         }
 
-        upgradeStateStore.MarkLegacyUnpaidInvoicesAcknowledged();
+        try
+        {
+            upgradeStateStore.MarkLegacyUnpaidInvoicesAcknowledged();
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "The decision about legacy unpaid invoices ('{Action}', Exempted={ExemptedCount}) was not saved.", action, exemptedCount);
+            result.AddErrorMessage(exemptedCount > 0
+                ? $"{exemptedCount} legacy unpaid invoice(s) are protected, but your decision could not be saved in the database. Automatic expiration stays paused and no invoice was cancelled. Check the database and the log, and then try again."
+                : "Your decision could not be saved in the database. Automatic expiration stays paused and no invoice was cancelled. Check the database and the log, and then try again.");
+            return result;
+        }
 
         logger.LogInformation(
             "Handled legacy unpaid checkout invoices with action '{Action}' (Exempted={ExemptedCount}); UnpaidInvoiceExpirationJob resumed.",
@@ -1138,7 +1215,17 @@ public sealed class UpgradeAssistantService(
     public async Task<CrudResult<UpgradeStatusDto>> CompleteUpgradeAsync(CancellationToken ct = default)
     {
         var result = new CrudResult<UpgradeStatusDto>();
-        upgradeStateStore.MarkUpgradeCompleted();
+        try
+        {
+            upgradeStateStore.MarkUpgradeCompleted();
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "The completion of the Merchello v1 -> v2 upgrade review was not saved.");
+            result.AddErrorMessage("The upgrade could not be marked as completed, because the database did not save it. No invoice was cancelled. Check the database and the log, and then try again.");
+            return result;
+        }
+
         logger.LogInformation("Marked Merchello v1 -> v2 upgrade review as completed.");
         result.ResultObject = await GetStatusAsync(ct);
         return result;
@@ -1367,6 +1454,23 @@ public sealed class UpgradeAssistantService(
             DocAnchor = "#3-fail-closed-security-operational-hardening",
         };
     }
+
+    private static UpgradeCheckItemDto BuildUnreadableStateCheck() => new()
+    {
+        Key = "legacy-unpaid-invoices",
+        Category = "settings",
+        Title = "Upgrade Status Cannot Be Read",
+        Description = "Merchello could not read from the database whether this site was upgraded from v1. As a precaution, automatic expiration of unpaid invoices is paused. Nothing was changed and no invoice was cancelled.",
+        Severity = "warning",
+        Status = "action_required",
+        GuidanceSteps =
+        [
+            "Check that the database is running and that the site can read it.",
+            "Restart the site if the message stays. The pause ends by itself when the status can be read again.",
+            "Look at the log for \"Could not read\" and the error with it.",
+        ],
+        DocAnchor = "#step-by-step-upgrade-checklist-v10x-v200",
+    };
 
     private static UpgradeCheckItemDto BuildLegacyUnpaidInvoicesCheck(
         UpgradeLegacyUnpaidInvoicesSummaryDto summary,

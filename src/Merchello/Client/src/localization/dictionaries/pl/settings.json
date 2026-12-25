@@ -1795,6 +1795,8 @@
     "metricOneClickFixes": "Poprawki jednym kliknięciem",
     "safetyGuardActive": "Aktywne zabezpieczenie:",
     "safetyGuardMessage": "Automatyczne wygasanie nieopłaconych faktur z kasy jest wstrzymane, aby faktury z wersji v1 sprzed aktualizacji nie zostały anulowane przed przejrzeniem Kroku 2.",
+    "statusUnreadableTitle": "Nie można odczytać stanu aktualizacji:",
+    "statusUnreadableMessage": "Merchello nie mogło odczytać z bazy danych, czy ta witryna została zaktualizowana z wersji v1. Na wszelki wypadek nieopłacone faktury z kasy na razie nie wygasają automatycznie. Nic nie zostało zmienione ani anulowane. Sprawdź bazę danych, uruchom witrynę ponownie i zajrzyj do dziennika, jeśli ten komunikat nie zniknie.",
     "previousStepAria": "Poprzedni krok",
     "completeUpgrade": "Zakończ aktualizację",
     "completingUpgrade": "Kończenie..."

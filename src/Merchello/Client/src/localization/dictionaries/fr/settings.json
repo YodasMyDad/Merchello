@@ -1795,6 +1795,8 @@
     "metricOneClickFixes": "Corrections en 1 clic",
     "safetyGuardActive": "Protection de sécurité active :",
     "safetyGuardMessage": "L'expiration automatique des factures de commande impayées est suspendue afin que les factures v1 antérieures à la mise à niveau ne puissent pas être annulées avant que vous n'ayez examiné l'étape 2.",
+    "statusUnreadableTitle": "Impossible de lire l'état de la mise à niveau :",
+    "statusUnreadableMessage": "Merchello n'a pas pu lire dans la base de données si ce site a été mis à niveau depuis la v1. Par précaution, les factures de commande impayées n'expirent pas automatiquement pour l'instant. Rien n'a été modifié ni annulé. Vérifiez la base de données, redémarrez le site et consultez le journal si ce message persiste.",
     "previousStepAria": "Étape précédente",
     "completeUpgrade": "Terminer la mise à niveau",
     "completingUpgrade": "Finalisation..."

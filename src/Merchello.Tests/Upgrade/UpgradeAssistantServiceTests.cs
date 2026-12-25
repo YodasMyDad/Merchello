@@ -51,6 +51,9 @@ public class UpgradeAssistantServiceTests : IDisposable
     private readonly Dictionary<string, string?> _keyValueBag = new(StringComparer.Ordinal);
     private readonly UpgradeStateStore _stateStore;
     private readonly FakeDataProtector _protector = new();
+    private Action? _beforeReadingAFlag;
+    private bool _canReadFlags = true;
+    private bool _canSaveFlags = true;
 
     public UpgradeAssistantServiceTests()
     {
@@ -66,11 +69,115 @@ public class UpgradeAssistantServiceTests : IDisposable
 
         var kvMock = new Mock<IKeyValueService>();
         kvMock.Setup(k => k.GetValue(It.IsAny<string>()))
-            .Returns((string key) => _keyValueBag.TryGetValue(key, out var val) ? val : null);
+            .Returns((string key) =>
+            {
+                _beforeReadingAFlag?.Invoke();
+                return !_canReadFlags
+                    ? throw new InvalidOperationException("The database cannot be read.")
+                    : _keyValueBag.GetValueOrDefault(key);
+            });
         kvMock.Setup(k => k.SetValue(It.IsAny<string>(), It.IsAny<string>()))
-            .Callback((string key, string val) => _keyValueBag[key] = val);
+            .Callback((string key, string val) => _keyValueBag[key] = _canSaveFlags
+                ? val
+                : throw new InvalidOperationException("The database is read only."));
 
         _stateStore = new UpgradeStateStore(kvMock.Object, NullLogger<UpgradeStateStore>.Instance);
+    }
+
+    [Fact]
+    public async Task GetStatusAsync_WhenTheFlagsCannotBeRead_SaysSoInsteadOfShowingNothing()
+    {
+        _canReadFlags = false;
+
+        var status = await CreateService().GetStatusAsync();
+
+        status.IsUpgradeStateUnreadable.ShouldBeTrue();
+        status.LegacyUnpaidInvoiceExpirationPaused.ShouldBeTrue();
+        status.ShouldShowUpgradeBanner.ShouldBeTrue();
+        status.ShouldShowUpgradeWizard.ShouldBeFalse();
+    }
+
+    /// <summary>A locked row does not fail at once: the database command waits for 30 seconds.</summary>
+    [Fact]
+    public async Task GetStatusAsync_WhenTheFlagsAreLocked_SaysSoWithoutWaitingForTheDatabase()
+    {
+        var unlocked = new ManualResetEventSlim();
+        _beforeReadingAFlag = unlocked.Wait;
+        var service = CreateService(stateReadLimit: TimeSpan.FromMilliseconds(100));
+
+        UpgradeStatusDto status;
+        try
+        {
+            status = await Task.Run(() => service.GetStatusAsync()).WaitAsync(TimeSpan.FromSeconds(30));
+        }
+        finally
+        {
+            unlocked.Set();
+        }
+
+        status.IsUpgradeStateUnreadable.ShouldBeTrue();
+        status.LegacyUnpaidInvoiceExpirationPaused.ShouldBeTrue();
+        status.ShouldShowUpgradeBanner.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task RunAuditAsync_WhenTheFlagsCannotBeRead_TellsStaffWhyItIsPausedAndWhatToDo()
+    {
+        await SeedSimulatedV1DataAsync();
+        _canReadFlags = false;
+
+        var report = await CreateService().RunAuditAsync();
+
+        report.Status.IsUpgradeStateUnreadable.ShouldBeTrue();
+        report.Status.ShouldShowUpgradeBanner.ShouldBeTrue();
+        var check = report.Checks.Single(x => x.Key == "legacy-unpaid-invoices");
+        check.Status.ShouldBe("action_required");
+        check.CanAutoFix.ShouldBeFalse();
+        check.Description.ShouldContain("no invoice was cancelled");
+        check.GuidanceSteps.Count.ShouldBe(3);
+    }
+
+    [Fact]
+    public async Task GetStatusAsync_WhenAPauseComesFromAV1Upgrade_IsNotReportedAsUnreadable()
+    {
+        _stateStore.RecordV1UpgradeDetected(["20260220140323_Initial"]);
+
+        var status = await CreateService().GetStatusAsync();
+
+        status.LegacyUnpaidInvoiceExpirationPaused.ShouldBeTrue();
+        status.IsUpgradeStateUnreadable.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("exempt", "are protected")]
+    [InlineData("allow-expiration", "Your decision could not be saved")]
+    public async Task HandleLegacyUnpaidInvoicesAsync_WhenTheDecisionIsNotSaved_SaysThatThePauseStays(string action, string expected)
+    {
+        _stateStore.RecordV1UpgradeDetected(["20260220140323_Initial"]);
+        await SeedSimulatedV1DataAsync();
+        _canSaveFlags = false;
+
+        var result = await CreateService().HandleLegacyUnpaidInvoicesAsync(new HandleLegacyUnpaidInvoicesDto { Action = action });
+
+        result.Success.ShouldBeFalse();
+        result.ResultObject.ShouldBeNull();
+        var message = result.Messages.ShouldHaveSingleItem().Message.ShouldNotBeNull();
+        message.ShouldContain(expected);
+        message.ShouldContain("expiration stays paused");
+        _stateStore.IsLegacyUnpaidInvoiceExpirationPaused().ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task CompleteUpgradeAsync_WhenItIsNotSaved_ReturnsAClearError()
+    {
+        _stateStore.RecordV1UpgradeDetected(["20260220140323_Initial"]);
+        _canSaveFlags = false;
+
+        var result = await CreateService().CompleteUpgradeAsync();
+
+        result.Success.ShouldBeFalse();
+        result.Messages.ShouldHaveSingleItem().Message.ShouldNotBeNull().ShouldContain("could not be marked as completed");
+        _stateStore.GetState().UpgradeCompleted.ShouldBeFalse();
     }
 
     [Fact]
@@ -514,7 +621,8 @@ public class UpgradeAssistantServiceTests : IDisposable
         Dictionary<string, string?>? configValues = null,
         UpgradeEnvironmentInspection? inspection = null,
         Action? onCreateScope = null,
-        Action? onInspect = null)
+        Action? onInspect = null,
+        TimeSpan? stateReadLimit = null)
     {
         var effectiveSettings = merchelloSettings ?? new MerchelloSettings();
         var checkoutSettings = new CheckoutSettings { UnpaidInvoiceExpirationHours = 24 };
@@ -582,7 +690,10 @@ public class UpgradeAssistantServiceTests : IDisposable
             checkoutMonitor.Object,
             configuration,
             NullLogger<UpgradeAssistantService>.Instance,
-            _protector);
+            _protector)
+        {
+            StateReadLimit = stateReadLimit ?? TimeSpan.FromSeconds(30)
+        };
     }
 
     public void Dispose()

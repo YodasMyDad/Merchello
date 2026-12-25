@@ -1795,6 +1795,8 @@
     "metricOneClickFixes": "Atgyweiriadau 1-Clic",
     "safetyGuardActive": "Gwarchodwr Diogelwch yn Weithredol:",
     "safetyGuardMessage": "Mae darfod awtomatig ar gyfer anfonebau desg dalu heb eu talu wedi'i oedi fel na ellir canslo anfonebau v1 cyn-uwchraddio cyn i chi adolygu Cam 2.",
+    "statusUnreadableTitle": "Ni ellir darllen statws yr uwchraddio:",
+    "statusUnreadableMessage": "Ni allai Merchello ddarllen o'r gronfa ddata a gafodd y wefan hon ei huwchraddio o v1. Fel rhagofal, nid yw anfonebau desg dalu heb eu talu yn darfod yn awtomatig am y tro. Ni chafodd dim ei newid na'i ganslo. Gwiriwch y gronfa ddata, ailgychwynnwch y wefan, ac edrychwch ar y log os yw'r neges hon yn aros.",
     "previousStepAria": "Cam Blaenorol",
     "completeUpgrade": "Cwblhau Uwchraddio",
     "completingUpgrade": "Yn cwblhau..."

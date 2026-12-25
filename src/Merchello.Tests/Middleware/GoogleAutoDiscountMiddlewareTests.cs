@@ -2,6 +2,8 @@ using System.Text.Json;
 using Merchello.Core.ProductFeeds.Dtos;
 using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.ProductFeeds.Services.Interfaces;
+using Merchello.Core.Shared.RateLimiting.Interfaces;
+using Merchello.Core.Shared.RateLimiting.Models;
 using Merchello.Middleware;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
@@ -170,6 +172,75 @@ public class GoogleAutoDiscountMiddlewareTests
         restored.ShouldNotBeNull();
         restored!.OfferId.ShouldBe("product-1");
         restored.DiscountPercentage.ShouldBe(10);
+    }
+
+    [Theory]
+    [InlineData("no merchant IDs")]
+    [InlineData("invalid token")]
+    [InlineData("rate limited")]
+    [InlineData("failing service")]
+    public async Task HandlePv2Token_WhenThePageThrows_RunsThePageOnceAndPassesTheErrorOn(string situation)
+    {
+        IRateLimiter? rateLimiter = null;
+        if (situation == "failing service")
+        {
+            _productFeedService
+                .Setup(x => x.GetAutoDiscountMerchantIdsAsync(It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new TimeoutException("database"));
+        }
+        else
+        {
+            _productFeedService
+                .Setup(x => x.GetAutoDiscountMerchantIdsAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(situation == "no merchant IDs" ? [] : ["merchant-1"]);
+        }
+
+        if (situation == "rate limited")
+        {
+            var limiter = new Mock<IRateLimiter>();
+            limiter
+                .Setup(x => x.TryAcquire(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<TimeSpan>()))
+                .Returns(RateLimitResult.RateLimited(6, 5, TimeSpan.FromSeconds(30)));
+            rateLimiter = limiter.Object;
+        }
+
+        var pageRuns = 0;
+        var middleware = new GoogleAutoDiscountMiddleware(
+            _ =>
+            {
+                pageRuns++;
+                throw new InvalidOperationException("The page failed");
+            },
+            _dataProtectionProvider,
+            Mock.Of<ILogger<GoogleAutoDiscountMiddleware>>(),
+            rateLimiter: rateLimiter);
+
+        var error = await Should.ThrowAsync<InvalidOperationException>(() => middleware.InvokeAsync(
+            CreateGetContext("/?pv2=some-token"),
+            _productFeedService.Object,
+            _autoDiscountService.Object));
+
+        error.Message.ShouldBe("The page failed");
+        pageRuns.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task HandlePv2Token_ValidToken_RedirectsWithoutRunningThePage()
+    {
+        SetupValidation(CreateValidResult(DateTime.UtcNow.AddHours(2)));
+        var pageRuns = 0;
+        var middleware = CreateMiddleware(_ =>
+        {
+            pageRuns++;
+            return Task.CompletedTask;
+        });
+        var context = CreateGetContext("/mug?pv2=valid-token&colour=red");
+
+        await middleware.InvokeAsync(context, _productFeedService.Object, _autoDiscountService.Object);
+
+        pageRuns.ShouldBe(0);
+        context.Response.StatusCode.ShouldBe(StatusCodes.Status302Found);
+        context.Response.Headers.Location.ToString().ShouldNotContain("pv2");
     }
 
     private void SetupValidation(GoogleAutoDiscountResult result)

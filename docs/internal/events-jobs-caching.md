@@ -101,19 +101,20 @@ Many requests write this table at once, and SQL Server scans it while it is smal
 - **Order:** an event waits for earlier events of the same order. `DateCreated` is the position of the event: it is set under a lock (`sp_getapplock` per invoice on SQL Server) that payments and order changes do not wait for, and is always later than the last one, whatever the clocks of the servers say. The handler takes the position before it reads the order; when another event was stored since, it reads the order again, so the last event always has the newest state. After 3 failed attempts an event gives way to a later event, also when that one is stored only then. An event is dropped when a later one was already accepted. Retries follow `Webhooks:RetryDelaysSeconds`/`MaxRetries`; a `4xx` other than `408`/`429` ends it at once.
 - **Not stored:** a lock is waited for at most 5 seconds. An event that cannot be stored is logged as an error and kept in memory (invoice and event type, 1,000 at most, for one day). The job on that server stores it from the order as it is then. It is lost when the application stops first; a server that does not run the job keeps it but cannot store it.
 
-## 3. Background Jobs (29 Workers in `MerchelloBuilderExtensions.BackgroundJobs.cs`)
+## 3. Background Jobs (30 Workers in `MerchelloBuilderExtensions.BackgroundJobs.cs`)
 
 All DB workers follow [ef-core-and-migrations.md](ef-core-and-migrations.md) (`HostedServiceRuntimeGate`, `ISeedDataInstallationState.IsInstalling`, scheduling-node guards, `IStoreContext.BeginScope`).
 
 | Job | Area | Responsibility |
 | --- | --- | --- |
+| `StartupRecoveryJob` | `Data` | Repeats the start-up steps for up to an hour when the migrations failed in both start-up passes; on a normal start it stops after one look at `IMerchelloStartupState`. Its attempts do not hold requests back |
 | `ExchangeRateRefreshJob` | `ExchangeRates` | Refreshes exchange rates; publishes refreshed/failed notifications |
 | `DiscountStatusJob` | `Discounts` | Transitions `Scheduled → Active → Expired` discounts |
 | `UpsellStatusJob` | `Upsells` | Transitions upsell rules, releases orders held by an expired post-purchase window (never other holds), adds settled pending post-purchase items, prunes old `UpsellEvent`s |
 | `OutboundDeliveryJob` | `Webhooks` | Sends waiting and retries failed emails, webhooks & UCP events (isolated, 60s each per run); hourly purges expired logs and removes secrets from finished emails of earlier versions (bodies, and gift card codes and links in subjects) |
 | `UcpSigningKeyRotationJob` | `Protocols` | Rotates UCP ES256 keys and prunes expired protocol sessions/idempotency records |
 | `InvoiceReminderJob` | `Accounting` | Sends due-soon (`InvoiceReminder`) and overdue (`InvoiceOverdue`) notifications |
-| `UnpaidInvoiceExpirationJob` | `Accounting` | Expires stale unpaid checkout ghost invoices (`UnpaidInvoiceExpirationHours`, 24h) under `InvoicePaymentLocks`, reverses abandoned split-tender gift cards, skips pending async payments within 14d TTL, & releases stock/coupons |
+| `UnpaidInvoiceExpirationJob` | `Accounting` | Expires stale unpaid checkout ghost invoices (`UnpaidInvoiceExpirationHours`, 24h) under `InvoicePaymentLocks`, reverses abandoned split-tender gift cards, skips pending async payments within 14d TTL, & releases stock/coupons. Paused after a v1 upgrade until staff decide, and also while the pause flags cannot be read |
 | `AbandonedCheckoutDetectionJob` | `Checkout` | Marks abandoned carts, drives 3-stage recovery emails, expires old recoveries |
 | `BasketCleanupJob` | `Checkout` | Purges stale anonymous baskets (`AnonymousBasketRetentionDays`, 30d) without active checkouts/unpaid invoices |
 | `CustomUploadCleanupJob` | `Checkout` | Purges orphaned custom line-item uploads under `App_Data/Merchello/CustomUploads` |
@@ -135,6 +136,8 @@ All DB workers follow [ef-core-and-migrations.md](ef-core-and-migrations.md) (`H
 
 ### Distributed Caching (`ICacheService` + `MerchelloCacheRefresher`)
 Wraps Umbraco `AppCaches` with async per-key semaphore stampede coalescing, bounded TTL-aware tag tracking (`MaxTrackedKeys = 50_000`, lock-free zero-allocation fast path on already-tracked hits), and distributed invalidation via `MerchelloCacheRefresher.ClearByTagPatterns(...)` (clears both global `^merchello:{domain}` and multi-store `^merchello:s:{storeId:N}:{domain}`). Keep `ResolvePrefixForTag` aligned when a tag differs from its prefix (`merchello-exchange-rates`, `shipping-quotes`, `merchello:tax`, `protocols`, `StoreDirectory`, `Markets`, `PriceLists`, `Translations`, `Catalog`, `Search`, `Redirects`, `Sitemap`). `MerchelloProviderCacheInvalidationHandler` refreshes `SearchProviderManager` ONLY on `ClearAll`, `"providers"`, or `"search-providers"` (never on `CacheTags.Search`, which fires on every product index update). `StoreDirectory`, `Translations`, and `StoreSettings` invalidations also clear `merchello:s:*:sitemap:` / `merchello:sitemap:`. `StoreDirectory` invalidation also clears `merchello:s:*:catalog:allowed-products` and `merchello:s:*:warehouses:allowed-warehouses`. `ClearAll` clears `^merchello:` and `^shipping-quote:`.
+
+**Invalidation during a load:** `CacheService` puts a marker at `{key}|loading` while a factory runs and stores the result only if the marker is still there. Clears by key, prefix, pattern or from another server remove the marker because they match the start of the key; a clear by tag removes the markers of loads with that tag. A factory that invalidates its own key is therefore not cached that time. When clears come faster than a load takes (a catalogue import), nothing is stored; waiting callers then share a load that is new enough for each of them (the running one if nothing was cleared since it started, or else the next one), so there is one load at a time and nobody waits for more than two.
 
 **Key prefixes (`Constants.CacheKeys` & `StoreCacheKeyHelper.BuildKey`):**
 - `merchello:s:{storeId:N}:{domain}:{key}` (keeps `merchello:` first for distributed clearing)

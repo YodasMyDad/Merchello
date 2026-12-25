@@ -1795,6 +1795,8 @@
     "metricOneClickFixes": "1-Klick-Korrekturen",
     "safetyGuardActive": "Schutzmechanismus aktiv:",
     "safetyGuardMessage": "Der automatische Ablauf unbezahlter Checkout-Rechnungen ist pausiert, damit v1-Rechnungen aus der Zeit vor dem Upgrade nicht storniert werden, bevor Sie Schritt 2 überprüft haben.",
+    "statusUnreadableTitle": "Upgrade-Status kann nicht gelesen werden:",
+    "statusUnreadableMessage": "Merchello konnte nicht aus der Datenbank lesen, ob diese Website von v1 aktualisiert wurde. Zur Sicherheit laufen unbezahlte Checkout-Rechnungen vorerst nicht automatisch ab. Es wurde nichts geändert oder storniert. Prüfen Sie die Datenbank, starten Sie die Website neu und sehen Sie im Protokoll nach, wenn diese Meldung bestehen bleibt.",
     "previousStepAria": "Vorheriger Schritt",
     "completeUpgrade": "Upgrade abschließen",
     "completingUpgrade": "Wird abgeschlossen..."

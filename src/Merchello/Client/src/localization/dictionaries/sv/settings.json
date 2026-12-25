@@ -1795,6 +1795,8 @@
     "metricOneClickFixes": "1-klicksåtgärder",
     "safetyGuardActive": "Säkerhetsskydd aktivt:",
     "safetyGuardMessage": "Automatisk utgång av obetalda kassafakturor är pausad så att v1-fakturor från före uppgraderingen inte kan makuleras innan du har granskat steg 2.",
+    "statusUnreadableTitle": "Uppgraderingsstatus kan inte läsas:",
+    "statusUnreadableMessage": "Merchello kunde inte läsa i databasen om den här webbplatsen har uppgraderats från v1. För säkerhets skull går obetalda kassafakturor tills vidare inte ut automatiskt. Inget har ändrats eller makulerats. Kontrollera databasen, starta om webbplatsen och titta i loggen om meddelandet ligger kvar.",
     "previousStepAria": "Föregående steg",
     "completeUpgrade": "Slutför uppgradering",
     "completingUpgrade": "Slutför..."
