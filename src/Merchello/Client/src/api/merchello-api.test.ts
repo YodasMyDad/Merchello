@@ -1020,6 +1020,9 @@ describe("merchello api client", () => {
             if (lower === "content-disposition") {
               return "attachment; filename=\"fallback.pdf\"; filename*=UTF-8''statement%202026.pdf";
             }
+            if (lower === "x-merchello-statement-omitted-invoices") {
+              return "2";
+            }
             return null;
           },
         } as Headers,
@@ -1041,6 +1044,7 @@ describe("merchello api client", () => {
     expect(okResult.error).toBeUndefined();
     expect(okResult.filename).toBe("statement 2026.pdf");
     expect(okResult.blob).toBe(pdfBlob);
+    expect(okResult.omittedInvoiceCount).toBe(2);
 
     const htmlResult = await MerchelloApi.downloadCustomerStatement("cust-1");
     expect(htmlResult.blob).toBeUndefined();

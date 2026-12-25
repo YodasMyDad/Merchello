@@ -5,6 +5,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Authorization.Models;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Authorization.Services.Parameters;
+using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.ExchangeRates.Helpers;
@@ -59,7 +60,8 @@ public class ReturnService(
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IPaymentProviderManager? paymentProviderManager = null,
     IExchangeRateCache? exchangeRateCache = null,
-    ITaxService? taxService = null) : IReturnService
+    ITaxService? taxService = null,
+    ICustomerOrderVisibilityService? orderVisibilityService = null) : IReturnService
 #pragma warning restore CS9113
 {
     private static readonly ConcurrentDictionary<Guid, RefCountedSemaphore> ReturnLocks = new();
@@ -72,6 +74,13 @@ public class ReturnService(
     private static readonly TimeSpan SendAgainWindow = TimeSpan.FromMinutes(55);
 
     public string GenerateRmaNumber() => returnFactory.GenerateRmaNumber();
+
+    /// <summary>
+    /// False when the customer's account may belong to somebody who registered the buyer's address. Store credit then
+    /// goes by address only, never to the account.
+    /// </summary>
+    private async Task<bool> IsBuyersAccountAsync(Invoice? invoice, CancellationToken cancellationToken) =>
+        invoice == null || orderVisibilityService == null || !await orderVisibilityService.IsHiddenAsync(invoice, cancellationToken);
 
     public async Task<CrudResult<Return>> CreateReturnRequestAsync(
         CreateReturnRequestParameters parameters,
@@ -1769,6 +1778,7 @@ public class ReturnService(
                 {
                     var txRef = $"return-credit-{existing.Id:N}";
                     Guid? existingCardId = parameters.GiftCardId;
+                    var isBuyersAccount = await IsBuyersAccountAsync(invoice, cancellationToken);
 
                     if (existingCardId.HasValue)
                     {
@@ -1798,7 +1808,7 @@ public class ReturnService(
                         }
 
                         var belongsToCustomer =
-                            cardCheck.IssuedToCustomerId == existing.CustomerId ||
+                            (isBuyersAccount && cardCheck.IssuedToCustomerId == existing.CustomerId) ||
                             (!cardCheck.IssuedToCustomerId.HasValue &&
                              !string.IsNullOrWhiteSpace(invoice.BillingAddress.Email) &&
                              string.Equals(cardCheck.RecipientEmail, invoice.BillingAddress.Email, StringComparison.OrdinalIgnoreCase));
@@ -1823,7 +1833,7 @@ public class ReturnService(
                                 c.Status is GiftCardStatus.Active or GiftCardStatus.Depleted &&
                                 string.Equals(c.CurrencyCode, currencyCode, StringComparison.OrdinalIgnoreCase) &&
                                 (!c.ExpirationDate.HasValue || c.ExpirationDate.Value > DateTime.UtcNow) &&
-                                (c.IssuedToCustomerId == existing.CustomerId ||
+                                ((isBuyersAccount && c.IssuedToCustomerId == existing.CustomerId) ||
                                  (!c.IssuedToCustomerId.HasValue &&
                                   !string.IsNullOrWhiteSpace(invoice.BillingAddress?.Email) &&
                                   string.Equals(c.RecipientEmail, invoice.BillingAddress.Email, StringComparison.OrdinalIgnoreCase))))
@@ -1867,7 +1877,7 @@ public class ReturnService(
                                 IsReloadable = true,
                                 ActivateImmediately = true,
                                 CodePrefix = "SC-",
-                                IssuedToCustomerId = existing.CustomerId,
+                                IssuedToCustomerId = isBuyersAccount ? existing.CustomerId : null,
                                 RecipientEmail = invoice.BillingAddress.Email,
                                 RecipientName = invoice.BillingAddress.Name,
                                 PersonalMessage = $"Store credit for return {existing.RmaNumber}",
@@ -2670,6 +2680,11 @@ public class ReturnService(
                 query = query.Where(r => r.CustomerId == parameters.CustomerId.Value);
             }
 
+            if (parameters.ExcludedInvoiceIds is { Count: > 0 } excludedInvoiceIds)
+            {
+                query = query.Where(r => !excludedInvoiceIds.Contains(r.InvoiceId));
+            }
+
             if (parameters.DateFrom.HasValue)
             {
                 query = query.Where(r => r.DateRequested >= parameters.DateFrom.Value);
@@ -2991,13 +3006,14 @@ public class ReturnService(
                     ret.CustomerId,
                     ret.Invoice?.BillingAddress?.Email,
                     cancellationToken);
+                var isBuyersAccount = await IsBuyersAccountAsync(ret.Invoice, cancellationToken);
 
                 customerStoreCreditCards = customerCards
                     .Where(c =>
                         c.Status is GiftCardStatus.Active or GiftCardStatus.Depleted &&
                         string.Equals(c.CurrencyCode, ret.CurrencyCode, StringComparison.OrdinalIgnoreCase) &&
                         (!c.ExpirationDate.HasValue || c.ExpirationDate.Value > DateTime.UtcNow) &&
-                        (c.IssuedToCustomerId == ret.CustomerId ||
+                        ((isBuyersAccount && c.IssuedToCustomerId == ret.CustomerId) ||
                          (!c.IssuedToCustomerId.HasValue &&
                           !string.IsNullOrWhiteSpace(ret.Invoice?.BillingAddress?.Email) &&
                           string.Equals(c.RecipientEmail, ret.Invoice.BillingAddress.Email, StringComparison.OrdinalIgnoreCase))))

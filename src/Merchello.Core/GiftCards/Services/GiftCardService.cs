@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using Merchello.Core.Accounting.Services;
+using Merchello.Core.Customers.Services;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.GiftCards.Extensions;
@@ -1423,10 +1424,8 @@ public partial class GiftCardService(
                 .ToListAsync(cancellationToken));
         scope.Complete();
 
-        // SQL Server compares text by its collation, where straße is strasse. That can be the address of somebody else.
         return cards
-            .Where(g => g.IssuedToCustomerId == customerId ||
-                        string.Equals(g.RecipientEmail?.Trim(), normalizedEmail, StringComparison.OrdinalIgnoreCase))
+            .Where(g => g.IssuedToCustomerId == customerId || EmailAddressMatch.IsSame(g.RecipientEmail, normalizedEmail))
             .ToList();
     }
 

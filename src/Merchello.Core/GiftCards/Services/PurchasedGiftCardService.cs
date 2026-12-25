@@ -1,4 +1,6 @@
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Customers.Services;
+using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.GiftCards.Models;
 using Merchello.Core.GiftCards.Services.Interfaces;
@@ -31,7 +33,8 @@ public class PurchasedGiftCardService(
     IGiftCardService giftCardService,
     ILogger<PurchasedGiftCardService> logger,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : IPurchasedGiftCardService
+    IMerchelloMultiStoreService? multiStoreService = null,
+    ICustomerOrderVisibilityService? orderVisibilityService = null) : IPurchasedGiftCardService
 {
     private const string NoLongerWaitingMessage = "This gift card was issued already, or its order or payment changed.";
 
@@ -194,6 +197,9 @@ public class PurchasedGiftCardService(
 
         var billingEmail = invoice.BillingAddress?.Email;
         var recipientEmail = ExtractString(line.ExtendedData, Constants.ExtendedDataKeys.GiftCardRecipientEmail) ?? billingEmail;
+
+        // The account may belong to somebody who registered the buyer's address. The card then goes by address only.
+        var isAccountOfBuyer = orderVisibilityService == null || !await orderVisibilityService.IsHiddenAsync(invoice, cancellationToken);
         CrudResult<GiftCard> result;
         try
         {
@@ -204,7 +210,7 @@ public class PurchasedGiftCardService(
                 CardType = GiftCardType.Digital,
                 ActivateImmediately = true,
                 PurchasedByCustomerId = invoice.CustomerId,
-                IssuedToCustomerId = string.Equals(recipientEmail, billingEmail, StringComparison.OrdinalIgnoreCase)
+                IssuedToCustomerId = isAccountOfBuyer && EmailAddressMatch.IsSame(recipientEmail, billingEmail)
                     ? invoice.CustomerId
                     : null,
                 RecipientEmail = recipientEmail,

@@ -1,5 +1,6 @@
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers;
@@ -37,7 +38,8 @@ public class PaymentWebhookController(
     ISubscriptionService? subscriptionService = null,
     ISavedPaymentMethodService? savedPaymentMethodService = null,
     IGiftCardService? giftCardService = null,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : ControllerBase
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    ICustomerOrderVisibilityService? orderVisibilityService = null) : ControllerBase
 {
 
     private const long MaxWebhookPayloadBytes = 2 * 1024 * 1024;
@@ -586,7 +588,10 @@ public class PaymentWebhookController(
                                 !string.IsNullOrWhiteSpace(vaultedDetails.ProviderMethodId))
                             {
                                 var invoiceForVault = preloadedInvoice ?? await invoiceService.GetInvoiceAsync(targetInvoiceId.Value, postSettlementCt);
-                                if (invoiceForVault != null && invoiceForVault.CustomerId != Guid.Empty)
+                                // Never put a card in an account that only matches the order by an unconfirmed address.
+                                if (invoiceForVault != null &&
+                                    invoiceForVault.CustomerId != Guid.Empty &&
+                                    (orderVisibilityService == null || !await orderVisibilityService.IsHiddenAsync(invoiceForVault, postSettlementCt)))
                                 {
                                     var saveVaultResult = await savedPaymentMethodService!.SaveFromCheckoutAsync(
                                         new SavePaymentMethodFromCheckoutParameters

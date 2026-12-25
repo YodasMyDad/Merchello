@@ -583,6 +583,7 @@
     "toLabel": "Bis",
     "startDateLabel": "Startdatum",
     "endDateLabel": "Enddatum",
+    "statementOmittedInvoices": "Der Kontoauszug wurde heruntergeladen. Nicht enthaltene Rechnungen: %0%. Sie wurden mit einer E-Mail-Adresse bestellt, die nicht die dieses Kunden ist, und können daher jemand anderem gehören.",
     "statementAgeingInfo": "Der Kontoauszug enthält eine Fälligkeitsübersicht mit aktuellen und überfälligen Beträgen.",
     "statementAgeingInfoWithCurrency": "Der Kontoauszug enthält eine Fälligkeitsübersicht mit aktuellen und überfälligen Beträgen in %0% (oder in der Shop-Währung bei Konten mit gemischten Währungen).",
     "downloadStatementLabel": "Kontoauszug herunterladen",

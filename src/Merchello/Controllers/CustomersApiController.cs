@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -44,6 +45,8 @@ public class CustomersApiController(
     IMerchelloPermissionEvaluator? permissionEvaluator = null,
     IAuthorizationHelper? authorizationHelper = null) : MerchelloApiControllerBase
 {
+    private const string StatementOmittedInvoicesHeader = "X-Merchello-Statement-Omitted-Invoices";
+
     private static readonly JsonSerializerOptions DsarJsonOptions = new()
     {
         WriteIndented = true,
@@ -713,7 +716,8 @@ public class CustomersApiController(
     }
 
     /// <summary>
-    /// Generate a PDF statement for a customer
+    /// Generate a PDF statement for a customer. The header X-Merchello-Statement-Omitted-Invoices says how many invoices
+    /// are not on it because they were placed with an email address that is not the customer's.
     /// </summary>
     [HttpGet("customers/{id:guid}/statement")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersExport)]
@@ -750,7 +754,11 @@ public class CustomersApiController(
             CompanyAddress = effectiveStore.Address
         };
 
-        var pdf = await statementService.GenerateStatementPdfAsync(parameters, ct);
+        var statement = await statementService.GenerateStatementAsync(parameters, ct);
+        if (statement.OmittedInvoiceCount > 0)
+        {
+            Response.Headers[StatementOmittedInvoicesHeader] = statement.OmittedInvoiceCount.ToString(CultureInfo.InvariantCulture);
+        }
 
         var nameParts = new[] { customer.FirstName?.Trim(), customer.LastName?.Trim() }
             .Where(p => !string.IsNullOrWhiteSpace(p))
@@ -766,7 +774,7 @@ public class CustomersApiController(
         }
         var fileName = $"Statement-{safeCustomerName}-{DateTime.UtcNow:yyyy-MM-dd}.pdf";
 
-        return File(pdf, "application/pdf", fileName);
+        return File(statement.Pdf, "application/pdf", fileName);
     }
 
     /// <summary>

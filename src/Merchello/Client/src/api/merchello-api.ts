@@ -2213,7 +2213,7 @@ export const MerchelloApi = {
     customerId: string,
     periodStart?: string,
     periodEnd?: string
-  ): Promise<{ blob?: Blob; filename?: string; error?: Error }> => {
+  ): Promise<{ blob?: Blob; filename?: string; omittedInvoiceCount?: number; error?: Error }> => {
     try {
       const headers = await getHeaders();
       const requestHeaders = { ...(headers as Record<string, string>) };
@@ -2247,8 +2247,9 @@ export const MerchelloApi = {
         response.headers.get('content-disposition'),
         'statement.pdf'
       );
+      const omittedInvoiceCount = Number(response.headers.get('x-merchello-statement-omitted-invoices')) || 0;
 
-      return { blob, filename };
+      return { blob, filename, omittedInvoiceCount };
     } catch (error) {
       return { error: error instanceof Error ? error : new Error(String(error)) };
     }

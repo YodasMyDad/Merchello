@@ -3,6 +3,7 @@ using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
+using Merchello.Core.Customers.Services;
 using Merchello.Core.Data;
 using Merchello.Core.ExchangeRates.Helpers;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
@@ -92,6 +93,10 @@ public class StatementService(
         {
             throw new InvalidOperationException($"Customer {parameters.CustomerId} not found.");
         }
+
+        // Orders that were placed with another address than the customer's may be somebody else's
+        var omittedInvoices = invoices.Where(OrderPlacedWithoutAccount.IsPlacedWithOtherAddress).ToList();
+        invoices = invoices.Except(omittedInvoices).ToList();
 
         var distinctCurrencies = invoices
             .Select(i => i.CurrencyCode)
@@ -348,18 +353,27 @@ public class StatementService(
             CurrencyCode = currencyCode,
             PaymentTermsDays = customer.PaymentTermsDays,
             CreditLimit = customer.CreditLimit,
-            CreditLimitCurrencyCode = effectiveStoreCurrency
+            CreditLimitCurrencyCode = effectiveStoreCurrency,
+            OmittedInvoiceCount = omittedInvoices.Count(i => i.DateCreated <= periodEnd)
         };
     }
 
     /// <inheritdoc />
     public async Task<byte[]> GenerateStatementPdfAsync(
         GenerateStatementParameters parameters,
+        CancellationToken ct = default) =>
+        (await GenerateStatementAsync(parameters, ct)).Pdf;
+
+    /// <inheritdoc />
+    public async Task<CustomerStatementPdf> GenerateStatementAsync(
+        GenerateStatementParameters parameters,
         CancellationToken ct = default)
     {
         var statement = await GetStatementDataAsync(parameters, ct);
         var effectiveStore = await GetEffectiveStoreSettingsAsync(ct);
-        return GeneratePdf(statement, parameters.CompanyName, parameters.CompanyAddress, effectiveStore);
+        return new CustomerStatementPdf(
+            GeneratePdf(statement, parameters.CompanyName, parameters.CompanyAddress, effectiveStore),
+            statement.OmittedInvoiceCount);
     }
 
     private byte[] GeneratePdf(
@@ -871,7 +885,7 @@ public class StatementService(
 
             var outstandingInvoices = new List<OrderListItemDto>();
 
-            foreach (var invoice in invoices)
+            foreach (var invoice in invoices.Where(i => !OrderPlacedWithoutAccount.IsPlacedWithOtherAddress(i)))
             {
                 var invoiceStoreCurrency = ResolveInvoiceStoreCurrency(invoice, effectiveStoreCurrency);
                 var paymentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
@@ -946,7 +960,8 @@ public class StatementService(
                     .Where(i => ids.Contains(i.CustomerId) && !i.IsDeleted && !i.IsCancelled)
                     .ToListAsync(cancellationToken);
 
-                return (loadedCustomers, loadedInvoices);
+                // Somebody else's order must not use up the customer's credit
+                return (loadedCustomers, loadedInvoices.Where(i => !OrderPlacedWithoutAccount.IsPlacedWithOtherAddress(i)).ToList());
             });
             scope.Complete();
         }

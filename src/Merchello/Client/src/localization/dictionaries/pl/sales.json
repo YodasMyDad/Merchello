@@ -583,6 +583,7 @@
     "toLabel": "Do",
     "startDateLabel": "Data początkowa",
     "endDateLabel": "Data końcowa",
+    "statementOmittedInvoices": "Zestawienie zostało pobrane. Faktury, których w nim nie ma: %0%. Złożono je z adresem e-mail, który nie należy do tego klienta, więc mogą należeć do kogoś innego.",
     "statementAgeingInfo": "Zestawienie zawiera podsumowanie wiekowania należności z podziałem na kwoty bieżące i przeterminowane.",
     "statementAgeingInfoWithCurrency": "Zestawienie zawiera podsumowanie wiekowania należności z podziałem na kwoty bieżące i przeterminowane w walucie %0% (lub w walucie sklepu dla kont wielowalutowych).",
     "downloadStatementLabel": "Pobierz zestawienie",

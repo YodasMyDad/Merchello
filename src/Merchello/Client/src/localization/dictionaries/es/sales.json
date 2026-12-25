@@ -583,6 +583,7 @@
     "toLabel": "Hasta",
     "startDateLabel": "Fecha de inicio",
     "endDateLabel": "Fecha de fin",
+    "statementOmittedInvoices": "El extracto se ha descargado. Facturas que no figuran en él: %0%. Se realizaron con una dirección de correo electrónico que no es la de este cliente, por lo que pueden ser de otra persona.",
     "statementAgeingInfo": "El extracto incluye un resumen de antigüedad que muestra los importes vigentes y vencidos.",
     "statementAgeingInfoWithCurrency": "El extracto incluye un resumen de antigüedad que muestra los importes vigentes y vencidos expresados en %0% (o en la moneda de la tienda para cuentas multimoneda).",
     "downloadStatementLabel": "Descargar extracto",

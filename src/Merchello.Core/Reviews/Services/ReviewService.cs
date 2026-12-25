@@ -2,6 +2,7 @@ using System.Text.Json;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Caching;
 using Merchello.Core.Caching.Services.Interfaces;
+using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications.Interfaces;
@@ -39,7 +40,8 @@ public class ReviewService(
     IMediaUrlResolver mediaUrlResolver,
     ILogger<ReviewService> logger,
     IStoreContext? storeContext = null,
-    IPaymentService? paymentService = null) : IReviewService
+    IPaymentService? paymentService = null,
+    ICustomerOrderVisibilityService? orderVisibilityService = null) : IReviewService
 {
     private static readonly TimeSpan NativeReadCacheTtl = TimeSpan.FromMinutes(5);
     private static readonly SemaphoreSlim[] InvitationSubmitLocks =
@@ -364,6 +366,11 @@ public class ReviewService(
             }
         }
 
+        // An account whose address is not confirmed must not learn here what somebody else bought with it
+        List<Guid> hiddenInvoiceIds = !hasInvitationToken && orderVisibilityService != null && parameters.AuthenticatedCustomerId is { } accountCustomerId
+            ? [.. await orderVisibilityService.GetHiddenInvoiceIdsAsync(accountCustomerId, cancellationToken)]
+            : [];
+
         ProductReview? createdReview = null;
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
         var invitationTokenHash = hasInvitationToken
@@ -559,6 +566,7 @@ public class ReviewService(
                             .Where(i => !i.IsDeleted &&
                                         !i.IsCancelled &&
                                         i.CustomerId == authenticatedCustomerId &&
+                                        !hiddenInvoiceIds.Contains(i.Id) &&
                                         (!string.IsNullOrWhiteSpace(i.PurchaseOrder) ||
                                          i.Payments!.Any(p => p.PaymentSuccess &&
                                                               p.PaymentType == PaymentType.Payment &&

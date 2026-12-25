@@ -41,7 +41,8 @@ public class CustomerAccountService(
     ICheckoutService? checkoutService = null,
     IStoreContext? storeContext = null,
     IMerchelloMultiStoreService? multiStoreService = null,
-    ISellingPlanService? sellingPlanService = null) : ICustomerAccountService
+    ISellingPlanService? sellingPlanService = null,
+    ICustomerOrderVisibilityService? orderVisibilityService = null) : ICustomerAccountService
 {
     public async Task<CustomerProfileDto?> GetProfileAsync(Guid customerId, CancellationToken ct = default)
     {
@@ -52,6 +53,7 @@ public class CustomerAccountService(
         }
 
         var (storeCurrency, storeSymbol) = await ResolveStoreCurrencyAsync(ct);
+        var hiddenInvoiceIds = await GetHiddenInvoiceIdsAsync(customerId, ct);
 
         List<(decimal Total, string? StoreCurrencyCode)> invoiceTotals;
         using (var scope = efCoreScopeProvider.CreateScope())
@@ -60,7 +62,7 @@ public class CustomerAccountService(
                 await db.Invoices
                     .AsNoTracking()
                     .ApplyStoreScope(storeContext, i => i.StoreId)
-                    .Where(i => i.CustomerId == customerId && !i.IsDeleted && !i.IsCancelled)
+                    .Where(i => i.CustomerId == customerId && !i.IsDeleted && !i.IsCancelled && !hiddenInvoiceIds.Contains(i.Id))
                     .Select(i => new { Amount = i.TotalInStoreCurrency ?? i.Total, i.StoreCurrencyCode })
                     .ToListAsync(ct));
             scope.Complete();
@@ -81,6 +83,7 @@ public class CustomerAccountService(
         {
             Id = customer.Id,
             Email = customer.Email,
+            IsEmailConfirmed = orderVisibilityService != null && await orderVisibilityService.IsEmailConfirmedAsync(customerId, ct),
             FirstName = customer.FirstName,
             LastName = customer.LastName,
             AcceptsMarketing = customer.AcceptsMarketing,
@@ -143,6 +146,7 @@ public class CustomerAccountService(
     {
         var safePage = Math.Max(1, page);
         var safePageSize = Math.Clamp(pageSize, 1, 100);
+        var hiddenInvoiceIds = await GetHiddenInvoiceIdsAsync(customerId, ct);
 
         int totalOrders;
         List<Invoice> invoices;
@@ -153,7 +157,7 @@ public class CustomerAccountService(
                 var baseQuery = db.Invoices
                     .AsNoTracking()
                     .ApplyStoreScope(storeContext, i => i.StoreId)
-                    .Where(i => i.CustomerId == customerId && !i.IsDeleted);
+                    .Where(i => i.CustomerId == customerId && !i.IsDeleted && !hiddenInvoiceIds.Contains(i.Id));
 
                 var count = await baseQuery.CountAsync(ct);
                 var pageItems = await baseQuery
@@ -239,7 +243,7 @@ public class CustomerAccountService(
             scope.Complete();
         }
 
-        if (invoice == null)
+        if (invoice == null || (orderVisibilityService != null && await orderVisibilityService.IsHiddenAsync(invoice, ct)))
         {
             return null;
         }
@@ -527,6 +531,9 @@ public class CustomerAccountService(
             };
         }).ToList();
     }
+
+    private async Task<List<Guid>> GetHiddenInvoiceIdsAsync(Guid customerId, CancellationToken ct) =>
+        orderVisibilityService == null ? [] : [.. await orderVisibilityService.GetHiddenInvoiceIdsAsync(customerId, ct)];
 
     private async Task<(string Code, string Symbol)> ResolveStoreCurrencyAsync(CancellationToken ct)
     {

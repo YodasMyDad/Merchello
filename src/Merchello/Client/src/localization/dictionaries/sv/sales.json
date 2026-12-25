@@ -583,6 +583,7 @@
     "toLabel": "Till",
     "startDateLabel": "Startdatum",
     "endDateLabel": "Slutdatum",
+    "statementOmittedInvoices": "Kontoutdraget har laddats ned. Fakturor som inte finns med: %0%. De lades med en e-postadress som inte är den här kundens, så de kan tillhöra någon annan.",
     "statementAgeingInfo": "Kontoutdraget innehåller en åldersanalys som visar aktuella och förfallna belopp.",
     "statementAgeingInfoWithCurrency": "Kontoutdraget innehåller en åldersanalys som visar aktuella och förfallna belopp angivna i %0% (eller butiksvaluta för konton med blandade valutor).",
     "downloadStatementLabel": "Hämta kontoutdrag",

@@ -43,6 +43,24 @@ public interface ICheckoutMemberService
     Task<Guid?> CreateMemberAsync(CreateCheckoutMemberParameters parameters, CancellationToken ct = default);
 
     /// <summary>
+    /// For an address that no new account could be made for: emails it a link to open its account. That is a password reset
+    /// for an existing account, and an account activation for a customer who only ordered as a guest. Nothing is linked
+    /// before the link is used. The caller must give the same answer in every case.
+    /// </summary>
+    Task SendAccountLinkAsync(string email, CancellationToken ct = default) => Task.CompletedTask;
+
+    /// <summary>
+    /// Whether this store sends the emails of <see cref="SendAccountLinkAsync"/>. The answer is the same for every address,
+    /// so a page can use it to choose its text. False says nothing about an email that the shop sends in its own way.
+    /// </summary>
+    Task<bool> SendsAccountLinkEmailsAsync(CancellationToken ct = default) => Task.FromResult(true);
+
+    /// <summary>
+    /// Whether this store sends the password reset email, which also confirms an address.
+    /// </summary>
+    Task<bool> SendsPasswordResetEmailsAsync(CancellationToken ct = default) => Task.FromResult(true);
+
+    /// <summary>
     /// Gets or creates the default member group for checkout customers.
     /// </summary>
     /// <param name="ct">Cancellation token.</param>
@@ -90,6 +108,12 @@ public interface ICheckoutMemberService
     /// Gets the currently authenticated Umbraco member's Key (GUID), or null if no member is signed in.
     /// </summary>
     Task<Guid?> GetCurrentMemberKeyAsync(CancellationToken ct = default) => Task.FromResult<Guid?>(null);
+
+    /// <summary>
+    /// Whether a member proved that <paramref name="email"/> is theirs, by using a link that was sent to it (an account
+    /// activation or a password reset). Anybody can register somebody else's address, so an account alone proves nothing.
+    /// </summary>
+    Task<bool> HasConfirmedEmailAsync(Guid memberKey, string email, CancellationToken ct = default) => Task.FromResult(false);
 
     /// <summary>
     /// Gets the Umbraco Member Group keys and names for the currently authenticated member,

@@ -181,6 +181,10 @@ Content-Type: application/json
 
 Returns `CustomerMergePreviewDto` showing record counts to be reassigned (invoices, addresses, saved payment methods, segment memberships, baskets, download links, abandoned checkouts, returns, subscriptions, gift cards) and any detected conflicts (for example, both accounts linked to different Umbraco `MemberKey`s or conflicting B2B account terms).
 
+A customer keeps one cart per store: when both customers have a cart in the same store, the cart of the merged customer is removed, and the preview says so. Quotes (baskets behind the payment link of a draft order) are always kept, so their payment links keep working.
+
+The kept customer also takes over the account of the merged customer when it has none itself. The orders of both customers then appear in that account, even when the account holder has not [confirmed the email address](../storefront/drop-in-widgets.md#orders-placed-without-signing-in). Merge only when you know that both are the same person. The preview warns about this.
+
 ### 2. Execute Merge
 
 ```http
@@ -202,10 +206,10 @@ Content-Type: application/json
 
 - **Required permission:** `Merchello.Customers.Write`
 - **Conflict resolution strategies:**
-  - `memberKeyStrategy`: `KeepTarget` or `KeepSource` (required when both source and target have distinct `MemberKey`s; otherwise returns `409 Conflict`).
-  - `marketingStrategy`: `OptInIfEither` (default), `KeepTarget`, or `KeepSource`.
-  - `accountTermsStrategy`: `KeepTarget` (default), `KeepSource`, or `MostPermissive`.
-  - `notesStrategy`: `AppendSource` (default), `KeepTarget`, or `KeepSource`.
+  - `memberKeyStrategy`: `KeepTarget`, `TakeSource`, or `Clear` (unlinks both member accounts). Required when both source and target have distinct `MemberKey`s; otherwise returns `409 Conflict`.
+  - `marketingStrategy`: `OptInIfEither` (default), `KeepTarget`, or `TakeSource`. With `OptInIfEither` an opt-out still counts when it is newer than the opt-in on the other record. A merge that changes the preference is written to the audit trail.
+  - `accountTermsStrategy`: `KeepTarget` (default) or `TakeSource`.
+  - `notesStrategy`: `AppendSource` (default), `KeepTarget`, or `TakeSource`.
   - `reSignDownloadLinks`: when `true` (default), re-signs transferred digital `DownloadLink` HMAC tokens via `DownloadLinkFactory.ReSignToken()` so the target customer can continue downloading previously purchased digital files seamlessly.
 - **Unique-index deduplication:** Deduplicates overlapping `SavedPaymentMethod` rows and `CustomerSegmentMember` memberships before reassigning rows and deleting the source customer inside a single transaction.
 - **Notifications & Webhooks:** Publishes cancelable `CustomersMergingNotification` and `CustomersMergedNotification`, which triggers the **`customer.merged`** outbound webhook topic.

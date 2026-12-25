@@ -583,6 +583,7 @@
     "toLabel": "종료일",
     "startDateLabel": "시작일",
     "endDateLabel": "종료일",
+    "statementOmittedInvoices": "명세서를 다운로드했습니다. 포함되지 않은 송장: %0%건. 이 고객의 것이 아닌 이메일 주소로 주문되어 다른 사람의 것일 수 있습니다.",
     "statementAgeingInfo": "명세서에는 정상 금액과 연체 금액을 보여주는 연령별 채권 요약이 포함됩니다.",
     "statementAgeingInfoWithCurrency": "명세서에는 %0% 통화(또는 복합 통화 계정의 경우 스토어 통화)로 표시된 정상 금액과 연체 금액을 보여주는 연령별 채권 요약이 포함됩니다.",
     "downloadStatementLabel": "명세서 다운로드",

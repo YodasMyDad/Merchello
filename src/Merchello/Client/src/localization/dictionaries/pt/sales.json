@@ -583,6 +583,7 @@
     "toLabel": "Até",
     "startDateLabel": "Data de início",
     "endDateLabel": "Data de fim",
+    "statementOmittedInvoices": "O extrato foi transferido. Faturas que não constam nele: %0%. Foram feitas com um endereço de e-mail que não é deste cliente, pelo que podem ser de outra pessoa.",
     "statementAgeingInfo": "O extrato inclui um resumo de antiguidade de saldos com os montantes correntes e vencidos.",
     "statementAgeingInfoWithCurrency": "O extrato inclui um resumo de antiguidade de saldos com os montantes correntes e vencidos denominados em %0% (ou na moeda da loja para contas multimoeda).",
     "downloadStatementLabel": "Descarregar extrato",

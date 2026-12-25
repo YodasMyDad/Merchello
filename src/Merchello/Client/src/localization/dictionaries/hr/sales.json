@@ -583,6 +583,7 @@
     "toLabel": "Do",
     "startDateLabel": "Početni datum",
     "endDateLabel": "Završni datum",
+    "statementOmittedInvoices": "Izvadak je preuzet. Računi koji nisu na njemu: %0%. Naručeni su s adresom e-pošte koja nije adresa ovog kupca, pa mogu pripadati nekom drugom.",
     "statementAgeingInfo": "Izvadak uključuje sažetak dospijeća potraživanja koji prikazuje nedospjele i dospjele iznose.",
     "statementAgeingInfoWithCurrency": "Izvadak uključuje sažetak dospijeća potraživanja koji prikazuje nedospjele i dospjele iznose u valuti %0% (ili u valuti trgovine za račune s više valuta).",
     "downloadStatementLabel": "Preuzmi izvadak",

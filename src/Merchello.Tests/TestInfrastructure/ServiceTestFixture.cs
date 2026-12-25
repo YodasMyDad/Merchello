@@ -651,6 +651,7 @@ public class ServiceTestFixture : IDisposable
         services.AddScoped<ICustomerProfileService, CustomerProfileService>();
         services.AddScoped<ICustomerAddressService, CustomerAddressService>();
         services.AddScoped<ICustomerAccountService, CustomerAccountService>();
+        services.AddScoped<ICustomerOrderVisibilityService, CustomerOrderVisibilityService>();
         services.AddScoped<ICustomerMergeService, CustomerMergeService>();
         services.AddScoped<ICustomerPrivacyService, CustomerPrivacyService>();
         services.AddScoped<IDsarExportContributor, GiftCardDsarExportContributor>();

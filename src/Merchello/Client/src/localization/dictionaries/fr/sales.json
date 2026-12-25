@@ -583,6 +583,7 @@
     "toLabel": "Au",
     "startDateLabel": "Date de début",
     "endDateLabel": "Date de fin",
+    "statementOmittedInvoices": "Le relevé a été téléchargé. Factures qui n'y figurent pas : %0%. Elles ont été passées avec une adresse e-mail qui n'est pas celle de ce client et peuvent donc appartenir à quelqu'un d'autre.",
     "statementAgeingInfo": "Le relevé inclut une balance âgée indiquant les montants courants et échus.",
     "statementAgeingInfoWithCurrency": "Le relevé inclut une balance âgée indiquant les montants courants et échus libellés en %0% (ou dans la devise de la boutique pour les comptes multidevises).",
     "downloadStatementLabel": "Télécharger le relevé",

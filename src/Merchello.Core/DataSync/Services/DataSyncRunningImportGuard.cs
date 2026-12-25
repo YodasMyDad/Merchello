@@ -28,12 +28,24 @@ internal sealed class DataSyncRunningImportGuard(IDataProtectionProvider? dataPr
     private HashSet<string>? _possibleEmails;
 
     /// <summary>
+    /// The marks of removals that are not finished. Such a removal may not have marked this run yet, and does not when the
+    /// run ends first. Read them before the run: a removal first marks the runs, and then removes its pending row. Also
+    /// read them before the run is locked, because a removal locks sessions first and runs after that.
+    /// </summary>
+    public Task<List<string>> ReadPendingMarksAsync(MerchelloDbContext db, CancellationToken ct) =>
+        DataSyncPendingErasures.ReadMarksAsync(db, dataProtection, ct);
+
+    /// <summary>
     /// Whether one of the marks in the run's options is for a customer in the file, or in the records and issues. Only
     /// when that is possible but not certain, the values stay.
     /// </summary>
-    public PersonalDataMatch FindRemovedCustomer(string? runOptions, IEnumerable<DataSyncRunRecord> records, IEnumerable<DataSyncIssue> issues)
+    public PersonalDataMatch FindRemovedCustomer(
+        string? runOptions,
+        IReadOnlyCollection<string> pendingMarks,
+        IEnumerable<DataSyncRunRecord> records,
+        IEnumerable<DataSyncIssue> issues)
     {
-        var marks = DataSyncErasureMarks.Read(runOptions);
+        List<string> marks = [.. DataSyncErasureMarks.Read(runOptions).Union(pendingMarks)];
         if (marks.Count == 0)
         {
             return PersonalDataMatch.None;

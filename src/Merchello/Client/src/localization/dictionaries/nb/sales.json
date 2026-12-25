@@ -583,6 +583,7 @@
     "toLabel": "Til",
     "startDateLabel": "Startdato",
     "endDateLabel": "Sluttdato",
+    "statementOmittedInvoices": "Kontoutskriften er lastet ned. Fakturaer som ikke er med: %0%. De ble bestilt med en e-postadresse som ikke er denne kundens, så de kan tilhøre noen andre.",
     "statementAgeingInfo": "Kontoutskriften inneholder en aldersfordelt oversikt som viser løpende og forfalte beløp.",
     "statementAgeingInfoWithCurrency": "Kontoutskriften inneholder en aldersfordelt oversikt som viser løpende og forfalte beløp i %0% (eller butikkvaluta for kontoer med blandet valuta).",
     "downloadStatementLabel": "Last ned kontoutskrift",

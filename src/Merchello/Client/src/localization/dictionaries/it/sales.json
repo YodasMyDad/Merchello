@@ -583,6 +583,7 @@
     "toLabel": "A",
     "startDateLabel": "Data di inizio",
     "endDateLabel": "Data di fine",
+    "statementOmittedInvoices": "L'estratto conto è stato scaricato. Fatture non incluse: %0%. Sono state effettuate con un indirizzo e-mail che non è di questo cliente, quindi potrebbero essere di qualcun altro.",
     "statementAgeingInfo": "L'estratto conto include un riepilogo delle scadenze con gli importi correnti e scaduti.",
     "statementAgeingInfoWithCurrency": "L'estratto conto include un riepilogo delle scadenze con gli importi correnti e scaduti espressi in %0% (o nella valuta del negozio per conti multivaluta).",
     "downloadStatementLabel": "Scarica estratto conto",

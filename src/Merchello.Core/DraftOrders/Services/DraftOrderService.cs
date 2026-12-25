@@ -7,6 +7,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
+using Merchello.Core.Customers.Services;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
@@ -1032,6 +1033,7 @@ public class DraftOrderService(
             {
                 // Resolve or create customer
                 var customerId = draft.CustomerId;
+                string? matchedByEmail = null;
                 var email = draft.CustomerEmail ?? draft.BillingAddress.Email;
                 if (!customerId.HasValue)
                 {
@@ -1041,9 +1043,11 @@ public class DraftOrderService(
                     var customer = await customerService.GetOrCreateByEmailAsync(new GetOrCreateCustomerParameters
                     {
                         Email = resolvedEmail,
-                        BillingAddress = draft.BillingAddress
+                        BillingAddress = draft.BillingAddress,
+                        IsFromAccountHolder = false
                     }, ct);
                     customerId = customer.Id;
+                    matchedByEmail = resolvedEmail;
                 }
 
                 for (var attempt = 0; attempt < 5; attempt++)
@@ -1167,6 +1171,12 @@ public class DraftOrderService(
                             };
                             invoice.ExtendedData[Constants.ExtendedDataKeys.DraftOrderId] = trackedDraft.Id.ToString();
                             invoice.ExtendedData[Constants.ExtendedDataKeys.DraftOrderNumber] = trackedDraft.DraftNumber;
+                            OrderPlacedWithoutAccount.MarkIfNeeded(
+                                invoice,
+                                await db.Customers.AsNoTracking().FirstOrDefaultAsync(c => c.Id == invoice.CustomerId, ct),
+                                placedByAccountHolder: false,
+                                matchedByEmail,
+                                isAssignedByStaff: true);
                             if (trackedDraft.TaxExempt)
                             {
                                 invoice.ExtendedData[Constants.ExtendedDataKeys.IsTaxExempt] = true;

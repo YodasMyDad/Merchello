@@ -6,6 +6,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
+using Merchello.Core.Customers.Services;
 using Merchello.Core.Data;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Payments.Models;
@@ -56,6 +57,9 @@ public class SubscriptionSetUpService(
         "The order was not paid with a payment method that can be charged again, so its subscription cannot be set up.";
     private const string CheckProviderMessage =
         "The payment provider may already have this subscription. Look for it there first, then confirm that there is none.";
+    private const string NoOwnCardMessage =
+        "The buyer was not signed in, and this payment saved no card that can be charged again. The cards in the customer's " +
+        "account are not used, because somebody else may have placed the order. Ask the buyer to sign in and order again.";
     private const string RefundMessage =
         "Part of the order was refunded. Set the subscription up if the refund was not for it.";
 
@@ -318,6 +322,8 @@ public class SubscriptionSetUpService(
                 .Where(m => string.Equals(m.ProviderAlias, providerAlias, StringComparison.OrdinalIgnoreCase))
                 .ToList();
         var vaultedMethod = (providerPayment.PaymentResult ?? RestoreVaultedMethod(invoice, providerPayment))?.VaultedMethodDetails;
+        var isPlacedWithoutAccount = OrderPlacedWithoutAccount.IsMarked(invoice);
+        var usesOwnCardOnly = isPlacedWithoutAccount || !await HasAccountAsync(invoice.CustomerId, ct);
 
         foreach (var (order, line) in lines)
         {
@@ -326,7 +332,19 @@ public class SubscriptionSetUpService(
             var card = ChooseCard(
                 vaultedMethod,
                 savedMethods,
+                usesOwnCardOnly,
                 addedAfterUtc: known is { Status: SubscriptionSetUpStatus.Failed } ? known.DateUtc : null);
+            if (usesOwnCardOnly &&
+                card.ProviderMethodId == null &&
+                (isPlacedWithoutAccount || savedMethods.Count > 0) &&
+                !AsksBuyerForPayment(providerAlias))
+            {
+                // A provider that gets no card would look for one that the customer has there, which is the account holder's
+                result.AddErrorMessage(NoOwnCardMessage);
+                await KeepStateAsync(
+                    invoice, record, line, SubscriptionSetUpStatus.Failed, NoOwnCardMessage, providerAlias, attempt, staffRequest: staffRequest, ct: ct);
+                continue;
+            }
 
             var parameters = await CreateParametersAsync(
                 invoice, order, line, providerAlias, card, record.FirstAttemptUtc, returnUrl, known != null || staffRequest != null, attempt, ct);
@@ -507,11 +525,17 @@ public class SubscriptionSetUpService(
 
     /// <summary>
     /// Prefers the card saved with this payment, so that a new card entered at checkout is never overridden by an older
-    /// default one. After a refusal, a card that the customer has added since then comes first.
+    /// default one. After a refusal, a card that the customer has added since then comes first. An order that was placed
+    /// without the account may be somebody else's, so only the card of its own payment can be used.
     /// </summary>
-    private static Card ChooseCard(VaultConfirmResult? vaultedMethod, List<SavedPaymentMethod> savedMethods, DateTime? addedAfterUtc)
+    private static Card ChooseCard(
+        VaultConfirmResult? vaultedMethod,
+        List<SavedPaymentMethod> savedMethods,
+        bool usesOwnCardOnly,
+        DateTime? addedAfterUtc)
     {
-        if (addedAfterUtc.HasValue &&
+        if (!usesOwnCardOnly &&
+            addedAfterUtc.HasValue &&
             savedMethods.Where(m => m.DateCreated > addedAfterUtc.Value).MaxBy(m => m.DateCreated) is { } newer)
         {
             return new Card(newer.Id, newer.ProviderCustomerId, newer.ProviderMethodId);
@@ -524,9 +548,29 @@ public class SubscriptionSetUpService(
             return new Card(match?.Id, vaultedMethod.ProviderCustomerId ?? match?.ProviderCustomerId, vaultedMethod.ProviderMethodId);
         }
 
+        if (usesOwnCardOnly)
+        {
+            return new Card(null, null, null);
+        }
+
         var saved = savedMethods.OrderByDescending(m => m.IsDefault).ThenByDescending(m => m.DateCreated).FirstOrDefault();
         return new Card(saved?.Id, saved?.ProviderCustomerId, saved?.ProviderMethodId);
     }
+
+    private async Task<bool> HasAccountAsync(Guid customerId, CancellationToken ct)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var hasAccount = await scope.ExecuteWithContextAsync(async db =>
+            await db.Customers.AsNoTracking().AnyAsync(c => c.Id == customerId && c.MemberKey != null, ct));
+        scope.Complete();
+        return hasAccount;
+    }
+
+    /// <summary>
+    /// PayPal sends the buyer to its own page to agree, and staff collect manual payments. Neither charges a saved card.
+    /// </summary>
+    private static bool AsksBuyerForPayment(string providerAlias) =>
+        providerAlias is Constants.PaymentProviders.Aliases.PayPal or Constants.PaymentProviders.Aliases.Manual;
 
     /// <summary>
     /// The payment whose provider bills the renewals. A gift card cannot be charged again, so when one settles the invoice

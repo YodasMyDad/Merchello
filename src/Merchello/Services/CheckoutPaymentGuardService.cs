@@ -58,7 +58,8 @@ public class CheckoutPaymentGuardService(
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IStoreContext? storeContext = null,
     IMediaUrlResolver? mediaUrlResolver = null,
-    IProductService? productService = null) : ICheckoutPaymentGuardService
+    IProductService? productService = null,
+    ICustomerOrderVisibilityService? orderVisibilityService = null) : ICheckoutPaymentGuardService
 {
     private static readonly TimeSpan ReturnProofLifetime = TimeSpan.FromHours(2);
     private const int MaxReturnProofEntries = 4096;
@@ -378,7 +379,9 @@ public class CheckoutPaymentGuardService(
             }
         }
 
-        var hasCustomerOwnership = resolvedCustomerId.HasValue && invoice.CustomerId == resolvedCustomerId.Value;
+        var hasCustomerOwnership = resolvedCustomerId.HasValue &&
+                                   invoice.CustomerId == resolvedCustomerId.Value &&
+                                   !await IsHiddenFromAccountAsync(invoice, cancellationToken);
         if (hasSessionInvoiceMatch || hasBasketInvoiceMatch || hasCustomerOwnership)
         {
             return (true, string.Empty);
@@ -520,7 +523,9 @@ public class CheckoutPaymentGuardService(
         {
             var customer = await customerService.GetByMemberKeyAsync(
                 member.Key, cancellationToken);
-            if (customer != null && invoice.CustomerId == customer.Id)
+            if (customer != null &&
+                invoice.CustomerId == customer.Id &&
+                !await IsHiddenFromAccountAsync(invoice, cancellationToken))
             {
                 return true;
             }
@@ -543,6 +548,12 @@ public class CheckoutPaymentGuardService(
 
         return false;
     }
+
+    /// <summary>
+    /// The account gives no right to an order that only matches it by an address its holder has not confirmed.
+    /// </summary>
+    private async Task<bool> IsHiddenFromAccountAsync(Invoice invoice, CancellationToken cancellationToken) =>
+        orderVisibilityService != null && await orderVisibilityService.IsHiddenAsync(invoice, cancellationToken);
 
     private async Task<bool> TryValidateStripeReturnProofAsync(
         HttpContext httpContext,

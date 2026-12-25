@@ -583,6 +583,7 @@
     "toLabel": "Do",
     "startDateLabel": "Počáteční datum",
     "endDateLabel": "Koncové datum",
+    "statementOmittedInvoices": "Výpis byl stažen. Faktury, které na něm nejsou: %0%. Byly zadány s e-mailovou adresou, která nepatří tomuto zákazníkovi, takže mohou patřit někomu jinému.",
     "statementAgeingInfo": "Výpis obsahuje přehled splatnosti zobrazující aktuální částky a částky po splatnosti.",
     "statementAgeingInfoWithCurrency": "Výpis obsahuje přehled splatnosti zobrazující aktuální částky a částky po splatnosti v měně %0% (nebo v měně obchodu u účtů s více měnami).",
     "downloadStatementLabel": "Stáhnout výpis",

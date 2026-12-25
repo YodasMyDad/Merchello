@@ -263,6 +263,8 @@ internal static class GdprDataManifest
          "Shopify:ProductCategory Shopify:RequiresShipping Shopify:Tags Shopify:Type Shopify:Vendor " +
          "Merchello:AddonOptionsJson Merchello:OptionTypeMapJson Merchello:RootExtendedDataJson Stripe:PriceId PayPal:PlanId Braintree:PlanId",
             "Product settings. On an invoice, every key that starts with Shopify: is removed."),
+        ("AssignedToCustomerByStaff PlacedWithOtherAddress PlacedWithoutAccount",
+            "How the order was matched to its customer. Says nothing about who placed it."),
         ("AdjustedOrderShippingCost AppliedPriceAdjustments ApplyAfterTax DiscountCategory DiscountCode DiscountEnteredAmount DiscountEnteredIncludesTax DiscountId DiscountName DiscountValue " +
          "DiscountValueType EffectiveShippingTaxRate HomeTaxRates IsNonTaxReducingDiscount IsTaxExempt LinePricesIncludeTax MerchelloAutoAddedByUpsellRule MerchelloUpsellImpressions " +
          "PaymentFeeMethodAlias PaymentFeeProviderAlias PostTaxAdjustmentsAmount PresentmentPriceOverrideCurrency PriceAdjusterAlias " +
@@ -338,6 +340,7 @@ internal static class GdprDataManifest
         ("Merchello.Core/Auditing/Factories/AuditTrailEntryFactory.cs: key", "Copies the details of an audit entry, without secrets."),
         ("Merchello.Core/Auditing/Factories/AuditTrailEntryFactory.cs: k", "Copies the details of an audit entry, without secrets."),
         ("Merchello.Core/Customers/Services/CustomerMergeService.cs: kvp.Key", "Copies between two customer records, whose ExtendedData is emptied."),
+        ("Merchello.Core/Customers/Services/OrderPlacedWithoutAccount.cs: key", "Copies the marks of an order to its renewal, all listed under the invoice."),
         ("Merchello.Core/Customers/Services/CustomerPrivacyService.cs: kvp.Key", "The erasure itself, and the copy for a data export."),
         ("Merchello.Core/Fulfilment/Services/FulfilmentService.cs: $\"Fulfilment:{kvp.Key}\"", "Copies what a warehouse or supplier answered. The keys are listed under delivery progress."),
         ("Merchello.Core/Fulfilment/Services/FulfilmentService.cs: kvp.Key", "Copies the supplier settings into a request. Not saved."),

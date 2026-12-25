@@ -66,6 +66,7 @@ public class CheckoutPaymentsOrchestrationService(
     IBasketCalculationService? basketCalculationService = null,
     IStatementService? statementService = null,
     ISubscriptionService? subscriptionService = null,
+    ICustomerOrderVisibilityService? orderVisibilityService = null,
     IAgentCheckoutPaymentStarter? agentCheckoutPaymentStarter = null) : ICheckoutPaymentsOrchestrationService, ICheckoutPaymentSessionCheckService
 {
     private const string AlreadyCompletedMessage = "This order has already been completed.";
@@ -5987,6 +5988,12 @@ public class CheckoutPaymentsOrchestrationService(
         CancellationToken cancellationToken)
     {
         if (vaultedMethod is not { Success: true } || string.IsNullOrWhiteSpace(vaultedMethod.ProviderMethodId))
+        {
+            return null;
+        }
+
+        // Never put a card in an account that only matches the order by an unconfirmed address.
+        if (orderVisibilityService != null && await orderVisibilityService.IsHiddenAsync(invoice, cancellationToken))
         {
             return null;
         }

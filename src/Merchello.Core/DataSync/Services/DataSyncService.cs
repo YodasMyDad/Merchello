@@ -3283,13 +3283,17 @@ public class DataSyncService(
         }, ct);
     }
 
-    private async Task<string?> GetRunOptionsAsync(Guid runId)
+    private async Task<(string? RunOptions, List<string> PendingMarks)> GetErasureMarksAsync(Guid runId, DataSyncRunningImportGuard guard)
     {
         using var scope = efCoreScopeProvider.CreateScope();
-        var runOptions = await scope.ExecuteWithContextAsync(db =>
-            db.DataSyncRuns.Where(r => r.Id == runId).Select(r => r.OptionsJson).FirstOrDefaultAsync());
+        var marks = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var pendingMarks = await guard.ReadPendingMarksAsync(db, CancellationToken.None);
+            var runOptions = await db.DataSyncRuns.Where(r => r.Id == runId).Select(r => r.OptionsJson).FirstOrDefaultAsync();
+            return (runOptions, pendingMarks);
+        });
         scope.Complete();
-        return runOptions;
+        return marks;
     }
 
     /// <summary>
@@ -3309,7 +3313,8 @@ public class DataSyncService(
         try
         {
             // A customer in the file may have been removed while the import ran. Asked again when the result is saved.
-            var removedCustomer = guard.FindRemovedCustomer(await GetRunOptionsAsync(run.Id), records, processingResult.Issues);
+            var (runOptions, pendingMarksBefore) = await GetErasureMarksAsync(run.Id, guard);
+            var removedCustomer = guard.FindRemovedCustomer(runOptions, pendingMarksBefore, records, processingResult.Issues);
             if (removedCustomer == PersonalDataMatch.Certain)
             {
                 processingResult.Issues.ForEach(DataSyncRunningImportGuard.RemoveValues);
@@ -3383,13 +3388,15 @@ public class DataSyncService(
             {
                 isSaved = await saveScope.ExecuteWriteWithContextAsync(async db =>
                 {
+                    var pendingMarks = await guard.ReadPendingMarksAsync(db, CancellationToken.None);
+
                     // Another server may have ended the run, and staff may have reverted it since. Its records are still kept.
                     var isRunning = await db.DataSyncRuns
                         .Where(r => r.Id == run.Id && r.Status == DataSyncRunStatus.Running)
                         .ExecuteUpdateAsync(s => s.SetProperty(r => r.Status, finalStatus), CancellationToken.None) == 1;
                     if (!isRunning)
                     {
-                        await AddMissingRunRecordsAsync(db, run.Id, records, guard, CancellationToken.None);
+                        await AddMissingRunRecordsAsync(db, run.Id, records, guard, pendingMarks, CancellationToken.None);
                         await db.SaveChangesAsync();
                         return false;
                     }
@@ -3397,7 +3404,7 @@ public class DataSyncService(
                     var tracked = await db.DataSyncRuns.FirstAsync(r => r.Id == run.Id, CancellationToken.None);
                     var removedCustomerNow = removedCustomer == PersonalDataMatch.Certain
                         ? removedCustomer
-                        : guard.FindRemovedCustomer(tracked.OptionsJson, records, processingResult.Issues);
+                        : guard.FindRemovedCustomer(tracked.OptionsJson, pendingMarks, records, processingResult.Issues);
                     if (removedCustomerNow == PersonalDataMatch.Certain && removedCustomer != PersonalDataMatch.Certain)
                     {
                         // Just now. The error report already has the values, so it goes.
@@ -3436,7 +3443,7 @@ public class DataSyncService(
                         db.DataSyncIssues.AddRange(processingResult.Issues.Take(5000));
                     }
 
-                    await AddMissingRunRecordsAsync(db, run.Id, records, guard, CancellationToken.None);
+                    await AddMissingRunRecordsAsync(db, run.Id, records, guard, pendingMarks, CancellationToken.None);
                     await db.SaveChangesAsync();
                     return true;
                 });
@@ -4190,7 +4197,8 @@ public class DataSyncService(
             using var scope = efCoreScopeProvider.CreateScope();
             await scope.ExecuteWriteWithContextAsync(async db =>
             {
-                await AddMissingRunRecordsAsync(db, runId, records, guard, cancellationToken);
+                var pendingMarks = await guard.ReadPendingMarksAsync(db, cancellationToken);
+                await AddMissingRunRecordsAsync(db, runId, records, guard, pendingMarks, cancellationToken);
                 await db.SaveChangesAsync(cancellationToken);
                 return true;
             });
@@ -4207,6 +4215,7 @@ public class DataSyncService(
         Guid runId,
         List<DataSyncRunRecord> records,
         DataSyncRunningImportGuard guard,
+        IReadOnlyCollection<string> pendingMarks,
         CancellationToken cancellationToken)
     {
         if (records.Count == 0)
@@ -4217,7 +4226,7 @@ public class DataSyncService(
         // Changes nothing, but waits for an erasure that is marking this run, and makes the next one wait for these records.
         var run = db.DataSyncRuns.Where(r => r.Id == runId);
         await run.ExecuteUpdateAsync(s => s.SetProperty(r => r.CancelRequested, r => r.CancelRequested), cancellationToken);
-        if (guard.FindRemovedCustomer(await run.Select(r => r.OptionsJson).FirstOrDefaultAsync(cancellationToken), records, []) == PersonalDataMatch.Certain)
+        if (guard.FindRemovedCustomer(await run.Select(r => r.OptionsJson).FirstOrDefaultAsync(cancellationToken), pendingMarks, records, []) == PersonalDataMatch.Certain)
         {
             // Processors save records with their batch too. All those batches are done, so none waits for the run.
             await DataSyncRunningImportGuard.RemoveStoredKeysAsync(db, runId, cancellationToken);

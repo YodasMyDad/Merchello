@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services;
@@ -12,6 +13,7 @@ using Merchello.Core.Auditing.Services.Interfaces;
 using Merchello.Core.Auditing.Services.Parameters;
 using Merchello.Core.Checkout.Services;
 using Merchello.Core.Customers.Models;
+using Merchello.Core.Customers.Services;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.DigitalProducts.Notifications;
@@ -441,7 +443,13 @@ public class SubscriptionService(
                 var sellingPlan = parameters.SellingPlanId.HasValue && parameters.SellingPlanId.Value != Guid.Empty
                     ? await db.SellingPlans.AsNoTracking().FirstOrDefaultAsync(sp => sp.Id == parameters.SellingPlanId.Value, ct)
                     : null;
-                return (Customer: customer, Product: product, SellingPlan: sellingPlan);
+                var initialOrder = parameters.InitialInvoiceId.HasValue
+                    ? await db.Invoices.AsNoTracking()
+                        .Where(i => i.Id == parameters.InitialInvoiceId.Value)
+                        .Select(i => new { i.BillingAddress, i.ExtendedData })
+                        .FirstOrDefaultAsync(ct)
+                    : null;
+                return (Customer: customer, Product: product, SellingPlan: sellingPlan, InitialOrder: initialOrder);
             });
             readScope.Complete();
 
@@ -459,9 +467,16 @@ public class SubscriptionService(
 
             loadedCustomer = snapshot.Customer;
             loadedProduct = snapshot.Product;
-            customerEmail = snapshot.Customer.Email;
-            customerName = string.Join(" ", new[] { snapshot.Customer.FirstName, snapshot.Customer.LastName }.Where(x => !string.IsNullOrWhiteSpace(x)));
-            customerTaxExempt = snapshot.Customer.TaxExempt;
+            var buyer = SubscriptionBuyer.Resolve(
+                snapshot.Customer.Id,
+                snapshot.Customer,
+                snapshot.InitialOrder?.BillingAddress,
+                snapshot.InitialOrder?.ExtendedData) ?? snapshot.Customer;
+            customerEmail = buyer.Email;
+            customerName = string.Join(" ", new[] { buyer.FirstName, buyer.LastName }.Where(x => !string.IsNullOrWhiteSpace(x)));
+            customerTaxExempt = snapshot.Customer.TaxExempt &&
+                                (ReferenceEquals(buyer, snapshot.Customer) ||
+                                 InvoiceTaxShippingHelper.IsInvoiceTaxExempt(snapshot.InitialOrder?.ExtendedData ?? []));
             productName = parameters.PlanName ?? snapshot.Product.Name ?? snapshot.Product.ProductRoot?.RootName ?? "Subscription";
             var effectiveProductPrice = snapshot.Product.GetEffectiveSalePricing().EffectivePrice;
             if (parameters.UnitAmount.HasValue)
@@ -898,7 +913,7 @@ public class SubscriptionService(
         subscription.Customer = loadedCustomer;
         subscription.Product = loadedProduct;
 
-        await PublishNotificationSafeAsync(new SubscriptionCreatedNotification(subscription), nameof(SubscriptionCreatedNotification));
+        await PublishSafeAsync(subscription, s => new SubscriptionCreatedNotification(s));
         result.ResultObject = subscription;
         return result;
 
@@ -1019,7 +1034,7 @@ public class SubscriptionService(
             return result;
         }
 
-        await PublishNotificationSafeAsync(new SubscriptionCancelledNotification(updated, effectiveCancelAtPeriodEnd, reason), nameof(SubscriptionCancelledNotification));
+        await PublishSafeAsync(updated, s => new SubscriptionCancelledNotification(s, effectiveCancelAtPeriodEnd, reason));
         result.ResultObject = updated;
         return result;
     }
@@ -1095,7 +1110,7 @@ public class SubscriptionService(
             return result;
         }
 
-        await PublishNotificationSafeAsync(new SubscriptionPausedNotification(updated, resumeAtUtc), nameof(SubscriptionPausedNotification));
+        await PublishSafeAsync(updated, s => new SubscriptionPausedNotification(s, resumeAtUtc));
         result.ResultObject = updated;
         return result;
     }
@@ -1193,7 +1208,7 @@ public class SubscriptionService(
             return result;
         }
 
-        await PublishNotificationSafeAsync(new SubscriptionResumedNotification(updated), nameof(SubscriptionResumedNotification));
+        await PublishSafeAsync(updated, s => new SubscriptionResumedNotification(s));
         result.ResultObject = updated;
         return result;
     }
@@ -3048,6 +3063,7 @@ public class SubscriptionService(
         string? subCurrencyCheck = null;
         Address? preloadedBillingAddress = null;
         Address? preloadedShippingAddress = null;
+        Dictionary<string, object>? preloadedPreviousOrderData = null;
         string? preloadedCustomerName = null;
         Guid preloadedWarehouseId = Guid.Empty;
         Guid preloadedShippingOptionId = Guid.Empty;
@@ -3130,7 +3146,7 @@ public class SubscriptionService(
                     join i in db.Invoices.AsNoTracking() on si.InvoiceId equals i.Id
                     where si.SubscriptionId == subRow.Id
                     orderby si.DateCreated descending
-                    select new { i.Id, i.BillingAddress, i.ShippingAddress })
+                    select new { i.Id, i.BillingAddress, i.ShippingAddress, i.ExtendedData })
                     .FirstOrDefaultAsync(ct);
 
                 Guid priorOrderWarehouseId = Guid.Empty;
@@ -3221,7 +3237,11 @@ public class SubscriptionService(
                     IsDefaultStore = isDefaultStore,
                     IsMultiStoreActive = isMultiStoreActive,
                     subRow.CurrencyCode,
-                    TaxExempt = subRow.Customer?.TaxExempt ?? false,
+                    // The exemption of an account is not for somebody who only typed its address
+                    TaxExempt = subRow.Customer is { TaxExempt: true } &&
+                                (priorInvoice == null ||
+                                 !OrderPlacedWithoutAccount.IsMarked(priorInvoice.ExtendedData) ||
+                                 InvoiceTaxShippingHelper.IsInvoiceTaxExempt(priorInvoice.ExtendedData)),
                     IsDigital = subRow.Product?.ProductRoot?.IsDigitalProduct ?? false,
                     TaxGroupId = subRow.Product?.ProductRoot?.TaxGroupId,
                     Sku = subRow.Product?.Sku,
@@ -3233,6 +3253,7 @@ public class SubscriptionService(
                     ShippingServiceName = effectiveShippingServiceName,
                     BillingAddress = priorInvoice?.BillingAddress,
                     ShippingAddress = subRow.ShippingAddress ?? priorInvoice?.ShippingAddress,
+                    PreviousOrderData = priorInvoice?.ExtendedData,
                     SavedShippingCost = GetExtendedDecimal(subRow, Constants.ExtendedDataKeys.SubscriptionShippingCost),
                     TotalWeightKg = totalWeightKg,
                     CustomerName = string.IsNullOrWhiteSpace(custName) ? null : custName,
@@ -3275,6 +3296,7 @@ public class SubscriptionService(
             preloadedShippingServiceName = meta.ShippingServiceName;
             preloadedBillingAddress = meta.BillingAddress;
             preloadedShippingAddress = meta.ShippingAddress;
+            preloadedPreviousOrderData = meta.PreviousOrderData;
             preloadedSavedShippingCostInSubCurrency = meta.SavedShippingCost;
             preloadedTotalWeightKg = meta.TotalWeightKg;
             preloadedCustomerName = meta.CustomerName;
@@ -3756,6 +3778,7 @@ public class SubscriptionService(
                                 tax: renewalTax,
                                 total: renewalTotal,
                                 authorName: $"Subscription Renewal ({alias})");
+                            OrderPlacedWithoutAccount.CopyMarks(preloadedPreviousOrderData, inv);
                             inv.StoreId = sub.StoreId;
                             inv.StoreCurrencyCode = storeCurrency;
                             inv.PricesIncludeTax = invoicePricesIncludeTax;
@@ -4156,9 +4179,7 @@ public class SubscriptionService(
 
             if (paid.StartsPeriod)
             {
-                await PublishNotificationSafeAsync(
-                    new SubscriptionRenewedNotification(renewedSub, renewalInvoice),
-                    nameof(SubscriptionRenewedNotification));
+                await PublishSafeAsync(renewedSub, s => new SubscriptionRenewedNotification(s, renewalInvoice));
             }
         }
 
@@ -4318,9 +4339,7 @@ public class SubscriptionService(
 
         if (!ignoredTerminal)
         {
-            await PublishNotificationSafeAsync(
-                new SubscriptionPaymentFailedNotification(updated, effectiveReason),
-                nameof(SubscriptionPaymentFailedNotification));
+            await PublishSafeAsync(updated, s => new SubscriptionPaymentFailedNotification(s, effectiveReason));
         }
 
         result.ResultObject = updated;
@@ -4533,33 +4552,23 @@ public class SubscriptionService(
 
             if (effectiveTargetStatus == SubscriptionStatus.Cancelled && previousStatus != SubscriptionStatus.Cancelled)
             {
-                await PublishNotificationSafeAsync(
-                    new SubscriptionCancelledNotification(updated, updated.CancelAtPeriodEnd, data.CancellationReason),
-                    nameof(SubscriptionCancelledNotification));
+                await PublishSafeAsync(updated, s => new SubscriptionCancelledNotification(s, updated.CancelAtPeriodEnd, data.CancellationReason));
             }
             else if (scheduledCancelTriggered)
             {
-                await PublishNotificationSafeAsync(
-                    new SubscriptionCancelledNotification(updated, true, data.CancellationReason),
-                    nameof(SubscriptionCancelledNotification));
+                await PublishSafeAsync(updated, s => new SubscriptionCancelledNotification(s, true, data.CancellationReason));
             }
             else if (effectiveTargetStatus == SubscriptionStatus.Paused && previousStatus != SubscriptionStatus.Paused)
             {
-                await PublishNotificationSafeAsync(
-                    new SubscriptionPausedNotification(updated),
-                    nameof(SubscriptionPausedNotification));
+                await PublishSafeAsync(updated, s => new SubscriptionPausedNotification(s));
             }
             else if (resumedOrRecovered)
             {
-                await PublishNotificationSafeAsync(
-                    new SubscriptionResumedNotification(updated),
-                    nameof(SubscriptionResumedNotification));
+                await PublishSafeAsync(updated, s => new SubscriptionResumedNotification(s));
             }
             else if (effectiveTargetStatus == SubscriptionStatus.Ended && previousStatus != SubscriptionStatus.Ended)
             {
-                await PublishNotificationSafeAsync(
-                    new SubscriptionEndedNotification(updated),
-                    nameof(SubscriptionEndedNotification));
+                await PublishSafeAsync(updated, s => new SubscriptionEndedNotification(s));
             }
         }
 
@@ -4637,9 +4646,7 @@ public class SubscriptionService(
 
         if (!ignoredTerminal)
         {
-            await PublishNotificationSafeAsync(
-                new SubscriptionTrialEndingNotification(updated),
-                nameof(SubscriptionTrialEndingNotification));
+            await PublishSafeAsync(updated, s => new SubscriptionTrialEndingNotification(s));
         }
 
         result.ResultObject = updated;
@@ -4877,6 +4884,34 @@ public class SubscriptionService(
         {
             logger.LogError(ex, "Error publishing {NotificationName}.", notificationName);
         }
+    }
+
+    /// <summary>
+    /// Publishes a notification about a subscription, with the buyer of the order that started it as its customer.
+    /// </summary>
+    private async Task PublishSafeAsync<TNotification>(Subscription subscription, Func<Subscription, TNotification> create)
+        where TNotification : Notifications.Base.MerchelloNotification
+    {
+        Subscription forNotification;
+        try
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            forNotification = await scope.ExecuteWithContextAsync(db =>
+                SubscriptionBuyer.ForNotificationAsync(db, subscription, CancellationToken.None));
+            scope.Complete();
+        }
+        catch (Exception ex)
+        {
+            // The email could go to somebody else's address
+            logger.LogError(
+                ex,
+                "{NotificationName} of subscription {SubscriptionId} was not published: the order that started it could not be read.",
+                typeof(TNotification).Name,
+                subscription.Id);
+            return;
+        }
+
+        await PublishNotificationSafeAsync(create(forNotification), typeof(TNotification).Name);
     }
 
     private async Task<Dictionary<string, SubscriptionProviderCapabilitiesDto>> LoadProviderCapabilitiesMapAsync(CancellationToken ct)

@@ -1,13 +1,18 @@
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core;
 using Merchello.Core.Customers.Factories;
+using Merchello.Core.Customers.Services;
 using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.Customers.Services.Parameters;
+using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Notifications.CustomerNotifications;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.WebUtilities;
@@ -35,7 +40,10 @@ public class CheckoutMemberService(
     IOptions<IdentityOptions> identityOptions,
     IHttpContextAccessor httpContextAccessor,
     ILogger<CheckoutMemberService> logger,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : ICheckoutMemberService
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    ICustomerAccountActivationService? accountActivationService = null,
+    IRateLimiter? rateLimiter = null,
+    IEmailConfigurationService? emailConfigurationService = null) : ICheckoutMemberService
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IdentityOptions _identityOptions = identityOptions.Value;
@@ -49,7 +57,7 @@ public class CheckoutMemberService(
     /// <inheritdoc />
     public async Task<CheckEmailResultDto> CheckEmailAsync(string email, CancellationToken ct = default)
     {
-        var existingMember = await memberManager.FindByEmailAsync(email);
+        var existingMember = await FindMemberAsync(email);
         return new CheckEmailResultDto { HasExistingAccount = existingMember != null };
     }
 
@@ -69,7 +77,7 @@ public class CheckoutMemberService(
     {
         const string genericError = "Invalid email or password";
 
-        var member = await memberManager.FindByEmailAsync(email);
+        var member = await FindMemberAsync(email);
         if (member == null)
         {
             var failedAttemptsForUnknown = IncrementFailedAttempts(email);
@@ -109,7 +117,7 @@ public class CheckoutMemberService(
         await GetOrEnsureMemberGroupAsync(ct);
 
         // 2. Check if member already exists
-        var existingMember = await memberManager.FindByEmailAsync(parameters.Email);
+        var existingMember = await FindMemberAsync(parameters.Email);
         if (existingMember != null)
         {
             // Validate password via PasswordSignInAsync with lockout enforcement to prevent account hijacking and brute-force
@@ -161,6 +169,72 @@ public class CheckoutMemberService(
     }
 
     /// <inheritdoc />
+    public async Task SendAccountLinkAsync(string email, CancellationToken ct = default)
+    {
+        try
+        {
+            var address = email.Trim();
+            var clientIp = httpContextAccessor.HttpContext?.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+            if (rateLimiter != null &&
+                (!rateLimiter.TryAcquire($"account-link-ip:{clientIp}", 10, TimeSpan.FromHours(1)).IsAllowed ||
+                 !rateLimiter.TryAcquire($"account-link:{address.ToLowerInvariant()}", 3, TimeSpan.FromHours(1)).IsAllowed))
+            {
+                logger.LogWarning("Too many requests for an account link from IP {ClientIp}", clientIp);
+                return;
+            }
+
+            if (await FindMemberAsync(address) != null)
+            {
+                await InitiatePasswordResetAsync(address, ct: ct);
+                return;
+            }
+
+            var customer = await customerService.GetByEmailAsync(address, ct);
+            if (accountActivationService == null || customer is not { MemberKey: null, IsAnonymized: false })
+            {
+                return;
+            }
+
+            var invited = await accountActivationService.SendInvitesAsync(
+                new SendAccountActivationInvitesParameters { CustomerIds = [customer.Id], OnlyUninvited = false },
+                ct);
+            if (invited.ResultObject is not { SentCount: > 0, HasEnabledEmailTemplate: true })
+            {
+                logger.LogWarning(
+                    "No account link was sent to customer {CustomerId}, who tried to create an account at checkout. Check that the Customer Account Activation email is enabled for this store: {Reason}",
+                    customer.Id,
+                    invited.Messages.FirstOrDefault()?.Message ?? invited.ResultObject?.EmailTemplateWarning ?? "the customer has no orders in this store");
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The answer to the shopper is the same, so that it says nothing about the address.
+            logger.LogError(ex, "Could not send an account link during checkout");
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> SendsAccountLinkEmailsAsync(CancellationToken ct = default) =>
+        await SendsPasswordResetEmailsAsync(ct) && await IsEmailEnabledAsync(Constants.EmailTopics.CustomerAccountActivation, ct);
+
+    /// <inheritdoc />
+    public Task<bool> SendsPasswordResetEmailsAsync(CancellationToken ct = default) =>
+        IsEmailEnabledAsync(Constants.EmailTopics.CustomerPasswordReset, ct);
+
+    private async Task<bool> IsEmailEnabledAsync(string topic, CancellationToken ct)
+    {
+        try
+        {
+            return emailConfigurationService != null && (await emailConfigurationService.GetEnabledByTopicAsync(topic, ct)).Count > 0;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Could not check whether the email {Topic} is enabled", topic);
+            return false;
+        }
+    }
+
+    /// <inheritdoc />
     public async Task<Guid?> GetOrEnsureMemberGroupAsync(CancellationToken ct = default)
     {
         var group = await memberGroupService.GetByNameAsync(_settings.DefaultMemberGroup);
@@ -175,8 +249,18 @@ public class CheckoutMemberService(
     /// <inheritdoc />
     public async Task<Guid?> GetMemberKeyByEmailAsync(string email, CancellationToken ct = default)
     {
-        var member = await memberManager.FindByEmailAsync(email);
+        var member = await FindMemberAsync(email);
         return member?.Key;
+    }
+
+    /// <summary>
+    /// The member with exactly this address. Umbraco asks the database, and SQL Server also finds an address that is only
+    /// almost the same. That member is somebody else.
+    /// </summary>
+    private async Task<MemberIdentityUser?> FindMemberAsync(string email)
+    {
+        var member = await memberManager.FindByEmailAsync(email);
+        return EmailAddressMatch.IsSame(member?.Email, email) ? member : null;
     }
 
     /// <summary>
@@ -235,16 +319,17 @@ public class CheckoutMemberService(
         var result = new ForgotPasswordResultDto();
 
         // Find member by email
-        var member = await memberManager.FindByEmailAsync(email);
+        var member = await FindMemberAsync(email);
         if (member == null)
         {
             logger.LogDebug("Password reset requested for non-existent email: {Email}", email);
             return result;
         }
 
-        // Find or create customer for the notification
-        var customer = await customerService.GetByEmailAsync(email, ct);
-        customer ??= customerFactory.CreateFromEmail(email);
+        // The link goes to the address of the member as it is stored, never to one that somebody typed
+        var memberEmail = member.Email!.Trim();
+        var customer = await customerService.GetByEmailAsync(memberEmail, ct);
+        customer ??= customerFactory.CreateFromEmail(memberEmail);
 
         // Generate reset token via Umbraco Identity
         var token = await memberManager.GeneratePasswordResetTokenAsync(member);
@@ -253,7 +338,7 @@ public class CheckoutMemberService(
         var baseUrl = await BuildSafePasswordResetBaseUrlAsync(resetBaseUrl, ct);
         var resetUrl = QueryHelpers.AddQueryString(baseUrl, new Dictionary<string, string?>
         {
-            ["email"] = email,
+            ["email"] = memberEmail,
             ["token"] = token
         });
 
@@ -342,7 +427,7 @@ public class CheckoutMemberService(
         string token,
         CancellationToken ct = default)
     {
-        var member = await memberManager.FindByEmailAsync(email);
+        var member = await FindMemberAsync(email);
         if (member == null)
         {
             return new ValidateResetTokenResultDto
@@ -390,7 +475,7 @@ public class CheckoutMemberService(
             };
         }
 
-        var member = await memberManager.FindByEmailAsync(parameters.Email);
+        var member = await FindMemberAsync(parameters.Email);
         if (member == null)
         {
             return new ResetPasswordResultDto
@@ -415,8 +500,41 @@ public class CheckoutMemberService(
         }
 
         logger.LogInformation("Password reset completed for member: {Email}", parameters.Email);
+        await TryLinkCustomerAsync(member, ct);
 
         return new ResetPasswordResultDto { Success = true };
+    }
+
+    /// <summary>
+    /// Gives a member without a customer record the one with the same address. The emailed link proves the address, just
+    /// as an account invitation does, so the earlier orders of that customer are theirs to see.
+    /// </summary>
+    private async Task TryLinkCustomerAsync(MemberIdentityUser member, CancellationToken ct)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(member.Email) || await customerService.GetByMemberKeyAsync(member.Key, ct) != null)
+            {
+                return;
+            }
+
+            var customer = await customerService.GetByEmailAsync(member.Email, ct);
+            if (customer is not { MemberKey: null, IsAnonymized: false })
+            {
+                return;
+            }
+
+            var linked = await customerService.UpdateAsync(new UpdateCustomerParameters { Id = customer.Id, MemberKey = member.Key }, ct);
+            if (linked.Success)
+            {
+                logger.LogInformation("Linked member {MemberKey} to customer {CustomerId} after a password reset by email", member.Key, customer.Id);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The password is set. The next reset tries again.
+            logger.LogError(ex, "Could not link member {MemberKey} to a customer after a password reset", member.Key);
+        }
     }
 
     /// <inheritdoc />
@@ -430,6 +548,10 @@ public class CheckoutMemberService(
         var member = await memberManager.GetCurrentMemberAsync();
         return member?.Key;
     }
+
+    /// <inheritdoc />
+    public async Task<bool> HasConfirmedEmailAsync(Guid memberKey, string email, CancellationToken ct = default) =>
+        (await memberManager.FindByIdAsync(memberKey.ToString())).HasConfirmed(email, httpContextAccessor.HttpContext?.User);
 
     /// <inheritdoc />
     public async Task<(IReadOnlyList<Guid> MemberGroupKeys, IReadOnlyList<string> MemberGroupNames)> GetCurrentMemberGroupsAsync(CancellationToken ct = default)

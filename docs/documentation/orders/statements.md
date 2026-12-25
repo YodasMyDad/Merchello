@@ -37,6 +37,7 @@ var pdfBytes = await statementService.GenerateStatementPdfAsync(parameters, ct);
 
 - **PDF rendering:** Uses `IPdfService` (PDFsharp), reading store branding (`Name`, `Address`) from `IMerchelloStoreSettingsService` (fallback `MerchelloSettings.Store`), and renders customer details, summary boxes (opening balance, closing balance, credit limit), transaction table, and an **Aging Summary** table whenever `statement.Aging.Total > 0`.
 - **Admin API:** `GET /umbraco/api/v1/customers/{id}/statement?periodStart=...&periodEnd=...` downloads the PDF.
+- **Orders of somebody else:** An order that was placed without signing in, with an email address that was not exactly the customer's at that time (`jo@straße.example` is not `jo@strasse.example`), is not on the statement, because it may be another person's. A later change of the customer's address has no effect. Staff see how many invoices were left out after the download; the PDF does not mention them. In code the number is `statement.OmittedInvoiceCount` (also returned by `GenerateStatementAsync()`), and the admin API sends it in the `X-Merchello-Statement-Omitted-Invoices` header. The outstanding balance, the credit limit and `GetOutstandingInvoicesForCustomerAsync()` leave out the same invoices. The list of all outstanding invoices still shows them, so that staff can collect them.
 
 ## `CustomerStatementDto` & Balance Math
 
@@ -48,6 +49,7 @@ var pdfBytes = await statementService.GenerateStatementPdfAsync(parameters, ct);
 | `Lines` | Chronological `List<StatementLineDto>` (`Date`, `Type`, `Reference`, `Description`, `Debit`, `Credit`, `Balance`) |
 | `Aging` | `StatementAgingDto` (`Current` 0–30d, `ThirtyPlus` 31–60d, `SixtyPlus` 61–90d, `NinetyPlus` >90d, `Total`) |
 | `CurrencyCode`, `PaymentTermsDays`, `CreditLimit` | Statement currency and account terms (`CreditLimitCurrencyCode` carries the store reporting currency) |
+| `OmittedInvoiceCount` | Invoices left out because they may be somebody else's (for staff only) |
 
 Deleted and cancelled invoices are excluded, and only settled payments are included (uncaptured **`Authorized`** and **`Voided`** payments are excluded):
 

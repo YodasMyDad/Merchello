@@ -119,6 +119,24 @@ public static class Constants
         /// </summary>
         public const string CheckoutBasketHash = "CheckoutBasketHash";
 
+        /// <summary>
+        /// On an invoice: it was matched to a customer account by email address only, the account holder was not signed in.
+        /// The account shows it once the address is confirmed. Read and write it with <c>OrderPlacedWithoutAccount</c>.
+        /// </summary>
+        public const string PlacedWithoutAccount = "PlacedWithoutAccount";
+
+        /// <summary>
+        /// On an invoice with <see cref="PlacedWithoutAccount"/>: the address on the order is not exactly the customer's, only
+        /// the database takes them for the same. The account never shows it.
+        /// </summary>
+        public const string PlacedWithOtherAddress = "PlacedWithOtherAddress";
+
+        /// <summary>
+        /// On an invoice with <see cref="PlacedWithoutAccount"/>: staff gave it to this customer, so its billing address may be
+        /// another one than the customer's.
+        /// </summary>
+        public const string AssignedToCustomerByStaff = "AssignedToCustomerByStaff";
+
         // Tax
         public const string TaxGroupId = "TaxGroupId";
         public const string TaxGroupName = "TaxGroupName";

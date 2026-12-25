@@ -103,6 +103,7 @@ public class OrderDataSyncProcessor(
         HashSet<Guid> otherStoreCustomerIds;
         OrderProductIndex productIndex;
         bool runPersistedInDb;
+        HashSet<Guid> accountCustomerIds = [];
 
         using (var preloadScope = efCoreScopeProvider.CreateScope())
         {
@@ -118,8 +119,9 @@ public class OrderDataSyncProcessor(
 
                     var customers = await db.Customers.AsNoTracking()
                         .Where(c => !c.IsAnonymized && !string.IsNullOrWhiteSpace(c.Email))
-                        .Select(c => new { c.Id, c.Email })
+                        .Select(c => new { c.Id, c.Email, HasAccount = c.MemberKey != null })
                         .ToListAsync(ct);
+                    accountCustomerIds = customers.Where(c => c.HasAccount).Select(c => c.Id).ToHashSet();
                     var custMap = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
                     foreach (var c in customers)
                     {
@@ -623,6 +625,12 @@ public class OrderDataSyncProcessor(
                             {
                                 invoiceExtendedData["DataSync:SourceShopCurrency"] = rawStoreCurrency;
                             }
+                        }
+
+                        // Matched by email address only: the account shows the order once the address is confirmed.
+                        if (accountCustomerIds.Contains(customerId))
+                        {
+                            invoiceExtendedData[Constants.ExtendedDataKeys.PlacedWithoutAccount] = true;
                         }
 
                         var channelDisplay = DataSyncHelpers.MapShopifyChannelDisplayName(primary.Get("Source"));

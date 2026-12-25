@@ -7,6 +7,7 @@ using Merchello.Core.Auditing.Factories;
 using Merchello.Core.Auditing.Models;
 using Merchello.Core.Customers.Dtos;
 using Merchello.Core.Customers.Models;
+using Merchello.Core.Customers.Services;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
@@ -655,7 +656,7 @@ public class CustomerAccountActivationService(
                             return false;
                         }
 
-                        if (!string.Equals(tracked.Email.Trim(), payload.Email, StringComparison.OrdinalIgnoreCase))
+                        if (!EmailAddressMatch.IsSame(tracked.Email, payload.Email))
                         {
                             failureStatus = CustomerAccountActivationStatus.Invalid;
                             failureMessage = "Invalid or expired activation link.";
@@ -807,7 +808,7 @@ public class CustomerAccountActivationService(
             return (false, CustomerAccountActivationStatus.Invalid, "Invalid or expired activation link.", null);
         }
 
-        if (!string.Equals(customer.Email.Trim(), payload.Email, StringComparison.OrdinalIgnoreCase))
+        if (!EmailAddressMatch.IsSame(customer.Email, payload.Email))
         {
             return (false, CustomerAccountActivationStatus.Invalid, "Invalid or expired activation link.", null);
         }

@@ -20,6 +20,7 @@ using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
+using Merchello.Core.Customers.Services;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Discounts.Services.Interfaces;
@@ -96,7 +97,8 @@ public class CheckoutApiController(
     IGiftCardService? giftCardService = null,
     IDiscountService? discountService = null,
     IOrderStatusLookupService? orderStatusLookupService = null,
-    ICorsPolicyProvider? corsPolicyProvider = null) : ControllerBase
+    ICorsPolicyProvider? corsPolicyProvider = null,
+    ICustomerOrderVisibilityService? orderVisibilityService = null) : ControllerBase
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -392,6 +394,12 @@ public class CheckoutApiController(
                         "Authenticated member {MemberKey} attempted to access confirmation API for invoice {InvoiceId} owned by another customer",
                         currentMember.Key,
                         invoiceId);
+                    return StatusCode(StatusCodes.Status403Forbidden, new { message = "You do not have permission to view this order confirmation." });
+                }
+
+                // The browser that placed the order has the token. An account that only has the same address does not see it.
+                if (!hasValidToken && orderVisibilityService != null && await orderVisibilityService.IsHiddenAsync(invoice, ct))
+                {
                     return StatusCode(StatusCodes.Status403Forbidden, new { message = "You do not have permission to view this order confirmation." });
                 }
             }
@@ -2273,15 +2281,18 @@ public class CheckoutApiController(
             return Ok(defaultResult);
         }
 
-        // Verify the authenticated member owns this email
+        // Only the holder of the customer's account who proved that this address is theirs may learn about its credit
         var member = await memberManager.GetCurrentMemberAsync();
-        if (member == null || !string.Equals(member.Email, request.Email, StringComparison.OrdinalIgnoreCase))
+        if (member == null ||
+            !EmailAddressMatch.IsSame(member.Email, request.Email) ||
+            !await checkoutMemberService.HasConfirmedEmailAsync(member.Key, request.Email, ct))
         {
             return Ok(defaultResult);
         }
 
         var customer = await customerService.GetByEmailAsync(request.Email, ct);
-        if (customer is not { HasAccountTerms: true, CreditLimit: not null })
+        if (customer?.MemberKey != member.Key ||
+            customer is not { HasAccountTerms: true, CreditLimit: not null })
         {
             return Ok(defaultResult);
         }
@@ -2379,7 +2390,8 @@ public class CheckoutApiController(
                         ?? await customerService.GetOrCreateByEmailAsync(
                             new GetOrCreateCustomerParameters { Email = request.Email }, ct);
 
-                    if (!customer.MemberKey.HasValue)
+                    // The record of an address that is only almost the same is somebody else's
+                    if (!customer.MemberKey.HasValue && EmailAddressMatch.IsSame(customer.Email, request.Email))
                     {
                         if (await customerService.HasCustomerHistoryAsync(customer.Id, ct))
                         {

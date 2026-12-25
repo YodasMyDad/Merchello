@@ -119,7 +119,7 @@ internal sealed class DataSyncMarkedFileChecker(
         {
             try
             {
-                return await DataSyncPendingErasures.ReadMarksAsync(scopeProvider, ct);
+                return await DataSyncPendingErasures.ReadMarksAsync(scopeProvider, dataProtection, ct);
             }
             catch (Exception ex) when (attempt < MaxPendingReads && ex is not OperationCanceledException)
             {

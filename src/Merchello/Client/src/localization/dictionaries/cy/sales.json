@@ -583,6 +583,7 @@
     "toLabel": "I",
     "startDateLabel": "Dyddiad dechrau",
     "endDateLabel": "Dyddiad diwedd",
+    "statementOmittedInvoices": "Lawrlwythwyd y datganiad. Anfonebau nad ydynt arno: %0%. Fe'u gosodwyd gyda chyfeiriad e-bost nad yw'n eiddo i'r cwsmer hwn, felly gallant berthyn i rywun arall.",
     "statementAgeingInfo": "Mae'r datganiad yn cynnwys crynodeb heneiddio sy'n dangos symiau cyfredol a symiau sy'n hwyr.",
     "statementAgeingInfoWithCurrency": "Mae'r datganiad yn cynnwys crynodeb heneiddio sy'n dangos symiau cyfredol a symiau sy'n hwyr yn %0% (neu arian cyfred y siop ar gyfer cyfrifon arian cyfred cymysg).",
     "downloadStatementLabel": "Lawrlwytho Datganiad",

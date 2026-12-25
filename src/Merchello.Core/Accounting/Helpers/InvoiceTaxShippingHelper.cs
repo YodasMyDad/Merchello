@@ -54,9 +54,11 @@ internal static class InvoiceTaxShippingHelper
         return effectiveSettings.ShippingPricesIncludeTax;
     }
 
-    public static bool IsInvoiceTaxExempt(Invoice invoice)
+    public static bool IsInvoiceTaxExempt(Invoice invoice) => IsInvoiceTaxExempt(invoice.ExtendedData);
+
+    public static bool IsInvoiceTaxExempt(IReadOnlyDictionary<string, object> invoiceExtendedData)
     {
-        if (!invoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var isTaxExemptValue))
+        if (!invoiceExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var isTaxExemptValue))
         {
             return false;
         }

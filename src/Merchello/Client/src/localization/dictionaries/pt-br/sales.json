@@ -583,6 +583,7 @@
     "toLabel": "Até",
     "startDateLabel": "Data de início",
     "endDateLabel": "Data de término",
+    "statementOmittedInvoices": "O extrato foi baixado. Faturas que não constam nele: %0%. Elas foram feitas com um endereço de e-mail que não é deste cliente e podem ser de outra pessoa.",
     "statementAgeingInfo": "O extrato inclui um resumo de vencimentos exibindo valores atuais e em atraso.",
     "statementAgeingInfoWithCurrency": "O extrato inclui um resumo de vencimentos exibindo valores atuais e em atraso expressos em %0% (ou na moeda da loja para contas com múltiplas moedas).",
     "downloadStatementLabel": "Baixar extrato",

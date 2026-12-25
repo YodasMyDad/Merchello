@@ -7,10 +7,12 @@ using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Customers.Dtos;
 using Merchello.Core.Customers.Models;
+using Merchello.Core.Customers.Services;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Dtos;
 using Merchello.Core.DigitalProducts.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Services.Parameters;
+using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Returns.Dtos;
@@ -65,21 +67,23 @@ public class CustomerAccountApiController(
     ICurrencyService? currencyService = null,
     ILogger<CustomerAccountApiController>? logger = null,
     ICheckoutService? checkoutService = null,
-    ICheckoutSessionService? checkoutSessionService = null) : ControllerBase
+    ICheckoutSessionService? checkoutSessionService = null,
+    ICustomerOrderVisibilityService? orderVisibilityService = null) : ControllerBase
 {
     [HttpGet("profile")]
     [ProducesResponseType<CustomerProfileDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetProfile(CancellationToken ct = default)
     {
         var customer = await GetCurrentCustomerAsync(ct);
         if (customer == null)
         {
-            return Unauthorized(new { error = "Sign in required." });
+            return await NoCustomerAsync();
         }
 
         var profile = await customerAccountService.GetProfileAsync(customer.Id, ct);
-        return profile == null ? NotFound() : Ok(profile);
+        return profile == null ? NotFound() : Ok(await WithConfirmationOfferAsync(profile));
     }
 
     [HttpPut("profile")]
@@ -91,7 +95,7 @@ public class CustomerAccountApiController(
         var customer = await GetCurrentCustomerAsync(ct);
         if (customer == null)
         {
-            return Unauthorized(new { error = "Sign in required." });
+            return await NoCustomerAsync();
         }
 
         if (await ValidateCsrfProtectionAsync(ct) is { } csrfError)
@@ -111,7 +115,7 @@ public class CustomerAccountApiController(
             return BadRequest(new { error = result.Messages.FirstOrDefault()?.Message ?? "Unable to update profile." });
         }
 
-        return Ok(result.ResultObject);
+        return Ok(await WithConfirmationOfferAsync(result.ResultObject));
     }
 
     [HttpPost("profile/resend-marketing-confirmation")]
@@ -124,7 +128,7 @@ public class CustomerAccountApiController(
         var customer = await GetCurrentCustomerAsync(ct);
         if (customer == null)
         {
-            return Unauthorized(new { error = "Sign in required." });
+            return await NoCustomerAsync();
         }
 
         if (await ValidateCsrfProtectionAsync(ct) is { } csrfError)
@@ -145,7 +149,7 @@ public class CustomerAccountApiController(
         }
 
         var profile = await customerAccountService.GetProfileAsync(customer.Id, ct);
-        return profile == null ? NotFound() : Ok(profile);
+        return profile == null ? NotFound() : Ok(await WithConfirmationOfferAsync(profile));
     }
 
     [HttpGet("orders")]
@@ -159,7 +163,7 @@ public class CustomerAccountApiController(
         var customer = await GetCurrentCustomerAsync(ct);
         if (customer == null)
         {
-            return Unauthorized(new { error = "Sign in required." });
+            return await NoCustomerAsync();
         }
 
         var history = await customerAccountService.GetOrderHistoryAsync(customer.Id, page, pageSize, ct);
@@ -175,7 +179,7 @@ public class CustomerAccountApiController(
         var customer = await GetCurrentCustomerAsync(ct);
         if (customer == null)
         {
-            return Unauthorized(new { error = "Sign in required." });
+            return await NoCustomerAsync();
         }
 
         var detail = await customerAccountService.GetOrderDetailAsync(customer.Id, id, ct);
@@ -193,7 +197,7 @@ public class CustomerAccountApiController(
         var customer = await GetCurrentCustomerAsync(ct);
         if (customer == null)
         {
-            return Unauthorized(new { error = "Sign in required." });
+            return await NoCustomerAsync();
         }
 
         var rateLimited = CheckMutationRateLimit(customer.Id, "invoice-pdf", 20, TimeSpan.FromMinutes(1));
@@ -271,7 +275,7 @@ public class CustomerAccountApiController(
         var customer = await GetCurrentCustomerAsync(ct);
         if (customer == null)
         {
-            return Unauthorized(new { error = "Sign in required." });
+            return await NoCustomerAsync();
         }
 
         if (await ValidateCsrfProtectionAsync(ct) is { } csrfError)
@@ -314,7 +318,7 @@ public class CustomerAccountApiController(
         var customer = await GetCurrentCustomerAsync(ct);
         if (customer == null)
         {
-            return Unauthorized(new { error = "Sign in required." });
+            return await NoCustomerAsync();
         }
 
         var addresses = await customerAddressService.GetByCustomerIdAsync(customer.Id, ct);
@@ -330,7 +334,7 @@ public class CustomerAccountApiController(
         var customer = await GetCurrentCustomerAsync(ct);
         if (customer == null)
         {
-            return Unauthorized(new { error = "Sign in required." });
+            return await NoCustomerAsync();
         }
 
         var address = await customerAddressService.GetByIdAsync(customer.Id, id, ct);
@@ -346,7 +350,7 @@ public class CustomerAccountApiController(
         var customer = await GetCurrentCustomerAsync(ct);
         if (customer == null)
         {
-            return Unauthorized(new { error = "Sign in required." });
+            return await NoCustomerAsync();
         }
 
         if (await ValidateCsrfProtectionAsync(ct) is { } csrfError)
@@ -379,7 +383,7 @@ public class CustomerAccountApiController(
         var customer = await GetCurrentCustomerAsync(ct);
         if (customer == null)
         {
-            return Unauthorized(new { error = "Sign in required." });
+            return await NoCustomerAsync();
         }
 
         if (await ValidateCsrfProtectionAsync(ct) is { } csrfError)
@@ -417,7 +421,7 @@ public class CustomerAccountApiController(
         var customer = await GetCurrentCustomerAsync(ct);
         if (customer == null)
         {
-            return Unauthorized(new { error = "Sign in required." });
+            return await NoCustomerAsync();
         }
 
         if (await ValidateCsrfProtectionAsync(ct) is { } csrfError)
@@ -449,7 +453,7 @@ public class CustomerAccountApiController(
         var customer = await GetCurrentCustomerAsync(ct);
         if (customer == null)
         {
-            return Unauthorized(new { error = "Sign in required." });
+            return await NoCustomerAsync();
         }
 
         if (await ValidateCsrfProtectionAsync(ct) is { } csrfError)
@@ -475,16 +479,13 @@ public class CustomerAccountApiController(
         var customer = await GetCurrentCustomerAsync(ct);
         if (customer == null)
         {
-            return Unauthorized(new { error = "Sign in required." });
+            return await NoCustomerAsync();
         }
 
         // Anybody can register somebody else's address. Cards that were sent to an address are only shown to a member
         // who proved that it is theirs. Cards that were issued to the customer are always shown.
         var member = await memberManager.GetCurrentMemberAsync();
-        var provenEmail = member is { EmailConfirmed: true } &&
-                          string.Equals(member.Email, customer.Email, StringComparison.OrdinalIgnoreCase)
-            ? customer.Email
-            : string.Empty;
+        var provenEmail = member.HasConfirmed(customer.Email, HttpContext?.User) ? customer.Email : string.Empty;
         var cards = await customerAccountService.GetGiftCardsAsync(customer.Id, provenEmail, ct);
         return Ok(cards);
     }
@@ -497,7 +498,7 @@ public class CustomerAccountApiController(
         var customer = await GetCurrentCustomerAsync(ct);
         if (customer == null)
         {
-            return Unauthorized(new { error = "Sign in required." });
+            return await NoCustomerAsync();
         }
 
         if (digitalProductService == null)
@@ -510,8 +511,9 @@ public class CustomerAccountApiController(
             CustomerId = customer.Id
         }, ct);
 
+        var hiddenInvoiceIds = await GetHiddenInvoiceIdsAsync(customer.Id, ct);
         var now = DateTime.UtcNow;
-        var dtos = links.Select(l => new DownloadLinkDto
+        var dtos = links.Where(l => !hiddenInvoiceIds.Contains(l.InvoiceId)).Select(l => new DownloadLinkDto
         {
             Id = l.Id,
             FileName = l.FileName,
@@ -537,7 +539,7 @@ public class CustomerAccountApiController(
         var customer = await GetCurrentCustomerAsync(ct);
         if (customer == null)
         {
-            return Unauthorized(new { error = "Sign in required." });
+            return await NoCustomerAsync();
         }
 
         if (savedPaymentMethodService == null)
@@ -576,11 +578,12 @@ public class CustomerAccountApiController(
     public async Task<IActionResult> GetSubscriptions(CancellationToken ct = default)
     {
         var customer = await GetCurrentCustomerAsync(ct);
-        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (customer == null) return await NoCustomerAsync();
         if (subscriptionService == null) return Ok(new List<SubscriptionListItemDto>());
 
         var subs = await subscriptionService.GetByCustomerAsync(customer.Id, ct);
-        return Ok(subs);
+        var hiddenIds = await GetHiddenSubscriptionIdsAsync(customer.Id, ct);
+        return Ok(subs.Where(s => !hiddenIds.Contains(s.Id)).ToList());
     }
 
     [HttpGet("subscriptions/{id:guid}")]
@@ -590,12 +593,11 @@ public class CustomerAccountApiController(
     public async Task<IActionResult> GetSubscription(Guid id, CancellationToken ct = default)
     {
         var customer = await GetCurrentCustomerAsync(ct);
-        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (customer == null) return await NoCustomerAsync();
         if (subscriptionService == null) return NotFound();
 
-        var detail = await subscriptionService.GetDetailByIdAsync(id, ct);
-        if (detail == null || detail.CustomerId != customer.Id) return NotFound();
-        return Ok(detail);
+        if (!await IsOwnSubscriptionAsync(customer.Id, id, ct)) return NotFound();
+        return Ok(await subscriptionService.GetDetailByIdAsync(id, ct));
     }
 
     [HttpPost("subscriptions/{id:guid}/cancel")]
@@ -606,14 +608,13 @@ public class CustomerAccountApiController(
     public async Task<IActionResult> CancelSubscription(Guid id, [FromBody] CancelSubscriptionDto? dto = null, CancellationToken ct = default)
     {
         var customer = await GetCurrentCustomerAsync(ct);
-        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (customer == null) return await NoCustomerAsync();
         if (await ValidateCsrfProtectionAsync(ct) is { } csrfError) return csrfError;
         var rateLimited = CheckMutationRateLimit(customer.Id, "sub-cancel", 10, TimeSpan.FromMinutes(1));
         if (rateLimited != null) return rateLimited;
         if (subscriptionService == null) return NotFound();
 
-        var existing = await subscriptionService.GetByIdAsync(id, ct);
-        if (existing == null || existing.CustomerId != customer.Id) return NotFound();
+        if (!await IsOwnSubscriptionAsync(customer.Id, id, ct)) return NotFound();
 
         var res = await subscriptionService.CancelAsync(id, dto?.CancelAtPeriodEnd ?? true, dto?.Reason, ct);
         if (!res.Success) return BadRequest(new { error = res.Messages.FirstOrDefault()?.Message ?? "Unable to cancel subscription." });
@@ -628,14 +629,13 @@ public class CustomerAccountApiController(
     public async Task<IActionResult> PauseSubscription(Guid id, [FromBody] PauseSubscriptionDto? dto = null, CancellationToken ct = default)
     {
         var customer = await GetCurrentCustomerAsync(ct);
-        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (customer == null) return await NoCustomerAsync();
         if (await ValidateCsrfProtectionAsync(ct) is { } csrfError) return csrfError;
         var rateLimited = CheckMutationRateLimit(customer.Id, "sub-pause", 10, TimeSpan.FromMinutes(1));
         if (rateLimited != null) return rateLimited;
         if (subscriptionService == null) return NotFound();
 
-        var existing = await subscriptionService.GetByIdAsync(id, ct);
-        if (existing == null || existing.CustomerId != customer.Id) return NotFound();
+        if (!await IsOwnSubscriptionAsync(customer.Id, id, ct)) return NotFound();
 
         var res = await subscriptionService.PauseAsync(id, dto?.ResumeAtUtc, ct);
         if (!res.Success) return BadRequest(new { error = res.Messages.FirstOrDefault()?.Message ?? "Unable to pause subscription." });
@@ -650,14 +650,13 @@ public class CustomerAccountApiController(
     public async Task<IActionResult> ResumeSubscription(Guid id, CancellationToken ct = default)
     {
         var customer = await GetCurrentCustomerAsync(ct);
-        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (customer == null) return await NoCustomerAsync();
         if (await ValidateCsrfProtectionAsync(ct) is { } csrfError) return csrfError;
         var rateLimited = CheckMutationRateLimit(customer.Id, "sub-resume", 10, TimeSpan.FromMinutes(1));
         if (rateLimited != null) return rateLimited;
         if (subscriptionService == null) return NotFound();
 
-        var existing = await subscriptionService.GetByIdAsync(id, ct);
-        if (existing == null || existing.CustomerId != customer.Id) return NotFound();
+        if (!await IsOwnSubscriptionAsync(customer.Id, id, ct)) return NotFound();
 
         var res = await subscriptionService.ResumeAsync(id, ct);
         if (!res.Success) return BadRequest(new { error = res.Messages.FirstOrDefault()?.Message ?? "Unable to resume subscription." });
@@ -672,14 +671,13 @@ public class CustomerAccountApiController(
     public async Task<IActionResult> CreateSubscriptionPortalSession(Guid id, [FromBody] CreatePortalSessionDto? dto = null, CancellationToken ct = default)
     {
         var customer = await GetCurrentCustomerAsync(ct);
-        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (customer == null) return await NoCustomerAsync();
         if (await ValidateCsrfProtectionAsync(ct) is { } csrfError) return csrfError;
         var rateLimited = CheckMutationRateLimit(customer.Id, "sub-portal", 10, TimeSpan.FromMinutes(1));
         if (rateLimited != null) return rateLimited;
         if (subscriptionService == null) return NotFound();
 
-        var existing = await subscriptionService.GetByIdAsync(id, ct);
-        if (existing == null || existing.CustomerId != customer.Id) return NotFound();
+        if (!await IsOwnSubscriptionAsync(customer.Id, id, ct)) return NotFound();
 
         var defaultReturnUrl = $"{Request.Scheme}://{Request.Host}/account";
         var returnUrl = ResolveSafeSameOriginReturnUrl(dto?.ReturnUrl, defaultReturnUrl);
@@ -700,14 +698,13 @@ public class CustomerAccountApiController(
         CancellationToken ct = default)
     {
         var customer = await GetCurrentCustomerAsync(ct);
-        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (customer == null) return await NoCustomerAsync();
         if (await ValidateCsrfProtectionAsync(ct) is { } csrfError) return csrfError;
         var rateLimited = CheckMutationRateLimit(customer.Id, "sub-ship-addr", 15, TimeSpan.FromMinutes(1));
         if (rateLimited != null) return rateLimited;
         if (subscriptionService == null) return NotFound();
 
-        var existing = await subscriptionService.GetByIdAsync(id, ct);
-        if (existing == null || existing.CustomerId != customer.Id) return NotFound();
+        if (!await IsOwnSubscriptionAsync(customer.Id, id, ct)) return NotFound();
         if (dto?.ShippingAddress == null) return BadRequest(new { error = "Shipping address is required." });
 
         var res = await subscriptionService.UpdateShippingAddressAsync(
@@ -731,14 +728,13 @@ public class CustomerAccountApiController(
     public async Task<IActionResult> SkipNextDelivery(Guid id, CancellationToken ct = default)
     {
         var customer = await GetCurrentCustomerAsync(ct);
-        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (customer == null) return await NoCustomerAsync();
         if (await ValidateCsrfProtectionAsync(ct) is { } csrfError) return csrfError;
         var rateLimited = CheckMutationRateLimit(customer.Id, "sub-skip", 10, TimeSpan.FromMinutes(1));
         if (rateLimited != null) return rateLimited;
         if (subscriptionService == null) return NotFound();
 
-        var existing = await subscriptionService.GetByIdAsync(id, ct);
-        if (existing == null || existing.CustomerId != customer.Id) return NotFound();
+        if (!await IsOwnSubscriptionAsync(customer.Id, id, ct)) return NotFound();
 
         var res = await subscriptionService.SkipNextDeliveryAsync(id, ct);
         if (!res.Success) return BadRequest(new { error = res.Messages.FirstOrDefault()?.Message ?? "Unable to skip next delivery." });
@@ -757,14 +753,13 @@ public class CustomerAccountApiController(
         CancellationToken ct = default)
     {
         var customer = await GetCurrentCustomerAsync(ct);
-        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (customer == null) return await NoCustomerAsync();
         if (await ValidateCsrfProtectionAsync(ct) is { } csrfError) return csrfError;
         var rateLimited = CheckMutationRateLimit(customer.Id, "sub-qty", 15, TimeSpan.FromMinutes(1));
         if (rateLimited != null) return rateLimited;
         if (subscriptionService == null) return NotFound();
 
-        var existing = await subscriptionService.GetByIdAsync(id, ct);
-        if (existing == null || existing.CustomerId != customer.Id) return NotFound();
+        if (!await IsOwnSubscriptionAsync(customer.Id, id, ct)) return NotFound();
 
         var res = await subscriptionService.UpdateQuantityAsync(
             new UpdateSubscriptionQuantityParameters
@@ -790,14 +785,13 @@ public class CustomerAccountApiController(
         CancellationToken ct = default)
     {
         var customer = await GetCurrentCustomerAsync(ct);
-        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (customer == null) return await NoCustomerAsync();
         if (await ValidateCsrfProtectionAsync(ct) is { } csrfError) return csrfError;
         var rateLimited = CheckMutationRateLimit(customer.Id, "sub-pm", 15, TimeSpan.FromMinutes(1));
         if (rateLimited != null) return rateLimited;
         if (subscriptionService == null) return NotFound();
 
-        var existing = await subscriptionService.GetByIdAsync(id, ct);
-        if (existing == null || existing.CustomerId != customer.Id) return NotFound();
+        if (!await IsOwnSubscriptionAsync(customer.Id, id, ct)) return NotFound();
 
         var res = await subscriptionService.UpdatePaymentMethodAsync(id, dto.SavedPaymentMethodId, ct);
         if (!res.Success) return BadRequest(new { error = res.Messages.FirstOrDefault()?.Message ?? "Unable to update subscription payment method." });
@@ -817,12 +811,13 @@ public class CustomerAccountApiController(
         CancellationToken ct = default)
     {
         var customer = await GetCurrentCustomerAsync(ct);
-        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (customer == null) return await NoCustomerAsync();
         if (returnService == null) return Ok(new List<CustomerReturnDto>());
 
         var paged = await returnService.QueryReturnsAsync(new ReturnQueryParameters
         {
             CustomerId = customer.Id,
+            ExcludedInvoiceIds = await GetHiddenInvoiceIdsAsync(customer.Id, ct),
             Page = Math.Max(1, page),
             PageSize = Math.Clamp(pageSize, 1, 100)
         }, ct);
@@ -844,11 +839,11 @@ public class CustomerAccountApiController(
     public async Task<IActionResult> GetReturn(Guid id, CancellationToken ct = default)
     {
         var customer = await GetCurrentCustomerAsync(ct);
-        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (customer == null) return await NoCustomerAsync();
         if (returnService == null) return NotFound();
 
         var ret = await returnService.GetReturnAsync(id, ct);
-        if (ret == null || ret.CustomerId != customer.Id) return NotFound();
+        if (ret == null || ret.CustomerId != customer.Id || await IsHiddenAsync(customer.Id, ret.InvoiceId, ct)) return NotFound();
 
         var returnAddress = await ResolveStoreReturnAddressAsync(ct);
         return Ok(MapCustomerReturn(ret, returnAddress));
@@ -860,7 +855,7 @@ public class CustomerAccountApiController(
     public async Task<IActionResult> GetReturnReasons(CancellationToken ct = default)
     {
         var customer = await GetCurrentCustomerAsync(ct);
-        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (customer == null) return await NoCustomerAsync();
         if (returnService == null) return Ok(new List<ReturnReasonDto>());
 
         var reasons = await returnService.GetReturnReasonsAsync(activeOnly: true, ct);
@@ -883,7 +878,7 @@ public class CustomerAccountApiController(
     public async Task<IActionResult> GetOrderReturnEligibility(Guid invoiceId, CancellationToken ct = default)
     {
         var customer = await GetCurrentCustomerAsync(ct);
-        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (customer == null) return await NoCustomerAsync();
         if (returnService == null) return NotFound();
 
         // Enforce strict customer ownership & active store scope before exposing order items
@@ -940,7 +935,7 @@ public class CustomerAccountApiController(
         CancellationToken ct = default)
     {
         var customer = await GetCurrentCustomerAsync(ct);
-        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (customer == null) return await NoCustomerAsync();
         if (await ValidateCsrfProtectionAsync(ct) is { } csrfError) return csrfError;
         var rateLimited = CheckMutationRateLimit(customer.Id, "return-create", 10, TimeSpan.FromMinutes(5));
         if (rateLimited != null) return rateLimited;
@@ -988,14 +983,14 @@ public class CustomerAccountApiController(
         CancellationToken ct = default)
     {
         var customer = await GetCurrentCustomerAsync(ct);
-        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (customer == null) return await NoCustomerAsync();
         if (await ValidateCsrfProtectionAsync(ct) is { } csrfError) return csrfError;
         var rateLimited = CheckMutationRateLimit(customer.Id, "return-tracking", 15, TimeSpan.FromMinutes(5));
         if (rateLimited != null) return rateLimited;
         if (returnService == null) return NotFound();
 
         var existing = await returnService.GetReturnAsync(id, ct);
-        if (existing == null || existing.CustomerId != customer.Id) return NotFound();
+        if (existing == null || existing.CustomerId != customer.Id || await IsHiddenAsync(customer.Id, existing.InvoiceId, ct)) return NotFound();
 
         var result = await returnService.MarkReturnInTransitAsync(new MarkReturnInTransitParameters
         {
@@ -1025,14 +1020,14 @@ public class CustomerAccountApiController(
         CancellationToken ct = default)
     {
         var customer = await GetCurrentCustomerAsync(ct);
-        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (customer == null) return await NoCustomerAsync();
         if (await ValidateCsrfProtectionAsync(ct) is { } csrfError) return csrfError;
         var rateLimited = CheckMutationRateLimit(customer.Id, "return-cancel", 10, TimeSpan.FromMinutes(5));
         if (rateLimited != null) return rateLimited;
         if (returnService == null) return NotFound();
 
         var existing = await returnService.GetReturnAsync(id, ct);
-        if (existing == null || existing.CustomerId != customer.Id) return NotFound();
+        if (existing == null || existing.CustomerId != customer.Id || await IsHiddenAsync(customer.Id, existing.InvoiceId, ct)) return NotFound();
 
         var result = await returnService.CancelReturnAsync(new CancelReturnParameters
         {
@@ -1203,10 +1198,54 @@ public class CustomerAccountApiController(
                     settings?.Value.Cookies,
                     HttpContext,
                     httpOnly: true));
+            Response.Cookies.Delete(
+                StorefrontCookieHelper.ResolveCookieName(QuotedBasket.OwnCartCookie, storeContext),
+                StorefrontCookieHelper.BuildDeleteOptions(
+                    settings?.Value.Cookies,
+                    HttpContext,
+                    httpOnly: true));
             HttpContext.Items.Remove("merchello:Basket");
         }
 
         return Ok(new { success = true });
+    }
+
+    /// <summary>
+    /// Emails the signed-in member a link that proves their address. It is the password reset link: only somebody who can
+    /// read the mail can choose the new password, which also locks out whoever registered the address before.
+    /// </summary>
+    [HttpPost("confirm-email")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> ConfirmEmail(CancellationToken ct = default)
+    {
+        var member = await memberManager.GetCurrentMemberAsync();
+        if (member == null)
+        {
+            return Unauthorized(new { error = "Sign in required." });
+        }
+
+        if (await ValidateCsrfProtectionAsync(ct) is { } csrfError)
+        {
+            return csrfError;
+        }
+
+        var rateLimited = CheckMutationRateLimit(member.Key, "confirm-email", 3, TimeSpan.FromHours(1));
+        if (rateLimited != null)
+        {
+            return rateLimited;
+        }
+
+        if (checkoutMemberService == null || string.IsNullOrWhiteSpace(member.Email))
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "This is currently unavailable." });
+        }
+
+        // A shop can also send this email in its own way, with a webhook for example. Merchello then cannot say that it was sent.
+        await checkoutMemberService.InitiatePasswordResetAsync(member.Email, ct: ct);
+        return Ok(new { success = true, isEmailSent = await checkoutMemberService.SendsPasswordResetEmailsAsync(ct) });
     }
 
     [HttpPost("change-password")]
@@ -1220,7 +1259,7 @@ public class CustomerAccountApiController(
         var customer = await GetCurrentCustomerAsync(ct);
         if (customer == null)
         {
-            return Unauthorized(new { error = "Sign in required." });
+            return await NoCustomerAsync();
         }
 
         if (await ValidateCsrfProtectionAsync(ct) is { } csrfError)
@@ -1341,6 +1380,42 @@ public class CustomerAccountApiController(
 
         return null;
     }
+
+    /// <summary>
+    /// Orders that only match the account by an email address its holder has not confirmed. They answer as "not found".
+    /// </summary>
+    private async Task<IReadOnlyCollection<Guid>> GetHiddenInvoiceIdsAsync(Guid customerId, CancellationToken ct) =>
+        orderVisibilityService == null ? [] : (await orderVisibilityService.GetHiddenInvoiceIdsAsync(customerId, ct)).ToList();
+
+    private async Task<bool> IsHiddenAsync(Guid customerId, Guid invoiceId, CancellationToken ct) =>
+        (await GetHiddenInvoiceIdsAsync(customerId, ct)).Contains(invoiceId);
+
+    private async Task<CustomerProfileDto> WithConfirmationOfferAsync(CustomerProfileDto profile)
+    {
+        profile.CanConfirmEmail = EmailAddressMatch.IsSame((await memberManager.GetCurrentMemberAsync())?.Email, profile.Email);
+        return profile;
+    }
+
+    /// <summary>
+    /// Subscriptions that began with such an order. Every action on a subscription checks this too.
+    /// </summary>
+    private async Task<IReadOnlySet<Guid>> GetHiddenSubscriptionIdsAsync(Guid customerId, CancellationToken ct) =>
+        orderVisibilityService == null ? new HashSet<Guid>() : await orderVisibilityService.GetHiddenSubscriptionIdsAsync(customerId, ct);
+
+    private async Task<bool> IsOwnSubscriptionAsync(Guid customerId, Guid subscriptionId, CancellationToken ct) =>
+        subscriptionService != null &&
+        await subscriptionService.GetByIdAsync(subscriptionId, ct) is { } subscription &&
+        subscription.CustomerId == customerId &&
+        !(await GetHiddenSubscriptionIdsAsync(customerId, ct)).Contains(subscriptionId);
+
+    /// <summary>
+    /// A member who has not ordered yet has no customer record. Signing in again would not help them, so they get another
+    /// answer than somebody who is not signed in.
+    /// </summary>
+    private async Task<IActionResult> NoCustomerAsync() =>
+        await memberManager.GetCurrentMemberAsync() == null
+            ? Unauthorized(new { error = "Sign in required." })
+            : NotFound(new { error = "This account has no orders or details yet.", code = "no_customer" });
 
     private async Task<Customer?> GetCurrentCustomerAsync(CancellationToken ct)
     {

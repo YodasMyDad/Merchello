@@ -583,6 +583,7 @@
     "toLabel": "至",
     "startDateLabel": "開始日期",
     "endDateLabel": "結束日期",
+    "statementOmittedInvoices": "對帳單已下載。未包含的發票：%0%。這些訂單使用的電子郵件地址不是此客戶的，因此可能屬於其他人。",
     "statementAgeingInfo": "對帳單包含帳齡摘要，顯示當期與逾期金額。",
     "statementAgeingInfoWithCurrency": "對帳單包含帳齡摘要，顯示以 %0% 計價的當期與逾期金額（混合幣別帳戶則以商店幣別顯示）。",
     "downloadStatementLabel": "下載對帳單",

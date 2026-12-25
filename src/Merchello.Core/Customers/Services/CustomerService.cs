@@ -153,7 +153,7 @@ public class CustomerService(
                 .AsNoTracking()
                 .FirstOrDefaultAsync(c => c.Email == normalizedEmail, ct));
         scope.Complete();
-        return result;
+        return result != null && EmailAddressMatch.IsSame(result.Email, normalizedEmail) ? result : null;
     }
 
     /// <inheritdoc />
@@ -567,12 +567,23 @@ public class CustomerService(
             return false;
         }
 
+        // SQL Server allows one customer for all addresses that its collation takes for the same, so this order has to use
+        // the record. It may be another person's: nothing of it is changed.
+        if (!EmailAddressMatch.IsSame(existing.Email, parameters.Email))
+        {
+            logger.LogWarning("Customer {CustomerId} was used for an order with an address that is not exactly theirs", existing.Id);
+            return false;
+        }
+
         var now = DateTime.UtcNow;
         var updated = false;
         var requiresConfirmationEmail = false;
 
         // Update name if we have newer info from billing address and current is empty
-        if (parameters.BillingAddress != null && string.IsNullOrEmpty(existing.FirstName) && !string.IsNullOrEmpty(parameters.BillingAddress.Name))
+        if (parameters.BillingAddress != null &&
+            (parameters.IsFromAccountHolder || !existing.MemberKey.HasValue) &&
+            string.IsNullOrEmpty(existing.FirstName) &&
+            !string.IsNullOrEmpty(parameters.BillingAddress.Name))
         {
             var parts = parameters.BillingAddress.Name.Trim().Split(' ', 2);
             existing.FirstName = parts.Length > 0 ? parts[0] : null;
@@ -2093,6 +2104,16 @@ public class CustomerService(
                 result.AddWarningMessage(warning);
             }
 
+            // First, so that a running import is told as soon as possible.
+            if (dataSyncEraser != null)
+            {
+                await dataSyncEraser.EraseAsync();
+                foreach (var warning in dataSyncEraser.Warnings)
+                {
+                    result.AddWarningMessage(warning);
+                }
+            }
+
             if (customLineItemFileService != null && customUploadTokensToDelete.Count > 0)
             {
                 foreach (var token in customUploadTokensToDelete)
@@ -2140,15 +2161,6 @@ public class CustomerService(
                             logger.LogWarning(ex, "Failed to delete email attachments for delivery {DeliveryId} during customer hard delete", deliveryId);
                         }
                     }
-                }
-            }
-
-            if (dataSyncEraser != null)
-            {
-                await dataSyncEraser.EraseAsync();
-                foreach (var warning in dataSyncEraser.Warnings)
-                {
-                    result.AddWarningMessage(warning);
                 }
             }
 
@@ -3738,7 +3750,7 @@ public class CustomerService(
         db.AuditTrailEntries.Add(entry);
     }
 
-    private static async Task PropagateOptOutToAbandonedCheckoutsAsync(
+    internal static async Task PropagateOptOutToAbandonedCheckoutsAsync(
         MerchelloDbContext db,
         Guid customerId,
         string? email,

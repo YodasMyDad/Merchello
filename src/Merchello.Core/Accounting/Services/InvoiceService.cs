@@ -25,6 +25,7 @@ using Merchello.Core.Checkout.Strategies;
 using Merchello.Core.Checkout.Strategies.Interfaces;
 using Merchello.Core.Checkout.Strategies.Models;
 using Merchello.Core.Customers.Models;
+using Merchello.Core.Customers.Services;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
@@ -427,6 +428,7 @@ public class InvoiceService(
         {
             Email = basketOwner?.Email ?? billingEmail,
             BillingAddress = checkoutSession.BillingAddress,
+            IsFromAccountHolder = basketOwner != null,
             AcceptsMarketing = checkoutSession.AcceptsMarketing,
             UpdateMarketingPreference = checkoutSession.HasExplicitMarketingPreference ?? true,
             MarketingConsentSource = marketingSource,
@@ -449,8 +451,10 @@ public class InvoiceService(
             ? parsedProtectedExempt
             : isVerifiedAccountOwner && customer.TaxExempt;
 
-        // Set customer on basket for discount eligibility
-        basket.CustomerId = customer.Id;
+        // Set customer on basket for discount eligibility. The database may have matched the record of somebody else, with
+        // almost the same address: it gives this buyer nothing.
+        var isRecordOfBuyer = basketOwner != null || EmailAddressMatch.IsSame(customer.Email, billingEmail);
+        basket.CustomerId = isRecordOfBuyer ? customer.Id : null;
 
         var requiresShipping = BasketRequiresShipping(basket);
 
@@ -1260,6 +1264,11 @@ public class InvoiceService(
                 hasAccountTerms: applyCustomerAccountTerms,
                 paymentTermsDays: applyCustomerAccountTerms ? customer.PaymentTermsDays : null,
                 purchaseOrder: purchaseOrder);
+            OrderPlacedWithoutAccount.MarkIfNeeded(
+                preparedInvoice,
+                customer,
+                placedByAccountHolder: !linkedDraftOrderId.HasValue && priorBasketCustomerId == customer.Id,
+                matchedByEmail: basketOwner == null ? billingEmail : null);
 
             // Copy promoted customer note, delivery instructions, and gift options from session/basket onto invoice.
             // Suppress courier delivery instructions on local pickup orders so stale shipping notes never leak.
@@ -1288,7 +1297,7 @@ public class InvoiceService(
             if (applyCustomerTaxExemption)
             {
                 preparedInvoice.ExtendedData[Constants.ExtendedDataKeys.IsTaxExempt] = true;
-                if (!string.IsNullOrWhiteSpace(customer.TaxExemptionNumber))
+                if (isRecordOfBuyer && !string.IsNullOrWhiteSpace(customer.TaxExemptionNumber))
                 {
                     preparedInvoice.ExtendedData[Constants.ExtendedDataKeys.TaxExemptionNumber] = customer.TaxExemptionNumber.Trim();
                 }
@@ -1321,7 +1330,7 @@ public class InvoiceService(
             preparedInvoice.MarketId = basket.MarketId;
             preparedInvoice.Culture = !string.IsNullOrWhiteSpace(basket.Culture)
                 ? basket.Culture
-                : (!string.IsNullOrWhiteSpace(customer.PreferredCulture)
+                : (isRecordOfBuyer && !string.IsNullOrWhiteSpace(customer.PreferredCulture)
                     ? customer.PreferredCulture
                     : System.Globalization.CultureInfo.CurrentUICulture.Name);
 
@@ -6844,8 +6853,12 @@ public class InvoiceService(
         {
             Email = billingEmail,
             BillingAddress = billingAddress,
+            IsFromAccountHolder = false,
             UpdateMarketingPreference = false
         }, cancellationToken);
+
+        // The database may have matched the record of somebody else, with almost the same address: its terms are not used.
+        var isRecordOfBuyer = EmailAddressMatch.IsSame(customer.Email, billingEmail);
 
         // Use shipping address if provided, otherwise use billing address
         var shippingAddress = request.ShippingAddress != null
@@ -6953,11 +6966,11 @@ public class InvoiceService(
                 total: 0m,
                 authorName: authorName,
                 authorId: authorId,
-                hasAccountTerms: customer.HasAccountTerms,
-                paymentTermsDays: customer.PaymentTermsDays);
+                hasAccountTerms: isRecordOfBuyer && customer.HasAccountTerms,
+                paymentTermsDays: isRecordOfBuyer ? customer.PaymentTermsDays : null);
             draftInvoice.PricesIncludeTax = manualPricesIncludeTax;
 
-            if (customer.TaxExempt)
+            if (isRecordOfBuyer && customer.TaxExempt)
             {
                 draftInvoice.ExtendedData[Constants.ExtendedDataKeys.IsTaxExempt] = true;
                 if (!string.IsNullOrWhiteSpace(customer.TaxExemptionNumber))
@@ -7078,11 +7091,12 @@ public class InvoiceService(
                             total: precomputedDraftInvoice?.Total ?? 0m,
                             authorName: authorName,
                             authorId: authorId,
-                            hasAccountTerms: customer.HasAccountTerms,
-                            paymentTermsDays: customer.PaymentTermsDays);
+                            hasAccountTerms: isRecordOfBuyer && customer.HasAccountTerms,
+                            paymentTermsDays: isRecordOfBuyer ? customer.PaymentTermsDays : null);
                         invoice.PricesIncludeTax = manualPricesIncludeTax;
+                        OrderPlacedWithoutAccount.MarkIfNeeded(invoice, customer, placedByAccountHolder: false, matchedByEmail: billingEmail);
 
-                        if (customer.TaxExempt)
+                        if (isRecordOfBuyer && customer.TaxExempt)
                         {
                             invoice.ExtendedData[Constants.ExtendedDataKeys.IsTaxExempt] = true;
                             if (!string.IsNullOrWhiteSpace(customer.TaxExemptionNumber))
@@ -8611,6 +8625,17 @@ public class InvoiceService(
             logger.LogInformation(
                 "Basket {BasketId} was modified ({BasketUpdated}) after invoice {InvoiceId} was created ({InvoiceCreated}). Will create new invoice instead.",
                 basketId, basket.DateUpdated, invoice.Id, invoice.DateCreated);
+            return null;
+        }
+
+        // The shopper signed in after the invoice was made. A new one belongs to the account from the start.
+        if (OrderPlacedWithoutAccount.IsMarked(invoice) &&
+            basket.CustomerId == invoice.CustomerId &&
+            !invoice.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.DraftOrderId))
+        {
+            logger.LogInformation(
+                "Invoice {InvoiceId} for basket {BasketId} was made before the shopper signed in. Will create new invoice instead.",
+                invoice.Id, basketId);
             return null;
         }
 

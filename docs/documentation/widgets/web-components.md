@@ -324,7 +324,7 @@ For full Account Portal setup, CSRF headers, and the complete `/api/merchello/ac
 | Attribute | Default | Description |
 |-----------|---------|-------------|
 | `api-base` | `"/api/merchello/account"` | Account API root |
-| `login-url` | `"/login"` | Sign-in link shown when the API returns `401` (automatically appends safe relative `?returnUrl=...` when on a non-root page) |
+| `login-url` | `"/login"` | Sign-in link shown when nobody is signed in (the API returns `401`) (automatically appends safe relative `?returnUrl=...` when on a non-root page) |
 | `return-url` | Current relative path | Optional explicit same-origin relative return path appended to `login-url` |
 | `logout-redirect-url` | `""` | Optional same-origin or relative URL to navigate to after signing out (external hosts rejected; when omitted, renders the sign-in card in place) |
 | `checkout-url` | Auto (`/checkout`) | Checkout link displayed after reordering |

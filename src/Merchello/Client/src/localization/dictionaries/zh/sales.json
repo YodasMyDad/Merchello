@@ -583,6 +583,7 @@
     "toLabel": "至",
     "startDateLabel": "开始日期",
     "endDateLabel": "结束日期",
+    "statementOmittedInvoices": "对账单已下载。未包含的发票：%0%。这些订单使用的电子邮件地址不是此客户的，因此可能属于其他人。",
     "statementAgeingInfo": "对账单包含账龄汇总，显示当期和逾期金额。",
     "statementAgeingInfoWithCurrency": "对账单包含账龄汇总，显示以 %0%（多币种账户则使用商店币种）计价的当期和逾期金额。",
     "downloadStatementLabel": "下载对账单",

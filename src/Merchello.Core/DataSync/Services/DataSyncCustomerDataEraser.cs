@@ -45,9 +45,6 @@ internal sealed class DataSyncCustomerDataEraser(
 {
     private const int ChunkSize = 500;
 
-    // Longer than the work after a removal normally takes. Doing it twice does no harm.
-    private static readonly TimeSpan PendingMinAge = TimeSpan.FromMinutes(10);
-
     // The path, and what to call it if its name says nothing.
     private readonly Dictionary<string, string> _filesToDelete = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<Guid, DataSyncEntityType> _runningImports = [];
@@ -133,7 +130,7 @@ internal sealed class DataSyncCustomerDataEraser(
         ILogger logger,
         CancellationToken ct)
     {
-        var newest = DateTime.UtcNow - PendingMinAge;
+        var newest = DateTime.UtcNow - DataSyncPendingErasures.MaxNormalDuration; // Doing it twice does no harm.
         List<DataSyncSession> pending;
         using (var scope = scopeProvider.CreateScope())
         {

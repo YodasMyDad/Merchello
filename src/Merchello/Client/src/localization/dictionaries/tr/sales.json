@@ -583,6 +583,7 @@
     "toLabel": "Bitiş",
     "startDateLabel": "Başlangıç tarihi",
     "endDateLabel": "Bitiş tarihi",
+    "statementOmittedInvoices": "Ekstre indirildi. Ekstrede yer almayan faturalar: %0%. Bu müşteriye ait olmayan bir e-posta adresiyle verildikleri için başka birine ait olabilirler.",
     "statementAgeingInfo": "Ekstre, güncel ve vadesi geçmiş tutarları gösteren bir yaşlandırma özeti içerir.",
     "statementAgeingInfoWithCurrency": "Ekstre, %0% cinsinden (veya karma para birimli hesaplar için mağaza para biriminde) güncel ve vadesi geçmiş tutarları gösteren bir yaşlandırma özeti içerir.",
     "downloadStatementLabel": "Ekstreyi İndir",

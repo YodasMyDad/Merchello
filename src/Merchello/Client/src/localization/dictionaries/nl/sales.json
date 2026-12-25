@@ -583,6 +583,7 @@
     "toLabel": "Tot",
     "startDateLabel": "Startdatum",
     "endDateLabel": "Einddatum",
+    "statementOmittedInvoices": "Het overzicht is gedownload. Facturen die er niet op staan: %0%. Ze zijn geplaatst met een e-mailadres dat niet van deze klant is en kunnen dus van iemand anders zijn.",
     "statementAgeingInfo": "Het overzicht bevat een ouderdomsanalyse met actuele en achterstallige bedragen.",
     "statementAgeingInfoWithCurrency": "Het overzicht bevat een ouderdomsanalyse met actuele en achterstallige bedragen in %0% (of winkelvaluta voor rekeningen met gemengde valuta's).",
     "downloadStatementLabel": "Overzicht downloaden",

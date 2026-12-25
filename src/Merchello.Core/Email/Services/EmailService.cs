@@ -1296,6 +1296,11 @@ public class EmailService(
             return "Delivery is currently being sent.";
         }
 
+        if (delivery.EmailRecipients == ErasedDelivery.Content)
+        {
+            return $"Cannot retry this delivery. {ErasedDelivery.Reason}";
+        }
+
         var allowEmptyBody = GetExtendedDataBool(delivery.ExtendedData, "allowEmptyBody");
         if ((!allowEmptyBody && string.IsNullOrWhiteSpace(delivery.EmailBody)) ||
             string.Equals(delivery.EmailBody, RedactedBodyPlaceholder, StringComparison.Ordinal))

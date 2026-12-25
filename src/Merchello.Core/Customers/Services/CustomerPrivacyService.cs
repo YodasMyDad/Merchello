@@ -6,6 +6,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services;
 using Merchello.Core.Auditing.Factories;
 using Merchello.Core.Auditing.Models;
+using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services;
 using Merchello.Core.Checkout.Services.Interfaces;
@@ -37,9 +38,11 @@ using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Subscriptions.Models;
 using Merchello.Core.Webhooks.Models;
+using Merchello.Core.Webhooks.Services;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Umbraco.Cms.Core.Security;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.Customers.Services;
@@ -63,7 +66,10 @@ public class CustomerPrivacyService(
     IDataSyncArtifactService? dataSyncArtifactService = null,
     IReviewPhotoService? reviewPhotoService = null,
     IStoreContext? storeContext = null,
-    IDataProtectionProvider? dataProtectionProvider = null) : ICustomerPrivacyService
+    IDataProtectionProvider? dataProtectionProvider = null,
+    IMerchelloPermissionEvaluator? permissionEvaluator = null,
+    IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : ICustomerPrivacyService
 {
     private const string AnonymizedNamePlaceholder = "Anonymized";
     private const string RedactedPlaceholder = "[Redacted]";
@@ -118,8 +124,8 @@ public class CustomerPrivacyService(
         "listUnsubscribeUrl"
     };
 
-    private bool IsRestrictedStoreSubsetScope() =>
-        storeContext?.GetScopeFilter() is { IsAllStores: true, AllowedStoreIds: not null };
+    private Task<bool> IsRestrictedToSomeStoresAsync(CancellationToken ct) =>
+        CrossStoreCustomerAccess.IsRefusedAsync(storeContext, permissionEvaluator, backOfficeSecurityAccessor, multiStoreService, ct);
 
     /// <inheritdoc />
     public async Task<CrudResult<CustomerPrivacySummaryDto>> GetPrivacySummaryAsync(
@@ -128,7 +134,7 @@ public class CustomerPrivacyService(
     {
         var result = new CrudResult<CustomerPrivacySummaryDto>();
 
-        if (IsRestrictedStoreSubsetScope())
+        if (await IsRestrictedToSomeStoresAsync(ct))
         {
             result.AddErrorMessage("Cross-store customer privacy operations require Administrator access or access to all active stores.");
             return result;
@@ -391,7 +397,7 @@ public class CustomerPrivacyService(
     {
         var result = new CrudResult<CustomerDsarExportDto>();
 
-        if (IsRestrictedStoreSubsetScope())
+        if (await IsRestrictedToSomeStoresAsync(ct))
         {
             result.AddErrorMessage("Cross-store customer DSAR exports require Administrator access or access to all active stores.");
             return result;
@@ -1266,7 +1272,7 @@ public class CustomerPrivacyService(
     {
         var result = new CrudResult<CustomerErasureResultDto>();
 
-        if (IsRestrictedStoreSubsetScope())
+        if (await IsRestrictedToSomeStoresAsync(ct))
         {
             result.AddErrorMessage("Cross-store customer erasure requires Administrator access or access to all active stores.");
             return result;
@@ -2115,10 +2121,10 @@ public class CustomerPrivacyService(
                     delivery.NextRetryUtc = null;
                 }
 
-                delivery.EmailRecipients = RedactedPlaceholder;
-                delivery.EmailSubject = RedactedPlaceholder;
+                delivery.EmailRecipients = ErasedDelivery.Content;
+                delivery.EmailSubject = ErasedDelivery.Content;
                 delivery.EmailBody = null;
-                delivery.RequestBody = RedactedPlaceholder;
+                delivery.RequestBody = ErasedDelivery.Content;
                 delivery.ResponseBody = null;
                 delivery.ErrorMessage = RedactCustomerTokens(delivery.ErrorMessage, historicalEmails, originalFullName);
 
@@ -2785,7 +2791,24 @@ public class CustomerPrivacyService(
         // to the request: it uses CancellationToken.None, and every step catches and reports its failure as a warning so
         // the linked member deletion and CustomerErasedNotification are always reached.
 
-        // 3. Delete disk email attachment folders after DB transaction commits
+        // 3. First, so that a running import is told as soon as possible. Remove the customer from DataSync sessions, runs, issues, records and presets, and delete the files that hold them
+        if (dataSyncEraser != null)
+        {
+            await dataSyncEraser.EraseAsync();
+            warnings.AddRange(dataSyncEraser.Warnings);
+            foreach (var file in dataSyncEraser.RemainingFiles)
+            {
+                AddExternalRef(
+                    externalChecklist,
+                    seenExternalRefs,
+                    "DataSync CSV Artifact",
+                    "LocalFileSystem",
+                    file,
+                    "Delete archived DataSync CSV file containing erased customer records.");
+            }
+        }
+
+        // 3a. Delete disk email attachment folders after DB transaction commits
         erasureResult.AttachmentFoldersDeleted = DeleteDeliveryAttachmentFolders(deliveryIdsForAttachmentCleanup, warnings);
 
         // 3b. Delete customer-uploaded personalization files referenced on erased orders/line items
@@ -2822,24 +2845,7 @@ public class CustomerPrivacyService(
             }
         }
 
-        // 3d. Remove the customer from DataSync sessions, runs, issues, records and presets, and delete the files that hold them
-        if (dataSyncEraser != null)
-        {
-            await dataSyncEraser.EraseAsync();
-            warnings.AddRange(dataSyncEraser.Warnings);
-            foreach (var file in dataSyncEraser.RemainingFiles)
-            {
-                AddExternalRef(
-                    externalChecklist,
-                    seenExternalRefs,
-                    "DataSync CSV Artifact",
-                    "LocalFileSystem",
-                    file,
-                    "Delete archived DataSync CSV file containing erased customer records.");
-            }
-        }
-
-        // 3e. Best-effort deletion of uploaded product review photos on disk
+        // 3d. Best-effort deletion of uploaded product review photos on disk
         if (reviewPhotoTokensToDelete.Count > 0)
         {
             if (reviewPhotoService != null)

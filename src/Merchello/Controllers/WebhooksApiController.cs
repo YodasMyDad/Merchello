@@ -334,6 +334,11 @@ public class WebhooksApiController(
             return Conflict("Delivery is currently in progress.");
         }
 
+        if (ErasedDelivery.IsErased(delivery))
+        {
+            return Conflict($"Cannot retry this delivery. {ErasedDelivery.Reason}");
+        }
+
         await webhookService.RetryDeliveryAsync(id, ct);
         return Ok();
     }

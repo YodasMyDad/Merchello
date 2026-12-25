@@ -848,6 +848,13 @@ public class WebhookService(
             };
         }
 
+        if (ErasedDelivery.IsErased(delivery))
+        {
+            var erasedResult = await MarkDeliveryAbandonedAsync(delivery.Id, ErasedDelivery.Reason, ct);
+            erasedResult.DeliveryId = deliveryId;
+            return erasedResult;
+        }
+
         var subscription = await GetSubscriptionAsync(delivery.ConfigurationId, ct);
         if (subscription == null)
         {
@@ -1108,7 +1115,8 @@ public class WebhookService(
                     .ApplyStoreScope(storeContext, d => d.StoreId)
                     .Where(d => d.Id == deliveryId &&
                                 d.DeliveryType == OutboundDeliveryType.Webhook &&
-                                d.Status != OutboundDeliveryStatus.Sending)
+                                d.Status != OutboundDeliveryStatus.Sending &&
+                                d.RequestBody != ErasedDelivery.Content)
                     .ExecuteUpdateAsync(setters => setters
                             .SetProperty(d => d.Status, OutboundDeliveryStatus.Pending)
                             .SetProperty(d => d.NextRetryUtc, _ => (DateTime?)null)
@@ -1121,7 +1129,7 @@ public class WebhookService(
 
         if (transitioned == 0)
         {
-            logger.LogDebug("Skipping manual retry for webhook delivery {DeliveryId}: not found, not a webhook, or already sending", deliveryId);
+            logger.LogDebug("Skipping manual retry for webhook delivery {DeliveryId}: not found, not a webhook, already sending, or its customer was erased", deliveryId);
             return;
         }
 
@@ -1741,6 +1749,14 @@ public class WebhookService(
                 persistedDelivery.ResponseHeaders = truncatedResponseHeaders;
                 persistedDelivery.ErrorMessage = truncatedError;
 
+                // The customer was erased while this was being sent: the answer of the receiver can repeat their details.
+                var isErased = ErasedDelivery.IsErased(persistedDelivery);
+                if (isErased)
+                {
+                    persistedDelivery.ResponseBody = null;
+                    persistedDelivery.ErrorMessage = result.Success ? null : ErasedDelivery.Reason;
+                }
+
                 var now = DateTime.UtcNow;
                 var isTestPing = string.Equals(
                     persistedDelivery.Topic,
@@ -1800,7 +1816,7 @@ public class WebhookService(
                         persistedDelivery.DateCompleted = now;
                         persistedDelivery.NextRetryUtc = null;
                     }
-                    else if (persistedDelivery.AttemptNumber < maxAttempts)
+                    else if (persistedDelivery.AttemptNumber < maxAttempts && !isErased)
                     {
                         var retryDelaySeconds = GetRetryDelaySeconds(persistedDelivery.AttemptNumber);
                         if (result.RetryAfterSeconds.HasValue)

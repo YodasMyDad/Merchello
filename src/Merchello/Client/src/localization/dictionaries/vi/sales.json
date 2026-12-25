@@ -583,6 +583,7 @@
     "toLabel": "Đến",
     "startDateLabel": "Ngày bắt đầu",
     "endDateLabel": "Ngày kết thúc",
+    "statementOmittedInvoices": "Đã tải xuống bản sao kê. Hóa đơn không có trong đó: %0%. Chúng được đặt bằng địa chỉ email không phải của khách hàng này nên có thể là của người khác.",
     "statementAgeingInfo": "Bản sao kê bao gồm bảng tổng hợp tuổi nợ hiển thị các khoản hiện tại và quá hạn.",
     "statementAgeingInfoWithCurrency": "Bản sao kê bao gồm bảng tổng hợp tuổi nợ hiển thị các khoản hiện tại và quá hạn theo đơn vị %0% (hoặc tiền tệ của cửa hàng đối với tài khoản đa tiền tệ).",
     "downloadStatementLabel": "Tải xuống sao kê",

@@ -583,6 +583,7 @@
     "toLabel": "終了",
     "startDateLabel": "開始日",
     "endDateLabel": "終了日",
+    "statementOmittedInvoices": "明細書をダウンロードしました。記載されていない請求書: %0%件。この顧客のものではないメールアドレスで注文されたため、別の人のものである可能性があります。",
     "statementAgeingInfo": "明細書には、当期金額と延滞金額を示す滞留期間別サマリーが含まれます。",
     "statementAgeingInfoWithCurrency": "明細書には、%0%建て（複数通貨アカウントの場合はストア通貨建て）で当期金額と延滞金額を示す滞留期間別サマリーが含まれます。",
     "downloadStatementLabel": "明細書をダウンロード",

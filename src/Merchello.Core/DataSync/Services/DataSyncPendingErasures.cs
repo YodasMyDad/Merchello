@@ -31,6 +31,11 @@ internal static class DataSyncPendingErasures
     /// </summary>
     public const string Alias = "merchello-pending-erasure";
 
+    /// <summary>
+    /// Longer than the work after a removal normally takes.
+    /// </summary>
+    public static readonly TimeSpan MaxNormalDuration = TimeSpan.FromMinutes(10);
+
     private const string Purpose = "Merchello.DataSync.PendingErasure.v1";
 
     /// <summary>
@@ -68,15 +73,36 @@ internal static class DataSyncPendingErasures
     /// <summary>
     /// The marks of all of them. Waits for a removal that is being saved right now.
     /// </summary>
-    [CrossStoreQuery("A customer has no store, so every import checks for every customer who was removed.")]
-    public static async Task<List<string>> ReadMarksAsync(IEFCoreScopeProvider<MerchelloDbContext> scopeProvider, CancellationToken ct)
+    public static async Task<List<string>> ReadMarksAsync(
+        IEFCoreScopeProvider<MerchelloDbContext> scopeProvider,
+        IDataProtectionProvider? dataProtection,
+        CancellationToken ct)
     {
         using var scope = scopeProvider.CreateScope();
-        var marks = await scope.ExecuteWithContextAsync(db => db.DataSyncSessions
-            .Where(s => s.SourceAdapterAlias == Alias)
-            .Select(s => s.TransformsJson)
-            .ToListAsync(ct));
+        var marks = await scope.ExecuteWithContextAsync(db => ReadMarksAsync(db, dataProtection, ct));
         scope.Complete();
-        return [.. marks.SelectMany(DataSyncErasureMarks.Read)];
+        return marks;
+    }
+
+    /// <summary>
+    /// The same inside a transaction. A mark that this server cannot read counts only while its removal can still be
+    /// going on. After that it would stop every download, and warn about every import, for as long as its row stays.
+    /// </summary>
+    [CrossStoreQuery("A customer has no store, so every import checks for every customer who was removed.")]
+    public static async Task<List<string>> ReadMarksAsync(
+        MerchelloDbContext db,
+        IDataProtectionProvider? dataProtection,
+        CancellationToken ct)
+    {
+        var rows = await db.DataSyncSessions
+            .Where(s => s.SourceAdapterAlias == Alias)
+            .Select(s => new { s.TransformsJson, s.DateCreatedUtc })
+            .ToListAsync(ct);
+        var oldest = DateTime.UtcNow - MaxNormalDuration;
+        return
+        [
+            .. rows.SelectMany(row => DataSyncErasureMarks.Read(row.TransformsJson)
+                .Where(mark => row.DateCreatedUtc >= oldest || DataSyncErasureMarks.IsReadable(dataProtection, mark)))
+        ];
     }
 }

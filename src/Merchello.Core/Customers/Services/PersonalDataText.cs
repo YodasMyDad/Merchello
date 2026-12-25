@@ -36,6 +36,16 @@ internal static class PersonalDataText
         FindEmail(text, emails) != PersonalDataMatch.None;
 
     /// <summary>
+    /// Whether the letters of one of the addresses are in the text at all, also as part of a longer address or word:
+    /// "Refund-jo@example.com". For text that belongs to this person, to tell staff what <see cref="ReplaceEmail"/> left.
+    /// </summary>
+    public static bool ContainsEmailInsideText(string? text, IReadOnlyCollection<string> emails) =>
+        MayHoldEmail(text) &&
+        GetReadings(text!)
+            .Select(reading => Decode(text!, reading).Text)
+            .Any(decoded => emails.Any(email => email.Length > 0 && decoded.Contains(email, StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>
     /// The best match of one of the addresses.
     /// </summary>
     public static PersonalDataMatch FindEmail(string? text, IReadOnlyCollection<string> emails)

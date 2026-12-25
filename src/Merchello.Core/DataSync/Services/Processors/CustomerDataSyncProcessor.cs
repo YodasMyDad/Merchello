@@ -92,8 +92,11 @@ public class CustomerDataSyncProcessor(
                     if (batchExistingIds.Count > 0)
                     {
                         var existingIdList = batchExistingIds.ToList();
-                        var preloadedCustomers = await db.Customers
-                            .Where(c => existingIdList.Contains(c.Id))
+                        // A customer can be erased after the file was matched. Their row is skipped then. The update
+                        // changes nothing, but makes an erasure wait for this batch.
+                        var batchCustomers = db.Customers.Where(c => existingIdList.Contains(c.Id) && !c.IsAnonymized);
+                        await batchCustomers.ExecuteUpdateAsync(s => s.SetProperty(c => c.IsAnonymized, c => c.IsAnonymized), ct);
+                        var preloadedCustomers = await batchCustomers
                             .ToListAsync(ct);
                         foreach (var c in preloadedCustomers)
                         {

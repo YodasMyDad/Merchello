@@ -54,6 +54,7 @@ using Merchello.Core.Locality.Models;
 using Merchello.Core.Locality.Factories;
 using Merchello.Core.Locality.Services.Interfaces;
 using Merchello.Core.Shared.Models.Enums;
+using Merchello.Core.Customers.Services;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Protocols;
@@ -135,6 +136,16 @@ public class CheckoutService(
     }
 
     private const string BasketCacheKey = "merchello:Basket";
+
+    /// <summary>One text for every reason, so that it does not say whether the address is known.</summary>
+    private const string AccountNotCreatedMessage =
+        "We could not create a new account with these details. If this email address already has an account or an earlier order, we have sent it a link to open the account. You can also sign in or continue as a guest.";
+
+    private const string AccountNotCreatedNoEmailMessage =
+        "We could not create a new account with these details. If you already have an account or an earlier order with this email address, please contact us to open the account. You can also sign in or continue as a guest.";
+
+    private static async Task<string> GetAccountNotCreatedMessageAsync(ICheckoutMemberService memberService, CancellationToken ct) =>
+        await memberService.SendsAccountLinkEmailsAsync(ct) ? AccountNotCreatedMessage : AccountNotCreatedNoEmailMessage;
 
     /// <summary>
     /// Add line item to the basket
@@ -3904,7 +3915,8 @@ public class CheckoutService(
                                 logger.LogWarning(
                                     "Blocked unverified checkout account creation/linking for email {Email} because an unlinked guest customer record ({CustomerId}) has existing history.",
                                     parameters.Email, existingCustomer.Id);
-                                result.AddWarningMessage("We could not create a new account with this email right now. You can sign in or continue as a guest.");
+                                await checkoutMemberService.SendAccountLinkAsync(parameters.Email, cancellationToken);
+                                result.AddWarningMessage(await GetAccountNotCreatedMessageAsync(checkoutMemberService, cancellationToken));
                             }
                             else
                             {
@@ -3925,7 +3937,8 @@ public class CheckoutService(
                                         Email = parameters.Email
                                     }, cancellationToken);
 
-                                    if (customer != null && !customer.MemberKey.HasValue)
+                                    // The record of an address that is only almost the same is somebody else's
+                                    if (customer is { MemberKey: null } && EmailAddressMatch.IsSame(customer.Email, parameters.Email))
                                     {
                                         if (await customerService.HasCustomerHistoryOutsideCheckoutAsync(customer.Id, fullUpdatedBasket.Id, cancellationToken))
                                         {
@@ -3957,7 +3970,8 @@ public class CheckoutService(
                                 }
                                 else
                                 {
-                                    result.AddWarningMessage("We could not create a new account with these details. You can sign in or continue as a guest.");
+                                    await checkoutMemberService.SendAccountLinkAsync(parameters.Email, cancellationToken);
+                                    result.AddWarningMessage(await GetAccountNotCreatedMessageAsync(checkoutMemberService, cancellationToken));
                                 }
                             }
                         }

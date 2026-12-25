@@ -583,6 +583,7 @@
     "toLabel": "Până la",
     "startDateLabel": "Data de început",
     "endDateLabel": "Data de sfârșit",
+    "statementOmittedInvoices": "Extrasul a fost descărcat. Facturi care nu apar în el: %0%. Au fost plasate cu o adresă de e-mail care nu este a acestui client, deci pot fi ale altcuiva.",
     "statementAgeingInfo": "Extrasul include un rezumat al vechimii soldurilor care prezintă sumele curente și cele restante.",
     "statementAgeingInfoWithCurrency": "Extrasul include un rezumat al vechimii soldurilor care prezintă sumele curente și cele restante exprimate în %0% (sau moneda magazinului pentru conturile cu mai multe monede).",
     "downloadStatementLabel": "Descarcă extrasul",

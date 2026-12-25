@@ -1252,6 +1252,7 @@ public class AdversarialAuditCoreEngineTests : IClassFixture<ServiceTestFixture>
         oneTimeProduct.PackageConfigurations = [new ProductPackage { Weight = 10m }];
 
         var customer = data.CreateCustomer("gc-vault@example.com", "Ada", "Lovelace");
+        customer.MemberKey = Guid.NewGuid(); // Checkout sells subscriptions to account holders only
         var savedStripeCard = new SavedPaymentMethod
         {
             Id = Guid.NewGuid(),

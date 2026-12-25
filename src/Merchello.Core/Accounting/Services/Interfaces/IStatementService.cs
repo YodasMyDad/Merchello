@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting.Dtos;
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Shared;
 using Merchello.Core.Shared.Models;
@@ -29,6 +30,17 @@ public interface IStatementService
     Task<byte[]> GenerateStatementPdfAsync(
         GenerateStatementParameters parameters,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// Generates a PDF statement for a customer, and tells how many invoices were left out of it.
+    /// </summary>
+    /// <param name="parameters">Statement generation parameters.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The document and the number of invoices that are not on it.</returns>
+    async Task<CustomerStatementPdf> GenerateStatementAsync(
+        GenerateStatementParameters parameters,
+        CancellationToken ct = default) =>
+        new(await GenerateStatementPdfAsync(parameters, ct), OmittedInvoiceCount: 0);
 
     /// <summary>
     /// Gets all outstanding (unpaid) invoices for a customer, sorted by due date.

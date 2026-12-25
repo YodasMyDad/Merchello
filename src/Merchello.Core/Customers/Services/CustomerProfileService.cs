@@ -149,6 +149,11 @@ public class CustomerProfileService(
                     .OrderByDescending(g => g.DateCreated)
                     .Take(100)
                     .ToListAsync(ct);
+                giftCardEntities = giftCardEntities
+                    .Where(g => g.IssuedToCustomerId == customerId ||
+                                g.PurchasedByCustomerId == customerId ||
+                                EmailAddressMatch.IsSame(g.RecipientEmail, normalizedEmail))
+                    .ToList();
 
                 var giftCardIds = giftCardEntities.Select(g => g.Id).ToList();
                 var mappedGiftCards = giftCardEntities.Select(gc =>
@@ -187,11 +192,12 @@ public class CustomerProfileService(
                                  (gc.ExpirationDate == null || gc.ExpirationDate > nowUtc) &&
                                  (gc.IssuedToCustomerId == customerId ||
                                   (gc.IssuedToCustomerId == null && normalizedEmail != null && gc.RecipientEmail != null && gc.RecipientEmail.ToLower() == normalizedEmail)))
-                    .Select(gc => new { gc.CardType, gc.CurrentBalance, gc.CurrencyCode })
+                    .Select(gc => new { gc.CardType, gc.CurrentBalance, gc.CurrencyCode, gc.IssuedToCustomerId, gc.RecipientEmail })
                     .ToListAsync(ct);
 
                 var ownedActiveBalanceRows = rawOwnedActiveBalances
-                    .Where(gc => gc.CurrentBalance > 0m)
+                    .Where(gc => gc.CurrentBalance > 0m &&
+                                 (gc.IssuedToCustomerId == customerId || EmailAddressMatch.IsSame(gc.RecipientEmail, normalizedEmail)))
                     .Select(gc => (gc.CardType, gc.CurrentBalance, (string?)gc.CurrencyCode))
                     .ToList();
 

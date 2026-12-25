@@ -24,6 +24,8 @@ export interface PortalProfile {
   id: string;
   customerId?: string;
   email: string;
+  isEmailConfirmed?: boolean;
+  canConfirmEmail?: boolean;
   firstName?: string | null;
   lastName?: string | null;
   acceptsMarketing: boolean;
@@ -615,6 +617,8 @@ export class MerchelloAccountPortalElement extends LitElement {
   @state() private _activeTab: PortalTab = "orders";
   @state() private _loading = true;
   @state() private _unauthenticated = false;
+  @state() private _hasNoCustomer = false;
+  @state() private _isConfirmEmailSent = false;
   @state() private _profileLoadFailed = false;
   @state() private _statusMessage = "";
   @state() private _errorMessage = "";
@@ -936,6 +940,8 @@ export class MerchelloAccountPortalElement extends LitElement {
 
   private _clearAuthenticatedState(preserveStatus = false): void {
     this._unauthenticated = true;
+    this._hasNoCustomer = false;
+    this._isConfirmEmailSent = false;
     this._profileLoadFailed = false;
     this._profile = null;
     this._orders = [];
@@ -1005,6 +1011,7 @@ export class MerchelloAccountPortalElement extends LitElement {
 
     this._loading = true;
     this._profileLoadFailed = false;
+    this._hasNoCustomer = false;
     this._errorMessage = "";
     this._tabErrors = {};
     try {
@@ -1017,6 +1024,14 @@ export class MerchelloAccountPortalElement extends LitElement {
       }
       if (this._handleUnauthorized(profileRes)) {
         return;
+      }
+      if (profileRes.status === 404) {
+        const answer = (await profileRes.json().catch(() => ({}))) as { code?: string };
+        if (answer.code === "no_customer") {
+          this._unauthenticated = false;
+          this._hasNoCustomer = true;
+          return;
+        }
       }
       if (!profileRes.ok) {
         this._profileLoadFailed = true;
@@ -2777,6 +2792,34 @@ export class MerchelloAccountPortalElement extends LitElement {
     }
   }
 
+  private async _sendConfirmEmail(): Promise<void> {
+    if (this._busyAction) return;
+    this._busyAction = "confirm-email";
+    this._statusMessage = "";
+    this._errorMessage = "";
+    try {
+      const res = await fetch(this._url("/confirm-email"), this._buildRequestInit({ method: "POST" }));
+      if (this._handleUnauthorized(res)) return;
+      if (!res.ok) {
+        this._errorMessage = this._t("account.confirmEmailError", "We could not send the email right now. Please try again later.");
+        return;
+      }
+      const data = (await res.json().catch(() => ({}))) as { isEmailSent?: boolean };
+      this._isConfirmEmailSent = true;
+      this._statusMessage =
+        data.isEmailSent === false
+          ? this._t("account.confirmEmailContactShop", "Please contact us to confirm your email address.")
+          : this._t(
+              "account.confirmEmailSent",
+              "Check your inbox. The link in our email confirms your address and lets you choose a new password.",
+            );
+    } catch {
+      this._errorMessage = this._t("account.confirmEmailError", "We could not send the email right now. Please try again later.");
+    } finally {
+      this._busyAction = null;
+    }
+  }
+
   private async _handleSignOut(): Promise<void> {
     if (this._busyAction) return;
     this._busyAction = "sign-out";
@@ -3713,6 +3756,45 @@ export class MerchelloAccountPortalElement extends LitElement {
     `;
   }
 
+  /** Shown whether or not there are such orders, so that it tells nothing about the address. */
+  private _renderConfirmEmail(): unknown {
+    if (this._isConfirmEmailSent) return nothing;
+    return html`
+      <div class="banner confirm-email" part="banner">
+        <span>
+          ${this._t(
+            "account.confirmEmailHint",
+            "Orders placed without signing in appear here after you confirm your email address.",
+          )}
+        </span>
+        <button
+          type="button"
+          class="btn"
+          ?disabled=${Boolean(this._busyAction)}
+          @click=${() => void this._sendConfirmEmail()}
+        >
+          ${this._t("account.confirmEmailButton", "Email me a link")}
+        </button>
+      </div>
+    `;
+  }
+
+  private _renderSignOutButton(): unknown {
+    return html`
+      <button
+        type="button"
+        class="btn"
+        part="sign-out-button"
+        ?disabled=${Boolean(this._busyAction)}
+        @click=${() => void this._handleSignOut()}
+      >
+        ${this._busyAction === "sign-out"
+          ? this._t("account.signingOut", "Signing out...")
+          : this._t("account.signOut", "Sign Out")}
+      </button>
+    `;
+  }
+
   override render() {
     if (this._loading) {
       return html`
@@ -3757,6 +3839,25 @@ export class MerchelloAccountPortalElement extends LitElement {
       `;
     }
 
+    if (this._hasNoCustomer) {
+      return html`
+        <div class="portal" part="portal" dir=${this._dir}>
+          <header class="portal-header" part="header">
+            <div class="header-top">
+              <div class="header-identity">
+                <h2>${this._t("account.title", "My Account")}</h2>
+                <p class="muted">${this._t("account.noCustomer", "There are no orders or details on this account yet.")}</p>
+              </div>
+              <div class="header-right">${this._renderSignOutButton()}</div>
+            </div>
+          </header>
+          ${this._errorMessage ? html`<div role="alert" class="banner error" part="banner">${this._errorMessage}</div>` : nothing}
+          ${this._statusMessage ? html`<div role="status" class="banner ok" part="banner">${this._statusMessage}</div>` : nothing}
+          ${this._renderConfirmEmail()}
+        </div>
+      `;
+    }
+
     if (this._profileLoadFailed && !this._profile) {
       return html`
         <div class="portal error-state-card" part="portal" dir=${this._dir}>
@@ -3770,8 +3871,6 @@ export class MerchelloAccountPortalElement extends LitElement {
       `;
     }
 
-    const isBusy = Boolean(this._busyAction);
-    const isSigningOut = this._busyAction === "sign-out";
     const fullName = [this._profile?.firstName, this._profile?.lastName].filter(Boolean).join(" ").trim();
     const tabs: Array<[PortalTab, string]> = [
       ["orders", this._t("account.orders", "Orders")],
@@ -3822,17 +3921,7 @@ export class MerchelloAccountPortalElement extends LitElement {
                     </div>
                   `
                 : nothing}
-              <button
-                type="button"
-                class="btn"
-                part="sign-out-button"
-                ?disabled=${isBusy}
-                @click=${() => void this._handleSignOut()}
-              >
-                ${isSigningOut
-                  ? this._t("account.signingOut", "Signing out...")
-                  : this._t("account.signOut", "Sign Out")}
-              </button>
+              ${this._renderSignOutButton()}
             </div>
           </div>
           <div
@@ -3875,6 +3964,9 @@ export class MerchelloAccountPortalElement extends LitElement {
                   : nothing}
               </div>
             `
+          : nothing}
+        ${this._profile?.isEmailConfirmed === false && this._profile.canConfirmEmail !== false
+          ? this._renderConfirmEmail()
           : nothing}
 
         <section
@@ -7054,6 +7146,10 @@ export class MerchelloAccountPortalElement extends LitElement {
       background: color-mix(in srgb, var(--merchello-danger, #b91c1c) 12%, var(--merchello-bg, #ffffff));
       border: 1px solid color-mix(in srgb, var(--merchello-danger, #b91c1c) 35%, var(--merchello-border, #e5e7eb));
       border-inline-start: 4px solid var(--merchello-danger, #b91c1c);
+    }
+    .banner.confirm-email {
+      background: var(--merchello-bg, #ffffff);
+      border: 1px solid var(--merchello-border, #e5e7eb);
     }
     .banner.ok {
       background: color-mix(in srgb, var(--merchello-success, #0f6d43) 12%, var(--merchello-bg, #ffffff));

@@ -37,7 +37,8 @@ public class DownloadsController(
     IWebHostEnvironment? webHostEnvironment = null,
     IStoreContext? storeContext = null,
     MediaFileManager? mediaFileManager = null,
-    ILogger<DownloadsController>? logger = null) : ControllerBase
+    ILogger<DownloadsController>? logger = null,
+    ICustomerOrderVisibilityService? orderVisibilityService = null) : ControllerBase
 {
     /// <summary>
     /// Downloads a file using a secure token.
@@ -236,7 +237,10 @@ public class DownloadsController(
                 IncludeExpired = includeExpired
             }, ct);
 
-        var dtos = links.Select(MapToDto).ToList();
+        var hiddenInvoiceIds = orderVisibilityService == null
+            ? new HashSet<Guid>()
+            : await orderVisibilityService.GetHiddenInvoiceIdsAsync(customer.Id, ct);
+        var dtos = links.Where(l => !hiddenInvoiceIds.Contains(l.InvoiceId)).Select(MapToDto).ToList();
         return Ok(dtos);
     }
 
@@ -267,7 +271,9 @@ public class DownloadsController(
             return NotFound(new { error = "Invoice not found" });
         }
 
-        if (invoice.CustomerId != customer.Id)
+        // An order that the account only matches by an address its holder has not confirmed is not theirs either.
+        if (invoice.CustomerId != customer.Id ||
+            (orderVisibilityService != null && await orderVisibilityService.IsHiddenAsync(invoice, ct)))
         {
             return Forbid();
         }

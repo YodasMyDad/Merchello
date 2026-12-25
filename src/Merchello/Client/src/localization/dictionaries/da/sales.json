@@ -583,6 +583,7 @@
     "toLabel": "Til",
     "startDateLabel": "Startdato",
     "endDateLabel": "Slutdato",
+    "statementOmittedInvoices": "Kontoudtoget er hentet. Fakturaer, der ikke er med: %0%. De er bestilt med en e-mailadresse, der ikke er denne kundes, så de kan tilhøre en anden.",
     "statementAgeingInfo": "Kontoudtoget indeholder en aldersfordeling med aktuelle og forfaldne beløb.",
     "statementAgeingInfoWithCurrency": "Kontoudtoget indeholder en aldersfordeling med aktuelle og forfaldne beløb i %0% (eller butikkens valuta for konti med flere valutaer).",
     "downloadStatementLabel": "Download kontoudtog",

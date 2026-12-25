@@ -84,12 +84,7 @@ internal static class DataSyncErasureMarks
         var isKnown = true;
         foreach (var mark in marks)
         {
-            byte[] content;
-            try
-            {
-                content = dataProtection.CreateProtector(Purpose).Unprotect(Convert.FromBase64String(mark));
-            }
-            catch (Exception ex) when (ex is CryptographicException or FormatException)
+            if (TryRead(dataProtection, mark) is not { } content)
             {
                 isKnown = false;
                 continue;
@@ -104,6 +99,23 @@ internal static class DataSyncErasureMarks
         }
 
         return isKnown ? false : null;
+    }
+
+    /// <summary>
+    /// Whether this server has the keys that the mark was made with.
+    /// </summary>
+    public static bool IsReadable(IDataProtectionProvider? dataProtection, string mark) => TryRead(dataProtection, mark) != null;
+
+    private static byte[]? TryRead(IDataProtectionProvider? dataProtection, string mark)
+    {
+        try
+        {
+            return dataProtection?.CreateProtector(Purpose).Unprotect(Convert.FromBase64String(mark));
+        }
+        catch (Exception ex) when (ex is CryptographicException or FormatException)
+        {
+            return null;
+        }
     }
 
     private static byte[] Hash(byte[] salt, string email) =>

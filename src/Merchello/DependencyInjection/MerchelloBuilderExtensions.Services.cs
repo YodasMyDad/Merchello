@@ -305,6 +305,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<ICustomerProfileService, CustomerProfileService>();
         builder.Services.AddScoped<ICustomerAddressService, CustomerAddressService>();
         builder.Services.AddScoped<ICustomerAccountService, CustomerAccountService>();
+        builder.Services.AddScoped<ICustomerOrderVisibilityService, CustomerOrderVisibilityService>();
         builder.Services.AddScoped<ICustomerSegmentService, CustomerSegmentService>();
         builder.Services.AddScoped<ISegmentCriteriaEvaluator, SegmentCriteriaEvaluator>();
         builder.Services.AddScoped<ICustomerMergeService, CustomerMergeService>();

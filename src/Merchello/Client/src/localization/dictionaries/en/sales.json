@@ -583,6 +583,7 @@
     "toLabel": "To",
     "startDateLabel": "Start date",
     "endDateLabel": "End date",
+    "statementOmittedInvoices": "The statement was downloaded. Invoices that are not on it: %0%. They were placed with an email address that is not this customer's, so they may be somebody else's.",
     "statementAgeingInfo": "The statement includes an ageing summary showing current and overdue amounts.",
     "statementAgeingInfoWithCurrency": "The statement includes an ageing summary showing current and overdue amounts denominated in %0% (or store currency for mixed-currency accounts).",
     "downloadStatementLabel": "Download Statement",
