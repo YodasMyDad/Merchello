@@ -290,7 +290,7 @@
                                     }
                                     else
                                     {
-                                        <span>@compDisplayName.Substring(0, Math.Min(2, compDisplayName.Length)).ToUpperInvariant()</span>
+                                        @await Html.PartialAsync("~/Views/Shared/_ProductImagePlaceholder.cshtml")
                                     }
                                 </div>
                                 <span class="product-bundle-qty">@(comp.Quantity)&times;</span>
@@ -329,7 +329,7 @@
                                 <img :src="comp.imageUrl" alt="" loading="lazy" />
                             </template>
                             <template x-if="!comp.imageUrl">
-                                <span x-text="(comp.name || 'IT').slice(0, 2).toUpperCase()"></span>
+                                @await Html.PartialAsync("~/Views/Shared/_ProductImagePlaceholder.cshtml")
                             </template>
                         </div>
                         <span class="product-bundle-qty" x-text="comp.quantity + '×'"></span>

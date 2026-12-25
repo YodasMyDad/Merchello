@@ -55,6 +55,24 @@
   <ItemGroup>
     <!-- Behavioural coverage of the StarterSite YouTube embed sanitiser without referencing the Site web project -->
     <Compile Include="..\Merchello.Site\Shared\Extensions\HtmlHelperExtensions.cs" Link="Linked\Merchello.Site\HtmlHelperExtensions.cs" />
+    <!-- The category page and the starter photo job of the StarterSite, for the same reason -->
+    <Compile Include="..\Merchello.Site\Shared\Controllers\BaseController.cs" Link="Linked\Merchello.Site\BaseController.cs" />
+    <Compile Include="..\Merchello.Site\Shared\Services\StarterProductImageCatalog.cs" Link="Linked\Merchello.Site\StarterProductImageCatalog.cs" />
+    <Compile Include="..\Merchello.Site\Shared\Services\StarterProductLedger.cs" Link="Linked\Merchello.Site\StarterProductLedger.cs" />
+    <Compile Include="..\Merchello.Site\Shared\Services\StarterProductTracker.cs" Link="Linked\Merchello.Site\StarterProductTracker.cs" />
+    <Compile Include="..\Merchello.Site\Shared\Services\StarterProductMediaSyncService.cs" Link="Linked\Merchello.Site\StarterProductMediaSyncService.cs" />
+    <Compile Include="..\Merchello.Site\Category\Controllers\CategoryController.cs" Link="Linked\Merchello.Site\CategoryController.cs" />
+    <Compile Include="..\Merchello.Site\Category\Models\ActiveFilterItem.cs" Link="Linked\Merchello.Site\ActiveFilterItem.cs" />
+    <Compile Include="..\Merchello.Site\Category\Models\Category.cs" Link="Linked\Merchello.Site\Category.cs" />
+    <Compile Include="..\Merchello.Site\Category\Factories\CategoryProductFactory.cs" Link="Linked\Merchello.Site\CategoryProductFactory.cs" />
+    <Compile Include="..\Merchello.Site\Category\Models\CategoryProduct.cs" Link="Linked\Merchello.Site\CategoryProduct.cs" />
+    <Compile Include="..\Merchello.Site\Category\Models\CategoryPriceScale.cs" Link="Linked\Merchello.Site\CategoryPriceScale.cs" />
+    <Compile Include="..\Merchello.Site\Category\Services\CategoryPriceService.cs" Link="Linked\Merchello.Site\CategoryPriceService.cs" />
+    <Compile Include="..\Merchello.Site\Category\Models\CategoryPageViewModel.cs" Link="Linked\Merchello.Site\CategoryPageViewModel.cs" />
+    <Compile Include="..\Merchello.Site\Home\Models\FeaturedProducts.cs" Link="Linked\Merchello.Site\FeaturedProducts.cs" />
+    <Compile Include="..\Merchello.Site\Home\Services\FeaturedProductService.cs" Link="Linked\Merchello.Site\FeaturedProductService.cs" />
+    <Compile Include="..\Merchello.Site\umbraco\models\Category.generated.cs" Link="Linked\Merchello.Site\Category.generated.cs" />
+    <Compile Include="..\Merchello.Site\umbraco\models\Meta.generated.cs" Link="Linked\Merchello.Site\Meta.generated.cs" />
   </ItemGroup>
 
 </Project>

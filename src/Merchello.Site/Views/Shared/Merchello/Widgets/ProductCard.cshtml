@@ -7,16 +7,6 @@
     while Merchello continues to handle media resolution, multi-store URLs, and tax/FX pricing.
 *@
 @{
-    var initials = string.Concat(
-        Model.Name
-            .Split(' ', StringSplitOptions.RemoveEmptyEntries)
-            .Take(2)
-            .Select(w => char.ToUpperInvariant(w[0])));
-    if (string.IsNullOrEmpty(initials))
-    {
-        initials = "M";
-    }
-
     var cardClasses = string.IsNullOrWhiteSpace(Model.CssClass)
         ? "product-card h-100"
         : $"product-card h-100 {Model.CssClass}";
@@ -34,13 +24,7 @@
         }
         else
         {
-            <div class="product-card-placeholder" aria-hidden="true">
-                <span class="product-card-placeholder-monogram">@initials</span>
-                @if (!string.IsNullOrEmpty(Model.ProductTypeName))
-                {
-                    <span class="product-card-placeholder-type">@Model.ProductTypeName</span>
-                }
-            </div>
+            @await Html.PartialAsync("~/Views/Shared/_ProductImagePlaceholder.cshtml")
         }
 
         @if (Model.OnSale || Model.IsDigitalProduct || Model.IsSubscriptionProduct || Model.IsBundle)

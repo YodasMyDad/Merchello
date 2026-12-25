@@ -126,7 +126,7 @@ Instead of hand-coding header search, currency dropdowns, or mini-cart drawers, 
 Follow [Installing Merchello](./installation.md#first-run-quickstart) to boot and complete the Setup Wizard — Step 5 can automatically import the starter storefront uSync package (`uSync/v17/`, `uSync/v18/`, or `uSync/v19/` matching your Umbraco major line) along with sample store data. If you skip auto-import in the wizard, run **Import** from the **uSync** dashboard (**Settings → uSync** on Umbraco 17/18, or the top-level **Synchronisation** section on Umbraco 19) to load `Home`, `Clothing`, `Headwear`, `Bags & Totes`, `Drinkware`, `Accessories`, `Digital Products`, and `Basket`. When you install [Seed Data](./seed-data.md):
 
 - Seeded collections use deterministic IDs matching all six uSync category nodes so `/clothing`, `/headwear`, `/bags-totes`, `/drinkware`, `/accessories`, and `/digital-products` populate automatically.
-- On first boot after seeding, `StarterProductMediaSyncService` imports bundled photography from `wwwroot/images/starter/products/` into **Media → Starter Products**, upgrades seeded Color/Size dropdowns to visual swatches and pills, and links Umbraco Media keys to product roots and color variants once—leaving merchants in full control afterward.
+- Shortly after seeding, `StarterProductMediaSyncService` imports bundled photography from `wwwroot/images/starter/products/` into **Media → Starter Products** and links it to the sample products and their color variants, once. It only touches products that the sample data itself made and that nobody has saved since: your own products, and sample products you have edited, keep the pictures and options you gave them. A product without a picture shows a neutral placeholder on every page (`Views/Shared/_ProductImagePlaceholder.cshtml`), never a stock photo.
 
 !!! info "Why does the starter site use Alpine.js alongside Merchello Widgets?"
     The starter site uses **Alpine.js** for lightweight HTML-first interactivity on the product detail and basket pages with **zero frontend build step** in your web project, syncing seamlessly with `<merchello-mini-cart>` over the `merchello:cart-updated` browser event. Alpine is strictly a starter convenience—Merchello's widgets and REST APIs work identically with vanilla JS, HTMX, React, Vue, or Razor posts.
@@ -135,13 +135,15 @@ Follow [Installing Merchello](./installation.md#first-run-quickstart) to boot an
 
 ```text
 Merchello.Site/
-  Home/         Controllers/HomeController.cs, Models/{Home,HomeCategoryCard}.cs
+  Home/         Controllers/HomeController.cs, Models/{FeaturedProducts,Home,HomeCategoryCard}.cs,
+                Services/FeaturedProductService.cs  # Best sellers, then the rest of the catalog
   Basket/       Controllers/BasketController.cs, Models/Basket.cs (ViewBag.BasketData & BasketItemMeta)
-  Category/     Controllers/CategoryController.cs, Models/{Category,CategoryPageViewModel,ActiveFilterItem}.cs
+  Category/     Controllers/CategoryController.cs, Models/{Category,CategoryPageViewModel,ActiveFilterItem}.cs,
+                Services/CategoryPriceService.cs  # Price slider in step with the prices on the cards
   Shared/
-    Composers/StarterSiteComposer.cs, Controllers/BaseController.cs
+    Composers/{StarterProductComposer,StarterSiteComposer}.cs, Controllers/BaseController.cs
     Helpers/StorefrontSiteHelper.cs  # Multi-store path-prefix & Umbraco site-root URL helper
-    Services/{StarterProductImageCatalog,StarterProductMediaSyncService}.cs
+    Services/{StarterProductImageCatalog,StarterProductLedger,StarterProductMediaSyncService,StarterProductTracker}.cs
     Components/ # Active ViewComponents: PriceRangeSlider, ProductFilters, SortDropdown,
                 # Pagination, ProductOptionSelector, ProductAddonSelector
   wwwroot/

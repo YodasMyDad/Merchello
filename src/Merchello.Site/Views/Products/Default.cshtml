@@ -6,7 +6,6 @@
 @using Merchello.Core.Subscriptions.Extensions
 @using Merchello.Extensions
 @using Merchello.Site.Shared.Helpers
-@using Merchello.Site.Shared.Services
 @using Merchello.Widgets
 @using Umbraco.Cms.Core.Strings
 @inject Umbraco.Cms.Core.PublishedCache.IPublishedMediaCache MediaCache
@@ -83,40 +82,8 @@
                     ?.Any(c => productCollectionIds.Contains(c.Id)) == true);
     }
 
-    var colorValueLookup = viewModel.VariantOptions
-        .FirstOrDefault(o =>
-            string.Equals(o.Alias, "color", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(o.Alias, "colour", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(o.OptionTypeAlias, "color", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(o.OptionTypeAlias, "colour", StringComparison.OrdinalIgnoreCase))
-        ?.ProductOptionValues
-        .Where(v => !string.IsNullOrWhiteSpace(v.Name))
-        .ToDictionary(v => v.Id.ToString(), v => v.Name!, StringComparer.OrdinalIgnoreCase)
-        ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-    string? ResolveVariantStarterImage(Merchello.Core.Products.Models.Product variant)
-    {
-        if (colorValueLookup.Count > 0 && !string.IsNullOrWhiteSpace(variant.VariantOptionsKey))
-        {
-            foreach (var part in variant.VariantOptionsKey.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            {
-                if (colorValueLookup.TryGetValue(part, out var colorName))
-                {
-                    return StarterProductImageCatalog.GetVariantImagePath(
-                        productRoot.RootName,
-                        colorName,
-                        productRoot.ProductType?.Name);
-                }
-            }
-        }
-        return StarterProductImageCatalog.GetProductImagePath(productRoot.RootName, productRoot.ProductType?.Name);
-    }
-
     var resolvedImages = viewModel.Images.ToMedia(MediaCache).ToList();
-    var starterFallbackImageUrl = ResolveVariantStarterImage(viewModel.SelectedVariant);
-    var firstImageUrl = resolvedImages.FirstOrDefault()?.GetCropUrl(width: 1200)
-        ?? starterFallbackImageUrl
-        ?? "";
+    var firstImageUrl = resolvedImages.FirstOrDefault()?.GetCropUrl(width: 1200) ?? "";
     var resolvedOgImageUrl = StorefrontSiteHelper.ResolveMediaOrSafeUrl(productRoot.OpenGraphImage, MediaCache, cropWidth: 1200)
         ?? firstImageUrl;
     var ogImageAbsoluteUrl = StorefrontSiteHelper.ToAbsoluteUrl(Context.Request, resolvedOgImageUrl) ?? "";
@@ -437,14 +404,12 @@
                 sku = v.Sku,
                 variantOptionsKey = v.VariantOptionsKey,
                 url = viewModel.GetVariantUrl(v),
-                images = (v.ExcludeRootProductImages
+                images = v.ExcludeRootProductImages
                     ? v.Images.ToMedia(MediaCache).Select(m => m.GetCropUrl(width: 900)).Where(u => !string.IsNullOrEmpty(u)).ToList()
                     : v.Images.ToMedia(MediaCache).Select(m => m.GetCropUrl(width: 900))
                         .Concat(productRoot.RootImages.ToMedia(MediaCache).Select(m => m.GetCropUrl(width: 900)))
                         .Where(u => !string.IsNullOrEmpty(u))
-                        .ToList()) is { Count: > 0 } resolvedVariantImages
-                    ? resolvedVariantImages
-                    : (ResolveVariantStarterImage(v) is { Length: > 0 } fallbackImg ? new List<string?> { fallbackImg } : new List<string?>())
+                        .ToList()
             };
         }).ToList(),
         variantOptions = viewModel.VariantOptions
