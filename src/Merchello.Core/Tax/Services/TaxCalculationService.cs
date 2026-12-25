@@ -41,7 +41,7 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
 
         // Pro-rate unlinked before-tax order discounts across post-linked-discount remaining amounts
         // for ALL eligible items (taxable and non-taxable) so order discounts do not shift 100% onto taxable lines.
-        var totalRemainingAll = input.TaxableItems.Sum(i => Math.Max(0m, i.ItemTotal + i.LinkedDiscount));
+        var orderDiscount = OrderDiscountShares.Create(input, i => Math.Max(0m, i.ItemTotal + i.LinkedDiscount));
 
         foreach (var item in input.TaxableItems)
         {
@@ -50,12 +50,9 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
             var taxableAmount = remainingAfterLinked;
 
             // Pro-rate unlinked before-tax discounts across all remaining items
-            if (input.UnlinkedBeforeTaxDiscountTotal < 0 && totalRemainingAll > 0 && remainingAfterLinked > 0)
+            if (remainingAfterLinked > 0)
             {
-                var proportion = remainingAfterLinked / totalRemainingAll;
-                var proRatedDiscount = currencyService.Round(
-                    input.UnlinkedBeforeTaxDiscountTotal * proportion, currencyCode);
-                taxableAmount += proRatedDiscount; // proRatedDiscount is negative
+                taxableAmount -= currencyService.Round(orderDiscount.For(item, remainingAfterLinked), currencyCode);
             }
 
             // Subtract after-tax discount contribution (pre-tax equivalent)
@@ -175,19 +172,17 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
         // An order with both kinds of price counts as tax inclusive, and so do its order discounts.
         var isMixed = input.TaxableItems.Any(i => IncludesTax(i, input) != input.PricesIncludeTax);
 
-        var totalRemainingAll = input.TaxableItems.Sum(i => WithTax(i, Math.Max(0m, i.ItemTotal + i.LinkedDiscount)));
+        var orderDiscount = OrderDiscountShares.Create(input, i => WithTax(i, Math.Max(0m, i.ItemTotal + i.LinkedDiscount)));
 
         foreach (var item in input.TaxableItems)
         {
             var remainingAfterLinked = Math.Max(0m, item.ItemTotal + item.LinkedDiscount);
             var effectiveAmount = remainingAfterLinked;
 
-            if (input.UnlinkedBeforeTaxDiscountTotal < 0 && totalRemainingAll > 0 && remainingAfterLinked > 0)
+            if (remainingAfterLinked > 0)
             {
-                var proportion = WithTax(item, remainingAfterLinked) / totalRemainingAll;
-                var proRatedDiscount = currencyService.Round(
-                    WithoutAddedTax(item, input.UnlinkedBeforeTaxDiscountTotal * proportion), currencyCode);
-                effectiveAmount += proRatedDiscount;
+                effectiveAmount -= currencyService.Round(
+                    WithoutAddedTax(item, orderDiscount.For(item, WithTax(item, remainingAfterLinked))), currencyCode);
             }
 
             effectiveAmount = Math.Max(0m, effectiveAmount - item.AfterTaxDiscountContribution);

@@ -228,7 +228,7 @@ public class CheckoutSavedPaymentService(
         // BasketCheckoutLocks so concurrent or cross-flow checkout requests cannot mint duplicate invoices
         // or supersede an active invoice mid-charge.
         var lockBasketId = currentBasket?.Id ?? Guid.Empty;
-        return await BasketCheckoutLocks.ExecuteLockedAsync(
+        var result = await BasketCheckoutLocks.ExecuteLockedAsync(
             lockBasketId,
             () => ProcessSavedPaymentCoreAsync(
                 request,
@@ -239,6 +239,8 @@ public class CheckoutSavedPaymentService(
                 currentBasket,
                 cancellationToken),
             cancellationToken);
+        await OrderTotalGuard.RefreshBasketAsync(result, checkoutService, checkoutSessionService, cancellationToken);
+        return result;
     }
 
     private async Task<CheckoutApiResult> ProcessSavedPaymentCoreAsync(
@@ -707,6 +709,25 @@ public class CheckoutSavedPaymentService(
                     ErrorMessage = ownership.ErrorMessage
                 });
             }
+        }
+
+        // After 3D Secure the money may be taken, so nothing is refused here then
+        if (currentBasket != null &&
+            string.IsNullOrWhiteSpace(request.ConfirmedPaymentIntentId) &&
+            OrderTotalGuard.GetNewTotal(
+                invoice, currentBasket, request.OrderTotalShown, request.OrderCurrencyShown, currencyService) is { } newTotal)
+        {
+            return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+            {
+                Success = false,
+                InvoiceId = invoiceId,
+                Status = UnconfirmedPaymentResults.NotChargedStatus,
+                ErrorMessage = QuoteTotalGuard.CreateMessage(newTotal),
+                ErrorMessageKey = QuoteTotalGuard.MessageKey,
+                OrderTotal = invoice.Total,
+                OrderCurrency = invoice.CurrencyCode,
+                FormattedTotal = newTotal
+            });
         }
 
         var redeemedGiftCards = new List<CheckoutGiftCardHelper.RedeemedGiftCardEntry>();

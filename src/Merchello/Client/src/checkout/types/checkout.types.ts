@@ -346,6 +346,10 @@ export interface PaymentSessionResultDto {
   errorMessage?: string | null;
   /** Translation key for errorMessage. */
   errorMessageKey?: string | null;
+  /** What the order costs, when it was refused because the page showed another total. */
+  orderTotal?: number | null;
+  orderCurrency?: string | null;
+  formattedTotal?: string | null;
   /** True when the server has the payment-session/check endpoint for this session. */
   supportsSessionCheck?: boolean;
   invoiceId?: string | null;
@@ -381,6 +385,10 @@ export interface ProcessPaymentResultDto {
   errorMessage?: string | null;
   /** Translation key for errorMessage. */
   errorMessageKey?: string | null;
+  /** What the order costs, when it was refused because the page showed another total. */
+  orderTotal?: number | null;
+  orderCurrency?: string | null;
+  formattedTotal?: string | null;
   error?: string | null;
   isFieldValidationError?: boolean;
   actionRequired?: {

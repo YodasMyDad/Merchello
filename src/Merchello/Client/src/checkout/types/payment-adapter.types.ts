@@ -83,6 +83,9 @@ export interface PaymentCustomerContext {
   acceptedTerms?: boolean;
   acceptedRecurringBilling?: boolean;
   quoteTotal?: number | null;
+  /** The order total on the page, before gift cards. Send it with a payment, so that no other total is charged. */
+  orderTotalShown?: number;
+  orderCurrencyShown?: string;
 }
 
 export interface PaymentAdapterConfig {
@@ -288,6 +291,8 @@ export interface WidgetOrderRefusal {
   errorMessageKey?: string | null;
   /** The new total, when the order was refused because of it. */
   formattedTotal?: string | null;
+  orderTotal?: number | null;
+  orderCurrency?: string | null;
 }
 
 export interface MerchelloCheckoutPublicApi {

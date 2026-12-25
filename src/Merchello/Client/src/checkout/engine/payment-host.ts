@@ -696,6 +696,8 @@ export class PaymentHost implements PaymentHostApi {
                 acceptedTerms: submitOptions?.acceptedTerms ?? ctx.acceptedTerms,
                 acceptedRecurringBilling: submitOptions?.acceptedRecurringBilling ?? ctx.acceptedRecurringBilling,
                 quoteTotalShown: ctx.quoteTotal,
+                orderTotalShown: ctx.orderTotalShown,
+                orderCurrencyShown: ctx.orderCurrencyShown,
               }),
             submitOptions,
           );

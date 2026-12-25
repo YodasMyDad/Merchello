@@ -1,3 +1,4 @@
+import type { OrderTotalShown } from "../engine/order-total.js";
 import type { PaymentSessionResultDto } from "../types/checkout.types.js";
 import { fetchWithTimeout } from "./checkout-api.js";
 
@@ -14,7 +15,10 @@ export interface CheckPaymentSessionResultDto {
  * Asks the server whether a payment session may still be charged. Rejects when there is no clear answer, and the
  * caller must then not charge.
  */
-export async function checkPaymentSession(session: PaymentSessionResultDto): Promise<CheckPaymentSessionResultDto> {
+export async function checkPaymentSession(
+  session: PaymentSessionResultDto,
+  shown?: OrderTotalShown,
+): Promise<CheckPaymentSessionResultDto> {
   const response = await fetchWithTimeout(
     "/api/merchello/checkout/payment-session/check",
     {
@@ -25,6 +29,7 @@ export async function checkPaymentSession(session: PaymentSessionResultDto): Pro
         sessionId: session.sessionId ?? null,
         providerAlias: session.providerAlias ?? "",
         methodAlias: session.methodAlias ?? null,
+        ...shown,
       }),
     },
     15000,

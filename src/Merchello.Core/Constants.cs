@@ -328,6 +328,9 @@ public static class Constants
         /// <summary>The totals of a basket in the shopper's currency, as its order will have them (in Basket.ProtectedExtendedDataJson).</summary>
         public const string OrderCurrencyTotals = "OrderCurrencyTotals";
 
+        /// <summary>What price adjusters added to or took off a basket, for its order (in Basket.ProtectedExtendedDataJson).</summary>
+        public const string ShownPriceAdjustments = "ShownPriceAdjustments";
+
         /// <summary>The delivery charge of each order, when a basket becomes several (in Basket.ProtectedExtendedDataJson).</summary>
         public const string ShippingCharges = "ShippingCharges";
         public const string PickupOriginWarehouseId = "PickupOriginWarehouseId";

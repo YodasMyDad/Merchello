@@ -394,6 +394,7 @@
   "checkout.totalChangedPayAgain": "Il totale del tuo ordine ora è {0}. Non ti è stato addebitato nulla. Controllalo, poi premi di nuovo il pulsante di pagamento.",
   "checkout.orderDetailsChangedPayAgain": "I dettagli del tuo ordine sono cambiati, quindi abbiamo ricaricato il modulo di pagamento. Non ti è stato addebitato nulla. Il totale è {0}. Inserisci i tuoi dati di pagamento, poi premi di nuovo il pulsante di pagamento.",
   "checkout.paymentCheckFailed": "Non siamo riusciti a verificare il tuo ordine, quindi non ti è stato addebitato nulla. Riprova.",
+  "checkout.paymentCheckKeepsFailing": "Non riusciamo ancora a confermare il tuo ordine, quindi non ti è stato addebitato nulla. Ricarica la pagina e riprova. Se non basta, scegli un altro metodo di pagamento o contattaci.",
   "checkout.widgetOrderChangedPayAgain": "I dettagli del tuo ordine sono cambiati. Non ti è stato addebitato nulla. Il totale è {0}. Controllalo, poi riprova.",
   "checkout.saveChangesFailed": "Non siamo riusciti a salvare le tue ultime modifiche, quindi non ti è stato addebitato nulla. Riprova.",
   "checkout.paymentFormReloaded": "Abbiamo aggiornato il modulo di pagamento. Inserisci di nuovo i dati della carta.",

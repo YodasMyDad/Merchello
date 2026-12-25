@@ -394,6 +394,7 @@
   "checkout.totalChangedPayAgain": "您的订单总额现为 {0}。尚未向您扣款。请核对金额，然后再次点击支付按钮。",
   "checkout.orderDetailsChangedPayAgain": "您的订单信息已更改，因此我们重新加载了支付表单。尚未向您扣款。订单总额为 {0}。请输入支付信息，然后再次点击支付按钮。",
   "checkout.paymentCheckFailed": "我们无法核对您的订单，因此尚未向您扣款。请重试。",
+  "checkout.paymentCheckKeepsFailing": "我们仍无法确认您的订单，因此尚未向您扣款。请重新加载页面后重试。如果仍无法解决，请选择其他支付方式或联系我们。",
   "checkout.widgetOrderChangedPayAgain": "您的订单信息已更改。尚未向您扣款。订单总额为 {0}。请核对金额，然后重试。",
   "checkout.saveChangesFailed": "我们无法保存您最新的更改，因此尚未向您收费。请重试。",
   "checkout.paymentFormReloaded": "我们已更新付款表单。请重新输入您的银行卡信息。",

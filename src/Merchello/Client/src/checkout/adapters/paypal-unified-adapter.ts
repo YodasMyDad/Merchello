@@ -194,6 +194,8 @@ async function createStandardOrder(session: PaymentSessionResultDto): Promise<st
       cancelUrl,
       acceptedTerms: consentCtx?.acceptedTerms,
       acceptedRecurringBilling: consentCtx?.acceptedRecurringBilling,
+      orderTotalShown: consentCtx?.orderTotalShown,
+      orderCurrencyShown: consentCtx?.orderCurrencyShown,
     }),
   });
 
@@ -206,6 +208,8 @@ async function createStandardOrder(session: PaymentSessionResultDto): Promise<st
     errorMessage?: string;
     errorMessageKey?: string | null;
     formattedTotal?: string | null;
+    orderTotal?: number | null;
+    orderCurrency?: string | null;
   }>(response, `Failed to create PayPal order (${response.status}).`);
   const result = parsed.data;
   if (parsed.ok && result?.success && result.redirectUrl) {

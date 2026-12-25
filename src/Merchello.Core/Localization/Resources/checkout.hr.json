@@ -394,6 +394,7 @@
   "checkout.totalChangedPayAgain": "Ukupan iznos vaše narudžbe sada je {0}. Ništa vam nije naplaćeno. Provjerite iznos, a zatim ponovno pritisnite gumb za plaćanje.",
   "checkout.orderDetailsChangedPayAgain": "Podaci vaše narudžbe su se promijenili pa smo ponovno učitali obrazac za plaćanje. Ništa vam nije naplaćeno. Ukupan iznos je {0}. Unesite podatke za plaćanje, a zatim ponovno pritisnite gumb za plaćanje.",
   "checkout.paymentCheckFailed": "Nismo mogli provjeriti vašu narudžbu pa vam ništa nije naplaćeno. Pokušajte ponovno.",
+  "checkout.paymentCheckKeepsFailing": "I dalje ne možemo potvrditi vašu narudžbu pa vam ništa nije naplaćeno. Ponovno učitajte stranicu i pokušajte ponovno. Ako to ne pomogne, odaberite drugi način plaćanja ili nas kontaktirajte.",
   "checkout.widgetOrderChangedPayAgain": "Podaci vaše narudžbe su se promijenili. Ništa vam nije naplaćeno. Ukupan iznos je {0}. Provjerite ga, a zatim pokušajte ponovno.",
   "checkout.saveChangesFailed": "Nismo mogli spremiti vaše posljednje izmjene pa vam ništa nije naplaćeno. Pokušajte ponovno.",
   "checkout.paymentFormReloaded": "Ažurirali smo obrazac za plaćanje. Ponovno unesite podatke o kartici.",

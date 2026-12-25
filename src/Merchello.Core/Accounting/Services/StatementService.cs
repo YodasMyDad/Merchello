@@ -844,7 +844,34 @@ public class StatementService(
         Guid customerId,
         CancellationToken cancellationToken = default)
     {
-        var balances = await GetOutstandingBalancesAsync([customerId], cancellationToken);
+        return await GetOutstandingBalanceAsync(customerId, counts: null, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public Task<OutstandingBalanceDto> GetOutstandingBalanceDuringCheckoutAsync(
+        Guid customerId,
+        Guid basketId,
+        Guid? invoiceToPayId = null,
+        CancellationToken cancellationToken = default) =>
+        GetOutstandingBalanceAsync(
+            customerId,
+            invoice => invoice.BasketId != basketId || invoice.Id == invoiceToPayId || IsPlaced(invoice),
+            cancellationToken);
+
+    /// <summary>
+    /// Whether the checkout has finished with this invoice, as <see cref="InvoiceService.GetPaidInvoiceForBasketAsync"/> has it.
+    /// </summary>
+    private static bool IsPlaced(Invoice invoice) =>
+        invoice.Payments?.Any(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment) == true ||
+        !string.IsNullOrWhiteSpace(invoice.PurchaseOrder) ||
+        invoice.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.NotificationsPublished);
+
+    private async Task<OutstandingBalanceDto> GetOutstandingBalanceAsync(
+        Guid customerId,
+        Func<Invoice, bool>? counts,
+        CancellationToken cancellationToken)
+    {
+        var balances = await GetOutstandingBalancesAsync([customerId], counts, cancellationToken);
         var storeCurrencyCode = await GetEffectiveStoreCurrencyCodeAsync(cancellationToken);
         return balances.TryGetValue(customerId, out var summary)
             ? summary
@@ -859,9 +886,15 @@ public class StatementService(
     }
 
     /// <inheritdoc />
-    public async Task<Dictionary<Guid, OutstandingBalanceDto>> GetOutstandingBalancesAsync(
+    public Task<Dictionary<Guid, OutstandingBalanceDto>> GetOutstandingBalancesAsync(
         IEnumerable<Guid> customerIds,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        GetOutstandingBalancesAsync(customerIds, counts: null, cancellationToken);
+
+    private async Task<Dictionary<Guid, OutstandingBalanceDto>> GetOutstandingBalancesAsync(
+        IEnumerable<Guid> customerIds,
+        Func<Invoice, bool>? counts,
+        CancellationToken cancellationToken)
     {
         var ids = customerIds.Where(id => id != Guid.Empty).Distinct().ToList();
         if (ids.Count == 0)
@@ -891,7 +924,9 @@ public class StatementService(
                     .ToListAsync(cancellationToken);
 
                 // Somebody else's order must not use up the customer's credit
-                return (loadedCustomers, loadedInvoices.Where(i => !OrderPlacedWithoutAccount.IsPlacedWithOtherAddress(i)).ToList());
+                return (loadedCustomers, loadedInvoices
+                    .Where(i => !OrderPlacedWithoutAccount.IsPlacedWithOtherAddress(i) && counts?.Invoke(i) != false)
+                    .ToList());
             });
             scope.Complete();
         }

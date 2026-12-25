@@ -3,6 +3,7 @@ using System.Text.Json;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Providers.Models;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.Shared.Extensions;
@@ -107,11 +108,25 @@ internal sealed record OrderCurrencyTotals
             return quote;
         }
 
-        if (string.Equals(context.StoreCurrencyCode, context.CurrencyCode, StringComparison.OrdinalIgnoreCase) ||
-            basket.AppliedPriceAdjustments.Count > 0 ||
-            Read(basket) is not { } totals ||
-            !string.Equals(totals.CurrencyCode, context.CurrencyCode, StringComparison.OrdinalIgnoreCase) ||
-            Math.Abs((totals.PricingRate * context.ExchangeRate) - 1m) > MaxRateDifference ||
+        return !string.Equals(context.StoreCurrencyCode, context.CurrencyCode, StringComparison.OrdinalIgnoreCase) &&
+               context.ExchangeRate > 0m &&
+               InOrderCurrency(basket, context.CurrencyCode, 1m / context.ExchangeRate, currencyService) is { } shown
+            ? (shown, context with { ExchangeRate = 1m, StoreCurrencyCode = shown.Currency! })
+            : null;
+    }
+
+    /// <summary>
+    /// A copy of the basket with the amounts of its order, or null when it was not calculated in this currency at this rate.
+    /// </summary>
+    /// <param name="basket">The basket in store currency. It is not changed.</param>
+    /// <param name="currencyCode">The shopper's currency.</param>
+    /// <param name="pricingRate">From the shopper's currency to the store currency.</param>
+    /// <param name="currencyService">Used to convert and round.</param>
+    public static Basket? InOrderCurrency(Basket basket, string currencyCode, decimal pricingRate, ICurrencyService currencyService)
+    {
+        if (Read(basket) is not { } totals ||
+            !string.Equals(totals.CurrencyCode, currencyCode, StringComparison.OrdinalIgnoreCase) ||
+            Math.Abs((totals.PricingRate / pricingRate) - 1m) > MaxRateDifference ||
             totals.StoreAmounts != DescribeStoreAmounts(basket))
         {
             return null;
@@ -133,8 +148,23 @@ internal sealed record OrderCurrencyTotals
         shown.PaymentFeeTax = totals.PaymentFeeTax;
         shown.Total = totals.Total;
         shown.EffectiveShippingTaxRate = totals.ShippingTaxRate;
+        shown.AppliedPriceAdjustments = ShownPriceAdjustments.Read(basket) is { } adjustments
+            ? adjustments.PriceAdjustments.Concat(adjustments.AmountAdjustments).Select(ConvertAdjustment).ToList()
+            : [];
         shown.LineItems = ConvertLines(basket.LineItems, totals.PricingRate, totals.CurrencyCode, currencyService);
-        return (shown, context with { ExchangeRate = 1m, StoreCurrencyCode = totals.CurrencyCode });
+        shown.Currency = totals.CurrencyCode;
+        return shown;
+
+        PriceAdjustment ConvertAdjustment(PriceAdjustment adjustment) => new()
+        {
+            AdjusterAlias = adjustment.AdjusterAlias,
+            Name = adjustment.Name,
+            Amount = currencyService.ConvertToPresentmentCurrency(adjustment.Amount, totals.PricingRate, totals.CurrencyCode),
+            LineItemId = adjustment.LineItemId,
+            IsTaxable = adjustment.IsTaxable,
+            IsPostTax = adjustment.IsPostTax,
+            Metadata = adjustment.Metadata
+        };
     }
 
     /// <summary>Remembers these totals with the basket.</summary>

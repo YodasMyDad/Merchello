@@ -167,9 +167,9 @@ public class CheckoutSessionService(
         var newShippingPostal = newShippingAddress.PostalCode;
 
         if (!preservePickup &&
-            (!string.Equals(oldShippingCountry, newShippingCountry, StringComparison.OrdinalIgnoreCase) ||
-             !string.Equals(oldShippingRegion, newShippingRegion, StringComparison.OrdinalIgnoreCase) ||
-             !string.Equals(oldShippingPostal, newShippingPostal, StringComparison.OrdinalIgnoreCase)))
+            (!IsSamePlace(oldShippingCountry, newShippingCountry) ||
+             !IsSamePlace(oldShippingRegion, newShippingRegion) ||
+             !IsSamePlace(oldShippingPostal, newShippingPostal)))
         {
             checkoutSession.SelectedShippingOptions.Clear();
             checkoutSession.SelectedDeliveryDates.Clear();
@@ -792,6 +792,10 @@ public class CheckoutSessionService(
 
         await SaveSessionAsync(basketId, session, ct);
     }
+
+    /// <summary>A page can send an empty region as text, and later without a value. That is not another place.</summary>
+    private static bool IsSamePlace(string? a, string? b) =>
+        string.Equals(a?.Trim() ?? string.Empty, b?.Trim() ?? string.Empty, StringComparison.OrdinalIgnoreCase);
 
     private static bool AddressesMatch(Address a, Address b) =>
         string.Equals(a.AddressOne?.Trim(), b.AddressOne?.Trim(), StringComparison.OrdinalIgnoreCase) &&

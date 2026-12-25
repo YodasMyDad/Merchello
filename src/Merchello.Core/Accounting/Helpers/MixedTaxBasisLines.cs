@@ -147,7 +147,10 @@ internal sealed class MixedTaxBasisLines
         var orderDiscount = beforeTaxDiscounts
             .Where(d => !IsLinked(d))
             .Sum(d => Math.Abs(LineItemTaxCalculationExtensions.ResolveDiscountAmount(d, subTotal, currencyService, currencyCode)));
-        Spread(orderDiscount, lines);
+        var goods = lines.Where(li => !li.IsPriceAdjustmentCharge()).ToList();
+        var onGoods = Math.Min(Round(orderDiscount), goods.Sum(li => WithTax(li, remaining[li.Id])));
+        Spread(onGoods, goods);
+        Spread(Round(orderDiscount) - onGoods, lines.Where(li => li.IsPriceAdjustmentCharge()).ToList());
 
         // 3. Discounts on the price with tax.
         var taxableLines = lines.Where(li => li.LineItemType != LineItemType.GiftCard && li.IsTaxable).ToList();

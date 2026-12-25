@@ -394,6 +394,7 @@
   "checkout.totalChangedPayAgain": "총 주문 금액이 {0}(으)로 변경되었습니다. 아직 결제되지 않았습니다. 금액을 확인한 후 결제 버튼을 다시 눌러 주세요.",
   "checkout.orderDetailsChangedPayAgain": "주문 정보가 변경되어 결제 양식을 다시 불러왔습니다. 아직 결제되지 않았습니다. 총 금액은 {0}입니다. 결제 정보를 입력한 후 결제 버튼을 다시 눌러 주세요.",
   "checkout.paymentCheckFailed": "주문을 확인할 수 없어 결제되지 않았습니다. 다시 시도해 주세요.",
+  "checkout.paymentCheckKeepsFailing": "아직 주문을 확인할 수 없어 결제되지 않았습니다. 페이지를 새로고침한 후 다시 시도해 주세요. 그래도 해결되지 않으면 다른 결제 방법을 선택하거나 문의해 주세요.",
   "checkout.widgetOrderChangedPayAgain": "주문 정보가 변경되었습니다. 아직 결제되지 않았습니다. 총 금액은 {0}입니다. 금액을 확인한 후 다시 시도해 주세요.",
   "checkout.saveChangesFailed": "최근 변경 사항을 저장하지 못해 요금이 청구되지 않았습니다. 다시 시도해 주세요.",
   "checkout.paymentFormReloaded": "결제 양식을 업데이트했습니다. 카드 정보를 다시 입력해 주세요.",

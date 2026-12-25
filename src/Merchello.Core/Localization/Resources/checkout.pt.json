@@ -394,6 +394,7 @@
   "checkout.totalChangedPayAgain": "O total da sua encomenda é agora {0}. Não lhe foi cobrado nada. Por favor, verifique-o e prima novamente o botão de pagamento.",
   "checkout.orderDetailsChangedPayAgain": "Os dados da sua encomenda mudaram, por isso recarregámos o formulário de pagamento. Não lhe foi cobrado nada. O total é {0}. Por favor, introduza os seus dados de pagamento e prima novamente o botão de pagamento.",
   "checkout.paymentCheckFailed": "Não foi possível verificar a sua encomenda, por isso não lhe foi cobrado nada. Por favor, tente novamente.",
+  "checkout.paymentCheckKeepsFailing": "Continuamos sem conseguir confirmar a sua encomenda, por isso não lhe foi cobrado nada. Por favor, recarregue a página e tente novamente. Se isso não ajudar, escolha outra forma de pagamento ou contacte-nos.",
   "checkout.widgetOrderChangedPayAgain": "Os dados da sua encomenda mudaram. Não lhe foi cobrado nada. O total é {0}. Por favor, verifique-o e tente novamente.",
   "checkout.saveChangesFailed": "Não foi possível guardar as suas últimas alterações, pelo que nada lhe foi cobrado. Tente novamente.",
   "checkout.paymentFormReloaded": "Atualizámos o formulário de pagamento. Introduza novamente os dados do cartão.",

@@ -50,6 +50,12 @@ public class TaxableItemWithDiscounts
     public decimal? HomeTaxRate { get; init; }
 
     /// <summary>
+    /// Whether this is a charge the shop adds, such as handling. Order discounts are given on the goods, so it only takes
+    /// the part of them that is more than the goods cost.
+    /// </summary>
+    public bool IsSurcharge { get; init; }
+
+    /// <summary>
     /// Whether this item's amounts include tax. When null, <see cref="OrderTaxInput.PricesIncludeTax"/> applies.
     /// </summary>
     public bool? PricesIncludeTax { get; init; }

@@ -424,6 +424,7 @@ public partial class CheckoutExpressPaymentService(
                 RegionCode = normalizedRegion,
                 ShippingAmountOverride = combinedShippingStore,
                 TaxableShippingAmountOverride = taxableShippingStore,
+                ShippingCharges = ToShippingCharges(orderShipping),
                 ClearPaymentMethodSelection = true
             },
             cancellationToken);
@@ -2045,6 +2046,7 @@ public partial class CheckoutExpressPaymentService(
                 RegionCode = resolvedRegionCode,
                 ShippingAmountOverride = estimatedShipping,
                 TaxableShippingAmountOverride = taxableShipping,
+                ShippingCharges = ToShippingCharges(orderShipping),
                 ClearPaymentMethodSelection = true
             },
             cancellationToken);
@@ -2451,6 +2453,7 @@ public partial class CheckoutExpressPaymentService(
                 RegionCode = shippingAddress.CountyState?.RegionCode,
                 ShippingAmountOverride = estimatedShipping,
                 TaxableShippingAmountOverride = taxableShipping,
+                ShippingCharges = ToShippingCharges(orderShipping),
                 ClearPaymentMethodSelection = true
             },
             cancellationToken);
@@ -2576,10 +2579,12 @@ public partial class CheckoutExpressPaymentService(
                 });
             }
 
-            return await BasketCheckoutLocks.ExecuteLockedAsync(
+            var result = await BasketCheckoutLocks.ExecuteLockedAsync(
                 basket.Id,
                 () => CreateWidgetOrderLockedAsync(providerAlias, request, provider, authorizedWidgetMethod, basket, cancellationToken),
                 cancellationToken);
+            await OrderTotalGuard.RefreshBasketAsync(result, checkoutService, checkoutSessionService, cancellationToken);
+            return result;
         }
         catch (Exception ex)
         {
@@ -2832,6 +2837,21 @@ public partial class CheckoutExpressPaymentService(
             }
 
             await checkoutSessionService.SetInvoiceIdAsync(basket.Id, invoice.Id, cancellationToken);
+
+            if (OrderTotalGuard.GetNewTotal(
+                    invoice, basket, request.OrderTotalShown, request.OrderCurrencyShown, currencyService) is { } newTotal)
+            {
+                return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
+                {
+                    Success = false,
+                    InvoiceId = invoice.Id,
+                    ErrorMessage = QuoteTotalGuard.CreateMessage(newTotal),
+                    ErrorMessageKey = QuoteTotalGuard.MessageKey,
+                    OrderTotal = invoice.Total,
+                    OrderCurrency = invoice.CurrencyCode,
+                    FormattedTotal = newTotal
+                });
+            }
 
             // Only now is it known whose order it is
             var ownCustomerId = isGuestOnlyWidget
@@ -4006,6 +4026,9 @@ public partial class CheckoutExpressPaymentService(
     /// </summary>
     private readonly record struct OrderShipping(decimal Cost, bool IsTaxable);
 
+    private static List<ShippingCharge> ToShippingCharges(IEnumerable<OrderShipping> shipping) =>
+        shipping.Select(x => new ShippingCharge(x.Cost, RatesIncludeTax: !x.IsTaxable)).ToList();
+
     /// <summary>
     /// The deliveries of a basket, when they are converted one by one for its orders. Null when that makes no difference.
     /// </summary>
@@ -4096,6 +4119,14 @@ public partial class CheckoutExpressPaymentService(
             shippingStore = quotedShipping;
             taxableShippingStore = quotedShipping;
             orderShipping = null;
+        }
+
+        // The basket was just calculated in the shopper's currency too, with the answer of the tax provider
+        if (pricingRate is > 0m && GetStoreShipping(basket).Shipping == shippingStore &&
+            OrderCurrencyTotals.InOrderCurrency(basket, presentmentCurrency, pricingRate.Value, currencyService) is { } calculated)
+        {
+            basket = calculated;
+            storeCurrency = presentmentCurrency;
         }
 
         if (string.Equals(presentmentCurrency, storeCurrency, StringComparison.OrdinalIgnoreCase) ||

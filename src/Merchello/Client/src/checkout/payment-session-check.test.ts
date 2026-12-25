@@ -395,6 +395,53 @@ describe("payment session check before charging", () => {
     expect(server.charges).toEqual(["charge:inv-2:matches"]);
   });
 
+  it("does not reload the form without end when the server keeps saying that an unchanged order changed", async () => {
+    start();
+    await engine.initializeSelectedPaymentForm();
+    server.checkResponse = () => new Response(JSON.stringify({ isCurrent: false }), { status: 200 });
+
+    await engine.submitOrder();
+    expect(engine.state.paymentError).toContain("we've reloaded the payment form");
+    for (let press = 0; press < 2; press++) {
+      await engine.submitOrder();
+      expect(engine.state.paymentError).toContain("Please reload the page and try again");
+      expect(engine.state.phase).toBe("idle");
+    }
+    // The form was replaced once, so the card typed after that is still there
+    expect(server.log.filter((entry) => entry.startsWith("open"))).toEqual(["open:inv-1", "open:inv-2"]);
+    expect(server.charges).toEqual([]);
+
+    server.checkResponse = null;
+    await engine.submitOrder();
+    expect(server.charges).toEqual(["charge:inv-2:matches"]);
+  });
+
+  it("reloads the form again for a real change after the check passed, and for another total", async () => {
+    start();
+    await engine.initializeSelectedPaymentForm();
+    const changeInAnotherTab = (total: number): void => {
+      server.sessions.forEach((_, invoiceId) => server.sessions.set(invoiceId, "changed"));
+      server.total = total;
+      vi.mocked(api.getState).mockResolvedValue({
+        basket: basket(total), requiresShipping: true, shippingGroups: [group("so:std")], selectedShippingOptions: { g1: "so:std" },
+        selectedDeliveryDates: {}, paymentMethods: engine.state.paymentMethods, savedPaymentMethods: [], isLoggedIn: false, appliedGiftCards: [],
+      } as never);
+    };
+
+    changeInAnotherTab(105);
+    await engine.submitOrder();
+    expect(engine.state.paymentError).toContain("we've reloaded the payment form");
+    changeInAnotherTab(120);
+    await engine.submitOrder();
+    expect(engine.state.paymentError).toContain("we've reloaded the payment form");
+    expect(engine.state.paymentError).toContain("$120.00");
+    await engine.submitOrder();
+    expect(server.charges).toHaveLength(1);
+    changeInAnotherTab(120);
+    await engine.submitOrder();
+    expect(engine.state.paymentError).toContain("we've reloaded the payment form");
+  });
+
   it("charges once on a double click", async () => {
     start();
     await engine.initializeSelectedPaymentForm();
@@ -496,6 +543,7 @@ describe("payment check messages", () => {
     "checkout.totalChangedPayAgain",
     "checkout.orderDetailsChangedPayAgain",
     "checkout.paymentCheckFailed",
+    "checkout.paymentCheckKeepsFailing",
     "checkout.widgetOrderChangedPayAgain",
     "checkout.saveChangesFailed",
     "checkout.paymentFormReloaded",

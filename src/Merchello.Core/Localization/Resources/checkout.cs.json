@@ -394,6 +394,7 @@
   "checkout.totalChangedPayAgain": "Celková částka vaší objednávky je nyní {0}. Nic vám nebylo účtováno. Zkontrolujte ji prosím a poté znovu stiskněte tlačítko pro zaplacení.",
   "checkout.orderDetailsChangedPayAgain": "Údaje vaší objednávky se změnily, proto jsme znovu načetli platební formulář. Nic vám nebylo účtováno. Celková částka je {0}. Zadejte prosím platební údaje a poté znovu stiskněte tlačítko pro zaplacení.",
   "checkout.paymentCheckFailed": "Vaši objednávku se nepodařilo zkontrolovat, proto vám nebylo nic účtováno. Zkuste to prosím znovu.",
+  "checkout.paymentCheckKeepsFailing": "Vaši objednávku se stále nedaří potvrdit, proto vám nebylo nic účtováno. Načtěte prosím stránku znovu a zkuste to ještě jednou. Pokud to nepomůže, zvolte jiný způsob platby nebo nás kontaktujte.",
   "checkout.widgetOrderChangedPayAgain": "Údaje vaší objednávky se změnily. Nic vám nebylo účtováno. Celková částka je {0}. Zkontrolujte ji prosím a poté to zkuste znovu.",
   "checkout.saveChangesFailed": "Vaše poslední změny se nepodařilo uložit, proto vám nebylo nic účtováno. Zkuste to prosím znovu.",
   "checkout.paymentFormReloaded": "Aktualizovali jsme platební formulář. Zadejte prosím údaje o kartě znovu.",

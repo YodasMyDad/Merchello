@@ -394,6 +394,7 @@
   "checkout.totalChangedPayAgain": "Your order total is now {0}. You haven't been charged. Please check it, then press Pay again.",
   "checkout.orderDetailsChangedPayAgain": "Your order details changed, so we've reloaded the payment form. You haven't been charged. Your total is {0}. Please enter your payment details, then press Pay again.",
   "checkout.paymentCheckFailed": "We couldn't check your order, so you haven't been charged. Please try again.",
+  "checkout.paymentCheckKeepsFailing": "We still can't confirm your order, so you haven't been charged. Please reload the page and try again. If that doesn't help, choose another way to pay or contact us.",
   "checkout.widgetOrderChangedPayAgain": "Your order details changed. You haven't been charged. Your total is {0}. Please check it, then try again.",
   "checkout.saveChangesFailed": "We couldn't save your latest changes, so you haven't been charged. Please try again.",
   "checkout.paymentFormReloaded": "We've updated the payment form. Please enter your card details again.",

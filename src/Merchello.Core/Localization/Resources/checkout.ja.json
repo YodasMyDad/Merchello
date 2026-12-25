@@ -394,6 +394,7 @@
   "checkout.totalChangedPayAgain": "ご注文の合計は {0} になりました。まだ請求は行われていません。金額をご確認のうえ、もう一度支払いボタンを押してください。",
   "checkout.orderDetailsChangedPayAgain": "ご注文内容が変更されたため、お支払いフォームを再読み込みしました。まだ請求は行われていません。合計は {0} です。お支払い情報を入力し、もう一度支払いボタンを押してください。",
   "checkout.paymentCheckFailed": "ご注文を確認できなかったため、請求は行われていません。もう一度お試しください。",
+  "checkout.paymentCheckKeepsFailing": "引き続きご注文を確認できないため、請求は行われていません。ページを再読み込みして、もう一度お試しください。それでも解決しない場合は、別のお支払い方法を選択するか、お問い合わせください。",
   "checkout.widgetOrderChangedPayAgain": "ご注文内容が変更されました。まだ請求は行われていません。合計は {0} です。金額をご確認のうえ、もう一度お試しください。",
   "checkout.saveChangesFailed": "最新の変更を保存できなかったため、請求は行われていません。もう一度お試しください。",
   "checkout.paymentFormReloaded": "決済フォームを更新しました。カード情報をもう一度入力してください。",

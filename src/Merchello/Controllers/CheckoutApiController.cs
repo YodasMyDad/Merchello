@@ -2309,7 +2309,9 @@ public class CheckoutApiController(
             return Ok(defaultResult);
         }
 
-        var balance = await statementService.GetOutstandingBalanceAsync(customer.Id, ct);
+        var balance = creditBasket == null
+            ? await statementService.GetOutstandingBalanceAsync(customer.Id, ct)
+            : await statementService.GetOutstandingBalanceDuringCheckoutAsync(customer.Id, creditBasket.Id, cancellationToken: ct);
         return Ok(new CreditCheckResultDto
         {
             HasCreditLimit = true,

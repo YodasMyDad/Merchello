@@ -6,6 +6,7 @@ using Merchello.Core.Settings.Models;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Tax.Providers.Models;
+using Merchello.Core.Tax.Services;
 
 namespace Merchello.Core.Accounting.Extensions;
 
@@ -481,13 +482,15 @@ public static class LineItemTaxCalculationExtensions
         // Pro-rate unlinked order discounts across ALL remaining product/custom/addon items
         // (taxable and non-taxable) so discounts do not shift 100% onto taxable lines.
         var totalAllRemaining = remainingByLineId.Values.Sum();
+        var orderDiscount = OrderDiscountShares.Create(
+            unlinkedDiscountAbs, productItems.Select(li => (li.IsPriceAdjustmentCharge(), remainingByLineId[li.Id])));
         var remainingUnlinkedToAllocate = Math.Min(unlinkedDiscountAbs, totalAllRemaining);
         var lastPositiveIdx = -1;
         if (reconcileUnlinkedRemainder)
         {
             for (var idx = productItems.Count - 1; idx >= 0; idx--)
             {
-                if (remainingByLineId[productItems[idx].Id] > 0m)
+                if (remainingByLineId[productItems[idx].Id] > 0m && orderDiscount.For(productItems[idx].IsPriceAdjustmentCharge(), 1m) > 0m)
                 {
                     lastPositiveIdx = idx;
                     break;
@@ -509,13 +512,12 @@ public static class LineItemTaxCalculationExtensions
                 {
                     proRated = idx == lastPositiveIdx
                         ? Math.Min(remaining, remainingUnlinkedToAllocate)
-                        : Math.Min(remaining, currencyService.Round(unlinkedDiscountAbs * (remaining / totalAllRemaining), currencyCode));
+                        : Math.Min(remaining, currencyService.Round(orderDiscount.For(li.IsPriceAdjustmentCharge(), remaining), currencyCode));
                     remainingUnlinkedToAllocate = Math.Max(0m, currencyService.Round(remainingUnlinkedToAllocate - proRated, currencyCode));
                 }
                 else
                 {
-                    var proportion = remaining / totalAllRemaining;
-                    proRated = currencyService.Round(unlinkedDiscountAbs * proportion, currencyCode);
+                    proRated = currencyService.Round(orderDiscount.For(li.IsPriceAdjustmentCharge(), remaining), currencyCode);
                 }
 
                 netLineTotal -= proRated;

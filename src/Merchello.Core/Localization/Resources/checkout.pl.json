@@ -394,6 +394,7 @@
   "checkout.totalChangedPayAgain": "Łączna kwota Twojego zamówienia wynosi teraz {0}. Nie pobrano żadnej opłaty. Sprawdź kwotę, a następnie ponownie naciśnij przycisk płatności.",
   "checkout.orderDetailsChangedPayAgain": "Szczegóły Twojego zamówienia uległy zmianie, dlatego ponownie załadowaliśmy formularz płatności. Nie pobrano żadnej opłaty. Łączna kwota to {0}. Wprowadź dane płatności, a następnie ponownie naciśnij przycisk płatności.",
   "checkout.paymentCheckFailed": "Nie udało się sprawdzić Twojego zamówienia, dlatego nie pobrano żadnej opłaty. Spróbuj ponownie.",
+  "checkout.paymentCheckKeepsFailing": "Nadal nie możemy potwierdzić Twojego zamówienia, dlatego nie pobrano żadnej opłaty. Odśwież stronę i spróbuj ponownie. Jeśli to nie pomoże, wybierz inny sposób płatności lub skontaktuj się z nami.",
   "checkout.widgetOrderChangedPayAgain": "Szczegóły Twojego zamówienia uległy zmianie. Nie pobrano żadnej opłaty. Łączna kwota to {0}. Sprawdź ją, a następnie spróbuj ponownie.",
   "checkout.saveChangesFailed": "Nie udało się zapisać Twoich ostatnich zmian, więc nie pobrano żadnej opłaty. Spróbuj ponownie.",
   "checkout.paymentFormReloaded": "Zaktualizowaliśmy formularz płatności. Wpisz ponownie dane karty.",

@@ -394,6 +394,7 @@
   "checkout.totalChangedPayAgain": "Sipariş toplamınız artık {0}. Sizden ücret alınmadı. Lütfen tutarı kontrol edin, ardından ödeme düğmesine tekrar basın.",
   "checkout.orderDetailsChangedPayAgain": "Sipariş bilgileriniz değiştiği için ödeme formunu yeniden yükledik. Sizden ücret alınmadı. Toplam tutar: {0}. Lütfen ödeme bilgilerinizi girin, ardından ödeme düğmesine tekrar basın.",
   "checkout.paymentCheckFailed": "Siparişinizi kontrol edemedik, bu nedenle sizden ücret alınmadı. Lütfen tekrar deneyin.",
+  "checkout.paymentCheckKeepsFailing": "Siparişinizi hâlâ onaylayamıyoruz, bu nedenle sizden ücret alınmadı. Lütfen sayfayı yenileyip tekrar deneyin. Sorun devam ederse başka bir ödeme yöntemi seçin veya bizimle iletişime geçin.",
   "checkout.widgetOrderChangedPayAgain": "Sipariş bilgileriniz değişti. Sizden ücret alınmadı. Toplam tutar: {0}. Lütfen tutarı kontrol edin, ardından tekrar deneyin.",
   "checkout.saveChangesFailed": "Son değişiklikleriniz kaydedilemedi, bu nedenle sizden ücret alınmadı. Lütfen tekrar deneyin.",
   "checkout.paymentFormReloaded": "Ödeme formunu güncelledik. Lütfen kart bilgilerinizi tekrar girin.",

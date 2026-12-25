@@ -394,6 +394,7 @@
   "checkout.totalChangedPayAgain": "Totalul comenzii dvs. este acum {0}. Nu ați fost taxat. Vă rugăm să îl verificați, apoi să apăsați din nou butonul de plată.",
   "checkout.orderDetailsChangedPayAgain": "Detaliile comenzii dvs. s-au modificat, așa că am reîncărcat formularul de plată. Nu ați fost taxat. Totalul este {0}. Vă rugăm să introduceți datele de plată, apoi să apăsați din nou butonul de plată.",
   "checkout.paymentCheckFailed": "Nu am putut verifica comanda dvs., așa că nu ați fost taxat. Vă rugăm să încercați din nou.",
+  "checkout.paymentCheckKeepsFailing": "Încă nu putem confirma comanda dvs., așa că nu ați fost taxat. Vă rugăm să reîncărcați pagina și să încercați din nou. Dacă nu ajută, alegeți altă metodă de plată sau contactați-ne.",
   "checkout.widgetOrderChangedPayAgain": "Detaliile comenzii dvs. s-au modificat. Nu ați fost taxat. Totalul este {0}. Vă rugăm să îl verificați, apoi să încercați din nou.",
   "checkout.saveChangesFailed": "Nu am putut salva ultimele modificări, așa că nu ai fost taxat. Încearcă din nou.",
   "checkout.paymentFormReloaded": "Am actualizat formularul de plată. Introdu din nou datele cardului.",

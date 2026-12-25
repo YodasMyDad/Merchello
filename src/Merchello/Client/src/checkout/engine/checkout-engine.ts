@@ -42,6 +42,14 @@ import type {
   WidgetOrderRefusal,
 } from "../types/payment-adapter.types.js";
 import { emitCheckoutEvent, ensureCheckoutPublicApi } from "./analytics-bridge.js";
+import {
+  type OrderTotalCorrection,
+  type OrderTotalRefusal,
+  correctAmountLeft,
+  correctOrderTotal,
+  getOrderTotalCorrection,
+  getOrderTotalShown,
+} from "./order-total.js";
 import { IntegrationType, PaymentHost, installGlobalPaymentHost } from "./payment-host.js";
 import { PaymentRefusedError } from "./payment-refused-error.js";
 import { UnconfirmedPaymentError } from "./unconfirmed-payment-error.js";
@@ -275,6 +283,8 @@ export class CheckoutEngine extends EventTarget {
   private _paymentFormNotice = "";
   /** Why the last payment did not go through. It stays on screen when the payment form reloads. */
   private _paymentFailure: { message: string; explainsReload: boolean } | null = null;
+  /** The total shown when the server last said that the open payment session is out of date. */
+  private _outdatedSessionTotal: string | null = null;
   private _canPayAnotherWay = false;
   private _hasGivenUpPayment = false;
   private readonly _paymentAttempts = new PaymentAttempts();
@@ -297,6 +307,7 @@ export class CheckoutEngine extends EventTarget {
   private _lastUpsellCurrency = "";
   private _expressError: string | null = null;
   private readonly _walletTotals = new WalletTotals();
+  private _orderTotalCorrection: OrderTotalCorrection | null = null;
   private _isExpressProcessing = false;
   private _isExpressRequestInFlight = false;
   private _isDisposed = false;
@@ -3473,6 +3484,7 @@ export class CheckoutEngine extends EventTarget {
           acceptedTerms: this._state.acceptedTerms,
           acceptedRecurringBilling: this._state.acceptedRecurringBilling,
           quoteTotalShown: this._state.basket.quoteTotal,
+          ...getOrderTotalShown(this._state.basket),
         }),
       );
 
@@ -3504,7 +3516,7 @@ export class CheckoutEngine extends EventTarget {
         }
         if (session.errorMessageKey === TOTAL_CHANGED_KEY) {
           // The server now knows that this page shows the new total, so the next try gets a session
-          await this.refreshStateFromServer();
+          await this._showOrderTotal(session, () => this.refreshStateFromServer());
           return requestId === this._paymentInitRequestId && !this._isDisposed && !this._isSubmittingOrRedirecting()
             ? this.initializeSelectedPaymentForm(this._getTotalChangedMessage())
             : null;
@@ -3598,7 +3610,7 @@ export class CheckoutEngine extends EventTarget {
 
   private async _describeWidgetRefusal(refusal: WidgetOrderRefusal): Promise<string | null> {
     if (refusal.errorMessageKey === TOTAL_CHANGED_KEY) {
-      await this.refreshStateFromServer();
+      await this._showOrderTotal(refusal, () => this.refreshStateFromServer());
       return this._getTotalChangedMessage(refusal.formattedTotal);
     }
     return refusal.errorMessage ? this._translateReason(refusal.errorMessage, refusal.errorMessageKey) : null;
@@ -4419,6 +4431,7 @@ export class CheckoutEngine extends EventTarget {
               acceptedTerms: this._state.acceptedTerms,
               acceptedRecurringBilling: this._state.acceptedRecurringBilling,
               quoteTotalShown: this._state.basket.quoteTotal,
+              ...getOrderTotalShown(this._state.basket),
             }),
           tracking,
         );
@@ -4494,6 +4507,7 @@ export class CheckoutEngine extends EventTarget {
           acceptedTerms: this._state.acceptedTerms,
           acceptedRecurringBilling: this._state.acceptedRecurringBilling,
           quoteTotalShown: this._state.basket.quoteTotal,
+          ...getOrderTotalShown(this._state.basket),
         });
         this._stopIfGivenUp(attempt);
         if (!session.success) {
@@ -4730,7 +4744,7 @@ export class CheckoutEngine extends EventTarget {
     }
 
     if (session?.invoiceId) {
-      const result = await checkPaymentSession(session).catch(() => {
+      const result = await checkPaymentSession(session, getOrderTotalShown(this._state.basket)).catch(() => {
         throw new PaymentRefusedError(() => this._getCheckFailedMessage());
       });
       const { errorMessage, errorMessageKey } = result;
@@ -4739,8 +4753,16 @@ export class CheckoutEngine extends EventTarget {
       }
       if (!result.isCurrent) {
         await this._reloadOrderChangedElsewhere();
-        throw new PaymentRefusedError(() => this._getOrderChangedMessage(session), true);
+        const { amount, currency } = this._getAmountDue();
+        const total = `${amount} ${currency}`;
+        const isRepeated = this._outdatedSessionTotal === total;
+        this._outdatedSessionTotal = total;
+        // Reloading the form did not help, so doing it again would only make the shopper type the card once more
+        throw isRepeated
+          ? new PaymentRefusedError(() => this._getCheckKeepsFailingMessage())
+          : new PaymentRefusedError(() => this._getOrderChangedMessage(session), true);
       }
+      this._outdatedSessionTotal = null;
     }
     this._refuseUnsavedChanges();
   }
@@ -4757,13 +4779,23 @@ export class CheckoutEngine extends EventTarget {
   }
 
   /**
-   * The server does not charge a quote when its total is not the one this page showed, for example because the same
-   * quote is open in another browser. Shows the new total, so the next press agrees to it.
+   * The server does not charge an order when its total is not the one this page showed, for example because the shop
+   * raised its delivery price, or the same quote is open in another browser. Shows the new total, so the next press
+   * agrees to it.
    */
-  private async _refuseIfTotalChanged(result: { errorMessageKey?: string | null }): Promise<void> {
+  private async _refuseIfTotalChanged(result: OrderTotalRefusal & { errorMessageKey?: string | null }): Promise<void> {
     if (result.errorMessageKey === TOTAL_CHANGED_KEY) {
-      await this._reloadOrderChangedElsewhere();
+      await this._showOrderTotal(result, () => this._reloadOrderChangedElsewhere());
       throw new PaymentRefusedError(() => this._getTotalChangedMessage(), true);
+    }
+  }
+
+  private async _showOrderTotal(refusal: OrderTotalRefusal, reload: () => Promise<void>): Promise<void> {
+    this._orderTotalCorrection = null;
+    await reload();
+    this._orderTotalCorrection = getOrderTotalCorrection(this._state.basket, refusal);
+    if (this._orderTotalCorrection) {
+      this._patch({ basket: this._state.basket, remainingBalanceDue: this._state.remainingBalanceDue });
     }
   }
 
@@ -4969,6 +5001,13 @@ export class CheckoutEngine extends EventTarget {
     return this.t(
       "checkout.paymentCheckFailed",
       "We couldn't check your order, so you haven't been charged. Please try again.",
+    );
+  }
+
+  private _getCheckKeepsFailingMessage(): string {
+    return this.t(
+      "checkout.paymentCheckKeepsFailing",
+      "We still can't confirm your order, so you haven't been charged. Please reload the page and try again. If that doesn't help, choose another way to pay or contact us.",
     );
   }
 
@@ -5264,7 +5303,7 @@ export class CheckoutEngine extends EventTarget {
 
       const nextCurrency = dto.basket.displayCurrencyCode || dto.basket.currency;
       if (
-        dto.basket.displayTotal !== previousTotal ||
+        this._state.basket.displayTotal !== previousTotal ||
         nextCurrency !== previousCurrency ||
         requiresShipping !== previousRequiresShipping ||
         dto.isDigitalOnly !== previousIsDigitalOnly ||
@@ -5301,6 +5340,7 @@ export class CheckoutEngine extends EventTarget {
       acceptedTerms: s.acceptedTerms,
       acceptedRecurringBilling: s.acceptedRecurringBilling,
       quoteTotal: s.basket.quoteTotal,
+      ...getOrderTotalShown(s.basket),
     };
   }
 
@@ -6066,6 +6106,16 @@ export class CheckoutEngine extends EventTarget {
 
   private _patch(partial: Partial<CheckoutEngineState>): void {
     this._state = { ...this._state, ...partial };
+    if (partial.basket) {
+      this._state.basket = correctOrderTotal(partial.basket, this._orderTotalCorrection);
+    }
+    if (partial.remainingBalanceDue !== undefined) {
+      const left = correctAmountLeft(partial.remainingBalanceDue, this._state.basket, this._orderTotalCorrection);
+      if (left !== partial.remainingBalanceDue) {
+        this._state.remainingBalanceDue = left;
+        this._state.formattedRemainingBalanceDue = ""; // The amount is formatted where it is shown
+      }
+    }
     this._notify();
   }
 

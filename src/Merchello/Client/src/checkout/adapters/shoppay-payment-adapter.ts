@@ -268,6 +268,7 @@ async function resolveSessionRequestPayload(
 
   const providerAlias = session.providerAlias || "shoppay";
   const vault = getVaultSettings();
+  const shown = getCustomerContext();
   const response = await fetchWithTimeout(`/api/merchello/checkout/${providerAlias}/create-order`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -275,6 +276,8 @@ async function resolveSessionRequestPayload(
       sessionId: session.sessionId,
       methodAlias: session.methodAlias || "shoppay",
       savePaymentMethod: vault.savePaymentMethod,
+      orderTotalShown: shown?.orderTotalShown,
+      orderCurrencyShown: shown?.orderCurrencyShown,
     }),
   });
 

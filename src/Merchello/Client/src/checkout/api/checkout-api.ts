@@ -771,6 +771,8 @@ export class CheckoutApiClient {
       acceptedTerms?: boolean;
       acceptedRecurringBilling?: boolean;
       quoteTotalShown?: number | null;
+      orderTotalShown?: number;
+      orderCurrencyShown?: string;
     },
     signal?: AbortSignal,
   ): Promise<PaymentSessionResultDto> {
@@ -790,6 +792,8 @@ export class CheckoutApiClient {
       acceptedTerms?: boolean;
       acceptedRecurringBilling?: boolean;
       quoteTotalShown?: number | null;
+      orderTotalShown?: number;
+      orderCurrencyShown?: string;
     },
     signal?: AbortSignal,
   ): Promise<ProcessPaymentResultDto & ApiFailureInfo> {
@@ -814,6 +818,8 @@ export class CheckoutApiClient {
       acceptedTerms?: boolean;
       acceptedRecurringBilling?: boolean;
       quoteTotalShown?: number | null;
+      orderTotalShown?: number;
+      orderCurrencyShown?: string;
     },
     signal?: AbortSignal,
   ): Promise<ProcessPaymentResultDto> {

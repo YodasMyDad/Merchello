@@ -1036,6 +1036,22 @@ public partial class CheckoutService(
         return shippingCountryChanged;
     }
 
+    /// <summary>
+    /// One address for both: the region and postcode of the quote belong to the billing address too. The session keeps a copy
+    /// of that one, and would forget the delivery choice as soon as the page saves the same address.
+    /// </summary>
+    private static void UseQuotedPlaceForBilling(Basket basket)
+    {
+        var (billing, shipping) = (basket.BillingAddress, basket.ShippingAddress);
+        if (!string.Equals(billing.AddressOne?.Trim() ?? string.Empty, shipping.AddressOne?.Trim() ?? string.Empty, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        billing.PostalCode = shipping.PostalCode;
+        billing.CountyState = new CountyState { Name = shipping.CountyState?.Name, RegionCode = shipping.CountyState?.RegionCode };
+    }
+
     /// <inheritdoc />
     public async Task<bool> IsLinkedToBuyerAsync(Basket basket, CancellationToken cancellationToken = default) =>
         basket.CustomerId == await ResolveBuyerOfAgentAsync(basket, cancellationToken);
@@ -4658,30 +4674,26 @@ public partial class CheckoutService(
 
                         if (selectedOption != null)
                         {
-                            var costToCharge = selectedOption.Cost;
-                            if (quotedCosts.TryGetValue(group.GroupId, out var quoted) &&
-                                quoted.Cost > 0 &&
-                                quoted.IsValidFor(selectedOption.SelectionKey, basketFingerprint))
+                            // Only honor server-stored quotes matching the exact selection key,
+                            // non-expired, and matching basket contents & shipping destination.
+                            // Take the lower of quoted vs live: customer never pays more than quoted,
+                            // but also benefits from any rate decrease.
+                            var quote = new QuotedShippingCost(
+                                Math.Max(0m, selectedOption.Cost),
+                                DateTime.UtcNow,
+                                selectedOption.SelectionKey,
+                                basketFingerprint).KeepLowerPriceOf(quotedCosts.GetValueOrDefault(group.GroupId));
+                            var costToCharge = quote.Cost;
+                            if (costToCharge < selectedOption.Cost)
                             {
-                                // Only honor server-stored quotes matching the exact selection key,
-                                // non-expired, and matching basket contents & shipping destination.
-                                // Take the lower of quoted vs live: customer never pays more than quoted,
-                                // but also benefits from any rate decrease.
-                                costToCharge = Math.Min(selectedOption.Cost, quoted.Cost);
-
                                 var effectiveStoreCurrency = (await GetEffectiveSettingsAsync(cancellationToken)).StoreCurrencyCode;
                                 var smallestUnit = 1m / (decimal)Math.Pow(10, currencyService.GetDecimalPlaces(effectiveStoreCurrency));
                                 if (Math.Abs(selectedOption.Cost - costToCharge) > smallestUnit)
                                 {
                                     logger.LogWarning(
                                         "Shipping rate adjusted for group {GroupId}: quoted {QuotedCost}, live {LiveCost}, charged {ChargedCost}",
-                                        group.GroupId, quoted.Cost, selectedOption.Cost, costToCharge);
+                                        group.GroupId, quote.Cost, selectedOption.Cost, costToCharge);
                                 }
-                            }
-
-                            if (costToCharge < 0)
-                            {
-                                costToCharge = 0;
                             }
 
                             var deliveryDateSurcharge = 0m;
@@ -4745,13 +4757,9 @@ public partial class CheckoutService(
                                 shippingCharges.Add(new ShippingCharge(deliveryDateSurcharge, ratesIncludeTax));
                             }
 
-                            newQuotedCosts[group.GroupId] = new QuotedShippingCost(
-                                costToCharge,
-                                DateTime.UtcNow,
-                                selectedOption.SelectionKey,
-                                basketFingerprint,
-                                ratesIncludeTax)
+                            newQuotedCosts[group.GroupId] = quote with
                             {
+                                RatesIncludeTax = ratesIncludeTax,
                                 DeliveryDate = cleanedDeliveryDates.TryGetValue(group.GroupId, out var acceptedDate) ? acceptedDate : null,
                                 DeliveryDateSurcharge = cleanedDeliveryDates.ContainsKey(group.GroupId) ? deliveryDateSurcharge : null
                             };
@@ -5150,10 +5158,6 @@ public partial class CheckoutService(
                     ShippingAutoSelector.ApplySelectionsToGroups(groupingResult.Groups, finalSelections);
 
                     // Calculate combined shipping total, taxable shipping total, and quote protection snapshots
-                    combinedShippingTotal = ShippingAutoSelector.CalculateCombinedTotal(
-                        groupingResult.Groups,
-                        finalSelections);
-
                     var providerRatesIncludeTaxCache = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
                     var basketFingerprint = QuotedShippingCost.ComputeBasketFingerprint(updatedBasket, updatedBasket.ShippingAddress);
                     foreach (var group in groupingResult.Groups)
@@ -5170,21 +5174,22 @@ public partial class CheckoutService(
                             continue;
                         }
 
-                        var optionCost = Math.Max(0m, selectedOption.Cost);
                         var ratesIncludeTax = await basketCalculationService.DoesShippingProviderIncludeTaxAsync(
                             selectedOption.ProviderKey,
                             providerRatesIncludeTaxCache,
                             cancellationToken);
-                        quotedShippingCosts[group.GroupId] = new QuotedShippingCost(
-                            optionCost,
+                        var quote = new QuotedShippingCost(
+                            Math.Max(0m, selectedOption.Cost),
                             DateTime.UtcNow,
                             selectedOption.SelectionKey,
                             basketFingerprint,
-                            ratesIncludeTax);
+                            ratesIncludeTax).KeepLowerPriceOf(session.QuotedShippingCosts.GetValueOrDefault(group.GroupId));
+                        quotedShippingCosts[group.GroupId] = quote;
+                        combinedShippingTotal += quote.Cost;
 
                         if (!ratesIncludeTax)
                         {
-                            taxableShippingTotal += optionCost;
+                            taxableShippingTotal += quote.Cost;
                         }
                     }
                 }
@@ -5232,6 +5237,7 @@ public partial class CheckoutService(
                 if (session.ShippingSameAsBilling)
                 {
                     updatedBasket.BillingAddress.CountryCode = updatedBasket.ShippingAddress.CountryCode;
+                    UseQuotedPlaceForBilling(updatedBasket);
                 }
 
                 // Save addresses and shipping selections to session BEFORE refreshing promotional discounts
@@ -5583,8 +5589,6 @@ public partial class CheckoutService(
                         var strategy = ParseAutoSelectStrategy(_settings.ShippingAutoSelectStrategy);
                         finalSelections = ShippingAutoSelector.SelectOptions(groupingResult.Groups, strategy);
                         ShippingAutoSelector.ApplySelectionsToGroups(groupingResult.Groups, finalSelections);
-                        combinedShippingTotal = ShippingAutoSelector.CalculateCombinedTotal(groupingResult.Groups, finalSelections);
-
                         var providerRatesIncludeTaxCache = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
                         var basketFingerprint = QuotedShippingCost.ComputeBasketFingerprint(updatedBasket, updatedBasket.ShippingAddress);
                         foreach (var group in groupingResult.Groups)
@@ -5601,20 +5605,21 @@ public partial class CheckoutService(
                                 continue;
                             }
 
-                            var optionCost = Math.Max(0m, selectedOption.Cost);
                             var ratesIncludeTax = await basketCalculationService.DoesShippingProviderIncludeTaxAsync(
                                 selectedOption.ProviderKey,
                                 providerRatesIncludeTaxCache,
                                 cancellationToken);
-                            quotedShippingCosts[group.GroupId] = new QuotedShippingCost(
-                                optionCost,
+                            var quote = new QuotedShippingCost(
+                                Math.Max(0m, selectedOption.Cost),
                                 DateTime.UtcNow,
                                 selectedOption.SelectionKey,
                                 basketFingerprint,
-                                ratesIncludeTax);
+                                ratesIncludeTax).KeepLowerPriceOf(session.QuotedShippingCosts.GetValueOrDefault(group.GroupId));
+                            quotedShippingCosts[group.GroupId] = quote;
+                            combinedShippingTotal += quote.Cost;
                             if (!ratesIncludeTax)
                             {
-                                taxableShippingTotal += optionCost;
+                                taxableShippingTotal += quote.Cost;
                             }
                         }
                     }

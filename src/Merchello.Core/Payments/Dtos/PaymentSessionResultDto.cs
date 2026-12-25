@@ -119,4 +119,23 @@ public class PaymentSessionResultDto
     /// </summary>
     [JsonPropertyName("unavailableItems")]
     public List<string>? UnavailableItems { get; set; }
+
+    /// <summary>
+    /// What the order costs, when it was refused because the page showed another total. Show it, and send it as
+    /// <c>orderTotalShown</c> when the shopper pays again.
+    /// </summary>
+    [JsonPropertyName("orderTotal")]
+    public decimal? OrderTotal { get; set; }
+
+    /// <summary>
+    /// The currency of <see cref="OrderTotal"/>. Send it as <c>orderCurrencyShown</c>.
+    /// </summary>
+    [JsonPropertyName("orderCurrency")]
+    public string? OrderCurrency { get; set; }
+
+    /// <summary>
+    /// <see cref="OrderTotal"/> as text, with its currency.
+    /// </summary>
+    [JsonPropertyName("formattedTotal")]
+    public string? FormattedTotal { get; set; }
 }

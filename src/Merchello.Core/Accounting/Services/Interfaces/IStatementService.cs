@@ -65,6 +65,21 @@ public interface IStatementService
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// What a customer owes while they are paying for a basket. An unpaid invoice of that basket is an earlier try at the same
+    /// purchase and no debt: the order that is placed replaces it.
+    /// </summary>
+    /// <param name="customerId">The customer ID.</param>
+    /// <param name="basketId">The basket that is being paid.</param>
+    /// <param name="invoiceToPayId">The invoice of the basket that is about to be paid, which counts like any other.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Outstanding balance summary in store currency.</returns>
+    Task<OutstandingBalanceDto> GetOutstandingBalanceDuringCheckoutAsync(
+        Guid customerId,
+        Guid basketId,
+        Guid? invoiceToPayId = null,
+        CancellationToken cancellationToken = default) => GetOutstandingBalanceAsync(customerId, cancellationToken);
+
+    /// <summary>
     /// Gets outstanding balance summaries for multiple customers in a single batch query.
     /// Avoids N+1 queries when checking credit limits across a list of orders.
     /// </summary>

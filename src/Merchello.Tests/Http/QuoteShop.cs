@@ -6,6 +6,7 @@ using Merchello.Core;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
+using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Customers.Services.Interfaces;
@@ -117,6 +118,11 @@ public sealed class QuoteShop(MerchelloHttpFixture site)
                 new TaxGroupRate { TaxGroupId = _taxGroupId, CountryCode = "GB", RegionCode = "NIR", TaxPercentage = 5m },
                 new TaxGroupRate { TaxGroupId = _taxGroupId, CountryCode = "GB", RegionCode = "WLS", TaxPercentage = 12m });
             return db.SaveChangesAsync();
+        });
+        await UseAsync<ICacheService, bool>(async cache =>
+        {
+            await cache.RemoveByTagAsync(Constants.CacheTags.Locations); // Seeding does not tell the site about new delivery countries
+            return true;
         });
         _promotionId = await CreateDiscountAsync(DiscountMethod.Automatic);
         _codeId = await CreateDiscountAsync(DiscountMethod.Code);

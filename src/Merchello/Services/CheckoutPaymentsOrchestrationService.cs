@@ -1571,7 +1571,7 @@ public class CheckoutPaymentsOrchestrationService(
 
         // Serialize invoice resolution, creation, and redirect gift-card redemption per basket
         // so concurrent initiate-payment calls cannot mint duplicate invoices or double-redeem gift cards.
-        return await BasketCheckoutLocks.ExecuteLockedAsync(
+        var result = await BasketCheckoutLocks.ExecuteLockedAsync(
             deferInvoiceForDirectForm ? Guid.Empty : basket.Id,
             async () =>
             {
@@ -1657,6 +1657,9 @@ public class CheckoutPaymentsOrchestrationService(
             }
         }
 
+        // What the page shows, before making the invoice changes the basket in memory
+        var orderShown = CheckoutPaymentStateFingerprint.DescribeOrder(basket, session);
+
         // Get or create invoice from basket (skip for deferred DirectForm - will be created in ProcessDirectPayment)
         Invoice? invoice = null;
         if (!deferInvoiceForDirectForm)
@@ -1706,6 +1709,21 @@ public class CheckoutPaymentsOrchestrationService(
 
             // Store invoice ID in session for ownership validation during payment
             await checkoutSessionService.SetInvoiceIdAsync(basket.Id, invoice.Id, cancellationToken);
+
+            if (OrderTotalGuard.GetNewTotal(
+                    invoice, basket, request.OrderTotalShown, request.OrderCurrencyShown, currencyService) is { } newTotal)
+            {
+                return CheckoutApiResult.BadRequest(new PaymentSessionResultDto
+                {
+                    Success = false,
+                    InvoiceId = invoice.Id,
+                    ErrorMessage = QuoteTotalGuard.CreateMessage(newTotal),
+                    ErrorMessageKey = QuoteTotalGuard.MessageKey,
+                    OrderTotal = invoice.Total,
+                    OrderCurrency = invoice.CurrencyCode,
+                    FormattedTotal = newTotal
+                });
+            }
         }
         else
         {
@@ -2014,7 +2032,7 @@ public class CheckoutPaymentsOrchestrationService(
                     invoice.Id,
                     request.ProviderAlias,
                     result.SessionId,
-                    CheckoutPaymentStateFingerprint.Create(result.SessionId, basket, session, giftCardCoverage),
+                    CheckoutPaymentStateFingerprint.Create(result.SessionId, orderShown, giftCardCoverage),
                     cancellationToken);
             }
 
@@ -2028,6 +2046,8 @@ public class CheckoutPaymentsOrchestrationService(
         return CheckoutApiResult.Ok(response);
             },
             cancellationToken);
+        await OrderTotalGuard.RefreshBasketAsync(result, checkoutService, checkoutSessionService, cancellationToken);
+        return result;
     }
 
     /// <inheritdoc />
@@ -2091,9 +2111,12 @@ public class CheckoutPaymentsOrchestrationService(
         var savedState = invoice.ExtendedData.GetValueOrDefault(CheckoutPaymentStateFingerprint.ExtendedDataKey)
             .UnwrapJsonElement()?.ToString();
         var isCurrent = string.Equals(
-            savedState,
-            CheckoutPaymentStateFingerprint.Create(request.SessionId, basket, session, giftCardCoverage),
-            StringComparison.Ordinal);
+                            savedState,
+                            CheckoutPaymentStateFingerprint.Create(
+                                request.SessionId, CheckoutPaymentStateFingerprint.DescribeOrder(basket, session), giftCardCoverage),
+                            StringComparison.Ordinal) &&
+                        OrderTotalGuard.GetNewTotal(
+                            invoice, basket, request.OrderTotalShown, request.OrderCurrencyShown, currencyService) == null;
         if (isCurrent && invoiceService is ICheckoutInvoiceService checkoutInvoiceService)
         {
             await checkoutInvoiceService.BeginPaymentAttemptAsync(
@@ -3323,7 +3346,7 @@ public class CheckoutPaymentsOrchestrationService(
             });
         }
 
-        return await CustomerCreditLocks.ExecuteLockedAsync(
+        var directResult = await CustomerCreditLocks.ExecuteLockedAsync(
             creditLockedPoCustomer?.Id ?? Guid.Empty,
             () => BasketCheckoutLocks.ExecuteLockedAsync(
                 currentBasket.Id,
@@ -3475,7 +3498,9 @@ public class CheckoutPaymentsOrchestrationService(
         // Re-verify B2B Purchase Order credit limit INSIDE CustomerCreditLocks immediately before committing a new invoice.
         if (creditLockedPoCustomer?.CreditLimit is { } enforcedCreditLimit && statementService != null)
         {
-            var balance = await statementService.GetOutstandingBalanceAsync(creditLockedPoCustomer.Id, cancellationToken);
+            // An earlier try at this basket is no debt: the refused press or the card form before it left an unpaid invoice
+            var balance = await statementService.GetOutstandingBalanceDuringCheckoutAsync(
+                creditLockedPoCustomer.Id, currentBasket.Id, invoice?.Id, cancellationToken);
             var additionalExposure = invoice != null && invoice.CustomerId == creditLockedPoCustomer.Id
                 ? 0m
                 : currentBasket.Total;
@@ -3536,7 +3561,7 @@ public class CheckoutPaymentsOrchestrationService(
                 session,
                 source: null,
                 cancellationToken: cancellationToken,
-                purchaseOrder: purchaseOrderNumber,
+                purchaseOrder: request.OrderTotalShown == null ? purchaseOrderNumber : null, // Its number makes an order final
                 suppressNotifications: true);
             if (!createResult.Success || createResult.ResultObject == null)
             {
@@ -3587,6 +3612,39 @@ public class CheckoutPaymentsOrchestrationService(
                     ErrorMessage = ownership.ErrorMessage
                 });
             }
+        }
+
+        if (OrderTotalGuard.GetNewTotal(
+                invoice, currentBasket, request.OrderTotalShown, request.OrderCurrencyShown, currencyService) is { } newDirectTotal)
+        {
+            return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+            {
+                Success = false,
+                InvoiceId = invoice.Id,
+                Status = UnconfirmedPaymentResults.NotChargedStatus,
+                ErrorMessage = QuoteTotalGuard.CreateMessage(newDirectTotal),
+                ErrorMessageKey = QuoteTotalGuard.MessageKey,
+                OrderTotal = invoice.Total,
+                OrderCurrency = invoice.CurrencyCode,
+                FormattedTotal = newDirectTotal
+            });
+        }
+
+        if (purchaseOrderNumber != null && string.IsNullOrWhiteSpace(invoice.PurchaseOrder))
+        {
+            var purchaseOrderResult = await invoiceService.UpdatePurchaseOrderAsync(invoice.Id, purchaseOrderNumber, cancellationToken);
+            if (!purchaseOrderResult.Success)
+            {
+                return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    InvoiceId = invoice.Id,
+                    Status = UnconfirmedPaymentResults.NotChargedStatus,
+                    ErrorMessage = purchaseOrderResult.Messages.FirstOrDefault()?.Message ?? "The purchase order number could not be saved."
+                });
+            }
+
+            invoice.PurchaseOrder = purchaseOrderNumber;
         }
 
         // Log form fields being processed (for security monitoring)
@@ -3896,6 +3954,8 @@ public class CheckoutPaymentsOrchestrationService(
                 },
                 cancellationToken),
             cancellationToken);
+        await OrderTotalGuard.RefreshBasketAsync(directResult, checkoutService, checkoutSessionService, cancellationToken);
+        return directResult;
     }
 
     // =====================================================
@@ -4194,7 +4254,13 @@ public class CheckoutPaymentsOrchestrationService(
                     });
                 }
 
+                // The price the page showed, while it is still valid, as on the order
                 var optionCost = Math.Max(0m, matchedOption.Cost);
+                if (session.QuotedShippingCosts.TryGetValue(group.GroupId, out var shownCost) &&
+                    shownCost.IsValidFor(selectedKey, QuotedShippingCost.ComputeBasketFingerprint(currentBasket, session.ShippingAddress)))
+                {
+                    optionCost = Math.Clamp(shownCost.Cost, 0m, optionCost);
+                }
                 resolvedShipping += optionCost;
 
                 var ratesIncludeTax = basketCalculationService != null

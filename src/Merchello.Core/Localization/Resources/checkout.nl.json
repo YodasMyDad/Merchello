@@ -394,6 +394,7 @@
   "checkout.totalChangedPayAgain": "Je ordertotaal is nu {0}. Er is niets in rekening gebracht. Controleer het bedrag en klik daarna opnieuw op de betaalknop.",
   "checkout.orderDetailsChangedPayAgain": "Je bestelgegevens zijn gewijzigd, dus we hebben het betaalformulier opnieuw geladen. Er is niets in rekening gebracht. Je totaal is {0}. Vul je betaalgegevens in en klik daarna opnieuw op de betaalknop.",
   "checkout.paymentCheckFailed": "We konden je bestelling niet controleren, dus er is niets in rekening gebracht. Probeer het opnieuw.",
+  "checkout.paymentCheckKeepsFailing": "We kunnen je bestelling nog steeds niet bevestigen, dus er is niets in rekening gebracht. Laad de pagina opnieuw en probeer het nog eens. Helpt dat niet, kies dan een andere betaalmethode of neem contact met ons op.",
   "checkout.widgetOrderChangedPayAgain": "Je bestelgegevens zijn gewijzigd. Er is niets in rekening gebracht. Je totaal is {0}. Controleer het bedrag en probeer het daarna opnieuw.",
   "checkout.saveChangesFailed": "We konden je laatste wijzigingen niet opslaan, dus er is niets in rekening gebracht. Probeer het opnieuw.",
   "checkout.paymentFormReloaded": "We hebben het betaalformulier bijgewerkt. Vul je kaartgegevens opnieuw in.",

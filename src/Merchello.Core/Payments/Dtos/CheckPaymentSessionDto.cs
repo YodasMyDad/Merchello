@@ -24,4 +24,15 @@ public class CheckPaymentSessionDto
     /// The payment method the session belongs to.
     /// </summary>
     public string? MethodAlias { get; set; }
+
+    /// <summary>
+    /// The order total that the page shows, before gift cards. When the order costs another amount, the
+    /// session is not current. Optional: without it the total is not checked.
+    /// </summary>
+    public decimal? OrderTotalShown { get; set; }
+
+    /// <summary>
+    /// The currency of <see cref="OrderTotalShown"/>.
+    /// </summary>
+    public string? OrderCurrencyShown { get; set; }
 }

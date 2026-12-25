@@ -394,6 +394,7 @@
   "checkout.totalChangedPayAgain": "Le total de votre commande est maintenant de {0}. Vous n'avez pas été débité. Veuillez le vérifier, puis appuyer de nouveau sur le bouton de paiement.",
   "checkout.orderDetailsChangedPayAgain": "Les détails de votre commande ont changé, nous avons donc rechargé le formulaire de paiement. Vous n'avez pas été débité. Votre total est de {0}. Veuillez saisir vos informations de paiement, puis appuyer de nouveau sur le bouton de paiement.",
   "checkout.paymentCheckFailed": "Nous n'avons pas pu vérifier votre commande, vous n'avez donc pas été débité. Veuillez réessayer.",
+  "checkout.paymentCheckKeepsFailing": "Nous ne parvenons toujours pas à confirmer votre commande, vous n'avez donc pas été débité. Veuillez recharger la page et réessayer. Si cela ne suffit pas, choisissez un autre moyen de paiement ou contactez-nous.",
   "checkout.widgetOrderChangedPayAgain": "Les détails de votre commande ont changé. Vous n'avez pas été débité. Votre total est de {0}. Veuillez le vérifier, puis réessayer.",
   "checkout.saveChangesFailed": "Nous n'avons pas pu enregistrer vos dernières modifications, vous n'avez donc pas été débité. Veuillez réessayer.",
   "checkout.paymentFormReloaded": "Nous avons mis à jour le formulaire de paiement. Veuillez saisir de nouveau les informations de votre carte.",

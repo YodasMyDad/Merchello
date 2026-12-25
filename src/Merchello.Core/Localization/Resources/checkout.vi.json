@@ -394,6 +394,7 @@
   "checkout.totalChangedPayAgain": "Tổng đơn hàng của bạn hiện là {0}. Bạn chưa bị trừ tiền. Vui lòng kiểm tra lại, sau đó nhấn nút thanh toán lần nữa.",
   "checkout.orderDetailsChangedPayAgain": "Thông tin đơn hàng của bạn đã thay đổi nên chúng tôi đã tải lại biểu mẫu thanh toán. Bạn chưa bị trừ tiền. Tổng cộng là {0}. Vui lòng nhập thông tin thanh toán, sau đó nhấn nút thanh toán lần nữa.",
   "checkout.paymentCheckFailed": "Chúng tôi không thể kiểm tra đơn hàng của bạn nên bạn chưa bị trừ tiền. Vui lòng thử lại.",
+  "checkout.paymentCheckKeepsFailing": "Chúng tôi vẫn không thể xác nhận đơn hàng của bạn nên bạn chưa bị trừ tiền. Vui lòng tải lại trang và thử lại. Nếu vẫn không được, hãy chọn cách thanh toán khác hoặc liên hệ với chúng tôi.",
   "checkout.widgetOrderChangedPayAgain": "Thông tin đơn hàng của bạn đã thay đổi. Bạn chưa bị trừ tiền. Tổng cộng là {0}. Vui lòng kiểm tra lại, sau đó thử lại.",
   "checkout.saveChangesFailed": "Chúng tôi không thể lưu các thay đổi mới nhất của bạn nên bạn chưa bị tính phí. Vui lòng thử lại.",
   "checkout.paymentFormReloaded": "Chúng tôi đã cập nhật biểu mẫu thanh toán. Vui lòng nhập lại thông tin thẻ của bạn.",

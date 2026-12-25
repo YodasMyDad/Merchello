@@ -394,6 +394,7 @@
   "checkout.totalChangedPayAgain": "Ditt orderbelopp är nu {0}. Du har inte debiterats. Kontrollera beloppet och tryck sedan på betalningsknappen igen.",
   "checkout.orderDetailsChangedPayAgain": "Dina orderuppgifter har ändrats, så vi har laddat om betalningsformuläret. Du har inte debiterats. Totalbeloppet är {0}. Ange dina betalningsuppgifter och tryck sedan på betalningsknappen igen.",
   "checkout.paymentCheckFailed": "Vi kunde inte kontrollera din order, så du har inte debiterats. Försök igen.",
+  "checkout.paymentCheckKeepsFailing": "Vi kan fortfarande inte bekräfta din order, så du har inte debiterats. Ladda om sidan och försök igen. Om det inte hjälper väljer du ett annat betalningssätt eller kontaktar oss.",
   "checkout.widgetOrderChangedPayAgain": "Dina orderuppgifter har ändrats. Du har inte debiterats. Totalbeloppet är {0}. Kontrollera beloppet och försök sedan igen.",
   "checkout.saveChangesFailed": "Vi kunde inte spara dina senaste ändringar, så du har inte debiterats. Försök igen.",
   "checkout.paymentFormReloaded": "Vi har uppdaterat betalningsformuläret. Ange dina kortuppgifter igen.",

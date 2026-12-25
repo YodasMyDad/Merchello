@@ -394,6 +394,7 @@
   "checkout.totalChangedPayAgain": "Din ordretotal er nu {0}. Du er ikke blevet opkrævet. Kontrollér beløbet, og tryk derefter på betalingsknappen igen.",
   "checkout.orderDetailsChangedPayAgain": "Dine ordreoplysninger er ændret, så vi har genindlæst betalingsformularen. Du er ikke blevet opkrævet. Din total er {0}. Indtast dine betalingsoplysninger, og tryk derefter på betalingsknappen igen.",
   "checkout.paymentCheckFailed": "Vi kunne ikke kontrollere din ordre, så du er ikke blevet opkrævet. Prøv igen.",
+  "checkout.paymentCheckKeepsFailing": "Vi kan stadig ikke bekræfte din ordre, så du er ikke blevet opkrævet. Genindlæs siden, og prøv igen. Hvis det ikke hjælper, så vælg en anden betalingsmåde, eller kontakt os.",
   "checkout.widgetOrderChangedPayAgain": "Dine ordreoplysninger er ændret. Du er ikke blevet opkrævet. Din total er {0}. Kontrollér beløbet, og prøv derefter igen.",
   "checkout.saveChangesFailed": "Vi kunne ikke gemme dine seneste ændringer, så du er ikke blevet opkrævet. Prøv igen.",
   "checkout.paymentFormReloaded": "Vi har opdateret betalingsformularen. Indtast dine kortoplysninger igen.",

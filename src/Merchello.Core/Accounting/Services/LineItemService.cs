@@ -345,6 +345,7 @@ public class LineItemService(
                 AfterTaxDiscountContribution = afterTaxContribution,
                 Quantity = Math.Max(1, lineItem.Quantity),
                 HomeTaxRate = isItemTaxable ? itemHomeRate : null,
+                IsSurcharge = lineItem.IsPriceAdjustmentCharge(),
                 PricesIncludeTax = lineItem.GetPricesIncludeTax(parameters.PricesIncludeTax)
             };
         }).ToList();

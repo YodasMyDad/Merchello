@@ -50,15 +50,28 @@ internal sealed class CheckoutPaymentTestDriver
     private int _sessionCount;
 
     internal CheckoutPaymentTestDriver(
-        ServiceTestFixture fixture, IMerchelloStoreSettingsService? storeSettings = null, IMemberManager? members = null)
+        ServiceTestFixture fixture, IMerchelloStoreSettingsService? storeSettings = null, IMemberManager? members = null, Guid? existingBasketId = null)
     {
         members ??= Mock.Of<IMemberManager>();
         _fixture = fixture;
-        _fixture.ResetDatabase();
-        _fixture.ResetMocks();
-        _fixture.MockHttpContext.ClearSession();
+        if (existingBasketId is { } basketId)
+        {
+            BasketId = basketId;
+        }
+        else
+        {
+            _fixture.ResetDatabase();
+            _fixture.ResetMocks();
+            _fixture.MockHttpContext.ClearSession();
+        }
+
         _fixture.MockHttpContext.HttpContext!.Request.QueryString = QueryString.Empty;
         _fixture.MockHttpContext.HttpContext.Request.Headers.Remove("Cookie");
+        if (existingBasketId != null)
+        {
+            _fixture.MockHttpContext.HttpContext.Request.Headers.Cookie = $"{Constants.Cookies.BasketId}={BasketId}";
+        }
+
         _checkout = fixture.GetService<ICheckoutService>();
         Sessions = fixture.GetService<ICheckoutSessionService>();
         Invoices = fixture.GetService<IInvoiceService>();
@@ -273,7 +286,7 @@ internal sealed class CheckoutPaymentTestDriver
     }
 
     internal async Task<PaymentSessionResultDto> OpenPaymentFormAsync(
-        string providerAlias = "stripe", string methodAlias = "cards", decimal? quoteTotalShown = null)
+        string providerAlias = "stripe", string methodAlias = "cards", decimal? quoteTotalShown = null, decimal? orderTotalShown = null)
     {
         var result = await _orchestration.InitiatePaymentAsync(new InitiatePaymentDto
         {
@@ -281,7 +294,8 @@ internal sealed class CheckoutPaymentTestDriver
             MethodAlias = methodAlias,
             ReturnUrl = "/checkout/return",
             CancelUrl = "/checkout/cancel",
-            QuoteTotalShown = quoteTotalShown
+            QuoteTotalShown = quoteTotalShown,
+            OrderTotalShown = orderTotalShown
         });
         _fixture.DbContext.ChangeTracker.Clear();
         return result.Payload.ShouldBeOfType<PaymentSessionResultDto>();
@@ -294,14 +308,26 @@ internal sealed class CheckoutPaymentTestDriver
         return await LoadAsync(session.InvoiceId!.Value);
     }
 
-    internal Task<CheckPaymentSessionResultDto> CheckAsync(PaymentSessionResultDto session, string methodAlias = "cards") =>
-        _orchestration.CheckPaymentSessionAsync(new CheckPaymentSessionDto
+    internal async Task<CheckPaymentSessionResultDto> CheckAsync(
+        PaymentSessionResultDto session, string methodAlias = "cards", string providerAlias = "stripe", decimal? orderTotalShown = null)
+    {
+        // A request of its own: it does not see what the last one changed in memory and did not save
+        _fixture.DbContext.ChangeTracker.Clear();
+        var items = _fixture.MockHttpContext.HttpContext!.Items;
+        if (items["merchello:Basket"] is Basket basket)
+        {
+            items["merchello:Basket"] = await _checkout.GetBasketByIdAsync(new GetBasketByIdParameters { BasketId = basket.Id });
+        }
+
+        return await _orchestration.CheckPaymentSessionAsync(new CheckPaymentSessionDto
         {
             InvoiceId = session.InvoiceId!.Value,
             SessionId = session.SessionId,
-            ProviderAlias = "stripe",
-            MethodAlias = methodAlias
+            ProviderAlias = providerAlias,
+            MethodAlias = methodAlias,
+            OrderTotalShown = orderTotalShown
         });
+    }
 
     internal async Task<ProcessPaymentResultDto> SubmitConfirmedPaymentAsync(Guid invoiceId, string token, string methodAlias = "cards")
     {

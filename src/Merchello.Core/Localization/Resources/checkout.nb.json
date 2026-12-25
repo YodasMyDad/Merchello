@@ -394,6 +394,7 @@
   "checkout.totalChangedPayAgain": "Ordrebeløpet ditt er nå {0}. Du er ikke belastet. Kontroller beløpet, og trykk deretter på betalingsknappen igjen.",
   "checkout.orderDetailsChangedPayAgain": "Ordredetaljene dine er endret, så vi har lastet inn betalingsskjemaet på nytt. Du er ikke belastet. Totalbeløpet er {0}. Skriv inn betalingsopplysningene dine, og trykk deretter på betalingsknappen igjen.",
   "checkout.paymentCheckFailed": "Vi kunne ikke kontrollere ordren din, så du er ikke belastet. Prøv igjen.",
+  "checkout.paymentCheckKeepsFailing": "Vi kan fortsatt ikke bekrefte ordren din, så du er ikke belastet. Last inn siden på nytt, og prøv igjen. Hvis det ikke hjelper, velg en annen betalingsmåte eller kontakt oss.",
   "checkout.widgetOrderChangedPayAgain": "Ordredetaljene dine er endret. Du er ikke belastet. Totalbeløpet er {0}. Kontroller beløpet, og prøv deretter igjen.",
   "checkout.saveChangesFailed": "Vi kunne ikke lagre de siste endringene dine, så du er ikke belastet. Prøv igjen.",
   "checkout.paymentFormReloaded": "Vi har oppdatert betalingsskjemaet. Legg inn kortopplysningene dine på nytt.",

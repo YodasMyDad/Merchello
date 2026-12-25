@@ -394,6 +394,7 @@
   "checkout.totalChangedPayAgain": "Cyfanswm eich archeb bellach yw {0}. Nid ydym wedi codi tâl arnoch. Gwiriwch y cyfanswm, yna pwyswch y botwm talu eto.",
   "checkout.orderDetailsChangedPayAgain": "Mae manylion eich archeb wedi newid, felly rydym wedi ail-lwytho'r ffurflen dalu. Nid ydym wedi codi tâl arnoch. Eich cyfanswm yw {0}. Rhowch eich manylion talu, yna pwyswch y botwm talu eto.",
   "checkout.paymentCheckFailed": "Nid oedd modd i ni wirio eich archeb, felly nid ydym wedi codi tâl arnoch. Rhowch gynnig arall arni.",
+  "checkout.paymentCheckKeepsFailing": "Nid oes modd i ni gadarnhau eich archeb o hyd, felly nid ydym wedi codi tâl arnoch. Ail-lwythwch y dudalen a rhowch gynnig arall arni. Os nad yw hynny'n helpu, dewiswch ffordd arall o dalu neu cysylltwch â ni.",
   "checkout.widgetOrderChangedPayAgain": "Mae manylion eich archeb wedi newid. Nid ydym wedi codi tâl arnoch. Eich cyfanswm yw {0}. Gwiriwch y cyfanswm, yna rhowch gynnig arall arni.",
   "checkout.saveChangesFailed": "Nid oedd modd i ni gadw eich newidiadau diweddaraf, felly nid ydym wedi codi tâl arnoch. Rhowch gynnig arall arni.",
   "checkout.paymentFormReloaded": "Rydym wedi diweddaru'r ffurflen dalu. Rhowch fanylion eich cerdyn eto.",

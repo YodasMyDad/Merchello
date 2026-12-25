@@ -47,4 +47,15 @@ public class ProcessDirectPaymentDto
     /// Optional: without it the last total that this browser was sent counts.
     /// </summary>
     public decimal? QuoteTotalShown { get; set; }
+
+    /// <summary>
+    /// The order total that the page shows, before gift cards. When the order costs another amount, nothing is charged and
+    /// the response has the new total. Optional: without it the total is not checked.
+    /// </summary>
+    public decimal? OrderTotalShown { get; set; }
+
+    /// <summary>
+    /// The currency of <see cref="OrderTotalShown"/>.
+    /// </summary>
+    public string? OrderCurrencyShown { get; set; }
 }
