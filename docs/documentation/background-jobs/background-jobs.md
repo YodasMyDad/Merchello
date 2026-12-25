@@ -1,10 +1,10 @@
 ---
-description: Inventory, schedules, clustered scheduling-node guards, configuration defaults, and monitoring behavior for all 30 Merchello hosted BackgroundService workers gated by HostedServiceRuntimeGate.
+description: Inventory, schedules, clustered scheduling-node guards, configuration defaults, and monitoring behavior for all 31 Merchello hosted BackgroundService workers gated by HostedServiceRuntimeGate.
 ---
 
 # Background Jobs
 
-Merchello registers **30 hosted `BackgroundService` workers** in [`MerchelloBuilderExtensions.BackgroundJobs.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.BackgroundJobs.cs) (called from [`Startup.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Startup.cs)). All database-accessing workers gate execution through `HostedServiceRuntimeGate`—waiting for Umbraco `RuntimeLevel.Run` (plus an initial migration delay), restricting clustered execution to scheduling nodes (`ServerRole.Single` / `SchedulingPublisher`), skipping cycles during seed-data installation (`ISeedDataInstallationState.IsInstalling`), iterating active stores via `IStoreContext.BeginScope(...)` where store-scoped, and retrying transient SQLite lock contention.
+Merchello registers **31 hosted `BackgroundService` workers** in [`MerchelloBuilderExtensions.BackgroundJobs.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.BackgroundJobs.cs) (called from [`Startup.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Startup.cs)). All database-accessing workers gate execution through `HostedServiceRuntimeGate`—waiting for Umbraco `RuntimeLevel.Run` (plus an initial migration delay), restricting clustered execution to scheduling nodes (`ServerRole.Single` / `SchedulingPublisher`), skipping cycles during seed-data installation (`ISeedDataInstallationState.IsInstalling`), iterating active stores via `IStoreContext.BeginScope(...)` where store-scoped, and retrying transient SQLite lock contention.
 
 ## Clustered / Load-Balanced Execution Guard
 
@@ -14,7 +14,7 @@ Merchello registers **30 hosted `BackgroundService` workers** in [`MerchelloBuil
 - **Replicas (`ServerRole.Subscriber`, `ServerRole.Unknown`):** Stand by without duplicate cycles, re-checking every 10s so failover promotion activates jobs automatically without restarting.
 - **`PresenceCleanupHostedService`** runs per node because SignalR editing presence is in-memory per host instance.
 
-## Job Inventory (30 Workers)
+## Job Inventory (31 Workers)
 
 | Job | Schedule / Interval | Config Section | Responsibility |
 | --- | --- | --- | --- |
@@ -31,6 +31,7 @@ Merchello registers **30 hosted `BackgroundService` workers** in [`MerchelloBuil
 | `DataSyncCleanupJob` | Fixed `6h` (`5m` delay) | `Merchello:DataSync` | Purges expired DataSync sessions, completed runs, and CSV files, and removes values that older versions copied from import files into presets and runs. Runs on **every** server to delete unused files from its own disk; the database part runs on the scheduling server only |
 | `McpMaintenanceJob` | Fixed `1h` (`2m` startup delay) | `Merchello:Mcp` | Expires stale pending AI proposals; purges expired OAuth requests/codes/grants/API keys and nulls completed proposal payloads >90d |
 | `InvoiceReminderJob` | `CheckIntervalHours` (`24h`) | Backoffice (**Store Settings → General & Policies → Store & Currency**) | Dispatches due-soon (`InvoiceReminderNotification`) and overdue (`InvoiceOverdueNotification`) alerts |
+| `UnfinishedOrderJob` | `5m` | None | Finishes paid orders when the site stopped just after the payment: sends the order emails and webhooks that are missing, sends the order to its fulfilment provider when that did not happen, and for a subscription renewal also reserves the stock and submits the order. It starts 15 minutes after the interruption. An order that was cancelled, refunded or changed by staff in the meantime is left alone, with a note on the order |
 | `UnpaidInvoiceExpirationJob` | `UnpaidInvoiceExpirationIntervalMinutes` (`15m`, min `5m`) | Backoffice (**Store Settings → Checkout → Flow & Recovery**) / `Merchello:Checkout` | Cancels unpaid, unconfirmed checkout ghost invoices older than `UnpaidInvoiceExpirationHours` (`24h`) and releases reserved stock *(Backoffice runtime settings take precedence per store over `Merchello:Checkout` defaults)* |
 | `BasketCleanupJob` | `BasketCleanupIntervalHours` (`6h`) | `Merchello:Checkout` | Purges inactive anonymous baskets (`CustomerId == null`) older than `AnonymousBasketRetentionDays` (`30d`) with no active abandoned checkout or unpaid invoice |
 | `CustomUploadCleanupJob` | Fixed `6h` (`10m` delay, `24h` orphan age) | *(none)* | Deletes unreferenced customer personalization uploads from `App_Data/Merchello/CustomUploads` |

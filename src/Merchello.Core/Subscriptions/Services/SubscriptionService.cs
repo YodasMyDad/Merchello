@@ -95,6 +95,16 @@ public class SubscriptionService(
         storeSettingsService,
         exchangeRateCache);
 
+    private readonly SubscriptionNotifier _notifier = new(efCoreScopeProvider, notificationPublisher, logger);
+
+    private readonly SubscriptionRenewalFollowUp _renewalFollowUp = new(
+        efCoreScopeProvider,
+        notificationPublisher,
+        logger,
+        inventoryService,
+        digitalProductService,
+        fulfilmentSubmissionService);
+
     private const int MaxInvoiceNumberRetryAttempts = 5;
     private const int MaxShippingAddressJsonLength = 2000;
 
@@ -3486,9 +3496,6 @@ public class SubscriptionService(
 
         Subscription? renewedSub = null;
         Invoice? renewalInvoice = null;
-        Guid renewalOrderId = Guid.Empty;
-        Guid renewalWarehouseId = Guid.Empty;
-        int renewalQuantity = 1;
         var duplicate = false;
         PendingSubscriptionRenewalChange? confirmedWithdrawn = null;
 
@@ -3513,7 +3520,7 @@ public class SubscriptionService(
                                     ct);
                             if (sub == null)
                             {
-                                return (Sub: (Subscription?)null, Inv: (Invoice?)null, OrderId: Guid.Empty, WarehouseId: Guid.Empty, Qty: 0, IsDuplicate: false);
+                                return (Sub: (Subscription?)null, Inv: (Invoice?)null, IsDuplicate: false);
                             }
 
                             // Idempotency guard: skip duplicate provider renewal invoice IDs or transaction IDs
@@ -3524,7 +3531,7 @@ public class SubscriptionService(
                                     ct);
                                 if (alreadyExists)
                                 {
-                                    return (Sub: sub, Inv: (Invoice?)null, OrderId: Guid.Empty, WarehouseId: Guid.Empty, Qty: 0, IsDuplicate: true);
+                                    return (Sub: sub, Inv: (Invoice?)null, IsDuplicate: true);
                                 }
                             }
                             else if (!string.IsNullOrWhiteSpace(transactionId))
@@ -3538,7 +3545,7 @@ public class SubscriptionService(
                                     .AnyAsync(ct);
                                 if (alreadyRecordedByTx)
                                 {
-                                    return (Sub: sub, Inv: (Invoice?)null, OrderId: Guid.Empty, WarehouseId: Guid.Empty, Qty: 0, IsDuplicate: true);
+                                    return (Sub: sub, Inv: (Invoice?)null, IsDuplicate: true);
                                 }
                             }
 
@@ -3957,7 +3964,7 @@ public class SubscriptionService(
                                 renewalOrder.LineItems = [renewalLine];
                                 if (paid.HoldReason != null && !preloadedIsDigital)
                                 {
-                                    HoldUnreserved(renewalOrder, paid.HoldReason);
+                                    SubscriptionRenewalFollowUp.HoldUnreserved(renewalOrder, paid.HoldReason);
                                 }
 
                                 inv.Orders = [renewalOrder];
@@ -4012,6 +4019,11 @@ public class SubscriptionService(
                             inv.Payments ??= [];
                             inv.Payments.Add(payment);
 
+                            if (paid.StartsPeriod)
+                            {
+                                _renewalFollowUp.Start(inv, now);
+                            }
+
                             db.Invoices.Add(inv);
 
                             var subInv = subscriptionFactory.CreateSubscriptionInvoice(
@@ -4026,7 +4038,7 @@ public class SubscriptionService(
                             if (!paid.StartsPeriod)
                             {
                                 await db.SaveChangesAsync(ct);
-                                return (Sub: sub, Inv: inv, OrderId: createdOrderId, WarehouseId: fallbackWarehouseId, Qty: effectiveQty, IsDuplicate: false);
+                                return (Sub: sub, Inv: inv, IsDuplicate: false);
                             }
 
                             // A delivery was skipped after this renewal was billed, so that one is still to be skipped
@@ -4073,14 +4085,11 @@ public class SubscriptionService(
                             }
 
                             await db.SaveChangesAsync(ct);
-                            return (Sub: sub, Inv: inv, OrderId: createdOrderId, WarehouseId: fallbackWarehouseId, Qty: effectiveQty, IsDuplicate: false);
+                            return (Sub: sub, Inv: inv, IsDuplicate: false);
                         });
 
                         renewedSub = outcome.Sub;
                         renewalInvoice = outcome.Inv;
-                        renewalOrderId = outcome.OrderId;
-                        renewalWarehouseId = outcome.WarehouseId;
-                        renewalQuantity = outcome.Qty;
                         duplicate = outcome.IsDuplicate;
                         scope.Complete();
                     }
@@ -4143,153 +4152,19 @@ public class SubscriptionService(
         if (!duplicate && renewalInvoice != null)
         {
             // Post-commit fulfilment & digital delivery run in separate short scopes so they never roll back the paid renewal invoice
-            if (preloadedIsDigital)
+            if (paid.StartsPeriod)
             {
-                if (paid.StartsPeriod)
-                {
-                    await DeliverRenewalDownloadsAsync(renewalInvoice, renewedSub.Id);
-                }
-            }
-            else if (renewalOrderId != Guid.Empty && renewalWarehouseId != Guid.Empty)
-            {
-                // An order that staff have to check first is on hold already. Its release reserves the stock.
-                var shouldSubmitToFulfilment = paid.HoldReason == null;
-                if (shouldSubmitToFulfilment && inventoryService != null)
-                {
-                    try
-                    {
-                        var reserveRes = await inventoryService.ReserveStockDetailedAsync(
-                            renewedSub.ProductId,
-                            renewalWarehouseId,
-                            Math.Max(1, renewalQuantity),
-                            cancellationToken: CancellationToken.None);
-
-                        if (!reserveRes.Success || reserveRes.ResultObject?.Reserved != true)
-                        {
-                            // Unreserved renewal (AllowBackorder == false & insufficient stock): place OnHold
-                            // rather than AwaitingStock so it never corrupts BackorderPromotionService's FIFO
-                            // backorder pool, steals reserved stock from ReadyToFulfill orders, or fires Waitlist emails.
-                            shouldSubmitToFulfilment = false;
-                            logger.LogWarning(
-                                "Insufficient stock reserving renewal order {OrderId} for subscription {SubscriptionId} (product {ProductId}, warehouse {WarehouseId}, qty {Qty}). Marking order OnHold.",
-                                renewalOrderId,
-                                renewedSub.Id,
-                                renewedSub.ProductId,
-                                renewalWarehouseId,
-                                renewalQuantity);
-                            await HoldRenewalOrderAsync(
-                                renewalOrderId,
-                                "Not enough stock for this subscription renewal. Nothing is reserved for it.");
-                        }
-                        else if (reserveRes.ResultObject.IsBackordered)
-                        {
-                            shouldSubmitToFulfilment = false;
-                            logger.LogInformation(
-                                "Renewal order {OrderId} for subscription {SubscriptionId} (product {ProductId}, warehouse {WarehouseId}, qty {Qty}) reserved into backorder capacity. Marking order AwaitingStock.",
-                                renewalOrderId,
-                                renewedSub.Id,
-                                renewedSub.ProductId,
-                                renewalWarehouseId,
-                                renewalQuantity);
-                            await MarkRenewalOrderBackorderedAsync(renewalOrderId);
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        shouldSubmitToFulfilment = false;
-                        logger.LogError(
-                            ex,
-                            "Error reserving inventory for renewal order {OrderId} of subscription {SubscriptionId}. Marking order OnHold.",
-                            renewalOrderId,
-                            renewedSub.Id);
-                        try
-                        {
-                            await HoldRenewalOrderAsync(
-                                renewalOrderId,
-                                "The stock for this subscription renewal could not be checked. Nothing is reserved for it.");
-                        }
-                        catch (Exception holdEx)
-                        {
-                            logger.LogError(
-                                holdEx,
-                                "Failed to mark renewal order {OrderId} OnHold after inventory error.",
-                                renewalOrderId);
-                        }
-                    }
-                }
-
-                if (shouldSubmitToFulfilment && fulfilmentSubmissionService != null)
-                {
-                    try
-                    {
-                        await fulfilmentSubmissionService.SubmitOrderAsync(
-                            new SubmitFulfilmentOrderParameters
-                            {
-                                OrderId = renewalOrderId,
-                                Source = FulfilmentSubmissionSource.PaymentCreated,
-                                RequirePaidInvoice = false
-                            },
-                            CancellationToken.None);
-                    }
-                    catch (Exception ex)
-                    {
-                        logger.LogError(
-                            ex,
-                            "Failed to submit renewal order {OrderId} for subscription {SubscriptionId} to fulfilment.",
-                            renewalOrderId,
-                            renewedSub.Id);
-                    }
-                }
-            }
-
-            // After the stock check: an order that it put on hold gets its downloads when the hold ends
-            if (preloadedIsBundle && !preloadedIsDigital && paid.StartsPeriod)
-            {
-                await DeliverRenewalDownloadsAsync(renewalInvoice, renewedSub.Id);
+                await _renewalFollowUp.RunAsync(renewedSub, renewalInvoice, hasDownloads: preloadedIsDigital || preloadedIsBundle);
             }
 
             if (confirmedWithdrawn != null)
             {
                 await LogConfirmedWithdrawnAsync(renewedSub, confirmedWithdrawn);
             }
-
-            if (paid.StartsPeriod)
-            {
-                await PublishSafeAsync(renewedSub, s => new SubscriptionRenewedNotification(s, renewalInvoice));
-            }
         }
 
         result.ResultObject = renewedSub;
         return result;
-    }
-
-    private async Task DeliverRenewalDownloadsAsync(Invoice renewalInvoice, Guid subscriptionId)
-    {
-        if (digitalProductService == null)
-        {
-            return;
-        }
-
-        try
-        {
-            var linksResult = await digitalProductService.CreateDownloadLinksWithStatusAsync(
-                new CreateDownloadLinksParameters { InvoiceId = renewalInvoice.Id },
-                CancellationToken.None);
-            if (linksResult.Success && linksResult.ResultObject is { CreatedNewLinks: true, Links.Count: > 0 } created)
-            {
-                await PublishNotificationSafeAsync(
-                    new DigitalProductDeliveredNotification(renewalInvoice, created.Links),
-                    nameof(DigitalProductDeliveredNotification));
-            }
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(
-                ex,
-                "Failed to generate digital download links for renewal invoice {InvoiceId} of subscription {SubscriptionId}.",
-                renewalInvoice.Id,
-                subscriptionId);
-        }
     }
 
     private static void AddStaffNote(Invoice invoice, string text, DateTime now) =>
@@ -4939,92 +4814,13 @@ public class SubscriptionService(
         return updatedCount;
     }
 
-    /// <summary>
-    /// Holds a paid renewal order that has no stock. The record of what is not reserved keeps a later cancellation from
-    /// returning stock that was never taken, and lets a release reserve it.
-    /// </summary>
-    private Task HoldRenewalOrderAsync(Guid orderId, string reason) =>
-        UpdateRenewalOrderAsync(orderId, order => HoldUnreserved(order, reason));
+    private Task PublishNotificationSafeAsync<TNotification>(TNotification notification, string notificationName)
+        where TNotification : Notifications.Base.MerchelloNotification =>
+        _notifier.PublishAsync(notification, notificationName);
 
-    private static void HoldUnreserved(Order order, string reason)
-    {
-        OrderHoldState.SetStatus(order, OrderStatus.OnHold, OrderHoldOwner.Staff, new OrderHoldDetails(reason, StaffName: null));
-        UnreservedStock.Set(
-            order,
-            (order.LineItems ?? [])
-                .Where(li => li.LineItemType == LineItemType.Product)
-                .Select(li => KeyValuePair.Create(li.Id, li.Quantity)));
-    }
-
-    private Task MarkRenewalOrderBackorderedAsync(Guid orderId) =>
-        UpdateRenewalOrderAsync(orderId, order =>
-        {
-            order.Status = OrderStatus.AwaitingStock;
-            foreach (var li in (order.LineItems ?? []).Where(li => li.LineItemType == LineItemType.Product))
-            {
-                li.ExtendedData[Constants.ExtendedDataKeys.IsBackorder] = true;
-            }
-        });
-
-    private async Task UpdateRenewalOrderAsync(Guid orderId, Action<Order> update)
-    {
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWriteWithContextAsync(async db =>
-        {
-            var order = await db.Orders
-                .Include(o => o.LineItems)
-                .FirstOrDefaultAsync(o => o.Id == orderId, CancellationToken.None);
-            if (order != null && order.Status == OrderStatus.ReadyToFulfill)
-            {
-                update(order);
-                order.DateUpdated = DateTime.UtcNow;
-                await db.SaveChangesAsync(CancellationToken.None);
-            }
-            return true;
-        });
-        scope.Complete();
-    }
-
-    private async Task PublishNotificationSafeAsync<TNotification>(TNotification notification, string notificationName)
-        where TNotification : Notifications.Base.MerchelloNotification
-    {
-        try
-        {
-            await notificationPublisher.PublishAsync(notification, CancellationToken.None);
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Error publishing {NotificationName}.", notificationName);
-        }
-    }
-
-    /// <summary>
-    /// Publishes a notification about a subscription, with the buyer of the order that started it as its customer.
-    /// </summary>
-    private async Task PublishSafeAsync<TNotification>(Subscription subscription, Func<Subscription, TNotification> create)
-        where TNotification : Notifications.Base.MerchelloNotification
-    {
-        Subscription forNotification;
-        try
-        {
-            using var scope = efCoreScopeProvider.CreateScope();
-            forNotification = await scope.ExecuteWithContextAsync(db =>
-                SubscriptionBuyer.ForNotificationAsync(db, subscription, CancellationToken.None));
-            scope.Complete();
-        }
-        catch (Exception ex)
-        {
-            // The email could go to somebody else's address
-            logger.LogError(
-                ex,
-                "{NotificationName} of subscription {SubscriptionId} was not published: the order that started it could not be read.",
-                typeof(TNotification).Name,
-                subscription.Id);
-            return;
-        }
-
-        await PublishNotificationSafeAsync(create(forNotification), typeof(TNotification).Name);
-    }
+    private Task PublishSafeAsync<TNotification>(Subscription subscription, Func<Subscription, TNotification> create)
+        where TNotification : Notifications.Base.MerchelloNotification =>
+        _notifier.PublishAsync(subscription, create);
 
     private async Task<Dictionary<string, SubscriptionProviderCapabilitiesDto>> LoadProviderCapabilitiesMapAsync(CancellationToken ct)
     {

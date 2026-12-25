@@ -904,6 +904,11 @@ public class EmailNotificationHandler(
 
             foreach (var config in configurations)
             {
+                if (RepeatedNotifications.IsStored(OutboundDeliveryType.Email, config.Id, topic, entityId))
+                {
+                    continue;
+                }
+
                 try
                 {
                     var delivery = await emailService.QueueDeliveryAsync(config, notification, entityId, entityType, ct);

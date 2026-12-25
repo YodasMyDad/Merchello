@@ -202,4 +202,4 @@ Opt-in ASP.NET Core forwarded-header middleware so rate limiting, audit logging,
 
 - [Headless & SPA Guide](./headless-spa-guide.md) | [Store Settings & Modes](../store-configuration/store-settings.md)
 - [Built-In MCP Server](../ai/mcp-server.md) | [Go-Live Checklist](./go-live-checklist.md) | [Seed Data](./seed-data.md)
-- [Background Jobs](../background-jobs/background-jobs.md): schedules, clustered guards, and tuning for all 30 hosted workers
+- [Background Jobs](../background-jobs/background-jobs.md): schedules, clustered guards, and tuning for all 31 hosted workers

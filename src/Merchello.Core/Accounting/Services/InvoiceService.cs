@@ -8808,6 +8808,7 @@ public class InvoiceService(
         // cannot double-send emails or webhooks.
         var claimed = false;
         var isNothingToSend = false;
+        UnfinishedWork? interrupted = null;
         using (var claimScope = efCoreScopeProvider.CreateScope())
         {
             claimed = await claimScope.ExecuteWriteWithContextAsync(async db =>
@@ -8823,7 +8824,11 @@ public class InvoiceService(
                         return false;
                     }
 
-                    if (inv.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.NotificationsPublished))
+                    var now = DateTime.UtcNow;
+                    interrupted = UnfinishedWork.Get(inv.ExtendedData, UnfinishedWork.AnnouncementsKey);
+                    if (inv.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.NotificationsPublished) &&
+                        (interrupted is not { IsGivenUp: false } || !interrupted.IsInterrupted(now) ||
+                         await UnfinishedWorkStore.IsLeftAloneAsync(db, inv, interrupted.StartedAtUtc, postCommitCt)))
                     {
                         isNothingToSend = true;
                         return false;
@@ -8834,6 +8839,7 @@ public class InvoiceService(
                     {
                         [Constants.ExtendedDataKeys.NotificationsPublished] = true
                     };
+                    (interrupted?.Repeat(now) ?? UnfinishedWork.Start(now)).Set(updatedExtendedData, UnfinishedWork.AnnouncementsKey);
 
                     var rowsAffected = await db.Invoices
                         .Where(i => i.Id == invoiceId &&
@@ -8864,6 +8870,10 @@ public class InvoiceService(
 
         try
         {
+            using var repeated = interrupted == null
+                ? null
+                : (await RepeatedNotifications.LoadAsync(efCoreScopeProvider, invoiceId, interrupted.StartedAtUtc)).Begin();
+
             // Load full invoice with orders for notifications inside try so any failure rolls back the claim
             var invoice = await GetInvoiceAsync(invoiceId, postCommitCt);
             if (invoice == null)
@@ -8920,6 +8930,12 @@ public class InvoiceService(
                 }
             }
 
+            await UnfinishedWorkStore.FinishAsync(efCoreScopeProvider, invoiceId, UnfinishedWork.AnnouncementsKey, logger);
+            if (interrupted != null)
+            {
+                logger.LogWarning("Announcing the new order of invoice {InvoiceId} was interrupted before. The rest is announced now.", invoiceId);
+            }
+
             logger.LogInformation(
                 "Deferred notifications published for invoice {InvoiceId} after payment confirmation",
                 invoiceId);
@@ -8927,7 +8943,8 @@ public class InvoiceService(
         }
         catch (Exception ex)
         {
-            // Roll back the claimed flag with CancellationToken.None so a subsequent retry (e.g., webhook) can deliver notifications
+            // Roll back the claimed flag with CancellationToken.None so a subsequent retry (e.g., webhook) can deliver notifications.
+            // The mark of unfinished work stays, so that UnfinishedOrderJob does it when nobody else tries again.
             logger.LogError(ex,
                 "Error publishing deferred notifications for invoice {InvoiceId}. Clearing publish claim for retry.",
                 invoiceId);

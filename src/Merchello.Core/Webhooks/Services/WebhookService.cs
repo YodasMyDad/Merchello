@@ -6,6 +6,7 @@ using Merchello.Core.Auditing.Factories;
 using Merchello.Core.Auditing.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
+using Merchello.Core.Notifications;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -657,7 +658,9 @@ public class WebhookService(
         string? entityType = null,
         CancellationToken ct = default)
     {
-        var subscriptions = (await GetSubscriptionsForTopicAsync(topic, ct)).ToList();
+        var subscriptions = (await GetSubscriptionsForTopicAsync(topic, ct))
+            .Where(s => !RepeatedNotifications.IsStored(OutboundDeliveryType.Webhook, s.Id, topic, entityId))
+            .ToList();
         if (subscriptions.Count == 0)
         {
             return Guid.Empty;

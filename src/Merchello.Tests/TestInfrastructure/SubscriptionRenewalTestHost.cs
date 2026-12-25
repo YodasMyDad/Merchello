@@ -8,6 +8,7 @@ using Merchello.Core.Data;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.DigitalProducts.Services.Interfaces;
+using Merchello.Core.Fulfilment.Services.Interfaces;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Payments.Factories;
 using Merchello.Core.Payments.Models;
@@ -50,7 +51,13 @@ public sealed class SubscriptionRenewalTestHost
     private readonly ServiceTestFixture _fixture;
     private readonly RegisteredPaymentProvider _registered;
 
-    public SubscriptionRenewalTestHost(ServiceTestFixture fixture, MerchelloSettings? settings = null, IInventoryService? inventoryService = null)
+    public SubscriptionRenewalTestHost(
+        ServiceTestFixture fixture,
+        MerchelloSettings? settings = null,
+        IInventoryService? inventoryService = null,
+        IFulfilmentSubmissionService? fulfilment = null,
+        IEFCoreScopeProvider<MerchelloDbContext>? scopeProvider = null,
+        IMerchelloNotificationPublisher? notifications = null)
     {
         _fixture = fixture;
         Settings = settings ?? new MerchelloSettings();
@@ -115,7 +122,7 @@ public sealed class SubscriptionRenewalTestHost
             .Setup(m => m.GetEnabledProvidersAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => EnabledProviders.Select(CreateEnabledProvider).ToList());
 
-        var scopes = fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>();
+        var scopes = scopeProvider ?? fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>();
         var currencies = fixture.GetService<ICurrencyService>();
         var taxes = fixture.GetService<ITaxService>();
         Quotes = new SubscriptionRenewalQuoteService(
@@ -136,7 +143,7 @@ public sealed class SubscriptionRenewalTestHost
             providers.Object,
             currencies,
             fixture.GetService<IExchangeRateCache>(),
-            Notifications.Object,
+            notifications ?? Notifications.Object,
             NullLogger<SubscriptionService>.Instance,
             storeSettings.Object,
             storeContext: null,
@@ -148,6 +155,7 @@ public sealed class SubscriptionRenewalTestHost
             taxProviderManager: fixture.GetService<ITaxProviderManager>(),
             taxCalculationService: new TaxCalculationService(currencies),
             digitalProductService: DigitalProducts.Object,
+            fulfilmentSubmissionService: fulfilment,
             renewalQuoteService: Quotes);
         SetUp = new SubscriptionSetUpService(
             fixture.GetService<IInvoiceService>(),

@@ -6,6 +6,7 @@ using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Authorization.Services.Parameters;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
+using Merchello.Core.Fulfilment.Services;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Payment;
@@ -1279,6 +1280,7 @@ public partial class PaymentService(
                                 }
                             }
 
+                            await PaidOrderSubmission.StartAsync(db, [parameters.InvoiceId], cancellationToken);
                             await db.SaveChangesAsync(cancellationToken);
 
                             capturedTransitionPayment = existingPayment;
@@ -1403,6 +1405,11 @@ public partial class PaymentService(
                     if (!IsAlias(parameters.ProviderAlias, Constants.PaymentProviders.Aliases.GiftCard))
                     {
                         await PaymentAttemptLedger.MarkPaidAsync(db, payment, idempotencyKey, gatewayReference, cancellationToken);
+                    }
+
+                    if (payment.PaymentSuccess)
+                    {
+                        await PaidOrderSubmission.StartAsync(db, [parameters.InvoiceId], cancellationToken);
                     }
 
                     db.Payments.Add(payment);
@@ -2544,6 +2551,7 @@ public partial class PaymentService(
                         }
 
                         await PaymentAttemptLedger.MarkSettledByStaffAsync(db, payment, cancellationToken);
+                        await PaidOrderSubmission.StartAsync(db, [parameters.InvoiceId], cancellationToken);
                         db.Payments.Add(payment);
                         await db.SaveChangesAsync(cancellationToken);
 
@@ -3316,6 +3324,7 @@ public partial class PaymentService(
 
                     if (createdPayments.Count > 0)
                     {
+                        await PaidOrderSubmission.StartAsync(db, createdPayments.Select(p => p.InvoiceId), cancellationToken);
                         await db.SaveChangesAsync(cancellationToken);
                     }
 
@@ -3784,6 +3793,7 @@ public partial class PaymentService(
                         }
                     }
 
+                    await PaidOrderSubmission.StartAsync(db, [tracked.InvoiceId], postCaptureCt);
                     await db.SaveChangesAsync(postCaptureCt);
 
                     capturedPayment = tracked;

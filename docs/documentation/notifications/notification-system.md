@@ -116,6 +116,8 @@ public class MyNotificationComposer : IComposer
 
 `OrderStatusChanged` is published once for every real change of status, after it is saved, whatever caused it. `OldStatus`, `NewStatus`, and `Reason` say what happened. When `SuppressCustomerMessages` is `true`, the change only followed from something else (a shipment, a submission to a provider, an expired or replaced checkout, an import): do not message the customer about it. [Which email covers it instead](../email/email-overview.md#order-status-changes-that-do-not-send-orderstatus_changed). `ShipmentCreated` and `ShipmentStatusChanged` have the same property. It is `true` when a fulfilment provider cancels a shipment, or reports one that is [no longer news](../fulfilment/shipbob.md#shipment-emails) for the customer.
 
+When the site stops while a new order or a subscription renewal is announced, Merchello publishes `InvoiceSaved`, `OrderCreated`, `OrderSaved`, `InvoiceAggregateChanged` or `SubscriptionRenewed` again afterwards, so your handler can get them twice for the same order. If it does something outside Merchello, use the order or invoice ID to do that only once. Merchello does not store its own emails and webhooks twice.
+
 ## Available Notifications (219 Domain Classes)
 
 Standard 6-event CRUD uses `Creating*`/`Created`, `Saving*`/`Saved`, `Deleting*`/`Deleted` (`*` = cancelable):

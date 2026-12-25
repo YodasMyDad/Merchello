@@ -279,7 +279,7 @@ internal static class GdprDataManifest
             "The tax record. The fingerprint is made of amounts and the tax provider's reference only. An open request has amounts, references and the names of the goods."),
         ("CancelledAuthorizations CancelledByExpirationJob CheckoutPaymentMethodAlias CheckoutPaymentProviderAlias DraftOrderId DraftOrderNumber InvoiceReminder:LastOverdueSent " +
          "InvoiceReminder:LastSent InvoiceReminder:OverdueCount LastPaymentFailure LatePaymentAfterExpiration LatePaymentHold LatePaymentReceivedUtc " +
-         "LatePaymentUnreservedStock Merchello:PendingCaptures Merchello:ProcessedDisputeEvents Merchello:ProcessedFailureWebhooks NotificationsPublished PaymentAccounts PaymentAttempts PaymentCaptureAttempts PaymentGatewayReferences PaymentLink:Amount PaymentLink:CreatedAt PaymentLink:Currency " +
+         "LatePaymentUnreservedStock Merchello:PendingCaptures Merchello:ProcessedDisputeEvents Merchello:ProcessedFailureWebhooks Merchello:Unfinished:Announcements Merchello:Unfinished:Renewal Merchello:Unfinished:Submission NotificationsPublished PaymentAccounts PaymentAttempts PaymentCaptureAttempts PaymentGatewayReferences PaymentLink:Amount PaymentLink:CreatedAt PaymentLink:Currency " +
          "PaymentLink:ProviderAlias PaymentLink:ProviderDisplayName PaymentLink:ProviderId PaymentLink:StillLive PaymentSessions PendingGiftCardCoverage PendingPaymentInitiatedUtc " +
          "PendingPaymentProviderAlias PendingPaymentTransactionId ProviderInvoiceId TestModePayments UcpAgentId UcpProtocol",
             "Payment progress: amounts, dates and gateway references. Needed to settle or refund a payment."),
